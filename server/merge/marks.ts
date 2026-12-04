@@ -66,7 +66,7 @@ export function addSuggestions(sidecar: Buffer | null, suggestions: Suggestion[]
   return { bytes: Buffer.from(`${JSON.stringify(out, null, 2)}\n`), ids };
 }
 
-/** The sync report with `entry` added last and only the newest REPORT_CAP entries kept. A report that does not parse starts again; git keeps the old one. */
+/** The sync report with `entry` added last and only the newest REPORT_CAP entries kept. A report that does not parse starts again; git keeps the old one. An entry that repeats one already there, path and kept alike, is not added. */
 export function appendReport(report: Buffer | null, entry: ReportEntry, restarted: () => void = () => {}): Buffer {
   let entries: ReportEntry[] = [];
   if (report !== null) {
@@ -77,6 +77,9 @@ export function appendReport(report: Buffer | null, entry: ReportEntry, restarte
       restarted();
     }
   }
+  // A retried merge keeps the same things again: one entry says it.
+  const same = JSON.stringify([entry.path, entry.kept]);
+  if (report !== null && entries.some((e) => JSON.stringify([e.path, e.kept]) === same)) return report;
   entries = [...entries, entry].slice(-REPORT_CAP);
   return Buffer.from(`${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
 }

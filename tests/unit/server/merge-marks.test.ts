@@ -67,3 +67,10 @@ test('a sync report that does not parse starts again rather than stopping merges
   const r = appendReport(Buffer.from('{oops'), { at: at.toISOString(), path: 'a.json', device: null, kept: [] });
   assert.equal(JSON.parse(r.toString()).entries.length, 1);
 });
+
+test('an entry that repeats one in the report, path and kept alike, leaves the report as it was', () => {
+  const entry = { at: at.toISOString(), path: 'a.json', device: null, kept: [{ kind: 'value' as const, key: ['t'], server: 1, offline: 2 }] };
+  const one = appendReport(null, entry);
+  assert.equal(appendReport(one, { ...entry, at: '2026-12-05T00:00:00.000Z' }), one);
+  assert.equal(JSON.parse(appendReport(one, { ...entry, path: 'b.json' }).toString()).entries.length, 2);
+});

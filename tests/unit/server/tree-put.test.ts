@@ -31,14 +31,14 @@ test('create with If-None-Match returns the blob id of the bytes, and the file i
   await tree.close();
 });
 
-test('a stale base is refused with the current version and leaves the file alone', async (t) => {
+test('a stale base on a file that does not merge is refused with the current version and leaves the file alone', async (t) => {
   const h = tempHoard(t);
   const { tree } = await openTestTree(h);
-  const v1 = (await tree.put('wiki/place.html', Buffer.from('v1'), NEW)).version;
-  const v2 = (await tree.put('wiki/place.html', Buffer.from('v2'), { ifMatch: v1 })).version;
-  const e = await refused(tree.put('wiki/place.html', Buffer.from('v3'), { ifMatch: v1 }), 'stale', 412);
+  const v1 = (await tree.put('wiki/place.txt', Buffer.from('v1'), NEW)).version;
+  const v2 = (await tree.put('wiki/place.txt', Buffer.from('v2'), { ifMatch: v1 })).version;
+  const e = await refused(tree.put('wiki/place.txt', Buffer.from('v3'), { ifMatch: v1 }), 'stale', 412);
   assert.equal(e.extra.version, v2);
-  assert.equal(readFileSync(path.join(h.repo, 'library/wiki/place.html'), 'utf8'), 'v2');
+  assert.equal(readFileSync(path.join(h.repo, 'library/wiki/place.txt'), 'utf8'), 'v2');
   assert.equal((await tree.state()).seq, 2);
   await tree.close();
 });
