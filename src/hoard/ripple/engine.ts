@@ -225,6 +225,26 @@ export class Ripple {
     return state;
   }
 
+  /**
+   * Starts watching the library where it stands, unless Ripple watches it already: the
+   * cursor a first run sets, with no job. An import calls it before it writes, so the pages
+   * it brings become jobs at the next run. True when it set the cursor.
+   */
+  watch(): Promise<boolean> {
+    return this.#queued(async () => {
+      const state = this.#rulings.read();
+      if (state.cursor) return false;
+      await this.#setUp();
+      const rec = await reconcile({
+        state, pages: [], head: await this.#o.layer.head(), changes: this.#changes(0),
+        changed: async () => [], show: async () => null, read: async () => null, at: this.#now(), log: this.#o.log,
+      });
+      await this.#append(rec.records);
+      this.#o.log('info', 'ripple.watch', { baseline: rec.baseline });
+      return rec.baseline;
+    });
+  }
+
   /** Finds new jobs, writes their packets and reads the judge's answers. */
   run(): Promise<RunSummary> {
     return this.#queued(() => this.#run());

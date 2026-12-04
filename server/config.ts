@@ -17,6 +17,10 @@ export interface Config {
   idleSeconds: number;
   /** Seconds between pulls and pushes; 0 turns the sync off. */
   syncSeconds: number;
+  /** The old vault's checkout, which Import List may read from; null when the server has none. */
+  oldVault: string | null;
+  /** Where Ripple's meaning model runs: cpu, or dml or cuda where the machine has them. */
+  embedDevice: string;
 }
 
 export class ConfigError extends Error {
@@ -44,6 +48,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
       options: {
         repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' },
         author: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
+        'old-vault': { type: 'string' }, 'embed-device': { type: 'string' },
       },
       strict: true,
     }).values;
@@ -85,5 +90,9 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
-  return { repo, library, host, port, state, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', author, idleSeconds, syncSeconds };
+  const oldVaultArg = flags['old-vault'] ?? env.NEO_SERVER_OLD_VAULT;
+  const oldVault = oldVaultArg ? path.resolve(oldVaultArg) : null;
+  if (oldVault && !(await stat(oldVault).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`old vault ${oldVault} is not a folder`);
+  const embedDevice = flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu';
+  return { repo, library, host, port, state, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', author, idleSeconds, syncSeconds, oldVault, embedDevice };
 }

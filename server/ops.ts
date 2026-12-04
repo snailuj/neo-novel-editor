@@ -15,12 +15,14 @@ import { PageRefused } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
+import { ListError } from '../src/hoard/wiki/import-list.ts';
 import { ownerOf } from '../src/hoard/review/owner.ts';
 import { Ripple } from '../src/hoard/ripple/engine.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice } from './device.ts';
 import { ApiError } from './errors.ts';
 import { GateRefused } from './history/gate.ts';
+import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
@@ -60,11 +62,18 @@ function apiErrorOf(err: unknown, channel: string): unknown {
   // The channels throw TypeError for a payload their schema or their own checks refuse,
   // and RangeError for a mark or a page that is not there.
   if (err instanceof TypeError) return new ApiError('bad_payload', 400, err.message);
+  if (err instanceof ListError) return new ApiError('bad_list', 400, err.message);
   if (err instanceof RangeError) return new ApiError('not_found', 404, err.message);
   return Object.assign(err instanceof Error ? err : new Error(String(err)), { channel });
 }
 
-export async function openOps(library: OpenLibrary, options: { log: Log }): Promise<Ops> {
+export interface OpsOptions {
+  log: Log;
+  /** The old vault's checkout, for Import List lists that read from it. */
+  oldVault?: string;
+}
+
+export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
   const { tree, history, sync } = library;
   const dir = history.repo.library;
   const handlers = new Map<string, Handler>();
@@ -125,6 +134,13 @@ export async function openOps(library: OpenLibrary, options: { log: Log }): Prom
     return ripple.decide(id, decision);
   });
   host.handle('ripple.overview', () => ripple.overview());
+
+  const importer = serverImport({
+    sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
+    library: dir, writer, history, tree, pages, marks, ripple, log,
+  });
+  host.handle('wiki.import', (payload) => importer.run(payload));
+  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload) });
   await asDevice('server', () => recovery);
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });

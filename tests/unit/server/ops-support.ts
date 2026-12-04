@@ -1,0 +1,29 @@
+// Shared by the ops tests: posting an op and waiting on its job, and listing a library's files.
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+import type { Client } from './support.ts';
+
+/** Every file under `dir`, library-relative with forward slashes. */
+export function filesUnder(dir: string, rel = ''): string[] {
+  return readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => {
+    const p = rel === '' ? e.name : `${rel}/${e.name}`;
+    return e.isDirectory() ? filesUnder(dir, p) : [p];
+  });
+}
+
+/** Posts an op; a 202 job is waited on, so either way the op's reply comes back. */
+export async function opDone(client: Client, channel: string, payload: unknown): Promise<{ status: number; json: any; job: string | null }> {
+  const first = await client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
+  if (first.status !== 202) return { status: first.status, json: first.json, job: null };
+  const id = first.json.job.id as string;
+  assert.equal(first.json.job.channel, channel);
+  for (let i = 0; i < 500; i++) {
+    const seen = await client.call('GET', `/v1/ops/jobs/${encodeURIComponent(id)}`);
+    assert.equal(seen.status, 200, JSON.stringify(seen.json));
+    if (seen.json.state !== 'running') return { status: seen.json.state === 'done' ? 200 : seen.json.error.status, json: seen.json.state === 'done' ? { result: seen.json.result, seq: seen.json.seq } : seen.json.error, job: id };
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`job ${id} never ended`);
+}
+

@@ -1,0 +1,120 @@
+// Import List on the server: the list's text comes in the request, and the pages it names
+// are read from one of the server's own checkouts, its hoard clone or its old vault. A
+// list path resolves against that checkout; a page or an `images from:` folder outside it,
+// or inside the library, is left out with why and never read. A preview writes nothing; an
+// applied import sets Ripple watching first (so the pages become jobs), then writes through
+// the tree and lands as the author's commit, then the librarian's, as the plugin's does.
+import path from 'node:path';
+import { validateHoardWikiImportListV1 } from '../src/generated/validators.cjs';
+import type { HoardWikiImportListV1 } from '../src/generated/ipc/hoard-wiki-import-list-v1.js';
+import { checked } from '../src/hoard/checked.ts';
+import type { PageStore } from '../src/hoard/pages/store.ts';
+import type { Ripple } from '../src/hoard/ripple/engine.ts';
+import { ListError, readImportList, type ImportList, type ListEntry } from '../src/hoard/wiki/import-list.ts';
+import { ImportStopped, planImport, runPlan, Targets, type DestPick } from '../src/hoard/wiki/import-run.ts';
+import { PageImport, type PageMarks } from '../src/hoard/wiki/page-import.ts';
+import type { LibraryWriter } from '../src/hoard/writer.ts';
+import { ApiError } from './errors.ts';
+import type { History } from './history.ts';
+import type { Tree } from './tree.ts';
+
+type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
+
+export interface ImportSources {
+  /** The server's hoard clone, whose folder `library/` is the library. */
+  hoard: string;
+  /** The old vault's checkout, when the server has one. */
+  oldVault?: string;
+}
+
+const WHERE = { hoard: 'the hoard checkout', 'old-vault': 'the old vault checkout' } as const;
+
+/** True when `file` is `dir` or below it. Both are absolute. */
+function within(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** The list, with every path it names inside `root` and outside `library`; the rest are left out. */
+export function confine(list: ImportList, root: string, library: string, where: string, log: Log): ImportList {
+  const why = (file: string) => (!within(root, file) ? `it is outside ${where}` : within(library, file) ? 'it is inside the library' : null);
+  const left = [...list.left];
+  const entries: ListEntry[] = [];
+  const folders = (lookIn: readonly string[]) => lookIn.filter((folder) => {
+    const no = why(folder);
+    if (no) log('warn', 'wiki.import: a list\'s images folder is left out', { folder, why: no });
+    return !no;
+  });
+  for (const entry of list.entries) {
+    const no = why(entry.path);
+    // the list's own words, so the writer can find the line
+    if (no) left.push({ line: entry.line, path: path.relative(root, entry.path).split(path.sep).join('/'), why: no });
+    else entries.push({ ...entry, lookIn: folders(entry.lookIn) });
+  }
+  return { entries, left, lookIn: folders(list.lookIn) };
+}
+
+export interface ServerImport {
+  /** What the list would bring in, or (apply) the import itself. */
+  run(payload: unknown): Promise<unknown>;
+  /** Checks the payload, so a bad one is refused before a job starts; true when it applies. */
+  applies(payload: unknown): boolean;
+}
+
+export function serverImport(o: {
+  sources: ImportSources;
+  library: string;
+  writer: LibraryWriter;
+  history: Pick<History, 'head' | 'commit'>;
+  tree: Pick<Tree, 'exclusive'>;
+  pages: Pick<PageStore, 'announce' | 'list'>;
+  marks: PageMarks;
+  ripple: Pick<Ripple, 'watch'>;
+  log: Log;
+}): ServerImport {
+  const targets = new Targets((tree) => new PageImport({
+    library: () => o.library,
+    tree,
+    marks: o.marks,
+    imported: (change) => o.pages.announce(change),
+    head: () => o.history.head(),
+    // the tree tells the history of every write itself
+    commit: async (part) => { await o.tree.exclusive(() => o.history.commit(part === 'author' ? 'import-author' : 'import')); },
+    writer: o.writer,
+    log: o.log,
+  }), () => o.pages.list());
+
+  const read = (payload: unknown): HoardWikiImportListV1 => checked('wiki.import', validateHoardWikiImportListV1, payload);
+
+  return {
+    applies: (payload) => read(payload).apply === true,
+    async run(payload) {
+      const { list: given, from, apply = false } = read(payload);
+      const root = from === 'hoard' ? o.sources.hoard : o.sources.oldVault;
+      if (!root) throw new ApiError('tool_unavailable', 503, 'the server has no old vault checkout: start it with --old-vault <folder>');
+      // The list's folder is the checkout, so its relative paths are the checkout's.
+      const name = path.basename(given.name.replace(/\\/g, '/')) || 'list.txt';
+      let list: ImportList;
+      try {
+        list = confine(readImportList(path.join(root, name), given.text), root, o.library, WHERE[from], o.log);
+      } catch (err) {
+        if (err instanceof ListError) throw new ApiError('bad_list', 400, `${given.name}, ${err.message}.`);
+        throw err;
+      }
+      o.log('info', 'wiki.import-list', { list: given.name, from, entries: list.entries.length, left: list.left.length, apply });
+      const picks: DestPick[] = list.entries.map(({ path: p, name: n, folder, section, sha, to, lookIn }) => ({ path: p, name: n, folder, section, sha, to, lookIn }));
+      const plan = planImport(picks, list.left, targets);
+      if (!apply || plan.count === 0) return { count: plan.count, message: plan.message, detail: plan.detail, left: list.left, applied: false };
+      const watching = await o.ripple.watch();
+      try {
+        const said = await runPlan(plan, o.log);
+        return { ...said, left: list.left, applied: true, ripple: watching ? 'watching' : 'already watching' };
+      } catch (err) {
+        if (err instanceof ImportStopped) {
+          throw new ApiError('import_stopped', 409, `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`);
+        }
+        throw err;
+      }
+    },
+  };
+}

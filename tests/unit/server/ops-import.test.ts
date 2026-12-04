@@ -1,0 +1,113 @@
+// Rules for Import List on the server (POST /v1/ops/wiki.import):
+// - Import-Reads-The-Servers-Checkouts: a list's paths resolve against the checkout it names
+//   (the server's hoard clone or its old vault), and a path outside that checkout, or inside
+//   the library, is left out with why, never read;
+// - Import-Preview-Writes-Nothing: without apply the answer says what would come in, and
+//   the seq does not move;
+// - Import-Writes-Through-The-Tree: an applied import leaves nothing for a rescan to find, and
+//   lands as the author's commit, then the librarian's;
+// - Ripple-Watches-Before-Import: an import into a library Ripple has never run on sets
+//   Ripple's cursor first, so the next run makes jobs for the imported pages.
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createServer } from '../../../server/http.ts';
+import { openLibrary } from '../../../server/library.ts';
+import { openOps } from '../../../server/ops.ts';
+import { fakeClock } from './clock.ts';
+import { tempDir } from './history/git-support.ts';
+import { git } from './history-support.ts';
+import { captureLog, tempHoard } from './hoard.ts';
+import { filesUnder, opDone } from './ops-support.ts';
+import { clientFor } from './support.ts';
+
+const write = (file: string, text: string) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+
+async function started(t: Parameters<typeof tempHoard>[0], o: { oldVault?: boolean } = {}) {
+  const h = tempHoard(t);
+  const lib = path.join(h.repo, 'library');
+  write(path.join(lib, 'wiki', 'Existing.html'), '<p data-block="e1">Already here.</p>');
+  write(path.join(h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of timber.\n');
+  write(path.join(h.repo, 'writing', 'notes', 'Field Notes.md'), '# Field Notes\n\nNotes on the [[Harbour]].\n');
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'seed');
+  const oldVault = o.oldVault ? tempDir(t, 'old-vault-') : undefined;
+  if (oldVault) write(path.join(oldVault, 'Old Pier.md'), '# Old Pier\n\nThe pier the storm took.\n');
+  const outside = path.join(h.root, 'outside.md');
+  write(outside, '# Outside\n\nNever read.\n');
+  const { lines, log } = captureLog();
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const ops = await openOps(library, { log, ...(oldVault ? { oldVault } : {}) });
+  const server = createServer(library.tree, { log, ops });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await library.close(); });
+  const client = clientFor(server, 'laptop');
+  return { h, lib, library, client, lines, outside, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
+}
+
+const LIST = [
+  '# a list from the hoard checkout',
+  'writing/notes/Field Notes.md',
+  '../outside.md',
+  'library/wiki/Existing.md',
+  'to: wiki',
+  'lore/Harbour.md',
+].join('\n');
+
+test('Import-Preview-Writes-Nothing and Import-Reads-The-Servers-Checkouts: a preview says what comes in and leaves out what is not the checkout\'s', async (t) => {
+  const { library, op } = await started(t);
+  const seq0 = library.tree.currentSeq();
+  const preview = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.equal(preview.job, null, 'a preview answers at once');
+  const { count, message, detail, left } = preview.json.result;
+  assert.equal(count, 2);
+  assert.equal(message, 'Import 2 pages into sources and the wiki?');
+  assert.match(detail, /Field Notes/);
+  assert.deepEqual(left.map((l: { path: string; why: string }) => [l.path, l.why]), [
+    ['../outside.md', 'it is outside the hoard checkout'],
+    ['library/wiki/Existing.md', 'it is inside the library'],
+  ]);
+  assert.equal(library.tree.currentSeq(), seq0, 'a preview writes nothing');
+});
+
+test('Import-Writes-Through-The-Tree and Ripple-Watches-Before-Import: an applied import is in the tree, committed, and Ripple has jobs for it', async (t) => {
+  const { h, lib, library, client, op } = await started(t);
+  const seq0 = library.tree.currentSeq();
+  const applied = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+  assert.ok(applied.job, 'an applied import runs as a job');
+  assert.equal(applied.status, 200, JSON.stringify(applied.json));
+  assert.equal(applied.json.result.message, '2 pages are in sources and the wiki.');
+  assert.equal(applied.json.result.ripple, 'watching', 'the import set Ripple watching first');
+  assert.match((await client.get('wiki/Harbour.html')).body.toString('utf8'), /made of timber/);
+  assert.match((await client.get('sources/writing/notes/Field Notes.html')).body.toString('utf8'), /Notes on the/);
+  assert.equal(await library.tree.rescan(filesUnder(lib)), 0, 'every file the import wrote was already counted by the tree');
+  const changed = (await client.changes(seq0)).json.changes.map((c: { path: string }) => c.path);
+  for (const p of ['.neo/manifest.jsonl', '.neo/changes.jsonl', '.neo/pages/wiki/Harbour.html.json', '.neo/ripple/rulings.jsonl']) {
+    assert.ok(changed.includes(p), `${p} is in the changes: ${changed.join(', ')}`);
+  }
+  const authors = git(h.repo, 'log', '-2', '--format=%an|%(trailers:key=Neo-Device,valueonly,separator=%x2C)').trim().split('\n');
+  assert.deepEqual(authors, ['Librarian|laptop', 'Test|laptop']);
+  const run = await op('ripple.run', {});
+  assert.equal(run.json.result.baseline, false);
+  assert.ok(run.json.result.made >= 2, `the imported pages are jobs: ${JSON.stringify(run.json.result)}`);
+});
+
+test('the old vault is read only where the server has one, and a list that does not read is a 400', async (t) => {
+  const none = await started(t);
+  const refused = await none.op('wiki.import', { list: { name: 'old.txt', text: 'Old Pier.md' }, from: 'old-vault' });
+  assert.deepEqual([refused.status, refused.json.code], [503, 'tool_unavailable']);
+  const bad = await none.op('wiki.import', { list: { name: 'bad.txt', text: 'to: nowhere\nx.md' }, from: 'hoard' });
+  assert.deepEqual([bad.status, bad.json.code], [400, 'bad_list']);
+  const schema = await none.op('wiki.import', { from: 'pages' });
+  assert.deepEqual([schema.status, schema.json.code], [400, 'bad_payload']);
+
+  const withVault = await started(t, { oldVault: true });
+  const old = await withVault.op('wiki.import', { list: { name: 'old.txt', text: 'Old Pier.md' }, from: 'old-vault', apply: true });
+  assert.equal(old.status, 200, JSON.stringify(old.json));
+  assert.match((await withVault.client.get('sources/Old Pier.html')).body.toString('utf8'), /storm took/);
+});
