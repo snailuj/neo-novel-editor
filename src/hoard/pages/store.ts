@@ -8,7 +8,7 @@
 // caller read (the rule pages.edit keeps), so a change that arrived from another device
 // is never written over. Every refusal is logged; every request names its page by an id
 // that identity.ts has checked, so no path leaves its tree.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
@@ -16,7 +16,8 @@ import type { HoardRenameV1 } from '../../generated/hoard-rename-v1.js';
 import { key } from '../../librarian/links.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
-import { fileAbove, folderLinkProblem, folderLinkText, writeWhole } from '../files.ts';
+import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
 import { editsFor, rewriteHtml, type Retarget, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
@@ -28,6 +29,8 @@ export interface PageStoreOptions {
   /** Takes writes into the library's history; absent, pages are written without it. */
   layer?: Pick<GitLayer, 'around' | 'wrote'>;
   log: (level: Level, message: string, data?: unknown) => void;
+  /** How a page, sidecar or note is written, moved or removed; the disk when absent. */
+  writer?: LibraryWriter;
   /** Told before each step of a rename, so a test can stop it part way; the step may throw. */
   onStep?: (step: 'journal' | 'move' | 'sidecar' | 'marks' | 'rewrite', file: string) => void;
 }
@@ -113,6 +116,10 @@ export class PageStore {
   // came by sync: the next title check walks again, from inside the queue
   #stale = false;
   readonly #listeners = new Set<(change: PageChange) => void>();
+
+  get #writer(): LibraryWriter {
+    return this.o.writer ?? diskWriter;
+  }
 
   constructor(options: PageStoreOptions) {
     this.o = options;
@@ -277,7 +284,7 @@ export class PageStore {
       if (now !== before) return refuse('stale');
       // a page nobody changed is not rewritten: synced libraries would see it move
       if (after !== now) {
-        writeWhole(file, after);
+        await this.#writer.write(file, after);
         this.o.layer?.wrote(ref.tree);
       }
       this.o.log('info', 'pages.write', { id, bytes: Buffer.byteLength(after), changed: after !== now });
@@ -296,7 +303,7 @@ export class PageStore {
       if (clash || existsSync(this.file(ref))) {
         throw new PageRefused('taken', `${JSON.stringify(title)} is already a page in ${ref.tree}${clash ? ` (${clash.id})` : ''}`);
       }
-      writeWhole(this.file(ref), html);
+      await this.#writer.write(this.file(ref), html);
       this.o.layer?.wrote(ref.tree);
       const s = await stat(this.file(ref));
       const made: PageEntry = { id: idOf(ref), tree: ref.tree, path: ref.path, title, size: s.size, mtime: s.mtimeMs };
@@ -512,7 +519,7 @@ export class PageStore {
   // before it, whether the rename is new or a note left by a stopped one is finished: a link
   // changed since the plan was made must not carry the file out of the library. A refusal leaves
   // the note in place and escalates, so the rename is finished once the link is put right.
-  #moveFile(from: string, to: string, folder: string): boolean {
+  async #moveFile(from: string, to: string, folder: string): Promise<boolean> {
     try {
       this.#contained(folder, from);
       this.#contained(folder, to);
@@ -524,8 +531,7 @@ export class PageStore {
     if (!src && dst) return false; // an earlier run moved it
     if (!src) throw new Error(`pages: ${from} is not there to move`);
     if (dst && !sameFile(from, to)) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
-    mkdirSync(path.dirname(to), { recursive: true });
-    renameSync(from, to);
+    await this.#writer.move(from, to);
     return true;
   }
 
@@ -607,20 +613,20 @@ export class PageStore {
     const step = this.o.onStep;
     const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] };
     step?.('journal', JOURNAL);
-    writeWhole(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
+    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
     step?.('move', plan.from);
-    if (plan.from !== plan.to && this.#moveFile(abs(plan.from), abs(plan.to), parseId(plan.from).tree)) this.o.log('debug', 'pages.rename: moved', { from: plan.from, to: plan.to });
+    if (plan.from !== plan.to && await this.#moveFile(abs(plan.from), abs(plan.to), parseId(plan.from).tree)) this.o.log('debug', 'pages.rename: moved', { from: plan.from, to: plan.to });
     const [sideFrom, sideTo] = [abs(sidecarOf(plan.from)), abs(sidecarOf(plan.to))];
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
     if (plan.from !== plan.to && existsSync(sideFrom)) {
       step?.('sidecar', sideFrom);
-      this.#moveFile(sideFrom, sideTo, '.neo/pages');
+      await this.#moveFile(sideFrom, sideTo, '.neo/pages');
     }
     // the page's marks follow it; the same rule as its sidecar, so a run that stopped after either is finished by the next
     const [marksFrom, marksTo] = [abs(marksOf(plan.from)), abs(marksOf(plan.to))];
     if (plan.from !== plan.to && existsSync(marksFrom)) {
       step?.('marks', marksFrom);
-      this.#moveFile(marksFrom, marksTo, '.neo/marks');
+      await this.#moveFile(marksFrom, marksTo, '.neo/marks');
     }
     const retarget = this.#retarget(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));
     for (const rel of plan.files) {
@@ -644,15 +650,15 @@ export class PageStore {
         this.o.log('warn', 'pages.rename.changed', { file: rel, reason: 'the file changed after the rename read it, so its links are left' });
         continue;
       }
-      writeWhole(abs(rel), out.html);
+      await this.#writer.write(abs(rel), out.html);
       result.rewrittenFiles++;
       result.rewrittenLinks += out.rewritten;
     }
     if (plan.from !== plan.to) {
       const record = [...this.#finished().filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
-      writeWhole(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`);
+      await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`);
     }
-    rmSync(abs(JOURNAL), { force: true });
+    await this.#writer.remove(abs(JOURNAL));
     for (const tree of new Set([parseId(plan.from).tree, parseId(plan.to).tree])) this.o.layer?.wrote(tree);
     return result;
   }
