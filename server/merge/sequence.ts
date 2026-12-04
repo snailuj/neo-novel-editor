@@ -14,6 +14,19 @@ interface Hunk<T> { start: number; end: number; items: T[]; side: 'server' | 'of
 /** Past this many edits the two lists are treated as one change: a diff that long is a rewrite. */
 const MAX_EDITS = 2000;
 
+/** The runs where `b` differs from `a`: a[aStart, aEnd) became b[bStart, bEnd). */
+export function edits(a: readonly string[], b: readonly string[]): Array<{ aStart: number; aEnd: number; bStart: number; bEnd: number }> {
+  const out: Array<{ aStart: number; aEnd: number; bStart: number; bEnd: number }> = [];
+  let ai = 0;
+  let bi = 0;
+  for (const [ma, mb] of [...matches(a, b), [a.length, b.length] as [number, number]]) {
+    if (ma > ai || mb > bi) out.push({ aStart: ai, aEnd: ma, bStart: bi, bEnd: mb });
+    ai = ma + 1;
+    bi = mb + 1;
+  }
+  return out;
+}
+
 /** Pairs of equal items [aIndex, bIndex], in order, from a shortest edit script. */
 function matches(a: readonly string[], b: readonly string[]): Array<[number, number]> {
   let lo = 0;
@@ -64,16 +77,8 @@ function matches(a: readonly string[], b: readonly string[]): Array<[number, num
   return [...head, ...middle, ...tail];
 }
 
-function hunks<T>(base: readonly T[], side: readonly T[], keys: { base: string[]; side: string[] }, tag: Hunk<T>['side']): Hunk<T>[] {
-  const out: Hunk<T>[] = [];
-  let bi = 0;
-  let si = 0;
-  for (const [mb, ms] of [...matches(keys.base, keys.side), [base.length, side.length] as [number, number]]) {
-    if (mb > bi || ms > si) out.push({ start: bi, end: mb, items: side.slice(si, ms), side: tag });
-    bi = mb + 1;
-    si = ms + 1;
-  }
-  return out;
+function hunks<T>(side: readonly T[], keys: { base: string[]; side: string[] }, tag: Hunk<T>['side']): Hunk<T>[] {
+  return edits(keys.base, keys.side).map((e) => ({ start: e.aStart, end: e.aEnd, items: side.slice(e.bStart, e.bEnd), side: tag }));
 }
 
 /** The base items [lo, hi) with one side's hunks in that range applied. */
@@ -92,8 +97,8 @@ function apply<T>(base: readonly T[], lo: number, hi: number, group: Hunk<T>[], 
 export function merge3<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string): Piece<T>[] {
   const baseKeys = base.map(key);
   const all = [
-    ...hunks(base, server, { base: baseKeys, side: server.map(key) }, 'server'),
-    ...hunks(base, offline, { base: baseKeys, side: offline.map(key) }, 'offline'),
+    ...hunks(server, { base: baseKeys, side: server.map(key) }, 'server'),
+    ...hunks(offline, { base: baseKeys, side: offline.map(key) }, 'offline'),
     // By start; at one start an insert comes first, so it lands before the other side's change there.
   ].sort((p, q) => (p.start - q.start) || (Number(p.end > p.start) - Number(q.end > q.start)));
 
