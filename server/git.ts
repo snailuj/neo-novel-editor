@@ -6,7 +6,7 @@ import { GitError } from '../src/hoard/git/runner.ts';
 
 export { GitError };
 
-interface Done { stdout: string; stderr: string; code: number | null }
+interface Done { stdout: string; stderr: string; code: number | null; raw: Buffer }
 
 function run(cwd: string, args: readonly string[], input?: Buffer | string, timeoutMs = 120_000): Promise<Done> {
   return new Promise((resolve, reject) => {
@@ -28,10 +28,11 @@ function run(cwd: string, args: readonly string[], input?: Buffer | string, time
     });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
-      const stdout = Buffer.concat(out).toString('utf8');
+      const raw = Buffer.concat(out);
+      const stdout = raw.toString('utf8');
       const stderr = Buffer.concat(err).toString('utf8');
       if (timedOut) reject(new GitError('timeout', args, { signal, stderr, stdout }));
-      else resolve({ stdout, stderr, code });
+      else resolve({ stdout, stderr, code, raw });
     });
     child.stdin.end(input);
   });
@@ -52,7 +53,11 @@ export interface RepoGit {
   hashPaths(absolutePaths: readonly string[]): Promise<string[]>;
   /** The commit HEAD names, or null while the repo has no commit. */
   head(): Promise<string | null>;
+  /** The bytes of blob `id` from the object store, or null when the store has no such blob. */
+  readBlob(id: string): Promise<Buffer | null>;
 }
+
+const BLOB_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 export function createRepoGit(repo: string): RepoGit {
   return {
@@ -70,6 +75,15 @@ export function createRepoGit(repo: string): RepoGit {
         throw new GitError('exit', args, { stdout: `${ids.length} ids for ${absolutePaths.length} paths` });
       }
       return ids;
+    },
+    async readBlob(id) {
+      // Checked first: anything else could be read by git as an option or a revision expression.
+      if (!BLOB_ID.test(id)) return null;
+      const exists = await run(repo, ['cat-file', '-e', `${id}^{blob}`]);
+      if (exists.code !== 0) return null;
+      const done = await run(repo, ['cat-file', 'blob', id]);
+      if (done.code !== 0) throw new GitError('exit', ['cat-file', 'blob', id], { exitCode: done.code, stderr: done.stderr });
+      return done.raw;
     },
     async head() {
       const args = ['rev-parse', '--verify', '--quiet', 'HEAD'];
