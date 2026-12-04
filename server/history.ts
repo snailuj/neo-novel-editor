@@ -9,11 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, type Identity, type Reason, type Who } from './history/commit.ts';
+import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
 import { DEFAULT_LIBRARIAN, type Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
-import type { LibraryRepo } from './history/pathspec.ts';
+import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { currentDevice } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
@@ -75,6 +75,13 @@ export interface History {
   held(paths: readonly string[]): string[];
   /** Gives held paths back to the writer's commits. */
   release(paths: readonly string[]): void;
+  /** A library file (relative to the library) as `commit` holds it; null when it lacks it. */
+  show(commit: string, rel: string): Promise<string | null>;
+  /**
+   * The library files under `under` that commits after `from`, up to `to`, changed, each
+   * with whether any of those commits was not the librarian's. Oldest first, as GitLayer.changed.
+   */
+  changed(from: string, to: string, under: string): Promise<{ rel: string; byAuthor: boolean }[]>;
 }
 
 const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
@@ -186,7 +193,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
       const made = await commitAll(git, repo, {
-        who: edit?.who ?? 'author', reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
+        who: edit?.who ?? whoFor(reason), reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
@@ -279,6 +286,31 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     held: (paths) => { const held = new Set(gate.held()); return paths.filter((p) => held.has(p)); },
     release: (paths) => gate.release(paths),
+    async show(commit, rel) {
+      try {
+        return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+      } catch (err) {
+        if (err instanceof GitError && err.kind === 'exit') return null;
+        throw err;
+      }
+    },
+    async changed(from, to, under) {
+      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
+      // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
+      const files = new Map<string, boolean>();
+      let byAuthor = false;
+      let names: string[] = [];
+      const flush = () => {
+        for (const rel of libraryNames(repo, names, gitLog)) files.set(rel, (files.get(rel) ?? false) || byAuthor);
+        names = [];
+      };
+      for (const line of stdout.split('\n')) {
+        if (line.startsWith('@@')) { flush(); byAuthor = line.slice(2).trim() !== DEFAULT_LIBRARIAN.email; continue; }
+        if (line.trim()) names.push(line);
+      }
+      flush();
+      return [...files].map(([rel, author]) => ({ rel, byAuthor: author }));
+    },
     wrote(device) {
       pending.add(deviceName(device));
       checkpoints.wrote();

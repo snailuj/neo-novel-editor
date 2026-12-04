@@ -3,7 +3,10 @@
 // handlers, the server's history in place of the plugin's git layer, and a writer that sends
 // every store change through the tree. Nothing here opens a dialog or touches Electron: what
 // the plugin showed in a message box is returned, and the window shows it.
-import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1 } from '../src/generated/validators.cjs';
+import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
 import { CompanionFileError } from '../src/hoard/companion/store.ts';
 import { startCompanion } from '../src/hoard/companion/main.ts';
@@ -14,21 +17,43 @@ import { PageRefused } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
+import { ListError } from '../src/hoard/wiki/import-list.ts';
+import { ownerOf } from '../src/hoard/review/owner.ts';
+import { Ripple } from '../src/hoard/ripple/engine.ts';
+import { topUp } from '../src/hoard/ripple/embed-cli.ts';
+import { EmbedderMissing, GEMMA, loadEmbedder, type EmbedOptions } from '../src/hoard/ripple/embedder.ts';
+import type { Embed } from '../src/hoard/ripple/shortlist.ts';
+import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice } from './device.ts';
 import { ApiError } from './errors.ts';
 import { GateRefused } from './history/gate.ts';
+import { serverImport } from './import.ts';
+import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
 import { treeWriter } from './writer.ts';
 
+/** A long op's answer: the job to ask after (202). */
+export interface Started { job: Pick<OpJob, 'id' | 'channel' | 'state' | 'startedAt'>; seq: number }
+
 export interface Ops {
   /** The channels served, sorted. */
   readonly channels: readonly string[];
-  /** Runs `channel` with `payload`, crediting its writes to `device`. */
-  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number }>;
+  /** Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its job. */
+  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number } | Started>;
+  /** A job a long op started, running or ended. */
+  job(id: string): OpJob;
+  /** Resolves once no job is running. */
+  settled(): Promise<void>;
 }
 
 type Handler = (payload: unknown) => unknown;
+
+/**
+ * The ops that can outrun a request, each with when it runs as a job (always, unless it
+ * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
+ */
+interface Long { check(payload: unknown): void; long(payload: unknown): boolean }
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
@@ -42,14 +67,28 @@ function apiErrorOf(err: unknown, channel: string): unknown {
   // The channels throw TypeError for a payload their schema or their own checks refuse,
   // and RangeError for a mark or a page that is not there.
   if (err instanceof TypeError) return new ApiError('bad_payload', 400, err.message);
+  if (err instanceof ListError) return new ApiError('bad_list', 400, err.message);
   if (err instanceof RangeError) return new ApiError('not_found', 404, err.message);
   return Object.assign(err instanceof Error ? err : new Error(String(err)), { channel });
 }
 
-export async function openOps(library: OpenLibrary, options: { log: Log }): Promise<Ops> {
+export interface OpsOptions {
+  log: Log;
+  /**
+   * Ripple's meaning model: the device it runs on, the folder its vectors are cached in
+   * (outside the library), and, for a test, what loads it. By default it runs on the CPU
+   * with its cache in the system's temporary folder.
+   */
+  embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
+  /** The old vault's checkout, for Import List lists that read from it. */
+  oldVault?: string;
+}
+
+export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
   const { tree, history, sync } = library;
   const dir = history.repo.library;
   const handlers = new Map<string, Handler>();
+  const longs = new Map<string, Long>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
   const host: ChannelHost = {
     handle(channel, fn) {
@@ -85,18 +124,103 @@ export async function openOps(library: OpenLibrary, options: { log: Log }): Prom
   signalPageChanges(pages, history.gate, { landed: () => {} }, log);
   startReview(host, marks, { layer, pages });
   startCompanion(host, layer, marks, pages, writer);
+
+  // Ripple names its files relative to the library, which is where a device's local copy holds them.
+  const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
+  // The meaning model loads at the first ripple.embed and then serves every run's packets too.
+  const embedding = options.embed ?? { device: 'cpu', cache: path.join(tmpdir(), 'neo-ripple') };
+  let model: Promise<Embed> | null = null;
+  let loadedModel: Embed | undefined;
+  const ripple = new Ripple({
+    library: () => dir, pages, marks, writer, shown, log,
+    embed: () => loadedModel,
+    ownerOf: (root, page) => ownerOf(root, page, log),
+    layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },
+    blame: (page) => history.blame({ page }),
+  });
+  // A run and a top-up both write packets, so one waits for the other.
+  let lane: Promise<unknown> = Promise.resolve();
+  const inLane = <T>(job: () => Promise<T>): Promise<T> => {
+    const next = lane.then(job);
+    lane = next.catch(() => {});
+    return next;
+  };
+  host.handle('ripple.run', async (payload) => {
+    checked('ripple.run', validateHoardRippleRunV1, payload);
+    const summary = await inLane(() => ripple.run());
+    return { ...summary, said: describeRun(summary) };
+  });
+  longs.set('ripple.run', { check: (payload) => checked('ripple.run', validateHoardRippleRunV1, payload), long: () => true });
+  host.handle('ripple.embed', (payload) => inLane(async () => {
+    checked('ripple.embed', validateHoardRippleRunV1, payload);
+    const notes: string[] = [];
+    const say = (message: string) => { notes.push(message); log('info', 'ripple.embed', { message }); };
+    const t0 = performance.now();
+    if (!model) {
+      const o: EmbedOptions = { ...GEMMA, device: embedding.device, cacheFile: path.join(embedding.cache, `${GEMMA.model.replace(/[^\w.-]+/g, '_')}-${GEMMA.dtype}.jsonl`) };
+      model = (async () => {
+        if (!embedding.load) await mkdir(embedding.cache, { recursive: true });
+        return (embedding.load ?? ((x) => loadEmbedder(x, say)))(o);
+      })();
+      model.catch(() => { model = null; }); // a failed load is tried again next time
+    }
+    let embed: Embed;
+    try {
+      embed = await model;
+    } catch (err) {
+      if (err instanceof EmbedderMissing) throw new ApiError('tool_unavailable', 503, `the meaning model ${err.message}`);
+      throw err;
+    }
+    loadedModel = embed;
+    const loadMs = Math.round(performance.now() - t0);
+    const done = await topUp(dir, embed, say, { writer, shown });
+    const ms = Math.round(performance.now() - t0);
+    const timing = { device: embedding.device, waiting: done.waiting, written: done.written, loadMs, ms, msPerPacket: done.waiting ? Math.round((ms - loadMs) / done.waiting) : null };
+    log('info', 'ripple.embed.timing', timing);
+    return { ...timing, notes };
+  }));
+  longs.set('ripple.embed', { check: (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload), long: () => true });
+  host.handle('ripple.ask', (payload) => ripple.ask(checked('ripple.ask', validateHoardRippleAskV1, payload)));
+  host.handle('ripple.decide', (payload) => {
+    const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
+    return ripple.decide(id, decision);
+  });
+  host.handle('ripple.overview', () => ripple.overview());
+
+  const importer = serverImport({
+    sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
+    library: dir, writer, history, tree, pages, marks, ripple, log,
+  });
+  host.handle('wiki.import', (payload) => importer.run(payload));
+  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload) });
   await asDevice('server', () => recovery);
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
+  const jobs = openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf });
+
   return {
     channels,
+    job: (id) => jobs.get(id),
+    settled: () => jobs.settled(),
     async run(channel, payload, device) {
       const handler = handlers.get(channel);
       if (!handler) throw new ApiError('unknown_op', 404, `no op ${channel}`);
       // The stores read the files themselves; while a rebase may have left conflict markers they must not.
       const synced = sync.status();
       if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
+      const long = longs.get(channel);
+      if (long) {
+        try {
+          long.check(payload);
+        } catch (err) {
+          throw apiErrorOf(err, channel);
+        }
+      }
+      if (long?.long(payload)) {
+        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)));
+        return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
+      }
       const start = performance.now();
       try {
         const result = await asDevice(device, async () => handler(payload));

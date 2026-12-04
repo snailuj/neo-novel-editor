@@ -105,6 +105,12 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
   }
   if (pathname.startsWith('/v1/ops/')) {
     if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
+    if (pathname.startsWith('/v1/ops/jobs/')) {
+      if (method !== 'GET') throw methodNotAllowed();
+      let id = pathname.slice('/v1/ops/jobs/'.length);
+      try { id = decodeURIComponent(id); } catch { /* an undecodable id matches no job */ }
+      return { status: 200, json: ops.job(id) };
+    }
     if (method !== 'POST') throw methodNotAllowed();
     const body = await readBody(req, limit);
     let payload: unknown = null;
@@ -115,7 +121,8 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
         throw new ApiError('bad_json', 400, 'the body is not valid JSON');
       }
     }
-    return { status: 200, json: await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req)) };
+    const reply = await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req));
+    return { status: 'job' in reply ? 202 : 200, json: reply };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');

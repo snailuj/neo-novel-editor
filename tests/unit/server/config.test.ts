@@ -13,7 +13,7 @@ const refuses = (p: Promise<unknown>, pattern: RegExp) => assert.rejects(p, (e: 
 test('flags, environment and defaults combine, with flags winning over the environment', async (t) => {
   const h = tempHoard(t);
   const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_PORT: '9000', NEO_SERVER_HOST: '100.64.0.5' };
-  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', author: null, idleSeconds: 60, syncSeconds: 300 });
+  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', author: null, idleSeconds: 60, syncSeconds: 300, oldVault: null, embedDevice: 'cpu' });
   const flags = await parseConfig(['--port', '9100', '--library', 'shelf/', '--host', '127.0.0.2', '--repo', h.repo, '--state', h.state], { NEO_SERVER_PORT: '1' });
   assert.deepEqual([flags.port, flags.library, flags.host], [9100, 'shelf', '127.0.0.2']);
   const defaults = await parseConfig([], { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state });
@@ -77,4 +77,16 @@ test('an author that is not "Name <email>", an idle period under a second and a 
   for (const bad of ['Just A Name', '<only@example.invalid>', 'Name <>', 'Name <a b@c>']) await refuses(parseConfig(['--author', bad], env), /author/);
   for (const bad of ['0', '-1', '1.5', 'soon']) await refuses(parseConfig(['--idle-seconds', bad], env), /idle/);
   for (const bad of ['-1', '2.5', 'often']) await refuses(parseConfig(['--sync-seconds', bad], env), /sync/);
+});
+
+test('the old vault comes from --old-vault or NEO_SERVER_OLD_VAULT and must be a folder; the embedding device defaults to cpu', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state };
+  const vault = path.join(h.root, 'old-vault');
+  mkdirSync(vault);
+  assert.equal((await parseConfig(['--old-vault', vault], base)).oldVault, vault);
+  assert.equal((await parseConfig([], { ...base, NEO_SERVER_OLD_VAULT: vault })).oldVault, vault);
+  await refuses(parseConfig(['--old-vault', path.join(h.root, 'missing')], base), /old vault .* is not a folder/);
+  assert.equal((await parseConfig(['--embed-device', 'dml'], base)).embedDevice, 'dml');
+  assert.equal((await parseConfig([], { ...base, NEO_SERVER_EMBED_DEVICE: 'cuda' })).embedDevice, 'cuda');
 });

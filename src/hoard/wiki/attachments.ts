@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { isFence, maskCodeSpans } from '../../librarian/links.ts';
-import { oneName, writeWhole } from '../files.ts';
+import { oneName } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 
 const KINDS = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|pdf)$/i;
 const WIKI = /(!?)\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
@@ -123,7 +124,7 @@ export class AttachmentFinder {
  * with the same bytes already there is used again; a different file under a name
  * already taken gets a numbered name. `dest` is relative to the library.
  */
-export function copyAttachment(library: string, folder: string, file: string): { dest: string; sha256: string; copied: boolean } {
+export async function copyAttachment(library: string, folder: string, file: string, writer: LibraryWriter = diskWriter): Promise<{ dest: string; sha256: string; copied: boolean }> {
   const dir = path.join(library, oneName(folder, 'folder'), 'attachments');
   const bytes = readFileSync(file);
   const sha = sha256(bytes);
@@ -133,7 +134,7 @@ export function copyAttachment(library: string, folder: string, file: string): {
     const dest = path.join(dir, name);
     const rel = `${folder}/attachments/${name}`;
     if (!existsSync(dest)) {
-      writeWhole(dest, bytes);
+      await writer.write(dest, bytes);
       return { dest: rel, sha256: sha, copied: true };
     }
     if (sha256(readFileSync(dest)) === sha) return { dest: rel, sha256: sha, copied: false };
