@@ -45,7 +45,7 @@ function matches(a: readonly string[], b: readonly string[]): Array<[number, num
   // Myers: v[k] is the furthest x on diagonal k = x - y after d edits; keep each round's v to walk back.
   const offset = n + m;
   const limit = Math.min(n + m, MAX_EDITS);
-  let v = new Int32Array(2 * offset + 2);
+  let v: Int32Array = new Int32Array(2 * offset + 2);
   const trace: Int32Array[] = [];
   let found = -1;
   for (let d = 0; d <= limit && found < 0; d += 1) {
