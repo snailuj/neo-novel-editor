@@ -21,12 +21,35 @@ const { readJSON, writeJSON, writeFileDurable } = jsonFiles;
 // One store per library folder. The folder is set at startup and changes with a relaunch,
 // but a test (or a fall-back to another folder) can point LIBRARY_DIR elsewhere, so the
 // store follows it.
+// The folder is the local copy of the library on the hoard API server: every write is
+// journalled before it resolves and sent in the background, and the server's changes are
+// pulled every 30 s (src/store/sync). Writing never waits on the server.
 let fsStore = null;
+let librarySync = null;
 function libraryStore() {
   if (!fsStore || fsStore.root !== LIBRARY_DIR) {
-    fsStore = store.createFsStore({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), t, platform: process.platform });
+    if (librarySync) librarySync.stop().catch((err) => logError('sync stop', err));
+    librarySync = store.createSync({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), platform: process.platform });
+    const folder = store.createFsStore({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), t, platform: process.platform });
+    fsStore = store.createSyncedStore(folder, librarySync);
   }
   return fsStore;
+}
+
+// The server's address: NEO_SERVER for a test or a one-off, else the one saved in settings.
+function serverAddress() {
+  return process.env?.NEO_SERVER || readSettings().server || null;
+}
+function remoteFor(url) {
+  return store.createRemote({ url, device: os.hostname() });
+}
+// Starts the background sync of the open library, with the server if one is set; without
+// one, writes are journalled and wait for it.
+function connectLibrary() {
+  const url = serverAddress();
+  const { sync } = libraryStore();
+  sync.setRemote(url ? remoteFor(url) : null);
+  sync.start();
 }
 
 // Every disk request from the page passes through here: a write the system
@@ -525,6 +548,17 @@ async function fetchLibraryFromICloud() {
 // IPC — the renderer's whole view of the disk
 // ---------------------------------------------------------------------------
 
+ipcMain.handle('sync:status', () => ({ server: serverAddress(), ...libraryStore().sync.status() }));
+// Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
+ipcMain.handle('sync:connect', async (_e, url) => {
+  const out = await store.checkServer(url, os.hostname());
+  if (!out.ok) return out;
+  writeSettings({ ...readSettings(), server: out.server });
+  const { sync } = libraryStore();
+  sync.setRemote(remoteFor(out.server));
+  sync.tick().catch((err) => logError('sync', err));
+  return out;
+});
 ipcMain.handle('library:read', () => libraryStore().readLibrary());
 ipcMain.handle('library:write', (_e, data) => libraryStore().writeLibrary(data));
 ipcMain.handle('book:create', (_e, meta) => libraryStore().createBook(meta));
@@ -2838,7 +2872,7 @@ function resolveLibraryDir() {
 // is the one the error log goes to
 function openLibrary() {
   try { checkLibraryWritable(); } catch (err) { logError('library check', err); }
-  libraryStore().open().catch((err) => logError('library', err));
+  libraryStore().open().then(connectLibrary, (err) => logError('library', err));
 }
 
 // What the library does for itself once NEO is up: ask about NEO Pocket's folder (it may be
@@ -2918,6 +2952,11 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+// the journal is already on disk; the index is saved so the next start reads less
+app.on('will-quit', () => {
+  try { librarySync?.saveIndex(); } catch (err) { logError('sync save', err); }
 });
 
 app.on('window-all-closed', () => {

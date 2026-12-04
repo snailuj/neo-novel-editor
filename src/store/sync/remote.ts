@@ -103,3 +103,19 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     },
   };
 }
+
+export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' };
+
+/** Whether a hoard API server answers at this address; the address to keep is its origin. */
+export async function checkServer(url: unknown, device: string, timeoutMs = 5000): Promise<ServerCheck> {
+  let parsed: URL;
+  try { parsed = new URL(String(url)); } catch { return { ok: false, reason: 'bad_address' }; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
+  try {
+    const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
+    if (!state.epoch || !Number.isInteger(state.seq)) return { ok: false, reason: 'not_hoard' };
+  } catch (err) {
+    return { ok: false, reason: err instanceof SyncOffline && /unreadable JSON|: [1-4]\d\d$/.test(err.message) ? 'not_hoard' : 'unreachable' };
+  }
+  return { ok: true, server: parsed.origin };
+}

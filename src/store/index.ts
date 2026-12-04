@@ -11,4 +11,4 @@ export {
 export { hasBooks, insideFolder, libraryEntries, mergeLibraries, moveLibrary, pocketCloudLibrary, type MoveOptions } from './move.ts';
 export { createSyncedStore, type SyncedStore } from './synced-store.ts';
 export { createSync, SYNC_DIR, type Sync, type SyncStatus, type Clash } from './sync/engine.ts';
-export { createRemote, SyncOffline, type Remote } from './sync/remote.ts';
+export { checkServer, createRemote, SyncOffline, type Remote, type ServerCheck } from './sync/remote.ts';
