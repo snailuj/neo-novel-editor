@@ -12,7 +12,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
-import { openOps } from '../../../server/ops.ts';
+import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { DEFAULT_BRIEF } from '../../../src/hoard/ripple/engine.ts';
 import { sha256 } from '../../../src/hoard/ripple/rulings.ts';
 import { fakeClock } from './clock.ts';
@@ -30,7 +30,7 @@ const sidecar = (frontmatter: object) => JSON.stringify({
 const STORM = 'The long storm broke the [[Harbour]] wall. It was rebuilt in stone the next spring.';
 const ECHO = 'When you are unsure, say nothing about the page: the writer would rather miss a ripple than undo a wrong one.';
 
-async function started(t: Parameters<typeof tempHoard>[0]) {
+async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOptions> = {}) {
   const h = tempHoard(t);
   const lib = path.join(h.repo, 'library');
   const seed = (rel: string, text: string) => {
@@ -45,11 +45,12 @@ async function started(t: Parameters<typeof tempHoard>[0]) {
   git(h.repo, '-c', 'user.name=Librarian', '-c', 'user.email=librarian@neo-hoard.invalid', 'commit', '-q', '-m', 'seed');
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
-  const ops = await openOps(library, { log });
+  const ops = await openOps(library, { log, ...extra });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await library.close(); });
   const client = clientFor(server, 'tablet');
+  t.after(() => ops.settled());
   return { h, lib, library, client, lines, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
 }
 
@@ -112,4 +113,37 @@ test('Ripple This Page answers at once with its packet\'s library path, and ripp
   assert.equal(asked.json.result.packet, `.neo/ripple/packets/${asked.json.result.job}.md`);
   const folder = await op('ripple.folder', null);
   assert.deepEqual([folder.status, folder.json.code], [404, 'unknown_op']);
+});
+
+// Rule Embed-On-The-Server: ripple.embed tops up every waiting packet with the meaning
+// model's pages through the tree, says how long it took, and, once loaded, the model
+// serves the runs after it; with no model installed it fails as unavailable, writing nothing.
+test('Embed-On-The-Server: ripple.embed tops up waiting packets through the tree and times itself', async (t) => {
+  const letters = async (texts: string[]) => texts.map((s) => Array.from({ length: 26 }, (_, i) => s.toLowerCase().split(String.fromCharCode(97 + i)).length - 1));
+  const missing = await started(t);
+  await missing.op('ripple.run', {});
+  const seq = missing.library.tree.currentSeq();
+  const unavailable = await missing.op('ripple.embed', {});
+  assert.deepEqual([unavailable.status, unavailable.json.code], [503, 'tool_unavailable'], JSON.stringify(unavailable.json));
+  assert.equal(missing.library.tree.currentSeq(), seq, 'a model that will not load writes nothing');
+
+  const loads: string[] = [];
+  const { lib, library, client, op, lines } = await started(t, { embed: { device: 'cpu', cache: '', load: async (o) => { loads.push(o.device ?? ''); return letters; } } });
+  await op('ripple.run', {});
+  assert.equal((await client.put('wiki/Storm.html', `<p data-block="s1">${STORM}</p>`, { 'If-None-Match': '*' })).status, 200);
+  await op('git.checkpoint', { reason: 'book-close' });
+  await op('ripple.run', {});
+  const [job] = (await op('ripple.overview', null)).json.result.jobs;
+  assert.match((await client.get(job.packet)).body.toString('utf8'), /meaning model is not set up/);
+  const embedded = await op('ripple.embed', {});
+  assert.ok(embedded.job, 'ripple.embed runs as a job');
+  assert.equal(embedded.status, 200, JSON.stringify(embedded.json));
+  const { waiting, written, device, ms } = embedded.json.result;
+  assert.deepEqual([waiting, written, device], [1, 1, 'cpu']);
+  assert.equal(typeof ms, 'number');
+  assert.ok(lines.some((l) => l.msg === 'ripple.embed.timing'), 'the timing is logged');
+  assert.doesNotMatch((await client.get(job.packet)).body.toString('utf8'), /meaning model is not set up/);
+  assert.equal(await library.tree.rescan(filesUnder(lib)), 0, 'the top-up wrote through the tree');
+  assert.equal((await op('ripple.embed', {})).json.result.written, 0, 'the same pages write nothing');
+  assert.deepEqual(loads, ['cpu'], 'the model loads once');
 });

@@ -1,4 +1,5 @@
 // Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address>`.
+import path from 'node:path';
 import { parseConfig } from './config.ts';
 import { openHoardTools } from './hoard.ts';
 import { createServer } from './http.ts';
@@ -16,7 +17,11 @@ async function main(): Promise<void> {
   });
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
-  const ops = await openOps(library, { log, ...(config.oldVault ? { oldVault: config.oldVault } : {}) });
+  const ops = await openOps(library, {
+    log, ...(config.oldVault ? { oldVault: config.oldVault } : {}),
+    // the meaning model's vectors live in the state folder, outside the clone
+    embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
+  });
   const server = createServer(tree, { log, hoard, ops });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

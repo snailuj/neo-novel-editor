@@ -3,6 +3,8 @@
 // handlers, the server's history in place of the plugin's git layer, and a writer that sends
 // every store change through the tree. Nothing here opens a dialog or touches Electron: what
 // the plugin showed in a message box is returned, and the window shows it.
+import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
@@ -18,6 +20,9 @@ import { startReview } from '../src/hoard/review/main.ts';
 import { ListError } from '../src/hoard/wiki/import-list.ts';
 import { ownerOf } from '../src/hoard/review/owner.ts';
 import { Ripple } from '../src/hoard/ripple/engine.ts';
+import { topUp } from '../src/hoard/ripple/embed-cli.ts';
+import { EmbedderMissing, GEMMA, loadEmbedder, type EmbedOptions } from '../src/hoard/ripple/embedder.ts';
+import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice } from './device.ts';
 import { ApiError } from './errors.ts';
@@ -69,6 +74,12 @@ function apiErrorOf(err: unknown, channel: string): unknown {
 
 export interface OpsOptions {
   log: Log;
+  /**
+   * Ripple's meaning model: the device it runs on, the folder its vectors are cached in
+   * (outside the library), and, for a test, what loads it. By default it runs on the CPU
+   * with its cache in the system's temporary folder.
+   */
+  embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
   /** The old vault's checkout, for Import List lists that read from it. */
   oldVault?: string;
 }
@@ -116,18 +127,59 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
 
   // Ripple names its files relative to the library, which is where a device's local copy holds them.
   const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
+  // The meaning model loads at the first ripple.embed and then serves every run's packets too.
+  const embedding = options.embed ?? { device: 'cpu', cache: path.join(tmpdir(), 'neo-ripple') };
+  let model: Promise<Embed> | null = null;
+  let loadedModel: Embed | undefined;
   const ripple = new Ripple({
     library: () => dir, pages, marks, writer, shown, log,
+    embed: () => loadedModel,
     ownerOf: (root, page) => ownerOf(root, page, log),
     layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },
     blame: (page) => history.blame({ page }),
   });
+  // A run and a top-up both write packets, so one waits for the other.
+  let lane: Promise<unknown> = Promise.resolve();
+  const inLane = <T>(job: () => Promise<T>): Promise<T> => {
+    const next = lane.then(job);
+    lane = next.catch(() => {});
+    return next;
+  };
   host.handle('ripple.run', async (payload) => {
     checked('ripple.run', validateHoardRippleRunV1, payload);
-    const summary = await ripple.run();
+    const summary = await inLane(() => ripple.run());
     return { ...summary, said: describeRun(summary) };
   });
   longs.set('ripple.run', { check: (payload) => checked('ripple.run', validateHoardRippleRunV1, payload), long: () => true });
+  host.handle('ripple.embed', (payload) => inLane(async () => {
+    checked('ripple.embed', validateHoardRippleRunV1, payload);
+    const notes: string[] = [];
+    const say = (message: string) => { notes.push(message); log('info', 'ripple.embed', { message }); };
+    const t0 = performance.now();
+    if (!model) {
+      const o: EmbedOptions = { ...GEMMA, device: embedding.device, cacheFile: path.join(embedding.cache, `${GEMMA.model.replace(/[^\w.-]+/g, '_')}-${GEMMA.dtype}.jsonl`) };
+      model = (async () => {
+        if (!embedding.load) await mkdir(embedding.cache, { recursive: true });
+        return (embedding.load ?? ((x) => loadEmbedder(x, say)))(o);
+      })();
+      model.catch(() => { model = null; }); // a failed load is tried again next time
+    }
+    let embed: Embed;
+    try {
+      embed = await model;
+    } catch (err) {
+      if (err instanceof EmbedderMissing) throw new ApiError('tool_unavailable', 503, `the meaning model ${err.message}`);
+      throw err;
+    }
+    loadedModel = embed;
+    const loadMs = Math.round(performance.now() - t0);
+    const done = await topUp(dir, embed, say, { writer, shown });
+    const ms = Math.round(performance.now() - t0);
+    const timing = { device: embedding.device, waiting: done.waiting, written: done.written, loadMs, ms, msPerPacket: done.waiting ? Math.round((ms - loadMs) / done.waiting) : null };
+    log('info', 'ripple.embed.timing', timing);
+    return { ...timing, notes };
+  }));
+  longs.set('ripple.embed', { check: (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload), long: () => true });
   host.handle('ripple.ask', (payload) => ripple.ask(checked('ripple.ask', validateHoardRippleAskV1, payload)));
   host.handle('ripple.decide', (payload) => {
     const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
