@@ -1,7 +1,8 @@
 // Import List on the server: the list's text comes in the request, and the pages it names
 // are read from one of the server's own checkouts, its hoard clone or its old vault. A
 // list path resolves against that checkout; a page or an `images from:` folder outside it,
-// or inside the library, is left out with why and never read. A preview writes nothing; an
+// or inside the library, is left out with why and never read. An `images from:` folder may
+// sit in either checkout, `@old-vault/<folder>` naming the old vault's. A preview writes nothing; an
 // applied import sets Ripple watching first (so the pages become jobs), then writes through
 // the tree and lands as the author's commit, then the librarian's, as the plugin's does.
 import path from 'node:path';
@@ -35,13 +36,17 @@ function within(dir: string, file: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-/** The list, with every path it names inside `root` and outside `library`; the rest are left out. */
-export function confine(list: ImportList, root: string, library: string, where: string, log: Log): ImportList {
+/**
+ * The list, with every page it names inside `root` and outside `library`, and every images
+ * folder inside one of `checkouts` and outside `library`; the rest are left out.
+ */
+export function confine(list: ImportList, root: string, library: string, where: string, log: Log, checkouts: readonly string[] = [root]): ImportList {
   const why = (file: string) => (!within(root, file) ? `it is outside ${where}` : within(library, file) ? 'it is inside the library' : null);
+  const folderWhy = (folder: string) => (!checkouts.some((c) => within(c, folder)) ? 'it is in none of the server\'s checkouts' : within(library, folder) ? 'it is inside the library' : null);
   const left = [...list.left];
   const entries: ListEntry[] = [];
   const folders = (lookIn: readonly string[]) => lookIn.filter((folder) => {
-    const no = why(folder);
+    const no = folderWhy(folder);
     if (no) log('warn', 'wiki.import: a list\'s images folder is left out', { folder, why: no });
     return !no;
   });
@@ -94,9 +99,15 @@ export function serverImport(o: {
       if (!root) throw new ApiError('tool_unavailable', 503, 'the server has no old vault checkout: start it with --old-vault <folder>');
       // The list's folder is the checkout, so its relative paths are the checkout's.
       const name = path.basename(given.name.replace(/\\/g, '/')) || 'list.txt';
+      // `images from: @old-vault/<folder>` names a folder of the old vault's checkout, wherever the server keeps it.
+      const text = given.text.replace(/^(\s*images from:\s*)@old-vault(?=[/\\]|\s*$)/gim, (_, lead: string) => {
+        if (!o.sources.oldVault) throw new ApiError('tool_unavailable', 503, 'the list looks for images in the old vault, and the server has no old vault checkout: start it with --old-vault <folder>');
+        return `${lead}${o.sources.oldVault}`;
+      });
+      const checkouts = [o.sources.hoard, ...(o.sources.oldVault ? [o.sources.oldVault] : [])];
       let list: ImportList;
       try {
-        list = confine(readImportList(path.join(root, name), given.text), root, o.library, WHERE[from], o.log);
+        list = confine(readImportList(path.join(root, name), text), root, o.library, WHERE[from], o.log, checkouts);
       } catch (err) {
         if (err instanceof ListError) throw new ApiError('bad_list', 400, `${given.name}, ${err.message}.`);
         throw err;

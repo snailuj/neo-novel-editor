@@ -36,7 +36,10 @@ async function started(t: Parameters<typeof tempHoard>[0], o: { oldVault?: boole
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const oldVault = o.oldVault ? tempDir(t, 'old-vault-') : undefined;
-  if (oldVault) write(path.join(oldVault, 'Old Pier.md'), '# Old Pier\n\nThe pier the storm took.\n');
+  if (oldVault) {
+    write(path.join(oldVault, 'Old Pier.md'), '# Old Pier\n\nThe pier the storm took.\n');
+    write(path.join(oldVault, 'pictures', 'pier.png'), 'not really a png');
+  }
   const outside = path.join(h.root, 'outside.md');
   write(outside, '# Outside\n\nNever read.\n');
   const { lines, log } = captureLog();
@@ -110,4 +113,17 @@ test('the old vault is read only where the server has one, and a list that does 
   const old = await withVault.op('wiki.import', { list: { name: 'old.txt', text: 'Old Pier.md' }, from: 'old-vault', apply: true });
   assert.equal(old.status, 200, JSON.stringify(old.json));
   assert.match((await withVault.client.get('sources/Old Pier.html')).body.toString('utf8'), /storm took/);
+});
+
+// Rule Images-From-Any-Checkout: an `images from:` folder may sit in either of the server's
+// checkouts, and `@old-vault` names the old vault's, so a hoard list finds the images that
+// stayed in the old vault; a folder in neither is still left out.
+test('Images-From-Any-Checkout: a hoard list looks for images in the old vault through @old-vault', async (t) => {
+  const { h, client, op } = await started(t, { oldVault: true });
+  write(path.join(h.repo, 'writing', 'Pier Page.md'), '# Pier Page\n\n![[pier.png]]\n');
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'a page with an image');
+  const oldVault = (await op('wiki.import', { list: { name: 'none.txt', text: 'images from: @old-vault/pictures\nwriting/Pier Page.md' }, from: 'hoard', apply: true })).json;
+  assert.equal(oldVault.result.applied, true, JSON.stringify(oldVault));
+  assert.equal((await client.get('sources/attachments/pier.png')).status, 200, 'the image came from the old vault');
 });
