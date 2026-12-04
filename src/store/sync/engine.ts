@@ -439,7 +439,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       lastSync = new Date().toISOString();
     } catch (err) {
       if (!(err instanceof SyncOffline)) throw err;
-      if (online !== false) log('sync', `server not reachable, keeping edits in the journal: ${err.message}`);
+      // being offline is a state, not an error: status() reports it, and sync.log says when
+      if (online !== false) trace('sync', `server not reachable, keeping edits in the journal: ${err.message}`);
       online = false;
     }
   }
