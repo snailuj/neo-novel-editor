@@ -4,6 +4,7 @@
 // holds that page, and its owners asked for by id or tree (review.owners).
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { targeted, type MarkStore } from '../marks/store.ts';
+import type { ChannelHost } from '../host.ts';
 import type { PageStore } from '../pages/store.ts';
 import { editPage, librarianAmong, librarianInTree } from './edit.ts';
 import { validateHoardPagesEditV1, validateHoardReviewOwnersV1, validateHoardReviewVerdictV1 } from '../../generated/validators.cjs';
@@ -18,7 +19,7 @@ function checked<T>(name: string, validate: Validator<T>, payload: unknown): T {
   return payload;
 }
 
-export function startReview(host: NeoMainHost, marks: MarkStore, o: { layer: GitLayer; pages: PageStore }): void {
+export function startReview(host: ChannelHost, marks: MarkStore, o: { layer: Pick<GitLayer, 'around' | 'release' | 'held'>; pages: PageStore }): void {
   const log = host.log.bind(host);
   host.handle('pages.edit', (payload) => editPage({
     library: () => host.paths.library(),

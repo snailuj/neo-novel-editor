@@ -18,7 +18,8 @@ import type { Mark } from '../../generated/hoard-marks-v1.js';
 import { validateHoardCompanionV1, validateHoardPageV1 } from '../../generated/validators.cjs';
 import { isMapping } from '../../librarian/frontmatter.ts';
 import { key } from '../../librarian/links.ts';
-import { oneName, writeWhole } from '../files.ts';
+import { oneName } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { paragraphTexts } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
@@ -41,6 +42,8 @@ export interface CompanionOptions {
   newId?: () => string;
   head?: () => Promise<string | null>;
   wrote?: (name: string) => void;
+  /** How the quiet pages' file is written; the disk when absent. */
+  writer?: LibraryWriter;
   log: (level: Level, message: string, data?: unknown) => void;
 }
 
@@ -176,7 +179,7 @@ export class Companion {
   }
 
   /** Stop Flagging This Page, or Flag This Page Again; answers the quiet pages' ids. */
-  quiet(page: string, quiet: boolean): { quiet: string[] } {
+  async quiet(page: string, quiet: boolean): Promise<{ quiet: string[] }> {
     if (typeof page !== 'string' || page === '') throw new TypeError(`page must be a page id: ${JSON.stringify(page)}`);
     const data = this.#quiet();
     if (quiet) {
@@ -186,7 +189,7 @@ export class Companion {
       delete data.quiet[page];
     }
     if (!validateHoardCompanionV1(data)) throw new TypeError(`companion: refusing to write ${JSON.stringify(validateHoardCompanionV1.errors)}`);
-    writeWhole(this.#file, `${JSON.stringify(data, null, 2)}\n`);
+    await (this.#o.writer ?? diskWriter).write(this.#file, `${JSON.stringify(data, null, 2)}\n`);
     this.#o.wrote?.('.neo');
     this.#o.log('info', 'companion.quiet', { page, quiet });
     return { quiet: Object.keys(data.quiet) };

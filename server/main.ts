@@ -4,6 +4,7 @@ import { openHoardTools } from './hoard.ts';
 import { createServer } from './http.ts';
 import { createLogger } from './log.ts';
 import { openLibrary } from './library.ts';
+import { openOps } from './ops.ts';
 
 const log = createLogger();
 
@@ -15,7 +16,8 @@ async function main(): Promise<void> {
   });
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
-  const server = createServer(tree, { log, hoard });
+  const ops = await openOps(library, { log, state: config.state });
+  const server = createServer(tree, { log, hoard, ops });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
@@ -30,7 +32,7 @@ async function main(): Promise<void> {
     log('info', 'closing', { signal });
     server.close();
     server.closeIdleConnections();
-    hoard.close().then(() => library.close()).then(() => process.exit(0), (e: unknown) => {
+    hoard.close().then(() => ops.close()).then(() => library.close()).then(() => process.exit(0), (e: unknown) => {
       log('error', 'close.failed', { stack: e instanceof Error ? e.stack : String(e) });
       process.exit(1);
     });

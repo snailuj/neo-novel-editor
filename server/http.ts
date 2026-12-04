@@ -4,10 +4,12 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import { ApiError } from './errors.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
+import { KEY_PATTERN } from './op-keys.ts';
+import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools }
+export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops }
 
 interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
@@ -70,7 +72,7 @@ function deviceOf(req: IncomingMessage): string | undefined {
   return typeof device === 'string' && device !== '' ? device : undefined;
 }
 
-async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMessage, limit: number): Promise<Reply> {
+async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'ops'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -101,6 +103,24 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
     }
     return { status: 200, json: await tree.move(from, to, etag(ifMatch), deviceOf(req)) };
+  }
+  if (pathname.startsWith('/v1/ops/')) {
+    if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
+    if (method !== 'POST') throw methodNotAllowed();
+    const body = await readBody(req, limit);
+    let payload: unknown = null;
+    if (body.length > 0) {
+      try {
+        payload = JSON.parse(body.toString('utf8'));
+      } catch {
+        throw new ApiError('bad_json', 400, 'the body is not valid JSON');
+      }
+    }
+    const key = req.headers['idempotency-key'];
+    if (key !== undefined && (typeof key !== 'string' || !KEY_PATTERN.test(key))) {
+      throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+    }
+    return { status: 200, json: await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req), key) };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');
@@ -134,11 +154,11 @@ function send(res: ServerResponse, reply: Reply): void {
   res.end(body);
 }
 
-export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard }: HttpOptions): Server {
+export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard, ops }: HttpOptions): Server {
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    route(tree, hoard, req, bodyLimit).then((reply) => reply, (e: unknown) => {
+    route(tree, { hoard, ops }, req, bodyLimit).then((reply) => reply, (e: unknown) => {
       if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
