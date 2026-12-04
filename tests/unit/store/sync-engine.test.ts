@@ -227,3 +227,23 @@ test('a server that is down leaves the edit pending and reports offline, then se
   assert.equal(a.sync.status().online, false);
   assert.deepEqual(a.sync.pending(), ['c.html']);
 });
+
+// Rule: making a sync never creates a library; only using it does.
+test('a sync made for a folder that is not there creates nothing until it is used', async (t) => {
+  const root = path.join(fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-none-')), 'NEO Library');
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const sync = createSync({ root, log: () => {}, saveDelayMs: 0 });
+  t.after(() => sync.stop());
+  assert.equal(fs.existsSync(root), false);
+  await sync.scan();
+  assert.equal(fs.existsSync(path.join(root, '.neo-sync')), true);
+});
+
+test('routine lines go to the sync log in the sync folder, not to the problem log', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  await a.write('c.html', 'one');
+  await a.sync.tick();
+  assert.deepEqual(a.logs, []);
+  assert.match(fs.readFileSync(path.join(a.root, '.neo-sync', 'sync.log'), 'utf8'), /sync push: sent c\.html/);
+});

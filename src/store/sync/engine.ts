@@ -63,6 +63,8 @@ export interface Sync {
   nudge(): void;
   start(intervalMs?: number): void;
   stop(): Promise<void>;
+  /** Saves the index now, without waiting for the lock: for quitting. */
+  saveIndex(): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -84,20 +86,40 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   const dir = path.join(root, SYNC_DIR);
   const stateFile = path.join(dir, 'state.json');
   const clashFile = path.join(dir, 'clashes.jsonl');
-  fs.mkdirSync(dir, { recursive: true });
-  const journal: Journal = openJournal(path.join(dir, 'journal.jsonl'), log);
+  const traceFile = path.join(dir, 'sync.log');
   let remote = initialRemote;
-  let state: SyncState = { format: 1, epoch: null, seq: 0, files: {} };
-  try {
-    const loaded = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as SyncState;
-    if (loaded.format === 1 && loaded.files && typeof loaded.files === 'object') state = loaded;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('sync state', `unreadable, rebuilding from the local copy: ${(err as Error).message}`);
-  }
-  const files = state.files;
   let online: boolean | null = null;
   let lastSync: string | null = null;
-  let clashCount = readClashes().length;
+
+  // Opened on first use, not when made, so making the store for a library that is not there
+  // yet (the error log asks for one) never creates a folder. Every public method opens first.
+  let journal!: Journal;
+  let state!: SyncState;
+  let files!: Record<string, FileState>;
+  let clashCount = 0;
+  function open(): void {
+    if (journal) return;
+    fs.mkdirSync(dir, { recursive: true });
+    state = { format: 1, epoch: null, seq: 0, files: {} };
+    try {
+      const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as SyncState;
+      if (raw.format === 1 && raw.files && typeof raw.files === 'object') state = raw;
+      else log('sync state', 'not a state this version reads: rebuilding from the local copy');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('sync state', `unreadable, rebuilding from the local copy: ${(err as Error).message}`);
+    }
+    files = state.files;
+    clashCount = readClashes().length;
+    journal = openJournal(path.join(dir, 'journal.jsonl'), log);
+  }
+
+  /** Routine lines (what was journalled, sent, pulled) go to .neo-sync/sync.log; problems go to `log`. */
+  function trace(source: string, line: string): void {
+    try {
+      try { if (fs.statSync(traceFile).size > 1_000_000) fs.renameSync(traceFile, traceFile + '.1'); } catch { /* none yet */ }
+      fs.appendFileSync(traceFile, `${new Date().toISOString()} ${source}: ${line}\n`);
+    } catch (err) { log('sync trace', err); }
+  }
 
   // --- the lock: local writes, scans and applying server changes run one at a time
   let chain: Promise<unknown> = Promise.resolve();
@@ -111,7 +133,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let saveTimer: NodeJS.Timeout | null = null;
   function saveNow(): void {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-    writeFileDurable(stateFile, JSON.stringify(state), platform);
+    if (state) writeFileDurable(stateFile, JSON.stringify(state), platform);
   }
   function dirty(): void {
     if (saveDelayMs === 0) { saveNow(); return; }
@@ -129,7 +151,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         journal.append('delete', p);
         known.hash = null;
         known.stamp = '';
-        log('sync journal', `delete ${p}`);
+        trace('sync journal', `delete ${p}`);
         dirty();
       }
       return;
@@ -140,7 +162,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     if (known && known.hash === hash) { known.stamp = stamp; dirty(); return; }
     journal.append('put', p);
     files[p] = { version: known?.version ?? null, hash, stamp };
-    log('sync journal', `put ${p}`);
+    trace('sync journal', `put ${p}`);
     dirty();
   }
 
@@ -187,7 +209,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     if (journal.latest(p)) return;
     const file = localPath(root, p);
     if (got === null) {
-      if (files[p]?.hash != null) { fs.rmSync(file, { force: true }); pruneEmptyFolders(file); log('sync pull', `deleted ${p}`); }
+      if (files[p]?.hash != null) { fs.rmSync(file, { force: true }); pruneEmptyFolders(file); trace('sync pull', `deleted ${p}`); }
       delete files[p];
       dirty();
       return;
@@ -202,7 +224,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeFileDurable(file, Buffer.from(got.bytes), platform);
     files[p] = { version: got.version, hash: got.version, stamp: stampOf(fs.statSync(file, { bigint: true })) };
-    log('sync pull', `wrote ${p}`);
+    trace('sync pull', `wrote ${p}`);
     dirty();
   }
 
@@ -287,7 +309,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         const out = await r.put(p, job.bytes, job.base);
         if (out.ok) {
           await lock(() => { if (files[p]) files[p].version = out.version; journal.ack(p, job.upTo); dirty(); });
-          log('sync push', `sent ${p}`);
+          trace('sync push', `sent ${p}`);
         } else if (out.code === 'stale' && out.version) {
           const got = await r.get(p);
           await lock(() => {
@@ -298,7 +320,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         } else if (out.code === 'stale' || out.code === 'not_found') {
           // the server deleted it meanwhile: an edit outlives a delete, so send it again as new
           await lock(() => { if (files[p]) { files[p].version = null; dirty(); } });
-          log('sync push', `${p} was deleted on the server; sending it again as a new file`);
+          trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
           if (!retried.has(p)) { retried.add(p); tried.delete(p); }
         } else {
           await lock(() => refusedNow(p, job.upTo, out.status, out.code));
@@ -307,7 +329,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         const out = await r.remove(p, job.base);
         if (out.ok || out.code === 'not_found' || (out.code === 'stale' && !out.version)) {
           await lock(() => { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); });
-          log('sync push', `deleted ${p}`);
+          trace('sync push', `deleted ${p}`);
         } else if (out.code === 'stale') {
           const got = await r.get(p);
           await lock(() => {
@@ -345,7 +367,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         continue;
       }
       for (const c of page.changes) {
-        if (!isSynced(c.path)) { log('sync pull', `skipped ${JSON.stringify(c.path)}: not a path this device syncs`); continue; }
+        if (!isSynced(c.path)) { trace('sync pull', `skipped ${JSON.stringify(c.path)}: not a path this device syncs`); continue; }
         if (c.version === null) live.delete(c.path); else live.add(c.path);
         await applyChange(r, c);
       }
@@ -372,9 +394,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function guarded(fn: (r: Remote) => Promise<void>): Promise<void> {
     const r = remote;
     if (!r) return;
+    open();
     try {
       await fn(r);
-      if (online !== true) log('sync', `connected to ${r.url}`);
+      if (online !== true) trace('sync', `connected to ${r.url}`);
       online = true;
       lastSync = new Date().toISOString();
     } catch (err) {
@@ -399,12 +422,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     setRemote(r) { remote = r; online = null; },
     async write(scopes, fn) {
       const out = await lock(async () => {
+        open();
         try { return await fn(); } finally { scanNow(scopes); }
       });
       sync.nudge();
       return out;
     },
-    scan: (scopes = ['']) => lock(() => scanNow(scopes)),
+    scan: (scopes = ['']) => lock(() => { open(); scanNow(scopes); }),
     push: () => guarded(pushNow),
     pull: () => guarded(pullNow),
     tick: () => run(async () => {
@@ -430,9 +454,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       await running?.catch(() => undefined);
       await lock(() => saveNow());
     },
-    pending: () => [...journal.pending().keys()],
+    saveIndex: () => saveNow(),
+    pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
-    status: () => ({ pending: journal.pending().size, clashes: clashCount, online, lastSync }),
+    status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
   };
   return sync;
 }
