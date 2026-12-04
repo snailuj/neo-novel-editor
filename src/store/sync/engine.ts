@@ -331,7 +331,18 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const p = job.path;
       if (job.op === 'put') {
         const out = await r.put(p, job.bytes, job.base);
-        if (out.ok) {
+        if (out.ok && out.merged) {
+          // The server kept both sides, so its merged file replaces this one. A newer write made
+          // here meanwhile lacks the other side's words: it keeps the old base, so the server
+          // merges it again rather than taking it over the merge.
+          const got = await r.get(p);
+          await lock(() => {
+            journal.ack(p, job.upTo);
+            if (got && !journal.latest(p)) writeServerCopy(p, got);
+            dirty();
+          });
+          trace('sync push', `sent ${p}; the server merged it with its copy`);
+        } else if (out.ok) {
           await lock(() => { if (files[p]) files[p].version = out.version; journal.ack(p, job.upTo); dirty(); });
           trace('sync push', `sent ${p}`);
         } else if (out.code === 'stale' && out.version) {

@@ -314,3 +314,30 @@ test('a server seq behind the device cursor starts a full read', async (t) => {
   await b.sync.tick();
   assert.deepEqual(b.files(), { 'x.html': 'x', 'y.html': 'y' });
 });
+
+// Rule: when the server merges a stale send (Clashes-Merge-By-Paragraph), the merged file replaces the local one at once, with no clash recorded here.
+test('a merged reply brings the merged file into the copy', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  // a server that merges: it keeps another device's paragraph beside the one sent
+  const merging = wrapped(real, {
+    put: async (p, bytes) => {
+      const merged = Buffer.concat([Buffer.from('<p>theirs</p>'), Buffer.from(bytes)]);
+      const current = await real.get(p);
+      const out = await real.put(p, merged, current!.version);
+      return out.ok ? { ...out, merged: true } : out;
+    },
+  });
+  a.sync.setRemote(merging);
+  await a.write('c.html', '<p>mine</p>');
+  await a.sync.push();
+  assert.equal(a.read('c.html'), '<p>theirs</p><p>mine</p>');
+  assert.deepEqual(a.sync.clashes(), []);
+  a.sync.setRemote(real);
+  await a.sync.tick();
+  assert.deepEqual(a.sync.pending(), []);
+});

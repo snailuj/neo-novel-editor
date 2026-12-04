@@ -5,7 +5,8 @@
 export interface Change { path: string; version: string | null }
 export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
 export interface Refused { ok: false; status: number; code: string; version?: string | null }
-export type PutResult = { ok: true; version: string; seq: number } | Refused;
+/** `merged`: the server merged a stale send with its copy (Clashes-Merge-By-Paragraph), so its bytes are not the ones sent. */
+export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
 
 export interface Remote {
@@ -93,7 +94,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);
-      return { ok: true, version: String(body.version), seq: Number(body.seq) };
+      return { ok: true, version: String(body.version), seq: Number(body.seq), ...(body.merged === true ? { merged: true } : {}) };
     },
     async remove(p, baseVersion) {
       const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });
