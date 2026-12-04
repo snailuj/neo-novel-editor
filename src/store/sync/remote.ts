@@ -8,6 +8,7 @@ export interface Refused { ok: false; status: number; code: string; version?: st
 /** `merged`: the server merged a stale send with its copy (Clashes-Merge-By-Paragraph), so its bytes are not the ones sent. */
 export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
+export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
 
 export interface Remote {
   readonly url: string;
@@ -18,6 +19,8 @@ export interface Remote {
   /** `base` null creates (If-None-Match: *). */
   put(p: string, bytes: Uint8Array, base: string | null): Promise<PutResult>;
   remove(p: string, base: string): Promise<RemoveResult>;
+  /** A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). */
+  op(channel: string, payload: unknown): Promise<OpResult>;
 }
 
 export class SyncOffline extends Error {
@@ -59,9 +62,14 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     try { return await res.json(); } catch (err) { throw new SyncOffline(`unreadable JSON from ${res.url}`, { cause: err }); }
   }
 
-  async function refused(res: Response): Promise<Refused> {
+  async function refused(res: Response): Promise<Refused & { reason?: string; message?: string }> {
     const body = await json(res).catch(() => ({}));
-    return { ok: false, status: res.status, code: String(body.code ?? 'unknown'), ...('version' in body ? { version: body.version } : {}) };
+    return {
+      ok: false, status: res.status, code: String(body.code ?? 'unknown'),
+      ...('version' in body ? { version: body.version } : {}),
+      ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      ...(typeof body.message === 'string' ? { message: body.message } : {}),
+    };
   }
 
   const ok = (res: Response) => res.status >= 200 && res.status < 300;
@@ -95,6 +103,15 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       if (!ok(res)) return refused(res);
       const body = await json(res);
       return { ok: true, version: String(body.version), seq: Number(body.seq), ...(body.merged === true ? { merged: true } : {}) };
+    },
+    async op(channel, payload) {
+      const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {
+        body: new TextEncoder().encode(JSON.stringify(payload ?? null)),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!ok(res)) return refused(res);
+      const body = await json(res);
+      return { ok: true, result: body.result ?? null, seq: Number(body.seq) };
     },
     async remove(p, baseVersion) {
       const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });
