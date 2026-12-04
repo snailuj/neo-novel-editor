@@ -1,0 +1,27 @@
+import path from 'node:path';
+import { StoreError } from '../types.ts';
+
+// Library paths on the wire and in sync state: relative, forward slashes, NFC (the server's rules).
+// What lives only on this device never travels: the sync state itself, the old local git repo,
+// backups, exports, the error log, temp files and iCloud placeholders.
+const DEVICE_ONLY_TOP = new Set(['.neo-sync', '.git', 'Backups', 'Exports', 'neo-errors.log']);
+
+export function isSynced(p: string): boolean {
+  if (p === '' || p.includes('\\') || p.includes('\0') || p.includes(':')) return false;
+  const parts = p.split('/');
+  if (parts.some((s) => s === '' || s === '.' || s === '..')) return false;
+  if (DEVICE_ONLY_TOP.has(parts[0])) return false;
+  const name = parts[parts.length - 1];
+  return !(name.endsWith('.tmp') || name.endsWith('.icloud') || name === '.DS_Store');
+}
+
+/** The file in the local copy for a synced path. A path that is not synced is refused, so a server can never name a file outside the copy. */
+export function localPath(root: string, p: string): string {
+  if (!isSynced(p)) throw new StoreError('bad_name', `not a library path: ${JSON.stringify(p)}`);
+  return path.join(root, ...p.split('/'));
+}
+
+/** The synced path of a file under the root, NFC with forward slashes. */
+export function wirePath(root: string, file: string): string {
+  return path.relative(root, file).split(path.sep).join('/').normalize('NFC');
+}

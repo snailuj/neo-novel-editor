@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
+import { isSynced, localPath } from '../../../src/store/sync/paths.ts';
+
+// Rule: the version the device computes for some bytes is the one git (and so the server) gives them.
+test('blobId equals git hash-object for empty, text and binary bytes', () => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'neo-blob-'));
+  for (const bytes of [Buffer.alloc(0), Buffer.from('<p>Héllo</p>\n'), Buffer.from([0, 255, 10, 13, 0])]) {
+    const file = path.join(dir, 'f');
+    fs.writeFileSync(file, bytes);
+    assert.equal(blobId(bytes), execFileSync('git', ['hash-object', file], { encoding: 'utf8' }).trim());
+  }
+});
+
+// Rule: only library files travel; device-only files and anything outside the copy never do.
+test('isSynced keeps library files and drops device-only and unsafe paths', () => {
+  for (const p of ['library.json', 'book-a/chapters/c1.html', 'wiki/Page.html', '.neo/marks/x.json', 'book-a/notes.html.bak']) assert.ok(isSynced(p), p);
+  for (const p of ['.neo-sync/state.json', '.git/HEAD', 'Backups/x.zip', 'Exports/a.pdf', 'neo-errors.log', 'book-a/book.json.tmp',
+    'book-a/.c1.html.icloud', 'book-a/.DS_Store', '../x', 'a/../b', '/abs', 'a//b', 'a\\b', '', 'C:/x']) assert.ok(!isSynced(p), p);
+});
+
+test('localPath joins a synced path under the root and refuses anything else', () => {
+  const root = path.join(tmpdir(), 'lib');
+  assert.equal(localPath(root, 'book-a/chapters/c1.html'), path.join(root, 'book-a', 'chapters', 'c1.html'));
+  assert.throws(() => localPath(root, '../x'), /\[store:bad_name\]/);
+});
