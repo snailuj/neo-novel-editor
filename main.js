@@ -3527,9 +3527,11 @@ function lookForUpdate() {
   return updateLook;
 }
 
-// what's on GitHub, for the fallback path and the release link
+// what's on GitHub, for the fallback path and the release link. The fork's
+// own releases, matching build.publish in package.json, so a fork install
+// never finds upstream NEO (scripts/updater-source.test.js).
 async function latestReleaseFromGitHub() {
-  const res = await fetch('https://api.github.com/repos/hughhowey/neo/releases/latest', {
+  const res = await fetch('https://api.github.com/repos/snailuj/neo-novel-editor/releases/latest', {
     headers: { 'User-Agent': 'NEO-App' }
   });
   if (!res.ok) throw new Error('GitHub API returned ' + res.status);
