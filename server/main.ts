@@ -32,7 +32,7 @@ async function main(): Promise<void> {
     log('info', 'closing', { signal });
     server.close();
     server.closeIdleConnections();
-    hoard.close().then(() => library.close()).then(() => process.exit(0), (e: unknown) => {
+    hoard.close().then(() => ops.settled()).then(() => library.close()).then(() => process.exit(0), (e: unknown) => {
       log('error', 'close.failed', { stack: e instanceof Error ? e.stack : String(e) });
       process.exit(1);
     });

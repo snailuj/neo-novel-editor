@@ -3,7 +3,8 @@
 // handlers, the server's history in place of the plugin's git layer, and a writer that sends
 // every store change through the tree. Nothing here opens a dialog or touches Electron: what
 // the plugin showed in a message box is returned, and the window shows it.
-import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1 } from '../src/generated/validators.cjs';
+import path from 'node:path';
+import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
 import { CompanionFileError } from '../src/hoard/companion/store.ts';
 import { startCompanion } from '../src/hoard/companion/main.ts';
@@ -14,21 +15,38 @@ import { PageRefused } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
+import { ownerOf } from '../src/hoard/review/owner.ts';
+import { Ripple } from '../src/hoard/ripple/engine.ts';
+import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice } from './device.ts';
 import { ApiError } from './errors.ts';
 import { GateRefused } from './history/gate.ts';
+import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
 import { treeWriter } from './writer.ts';
 
+/** A long op's answer: the job to ask after (202). */
+export interface Started { job: Pick<OpJob, 'id' | 'channel' | 'state' | 'startedAt'>; seq: number }
+
 export interface Ops {
   /** The channels served, sorted. */
   readonly channels: readonly string[];
-  /** Runs `channel` with `payload`, crediting its writes to `device`. */
-  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number }>;
+  /** Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its job. */
+  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number } | Started>;
+  /** A job a long op started, running or ended. */
+  job(id: string): OpJob;
+  /** Resolves once no job is running. */
+  settled(): Promise<void>;
 }
 
 type Handler = (payload: unknown) => unknown;
+
+/**
+ * The ops that can outrun a request, each with when it runs as a job (always, unless it
+ * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
+ */
+interface Long { check(payload: unknown): void; long(payload: unknown): boolean }
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
@@ -50,6 +68,7 @@ export async function openOps(library: OpenLibrary, options: { log: Log }): Prom
   const { tree, history, sync } = library;
   const dir = history.repo.library;
   const handlers = new Map<string, Handler>();
+  const longs = new Map<string, Long>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
   const host: ChannelHost = {
     handle(channel, fn) {
@@ -85,18 +104,55 @@ export async function openOps(library: OpenLibrary, options: { log: Log }): Prom
   signalPageChanges(pages, history.gate, { landed: () => {} }, log);
   startReview(host, marks, { layer, pages });
   startCompanion(host, layer, marks, pages, writer);
+
+  // Ripple names its files relative to the library, which is where a device's local copy holds them.
+  const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
+  const ripple = new Ripple({
+    library: () => dir, pages, marks, writer, shown, log,
+    ownerOf: (root, page) => ownerOf(root, page, log),
+    layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },
+    blame: (page) => history.blame({ page }),
+  });
+  host.handle('ripple.run', async (payload) => {
+    checked('ripple.run', validateHoardRippleRunV1, payload);
+    const summary = await ripple.run();
+    return { ...summary, said: describeRun(summary) };
+  });
+  longs.set('ripple.run', { check: (payload) => checked('ripple.run', validateHoardRippleRunV1, payload), long: () => true });
+  host.handle('ripple.ask', (payload) => ripple.ask(checked('ripple.ask', validateHoardRippleAskV1, payload)));
+  host.handle('ripple.decide', (payload) => {
+    const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
+    return ripple.decide(id, decision);
+  });
+  host.handle('ripple.overview', () => ripple.overview());
   await asDevice('server', () => recovery);
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
+  const jobs = openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf });
+
   return {
     channels,
+    job: (id) => jobs.get(id),
+    settled: () => jobs.settled(),
     async run(channel, payload, device) {
       const handler = handlers.get(channel);
       if (!handler) throw new ApiError('unknown_op', 404, `no op ${channel}`);
       // The stores read the files themselves; while a rebase may have left conflict markers they must not.
       const synced = sync.status();
       if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
+      const long = longs.get(channel);
+      if (long) {
+        try {
+          long.check(payload);
+        } catch (err) {
+          throw apiErrorOf(err, channel);
+        }
+      }
+      if (long?.long(payload)) {
+        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)));
+        return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
+      }
       const start = performance.now();
       try {
         const result = await asDevice(device, async () => handler(payload));
