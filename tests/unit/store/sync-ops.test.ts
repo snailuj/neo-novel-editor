@@ -209,3 +209,24 @@ test('queued ops survive a restart and are sent', async (t) => {
   assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['kept']);
   assert.deepEqual(again.sync.pending(), []);
 });
+
+// Rule: a server that does not serve ops (before Librarian-Moves-To-Server) costs nothing: the op runs here and its files travel as files.
+test('a server with no ops route: online calls run here, queued ones are let go as files', async (t) => {
+  const hoard = tempHoard(t);
+  const { startServer } = await import('../server/support.ts');
+  const { client } = await startServer(t, hoard);
+  const online = { on: false };
+  const { d, ops, call, localRead } = opsDevice(t, client.url, online);
+  await call('notes.add', { page: 'p', text: 'queued' });
+  assert.equal(ops.pending(), 1);
+  online.on = true;
+  assert.deepEqual(await call('notes.add', { page: 'p', text: 'now' }), { id: 'loc-2' }, 'queued behind the first');
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.deepEqual(await call('notes.add', { page: 'p', text: 'later' }), { id: 'loc-3' });
+  await d.sync.tick();
+  const server = JSON.parse((await client.get('notes/p.json')).body.toString('utf8'));
+  assert.deepEqual(server.notes.map((x: { text: string }) => x.text), ['queued', 'now', 'later']);
+  assert.deepEqual(localRead('p'), server);
+  assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
+});

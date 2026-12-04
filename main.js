@@ -26,14 +26,26 @@ const { readJSON, writeJSON, writeFileDurable } = jsonFiles;
 // pulled every 30 s (src/store/sync). Writing never waits on the server.
 let fsStore = null;
 let librarySync = null;
+let libraryOps = null;
 function libraryStore() {
   if (!fsStore || fsStore.root !== LIBRARY_DIR) {
     if (librarySync) librarySync.stop().catch((err) => logError('sync stop', err));
     librarySync = store.createSync({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), platform: process.platform });
     const folder = store.createFsStore({ root: LIBRARY_DIR, log: (source, detail) => logError(source, detail), t, platform: process.platform });
     fsStore = store.createSyncedStore(folder, librarySync);
+    // the librarian's writes (marks, page edits, verdicts) are ops on the server, queued here while it is away
+    const sync = librarySync;
+    libraryOps = store.createOpsQueue({ root: LIBRARY_DIR, sync, remote: () => sync.remote(), log: (source, detail) => logError(source, detail) });
+    sync.setAfterPush((r) => libraryOps.flush(r));
   }
   return fsStore;
+}
+// The hoard plugin's channel calls: its write channels go through the ops queue, the rest
+// answer here on the local copy.
+function routePluginCall(id, channel, payload, handler) {
+  if (id !== 'hoard') return handler(payload);
+  libraryStore();
+  return libraryOps.call(channel, payload, handler);
 }
 
 // The server's address: NEO_SERVER for a test or a one-off, else the one saved in settings.
@@ -1702,7 +1714,7 @@ ipcMain.handle('log:error', (_e, msg) => logError('renderer', msg));
 
 // plugins (plugins-main.js): plugins:list for the window, a Plugins menu,
 // and each plugin's main half (plugin:invoke, its settings, after-write)
-plugins.wire({ app, ipcMain, logError, appRoot: __dirname, readSettings: readSettingsFile, writeSettings, libraryDir: () => LIBRARY_DIR });
+plugins.wire({ app, ipcMain, logError, appRoot: __dirname, readSettings: readSettingsFile, writeSettings, libraryDir: () => LIBRARY_DIR, route: routePluginCall });
 
 // One zip of the whole library per day, keeping the last 14. Cheap insurance.
 // The store makes it, in a process of its own (backup-worker.js); only Electron can

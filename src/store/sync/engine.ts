@@ -58,6 +58,8 @@ export interface SyncStatus { pending: number; clashes: number; online: boolean 
 export interface Sync {
   readonly root: string;
   setRemote(remote: Remote | null): void;
+  /** The server, or null while none is set. */
+  remote(): Remote | null;
   /** Runs a local write, then journals what it changed under `scopes` (library paths; '' is the whole copy). */
   write<T>(scopes: string[], fn: () => Promise<T> | T): Promise<T>;
   scan(scopes?: string[]): Promise<void>;
@@ -82,6 +84,8 @@ export interface Sync {
   writeHeld<T>(fn: () => Promise<T> | T): Promise<{ out: T; touched: Touched[]; mixed: string[] }>;
   /** Holds paths again, as the ops journal lists them after a restart. */
   hold(touched: Touched[]): void;
+  /** Lets held paths go up as files after all: the server does not serve their op. */
+  unhold(touched: Touched[]): void;
   /**
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
@@ -504,6 +508,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   const sync: Sync = {
     root,
     setRemote(r) { remote = r; online = null; },
+    remote: () => remote,
     async write(scopes, fn) {
       const out = await lock(async () => {
         open();
@@ -561,6 +566,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return out;
     },
     hold(touched) { for (const t of touched) held.set(t.path, Math.max(held.get(t.path) ?? 0, t.upTo)); },
+    unhold(touched) { for (const t of touched) if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); },
     release: (touched, server, keep) => lock(() => {
       open();
       const at = new Date().toISOString();

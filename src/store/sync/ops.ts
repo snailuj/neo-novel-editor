@@ -26,6 +26,9 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'review.verdict', 'companion.quiet',
 ]);
 
+/** A server that does not serve this op: one from before Librarian-Moves-To-Server, or a channel it leaves to the device. */
+const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
+
 /** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
 const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable']);
 
@@ -81,6 +84,9 @@ function mapIds(value: unknown, ids: Record<string, string>): unknown {
 
 export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHANNELS }: OpsQueueOptions): OpsQueue {
   const file = path.join(root, SYNC_DIR, 'ops.jsonl');
+  const trace = (line: string) => {
+    try { fs.appendFileSync(path.join(root, SYNC_DIR, 'sync.log'), `${new Date().toISOString()} sync ops: ${line}\n`); } catch (err) { log('sync ops', err); }
+  };
   let queue: (QueuedOp & { sent?: { result: unknown; refused?: string } })[] | null = null;
   const ids: Record<string, string> = {};
   let next = 1;
@@ -118,6 +124,13 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   async function sendOne(r: Remote, op: QueuedOp & { sent?: { result: unknown; refused?: string } }): Promise<void> {
     if (!op.sent) {
       const out = await r.op(op.channel, mapIds(op.payload, ids));
+      if (!out.ok && notServed(out)) {
+        // what it wrote here stands, and goes up as files
+        trace(`${op.channel} is not served by the server; what it wrote here goes up as files`);
+        sync.unhold(op.touched);
+        append({ done: op.id });
+        return;
+      }
       if (!out.ok && !PERMANENT.has(out.code)) throw new SyncOffline(`${op.channel}: ${out.status} ${out.code}, sending again later`);
       op.sent = out.ok ? { result: out.result } : { result: null, refused: `${out.status} ${out.code}` };
       append({ sent: op.id, ...op.sent });
@@ -145,6 +158,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
             await sync.refresh().catch((err) => log('sync ops', err));
             return out.result;
           }
+          // run here, and its files go up as files
+          if (notServed(out)) return local(payload);
           if (PERMANENT.has(out.code)) throw new OpRefused(channel, out);
           // any other refusal: as if offline
         } catch (err) {

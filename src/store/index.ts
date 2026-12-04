@@ -12,3 +12,4 @@ export { hasBooks, insideFolder, libraryEntries, mergeLibraries, moveLibrary, po
 export { createSyncedStore, type SyncedStore } from './synced-store.ts';
 export { createSync, SYNC_DIR, type Sync, type SyncStatus, type Clash } from './sync/engine.ts';
 export { checkServer, createRemote, SyncOffline, type Remote, type ServerCheck } from './sync/remote.ts';
+export { createOpsQueue, OpRefused, QUEUED_CHANNELS, type OpsQueue } from './sync/ops.ts';
