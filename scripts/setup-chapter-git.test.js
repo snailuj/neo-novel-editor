@@ -119,8 +119,18 @@ test('with the tools in a folder whose name has a space, the applied settings st
   git(repo, ['add', '-A']);
   assert.equal(git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'base']).status, 0);
   fs.writeFileSync(chapter, html(' EDITED'));
-  const changed = git(repo, ['diff']).stdout.split('\n').filter((l) => /^[-+]</.test(l));
-  assert.deepEqual(changed, ['-<p>Paragraph 4.</p>', '+<p>Paragraph 4 EDITED.</p>']);
+  const diff = git(repo, ['diff']);
+  const changed = diff.stdout.split('\n').filter((l) => /^[-+]</.test(l));
+  // Everything that decides whether git used the textconv, so a failure says which step broke.
+  const why = () => JSON.stringify({
+    diffStatus: diff.status,
+    diffStderr: diff.stderr,
+    attr: git(repo, ['check-attr', 'diff', '--', 'book-x-1/chapters/c1.html']).stdout,
+    textconv: git(repo, ['config', '--get', 'diff.neochapter.textconv']).stdout,
+    direct: spawnSync(process.execPath, [path.join(spaced, 'neo-textconv.js'), chapter], { env, encoding: 'utf8' }),
+    gitVersion: git(repo, ['--version']).stdout,
+  }, null, 2);
+  assert.deepEqual(changed, ['-<p>Paragraph 4.</p>', '+<p>Paragraph 4 EDITED.</p>'], why());
 });
 
 test('the printed help says how to compact a chapter left lined, with the absolute script path', () => {
