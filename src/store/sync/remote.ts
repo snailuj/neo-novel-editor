@@ -44,7 +44,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       res = await fetchFn(base + route, {
         method,
         headers: { 'X-Neo-Device': device, ...init.headers },
-        body: init.body,
+        body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
