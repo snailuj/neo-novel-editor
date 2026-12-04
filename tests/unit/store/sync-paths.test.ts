@@ -20,7 +20,7 @@ test('blobId equals git hash-object for empty, text and binary bytes', () => {
 // Rule: only library files travel; device-only files and anything outside the copy never do.
 test('isSynced keeps library files and drops device-only and unsafe paths', () => {
   for (const p of ['library.json', 'book-a/chapters/c1.html', 'wiki/Page.html', '.neo/marks/x.json', 'book-a/notes.html.bak']) assert.ok(isSynced(p), p);
-  for (const p of ['.neo-sync/state.json', '.git/HEAD', 'Backups/x.zip', 'Exports/a.pdf', 'neo-errors.log', 'book-a/book.json.tmp',
+  for (const p of ['.neo-sync/state.json', '.git/HEAD', '_catalog.txt', 'Backups/x.zip', 'Exports/a.pdf', 'neo-errors.log', 'book-a/book.json.tmp', 'library.json.bak', 'book-a/book.json.bak',
     'book-a/.c1.html.icloud', 'book-a/.DS_Store', '../x', 'a/../b', '/abs', 'a//b', 'a\\b', '', 'C:/x']) assert.ok(!isSynced(p), p);
 });
 
