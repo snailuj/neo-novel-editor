@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, type Identity, type Reason, type Who } from './history/commit.ts';
+import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
 import { DEFAULT_LIBRARIAN, type Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
@@ -193,7 +193,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
       const made = await commitAll(git, repo, {
-        who: edit?.who ?? 'author', reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
+        who: edit?.who ?? whoFor(reason), reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
