@@ -5,6 +5,8 @@ import {
   validateHoardPagesCreateV1, validateHoardPagesReadV1, validateHoardPagesRenameV1, validateHoardPagesWriteV1,
 } from '../../generated/validators.cjs';
 import { checked } from '../checked.ts';
+import type { ChannelHost } from '../host.ts';
+import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { PageStore } from './store.ts';
 
@@ -16,11 +18,12 @@ import { PageStore } from './store.ts';
  * (signals.ts), not from here.
  */
 export function startPages(
-  host: NeoMainHost,
+  host: ChannelHost,
   layer: Pick<GitLayer, 'around' | 'wrote'> | undefined,
   ready: Promise<unknown> = Promise.resolve(),
+  writer?: LibraryWriter,
 ): { store: PageStore; recovery: Promise<void> } {
-  const store = new PageStore({ library: () => host.paths.library(), layer, log: host.log.bind(host) });
+  const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host) });
   host.handle('pages.list', () => store.list());
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));
   host.handle('pages.write', async (payload) => {
