@@ -203,8 +203,24 @@ test('a server that lost its index starts a new epoch, and the device resyncs fr
   const { createRemote } = await import('../../../src/store/sync/remote.ts');
   b.sync.setRemote(createRemote({ url: second.client.url, device: 'b' }));
   await b.sync.tick();
-  assert.deepEqual(b.files(), { 'y.html': 'y' });
+  // a rebuilt index has no tombstones, so x cannot be told from a file the server lost: it is sent again, never deleted here
+  assert.deepEqual(b.files(), { 'x.html': 'x', 'y.html': 'y' });
+  assert.deepEqual(await serverFiles(second.client), { 'x.html': 'x', 'y.html': 'y' });
   assert.ok(b.logs.some((l) => l.includes('epoch')));
+});
+
+// Rule: pointing a device at a different server never deletes a word here.
+test('a device moved to an empty server sends its whole copy and deletes nothing', async (t) => {
+  const first = await startServer(t, tempHoard(t));
+  const a = device(t, first.client.url);
+  await a.write('book-a/chapters/c1.html', 'words');
+  await a.sync.tick();
+  const second = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  a.sync.setRemote(createRemote({ url: second.client.url, device: 'a' }));
+  await a.sync.tick();
+  assert.deepEqual(a.files(), { 'book-a/chapters/c1.html': 'words' });
+  assert.deepEqual(await serverFiles(second.client), { 'book-a/chapters/c1.html': 'words' });
 });
 
 test('a case-only rename on the server arrives as the new name only', async (t) => {
@@ -246,4 +262,55 @@ test('routine lines go to the sync log in the sync folder, not to the problem lo
   await a.sync.tick();
   assert.deepEqual(a.logs, []);
   assert.match(fs.readFileSync(path.join(a.root, '.neo-sync', 'sync.log'), 'utf8'), /sync push: sent c\.html/);
+});
+
+/** A remote over a real one whose answers a test can replace. */
+function wrapped(real: Remote, overrides: Partial<Remote>): Remote {
+  return { url: real.url, state: () => real.state(), changes: (a, b) => real.changes(a, b), get: (p) => real.get(p), put: (p, b, v) => real.put(p, b, v), remove: (p, v) => real.remove(p, v), ...overrides };
+}
+
+// Rule: only a refusal the server will repeat forever closes an entry; anything else (a proxy's 401, a 429) leaves it to send later.
+test('a 4xx that is not a permanent refusal keeps the edit pending and its words safe', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, null, { remote: wrapped(real, { put: async () => ({ ok: false, status: 401, code: 'unknown' }) }) });
+  await a.write('c.html', 'mine');
+  await a.sync.tick();
+  assert.deepEqual(a.sync.pending(), ['c.html']);
+  assert.equal(a.sync.status().online, false);
+  a.sync.setRemote(real);
+  await a.sync.tick();
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'mine' });
+});
+
+test('a permanent refusal keeps a copy of the local bytes in the clash folder', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('Wiki/Page.html', 'a');
+  await a.sync.tick();
+  await b.write('wiki/other.html', 'words of b');
+  await b.sync.tick();
+  const [clash] = b.sync.clashes();
+  assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'words of b');
+});
+
+// Rule: a server whose seq went back (restored from a backup) is read again from the start.
+test('a server seq behind the device cursor starts a full read', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'b' });
+  const a = device(t, client.url);
+  await a.write('x.html', 'x');
+  await a.sync.tick();
+  let offset = 1000;
+  const b = device(t, null, { remote: wrapped(real, { changes: async (since, limit) => { const page = await real.changes(Math.max(0, since - offset), limit); return { ...page, seq: page.seq + offset }; } }) });
+  await b.sync.tick();
+  assert.deepEqual(b.files(), { 'x.html': 'x' });
+  offset = 0; // the server now answers with its own, lower seq
+  await a.write('y.html', 'y');
+  await a.sync.tick();
+  await b.sync.tick();
+  assert.deepEqual(b.files(), { 'x.html': 'x', 'y.html': 'y' });
 });

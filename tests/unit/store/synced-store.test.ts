@@ -43,7 +43,9 @@ test('each write method journals everything it changed before it resolves', asyn
     assert.equal(journalLines(), after, `${name}: a full scan found changes the write did not journal: ${fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).slice(after).join(' ')}`);
     if (!name.startsWith('readLibrary')) assert.ok(after > before || name === 'writeChapter clash twin', `${name} journalled nothing`);
   }
-  assert.ok(!sync.pending().some((p) => p.startsWith(id + '/')) || fs.existsSync(h.at(id)) === false);
+  assert.equal(fs.existsSync(h.at(id)), false);
+  const deleted = fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.op === 'delete');
+  assert.ok(deleted.some((e) => e.path === `${id}/book.json`), 'trashing the book journalled the delete of its files');
 });
 
 test('reads pass through without journalling', async () => {

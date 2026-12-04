@@ -5,7 +5,7 @@ import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal } from './journal.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
-import { SyncOffline, type Change, type Remote } from './remote.ts';
+import { SyncOffline, type Change, type Refused, type Remote } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
 //
@@ -21,6 +21,9 @@ import { SyncOffline, type Change, type Remote } from './remote.ts';
 // not know and the server accepts a PUT whose bytes it already holds whatever its base.
 
 export const SYNC_DIR = '.neo-sync';
+
+/** The server's refusals that sending again can never change (contract: server/tree.ts, server/http.ts). */
+const PERMANENT = new Set(['bad_path', 'case_clash', 'path_conflict', 'too_large']);
 
 /** What the device knows of one path: the server's version and the local bytes last accounted for. */
 interface FileState {
@@ -253,17 +256,26 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   /** The server copy wins: the local bytes are kept aside, the server's go in, and every entry of the path is closed. */
   function serverWins(p: string, got: { bytes: Uint8Array; version: string }, kind: 'stale' | 'deleted-here'): void {
+    // in this order, so a crash at any step leaves either the edit pending or the server copy in place
     const at = new Date().toISOString();
     const kept = keepLocal(p, at);
+    writeServerCopy(p, got);
     const latest = journal.latest(p);
     if (latest) journal.ack(p, latest.id);
-    writeServerCopy(p, got);
     record({ at, path: p, kind, version: got.version, ...(kept ? { kept } : {}) });
   }
 
   function refusedNow(p: string, upTo: number, status: number, code: string): void {
+    const at = new Date().toISOString();
+    const kept = keepLocal(p, at);
     journal.ack(p, upTo);
-    record({ at: new Date().toISOString(), path: p, kind: 'refused', code: `${status} ${code}` });
+    record({ at, path: p, kind: 'refused', code: `${status} ${code}`, ...(kept ? { kept } : {}) });
+  }
+
+  /** A refusal the server will give every time; any other 4xx (a proxy's 401, a 429) is retried later. */
+  function permanent(out: Refused): boolean {
+    if (PERMANENT.has(out.code)) return true;
+    throw new SyncOffline(`${out.status} ${out.code}: sending again later`);
   }
 
   function settle(): void {
@@ -274,6 +286,15 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   type Job = { op: 'put'; path: string; upTo: number; base: string | null; bytes: Buffer } | { op: 'delete'; path: string; upTo: number; base: string };
 
   function nextJob(tried: Set<string>): Job | null {
+    for (let again = true; again;) {
+      again = false;
+      const job = nextJobOnce(tried);
+      if (job === 'again') again = true; else return job;
+    }
+    return null;
+  }
+
+  function nextJobOnce(tried: Set<string>): Job | null | 'again' {
     for (const [p, entry] of journal.pending()) {
       if (tried.has(p)) continue;
       const known = files[p];
@@ -288,9 +309,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         return { op: 'delete', path: p, upTo: entry.id, base: known.version };
       }
       let bytes: Buffer;
-      try { bytes = fs.readFileSync(localPath(root, p)); } catch {
-        checkOne(p); // gone since its scan: journal the delete and look again
-        return nextJob(tried);
+      try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) {
+        if (!fs.existsSync(localPath(root, p))) { checkOne(p); return 'again'; } // gone since its scan: journal the delete and look again
+        // there but not readable now (locked, a sharing violation): the next push tries again
+        log('sync push', `could not read ${p}, trying it again later: ${(err as Error).message}`);
+        tried.add(p);
+        continue;
       }
       return { op: 'put', path: p, upTo: entry.id, base: known.version, bytes };
     }
@@ -322,7 +346,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           await lock(() => { if (files[p]) { files[p].version = null; dirty(); } });
           trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
           if (!retried.has(p)) { retried.add(p); tried.delete(p); }
-        } else {
+        } else if (permanent(out)) {
           await lock(() => refusedNow(p, job.upTo, out.status, out.code));
         }
       } else {
@@ -336,7 +360,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             if (got) serverWins(p, got, 'deleted-here');
             else { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); }
           });
-        } else {
+        } else if (permanent(out)) {
           await lock(() => refusedNow(p, job.upTo, out.status, out.code));
         }
       }
@@ -361,9 +385,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const live = new Set<string>();
     for (;;) {
       const page = await r.changes(since);
-      if (!full && page.epoch !== state.epoch) {
-        log('sync pull', `the server's index changed (epoch ${state.epoch} to ${page.epoch}): reading the whole library again`);
-        full = true; since = 0; live.clear();
+      const why = !full && page.epoch !== state.epoch ? `the server's index changed (epoch ${state.epoch} to ${page.epoch})`
+        : !full && page.seq < since ? `the server is at seq ${page.seq}, behind this device's ${since}`
+          : full && epoch !== null && since > 0 && page.epoch !== epoch ? `the server's index changed again (epoch ${epoch} to ${page.epoch})`
+            : null;
+      if (why) {
+        log('sync pull', `${why}: reading the whole library again`);
+        full = true; since = 0; epoch = null; live.clear();
         continue;
       }
       for (const c of page.changes) {
@@ -377,9 +405,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (!page.more) break;
     }
     if (full) {
-      // a rebuilt server index has no tombstones: a path it no longer lists is gone there
+      // A path the full listing leaves out may be one the server deleted while its index was
+      // lost, or one a different or restored server never had: the two cannot be told apart, so
+      // it is sent again as new rather than deleted here.
       await lock(() => {
-        for (const p of Object.keys(files)) if (files[p].version !== null && !live.has(p)) applyRemote(p, null);
+        for (const p of Object.keys(files)) {
+          if (files[p].version === null || live.has(p)) continue;
+          files[p].version = null;
+          if (files[p].hash === null) delete files[p];
+          else if (!journal.latest(p)) journal.append('put', p);
+        }
+        trace('sync pull', 'full read done');
         state.epoch = epoch; state.seq = since; dirty();
       });
     }
@@ -387,7 +423,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   // --- running
   let running: Promise<void> | null = null;
-  let again = false;
+  // what was asked for while running: a tick covers a push, so a tick wins
+  let wanted: (() => Promise<void>) | null = null;
   let timer: NodeJS.Timeout | null = null;
   let nudgeTimer: NodeJS.Timeout | null = null;
 
@@ -408,14 +445,23 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   function run(fn: () => Promise<void>): Promise<void> {
-    if (running) { again = true; return running; }
+    if (running) {
+      if (wanted !== tickNow) wanted = fn;
+      return running;
+    }
     running = (async () => {
       try {
-        do { again = false; await fn(); } while (again);
+        for (let next: (() => Promise<void>) | null = fn; next; next = wanted, wanted = null) await next();
       } finally { running = null; }
     })();
     return running;
   }
+
+  async function tickNow(): Promise<void> {
+    await sync.scan();
+    await guarded(async (r) => { await pushNow(r); await pullNow(r); await pushNow(r); });
+  }
+  const pushRun = () => sync.push();
 
   const sync: Sync = {
     root,
@@ -423,7 +469,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     async write(scopes, fn) {
       const out = await lock(async () => {
         open();
-        try { return await fn(); } finally { scanNow(scopes); }
+        try { return await fn(); } finally {
+          // the write itself happened: a scan that fails is logged, and the next full scan catches up
+          try { scanNow(scopes); } catch (err) { log('sync scan', err); }
+        }
       });
       sync.nudge();
       return out;
@@ -431,13 +480,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     scan: (scopes = ['']) => lock(() => { open(); scanNow(scopes); }),
     push: () => guarded(pushNow),
     pull: () => guarded(pullNow),
-    tick: () => run(async () => {
-      await sync.scan();
-      await guarded(async (r) => { await pushNow(r); await pullNow(r); await pushNow(r); });
-    }),
+    tick: () => run(tickNow),
     nudge() {
       if (!remote || nudgeTimer) return;
-      nudgeTimer = setTimeout(() => { nudgeTimer = null; run(() => sync.push()).catch((err) => log('sync push', err)); }, nudgeDelayMs);
+      nudgeTimer = setTimeout(() => { nudgeTimer = null; run(pushRun).catch((err) => log('sync push', err)); }, nudgeDelayMs);
       nudgeTimer.unref?.();
     },
     start(intervalMs = 30_000) {

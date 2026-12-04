@@ -61,3 +61,13 @@ test('a compacted file keeps only what is pending, and ids keep rising after it'
   assert.equal(openJournal(file, noLog).pending().size, 0);
   assert.ok(openJournal(file, noLog).append('put', 'a.html').id > e.id);
 });
+
+// Rule: a long time offline costs a journal the size of what is pending, not of every save.
+test('many saves of one path while nothing is acked keep the file small', () => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  for (let i = 0; i < 5000; i++) j.append('put', 'c.html');
+  assert.ok(fs.readFileSync(file, 'utf8').split('\n').length < 2100, 'compacted while entries were pending');
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['c.html']);
+  assert.equal(openJournal(file, noLog).latest('c.html')?.id, 5000);
+});

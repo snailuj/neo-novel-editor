@@ -30,26 +30,28 @@ function appendDurable(file: string, line: string): void {
 
 export function openJournal(file: string, log: Log): Journal {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const entries = new Map<string, Entry[]>();
+  // only the latest entry of each path is kept: an ack closes it when its id is covered
+  const entries = new Map<string, Entry>();
+  let lines = 0;
   let next = 1;
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
-  const lines = text.split('\n');
-  lines.forEach((raw, i) => {
+  const raws = text.split('\n');
+  raws.forEach((raw, i) => {
     if (raw.trim() === '') return;
     let line: Entry | Ack | Mark;
     try { line = JSON.parse(raw); } catch {
       // only the last line can be torn by a crash; one in the middle means damage worth hearing about
-      log('sync journal', `dropped unreadable line ${i + 1} of ${lines.length}${i < lines.length - 1 ? ' (not the last)' : ''}`);
+      log('sync journal', `dropped unreadable line ${i + 1} of ${raws.length}${i < raws.length - 1 ? ' (not the last)' : ''}`);
       return;
     }
+    lines += 1;
     if ('ack' in line) {
-      const list = entries.get(line.ack)?.filter((e) => e.id > (line as Ack).upTo) ?? [];
-      if (list.length) entries.set(line.ack, list); else entries.delete(line.ack);
+      if ((entries.get(line.ack)?.id ?? Infinity) <= line.upTo) entries.delete(line.ack);
     } else if ('op' in line) {
       next = Math.max(next, line.id + 1);
       entries.delete(line.path); // keep insertion order = order of the latest write
-      entries.set(line.path, [...(entries.get(line.path) ?? []), line]);
+      entries.set(line.path, line);
     } else if ('next' in line) next = Math.max(next, line.next);
   });
   // a torn last line has no newline: start the next append on a line of its own
@@ -60,28 +62,30 @@ export function openJournal(file: string, log: Log): Journal {
       const entry: Entry = { id: next, op, path: p, at: new Date().toISOString() };
       next += 1;
       appendDurable(file, JSON.stringify(entry) + '\n');
-      const list = entries.get(p) ?? [];
+      lines += 1;
       entries.delete(p);
-      entries.set(p, [...list, entry]);
+      entries.set(p, entry);
+      // many saves while offline: keep the file near the size of what is pending
+      if (lines > 1000 && lines > 4 * entries.size) journal.compact();
       return entry;
     },
     ack(p, upTo) {
-      const list = entries.get(p);
-      if (!list) return;
+      const entry = entries.get(p);
+      if (!entry || entry.id > upTo) return;
       appendDurable(file, JSON.stringify({ ack: p, upTo } satisfies Ack) + '\n');
-      const rest = list.filter((e) => e.id > upTo);
-      if (rest.length) entries.set(p, rest); else entries.delete(p);
+      lines += 1;
+      entries.delete(p);
     },
     pending() {
-      return new Map([...entries].map(([p, list]) => [p, list[list.length - 1]]));
+      return new Map(entries);
     },
     latest(p) {
-      const list = entries.get(p);
-      return list?.[list.length - 1];
+      return entries.get(p);
     },
     compact() {
-      const body = [JSON.stringify({ next } satisfies Mark), ...[...entries.values()].flat().map((e) => JSON.stringify(e))];
+      const body = [JSON.stringify({ next } satisfies Mark), ...[...entries.values()].map((e) => JSON.stringify(e))];
       writeFileDurable(file, body.join('\n') + '\n');
+      lines = body.length;
     },
   };
   return journal;

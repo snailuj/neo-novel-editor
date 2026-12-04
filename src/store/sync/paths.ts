@@ -6,13 +6,14 @@ import { StoreError } from '../types.ts';
 // backups, exports, the error log, the catalog (rebuilt per device, in its own language), temp
 // files, iCloud placeholders, and the spare a JSON write keeps for recovery (`*.json.bak`, each
 // device's own, rewritten on every save). An HTML `.bak` holds words a conflict kept, so it travels.
-const DEVICE_ONLY_TOP = new Set(['.neo-sync', '.git', 'Backups', 'Exports', 'neo-errors.log', '_catalog.txt']);
+// Compared folded, since a Mac or Windows disk would take `.Neo-Sync/` for `.neo-sync/`.
+const DEVICE_ONLY_TOP = new Set(['.neo-sync', '.git', 'backups', 'exports', 'neo-errors.log', '_catalog.txt']);
 
 export function isSynced(p: string): boolean {
   if (p === '' || p.includes('\\') || p.includes('\0') || p.includes(':')) return false;
   const parts = p.split('/');
   if (parts.some((s) => s === '' || s === '.' || s === '..')) return false;
-  if (DEVICE_ONLY_TOP.has(parts[0])) return false;
+  if (DEVICE_ONLY_TOP.has(parts[0].toLowerCase())) return false;
   const name = parts[parts.length - 1];
   return !(name.endsWith('.tmp') || name.endsWith('.icloud') || name.endsWith('.json.bak') || name === '.DS_Store');
 }
