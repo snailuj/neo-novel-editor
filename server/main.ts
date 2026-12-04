@@ -4,6 +4,7 @@ import { openHoardTools } from './hoard.ts';
 import { createServer } from './http.ts';
 import { createLogger } from './log.ts';
 import { openLibrary } from './library.ts';
+import { openOps } from './ops.ts';
 
 const log = createLogger();
 
@@ -15,7 +16,8 @@ async function main(): Promise<void> {
   });
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
-  const server = createServer(tree, { log, hoard });
+  const ops = await openOps(library, { log });
+  const server = createServer(tree, { log, hoard, ops });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
