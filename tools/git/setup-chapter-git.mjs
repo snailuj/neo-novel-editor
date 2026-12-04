@@ -12,6 +12,7 @@
 // .gitattributes at the repo's root, or in .git/info/attributes.
 
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -114,4 +115,7 @@ function main(argv) {
   return apply(opts);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+// Node gives import.meta.url with links resolved but argv[1] as typed, so compare real
+// paths: a script run through a symlinked folder (macOS's /var is one) is still this one.
+const realOrNull = (p) => { try { return realpathSync(p); } catch { return null; } };
+if (process.argv[1] && realOrNull(process.argv[1]) === realOrNull(fileURLToPath(import.meta.url))) process.exit(main(process.argv.slice(2)));

@@ -133,6 +133,19 @@ test('with the tools in a folder whose name has a space, the applied settings st
   assert.deepEqual(changed, ['-<p>Paragraph 4.</p>', '+<p>Paragraph 4 EDITED.</p>'], why());
 });
 
+// macOS's temp folder is behind a symlink (/var -> /private/var), so a script started by a
+// path through a link must still know it is the one being run.
+test('run by a path through a symlinked folder, the script still runs', () => {
+  const real = path.join(sandbox, 'linked-real');
+  fs.mkdirSync(real, { recursive: true });
+  for (const f of fs.readdirSync(path.dirname(SETUP))) fs.copyFileSync(path.join(path.dirname(SETUP), f), path.join(real, f));
+  const link = path.join(sandbox, 'linked');
+  fs.symlinkSync(real, link, 'junction');
+  const r = run(['--help'], path.join(link, 'setup-chapter-git.mjs'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^usage: node setup-chapter-git\.mjs/);
+});
+
 test('the printed help says how to compact a chapter left lined, with the absolute script path', () => {
   const r = run([]);
   const tools = slash(path.dirname(SETUP));
