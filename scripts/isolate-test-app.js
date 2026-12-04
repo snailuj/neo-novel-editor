@@ -187,6 +187,10 @@ function hideWindows() {
   const electron = require('electron');
   const { app } = electron;
   if (globalThis.neoTestWindowEvents) return; // already done: the patches below do not stack
+  // A test library has a server address where nothing answers (the discard port), so the
+  // launch never asks for one, writes stay journalled, and nothing leaves the machine.
+  // scripts/server-setup.e2e.js removes it to test the asking.
+  if (!('NEO_SERVER' in process.env)) process.env.NEO_SERVER = 'http://127.0.0.1:9';
   const log = process.env.NEO_TEST_WINDOW_LOG;
   // Taken before guardWrites replaces openSync: the log is outside the profile. Not appendFileSync,
   // which calls the guarded writeFileSync.

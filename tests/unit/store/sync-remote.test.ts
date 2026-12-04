@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
+import { createRemote, SyncOffline } from '../../../src/store/sync/remote.ts';
+import { startServer, tempHoard } from '../server/support.ts';
+
+const remoteFor = async (t: Parameters<typeof tempHoard>[0]) => {
+  const { client } = await startServer(t, tempHoard(t));
+  return createRemote({ url: client.url, device: 'test-device' });
+};
+
+// Rule: every answer the contract allows comes back typed; only a missing server throws.
+test('create, read, update with the version, and delete a file', async (t) => {
+  const remote = await remoteFor(t);
+  const bytes = Buffer.from('<p>one</p>');
+  const made = await remote.put('book-a/chapters/c1.html', bytes, null);
+  assert.deepEqual(made, { ok: true, version: blobId(bytes), seq: 1 });
+  const got = await remote.get('book-a/chapters/c1.html');
+  assert.equal(got?.version, blobId(bytes));
+  assert.equal(Buffer.from(got!.bytes).toString(), '<p>one</p>');
+  const two = await remote.put('book-a/chapters/c1.html', Buffer.from('<p>two</p>'), blobId(bytes));
+  assert.ok(two.ok);
+  assert.deepEqual(await remote.remove('book-a/chapters/c1.html', two.version), { ok: true, seq: 3 });
+  assert.equal(await remote.get('book-a/chapters/c1.html'), null);
+});
+
+test('a stale base comes back as stale with the current version', async (t) => {
+  const remote = await remoteFor(t);
+  const first = await remote.put('a.html', Buffer.from('a'), null);
+  assert.ok(first.ok);
+  await remote.put('a.html', Buffer.from('b'), first.version);
+  const out = await remote.put('a.html', Buffer.from('c'), first.version);
+  assert.deepEqual(out, { ok: false, status: 412, code: 'stale', version: blobId(Buffer.from('b')) });
+  const create = await remote.put('a.html', Buffer.from('d'), null);
+  assert.equal(create.ok ? 'ok' : create.code, 'stale');
+});
+
+test('a refused path comes back with its code', async (t) => {
+  const remote = await remoteFor(t);
+  await remote.put('Book/a.html', Buffer.from('a'), null);
+  const out = await remote.put('book/b.html', Buffer.from('b'), null);
+  assert.equal(out.ok ? 'ok' : `${out.status} ${out.code}`, '409 case_clash');
+});
+
+test('state and changes carry the epoch, and changes page with more', async (t) => {
+  const remote = await remoteFor(t);
+  for (const name of ['a', 'b', 'c']) await remote.put(`${name}.html`, Buffer.from(name), null);
+  const state = await remote.state();
+  assert.equal(state.seq, 3);
+  const page = await remote.changes(0, 2);
+  assert.equal(page.epoch, state.epoch);
+  assert.deepEqual(page.changes.map((c) => c.path), ['a.html', 'b.html']);
+  assert.equal(page.more, true);
+  const rest = await remote.changes(page.seq, 2);
+  assert.deepEqual(rest.changes.map((c) => c.path), ['c.html']);
+  assert.equal(rest.more, false);
+});
+
+test('a path with spaces and accents reaches the server as written', async (t) => {
+  const remote = await remoteFor(t);
+  const p = 'wiki/Café notes #1.html';
+  assert.ok((await remote.put(p, Buffer.from('x'), null)).ok);
+  assert.equal((await remote.changes(0)).changes[0].path, p);
+});
+
+test('no server answering throws SyncOffline', async () => {
+  const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', timeoutMs: 2000 });
+  await assert.rejects(remote.state(), SyncOffline);
+});

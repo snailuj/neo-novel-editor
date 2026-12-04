@@ -9,3 +9,6 @@ export {
   type ChosenFolderOptions, type Probe, type ProbeOptions, type StartupOptions, type StartupOutcome,
 } from './startup.ts';
 export { hasBooks, insideFolder, libraryEntries, mergeLibraries, moveLibrary, pocketCloudLibrary, type MoveOptions } from './move.ts';
+export { createSyncedStore, type SyncedStore } from './synced-store.ts';
+export { createSync, SYNC_DIR, type Sync, type SyncStatus, type Clash } from './sync/engine.ts';
+export { checkServer, createRemote, SyncOffline, type Remote, type ServerCheck } from './sync/remote.ts';

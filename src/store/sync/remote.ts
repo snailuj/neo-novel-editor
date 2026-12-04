@@ -1,0 +1,122 @@
+// The hoard API's file routes, as the device uses them (contract: hoard-api-stage-briefs.md).
+// Every answer the contract allows comes back as a value; a server that cannot be reached, or
+// that fails in a way a retry may cure (5xx), throws SyncOffline so the caller tries later.
+
+export interface Change { path: string; version: string | null }
+export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
+export interface Refused { ok: false; status: number; code: string; version?: string | null }
+/** `merged`: the server merged a stale send with its copy (Clashes-Merge-By-Paragraph), so its bytes are not the ones sent. */
+export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | Refused;
+export type RemoveResult = { ok: true; seq: number } | Refused;
+
+export interface Remote {
+  readonly url: string;
+  state(): Promise<{ epoch: string; seq: number }>;
+  changes(since: number, limit?: number): Promise<ChangesPage>;
+  /** null when the server has no such file. */
+  get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
+  /** `base` null creates (If-None-Match: *). */
+  put(p: string, bytes: Uint8Array, base: string | null): Promise<PutResult>;
+  remove(p: string, base: string): Promise<RemoveResult>;
+}
+
+export class SyncOffline extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'SyncOffline';
+  }
+}
+
+export interface RemoteOptions {
+  url: string;
+  device: string;
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
+
+export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
+  const base = url.replace(/\/+$/, '');
+
+  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string> } = {}): Promise<Response> {
+    let res: Response;
+    try {
+      res = await fetchFn(base + route, {
+        method,
+        headers: { 'X-Neo-Device': device, ...init.headers },
+        body: init.body as BodyInit | undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
+    }
+    if (res.status >= 500) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
+    return res;
+  }
+
+  async function json(res: Response): Promise<any> {
+    try { return await res.json(); } catch (err) { throw new SyncOffline(`unreadable JSON from ${res.url}`, { cause: err }); }
+  }
+
+  async function refused(res: Response): Promise<Refused> {
+    const body = await json(res).catch(() => ({}));
+    return { ok: false, status: res.status, code: String(body.code ?? 'unknown'), ...('version' in body ? { version: body.version } : {}) };
+  }
+
+  const ok = (res: Response) => res.status >= 200 && res.status < 300;
+
+  return {
+    url: base,
+    async state() {
+      const res = await call('GET', '/v1/state');
+      if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
+      const body = await json(res);
+      return { epoch: String(body.epoch), seq: Number(body.seq) };
+    },
+    async changes(since, limit) {
+      const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
+      if (!ok(res)) throw new SyncOffline(`GET /v1/changes: ${res.status}`);
+      const body = await json(res);
+      return { epoch: String(body.epoch), seq: Number(body.seq), changes: body.changes, more: Boolean(body.more) };
+    },
+    async get(p) {
+      const res = await call('GET', filePath(p));
+      if (res.status === 404) { await res.body?.cancel(); return null; }
+      if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
+      const version = (res.headers.get('etag') ?? '').replace(/^"|"$/g, '');
+      return { bytes: new Uint8Array(await res.arrayBuffer()), version };
+    },
+    async put(p, bytes, baseVersion) {
+      const res = await call('PUT', filePath(p), {
+        body: bytes,
+        headers: { 'Content-Type': 'application/octet-stream', ...(baseVersion === null ? { 'If-None-Match': '*' } : { 'If-Match': `"${baseVersion}"` }) },
+      });
+      if (!ok(res)) return refused(res);
+      const body = await json(res);
+      return { ok: true, version: String(body.version), seq: Number(body.seq), ...(body.merged === true ? { merged: true } : {}) };
+    },
+    async remove(p, baseVersion) {
+      const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });
+      if (!ok(res)) return refused(res);
+      const body = await json(res);
+      return { ok: true, seq: Number(body.seq) };
+    },
+  };
+}
+
+export type ServerCheck = { ok: true; server: string } | { ok: false; reason: 'bad_address' | 'unreachable' | 'not_hoard' };
+
+/** Whether a hoard API server answers at this address; the address to keep is its origin. */
+export async function checkServer(url: unknown, device: string, timeoutMs = 5000): Promise<ServerCheck> {
+  let parsed: URL;
+  try { parsed = new URL(String(url)); } catch { return { ok: false, reason: 'bad_address' }; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
+  try {
+    const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
+    if (!state.epoch || !Number.isInteger(state.seq)) return { ok: false, reason: 'not_hoard' };
+  } catch (err) {
+    return { ok: false, reason: err instanceof SyncOffline && /unreadable JSON|: [1-4]\d\d$/.test(err.message) ? 'not_hoard' : 'unreachable' };
+  }
+  return { ok: true, server: parsed.origin };
+}

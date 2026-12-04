@@ -253,7 +253,98 @@ loadLibrary().then(() => {
   // the voices load on the first ask, which on Linux can take a moment: ask
   // now, so they are there by the time Read Aloud is (#378)
   try { if (window.speechSynthesis) window.speechSynthesis.getVoices(); } catch { /* none to ask */ }
+  askForServer().catch((err) => console.error('server setup', err));
 });
+
+// SERVER ADDRESS — the library lives on a hoard server and this computer keeps a full copy.
+// Until an address is set, writing goes on and the edits wait on this computer; the question
+// comes back at each launch. Connect checks that a hoard server answers before it is kept.
+const SERVER_ERRORS = {
+  bad_address: 'That is not a web address. Enter one that starts with http:// or https://, then choose Connect.',
+  unreachable: 'No server answered at that address. Check that the server is running and that this computer can reach it, then choose Connect again.',
+  not_hoard: 'Something answered at that address, but it is not a hoard server. Check the address and its port, then choose Connect again.'
+};
+async function askForServer() {
+  if (IS_POCKET || !window.neo.syncStatus) return;
+  const status = await window.neo.syncStatus();
+  if (status.server) return;
+  showServerSetup();
+}
+function showServerSetup() {
+  const opener = document.activeElement;
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop server-setup';
+  bd.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ss-title" aria-describedby="ss-about">
+      <h2 id="ss-title"></h2>
+      <p id="ss-about"></p>
+      <form novalidate>
+        <label for="ss-url"></label>
+        <input id="ss-url" type="url" autocomplete="url" spellcheck="false" aria-describedby="ss-hint">
+        <p class="ss-hint" id="ss-hint"></p>
+        <p class="ss-error" id="ss-error" role="alert" hidden></p>
+        <p class="ss-status" id="ss-status" role="status"></p>
+        <div class="ss-buttons">
+          <button type="button" class="ss-later"></button>
+          <button type="submit" class="ss-connect btn-gold"></button>
+        </div>
+      </form>
+    </div>`;
+  // text goes in as text, never as markup
+  bd.querySelector('#ss-title').textContent = t('Connect to your library server');
+  bd.querySelector('#ss-about').textContent = t('NEO keeps your library on a hoard server and a full copy on this computer. You can write while it is not connected: your edits wait here and go up once it is.');
+  bd.querySelector('label').textContent = t('Server address');
+  bd.querySelector('#ss-hint').textContent = t('For example http://argos:8417');
+  bd.querySelector('.ss-later').textContent = t('Not now');
+  bd.querySelector('.ss-connect').textContent = t('Connect');
+  document.body.appendChild(bd);
+  const input = bd.querySelector('#ss-url');
+  const error = bd.querySelector('#ss-error');
+  const status = bd.querySelector('#ss-status');
+  const connect = bd.querySelector('.ss-connect');
+  let busy = false;
+  const close = () => {
+    bd.remove();
+    if (opener && opener.focus) opener.focus();
+  };
+  const showError = (reason) => {
+    error.textContent = t(SERVER_ERRORS[reason] || SERVER_ERRORS.unreachable);
+    error.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', 'ss-error ss-hint');
+    input.focus();
+  };
+  bd.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    connect.disabled = true;
+    error.hidden = true;
+    input.removeAttribute('aria-invalid');
+    input.setAttribute('aria-describedby', 'ss-hint');
+    status.textContent = t('Checking the server…');
+    let out;
+    try { out = await window.neo.syncConnect(input.value.trim()); } catch { out = { ok: false, reason: 'unreachable' }; }
+    busy = false;
+    connect.disabled = false;
+    status.textContent = '';
+    if (!out.ok) { showError(out.reason); return; }
+    close();
+    toast(t('Connected to {server}. Your library is syncing.', { server: out.server }));
+  });
+  bd.querySelector('.ss-later').onclick = close;
+  bd.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    if (e.key !== 'Tab') return;
+    // the keys stay in the dialog while it is open
+    const stops = [input, bd.querySelector('.ss-later'), connect].filter((el) => !el.disabled);
+    const i = stops.indexOf(document.activeElement);
+    const next = e.shiftKey ? (i <= 0 ? stops.length - 1 : i - 1) : (i === stops.length - 1 ? 0 : i + 1);
+    e.preventDefault();
+    stops[next].focus();
+  });
+  input.focus();
+}
 
 // The look the features and settings govern: at launch, and again whenever
 // Options turns a feature on or off. A feature that's off takes NEO's
