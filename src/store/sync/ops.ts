@@ -189,5 +189,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     },
     pending: () => load().length,
   };
+  // read now, so the paths of ops queued before a restart are held before the first send
+  load();
   return ops;
 }

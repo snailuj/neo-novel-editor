@@ -203,10 +203,10 @@ test('queued ops survive a restart and are sent', async (t) => {
   const again = device(t, s.url, { root: first.d.root });
   const ops = createOpsQueue({ root: again.root, sync: again.sync, remote: () => createRemote({ url: s.url, device: 'd' }), log: () => {}, channels: CHANNELS });
   again.sync.setAfterPush((r) => ops.flush(r));
-  assert.equal(ops.pending(), 1);
   online.on = true;
   await again.sync.tick();
-  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['kept']);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.id), ['srv-1'], 'the op made it, not a file send before the queue was read');
+  assert.equal(ops.pending(), 0);
   assert.deepEqual(again.sync.pending(), []);
 });
 
