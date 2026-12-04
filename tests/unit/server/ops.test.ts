@@ -4,7 +4,9 @@
 // - Librarian-Edit-Is-Paired-On-Server: a librarian page edit lands as a librarian commit of the
 //   page alone, after the pending writing, naming the device that asked;
 // - Ops-Report-Refusals: an unknown channel is 404, a body that is not JSON or that the
-//   channel's schema refuses is 400, and a page refusal is 409 with its reason.
+//   channel's schema refuses is 400, and a page refusal is 409 with its reason;
+// - Ops-Retry-Applies-Once: an op sent again with the same Idempotency-Key, even after the
+//   server restarts, is not applied again and answers what it answered first.
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -36,30 +38,43 @@ function filesUnder(dir: string, rel = ''): string[] {
   });
 }
 
-async function started(t: Parameters<typeof tempHoard>[0]) {
-  const h = tempHoard(t);
+async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<typeof tempHoard>) {
+  const h = again ?? tempHoard(t);
   const lib = path.join(h.repo, 'library');
   const seed = (rel: string, text: string) => {
     mkdirSync(path.dirname(path.join(lib, rel)), { recursive: true });
     writeFileSync(path.join(lib, rel), text);
   };
-  seed(OURS, BEFORE);
-  seed(THEIRS, BEFORE);
-  seed(`.neo/pages/${OURS}.json`, sidecar({ type: 'lore', provenance: { author: 'librarian' } }));
-  seed(`.neo/pages/${THEIRS}.json`, sidecar({ type: 'writing' }));
-  seed('book-1/chapters/c1.html', '<p>The ferry names the Harbour.</p>');
-  writeFileSync(path.join(h.repo, 'README.md'), 'a hoard');
-  git(h.repo, 'add', '-A');
-  git(h.repo, 'commit', '-q', '-m', 'seed');
+  if (!again) {
+    seed(OURS, BEFORE);
+    seed(THEIRS, BEFORE);
+    seed(`.neo/pages/${OURS}.json`, sidecar({ type: 'lore', provenance: { author: 'librarian' } }));
+    seed(`.neo/pages/${THEIRS}.json`, sidecar({ type: 'writing' }));
+    seed('book-1/chapters/c1.html', '<p>The ferry names the Harbour.</p>');
+    writeFileSync(path.join(h.repo, 'README.md'), 'a hoard');
+    git(h.repo, 'add', '-A');
+    git(h.repo, 'commit', '-q', '-m', 'seed');
+  }
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
-  const ops = await openOps(library, { log });
+  const ops = await openOps(library, { log, state: h.state });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await library.close(); });
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await ops.close();
+    await library.close();
+  };
+  t.after(stop);
   const client = clientFor(server, 'tablet');
-  const op = (channel: string, payload: unknown) => client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
-  return { h, lib, library, client, op, lines };
+  const op = (channel: string, payload: unknown, key?: string) => client.call('POST', `/v1/ops/${channel}`, {
+    body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
+  });
+  return { h, lib, library, client, op, lines, stop };
 }
 
 test('Ops-Write-Through-The-Tree: marks, pages and quiet pages written by ops leave nothing for a rescan to find', async (t) => {
@@ -131,4 +146,40 @@ test('Ops-Report-Refusals: unknown channel, bad JSON, a payload the schema refus
   assert.deepEqual([taken.status, taken.json.code, taken.json.reason], [409, 'refused', 'taken']);
   const get = await client.call('GET', '/v1/ops/marks.list');
   assert.equal(get.status, 405);
+});
+
+test('Ops-Retry-Applies-Once: a mark sent twice with one key is added once, and the retry gets the first answer', async (t) => {
+  const { op, library } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const mark = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const first = await op('marks.add', mark, 'device-a:1');
+  const seq = library.tree.currentSeq();
+  const retry = await op('marks.add', mark, 'device-a:1');
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.json, { ...first.json, replayed: true });
+  assert.equal(library.tree.currentSeq(), seq, 'the retry wrote nothing');
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 1);
+  const other = await op('marks.add', mark, 'device-a:2');
+  assert.equal(other.json.replayed, undefined);
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 2, 'a new key is a new op');
+});
+
+test('Ops-Retry-Applies-Once: a key answered before a restart is answered after it, without applying the op', async (t) => {
+  const first = await started(t);
+  const created = await first.op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' }, 'k-create');
+  assert.equal(created.status, 200);
+  await first.stop();
+  const second = await started(t, first.h);
+  const retry = await second.op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' }, 'k-create');
+  assert.equal(retry.status, 200, 'not refused as taken: the create was not run again');
+  assert.deepEqual(retry.json, { ...created.json, replayed: true });
+});
+
+test('Ops-Retry-Applies-Once: a key sent with another op is 422, and a key that is no key is 400', async (t) => {
+  const { op } = await started(t);
+  await op('companion.quiet', { page: THEIRS, quiet: true }, 'k');
+  const reused = await op('companion.quiet', { page: THEIRS, quiet: false }, 'k');
+  assert.deepEqual([reused.status, reused.json.code], [422, 'key_reused']);
+  const bad = await op('companion.quiet', { page: THEIRS, quiet: false }, 'has space');
+  assert.deepEqual([bad.status, bad.json.code], [400, 'bad_header']);
 });

@@ -4,6 +4,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import { ApiError } from './errors.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
+import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
@@ -115,7 +116,11 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
         throw new ApiError('bad_json', 400, 'the body is not valid JSON');
       }
     }
-    return { status: 200, json: await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req)) };
+    const key = req.headers['idempotency-key'];
+    if (key !== undefined && (typeof key !== 'string' || !KEY_PATTERN.test(key))) {
+      throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+    }
+    return { status: 200, json: await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req), key) };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');
