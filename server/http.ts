@@ -41,10 +41,11 @@ function etag(value: string | string[] | undefined): string | undefined {
   return value.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function preconditions(req: IncomingMessage): { ifMatch?: string; ifNoneMatch?: string } {
+function preconditions(req: IncomingMessage): { ifMatch?: string; ifNoneMatch?: string; device?: string } {
   const none = req.headers['if-none-match'];
   if (none !== undefined && none !== '*') throw new ApiError('bad_header', 400, 'If-None-Match accepts only *');
-  return { ifMatch: etag(req.headers['if-match']), ifNoneMatch: none };
+  const device = req.headers['x-neo-device'];
+  return { ifMatch: etag(req.headers['if-match']), ifNoneMatch: none, ...(typeof device === 'string' && device !== '' ? { device } : {}) };
 }
 
 function decodePath(rest: string): string {
