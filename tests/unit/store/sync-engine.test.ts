@@ -32,7 +32,7 @@ test('an offline write lands in the copy and the journal, and is sent once a ser
 // Rule: writing never waits on the server, even one that never answers.
 test('a write resolves while a send is stuck on a server that never answers', async (t) => {
   const hang = new Promise<never>(() => {});
-  const stuck: Remote = { url: 'http://stuck', state: () => hang, changes: () => hang, get: () => hang, put: () => hang, remove: () => hang };
+  const stuck: Remote = { url: 'http://stuck', state: () => hang, changes: () => hang, get: () => hang, put: () => hang, remove: () => hang, op: () => hang };
   const a = device(t, null, { remote: stuck });
   await a.write('a.html', 'one');
   const sending = a.sync.push();
@@ -266,7 +266,7 @@ test('routine lines go to the sync log in the sync folder, not to the problem lo
 
 /** A remote over a real one whose answers a test can replace. */
 function wrapped(real: Remote, overrides: Partial<Remote>): Remote {
-  return { url: real.url, state: () => real.state(), changes: (a, b) => real.changes(a, b), get: (p) => real.get(p), put: (p, b, v) => real.put(p, b, v), remove: (p, v) => real.remove(p, v), ...overrides };
+  return { url: real.url, state: () => real.state(), changes: (a, b) => real.changes(a, b), get: (p) => real.get(p), put: (p, b, v) => real.put(p, b, v), remove: (p, v) => real.remove(p, v), op: (c, x) => real.op(c, x), ...overrides };
 }
 
 // Rule: only a refusal the server will repeat forever closes an entry; anything else (a proxy's 401, a 429) leaves it to send later.

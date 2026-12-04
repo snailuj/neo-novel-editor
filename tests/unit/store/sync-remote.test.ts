@@ -30,7 +30,7 @@ test('a stale base comes back as stale with the current version', async (t) => {
   assert.ok(first.ok);
   await remote.put('a.html', Buffer.from('b'), first.version);
   const out = await remote.put('a.html', Buffer.from('c'), first.version);
-  assert.deepEqual(out, { ok: false, status: 412, code: 'stale', version: blobId(Buffer.from('b')) });
+  assert.deepEqual(out, { ok: false, status: 412, code: 'stale', version: blobId(Buffer.from('b')), message: 'the base version is not the current version' });
   const create = await remote.put('a.html', Buffer.from('d'), null);
   assert.equal(create.ok ? 'ok' : create.code, 'stale');
 });
