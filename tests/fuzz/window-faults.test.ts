@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
-import { failOnce } from './lib/device-disk.ts';
+import { failOnce, lockFile } from './lib/device-disk.ts';
 import { wrote } from './lib/gone.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, fails, limited, played, type Script } from './lib/play.ts';
@@ -15,7 +15,8 @@ import { rest, settle } from './lib/settle.ts';
 import { addChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
 import { closes } from './lib/window-leave.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, redo, reopen, savePlace, shown, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
+import { sidePath, type SideName } from './lib/window-sides.ts';
+import { chaptersIn, deleteChapter, footnoteOut, look, mergeUp, redo, reopen, savePlace, shown, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
@@ -55,11 +56,12 @@ const story = ({ theirs, pulled, reopens, mine }: Story): Script => async (run) 
 
 const last = (w: Win) => chaptersIn(w).at(-1)!;
 /** The last paragraph goes to a chapter of its own. */
-async function splitAt(w: Win, id: string): Promise<void> {
+function cutAtEnd(w: Win, id: string): [string, string] {
   const at = w.pages.get(id)!.lastIndexOf('<p>');
   assert.ok(at > 0);
-  await split(w, id, [w.pages.get(id)!.slice(0, at), w.pages.get(id)!.slice(at)]);
+  return [w.pages.get(id)!.slice(0, at), w.pages.get(id)!.slice(at)];
 }
+const splitAt = (w: Win, id: string) => split(w, id, cutAtEnd(w, id));
 const splits = (w: Win) => splitAt(w, last(w));
 const splits0 = (w: Win) => splitAt(w, chaptersIn(w)[0]);
 const deletes = (w: Win) => deleteChapter(w, last(w));
@@ -457,3 +459,25 @@ const redoesOver = (held: boolean): Script => async (run) => {
 test('Redo-Takes-Out-What-Came-In-During-The-Undo: a note and a chapter arrive by the look the undo\'s own save made', limit, () =>
   fails(['Hidden-Words', 'Lost-Words', 'Unlisted-Chapter'], redoesOver(true), null));
 test('twin: nothing held the undo\'s save back', limit, () => clean(redoesOver(false), null));
+
+/** The disk refuses a list beside the book for a while; the window closes before it is well again. */
+const listRefusedAtClose = (name: SideName, refused: boolean): Script => async (run) => {
+  const { A } = run.world.devices;
+  run.steps.push('1. A has a book open');
+  const [first] = await sharedBook(run, A, 'book-a', 2);
+  await adds(run, A, first);
+  await rest(run);
+  const w = reopen(run, A, 'book-a')!;
+  const lock = refused ? lockFile(fileOf(A, sidePath('book-a', name)), 'EBUSY') : null;
+  if (name === 'darlings') await footnoteOut(w, chaptersIn(w)[0], cutAtEnd(w, chaptersIn(w)[0]));
+  else await stick(w, last(w), mintFor(run, 'A')());
+  await closes(w);
+  if (lock) assert.ok(lock.stopped() > 1, 'the flush of the close was refused too');
+  lock?.release();
+  await settle(run);
+};
+// app/saving.js:284 keeps chapters in Unsaved/ as the window closes; a list still owed (app/cards.js:2732) is kept in memory alone, so it goes with the app
+for (const name of ['darlings', 'stickies'] as const) {
+  test(`Refused-List-Lost-At-Close: ${name} that the disk refuses are in no file once the window is closed`, limit, () => fails(['Lost-Words'], listRefusedAtClose(name, true), null));
+  test(`twin: the disk takes ${name}`, limit, () => clean(listRefusedAtClose(name, false), null));
+}

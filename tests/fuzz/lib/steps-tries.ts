@@ -60,9 +60,10 @@ const addNote: Adds = async (w) => {
 const addDarling: Adds = async (w) => {
   const id = lastOf(w);
   const page = w.pages.get(id)!;
-  const at = page.lastIndexOf('<p>');
+  // a page with no paragraph goes whole
+  const at = Math.max(0, page.lastIndexOf('<p>'));
   detail(w.run, `${w.d.name} deletes the footnote ${wordsIn(page.slice(at)).join()} of ${id}, which goes to Darlings`);
-  return footnoteOut(w, id, [page.slice(0, at), page.slice(at)]);
+  return footnoteOut(w, id, [page.slice(0, at) || '<p><br></p>', page.slice(at)]);
 };
 /** app/core.js writeLibrary, :293: the whole object goes down each time, and one that failed waits for the next change. */
 function addToLibrary(held: LibraryRecord): Adds {
