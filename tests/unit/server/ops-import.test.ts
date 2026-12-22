@@ -350,7 +350,7 @@ test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job
   assert.equal(first.status, 202, JSON.stringify(first.json));
   const running = await send();
   assert.deepEqual([running.status, running.json.job.id, running.json.replayed], [202, first.json.job.id, true], 'a retry while it runs gets the same job');
-  for (let i = 0; i < 500 && (await client.call('GET', `/v1/ops/jobs/${first.json.job.id}`)).json.state === 'running'; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 500 && (await client.call('GET', `/v1/ops/jobs/${first.json.job.id}`)).json.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   const ended = await send();
   assert.deepEqual([ended.status, ended.json.job.id, ended.json.replayed], [202, first.json.job.id, true], 'and so does one after it ended');
   const preview = await op('wiki.import', { ...payload, apply: false });
