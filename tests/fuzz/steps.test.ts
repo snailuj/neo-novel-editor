@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createFile, newRun } from './lib/run.ts';
+import { createFile, newRun, say, viaStore } from './lib/run.ts';
 import { stepClash, stepOutside } from './lib/steps-sync.ts';
 import { settle } from './lib/settle.ts';
 
@@ -80,6 +80,14 @@ test('a write\'s step names the words it wrote, so a lost word leads back to its
       const written = [...run.ledger.written].filter(([, p]) => p === path).map(([word]) => word);
       assert.ok(written.length >= 2, `${path}: more than one word, so a list that stops at the first shows`);
       assert.deepEqual(line.match(/w[ABO]\d+[a-z]/g), written, line);
+    }
+    // later edits of a file that has words already: only the new ones are named
+    for (let n = 0; n < 8; n += 1) {
+      const known = run.ledger.written.size;
+      say(run, 'A edits notes.md');
+      await viaStore(run, run.world.devices.A, 'notes.md');
+      const added = [...run.ledger.written.keys()].slice(known);
+      assert.deepEqual(run.steps.at(-1)!.match(/w[ABO]\d+[a-z]/g) ?? [], added, run.steps.at(-1));
     }
   });
 });
