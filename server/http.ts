@@ -7,7 +7,7 @@ import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
 import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
-import type { Tree } from './tree.ts';
+import type { Preconditions, Tree } from './tree.ts';
 
 export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops }
 
@@ -43,11 +43,22 @@ function etag(value: string | string[] | undefined): string | undefined {
   return value.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function preconditions(req: IncomingMessage): { ifMatch?: string; ifNoneMatch?: string } {
+function preconditions(req: IncomingMessage): Preconditions {
   const none = req.headers['if-none-match'];
   if (none !== undefined && none !== '*') throw new ApiError('bad_header', 400, 'If-None-Match accepts only *');
-  return { ifMatch: etag(req.headers['if-match']), ifNoneMatch: none };
+  const device = req.headers['x-neo-device'];
+  const saveId = req.headers['idempotency-key'];
+  if (saveId !== undefined && (typeof saveId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(saveId))) {
+    throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+  }
+  return {
+    ifMatch: etag(req.headers['if-match']), ifNoneMatch: none, ...(saveId === undefined ? {} : { saveId }),
+    ...(typeof device === 'string' && device !== '' ? { device } : {}),
+  };
 }
+
+/** No ETag for a save sent again whose file is gone since. */
+const etagOf = (version: string | null): Record<string, string> => (version === null ? {} : { ETag: `"${version}"` });
 
 function decodePath(rest: string): string {
   try {
@@ -142,7 +153,7 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
     if (method === 'PUT') {
       const pre = preconditions(req);
       const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
-      return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
+      return { status: 200, json: result, headers: etagOf(result.version) };
     }
     if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match']), deviceOf(req)) };
     throw methodNotAllowed();
