@@ -141,7 +141,7 @@ test('after a crash the engine hears no answer, on that call or any later one', 
   const swallowing = async () => { try { await remote.get('a'); } catch { /* as an engine that logs and goes on */ } went += 1; };
   await assert.rejects(orCrash(link, swallowing), DeviceCrash);
   assert.equal(remote.isDead(), true);
-  const later = await Promise.race([remote.get('b').then(() => 'answered'), new Promise((r) => { setTimeout(() => r('silent'), 20); })]);
+  const later = await Promise.race([remote.get('b').then(() => 'answered'), new Promise((resolve) => { setTimeout(() => resolve('silent'), 20); })]);
   assert.deepEqual([went, later, calls], [0, 'silent', 1]);
 });
 
