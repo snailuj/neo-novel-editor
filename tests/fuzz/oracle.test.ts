@@ -36,6 +36,7 @@ test('a word quoted only in a mark anchor is counted apart from one kept as a pr
   assert.equal(verdict.counts.keptOnServer, 2);
   assert.equal(verdict.counts.anchorOnly, 1);
   assert.equal(verdict.counts.duplicatedOnPage, 1);
+  assert.deepEqual(verdict.duplicated, [{ token: 'wA3s', path: 'book-a/chapters/c1.html' }]);
   assert.equal(verdict.counts.lost, 0);
 });
 

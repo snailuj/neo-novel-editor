@@ -36,6 +36,8 @@ export interface Findings {
   violations: string[];
   /** Words already reported lost, so each is reported once. */
   lost: Set<string>;
+  /** Each doubled word, with the settle point that first showed it. */
+  duplicated: Map<string, string>;
   counts: Counts | null;
 }
 
@@ -49,6 +51,9 @@ async function check(run: Run, found: Findings): Promise<void> {
     if (found.lost.has(token)) continue;
     found.lost.add(token);
     found.violations.push(`step ${step}: lost ${token}, written to ${p}`);
+  }
+  for (const { token, path: p } of verdict.duplicated) {
+    if (!found.duplicated.has(token)) found.duplicated.set(token, `step ${step}: ${token} stands twice on ${p}`);
   }
   found.counts = verdict.counts;
 }

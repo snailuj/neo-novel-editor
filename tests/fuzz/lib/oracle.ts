@@ -35,7 +35,9 @@ export interface Counts {
   duplicatedOnPage: number;
 }
 
-export interface Verdict { counts: Counts; lost: { token: string; path: string }[] }
+export interface Owed { token: string; path: string }
+/** `duplicated` is not a loss: it is reported so that a merge which doubles words shows. */
+export interface Verdict { counts: Counts; lost: Owed[]; duplicated: Owed[] }
 
 const union = (trees: Files[]): Set<string> => new Set(trees.flatMap((tree) => [...tree.values()].flatMap((b) => wordsIn(b.toString('utf8')))));
 
@@ -66,13 +68,14 @@ export function classify(ledger: Ledger, server: Files, kept: Files[]): Verdict 
   const unquotedWords = new Set([...server].flatMap(([p, b]) => wordsIn(unquoted(p, b.toString('utf8')))));
   const onDevice = union(kept);
   const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0 };
-  const lost: Verdict['lost'] = [];
+  const lost: Owed[] = [];
+  const duplicated: Owed[] = [];
   for (const [word, p] of ledger.written) {
     if (ledger.removed.has(word)) continue;
     const times = pages.get(p)?.get(word) ?? 0;
     if (times > 0) {
       counts.onPage += 1;
-      if (times > 1) counts.duplicatedOnPage += 1;
+      if (times > 1) duplicated.push({ token: word, path: p });
     } else if (anywhere.has(word)) {
       counts.keptOnServer += 1;
       if (!unquotedWords.has(word)) counts.anchorOnly += 1;
@@ -83,7 +86,8 @@ export function classify(ledger: Ledger, server: Files, kept: Files[]): Verdict 
       lost.push({ token: word, path: p });
     }
   }
-  return { counts, lost };
+  counts.duplicatedOnPage = duplicated.length;
+  return { counts, lost, duplicated };
 }
 
 /** Where each device's copy differs from the server's: paths first as the server has them, then extras. */

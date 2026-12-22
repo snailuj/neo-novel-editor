@@ -20,6 +20,8 @@ export interface Result {
   steps: string[];
   ok: boolean;
   violations: string[];
+  /** Doubled words; not violations. */
+  duplicated: string[];
   counts: Counts;
   events: Events;
   ms: number;
@@ -64,7 +66,7 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
   const started = performance.now();
   const world = await openWorld();
   const run: Run = { rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0, events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0 } };
-  const found: Findings = { violations: [], lost: new Set(), counts: null };
+  const found: Findings = { violations: [], lost: new Set(), duplicated: new Map(), counts: null };
   let events: Events;
   try {
     await drive(run, found, stepTimeoutMs);
@@ -77,7 +79,7 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
     await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`closing: ${err.message}`));
   }
   return {
-    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations,
+    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations, duplicated: [...found.duplicated.values()],
     counts: found.counts ?? NO_COUNTS, events, ms: Math.round(performance.now() - started),
   };
 }
