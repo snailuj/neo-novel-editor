@@ -1,7 +1,7 @@
 // The librarian's watcher on the main side: hoard's companion, driven by the chapters the
 // writer leaves instead of by polling files. The window hands over a chapter's HTML as it
 // was when the writer came to it and as last saved; the paragraphs that are new are
-// searched for the pages of both trees (wiki/ and sources/, listed by the page store) by
+// searched for the pages of every tree (as the page store lists them) by
 // bare name (mentions.ts), and each page the chapter has not been told about yet gets
 // one librarian comment on its first mention. The chapter's own findings are the record
 // of what it has been told (finding.ts), so a page is flagged once per chapter, however
@@ -17,13 +17,14 @@ import type { HoardCompanionV1 } from '../../generated/hoard-companion-v1.js';
 import type { Mark } from '../../generated/hoard-marks-v1.js';
 import { validateHoardCompanionV1, validateHoardPageV1 } from '../../generated/validators.cjs';
 import { isMapping } from '../../librarian/frontmatter.ts';
+import { isHtmlNote, noteProperties } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { oneName, writeWhole } from '../files.ts';
 import { paragraphTexts } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
 import { MarkFileError, type MarkStore, pageSidecarPath, sidecarPath } from '../marks/store.ts';
-import { parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
+import { byPreference, parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
 import { newParagraphs } from './delta.ts';
 import { findingWords, reported } from './finding.ts';
 import { mentionsIn, type WikiPage } from './mentions.ts';
@@ -83,6 +84,14 @@ const RACY_MS = 2_000;
 type Listed = { id: string; tree: Tree; title: string };
 
 const randomId = () => `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** The properties a page's sidecar holds, or an ordinary HTML note's own; {} for a file with none. */
+function propertiesIn(file: string): Record<string, unknown> {
+  const text = readFileSync(file, 'utf8');
+  if (file.endsWith('.html')) return isHtmlNote(text) ? noteProperties(text) : {};
+  const page = JSON.parse(text) as unknown;
+  return validateHoardPageV1(page) && isMapping(page.frontmatter) ? page.frontmatter : {};
+}
 
 const strings = (value: unknown): string[] =>
   (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
@@ -232,25 +241,23 @@ export class Companion {
     return err;
   }
 
-  // The pages of both trees, wiki first, with the aliases and draft status their sidecars give
-  // them. A wiki page wins a name over a source (as a link does): a source whose title is a
-  // wiki page's title or alias is left out, and mentions.ts keeps the first holder of any
-  // other name, which is the wiki's. This is done before the quiet pages are dropped, so
+  // The pages of every tree in the order a link prefers them, with the aliases and draft
+  // status their properties give them. A wiki page wins a name over a source (as a link
+  // does): a page whose title an earlier tree holds as a title or alias is left out, and
+  // mentions.ts keeps the first holder of any other name, which is the earlier tree's. This is done before the quiet pages are dropped, so
   // quieting a wiki page does not hand its name to the source.
   async #pages(): Promise<WikiPage[]> {
     const listed = await this.#listed();
-    const rank = (tree: Tree) => (tree === 'wiki' ? 0 : 1);
-    const pages = [...listed]
-      .sort((a, b) => rank(a.tree) - rank(b.tree) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      .map(({ id, tree, title }) => ({ tree, page: { id, title, ...this.#frontmatter(id) } }));
-    const taken = new Set<string>();
-    for (const { tree, page } of pages) if (tree === 'wiki') for (const name of [page.title, ...page.aliases]) taken.add(key(name));
-    return pages.filter(({ tree, page }) => tree === 'wiki' || !taken.has(key(page.title))).map(({ page }) => page);
+    const pages = [...listed].sort(byPreference).map(({ id, tree, title }) => ({ tree, page: { id, title, ...this.#frontmatter(id) } }));
+    // each name an earlier tree holds, a page's own tree not among them
+    const taken = new Map<string, Tree>();
+    for (const { tree, page } of pages) for (const name of [page.title, ...page.aliases]) if (!taken.has(key(name))) taken.set(key(name), tree);
+    return pages.filter(({ tree, page }) => taken.get(key(page.title)) === tree).map(({ page }) => page);
   }
 
   // Pages are added, renamed and removed only in folders, so a folder whose time has not
   // moved holds the same pages. Every folder on the way to a listed page is checked, the
-  // two trees' roots even when absent. Page bodies and sidecars are not in this: only a
+  // trees' roots even when absent. Page bodies and sidecars are not in this: only a
   // page's id and title are used.
   async #listed(): Promise<Listed[]> {
     const now = this.#o.clock ?? Date.now;
@@ -285,26 +292,21 @@ export class Companion {
     return true;
   }
 
+  // A page's sidecar, or for one with none its own file, where an ordinary HTML note keeps
+  // its properties.
   #frontmatter(id: string): { aliases: string[]; pantsing: boolean } {
-    const file = path.join(this.#o.library(), '.neo', 'pages', ...`${id}.json`.split('/'));
-    let stamp = '';
-    try {
-      const s = statSync(file);
-      stamp = `${s.mtimeMs}:${s.size}`;
-    } catch {
-      return { aliases: [], pantsing: false };
-    }
+    const file = [path.join(this.#o.library(), '.neo', 'pages', ...`${id}.json`.split('/')), path.join(this.#o.library(), ...id.split('/'))]
+      .find((f) => stampOf(f) !== '');
+    if (!file) return { aliases: [], pantsing: false };
+    const stamp = stampOf(file);
     const known = this.#meta.get(file);
     if (known && known.stamp === stamp) return known;
     let meta = { stamp, aliases: [] as string[], pantsing: false };
     try {
-      const page = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-      if (validateHoardPageV1(page) && isMapping(page.frontmatter)) {
-        const fm = page.frontmatter as Record<string, unknown>;
-        meta = { stamp, aliases: strings(fm['aliases']), pantsing: fm['draft_status'] === 'pantsing' };
-      }
+      const fm = propertiesIn(file);
+      meta = { stamp, aliases: strings(fm['aliases']), pantsing: fm['draft_status'] === 'pantsing' };
     } catch (err) {
-      this.#o.log('warn', 'companion: a page sidecar does not read, so its page has no aliases', { file, why: String(err) });
+      this.#o.log('warn', 'companion: a page\'s properties do not read, so it has no aliases', { file, why: String(err) });
     }
     this.#meta.set(file, meta);
     return meta;

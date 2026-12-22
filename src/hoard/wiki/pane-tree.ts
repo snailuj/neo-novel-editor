@@ -11,7 +11,7 @@
 // the pane already.
 import { claim } from '../keys.ts';
 import { renamePage, type PagesWindow } from '../pages/window.ts';
-import { titleOf, type Tree } from '../pages/identity.ts';
+import { titleOf, type Tree, VAULT_TREES } from '../pages/identity.ts';
 import {
   buildTree, CLOSED, explain, folderOf, foldersIn, judge, newPageHtml, place, sharedReads, step, visibleRows,
   type Ask, type Editor, type EditorEvent, type Folder, type Listed, type Row,
@@ -153,7 +153,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     const pending = at.state === 'pending';
     const err = at.state === 'open' ? at.error : null;
     const name = ask.op === 'new' ? '' : entries.find((e) => e.id === ask.id)?.title ?? ask.id;
-    const tree: Tree = ask.op === 'new' ? ask.tree : (ask.id.startsWith('sources/') ? 'sources' : 'wiki');
+    const tree: Tree = ask.op === 'new' ? ask.tree : (ask.id.slice(0, ask.id.indexOf('/')) as Tree);
     label.textContent = ask.op === 'rename' ? `New title for “${name}”`
       : ask.op === 'move' ? `Folder in ${tree} to move “${name}” to`
       : `Title of the new page in ${place(ask.tree, ask.folder)}`;
@@ -209,7 +209,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         line.append(count);
       } else {
         if (r.key === shownId) name.setAttribute('aria-current', 'page');
-        for (const [kind, text] of [['rename', 'Rename'], ['move', 'Move']] as const) {
+        for (const [kind, text] of VAULT_TREES.has(r.tree) ? [] : [['rename', 'Rename'], ['move', 'Move']] as const) {
           const act = button(`hoard-tree-act hoard-tree-${kind}`, text);
           act.setAttribute('aria-label', `${text} ${r.name}`);
           act.dataset['act'] = kind;
@@ -407,10 +407,10 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     dispatch({ type: 'start', ask: { op, id: key, value: op === 'rename' ? entry.title : folderOf(entry.path) } });
   };
 
-  // the folder of the row the writer is on, else the top of wiki
+  // the folder of the row the writer is on, else (a vault's folder too) the top of wiki
   const folderHere = (): { tree: Tree; folder: string } => {
     const r = rows.find((x) => x.key === active);
-    if (!r) return { tree: 'wiki', folder: '' };
+    if (!r || VAULT_TREES.has(r.tree)) return { tree: 'wiki', folder: '' };
     return { tree: r.tree, folder: r.kind === 'folder' ? r.path : folderOf(r.path) };
   };
 

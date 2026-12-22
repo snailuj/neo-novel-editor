@@ -50,8 +50,8 @@ export interface NoteBlock {
   text: string;
   /** How many lists it is in. */
   depth: number;
-  /** In a numbered list. */
-  numbered: boolean;
+  /** Its number in a numbered list, or null. */
+  number: number | null;
   /** In a quotation, whatever its kind. */
   quoted: boolean;
   /** The kind of callout it is in (data-callout on the blockquote); '' for none. */
@@ -70,7 +70,7 @@ const SILENT = new Set(['script', 'style', 'template', 'title', 'noscript']);
 /** Elements that end when the next of their kind opens, their end tag being optional. */
 const SELF_ENDING = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th']);
 
-interface Open { tag: string; at: number; callout: string }
+interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
 
 function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
@@ -97,7 +97,7 @@ function blockFrom(html: string, from: number, to: number, stack: readonly Open[
   const lists = stack.filter((o) => o.tag === 'ul' || o.tag === 'ol');
   return {
     kind: kindIn(stack), start, end: start + inner.length, inner, text,
-    depth: lists.length, numbered: lists.at(-1)?.tag === 'ol',
+    depth: lists.length, number: lists.at(-1)?.tag === 'ol' ? lists.at(-1)!.items : null,
     quoted: stack.some((o) => o.tag === 'blockquote'),
     callout: stack.findLast((o) => o.callout)?.callout ?? '',
     row: stack.findLast((o) => o.tag === 'tr')?.at ?? -1,
@@ -107,7 +107,9 @@ function blockFrom(html: string, from: number, to: number, stack: readonly Open[
 function enter(stack: Open[], tag: string, attrs: string, at: number): void {
   if (stack.at(-1)?.tag === 'p') stack.pop();
   if (SELF_ENDING.has(tag) && stack.at(-1)?.tag === tag) stack.pop();
-  if (tag !== 'hr') stack.push({ tag, at, callout: tag === 'blockquote' ? attr(attrs, 'data-callout') ?? '' : '' });
+  const list = stack.at(-1);
+  if (tag === 'li' && list) list.items++;
+  if (tag !== 'hr') stack.push({ tag, at, items: 0, callout: tag === 'blockquote' ? attr(attrs, 'data-callout') ?? '' : '' });
 }
 
 function leave(stack: Open[], tag: string): void {
@@ -162,9 +164,17 @@ export function appendParagraph(html: string, inner: string): string {
   return `${head}\n<p>${inner}</p>\n${html.slice(close)}`;
 }
 
+/** A new note: its properties in the head (a dotted name for a nested one), then a heading and its paragraphs, each on its own line. */
+export function newNote(title: string, props: readonly (readonly [name: string, value: string])[], body: readonly string[]): string {
+  const metas = props.map(([name, value]) => `<meta name="${escapeAttr(name)}" content="${escapeAttr(value)}">`);
+  return ['<!doctype html>', '<meta charset="utf-8">', `<title>${escapeHtml(title)}</title>`, ...metas, '<body>', `<h1>${escapeHtml(title)}</h1>`, ...body, '</body>', ''].join('\n');
+}
+
 // ---- links -------------------------------------------------------------------------------
 
 const LINK = /<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi;
+
+const LINK_OR_TOPIC = /<(?:a|link)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
 
 /** The file a link to another note names, relative to the note, and its #fragment; null for any other link. */
 export function noteHref(href: string): { file: string; anchor: string } | null {
@@ -183,6 +193,22 @@ export function noteHref(href: string): { file: string; anchor: string } | null 
 }
 
 const nameOf = (file: string) => file.slice(file.lastIndexOf('/') + 1).replace(/\.(?:html|md)$/i, '');
+
+/** The path in the library of a file that the note at `from` names relative to itself. */
+export function pathFrom(from: string, file: string): string {
+  const out = from.split('/').slice(0, -1);
+  for (const step of file.split('/')) {
+    if (step === '..') out.pop();
+    else if (step && step !== '.') out.push(step);
+  }
+  return out.join('/');
+}
+
+/** The paths in the library of the notes that the one at `from` links to, its topics among them. */
+export function noteLinks(from: string, html: string): string[] {
+  const hrefs = [...html.matchAll(LINK_OR_TOPIC)].map((m) => attr(m[1]!, 'href') ?? '');
+  return hrefs.flatMap((href) => noteHref(href)?.file ?? []).map((file) => pathFrom(from, file));
+}
 
 /** A block's inner HTML with each link to a note as the [[link]] it stands for. */
 export function linksAsWiki(inner: string): string {
@@ -269,7 +295,7 @@ function blockMarkdown(b: NoteBlock, opensCallout: boolean): string {
   const words = inlineMarkdown(b.inner);
   if (b.kind === 'cell') return `| ${words} |`;
   const quote = b.quoted ? `> ${opensCallout ? `[!${b.callout}] ` : ''}` : '';
-  if (b.kind === 'li') return `${quote}${'  '.repeat(Math.max(0, b.depth - 1))}${b.numbered ? '1.' : '-'} ${words}`;
+  if (b.kind === 'li') return `${quote}${'  '.repeat(Math.max(0, b.depth - 1))}${b.number === null ? '-' : `${b.number}.`} ${words}`;
   return b.kind === 'p' || b.kind === 'quote' ? quote + words : `${quote}${'#'.repeat(Number(b.kind[1]))} ${words}`;
 }
 

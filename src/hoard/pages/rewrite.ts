@@ -5,10 +5,9 @@
 // fenced code (wiki/convert.ts), so they are left alone. A target that markup splits
 // (`[[<b>Old</b>]]`) cannot be replaced without unbalancing the tags, so it is counted and
 // left. Pure: the caller says which targets resolve to the renamed page.
+import { ENTITIES, escapeHtml, isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
 
-// Named entities as html.ts reads them, so offsets agree with the window's textContent.
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 const ENTITY = /^&(#x[0-9a-f]+|#\d+|[a-z]+);/i;
 const PARAGRAPH = /<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi;
 const CODE_CLASS = /\bclass\s*=\s*(?:"[^"]*\bwiki-code\b[^"]*"|'[^']*\bwiki-code\b[^']*')/i;
@@ -49,8 +48,6 @@ export function textUnits(inner: string): { text: string; start: number[]; end: 
   return { text, start, end };
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;');
-
 interface Found {
   pIdx: number;
   /** Where the paragraph's inner HTML begins in the file. */
@@ -66,13 +63,18 @@ interface Found {
   title: string;
 }
 
+/** Every <p> of a page or chapter, and every block of an ordinary HTML note. */
+function paragraphsOf(html: string): { innerAt: number; inner: string; code: boolean }[] {
+  if (isHtmlNote(html)) return noteBlocks(html).map((b) => ({ innerAt: b.start, inner: b.inner, code: b.kind === 'code' }));
+  return [...html.matchAll(PARAGRAPH)].map((p) => ({ innerAt: p.index + p[0].indexOf('>') + 1, inner: p[2]!, code: CODE_CLASS.test(p[1] ?? '') }));
+}
+
 function* found(html: string, retarget: Retarget): Generator<Found> {
   const pattern = new RegExp(WIKILINK.source, 'gud');
   let pIdx = -1;
-  for (const p of html.matchAll(PARAGRAPH)) {
+  for (const { innerAt, inner, code } of paragraphsOf(html)) {
     pIdx++;
-    if (CODE_CLASS.test(p[1] ?? '')) continue;
-    const inner = p[2]!;
+    if (code) continue;
     if (!inner.includes('[[')) continue;
     const units = textUnits(inner);
     for (const m of maskCodeSpans(units.text).matchAll(pattern)) {
@@ -80,7 +82,7 @@ function* found(html: string, retarget: Retarget): Generator<Found> {
       if (!range) continue;
       const title = retarget(m.groups!['target']!.trim());
       if (title === null || title === units.text.slice(range[0], range[1])) continue;
-      yield { pIdx, innerAt: p.index + p[0].indexOf('>') + 1, inner, units, off: m.index, len: m[0].length, from: range[0], to: range[1], title };
+      yield { pIdx, innerAt, inner, units, off: m.index, len: m[0].length, from: range[0], to: range[1], title };
     }
   }
 }

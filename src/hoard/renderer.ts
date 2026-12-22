@@ -21,6 +21,7 @@ import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
@@ -55,7 +56,7 @@ NeoPlugins.register({
     const marks = startMarks(neo, { follow: (target) => { wiki.follow(target); } });
     const wiki = startWiki(neo);
     const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
-    const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<{ id: string; tree: string; title: string }[]> });
+    const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
       pages: wiki.links,
       saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),

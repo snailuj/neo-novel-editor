@@ -45,7 +45,7 @@ test('every run of words is one block, with its kind and its place in the file',
     ['li', 'Boats'], ['li', 'come in'], ['cell', 'Tide'], ['cell', 'Hour'],
   ]);
   for (const b of blocks) assert.equal(NOTE.slice(b.start, b.end), b.inner);
-  assert.deepEqual(blocks.slice(3, 5).map((b) => [b.depth, b.numbered]), [[1, false], [2, true]]);
+  assert.deepEqual(blocks.slice(3, 5).map((b) => [b.depth, b.number]), [[1, null], [2, 1]]);
 });
 
 test('end tags a browser does not need, and words outside any block, are read as a browser reads them', () => {

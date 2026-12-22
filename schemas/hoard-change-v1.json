@@ -10,7 +10,7 @@
     "kind": { "enum": ["page-imported", "page-updated", "attachment-imported"] },
     "bookId": { "type": "string", "minLength": 1 },
     "chId": { "type": "string", "minLength": 1 },
-    "page": { "description": "A page file's id: its tree, a slash, and its path in the tree, such as sources/Daily/Ebb.html.", "type": "string", "pattern": "^(wiki|sources)/[^/].*\\.html$" },
+    "page": { "description": "A page file's id: its tree, a slash, and its path in the tree, such as sources/Daily/Ebb.html.", "type": "string", "pattern": "^(wiki|lore|projects|sources|writing|inbox)/[^/].*\\.html$" },
     "dest": { "description": "The page's file (a chapter file, or a page file in wiki/ or sources/), or the attachment, relative to the library, with forward slashes.", "type": "string", "minLength": 1 },
     "src": { "description": "The file it came from, as picked or as found.", "type": "string", "minLength": 1 }
   },

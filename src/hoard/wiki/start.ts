@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { validateHoardWikiImportV1 } from '../../generated/validators.cjs';
 import { checked } from '../checked.ts';
 import type { GitLayer } from '../git/layer.ts';
-import type { Tree } from '../pages/identity.ts';
+import type { ImportTree } from '../pages/identity.ts';
 import { ListError, readImportList, type ImportList } from './import-list.ts';
 import { PageImport, type PageImportOptions, type PageMarks } from './page-import.ts';
 import type { Pick, SortedOf } from './picks.ts';
@@ -64,7 +64,7 @@ async function choose(from: 'pages' | 'list', host: NeoMainHost): Promise<{ pick
 }
 
 // A pick and the tree of page files it goes to.
-type DestPick = Pick & { to: Tree };
+type DestPick = Pick & { to: ImportTree };
 
 /** One tree an import fills. */
 interface Target {
@@ -98,7 +98,7 @@ function treeTarget(into: PageImport, wrote: () => Promise<unknown>): Target {
 
 // Where a list's picks go, in that order: sources, then the wiki.
 function byDest(picks: DestPick[], targets: Targets): { target: Target; picks: Pick[] }[] {
-  const groups = new Map<Tree, { target: Target; picks: Pick[] }>();
+  const groups = new Map<ImportTree, { target: Target; picks: Pick[] }>();
   for (const { to, ...pick } of picks) {
     let group = groups.get(to);
     if (!group) groups.set(to, group = { target: targets[to], picks: [] });
@@ -178,7 +178,7 @@ class Targets {
   readonly sources: Target;
   readonly wiki: Target;
 
-  constructor(tree: (tree: Tree) => PageImport, wrote: () => Promise<unknown>) {
+  constructor(tree: (tree: ImportTree) => PageImport, wrote: () => Promise<unknown>) {
     this.sources = treeTarget(tree('sources'), wrote);
     this.wiki = treeTarget(tree('wiki'), wrote);
   }

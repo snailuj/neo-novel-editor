@@ -5,6 +5,6 @@
   "additionalProperties": false,
   "required": ["page"],
   "properties": {
-    "page": { "type": "string", "pattern": "^(wiki|sources)/.+\\.html$" }
+    "page": { "type": "string", "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+\\.html$" }
   }
 }
