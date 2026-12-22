@@ -44,7 +44,7 @@ test('classes are counted by the histories that show them and by violations', ()
 
 test('a word doubled where the merge only proposes deleting one copy has a class of its own', () => {
   const seen = { violations: [] as string[], lost: new Set<string>(), duplicated: new Set<string>() };
-  const verdict = { counts: {} as never, lost: [], duplicated: [{ token: 'wA1b', path: 'wiki/H.html' }, { token: 'wA2c', path: 'wiki/H.html' }] };
+  const verdict = { counts: {} as never, lost: [], deviceOnly: [], duplicated: [{ token: 'wA1b', path: 'wiki/H.html' }, { token: 'wA2c', path: 'wiki/H.html' }] };
   const marks = { marks: [
     { id: 'm-merge-1', kind: 'deletion', anchor: { exact: 'wA1b wA3d' } },
     { id: 'm-merge-2', kind: 'substitution', anchor: { exact: 'wA2c' } },

@@ -2,6 +2,7 @@
 // made of. Each step writes itself into the list, then acts, so the list names what failed.
 import fs from 'node:fs';
 import path from 'node:path';
+import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
@@ -20,6 +21,8 @@ export interface Tallies {
 
 export interface Findings extends Seen {
   counts: Counts | null;
+  /** counts.keptOnDeviceOnly, split by why each word is only there. */
+  kept: KeptSplit;
 }
 
 export interface Run {
@@ -39,7 +42,7 @@ export async function newRun(seed: number): Promise<Run> {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
     events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0 },
     marks: newMarkLedger(),
-    found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
+    found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null, kept: noSplit() },
   };
 }
 

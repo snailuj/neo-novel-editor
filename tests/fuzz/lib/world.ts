@@ -18,6 +18,7 @@ import { librarianOps, type LibrarianOps } from './device-ops.ts';
 import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults.ts';
 import { rebaseStopped, setUpOrigin, type Origin } from './origin.ts';
 import type { Files } from './oracle.ts';
+import { lastKept, newBases, watched, writeRecord, type KeptCopy, type WriteRecord } from './clashes.ts';
 import { newLife, within, type DiskFault, type Life } from './disk.ts';
 
 export type Name = 'A' | 'B';
@@ -47,6 +48,21 @@ const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ (?:was refused by
 
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
+
+/** Each write the server tells its history of is the asking device's. */
+function creditWrites({ history }: OpenLibrary, written: WriteRecord): void {
+  const wrote = history.wrote.bind(history);
+  history.wrote = (device) => { written.by(device ?? 'server'); wrote(device); };
+}
+
+/** `byOp` holds a refused op's files while the store gives them up. */
+function markRefusedOps(sync: Sync, byOp: Set<string>): void {
+  const release = sync.release.bind(sync);
+  sync.release = async (touched, server, refused) => {
+    if (refused !== null) for (const t of touched) byOp.add(t.path);
+    try { await release(touched, server, refused); } finally { byOp.clear(); }
+  };
+}
 
 /** A conflict with the remote is the server's to report; a failed abort only when the harness made it fail. */
 const expectedServerError = (msg: string, sticking: boolean): boolean =>
@@ -158,6 +174,8 @@ export interface World {
   serverDead(): boolean;
   /** What disk faults struck, over every server this world had. */
   struck(): string[];
+  /** Every copy a device has kept aside, classed by why. */
+  keptCopies(): KeptCopy[];
   /** Stops the next server op that asks for HEAD (marks.add does, after its read). */
   holdNextOp(): Hold;
   /** Lets the server's idle commit run. */
@@ -183,12 +201,16 @@ export async function openWorld(): Promise<World> {
     if (said.includes('harness: injected')) tally.serverFailed += 1;
     else if (said && !expectedServerError(msg, sticking)) problems.push(said);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
+    written.logged(msg, data);
   };
   const gate: OpGate = { next: null };
+  const written = writeRecord();
+  const kept: KeptCopy[] = [];
   const lives: Life[] = [];
   const open = async () => {
     const opened = await openHost(hoard, serverLog, gate, () => { tally.serverDown = true; });
     lives.push(opened.life);
+    creditWrites(opened.library, written);
     tally.serverDown = false;
     return opened;
   };
@@ -196,13 +218,21 @@ export async function openWorld(): Promise<World> {
   const engines: { sync: Sync; isDead(): boolean }[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
-    const real = () => createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 });
+    const bases = newBases();
+    // the files the op now being given up holds, so their copies are told from a refused file's
+    const byOp = new Set<string>();
+    const real = () => watched(createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 }), bases);
     const log = (source: string, detail: unknown) => {
+      if (source === 'sync clash') {
+        const copy = lastKept(root, name, bases, written, byOp);
+        if (copy) kept.push(copy);
+      }
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
     const remote = faultyRemote(real, link, tally);
     const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
+    markRefusedOps(sync, byOp);
     engines.push({ sync, isDead: remote.isDead });
     return { sync, ops: librarianOps(root, sync, log) };
   }
@@ -276,6 +306,7 @@ export async function openWorld(): Promise<World> {
     },
     serverDead: () => host.life.dead,
     struck: () => lives.flatMap((life) => life.struck),
+    keptCopies: () => kept,
     idle: () => asServer(async () => {
       await host.time.advance(IDLE_SECONDS * 1000 + 1);
       await host.library.history.drained();

@@ -80,7 +80,11 @@ export interface Counts {
 
 export interface Owed { token: string; path: string }
 /** `duplicated` is not a loss, and fails a history all the same: a merge doubled a word. */
-export interface Verdict { counts: Counts; lost: Owed[]; duplicated: Owed[] }
+export interface Verdict {
+  counts: Counts; lost: Owed[]; duplicated: Owed[];
+  /** The words counted in keptOnDeviceOnly. */
+  deviceOnly: string[];
+}
 
 const union = (trees: Files[]): Set<string> => new Set(trees.flatMap((tree) => [...tree.values()].flatMap((b) => wordsIn(b.toString('utf8')))));
 
@@ -119,6 +123,7 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, keptInOrigin: 0, anchorOnly: 0, duplicatedOnPage: 0 };
   const lost: Owed[] = [];
   const duplicated: Owed[] = [];
+  const deviceOnly: string[] = [];
   for (const [word, p] of ledger.written) {
     const times = pages.get(p)?.get(word) ?? 0;
     // a removed word may come back, as a merge can bring it, but never more often than devices made it stand
@@ -133,13 +138,14 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
       counts.keptInOrigin += 1;
     } else if (onDevice.has(word)) {
       counts.keptOnDeviceOnly += 1;
+      deviceOnly.push(word);
     } else {
       counts.lost += 1;
       lost.push({ token: word, path: p });
     }
   }
   counts.duplicatedOnPage = duplicated.length;
-  return { counts, lost, duplicated };
+  return { counts, lost, duplicated, deviceOnly };
 }
 
 /** Where each device's copy differs from the server's: paths first as the server has them, then extras. */

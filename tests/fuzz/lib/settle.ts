@@ -1,6 +1,7 @@
 // A settle point: both devices online and ticking until nothing moves, then the oracle.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { splitKept } from './clashes.ts';
 import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
@@ -48,6 +49,7 @@ async function check(run: Run): Promise<void> {
   wordViolations(found, step, verdict, proposedDeletions(server));
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
+  found.kept = splitKept(verdict.deviceOnly, run.world.keptCopies());
 }
 
 /** Ends a stuck rebase, then: the devices to the server, the server with its remote, and back to the devices. */

@@ -42,7 +42,7 @@ function readResults(out) {
 const report = (r) => [
   ...r.steps, '', `seed ${r.seed}: ${r.ok ? 'ok' : 'FAILED'} in ${seconds(r.ms)}`,
   ...r.violations.map((v) => `violation: ${v}`),
-  `counts ${JSON.stringify(r.counts)}`, `events ${JSON.stringify(r.events)}`, `struck ${JSON.stringify(r.struck)}`,
+  `counts ${JSON.stringify(r.counts)}`, `kept on a device only ${JSON.stringify(r.kept)}`, `events ${JSON.stringify(r.events)}`, `struck ${JSON.stringify(r.struck)}`,
 ].join('\n');
 
 /** Appends the seed's line and, when it failed, its steps. */
@@ -56,7 +56,7 @@ function keep(out, r) {
 }
 
 /** The result to file for a seed whose worker died or hung. */
-const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, events: {}, struck: {}, ms: 0 });
+const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, kept: {}, events: {}, struck: {}, ms: 0 });
 
 /** One worker process taking seeds off `queue` until none is left; a worker that dies or hangs is replaced. */
 function work(queue, onResult) {
@@ -108,6 +108,7 @@ function summarise(results, wanted) {
   console.log(`${results.length - bad.length} of ${wanted} seeds ok, ${bad.length} failed`);
   if (bad.length) console.log(`failed seeds: ${bad.map((r) => r.seed).join(' ')}`);
   console.log(`words ${JSON.stringify(addUp(results, 'counts'))}`);
+  console.log(`kept on a device only ${JSON.stringify(addUp(results, 'kept'))}`);
   console.log(`events ${JSON.stringify(addUp(results, 'events'))}`);
   console.log(`struck ${JSON.stringify(addUp(results, 'struck'))}`);
   for (const [name, n] of Object.entries(classCounts(results))) console.log(`class ${name}: ${n.seeds} seeds, ${n.violations} violations`);

@@ -1,6 +1,7 @@
 // One seeded random history of two devices and a server, checked at each settle point for
 // convergence and lost words. The same seed gives the same steps.
 import { randomStep } from './lib/actions.ts';
+import type { KeptSplit } from './lib/clashes.ts';
 import { PATHS } from './lib/content.ts';
 import type { Counts } from './lib/oracle.ts';
 import { createFile, newRun, type Run } from './lib/run.ts';
@@ -24,6 +25,8 @@ export interface Result {
   ok: boolean;
   violations: string[];
   counts: Counts;
+  /** counts.keptOnDeviceOnly, split by why each word is only there. */
+  kept: KeptSplit;
   events: Events;
   /** Disk faults that struck, by mode, call and kind of file. */
   struck: Record<string, number>;
@@ -89,6 +92,6 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
   }
   return {
     seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations,
-    counts: found.counts ?? NO_COUNTS, events, struck, ms: Math.round(performance.now() - started),
+    counts: found.counts ?? NO_COUNTS, kept: found.kept, events, struck, ms: Math.round(performance.now() - started),
   };
 }

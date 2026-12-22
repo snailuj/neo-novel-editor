@@ -1,0 +1,96 @@
+// Why a word ends up only on a device. Each copy a device keeps aside is classed as it is made,
+// from what refused it and from the server's writes since the version the device sent on; a word
+// counts for the earliest copy that holds it.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Remote } from '../../../src/store/sync/remote.ts';
+import { wordsIn } from './oracle.ts';
+
+export type KeptClass = 'clashWithOther' | 'clashWithSelf' | 'opRefused' | 'refusedFile';
+export type KeptSplit = Record<KeptClass | 'unexplained', number>;
+export const noSplit = (): KeptSplit => ({ clashWithOther: 0, clashWithSelf: 0, opRefused: 0, refusedFile: 0, unexplained: 0 });
+
+export interface KeptCopy { at: string; text: string; cls: KeptClass | null }
+
+/** The server's writes of each file in order, from its log and from what it tells the history. */
+export function writeRecord() {
+  const files = new Map<string, { version: string | null; who: string }[]>();
+  let asked: { who: string } | null = null;
+  return {
+    /** A line of the server's log. A write for a caller is followed at once by `by`. */
+    logged(msg: string, data: unknown): void {
+      if (!/^(?:put|remove|merge\.(?:put|marks|report)|(?:rescan|reconcile)\.(?:changed|vanished))$/.test(msg)) return;
+      const { path: p, version } = data as { path: string; version?: string };
+      // a rescan finds the remote's writer's work; a reconcile, a write a dead server never recorded
+      const write = { version: msg === 'remove' || msg.endsWith('.vanished') ? null : version!, who: msg.startsWith('rescan') ? 'origin' : 'unknown' };
+      files.set(p, [...(files.get(p) ?? []), write]);
+      asked = /^(?:rescan|reconcile)\./.test(msg) ? null : write;
+    },
+    by(device: string): void {
+      if (asked) asked.who = device;
+      asked = null;
+    },
+    /** Who wrote `p` after the last write that left it at `base`; with no such write, everyone who wrote it. */
+    since(p: string, base: string | null): Set<string> {
+      const writes = files.get(p) ?? [];
+      const from = base === null ? -1 : writes.findLastIndex((w) => w.version === base);
+      return new Set(writes.slice(from + 1).map((w) => w.who));
+    },
+  };
+}
+export type WriteRecord = ReturnType<typeof writeRecord>;
+
+export function classOfClash(kind: string, byOp: boolean, writers: ReadonlySet<string>, device: string): KeptClass | null {
+  if (kind === 'refused') return byOp ? 'opRefused' : 'refusedFile';
+  if ([...writers].some((who) => who !== device && who !== 'unknown')) return 'clashWithOther';
+  return writers.size && !writers.has('unknown') ? 'clashWithSelf' : null;
+}
+
+export function splitKept(words: string[], copies: KeptCopy[]): KeptSplit {
+  const inOrder = [...copies].sort((a, b) => a.at.localeCompare(b.at)).map((c) => ({ cls: c.cls, words: new Set(wordsIn(c.text)) }));
+  const out = noSplit();
+  for (const word of words) out[inOrder.find((c) => c.words.has(word))?.cls ?? 'unexplained'] += 1;
+  return out;
+}
+
+/** The versions one device's sends and pulls name, for the clashes that follow them. */
+export interface Bases { sent: Map<string, string | null>; got: Map<string, string> }
+export const newBases = (): Bases => ({ sent: new Map(), got: new Map() });
+
+/** `remote`, noting in `bases` what the device believes the server holds. */
+export function watched(remote: Remote, bases: Bases): Remote {
+  return {
+    ...remote,
+    async get(p) {
+      const got = await remote.get(p);
+      if (got) bases.got.set(p, got.version);
+      return got;
+    },
+    async put(p, bytes, base) {
+      bases.sent.set(p, base);
+      const out = await remote.put(p, bytes, base);
+      if (out.ok && !out.merged) bases.sent.set(p, out.version);
+      return out;
+    },
+    remove(p, base) {
+      bases.sent.set(p, base);
+      return remote.remove(p, base);
+    },
+  };
+}
+
+interface Line { at: string; path: string; kind: string; version?: string; kept?: string }
+
+/** The copy the last line of a device's clashes.jsonl keeps, classed; null when it keeps none. */
+export function lastKept(root: string, device: string, bases: Bases, record: WriteRecord, byOp: ReadonlySet<string>): KeptCopy | null {
+  const lines = fs.readFileSync(path.join(root, '.neo-sync', 'clashes.jsonl'), 'utf8').trim().split('\n');
+  const line = JSON.parse(lines.at(-1)!) as Line;
+  if (!line.kept) return null;
+  // a clash over a send names the winner's version; a store that kept its own copy aside sent nothing
+  const base = (line.version === undefined ? bases.got : bases.sent).get(line.path) ?? null;
+  return {
+    at: line.at,
+    text: fs.readFileSync(path.join(root, ...line.kept.split('/')), 'utf8'),
+    cls: classOfClash(line.kind, byOp.has(line.path), record.since(line.path, base), device),
+  };
+}
