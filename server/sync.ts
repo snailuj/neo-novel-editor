@@ -174,6 +174,21 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     log('info', 'sync.cycle', { branch, committed, before, head, pulledChanges: changed, ms: Math.round(performance.now() - start) });
   }
 
+  /**
+   * Whether a rebase is in the clone. While the library is held for one, a check that fails
+   * keeps the hold, since the rebase may still be there; only a check that finds none lifts it.
+   */
+  async function rebaseCheck(): Promise<boolean> {
+    try {
+      return await rebaseInProgress();
+    } catch (err) {
+      if (current.state !== 'rebase_in_progress') throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      once(`check:${message}`, () => log('error', 'sync.rebase_check_failed: the hold stays until a check finds no rebase', { message }));
+      return true;
+    }
+  }
+
   let running = false;
   async function runOnce(): Promise<SyncStatus> {
     if (running) {
@@ -182,7 +197,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     }
     running = true;
     try {
-      if (await rebaseInProgress()) {
+      if (await rebaseCheck()) {
         once('rebase', () => log('warn', 'sync.skipped: a rebase is in progress in the clone, so no cycle runs until it is finished or aborted'));
         return set('rebase_in_progress', 'a rebase is in progress in the clone');
       }

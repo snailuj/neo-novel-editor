@@ -407,3 +407,26 @@ test('a pull blocked by changed tracked files names each in its own bucket: an i
   assert.equal(readFileSync(path.join(h.repo, 'README.md'), 'utf8'), 'edited by hand');
   assert.equal(git(h.repo, 'status', '--porcelain'), status, 'nothing was staged, committed or reverted');
 });
+
+test('while a stuck rebase holds the library, a rebase check that fails keeps the hold and is logged, and only a check that finds no rebase lifts it', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const shared = await l.tree.read('wiki/shared.html');
+  await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
+  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => (args[0] === 'rebase' && args[1] === '--abort' ? Promise.reject(new Error('index.lock exists')) : run(cwd, args, options));
+  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'the baseline: the rebase is stuck');
+
+  l.history.git.run = (cwd, args, options) => (args[0] === 'rev-parse' && args[1] === '--git-path' ? Promise.reject(new Error('rev-parse timed out')) : run(cwd, args, options));
+  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'a failed check keeps the hold');
+  assert.ok(l.lines.some((x) => x.level === 'error' && /rev-parse timed out/.test(JSON.stringify(x))), 'the failed check is logged');
+  await refused(l.tree.put('wiki/new.html', Buffer.from('new'), NEW), 'rebase_in_progress', 503);
+  assert.equal(existsSync(lib(h, 'wiki/new.html')), false);
+
+  l.history.git.run = run;
+  git(h.repo, 'rebase', '--abort');
+  assert.equal((await l.sync.runOnce()).state, 'conflict', 'a clean check lifts the hold');
+  await l.tree.put('wiki/new.html', Buffer.from('new'), NEW);
+  assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
+});
