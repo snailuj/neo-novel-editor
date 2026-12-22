@@ -1,6 +1,7 @@
 // What a run writes between a region's markers: the table, byte for byte as the converter
 // from Markdown writes one, and the callout under it that says which edits were refused.
 // Ported from hoard's tables/render.py. Pure.
+import { createHash } from 'node:crypto';
 import { decode, escapeAttr, escapeHtml, hrefTo } from '../html-note.ts';
 import { WIKILINK } from '../links.ts';
 import { PyDate, pyStr } from '../py.ts';
@@ -80,11 +81,19 @@ function failureLine({ page, key, value, old, reason }: Failure): string {
   return `<p>${code(`[[${page}]]`)} ${code(key)}: your value ${code(typed)} was not written; the vault still holds ${code(old)} (${prose(reason)}). Fix the note and rerun <code>librarian tables</code>, or edit the cell back.</p>`;
 }
 
+/** A callout stamped with its own lines, so that a run knows one it wrote though git never held it. */
+function sealed(lines: readonly string[]): string {
+  const stamp = createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex').slice(0, 8);
+  return [`<blockquote data-callout="warning" data-stamp="${stamp}">`, ...lines, '</blockquote>'].join('\n');
+}
+
+/** Whether what stands under a table is a callout with every character as a run wrote it. */
+export const isAsWritten = (under: string) => under.trim() === sealed(under.trim().split('\n').slice(1, -1));
+
 /** The callout under a table for what was refused; '' for nothing. Display only. */
 export function renderCallout(messages: readonly string[], failures: readonly Failure[]): string {
   if (!messages.length && !failures.length) return '';
-  return ['<blockquote data-callout="warning">', `<p class="callout-title">${CALLOUT_TITLE}</p>`,
-    ...messages.map((m) => `<p>${prose(m)}</p>`), ...failures.map(failureLine), '</blockquote>'].join('\n');
+  return sealed([`<p class="callout-title">${CALLOUT_TITLE}</p>`, ...messages.map((m) => `<p>${prose(m)}</p>`), ...failures.map(failureLine)]);
 }
 
 /** How the reason starts for a cell no earlier write could say anything about. */

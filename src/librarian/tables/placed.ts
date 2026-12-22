@@ -4,7 +4,7 @@
 // to the callout. Each is found here, and the region is then left alone. Pure.
 import { decode, noteHref, pathFrom, textOf } from '../html-note.ts';
 import { type Table, readCell } from './read-table.ts';
-import { headerText, tableHtml } from './render.ts';
+import { headerText, isAsWritten, tableHtml } from './render.ts';
 
 /** Something that cannot be written over: where it is in the block, and the words to quote. */
 export interface Stray {
@@ -90,10 +90,10 @@ export function soleLink(inner: string, from: string, page: string, find: (name:
   return to !== null && pathFrom(from, to.file) === page;
 }
 
-/** What stands under the table and is not what `last`, the last run's own, has there. */
+/** What stands under the table and is not what `last`, the last run's own, has there; with no `last`, a callout no run wrote as it is. */
 export function strayUnder(block: string, last: string | null): Stray | null {
   const { table, under } = halves(block);
-  if (!under.trim()) return null;
+  if (!under.trim() || (last === null && isAsWritten(under))) return null;
   const held = last === null ? '' : halves(last).under;
   if (alike(under, held)) return null;
   const at = held ? departs(under, held)?.at ?? 0 : 0;

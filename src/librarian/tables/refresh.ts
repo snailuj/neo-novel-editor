@@ -204,7 +204,7 @@ function strayFrame(lib: Library, work: Work, spec: Spec, table: Table, last: Wr
   const head = table.header.length === spec.columns.length ? strayHeading(work.block, table, spec.columns) : null;
   if (head) return `UNPLACEABLE: line ${lineAt(lib, work, head.at)} heads a column \`${head.found}\` where the spec has \`${head.wanted}\`, so the table is left as it is -- put the headings back in the order of \`columns\`, or empty the block and rerun \`librarian tables\``;
   const under = strayUnder(work.block, last?.block ?? null);
-  return under && `UNPLACEABLE: line ${lineAt(lib, work, under.at)}: the block quote under the table holds \`${under.found}\`, which is not what the last run wrote there, or git has no copy of that run -- move your words outside the markers, delete the block quote, and rerun \`librarian tables\``;
+  return under && `UNPLACEABLE: line ${lineAt(lib, work, under.at)}: the block quote under the table holds \`${under.found}\`, which is not as a run wrote it -- move your words outside the markers, delete the block quote, and rerun \`librarian tables\``;
 }
 
 /** The first cell that holds something no run wrote and no note can hold. Every row has its page by now. */

@@ -157,7 +157,7 @@ test('topics typed into a cell become the note\'s, a page as a link to it', () =
   assert.deepEqual(lib.run(true), { lines: [], dirty: false });
 });
 
-const CALLOUT = '\n\n<blockquote data-callout="warning">\n<p class="callout-title">Table changes not applied</p>';
+const CALLOUT = '\n\n<blockquote data-callout="warning" data-stamp="';
 
 test('a refused cell stays as typed, under a callout, until the note or the cell is put right', () => {
   const lib = filled();
@@ -391,17 +391,48 @@ test('words added under a refusal stay, whether in its callout or after it', () 
   }
 });
 
-test('a callout git has no copy of is kept while the table around it is changed', () => {
+/** A hub whose one cell and note were both changed since git's copy, so a callout stands under it that git has never held. */
+function contested() {
   const lib = harbour();
-  lib.edit(HUB, '<td>updraft</td>', '<td></td>');
-  lib.run();
-  lib.edit(HUB, '<td></td><td>salt</td>', '<td>revising</td><td>salt</td>');
-  const held = new Map(lib.disk);
-  assert.match(lib.run().lines.join(), /UNPLACEABLE: line \d+: the block quote .*delete the block quote/);
-  assert.deepEqual(lib.disk, held);
-  // and with it deleted the table is read again
-  lib.edit(HUB, lib.get(HUB).slice(lib.get(HUB).indexOf(CALLOUT), lib.get(HUB).indexOf('\n<!-- /hoard-table')), '');
-  assert.match(lib.run().lines.join(), /no earlier write/);
+  lib.edit(HUB, '<td>updraft</td>', '<td>revising</td>');
+  lib.edit(EBB, 'content="updraft"', 'content="revised"');
+  const first = lib.run();
+  assert.match(first.lines.join(), /CONFLICT/);
+  return lib;
+}
+
+test('doing what a callout says ends it, though git holds no copy of that callout', () => {
+  // set the cell to match the note, or the note to match the cell
+  for (const [rel, from, to, value] of [
+    [HUB, '<td>revising</td>', '<td>revised</td>', 'revised'],
+    [EBB, 'content="revised"', 'content="revising"', 'revising'],
+  ] as const) {
+    const lib = contested();
+    lib.edit(rel, from, to);
+    assert.deepEqual(lib.run(), { lines: [], dirty: false }, to);
+    assert.ok(!lib.get(HUB).includes('<blockquote'), to);
+    assert.ok(lib.get(HUB).includes(`<td>${value}</td><td>salt</td>`), to);
+    assert.ok(lib.get(EBB).includes(`content="${value}"`), to);
+  }
+});
+
+test('no run removes a word added to a callout that git holds no copy of', () => {
+  for (const [from, to] of [
+    ['</p>\n</blockquote>', '</p>\n<p>Ask Ada first.</p>\n</blockquote>'],
+    ['</blockquote>', 'Ask Ada first.\n</blockquote>'],
+    ['edit the cell back.</p>', 'edit the cell back. Ask Ada first.</p>'],
+    // inside the reason a run gave, and inside a value it quoted
+    ['(CONFLICT', '(Ask Ada first. CONFLICT'],
+    ['the vault still holds <code>revised', 'the vault still holds <code>Ask Ada first revised'],
+  ] as const) {
+    const lib = contested();
+    lib.edit(HUB, from, to);
+    lib.edit(HUB, '<td>revising</td>', '<td>revised</td>');
+    const held = new Map(lib.disk);
+    const got = lib.run();
+    assert.match(got.lines.join(), /UNPLACEABLE: line \d+: the block quote under the table holds .*Ask Ada first.*delete the block quote/, to);
+    assert.deepEqual(lib.disk, held, to);
+  }
 });
 
 test('words, line breaks and links the writer would make are still read from a changed cell', () => {

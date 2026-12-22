@@ -1,6 +1,7 @@
 // Rule: the generated table is, byte for byte, what the converter from Markdown makes of the
 // same table, and reading it back gives the values it was made from, however it is laid out.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { parseTable, readCell } from '../../../src/librarian/tables/read-table.ts';
 import { cellHtml, headerText, parseCallout, renderCallout, renderTable, valueText } from '../../../src/librarian/tables/render.ts';
@@ -92,13 +93,15 @@ test('the refusal callout is written as the converter writes one, and gives the 
     { page: 'Tide Gate (North, old)', key: 'draft_status', value: 'a `<b>`', old: 'slack & low', reason: 'CONFLICT: the note\'s `draft_status` moved' },
     { page: 'x', key: 'topics', value: ['[[a]]', 'b'], old: '', reason: 'r' },
   ]);
-  assert.equal(callout, [
-    '<blockquote data-callout="warning">', '<p class="callout-title">Table changes not applied</p>',
+  const lines = [
+    '<p class="callout-title">Table changes not applied</p>',
     '<p>the <code>sort</code> names <code>x&lt;y</code></p>',
     '<p><code>[[Tide Gate (North, old)]]</code> <code>draft_status</code>: your value <code>a `&lt;b&gt;`</code> was not written; the vault still holds <code>slack &amp; low</code> (CONFLICT: the note\'s <code>draft_status</code> moved). Fix the note and rerun <code>librarian tables</code>, or edit the cell back.</p>',
     '<p><code>[[x]]</code> <code>topics</code>: your value <code>[[a]], b</code> was not written; the vault still holds <code></code> (r). Fix the note and rerun <code>librarian tables</code>, or edit the cell back.</p>',
-    '</blockquote>',
-  ].join('\n'));
+  ];
+  // the stamp is of the callout's own lines, so a run knows it again without git
+  const stamp = createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 8);
+  assert.equal(callout, [`<blockquote data-callout="warning" data-stamp="${stamp}">`, ...lines, '</blockquote>'].join('\n'));
   assert.equal(renderCallout([], []), '');
   const blind = renderCallout([], [{ page: 'y', key: 'type', value: 'v', old: 'w', reason: 'UNCLASSIFIABLE: no earlier write of this region' }]);
   assert.deepEqual(parseCallout(`<table></table>\n\n${callout}\n${blind}`), [
