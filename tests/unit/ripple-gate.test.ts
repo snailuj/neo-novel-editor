@@ -283,3 +283,31 @@ test('a restore whose page changes at the moment of writing leaves the newer wor
   assert.ok(readFileSync(path.join(lib.library, 'wiki', 'Harbour.html'), 'utf8').includes('Typed at the last moment.'), 'the newer words survive');
   assert.ok(gate.held().includes('wiki/Harbour.html'), 'and the page stays held');
 });
+
+// Rule Mint-Never-Writes-Over-A-Sidecar: a minted page's sidecar is written only while none
+// is there, so a sidecar that lands just as Ripple writes its own is kept, never written over.
+test('a mint whose sidecar appears at the moment of writing keeps that sidecar', async (t) => {
+  const { lib, layer, store, marks, log } = await setup(t);
+  const theirs = `${JSON.stringify({ theirs: true })}\n`;
+  let intruded = false;
+  const writer: LibraryWriter = {
+    ...diskWriter,
+    async write(file, bytes, base) {
+      // a device writes the new page's sidecar just as ripple writes its own
+      if (!intruded && file.endsWith(path.join('.neo', 'pages', 'wiki', 'Stone Wall.html.json'))) {
+        intruded = true;
+        writeFileSync(file, theirs);
+      }
+      return diskWriter.write(file, bytes, base);
+    },
+  };
+  const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
+  const asked = await ripple.ask({ page: 'wiki/Storm.html' });
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    { kind: 'mint', title: 'Stone Wall', text: 'The wall.', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
+  await ripple.run();
+  await layer.commitNow('import-author');
+  await assert.rejects(ripple.decide(ripple.overview().proposals[0]!.id, 'apply'));
+  assert.ok(intruded, 'the baseline: the sidecar appeared as ripple wrote it');
+  assert.equal(readFileSync(path.join(lib.library, '.neo', 'pages', 'wiki', 'Stone Wall.html.json'), 'utf8'), theirs, 'the sidecar that came is kept');
+});
