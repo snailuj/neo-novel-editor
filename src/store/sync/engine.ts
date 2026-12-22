@@ -43,8 +43,6 @@ interface FileState {
 interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number; retry?: string[];
   /** Chapter files in no list, and since when (`listChapters`); OUTLIVED or REWRITTEN for one that need not wait. */
   unlisted?: Record<string, number>;
-  /** The server tells a repeated save by its id. */
-  knowsIds?: true;
 }
 
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
@@ -667,7 +665,6 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     // leave nothing to fetch it until it next changed.
     const got = out.merged && out.version !== null ? await fetchFile(r, p) : null;
     await lock(() => {
-      if (out.knowsIds) state.knowsIds = true; else delete state.knowsIds; // the server may be another one by now
       if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
       const later = journal.latest(p);
       // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
@@ -703,10 +700,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   /**
-   * Before a save or a delete with no answer goes to a server that cannot tell a repeat: did the
-   * file change since this device last knew it at the job's base? If it did and is back at that
-   * base, the job landed and another device put the old bytes back, and the server would take the
-   * repeat over them; that is a clash. Null: send it.
+   * Before a save or a delete with no answer goes out again: did the file change since this device
+   * last knew it at the job's base? If it did and is back at that base, the job landed and another
+   * device put the old bytes back, and a server that cannot tell a repeat would take it over them;
+   * that is a clash. Asked of every server: this one may have replaced one that could tell since
+   * its last answer. Null: send it.
    */
   async function changedSince(r: Remote, job: Job): Promise<Refused | null> {
     const p = job.path;
@@ -750,8 +748,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
-      // `over`: the save it took the place of went under another id, so no server can tell
-      const out = (job.over !== undefined || (job.again && !state.knowsIds) ? await changedSince(r, job) : null) ?? await r.put(p, job.bytes, job.base, job.key);
+      const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await r.put(p, job.bytes, job.base, job.key);
       if (out.ok) await saved(r, job, out);
       else {
         // `permanent` throws for an answer that is not final, and the save stays open
@@ -776,9 +773,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
             return true;
           }
-          // merged once with the copy it was made on and still called stale: no merge will help
-          const pointless = got.version === job.base && retried.has(p);
-          if (isList(p) && !pointless && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
+          if (isList(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
           // deleted here since, while the other device wrote in it: it stays, and its list must name it
           if (journal.latest(p)?.op === 'delete') outlived(p);
           serverWins(p, got, 'stale');

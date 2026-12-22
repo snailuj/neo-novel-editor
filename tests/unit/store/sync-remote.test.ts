@@ -14,8 +14,7 @@ test('create, read, update with the version, and delete a file', async (t) => {
   const remote = await remoteFor(t);
   const bytes = Buffer.from('<p>one</p>');
   const made = await remote.put('book-a/chapters/c1.html', bytes, null);
-  assert.ok(made.ok);
-  assert.deepEqual([made.version, made.seq], [blobId(bytes), 1]); // `knowsIds` depends on the server
+  assert.deepEqual(made, { ok: true, version: blobId(bytes), seq: 1 });
   const got = await remote.get('book-a/chapters/c1.html');
   assert.equal(got?.version, blobId(bytes));
   assert.equal(Buffer.from(got!.bytes).toString(), '<p>one</p>');
