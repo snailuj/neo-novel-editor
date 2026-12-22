@@ -760,9 +760,9 @@ const snapWaitTold = {};
 function dailySnapshotWaits() {
   const today = new Date().toDateString();
   delete snapDay[book.id];
-  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
-  if (snapWaitTold[book.id] === today) return;
+  if (snapWaitTold[book.id] === today) return; // every change comes here: log and tell once a day
   snapWaitTold[book.id] = today;
+  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
   const stuck = book.chapterOrder.filter((c) => chapterUnloaded(book.id, c));
   toast(t('Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.', { name: stuck.map((c) => chapterName(c)).join('”, “') }), 10000);
 }
