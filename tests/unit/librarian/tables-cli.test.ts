@@ -63,9 +63,10 @@ test('an edit is read against the page git has, through a rename of the page', (
   lib.run();
   lib.commit();
   renameSync(path.join(lib.root, 'projects/Marée.html'), path.join(lib.root, 'projects/Grande marée.html'));
-  lib.commit();
   const hub = 'projects/Grande marée.html';
   lib.write(hub, lib.read(hub).replace('<td>updraft</td>', '<td>revising</td>'));
+  // renamed and edited in one commit, as a backup of the writer's work may hold them
+  lib.commit();
   const check = lib.run('--check');
   assert.match(check.out, /^writing\/Ebb\.html: draft_status: updraft -> revising$/m);
   assert.doesNotMatch(lib.read('writing/Ebb.html'), /revising/);

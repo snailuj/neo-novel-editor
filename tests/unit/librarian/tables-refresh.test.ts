@@ -93,6 +93,22 @@ test('a converted table, stamped over its Markdown, is restamped in silence', ()
   assert.match(lib.run(true).lines.join(), /STALE/);
   assert.deepEqual(lib.run(), { lines: [], dirty: false });
   assert.equal(lib.get(HUB), hub(stamped(block)));
+  // with no page column there is nothing to reconcile by, and nothing to say either
+  const spec = 'where:\n  project: self\n  type: writing\ncolumns: [draft_status]';
+  const bare = '<table>\n<thead>\n<tr><th>Draft status</th></tr>\n</thead>\n<tbody>\n<tr><td>pantsing</td></tr>\n</tbody>\n</table>';
+  const other = library({ [HUB]: hub(region(bare, '3f2a1b7c', spec)), [WEIR]: piece('pantsing') });
+  assert.deepEqual(other.run(), { lines: [], dirty: false });
+  assert.equal(other.get(HUB), hub(region(bare, sha(bare), spec)));
+});
+
+test('a row is the page its link leads to, though another page has the same name', () => {
+  const lib = library({ [HUB]: hub(region()), 'writing/Gate.html': piece('updraft'), 'lore/Gate.html': piece('pantsing') });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get('lore/Gate.html'), /<meta name="draft_status" content="revising">/);
+  assert.equal(lib.get('writing/Gate.html'), piece('updraft'));
 });
 
 test('a page link keeps a short form of the name, and not a name the page no longer has', () => {
