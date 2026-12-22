@@ -15,9 +15,12 @@ import { ListError, readImportList, type ImportList, type ListEntry } from '../s
 import { ImportStopped, planImport, runPlan, Targets, type DestPick } from '../src/hoard/wiki/import-run.ts';
 import { PageImport, type PageMarks } from '../src/hoard/wiki/page-import.ts';
 import type { LibraryWriter } from '../src/hoard/writer.ts';
+import { currentDevice } from './device.ts';
 import { ApiError } from './errors.ts';
-import type { History } from './history.ts';
+import { whoFor } from './history/commit.ts';
+import { deviceName, type History } from './history.ts';
 import type { Tree } from './tree.ts';
+import { recordingWrites } from './writer.ts';
 
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
 
@@ -77,6 +80,11 @@ export function serverImport(o: {
   ripple: Pick<Ripple, 'watch'>;
   log: Log;
 }): ServerImport {
+  // The files the running import wrote, so its commits hold those alone: a device's write
+  // that lands mid-import waits for the next commit, as the author's. Imports run one at a
+  // time (the jobs refuse a second), so one pair of sets serves. Ripple's cursor is the
+  // librarian's, so it waits for the librarian's commit.
+  let wrote: { pages: Set<string>; ripple: Set<string> } | null = null;
   const targets = new Targets((tree) => new PageImport({
     library: () => o.library,
     tree,
@@ -84,7 +92,12 @@ export function serverImport(o: {
     imported: (change) => o.pages.announce(change),
     head: () => o.history.head(),
     // the tree tells the history of every write itself
-    commit: async (part) => { await o.tree.exclusive(() => o.history.commit(part === 'author' ? 'import-author' : 'import')); },
+    commit: async (part) => {
+      const reason = part === 'author' ? 'import-author' : 'import';
+      const paths = wrote ? [...wrote.pages, ...(part === 'author' ? [] : wrote.ripple)] : [];
+      if (!paths.length) return;
+      await o.tree.exclusive(() => o.history.commit(reason, { who: whoFor(reason), paths, device: deviceName(currentDevice()) }));
+    },
     writer: o.writer,
     log: o.log,
   }), () => o.pages.list());
@@ -116,15 +129,20 @@ export function serverImport(o: {
       const picks: DestPick[] = list.entries.map(({ path: p, name: n, folder, section, sha, to, lookIn }) => ({ path: p, name: n, folder, section, sha, to, lookIn }));
       const plan = planImport(picks, list.left, targets);
       if (!apply || plan.count === 0) return { count: plan.count, message: plan.message, detail: plan.detail, left: list.left, applied: false };
-      const watching = await o.ripple.watch();
+      const paths = { pages: new Set<string>(), ripple: new Set<string>() };
+      wrote = paths;
+      const watching = await recordingWrites(paths.ripple, () => o.ripple.watch());
       try {
-        const said = await runPlan(plan, o.log);
+        const said = await recordingWrites(paths.pages, () => runPlan(plan, o.log));
         return { ...said, left: list.left, applied: true, ripple: watching ? 'watching' : 'already watching' };
       } catch (err) {
         if (err instanceof ImportStopped) {
+          o.log('warn', 'wiki.import.stopped: the import\'s files stay uncommitted until the next commit', { paths: paths.pages.size + paths.ripple.size });
           throw new ApiError('import_stopped', 409, `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`);
         }
         throw err;
+      } finally {
+        wrote = null;
       }
     },
   };

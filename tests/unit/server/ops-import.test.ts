@@ -127,3 +127,31 @@ test('Images-From-Any-Checkout: a hoard list looks for images in the old vault t
   assert.equal(oldVault.result.applied, true, JSON.stringify(oldVault));
   assert.equal((await client.get('sources/attachments/pier.png')).status, 200, 'the image came from the old vault');
 });
+
+// Rule Import-Commits-Only-Its-Own: an import's two commits hold only the files the import
+// wrote, so a device's PUT that lands mid-import is never committed under the librarian's
+// name, and stays for the author's next commit.
+test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the import\'s commits', async (t) => {
+  const { serverImport } = await import('../../../server/import.ts');
+  const { treeWriter } = await import('../../../server/writer.ts');
+  const { asDevice } = await import('../../../server/device.ts');
+  const { h, lib, library } = await started(t);
+  const landed: string[] = [];
+  const importer = serverImport({
+    sources: { hoard: h.repo }, library: lib, writer: treeWriter(lib, library.tree), history: library.history, tree: library.tree,
+    // a device writes while the import is between its two commits
+    pages: { announce: async () => { if (!landed.length) { landed.push('book-1/chapters/c1.html'); await library.tree.put('book-1/chapters/c1.html', Buffer.from('<p>Typed meanwhile.</p>'), { ifNoneMatch: '*', device: 'tablet' }); } }, list: async () => [] },
+    marks: { list: async () => [], addAll: async () => {} },
+    ripple: { watch: async () => false },
+    log: () => {},
+  });
+  const done = await asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true }));
+  assert.equal((done as { applied: boolean }).applied, true);
+  assert.deepEqual(landed, ['book-1/chapters/c1.html'], 'the PUT landed mid-import');
+  const files = (sha: string) => git(h.repo, 'show', '--name-only', '--format=', sha).trim().split('\n').filter(Boolean).sort();
+  const [librarian, author] = git(h.repo, 'log', '-2', '--format=%H %an').trim().split('\n').map((l) => l.split(' '));
+  assert.equal(librarian![1], 'Librarian');
+  assert.ok(!files(librarian![0]!).includes('library/book-1/chapters/c1.html'), `the librarian's commit holds only the import's files: ${files(librarian![0]!).join(', ')}`);
+  assert.ok(!files(author![0]!).includes('library/book-1/chapters/c1.html'), 'and so does the author\'s');
+  assert.match(git(h.repo, 'status', '--porcelain'), /library\/book-1\//, 'the PUT waits for the next commit');
+});

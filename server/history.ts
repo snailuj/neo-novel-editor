@@ -46,8 +46,11 @@ export interface History {
   readonly author: Identity | null;
   /** The tree accepted a change from `device`: restarts the idle timer. */
   wrote(device: string | undefined): void;
-  /** One commit of the library now, or null when nothing changed. Call it only inside `exclusive`. */
-  commit(reason: Reason): Promise<string | null>;
+  /**
+   * One commit of the library now, or null when nothing changed. Call it only inside
+   * `exclusive`. With `edit`, only its paths, as `edit.who`, naming `edit.device`.
+   */
+  commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null>;
   /** Commits whatever the library holds uncommitted, as `recovered`. Call once the tree is open. */
   start(): Promise<void>;
   /** The newest commit the server knows of: its own, or HEAD after a pull. */
