@@ -127,19 +127,29 @@ export async function repoint(w: Win, from: string, to: string): Promise<void> {
   }
 }
 
-/** The lists an undo leaves (app/undo.js, :229-230): `after` is what its action left, `was` what stood before it. */
-export function undoLists(w: Win, after: Lists, was: Lists): void {
+const timesIn = (text: string, word: string): number => wordsIn(text).filter((x) => x === word).length;
+
+/** The lists an undo leaves (app/undo.js, :229-230): `after` is what its action left, `was` what stood before it. Returns the words of the notes it put back. */
+export function undoLists(w: Win, after: Lists, was: Lists): string[] {
+  let notes: string[] = [];
   for (const name of SIDES) {
     const side = w.sides[name];
     const before = JSON.stringify(side.now);
     side.now = mergeSidecar(after[name], was[name], side.now, name === 'darlings');
     const [had, has] = [new Set(wordsIn(before)), new Set(wordsIn(JSON.stringify(side.now)))];
     const back = [...has].filter((x) => !had.has(x));
-    if (back.length && name === 'stickies') note(w.run.ledger, sidePath(w.book, name), null, back.join(' '), w.d.name, true);
+    if (name === 'stickies') {
+      notes = back;
+      if (back.length) note(w.run.ledger, sidePath(w.book, name), null, back.join(' '), w.d.name, true);
+    } else {
+      // an entry put back beside a newer one that holds its words too
+      copyWords(w.run.ledger, [...had].filter((x) => timesIn(JSON.stringify(side.now), x) > timesIn(before, x)));
+    }
     const off = [...had].filter((x) => !has.has(x));
     for (const x of off) {
       if (name === 'darlings') w.run.aside.get(x)?.delete(w.d.name);
       w.run.unseen.set(x, `an undo in ${w.d.name}'s window took it out of ${name} at step ${w.run.steps.length}`);
     }
   }
+  return notes;
 }

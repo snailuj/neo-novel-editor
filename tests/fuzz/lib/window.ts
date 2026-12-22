@@ -19,7 +19,8 @@ import type { Device } from './world.ts';
 type Pages = Map<string, string>;
 
 /** What ⌘Z puts back (app/undo.js captureStructure, :145). `after` is the state the action itself left, until something is typed. */
-export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act }
+interface Put { chapters: string[]; notes: string[] }
+export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act; /** For a redo: the chapters and the notes the undo had put back, which is all that this may take out. */ put?: Put }
 
 export interface Win {
   run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
@@ -243,6 +244,8 @@ async function putPage(w: Win, id: string, html: string): Promise<void> {
   }
   w.disk.set(id, html);
   w.unsaved.delete(id);
+  // the other device could not have heard of words typed before this
+  if (wordsIn(html).some((x) => w.fresh.has(x))) edits(w, id);
   for (const word of wordsIn(html)) w.fresh.delete(word);
 }
 /** False when the disk refused it. */
@@ -387,6 +390,12 @@ export function input(w: Win): void {
 export const copyOn = (d: Device, book: string): Copy => ({ order: parseBook(diskText(d, `${book}/book.json`))?.chapterOrder ?? [], text: (id) => diskText(d, chapterPath(book, id)) });
 const copyIn = (w: Win): Copy => ({ order: w.meta.chapterOrder, text: (id) => w.pages.get(id) ?? null });
 
+/** The window writes in a chapter, which a split or a merge on the other device may have changed unseen. */
+function edits(w: Win, id: string): void {
+  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
+  wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
+}
+
 /** Notes a split or a merge of `id`: with writing of the other device's in the chapter that the page lacks, now or by the time its writer hears of it, what it doubles is a known limit. */
 function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Act {
   const { run, d } = w;
@@ -410,8 +419,7 @@ export function typeAhead(w: Win, id: string, html: string): void {
   for (const word of wordsIn(html)) if (!ledger.written.has(word)) w.fresh.add(word);
   if (w.screen) typedOnOldScreen(w, id, html);
   note(ledger, pathOf(w, id), pageOf(w, id), html, w.d.name);
-  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
-  wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
+  edits(w, id);
   w.screen?.pages.set(id, html);
   w.pages.set(id, html);
   // a chapter the book has let go is never saved (app/saving.js scheduleChapterSave, :420)
@@ -431,8 +439,7 @@ export async function typeIn(w: Win, id: string, html: string): Promise<void> {
   for (const word of wordsIn(html)) if (!w.run.ledger.written.has(word)) w.fresh.add(word);
   note(w.run.ledger, pathOf(w, id), w.pages.get(id)!, html, w.d.name);
   // its device may have pulled the split, and the page typed in is still the whole one
-  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
-  wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
+  edits(w, id);
   await persist(w, id, html);
 }
 
@@ -470,7 +477,7 @@ export async function split(w: Win, id: string, [stays, goes]: [string, string])
   snapshot(w, 'split').act = act;
   w.meta.chapterOrder.splice(w.meta.chapterOrder.indexOf(id) + 1, 0, made);
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, made));
-  for (const c of [id, made]) wrote(w.run.gone, pathOf(w, c), w.d.name, 'edit');
+  for (const c of [id, made]) edits(w, c);
   await persist(w, made, BLANK);
   for (const [c, html] of [[id, stays], [made, goes]]) { w.pages.set(c, html); w.unsaved.add(c); }
   await saveMeta(w);
@@ -502,7 +509,7 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   const act = noteAct(w, id, 'Merge-Of-A-Changed-Chapter-Doubles', ({ order, text }) => !order.includes(id) || wordsIn(text(above) ?? '').some((x) => came.includes(x)));
   snapshot(w, 'merge').act = act;
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, above));
-  wrote(w.run.gone, pathOf(w, above), w.d.name, 'edit');
+  edits(w, above);
   const joined = `${w.pages.get(above)}${goes}`;
   await repoint(w, id, above);
   dropChapter(w, id);
@@ -587,10 +594,13 @@ function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string
 }
 
 /** A redo takes chapters out again: their words are in Darlings by it, or go as they went before. A word written in one since is not the action's to take. */
-function accountForRedo(w: Win, before: { order: string[]; pages: Pages }): void {
+function accountForRedo(w: Win, before: { order: string[]; pages: Pages }, { chapters, notes }: Put): void {
   const { ledger } = w.run;
   const [stands, aside] = [new Set([...w.pages.values()].flatMap(wordsIn)), new Set(wordsIn(JSON.stringify(w.sides.darlings.now)))];
-  for (const id of before.order.filter((c) => !w.meta.chapterOrder.includes(c))) {
+  const stuck = new Set(wordsIn(JSON.stringify(w.sides.stickies.now)));
+  const off = notes.filter((x) => !stuck.has(x));
+  if (off.length) note(ledger, sidePath(w.book, 'stickies'), off.join(' '), null, w.d.name);
+  for (const id of chapters.filter((c) => before.order.includes(c) && !w.meta.chapterOrder.includes(c))) {
     const gone = wordsIn(before.pages.get(id) ?? '').filter((x) => !stands.has(x));
     moveWords(ledger, gone.filter((x) => aside.has(x)), sidePath(w.book, 'darlings'));
     const away = gone.filter((x) => !aside.has(x));
@@ -630,11 +640,11 @@ async function turnBack(w: Win, snap: Snap, again: boolean): Promise<void> {
   const { pages, displaced } = putBack(w, snap);
   accountForUndo(w, snap.order, pages, displaced);
   toDarlings(w, displaced);
-  undoLists(w, snap.after!.lists, snap.lists);
+  forward.put = { chapters: snap.order, notes: undoLists(w, snap.after!.lists, snap.lists) };
   // a file the undo does not list again stays where it is
   w.meta.chapterOrder = [...snap.order];
   w.pages = new Map([...pages].filter(([id]) => snap.order.includes(id)));
-  if (again) accountForRedo(w, before);
+  if (again) accountForRedo(w, before, snap.put!);
   for (const id of snap.order) if (!w.unloaded.has(id)) w.unsaved.add(id);
   if (!await writeBack(w)) {
     w.screen = before;

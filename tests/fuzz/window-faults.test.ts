@@ -15,7 +15,7 @@ import { rest, settle } from './lib/settle.ts';
 import { addChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
 import { closes } from './lib/window-leave.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, reopen, savePlace, shown, split, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
+import { chaptersIn, deleteChapter, look, mergeUp, redo, reopen, savePlace, shown, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
@@ -419,3 +419,41 @@ const writesOnAfterTwin = (on: boolean): Script => async (run) => {
 test('Twin-Chapter-Doubles-What-Is-Written-On: the other device writes on in a chapter whose version was just kept as a chapter of its own', limit, () =>
   fails(['Doubled-Words'], writesOnAfterTwin(true), null));
 test('twin: it wrote no more', limit, () => clean(writesOnAfterTwin(false), null));
+
+/** A runs a chapter into the one above, where B's words are unseen: that save keeps B's version as a chapter of its own. A takes the merge back, or not. */
+const undoesPastTwin = (undoes: boolean): Script => story({ theirs: typesIn(0), pulled: true, mine: async (w) => {
+  await merges(w);
+  assert.equal(w.run.events.windowTwins, 1, 'their version became a chapter');
+  if (undoes) await undo(w);
+  await savePlace(w);
+} });
+// app/undo.js:208 puts the old order back, and the chapter keepOtherDeviceVersion (app/saving.js:377) put in since counts as the action's own
+test('Undo-Takes-Out-Their-Version: an action whose save kept the other device\'s version as a chapter is undone, and that chapter goes with it', limit, () =>
+  fails(['Hidden-Words'], undoesPastTwin(true), null));
+test('twin: the action stands', limit, () => clean(undoesPastTwin(false), null));
+
+/** A undoes a merge; B's note is on A's disk, and a new chapter of B's makes A's window look as the undo saves its list, or there is none. Then A does it again. */
+const redoesOver = (held: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  await sharedBook(run, A, 'book-a', 2);
+  const w = reopen(run, A, 'book-a')!;
+  await merges(w);
+  await rest(run);
+  const theirs = reopen(run, B, 'book-a')!;
+  const word = mintFor(run, 'B')();
+  await stick(theirs, last(theirs), word);
+  detail(run, `A merges, and B sticks ${word}`);
+  if (held) await addsAChapter(run);
+  await tick(run, B);
+  await tick(run, A);
+  await undo(w);
+  assert.equal(JSON.stringify(w.sides.stickies.now).includes(word), held, 'whether the note came in during the undo');
+  await redo(w);
+  detail(run, 'A undoes the merge and does it again');
+  await settle(run);
+};
+// app/undo.js:255 seals the redo once every save of the undo is over, so what a look brought in meanwhile counts as the undo's own
+test('Redo-Takes-Out-What-Came-In-During-The-Undo: a note and a chapter arrive by the look the undo\'s own save made', limit, () =>
+  fails(['Hidden-Words', 'Lost-Words', 'Unlisted-Chapter'], redoesOver(true), null));
+test('twin: nothing held the undo\'s save back', limit, () => clean(redoesOver(false), null));
