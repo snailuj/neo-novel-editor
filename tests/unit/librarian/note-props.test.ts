@@ -98,3 +98,20 @@ test('a topic given in another letter case is the same topic', () => {
   const find = () => 'lore/Tide Table.html';
   assert.equal(setProperty(NOTE, 'topics', ['[[tide table]]'], { ...at, find }).wrote, false);
 });
+
+test('a tag for a value the note keeps stays byte for byte, and only the values decide which page', () => {
+  const held = "<link  rel='topic' href='../writing/Gate.html'>";
+  const note = `<title>A</title>\r\n${held}\r\n<meta name=tags content=sea>\r\n<body>\r\n<p>x</p>\r\n</body>\r\n`;
+  const find = (name: string) => (name === 'lore/Gate' ? 'lore/Gate.html' : name.toLowerCase() === 'gate' ? 'projects/Gate.html' : null);
+  const options = { ...at, find };
+  // the same names, in another case, are what the note holds: nothing to write
+  for (const name of ['[[Gate]]', '[[gate]]']) assert.equal(setProperty(note, 'topics', [name], { ...options, find: () => 'writing/Gate.html' }).wrote, false);
+  const more = setProperty(note, 'topics', ['[[Gate]]', '[[Nobody]]'], options).html;
+  assert.ok(more.includes(`${held}\r\n<meta name="topics" content="[[Nobody]]">\r\n<meta name=tags content=sea>`), more);
+  const tags = appendProperty(note, 'tags', 'wall', options).html;
+  assert.ok(tags.includes('<meta name=tags content=sea>\r\n<meta name="tags" content="wall">\r\n<body>'), tags);
+  // another page of the same name is another value: it is written
+  const moved = setProperty(note, 'topics', ['[[lore/Gate]]'], options);
+  assert.equal(moved.wrote, true);
+  assert.ok(moved.html.includes('<link rel="topic" href="Gate.html">') && !moved.html.includes(held), moved.html);
+});

@@ -5,22 +5,25 @@ import path from 'node:path';
 import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import { type WriteOptions, appendProperty, setProperty } from './note-props.ts';
-import { PageIndex } from './page-index.ts';
+import { type Find, pageFinder } from './relink-html.ts';
 import { readExact, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.setkey');
 
 /** What a write to the note at `rel` needs to know of the library. */
 export function writeOptions({ root, layout, scheme }: Pick<Context, 'root' | 'layout' | 'scheme'>, rel: string, now = new Date()): WriteOptions {
-  let index: PageIndex | null = null;
+  let finder: Find | null = null;
   return {
     today: now.toISOString().slice(0, 10), vocabulary: scheme.vocabulary, path: rel,
     find: (name) => {
-      if (!index) {
+      if (!finder) {
         const { notes, attachments } = readVault(root, layout);
-        index = PageIndex.fromNotes(notes, attachments);
+        finder = pageFinder(notes, attachments, layout);
       }
-      return index.resolve(name)?.relpath ?? null;
+      const got = finder(name);
+      // a link to either would look right, so none is made
+      if (got.why === 'contested') log.warning(`${rel}: [[${name}]] names more than one page, so it is written as a name and not a link; to link one, give its folder too, as [[folder/${name}]]`);
+      return got.page ?? null;
     },
   };
 }

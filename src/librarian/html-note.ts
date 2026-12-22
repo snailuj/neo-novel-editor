@@ -254,14 +254,20 @@ const LISTS = new Set(['aliases', 'tags', 'topics', 'role']);
 const PLAIN = /^(?:\d{4}-\d\d-\d\d|\d+)$/;
 const scalar = (value: string) => (PLAIN.test(value) ? value : JSON.stringify(value));
 
-interface Property { name: string; sub: string; value: string }
+interface Property {
+  name: string;
+  sub: string;
+  value: string;
+  /** The file a topic's <link> leads to, as the tag writes it. */
+  to?: string;
+}
 /** One tag of the head that holds a property, and where the tag is; `sub` is the name of a nested one after its dot. */
 export interface PropertyTag extends Property { at: number; end: number }
 
 /** The topic a <link rel="topic"> names, or null for any other link. */
 function topicIn(attrs: string): Property | null {
   const to = attr(attrs, 'rel')?.toLowerCase() === 'topic' ? noteHref(attr(attrs, 'href') ?? '') : null;
-  return to && { name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]` };
+  return to && { name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]`, to: to.file };
 }
 
 /** The property a <meta name content> holds, a dot parting a nested name, or null for the page's own machinery. */

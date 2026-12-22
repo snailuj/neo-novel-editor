@@ -11,6 +11,7 @@ import * as lint from '../lint.ts';
 import { movedNote, readdress } from '../note-address.ts';
 import { propertyTag } from '../note-props.ts';
 import { PageIndex } from '../page-index.ts';
+import { pageFinder } from '../relink-html.ts';
 import { byCodePoint, pyRepr } from '../py.ts';
 import { type Scheme, startsWithAny } from '../scheme.ts';
 import { type Note, includeNote } from '../vault.ts';
@@ -291,10 +292,9 @@ export function planFiling(probe: FilingProbe, { path, dest: to, fields: given, 
     ...(aliases.length ? { aliases } : {}), ...(created === null ? {} : { created }),
   });
 
-  const find = (name: string) => {
-    const page = view.index.resolve(name)?.relpath;
-    return page && /\.(?:md|html)$/.test(page) && page !== rel ? page : null;
-  };
+  // the note is leaving the inbox, so it contests no name
+  const finder = pageFinder(view.notes.filter(([p]) => p !== rel), view.attachments, view.layout);
+  const find = (name: string) => finder(name).page ?? null;
   const moved = movedNote(legacy.text, rel, dest);
   const head = (value: string | null) => [
     '<!doctype html>', '<meta charset="utf-8">', `<title>${escapeHtml(stem)}</title>`,

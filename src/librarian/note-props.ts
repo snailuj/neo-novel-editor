@@ -3,7 +3,7 @@
 // property are replaced where they stand, the day the note was changed is brought up to
 // date, and every other byte of the file stays. Pure.
 import { FrontmatterIntegrityError } from './frontmatter.ts';
-import { escapeAttr, hrefTo, isHtmlNote, noteProperties, propertyTags } from './html-note.ts';
+import { escapeAttr, hrefTo, isHtmlNote, noteProperties, pathFrom, propertyTags } from './html-note.ts';
 
 /** Keys that may hold more than one value. */
 export const LIST_KEYS: ReadonlySet<string> = new Set(['project', 'setting', 'aliases', 'topics', 'tags', 'role']);
@@ -34,7 +34,8 @@ const TOPIC = /^\[\[([^\]|#]+)\]\]$/;
 export function propertyTag(key: string, value: string, { path, find }: Pick<WriteOptions, 'path' | 'find'>): string {
   const topic = key === 'topics' ? TOPIC.exec(value)?.[1] : undefined;
   const page = topic === undefined ? null : find?.(topic) ?? null;
-  return page === null ? `<meta name="${escapeAttr(key)}" content="${escapeAttr(value)}">`
+  // a link to a picture or a canvas would not read back as a topic
+  return page === null || !/\.(?:html|md)$/i.test(page) ? `<meta name="${escapeAttr(key)}" content="${escapeAttr(value)}">`
     : `<link rel="topic" href="${escapeAttr(hrefTo(path, page))}">`;
 }
 
@@ -62,9 +63,12 @@ function splice(html: string, key: string, tags: readonly string[]): string {
     const start = out[at - 1] === '\n' && /^\r?\n/.test(out.slice(end)) ? at - 1 : at;
     out = out.slice(0, start) + out.slice(end);
   }
-  return out.slice(0, held[0]!.at) + tags.join('\n') + out.slice(held[0]!.end);
+  return out.slice(0, held[0]!.at) + tags.join(html.includes('\r\n') ? '\r\n' : '\n') + out.slice(held[0]!.end);
 }
 
+/** The tags that hold a key's values: each as written, as read, and the page a link among them leads to. */
+const tagsOf = (html: string, key: string, path: string) => [...propertyTags(html)].filter((t) => t.name === key && !t.sub)
+  .map((t) => ({ text: html.slice(t.at, t.end), value: t.value, page: t.to === undefined ? null : pathFrom(path, t.to) }));
 const valuesOf = (html: string, key: string) => [...propertyTags(html)].filter((t) => t.name === key && !t.sub).map((t) => t.value);
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -84,27 +88,47 @@ function refusal(html: string, key: string, values: readonly string[], vocabular
   return null;
 }
 
-function write(html: string, key: string, values: readonly string[], options: WriteOptions, dated: boolean): PropertyWrite {
-  const why = refusal(html, key, values, options.vocabulary);
-  if (why !== null) return { html, wrote: false, refused: `Not written: ${why}.` };
-  // an empty list stays an empty property, so it is seen to be there
-  const tags = (values.length ? values : ['']).map((v) => propertyTag(key, v, options));
-  // a topic that is a link reads as its page's name, whatever case it was given in
-  const wanted = valuesOf(tags.join('\n'), key);
-  if (same(valuesOf(html, key), wanted)) return { html, wrote: false, refused: null };
+/**
+ * A tag for each value. One the note holds keeps its own tag, byte for byte: its name is
+ * never looked up again, since another page may answer to it by now. A value is held when
+ * the note reads it as written, or as the new tag for it would be read.
+ */
+function tagsFor(html: string, key: string, values: readonly string[], options: WriteOptions): string[] {
+  const held = tagsOf(html, key, options.path);
+  const take = (i: number) => held.splice(i, 1)[0]!.text;
+  return values.map((value) => {
+    const exact = held.findIndex((h) => h.value === value);
+    if (exact !== -1) return take(exact);
+    const made = propertyTag(key, value, options);
+    const as = tagsOf(made, key, options.path)[0];
+    // two links that read alike may still lead to two pages
+    const alike = held.findIndex((h) => h.value === as?.value && (h.page === null || as.page === null || h.page === as.page));
+    return alike === -1 ? made : take(alike);
+  });
+}
+
+const refused = (html: string, why: string): PropertyWrite => ({ html, wrote: false, refused: `Not written: ${why}.` });
+
+function write(html: string, key: string, tags: readonly string[], options: WriteOptions, dated: boolean): PropertyWrite {
+  if (same(tagsOf(html, key, options.path).map((t) => t.text), tags)) return { html, wrote: false, refused: null };
   let out = splice(html, key, tags);
   const both = dated && key !== 'modified';
   if (both) out = splice(out, 'modified', [propertyTag('modified', options.today, options)]);
   const wrong = (what: string) => new FrontmatterIntegrityError(`setting \`${key}\` ${what} (${options.path})`);
   if (others(html, both ? [key, 'modified'] : [key]) !== others(out, both ? [key, 'modified'] : [key])) throw wrong('changed more than the property');
-  if (!same(valuesOf(out, key), wanted)) throw wrong('did not leave the value it was to');
+  // every tag written has to read back as a value of the property
+  const read = valuesOf(out, key);
+  if (read.length !== tags.length || !same(read, valuesOf(tags.join('\n'), key))) throw wrong('did not leave the value it was to');
   noteProperties(out); // throws where the head no longer reads
   return { html: out, wrote: true, refused: null };
 }
 
 /** The note with one property set, a list as one tag for each value. The same value again writes nothing. */
 export function setProperty(html: string, key: string, value: string | readonly string[], options: WriteOptions): PropertyWrite {
-  return write(html, key, typeof value === 'string' ? [value] : value, options, true);
+  const values = typeof value === 'string' ? [value] : value;
+  const why = refusal(html, key, values, options.vocabulary);
+  // an empty list stays an empty property, so it is seen to be there
+  return why === null ? write(html, key, tagsFor(html, key, values.length ? values : [''], options), options, true) : refused(html, why);
 }
 
 /**
@@ -112,8 +136,10 @@ export function setProperty(html: string, key: string, value: string | readonly 
  * the use of this is a note's place in a project's list, which is no change to the note.
  */
 export function appendProperty(html: string, key: string, value: string, options: WriteOptions): PropertyWrite {
-  if (!LIST_KEYS.has(key)) return { html, wrote: false, refused: `Not written: \`${key}\` holds one value, so there is no list to add to.` };
-  const held = valuesOf(html, key).filter(Boolean);
-  if (held.includes(value)) return { html, wrote: false, refused: null };
-  return write(html, key, [...held, value], options, false);
+  if (!LIST_KEYS.has(key)) return refused(html, `\`${key}\` holds one value, so there is no list to add to`);
+  const why = refusal(html, key, [value], options.vocabulary);
+  if (why !== null) return refused(html, why);
+  const held = tagsOf(html, key, options.path).filter((t) => t.value).map((t) => t.text);
+  const [next] = tagsFor(html, key, [value], options) as [string];
+  return held.includes(next) ? { html, wrote: false, refused: null } : write(html, key, [...held, next], options, false);
 }

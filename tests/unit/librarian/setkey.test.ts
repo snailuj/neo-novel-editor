@@ -50,3 +50,58 @@ test('a refusal leaves the note alone and says why', (t) => {
   assert.equal(run('lore/Harbour.html', 'type').code, 2);
   assert.equal(read(), NOTE);
 });
+
+/** Two pages called Harbour, a note that links the one under writing/, and a picture. */
+function contested(t: TestContext) {
+  const root = mkdtempSync(path.join(tmpdir(), 'setkey-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (rel: string, text: string) => {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  };
+  const HELD = '<link  rel="topic" href="../writing/w/Harbour.html">';
+  write('lore/Harbour.html', '<title>Harbour</title>\n<body>\n<p>One.</p>\n</body>\n');
+  write('writing/w/Harbour.html', '<title>Harbour</title>\n<body>\n<p>Two.</p>\n</body>\n');
+  write('lore/Gate.html', '<title>Gate</title>\n<body>\n<p>Oak.</p>\n</body>\n');
+  write('lore/chart.png', 'png');
+  write('lore/Tide.html', `<title>Tide</title>\n${HELD}\n<body>\n<p>In.</p>\n</body>\n`);
+  const run = (...argv: string[]) => {
+    let out = '';
+    let err = '';
+    const code = main(['setkey', '--vault', root, ...argv], { stdout: (s) => { out += s; }, stderr: (s) => { err += s; }, env: {}, cwd: root });
+    return { code, out, err };
+  };
+  const tide = () => readFileSync(path.join(root, 'lore/Tide.html'), 'utf8');
+  const topics = () => tide().split('\n').filter((l) => /topic/.test(l));
+  return { run, tide, topics, HELD };
+}
+
+test('no write of a topic moves one the note already holds to another page of the same name', (t) => {
+  const { run, topics, HELD } = contested(t);
+  assert.equal(run('lore/Tide.html', 'topics', '[[Gate]]', '--append').code, 0);
+  assert.deepEqual(topics(), [HELD, '<link rel="topic" href="Gate.html">']);
+});
+
+test('no new topic is linked to one of two pages that answer to its name, and the log says so', (t) => {
+  const { run, topics } = contested(t);
+  run('lore/Tide.html', 'topics', '[[Gate]]');
+  const got = run('lore/Tide.html', 'topics', '[[Harbour]]', '--append');
+  assert.equal(got.code, 0);
+  assert.deepEqual(topics(), ['<link rel="topic" href="Gate.html">', '<meta name="topics" content="[[Harbour]]">']);
+  assert.match(got.err, /lore\/Tide\.html: \[\[Harbour\]\] names more than one page/);
+});
+
+test('a topic is linked only to a note, so a picture\'s name is written as a name and read back', (t) => {
+  const { run, topics, HELD } = contested(t);
+  assert.equal(run('lore/Tide.html', 'topics', '[[chart.png]]', '--append').code, 0);
+  assert.deepEqual(topics(), [HELD, '<meta name="topics" content="[[chart.png]]">']);
+});
+
+test('a topic the note holds is not added again, whatever letter case names it', (t) => {
+  const { run, topics, tide, HELD } = contested(t);
+  run('lore/Tide.html', 'topics', '[[gate]]', '--append');
+  const once = tide();
+  assert.equal(run('lore/Tide.html', 'topics', '[[gate]]', '--append').code, 0);
+  assert.equal(tide(), once);
+  assert.deepEqual(topics(), [HELD, '<link rel="topic" href="Gate.html">']);
+});

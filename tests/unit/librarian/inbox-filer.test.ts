@@ -203,3 +203,9 @@ test('any role does where the scheme names none, and lint judges the page as it 
   assert.equal(lore.lint_fails, true);
   assert.ok(lore.lint.some((f) => f.includes('FM10')), lore.lint.join('\n'));
 });
+
+test('a filing links no topic that two pages answer to, nor one that is no note', () => {
+  const files = { 'lore/Gate.html': html('<p>x</p>'), 'writing/Gate.html': html('<p>y</p>') };
+  const got = plan({ files }, 'writing/quay/New Name.html', { ...WRITING, topics: ['[[Gate]]', '[[Tides]]'] });
+  assert.ok(got.text.includes('<meta name="topics" content="[[Gate]]">\n<link rel="topic" href="../../lore/Tides.html">'), got.text);
+});
