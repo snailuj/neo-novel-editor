@@ -174,3 +174,17 @@ test('a block, list item or tag is put right beside the one holding a word', () 
   assert.deepEqual(JSON.parse(put('library.json', json, 'wA1b', 1)!).tags, ['wA1b', 'wB9z', 'wA2c']);
   assert.deepEqual(JSON.parse(put('library.json', '{}', 'wA1b', 0)!).tags, ['wB9z']);
 });
+
+test('a shift can keep to the blocks named, a copy going among them too', () => {
+  const page = '<p>wA1b</p><p>wA2c</p><p>wA3d</p><p>wA4e</p><p>wA5f</p><p>wA6g</p>';
+  const among = new Set(['wA3d', 'wA4e', 'wA5f']);
+  for (const how of ['move', 'swap', 'copy'] as const) {
+    for (let seed = 0; seed < 200; seed += 1) {
+      const made = shift(rng(seed), 'wiki/Harbour.html', page, how, among)!;
+      const words = made.after!.match(WORD)!;
+      assert.deepEqual(words.slice(0, 2), ['wA1b', 'wA2c'], made.name);
+      assert.equal(words.at(-1), 'wA6g', made.name);
+      for (const word of made.moved.flat()) assert.ok(among.has(word), made.name);
+    }
+  }
+});

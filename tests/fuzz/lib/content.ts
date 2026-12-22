@@ -124,15 +124,15 @@ const wordsOf = (b: Block) => wordsIn(blockHtml(b));
 /** Where the blocks that hold words are: a blank one moved about would leave no trace. */
 const wordy = (blocks: Block[]) => blocks.flatMap((b, i) => (wordsOf(b).length ? [i] : []));
 
-/** Changes `blocks` in place; null when there are too few blocks with words. */
-function shiftBlocks(rng: Rng, blocks: Block[], how: Shift): Shifted | null {
-  const at = wordy(blocks);
+/** Changes `blocks` in place, among those holding a word of `among` when given; null when there are too few blocks with words. */
+function shiftBlocks(rng: Rng, blocks: Block[], how: Shift, among?: ReadonlySet<string>): Shifted | null {
+  const at = wordy(blocks).filter((i) => !among || wordsOf(blocks[i]).some((w) => among.has(w)));
   if (at.length < (how === 'copy' ? 1 : 2)) return null;
   const from = rng.pick(at);
   const name = `${how} ${blocks[from].kind} block ${from}`;
   const moved = [wordsOf(blocks[from])];
   if (how === 'copy') {
-    const to = rng.int(blocks.length + 1);
+    const to = among ? rng.pick(at) : rng.int(blocks.length + 1);
     blocks.splice(to, 0, structuredClone(blocks[from]));
     return { name: `${name} to ${to}`, moved };
   }
@@ -147,10 +147,10 @@ function shiftBlocks(rng: Rng, blocks: Block[], how: Shift): Shifted | null {
   return { name: `${name} to ${to}`, moved };
 }
 
-export function shift(rng: Rng, p: string, before: string, how: Shift): (Edit & Shifted) | null {
+export function shift(rng: Rng, p: string, before: string, how: Shift, among?: ReadonlySet<string>): (Edit & Shifted) | null {
   const codec = blockCodec(p);
   const blocks = codec.read(before);
-  const made = shiftBlocks(rng, blocks, how);
+  const made = shiftBlocks(rng, blocks, how, among);
   return made && { ...made, after: codec.write(blocks) };
 }
 

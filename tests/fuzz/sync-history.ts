@@ -18,7 +18,7 @@ export interface Events {
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number; refusedStuck: number;
-  moveSteps: number; refusedRetries: number; proxied: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number; shelfSteps: number;
+  moveSteps: number; refusedRetries: number; proxied: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number; shelfSteps: number; reorderSteps: number;
 }
 
 export interface Result {
