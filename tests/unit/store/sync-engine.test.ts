@@ -416,3 +416,22 @@ test('an edit made outside the store during a merged send outlives the merged fi
   assert.equal(a.read('c.html'), '<p>outside</p>');
   assert.deepEqual(a.sync.pending(), ['c.html']);
 });
+
+// Rule: any change to a file's bytes is found by a scan, even one that keeps its size and modified time.
+test('a same-size edit that keeps the modified time is still found', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'aaaa');
+  const file = path.join(a.root, 'c.html');
+  fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+  await a.sync.scan();
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { client } = await startServer(t, tempHoard(t));
+  a.sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await a.sync.tick();
+  assert.deepEqual(a.sync.pending(), []);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  fs.writeFileSync(file, 'bbbb');
+  fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+  await a.sync.scan();
+  assert.deepEqual(a.sync.pending(), ['c.html']);
+});

@@ -83,7 +83,9 @@ export interface SyncOptions {
   platform?: string;
 }
 
-const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ino}`;
+// ctime as well as mtime: an edit can keep the size and set the modified time back, but
+// changing the bytes or the times always moves the change time
+const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
 
 export function createSync({ root, log, remote: initialRemote = null, saveDelayMs = 2000, nudgeDelayMs = 1000, platform = process.platform }: SyncOptions): Sync {
   const dir = path.join(root, SYNC_DIR);
