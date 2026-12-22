@@ -1,0 +1,273 @@
+// Rule: a run leaves every table showing what the notes hold, writes a cell the writer
+// changed into its note once, and never writes over words it cannot account for.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { test } from 'node:test';
+import { noteMarkdown } from '../../../src/librarian/html-note.ts';
+import { captureLogs } from '../../../src/librarian/log.ts';
+import { DEFAULT_SCHEME, HOARD_LAYOUT } from '../../../src/librarian/scheme.ts';
+import { refresh } from '../../../src/librarian/tables/refresh.ts';
+
+const sha = (block: string) => createHash('sha256').update(block).digest('hex').slice(0, 8);
+const SPEC = 'where:\n  project: self\n  type: writing\ncolumns: [page, draft_status, topics]\nsort: draft_status';
+
+const region = (block = '', stamp = '', spec = SPEC) => `<!-- hoard-table\n${spec}\n-->\n\n${block}${block ? '\n' : ''}<!-- /hoard-table${stamp ? ` ${stamp}` : ''} -->`;
+const html = (props: Record<string, string>, ...body: string[]) => ['<!doctype html>', ...Object.entries(props).map(([k, v]) => `<meta name="${k}" content="${v}">`), '<body>', ...body, '</body>', ''].join('\n');
+const hub = (...body: string[]) => html({ type: 'project', project: 'tide' }, ...body);
+const piece = (status: string, more: Record<string, string> = {}) => html({ type: 'writing', project: 'tide', draft_status: status, ...more }, '<p>Salt.</p>');
+
+const row = (name: string, status: string, topics = '', shown = name) => `<tr><td><a href="../writing/${name.replaceAll(' ', '%20')}.html">${shown}</a></td><td>${status}</td><td>${topics}</td></tr>`;
+const table = (...rows: string[]) => ['<table>', '<thead>', '<tr><th>Page</th><th>Draft status</th><th>Topics</th></tr>', '</thead>', ...(rows.length ? ['<tbody>', ...rows, '</tbody>'] : []), '</table>'].join('\n');
+const stamped = (block: string) => region(block, sha(block));
+
+/** A library held in memory, with `commit` for git's part. */
+function library(files: Record<string, string>) {
+  const disk = new Map(Object.entries(files));
+  let saved = new Map<string, string>();
+  const get = (rel: string) => disk.get(rel)!;
+  const io = {
+    read: get,
+    write: (rel: string, text: string) => { disk.set(rel, text); },
+    committed: (rel: string, digest: string) => (saved.get(rel)?.includes(digest) ? saved.get(rel)! : null),
+  };
+  return {
+    disk, get, io,
+    commit: () => { saved = new Map(disk); },
+    edit: (rel: string, from: string, to: string) => {
+      assert.ok(get(rel).includes(from), `${rel} holds ${from}`);
+      disk.set(rel, get(rel).replace(from, to));
+    },
+    run(check = false, over = io) {
+      const notes = [...disk].map(([rel, text]) => [rel, rel.endsWith('.html') ? noteMarkdown(text) : text] as const);
+      return refresh({ notes, attachments: [], layout: HOARD_LAYOUT, scheme: DEFAULT_SCHEME, today: '2026-04-05', check, io: over });
+    },
+  };
+}
+
+const HUB = 'projects/Tide.html';
+const OTHER = 'projects/Flats.html';
+const EBB = 'writing/Ebb.html';
+const WEIR = 'writing/Weir.html';
+const blockOf = (text: string) => /-->\n\n([\s\S]*?)\n<!-- \/hoard-table/.exec(text)![1]!;
+
+/** Two hubs filled with the same two pieces, and committed. */
+function filled() {
+  const lib = library({
+    [HUB]: hub('<h1>Tide</h1>', region()), [OTHER]: hub(region()),
+    [EBB]: piece('updraft'), [WEIR]: piece('pantsing'), 'lore/Sluice.html': html({ type: 'lore' }),
+  });
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  lib.commit();
+  return lib;
+}
+
+test('an empty region is filled and stamped, and a second run changes nothing', () => {
+  const lib = library({ [HUB]: hub(region(), '<p>After.</p>'), [EBB]: piece('updraft'), [WEIR]: piece('pantsing') });
+  const block = table(row('Weir', 'pantsing'), row('Ebb', 'updraft'));
+  assert.equal(lib.run(true).dirty, true);
+  assert.match(lib.run(true).lines.join(), /^projects\/Tide\.html:5: STALE/);
+  assert.equal(lib.get(HUB), hub(region(), '<p>After.</p>'));
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.equal(lib.get(HUB), hub(stamped(block), '<p>After.</p>'));
+  assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+  assert.equal(lib.get(EBB), piece('updraft'));
+});
+
+test('a hub and a piece with no words of their own are still read for their properties', () => {
+  const wordless = html({ type: 'writing', project: 'tide', draft_status: 'updraft' });
+  const lib = library({ [HUB]: hub(region()), [EBB]: wordless });
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.equal(blockOf(lib.get(HUB)), table(row('Ebb', 'updraft')));
+});
+
+test('Windows line ends stay, and the stamp is that of the same table with any', () => {
+  const crlf = (s: string) => s.replaceAll('\n', '\r\n');
+  const lib = library({ [HUB]: crlf(hub('<p>Tides é.</p>', region())), [WEIR]: piece('pantsing') });
+  lib.run();
+  assert.equal(lib.get(HUB), crlf(hub('<p>Tides é.</p>', stamped(table(row('Weir', 'pantsing'))))));
+});
+
+test('a converted table, stamped over its Markdown, is restamped in silence', () => {
+  const block = table(row('Weir', 'pantsing'));
+  const lib = library({ [HUB]: hub(region(block, '3f2a1b7c')), [WEIR]: piece('pantsing') });
+  assert.match(lib.run(true).lines.join(), /STALE/);
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.equal(lib.get(HUB), hub(stamped(block)));
+});
+
+test('a page link keeps a short form of the name, and not a name the page no longer has', () => {
+  const long = 'Neap (Northern Sound)';
+  const lib = library({ [HUB]: hub(stamped(table(row(long, 'x', '', 'Neap')))), [`writing/${long}.html`]: piece('updraft') });
+  lib.run();
+  assert.equal(blockOf(lib.get(HUB)), table(row(long, 'updraft', '', 'Neap')));
+  for (const stale of ['Spring', 'Neap Sound Northern', '']) {
+    const again = library({ [HUB]: hub(stamped(table(row(long, 'x', '', stale)))), [`writing/${long}.html`]: piece('updraft') });
+    again.run();
+    assert.equal(blockOf(again.get(HUB)), table(row(long, 'updraft')), stale);
+  }
+});
+
+test('a changed cell is written to its note once, and every table showing it follows', () => {
+  const lib = filled();
+  lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+  const before = new Map(lib.disk);
+  assert.deepEqual(lib.run(true).lines.filter((l) => l.includes('->')), ['writing/Weir.html: draft_status: pantsing -> revising']);
+  assert.equal(lib.run(true).dirty, true);
+  assert.deepEqual(lib.disk, before);
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(WEIR), /<meta name="draft_status" content="revising">/);
+  assert.match(lib.get(WEIR), /<meta name="modified" content="2026-04-05">/);
+  const after = table(row('Ebb', 'updraft'), row('Weir', 'revising'));
+  assert.equal(lib.get(OTHER), hub(stamped(after)));
+  assert.equal(blockOf(lib.get(HUB)), after);
+  assert.equal(lib.get(EBB), before.get(EBB));
+  const settled = new Map(lib.disk);
+  assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+  lib.run();
+  assert.deepEqual(lib.disk, settled);
+});
+
+test('topics typed into a cell become the note\'s, a page as a link to it', () => {
+  const lib = filled();
+  lib.edit(HUB, '<td></td></tr>\n</tbody>', '<td>[[sluice]], [[Nobody &amp; co]]</td></tr>\n</tbody>');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(EBB), /<link rel="topic" href="\.\.\/lore\/Sluice\.html">\n<meta name="topics" content="\[\[Nobody &amp; co\]\]">/);
+  const sluice = '<a href="../lore/Sluice.html">Sluice</a>, [[Nobody &amp; co]]';
+  assert.equal(blockOf(lib.get(OTHER)), table(row('Weir', 'pantsing'), row('Ebb', 'updraft', sluice)));
+  assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+});
+
+const CALLOUT = '\n\n<blockquote data-callout="warning">\n<p class="callout-title">Table changes not applied</p>';
+
+test('a refused cell stays as typed, under a callout, until the note or the cell is put right', () => {
+  const lib = filled();
+  lib.edit(HUB, '<td>pantsing</td>', '<td></td>');
+  const first = lib.run();
+  assert.equal(first.dirty, true);
+  assert.match(first.lines.join(), /^projects\/Tide\.html:6: UNCLASSIFIABLE: the cell was cleared/);
+  assert.ok(lib.get(HUB).includes(`</table>${CALLOUT}`));
+  assert.ok(lib.get(HUB).includes('<code>[[Weir]]</code> <code>draft_status</code>: your value <code></code> was not written; the vault still holds <code>pantsing</code>'));
+  assert.ok(lib.get(HUB).includes(`<!-- /hoard-table ${sha(blockOf(lib.get(HUB)))} pending -->`));
+  assert.equal(lib.get(WEIR), piece('pantsing'));
+  assert.ok(!lib.get(OTHER).includes('callout'));
+  lib.commit();
+  const held = lib.get(HUB);
+  assert.equal(lib.run().dirty, true);
+  assert.equal(lib.get(HUB), held);
+  lib.edit(HUB, held.slice(held.indexOf(CALLOUT), held.indexOf('\n<!-- /hoard-table')), '');
+  lib.run();
+  assert.equal(lib.get(HUB), held);
+});
+
+test('a refused edit lands, with no retyping, once what stopped it is gone', () => {
+  const markdown = '---\ntype: writing\nproject: tide\ndraft_status: pantsing\n---\nSalt.\n';
+  const md = (status: string) => `<tr><td><a href="../writing/Weir.md">Weir</a></td><td>${status}</td><td></td></tr>`;
+  const lib = library({ [HUB]: hub('<h1>Tide</h1>', region()), 'writing/Weir.md': markdown });
+  lib.run();
+  lib.commit();
+  assert.equal(blockOf(lib.get(HUB)), table(md('pantsing')));
+  lib.edit(HUB, '<th>Draft status</th>', '<th>Status</th>');
+  lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+  const refused = lib.run();
+  assert.match(refused.lines.join(), /writing\/Weir\.md: Not written: the file is not an HTML note/);
+  assert.equal(blockOf(lib.get(HUB)).split('\n\n')[0], table(md('revising')));
+  lib.commit();
+  lib.disk.delete('writing/Weir.md');
+  lib.disk.set(WEIR, piece('pantsing'));
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(WEIR), /content="revising"/);
+  assert.equal(blockOf(lib.get(HUB)), table(row('Weir', 'revising')));
+});
+
+test('two tables asking two things of one note write neither, and both say so', () => {
+  const lib = filled();
+  lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+  lib.edit(OTHER, '<td>pantsing</td>', '<td>revised</td>');
+  const got = lib.run();
+  assert.match(got.lines.join(), /CONFLICT -- `writing\/Weir\.html`'s `draft_status`/);
+  assert.equal(lib.get(WEIR), piece('pantsing'));
+  assert.match(blockOf(lib.get(HUB)), /<td>revising<\/td>[\s\S]*data-callout="warning"/);
+  assert.match(blockOf(lib.get(OTHER)), /<td>revised<\/td>[\s\S]*data-callout="warning"/);
+});
+
+test('a cell is not written where the last run\'s table cannot be had from git', () => {
+  const block = table(row('Weir', 'revising'));
+  const markdown = `<!-- hoard-table\n${SPEC}\n-->\n\n| Page | Draft status | Topics |\n| --- | --- | --- |\n| [[Weir]] | revising |  |\n<!-- /hoard-table 3f2a1b7c -->\n`;
+  // not committed; committed as Markdown; committed with the writer's change already in it
+  for (const committed of [null, markdown, hub(region(block, '3f2a1b7c'))]) {
+    const lib = library({ [HUB]: hub(region(block, '3f2a1b7c')), [WEIR]: piece('pantsing') });
+    const got = captureLogs(() => lib.run(false, { ...lib.io, committed: () => committed }));
+    assert.match(got.result.lines.join(), /no earlier write of this region could be recovered/);
+    assert.equal(lib.get(WEIR), piece('pantsing'));
+    assert.match(blockOf(lib.get(HUB)), /<td>revising<\/td>/);
+    assert.ok(got.records.some((r) => /3f2a1b7c/.test(r.message)));
+  }
+});
+
+test('words beside a table, a row added and a row removed leave the region as it is', () => {
+  for (const [from, to, why] of [
+    ['</table>', '</table>\n<p>My note.</p>', /beside the table/],
+    ['</tbody>', `${row('Ebb', 'x')}\n</tbody>`, /two rows/],
+    ['</tbody>', '<tr><td>[[Gone]]</td><td></td><td></td></tr>\n</tbody>', /UNRESOLVABLE: the row for `Gone`/],
+    [`${row('Ebb', 'updraft')}\n`, '', /removed by hand/],
+  ] as const) {
+    const lib = filled();
+    lib.edit(HUB, from, to);
+    const held = lib.get(HUB);
+    const got = lib.run();
+    assert.equal(got.dirty, true);
+    assert.match(got.lines.join(), why);
+    assert.equal(lib.get(HUB), held);
+  }
+});
+
+test('a spec that will not read is said in the page, unless a table stands there', () => {
+  const lib = library({ [HUB]: hub(region('', '', 'where: {type: lore}')), [OTHER]: hub(region(table(), '3f2a1b7c', 'where: {type: lore}')) });
+  const got = lib.run();
+  assert.equal(got.lines.length, 2);
+  assert.match(lib.get(HUB), /<p class="callout-title">Table changes not applied<\/p>\n<p>spec has no <code>columns<\/code> key/);
+  assert.equal(lib.get(OTHER), hub(region(table(), '3f2a1b7c', 'where: {type: lore}')));
+  const settled = lib.get(HUB);
+  lib.run();
+  assert.equal(lib.get(HUB), settled);
+});
+
+test('a marker where no table may be is said, and Markdown must be converted first', () => {
+  const marked = `${region()}\n`;
+  const lib = library({
+    'lore/Old.md': marked, 'writing/Log.html': html({}, region()), 'sources/Scan.md': marked,
+    'sources/Quoted.md': `\`\`\`\n${marked}\`\`\`\n`, 'writing/Quoted.html': html({}, '<pre><code>&lt;!-- hoard-table --&gt;</code></pre>'),
+    [HUB]: hub(`<blockquote data-callout="human">\n${region()}\n</blockquote>`),
+  });
+  const held = new Map(lib.disk);
+  const got = lib.run();
+  assert.deepEqual(got.lines.map((l) => l.split(': ')[0]).sort(), ['lore/Old.md', 'projects/Tide.html:6', 'sources/Scan.md', 'writing/Log.html']);
+  assert.match(got.lines.find((l) => l.startsWith('lore/'))!, /convert it to an HTML note first/);
+  assert.match(got.lines.find((l) => l.startsWith('writing/'))!, /only `lore\/` and `projects\/`/);
+  assert.match(got.lines.find((l) => l.startsWith('projects/'))!, /human callout/);
+  assert.deepEqual(lib.disk, held);
+});
+
+test('a page or a note changed under the run is not written', () => {
+  for (const [changed, why] of [[HUB, /projects\/Tide\.html: the page changed/], [WEIR, /writing\/Weir\.html: Not written: the note changed/]] as const) {
+    const lib = filled();
+    lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+    let reads = 0;
+    const got = lib.run(false, { ...lib.io, read: (rel) => (rel === changed && ++reads > 1 ? `${lib.get(rel)}<!-- synced -->\n` : lib.get(rel)) });
+    assert.match(got.lines.join('\n'), why);
+    if (changed === HUB) assert.ok(!lib.get(HUB).includes(`hoard-table ${sha(table(row('Ebb', 'updraft'), row('Weir', 'revising')))}`));
+    else assert.equal(lib.get(WEIR), piece('pantsing'));
+    assert.ok(reads > 1);
+  }
+});
+
+test('a hub that is also a row keeps both its new property and its new table', () => {
+  const spec = 'where:\n  project: self\ncolumns: [page, stage]';
+  const lib = library({ [HUB]: html({ type: 'project', project: 'tide', stage: 'baby' }, region('', '', spec)) });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, '<td>baby</td>', '<td>child</td>');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(HUB), /content="child"[\s\S]*<td>child<\/td>/);
+  assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+});
