@@ -43,14 +43,16 @@ function matches(a: readonly string[], b: readonly string[]): Array<[number, num
   const m = bHi - lo;
   if (n === 0 || m === 0) return [...head, ...tail];
 
-  // Myers: v[k] is the furthest x on diagonal k = x - y after d edits; keep each round's v to walk back.
+  // Myers: v[k] is the furthest x on diagonal k = x - y after d edits. Round d reads only
+  // diagonals -d..d, so keeping that slice of each round's start, not the whole of v, is
+  // enough to walk back, and memory grows with the edits squared, not with the list length.
   const offset = n + m;
   const limit = Math.min(n + m, MAX_EDITS);
-  let v: Int32Array = new Int32Array(2 * offset + 2);
+  const v: Int32Array = new Int32Array(2 * offset + 2);
   const trace: Int32Array[] = [];
   let found = -1;
   for (let d = 0; d <= limit && found < 0; d += 1) {
-    trace.push(v.slice());
+    trace.push(v.slice(offset - d, offset + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
       let y = x - k;
@@ -64,10 +66,11 @@ function matches(a: readonly string[], b: readonly string[]): Array<[number, num
   let x = n;
   let y = m;
   for (let d = found; d > 0; d -= 1) {
-    v = trace[d];
+    // trace[d] holds diagonals -d..d at index k + d.
+    const at = (k: number) => trace[d][k + d];
     const k = x - y;
-    const prevK = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? k + 1 : k - 1;
-    const prevX = v[offset + prevK];
+    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const prevX = at(prevK);
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) { x -= 1; y -= 1; middle.push([lo + x, lo + y]); }
     x = prevX;

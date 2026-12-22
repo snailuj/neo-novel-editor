@@ -1,6 +1,7 @@
 // Rule: a three-way merge of two lists keeps every change that only one side made, and
 // reports a clash exactly where both sides changed the same base items to different things.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { merge3, type Piece } from '../../../server/merge/sequence.ts';
 
@@ -115,4 +116,19 @@ test('whatever the edits, one unchanged side gives the other, and equal sides gi
     assert.deepEqual(flat(merge3(base, base, side, id)), side, `seed ${seed} offline`);
     assert.deepEqual(flat(merge3(base, side, side, id)), side, `seed ${seed} both`);
   }
+});
+
+test('two lists too far apart to diff are one change, in bounded memory', () => {
+  // A child process, so its peak memory is its own and the measurement is not this runner's.
+  const script = `
+    const { merge3 } = await import(${JSON.stringify(new URL('../../../server/merge/sequence.ts', import.meta.url).href)});
+    const n = 15000;
+    const base = Array.from({ length: n }, (_, i) => 'b' + i);
+    const server = Array.from({ length: n }, (_, i) => 's' + i);
+    const pieces = merge3(base, server, base, (x) => x);
+    process.stdout.write(JSON.stringify({ ok: pieces.length === 1 && pieces[0].items[0] === 's0', rssMb: Math.round(process.resourceUsage().maxRSS / 1024) }));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }));
+  assert.equal(out.ok, true);
+  assert.ok(out.rssMb < 200, `peak ${out.rssMb} MB`);
 });

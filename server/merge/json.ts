@@ -12,12 +12,15 @@ export interface JsonClash { key: string[]; server?: unknown; offline?: unknown 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isFlatList = (v: unknown): v is Json[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object');
 
+/** obj[k] only when obj holds k itself, so `__proto__` or `constructor` never reads the prototype. */
+const own = (obj: Obj, k: string): Json | undefined => (Object.hasOwn(obj, k) ? obj[k] : undefined);
+
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]));
   if (isObj(a) && isObj(b)) {
     const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && same(own(a, k), own(b, k)));
   }
   return false;
 }
@@ -30,8 +33,9 @@ function mergeValue(b: Json | undefined, s: Json | undefined, o: Json | undefine
     const base: Obj = b ?? {};
     const out: Obj = {};
     for (const k of [...Object.keys(s), ...Object.keys(o).filter((k) => !Object.hasOwn(s, k))]) {
-      const v = mergeValue(base[k], s[k], o[k], [...key, k], clashes);
-      if (v !== undefined) out[k] = v;
+      const v = mergeValue(own(base, k), own(s, k), own(o, k), [...key, k], clashes);
+      // defineProperty, not assignment: a key named __proto__ is data here and must stay a key.
+      if (v !== undefined) Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
     }
     // A key the server deleted and the offline side left alone stays deleted: nothing to add.
     return out;
