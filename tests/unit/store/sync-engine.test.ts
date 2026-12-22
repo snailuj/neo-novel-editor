@@ -341,3 +341,97 @@ test('a merged reply brings the merged file into the copy', async (t) => {
   await a.sync.tick();
   assert.deepEqual(a.sync.pending(), []);
 });
+
+// Rule: a file whose sync step fails here (its clash copy cannot be written) waits, and never stops the other files or the pull.
+test('a clash whose local bytes cannot be kept aside leaves that edit pending and the rest of the sync running', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('c.html', 'base');
+  await a.sync.tick();
+  await b.sync.tick();
+  await a.write('c.html', 'from a');
+  await a.write('e.html', 'new from a');
+  await a.sync.tick();
+  await b.write('c.html', 'from b');
+  await b.write('d.html', 'other of b');
+  // a file where the clash folder goes: no copy can be kept aside
+  const blocker = path.join(b.root, '.neo-sync', 'clashes');
+  fs.writeFileSync(blocker, '');
+  await b.sync.tick();
+  assert.equal(b.read('c.html'), 'from b', 'the words of b were not replaced');
+  assert.deepEqual(b.sync.pending(), ['c.html']);
+  assert.equal(b.read('e.html'), 'new from a', 'the pull ran');
+  assert.equal((await serverFiles(client))['d.html'], 'other of b', 'the other file was sent');
+  assert.ok(b.logs.some((l) => /c\.html/.test(l)), `the problem was logged: ${b.logs.join(' | ')}`);
+  fs.rmSync(blocker);
+  await b.sync.tick();
+  assert.equal(b.read('c.html'), 'from a');
+  const [clash] = b.sync.clashes();
+  assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'from b');
+  assert.deepEqual(b.sync.pending(), []);
+});
+
+// a server that merges every send: it keeps another device's paragraph beside the one sent; `during` runs while it answers
+function merging(real: Remote, during: (p: string) => Promise<void> | void): Remote {
+  return wrapped(real, {
+    put: async (p, bytes) => {
+      await during(p);
+      const current = await real.get(p);
+      const out = await real.put(p, Buffer.concat([Buffer.from('<p>theirs</p>'), Buffer.from(bytes)]), current!.version);
+      return out.ok ? { ...out, merged: true } : out;
+    },
+  });
+}
+
+// Rule: the merged file never replaces words written here while the send was on its way, by the store or from outside it.
+test('a write through the store during a merged send outlives the merged file', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  let once = false;
+  a.sync.setRemote(merging(real, async (p) => { if (!once) { once = true; await a.write(p, '<p>newer</p>'); } }));
+  await a.write('c.html', '<p>mine</p>');
+  await a.sync.push();
+  assert.ok(once, 'the write ran during the send');
+  assert.match(a.read('c.html')!, /<p>newer<\/p>/);
+  assert.ok(a.sync.pending().includes('c.html') || /<p>newer<\/p>/.test((await serverFiles(client))['c.html']), 'the newer words are pending or on the server');
+});
+
+test('an edit made outside the store during a merged send outlives the merged file', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  let once = false;
+  a.sync.setRemote(merging(real, (p) => { if (!once) { once = true; fs.writeFileSync(path.join(a.root, p), '<p>outside</p>'); } }));
+  await a.write('c.html', '<p>mine</p>');
+  await a.sync.push();
+  assert.ok(once, 'the outside edit ran during the send');
+  assert.equal(a.read('c.html'), '<p>outside</p>');
+  assert.deepEqual(a.sync.pending(), ['c.html']);
+});
+
+// Rule: any change to a file's bytes is found by a scan, even one that keeps its size and modified time.
+test('a same-size edit that keeps the modified time is still found', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'aaaa');
+  const file = path.join(a.root, 'c.html');
+  fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+  await a.sync.scan();
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { client } = await startServer(t, tempHoard(t));
+  a.sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await a.sync.tick();
+  assert.deepEqual(a.sync.pending(), []);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  fs.writeFileSync(file, 'bbbb');
+  fs.utimesSync(file, 1_700_000_000, 1_700_000_000);
+  await a.sync.scan();
+  assert.deepEqual(a.sync.pending(), ['c.html']);
+});
