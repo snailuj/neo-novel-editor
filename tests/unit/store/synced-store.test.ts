@@ -304,6 +304,7 @@ test('a window that still lists a chapter another device deleted does not put it
 
 test('a chapter the window itself added, moved or took out is as the window has it', async () => {
   const { id, store, book, disk, pulled, taken } = await openBook(['c1', 'c2', 'c3']);
+  await store.writeChapter(id, 'c2', '<p>two</p>', '');
   pulled(() => ({ title: 'Renamed there' }));
   await store.writeBookMeta(id, { ...book, chapterOrder: ['c3', 'c1', 'new'], removedChapters: ['c2'] }, undefined, taken);
   assert.deepEqual([disk().chapterOrder, disk().removedChapters, disk().title], [['c3', 'c1', 'new'], ['c2'], 'Renamed there']);

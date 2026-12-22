@@ -67,12 +67,25 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
       keepLoser(key, conflicts);
       out = value as BookMeta;
     }
+    out = await withoutUnarrived(bookId, out, now);
     const stamp = await local.writeBookMeta(bookId, out, known);
     if (typeof stamp !== 'string') return stamp;
     const text = JSON.stringify({ ...meta, modified: stamp });
     if (taken) wrote.set(key, { key: taken.key, text });
     seen.set(key, text);
     return stamp;
+  }
+  /**
+   * A chapter taken out here whose file never arrived (its fetch failed) was shown empty, so
+   * nobody has judged its words: it is not named as taken out, and is listed again once here.
+   */
+  async function withoutUnarrived(bookId: string, meta: BookMeta, now: BookMeta | null): Promise<BookMeta> {
+    const ids = (b: BookMeta | null) => (Array.isArray(b?.removedChapters) ? b.removedChapters as string[] : []);
+    const fresh = now ? ids(meta).filter((c) => !ids(now).includes(c)) : [];
+    if (!fresh.length) return meta;
+    const files = await local.chapterStamps(bookId); // a chapter's file goes after the list that lets it go
+    const left = ids(meta).filter((c) => !fresh.includes(c) || c in files);
+    return { ...meta, removedChapters: left.length ? left : undefined };
   }
   /** A pull can bring words into a chapter that the window has not looked at since; the delete is of the chapter it saw. */
   async function keepUnseen(bookId: string, chapterId: string, seen: string[]): Promise<void> {
