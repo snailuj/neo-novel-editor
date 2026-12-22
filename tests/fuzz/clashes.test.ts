@@ -22,7 +22,7 @@ test('the writers of a file since a version are those of the writes after it', (
   const record = writeRecord();
   const put = (path: string, version: string, device: string, msg = 'put') => { record.logged(msg, { path, version }); record.by(device); };
   put('a.md', 'v1', 'A');
-  put('a.md', 'v2', 'B', 'merge.put');
+  put('a.md', 'v2', 'B', 'put.merged');
   put('b.md', 'v9', 'B');
   put('a.md', 'v3', 'A');
   record.logged('rescan.changed', { path: 'a.md', version: 'v4' });
@@ -146,8 +146,11 @@ test('the files of a refused op are kept as such, not as a refused file', limit,
     await settle(run);
     A.link.online = false;
     await stepMark(run, { d: A, chapter: ['book-a', 'c1'], fault: null });
+    // the server's own final refusal: it cannot read the sidecar the op is to write
+    const sidecar = path.join(run.world.repo, 'library', '.neo', 'book-a', 'chapters', 'c1.json');
+    fs.mkdirSync(path.dirname(sidecar), { recursive: true });
+    fs.writeFileSync(sidecar, 'not json');
     A.link.online = true;
-    A.link.fault = { kind: 'proxy', after: 0, on: 'op', answer: { status: 403, body: '{"code":"refused"}' } };
     await runTick(run, A, true);
     assert.deepEqual(run.world.keptCopies().map((c) => c.cls), ['opRefused']);
   });

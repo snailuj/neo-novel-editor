@@ -140,7 +140,8 @@ test('a refusal from between device and server is read as the client reads it, a
   };
   assert.deepEqual(await meet(429, HTML, 'put', () => put(remote)), { ok: false, status: 429, code: 'unknown' });
   assert.deepEqual(await meet(401, '{"message":"sign in"}', 'remove', () => remote.remove('a.md', 'v1')), { ok: false, status: 401, code: 'unknown', message: 'sign in' });
-  assert.deepEqual(await meet(403, '{"code":"denied"}', 'op', () => remote.op('marks.add', {})), { ok: false, status: 403, code: 'denied' });
+  // an op is refused only in the library server's own words, which no 403 is
+  await assert.rejects(meet(403, '{"code":"denied","message":"by policy"}', 'op', () => remote.op('marks.add', {})), { name: 'SyncOffline', message: /403/ });
   for (const name of ['get', 'changes', 'state'] as const) {
     link.fault = { kind: 'proxy', after: 0, answer: { status: 408, body: '' } };
     await assert.rejects(name === 'get' ? remote.get('a.md') : name === 'changes' ? remote.changes(0) : remote.state(), { name: 'SyncOffline', message: /408/ });
