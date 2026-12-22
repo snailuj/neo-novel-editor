@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chaptered, droppedOrder, swapped } from './lib/order.ts';
-import { fileOf, newRun, readText } from './lib/run.ts';
+import { change, fileOf, newRun, readText } from './lib/run.ts';
 
 const BOOK = 'book-a';
-const server = (order: string[], offline: string[] | null, path = 'book-a/book.json') => new Map([
+const server = (order: string[], offline: string[] | null, path = 'book-a/book.json', key = 'chapterOrder') => new Map([
   ['book-a/book.json', Buffer.from(JSON.stringify({ title: 't', chapterOrder: order }))],
-  ...(offline ? [['.neo/sync-report.json', Buffer.from(JSON.stringify({ version: 1, entries: [{ path, kept: [{ kind: 'value', key: ['chapterOrder'], server: order, offline }] }] }))] as const] : []),
+  ...(offline ? [['.neo/sync-report.json', Buffer.from(JSON.stringify({ version: 1, entries: [{ path, kept: [{ kind: 'value', key: [key], server: order, offline }] }] }))] as const] : []),
 ]);
 
 test('two neighbours change places', () => {
@@ -24,6 +24,7 @@ test('the order that was to stand stands, and one that was dropped is in the syn
   assert.match(droppedOrder(server(stands, stands), BOOK, stands, dropped)[0], /is in no sync report/, 'another order');
   assert.match(droppedOrder(server(stands, dropped, 'book-b/book.json'), BOOK, stands, dropped)[0], /is in no sync report/, 'another book');
   assert.match(droppedOrder(new Map(), BOOK, stands, null)[0], /chapters are {2}and not/, 'no book.json');
+  assert.match(droppedOrder(server(stands, dropped, 'book-a/book.json', 'removedChapters'), BOOK, stands, dropped)[0], /is in no sync report/, 'another key');
 });
 
 test('a book is given six chapters with a page each, on both devices', async () => {
@@ -40,5 +41,17 @@ test('a book is given six chapters with a page each, on both devices', async () 
       assert.equal(readText(fileOf(B, `book-a/chapters/${id}.html`)), files.get(`book-a/chapters/${id}.html`)!.toString());
     }
     assert.deepEqual(await chaptered(run, B, BOOK), order, 'asked again, it adds none');
+  } finally { await run.world.close(); }
+});
+
+test('a chapter the book has removed is not listed again', async () => {
+  const run = await newRun(3);
+  try {
+    const { A } = run.world.devices;
+    const list = `${BOOK}/book.json`;
+    await A.sync.write([''], () => {
+      change(run, fileOf(A, list), list, 'A', () => ({ name: 'remove a chapter', after: '{"removedChapters":["o2"]}\n' }));
+    });
+    assert.deepEqual(await chaptered(run, A, BOOK), ['o1', 'o3', 'o4', 'o5', 'o6']);
   } finally { await run.world.close(); }
 });
