@@ -79,9 +79,12 @@ export function onlyWords(inner: string, made: string, from: string): boolean {
 /** The words a page cell shows, a typed [[link]] as what it would show. */
 export const pageWords = (inner: string): string => textOf(inner).replace(/^\s*\[\[(?:[^\]|]*\|)?|\]\]\s*$/g, '').trim();
 
-/** Whether a cell is one link to `page`, by address or typed, and nothing beside it. */
-export function soleLink(inner: string, from: string, page: string): boolean {
-  if (/^\[\[[^[\]<]*\]\]$/.test(inner)) return true; // the row was found by this name
+const TYPED = /^\[\[([^[\]|#<]*)(?:#[^[\]|<]*)?(?:\|[^[\]<]*)?\]\]$/;
+
+/** Whether a cell is one link to `page`, by address or by a name `find` gives it, and nothing beside it. */
+export function soleLink(inner: string, from: string, page: string, find: (name: string) => string | null): boolean {
+  const typed = TYPED.exec(inner);
+  if (typed) return find(typed[1]!) === page;
   const m = /^<a href="([^"]*)">[^<]*<\/a>$/.exec(inner);
   const to = m ? noteHref(decode(m[1]!)) : null;
   return to !== null && pathFrom(from, to.file) === page;

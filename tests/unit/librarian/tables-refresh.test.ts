@@ -460,3 +460,55 @@ test('a day typed for `modified` is not written over by the date of another writ
   assert.match(lib.get(EBB), /content="last spring"/);
   assert.match(lib.get(EBB), /content="child"/);
 });
+
+const ONE = 'lore/Harbour.html';
+const TWO = 'writing/w/Harbour.html';
+const linkTag = (to: string) => `<link rel="topic" href="${to}">`;
+
+/** A row note whose topic is one of two pages called Harbour, the one a name alone would not find. */
+function harbours() {
+  const lib = library({
+    [HUB]: hub(region()), [ONE]: html({ type: 'lore' }), [TWO]: html({ type: 'lore' }), 'lore/Gate.html': html({ type: 'lore' }), 'writing/w/Gate.html': html({ type: 'lore' }),
+    [EBB]: piece2(meta('type', 'writing'), meta('project', 'tide'), meta('draft_status', 'updraft'), linkTag('w/Harbour.html')),
+  });
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  lib.commit();
+  return lib;
+}
+
+test('a topic is linked by the address its note holds, whatever other pages have its name', () => {
+  const lib = harbours();
+  const shown = '<a href="../writing/w/Harbour.html">Harbour</a>';
+  assert.equal(blockOf(lib.get(HUB)), table(row('Ebb', 'updraft', shown)));
+  lib.edit(HUB, `${shown}</td>`, `${shown}, [[Gate]]</td>`);
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.ok(lib.get(EBB).includes(`${linkTag('w/Harbour.html')}\n${meta('topics', '[[Gate]]')}`), lib.get(EBB));
+  // a name two pages contest is a link to neither
+  assert.equal(blockOf(lib.get(HUB)), table(row('Ebb', 'updraft', `${shown}, [[Gate]]`)));
+});
+
+test('a changed cell that links the other page of a held name is not silently pointed back', () => {
+  const lib = harbours();
+  lib.edit(HUB, '../writing/w/Harbour.html', '../lore/Harbour.html');
+  const held = new Map(lib.disk);
+  assert.match(lib.run().lines.join(), /UNPLACEABLE: line \d+ holds `<a href="\.\.\/lore\/Harbour\.html">Harbour<\/a>`/);
+  assert.deepEqual(lib.disk, held);
+});
+
+test('a note that links two pages of one name has each shown by its own address, in its order', () => {
+  const lib = harbours();
+  lib.disk.set(EBB, lib.get(EBB).replace(linkTag('w/Harbour.html'), `${linkTag('w/Harbour.html')}\n${linkTag('../lore/Harbour.html')}`));
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  const both = '<a href="../writing/w/Harbour.html">Harbour</a>, <a href="../lore/Harbour.html">Harbour</a>';
+  assert.equal(blockOf(lib.get(HUB)), table(row('Ebb', 'updraft', both)));
+});
+
+test('a row typed by a name two pages have is written to neither', () => {
+  const lib = library({ [HUB]: hub(region()), 'writing/Gate.html': piece('updraft'), 'lore/Gate.html': html({ type: 'lore' }) });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, '<a href="../writing/Gate.html">Gate</a></td><td>updraft', '[[Gate]]</td><td>revising');
+  const held = new Map(lib.disk);
+  assert.equal(lib.run().dirty, true);
+  assert.deepEqual(lib.disk, held);
+});

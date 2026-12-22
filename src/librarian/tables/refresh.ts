@@ -4,13 +4,15 @@
 // account for them. Ported from hoard's tables/apply.py. Disk and git arrive as `io`.
 import { createHash } from 'node:crypto';
 import { FrontmatterError, type Frontmatter } from '../frontmatter.ts';
-import { noteProperties, textOf } from '../html-note.ts';
-import { isFence, pageName } from '../links.ts';
+import { noteHref, noteProperties, pathFrom, propertyTags, textOf } from '../html-note.ts';
+import { isFence, key as nameKey, pageName } from '../links.ts';
 import { getLogger } from '../log.ts';
 import { setProperty } from '../note-props.ts';
 import { PageIndex } from '../page-index.ts';
+import { type Find, pageFinder } from '../relink-html.ts';
 import { type Layout, type Scheme, startsWithAny } from '../scheme.ts';
 import type { Note } from '../vault.ts';
+import { attr } from './html.ts';
 import { type Stray, alike, cellsAt, onlyWords, pageWords, soleLink, strayHeading, strayTag, strayUnder } from './placed.ts';
 import { type Candidate, candidatesOf, select } from './query.ts';
 import { type Table, pageOf, parseTable, readCell } from './read-table.ts';
@@ -42,6 +44,8 @@ export interface TablesRun {
 
 interface Library extends TablesRun {
   index: PageIndex;
+  /** The page a name leads to, saying when two pages answer. */
+  finder: Find;
   paths: ReadonlySet<string>;
   /** The notes that may be rows, with their properties as the run leaves them. */
   rows: Map<string, Frontmatter>;
@@ -79,7 +83,33 @@ function fileOf(lib: Library, rel: string): string {
   return text;
 }
 
-const linking = (lib: Library, host: string): Linking => ({ path: host, find: (name) => lib.index.resolve(name)?.relpath ?? null });
+/** The pages a note's topic links lead to, by the name each reads as, in the note's order. */
+function heldTopics(html: string, rel: string): Map<string, string[]> {
+  const held = new Map<string, string[]>();
+  for (const { name, at, end } of propertyTags(html)) {
+    const to = name === 'topics' ? noteHref(attr(html.slice(at, end), 'href') ?? '') : null;
+    if (!to) continue;
+    const page = pathFrom(rel, to.file);
+    held.set(nameKey(page), [...held.get(nameKey(page)) ?? [], page]);
+  }
+  return held;
+}
+
+/**
+ * The page a name leads to in one cell or property: the address `row`'s note itself holds
+ * for it as a topic, else the one page of that name. A name two pages contest is nobody's.
+ */
+function finder(lib: Library, row: string | null): (name: string) => string | null {
+  const held = row === null ? null : heldTopics(fileOf(lib, row), row);
+  return (name) => {
+    const pages = name.includes('/') ? undefined : held?.get(nameKey(name));
+    if (pages) return pages.length > 1 ? pages.shift()! : pages[0]!;
+    return lib.index.resolve(name) ? lib.finder(name).page ?? null : null;
+  };
+}
+
+/** How the cell of `row` under `key` writes its links. */
+const linking = (lib: Library, host: string, row: string, key: string): Linking => ({ path: host, find: finder(lib, key === 'topics' ? row : null) });
 
 // ---- reading cells -----------------------------------------------------------------------
 
@@ -113,7 +143,7 @@ function shownWords(grid: Grid | null, table: Table | null, pageAt: number): Map
 function cellsOf(lib: Library, work: Pick<Work, 'host' | 'words'>, spec: Spec, [rel, fm]: Candidate): string[] {
   return spec.columns.map((key) => (key === 'page'
     ? pageLink(work.host, rel, work.words.get(rel) ?? pageName(rel))
-    : cellHtml(valueText(fm[key]), linking(lib, work.host))));
+    : cellHtml(valueText(fm[key]), linking(lib, work.host, rel, key))));
 }
 
 const tableOf = (spec: Spec, rows: readonly string[][]) => renderTable(spec.columns.map(headerText), rows);
@@ -190,8 +220,8 @@ function strayCell(lib: Library, work: Work, spec: Spec, table: Table, current: 
       const was = left?.[last!.base.columns.indexOf(key)];
       if (alike(inner, now.get(page)![c]!) || (was !== undefined && alike(inner, was))) continue;
       const fine = c === pageAt
-        ? soleLink(inner, work.host, page) && (shortens(pageWords(inner), pageName(page)) || shownBefore.has(pageWords(inner)))
-        : onlyWords(inner, cellHtml(readCell(inner), linking(lib, work.host)), work.host);
+        ? soleLink(inner, work.host, page, finder(lib, null)) && (shortens(pageWords(inner), pageName(page)) || shownBefore.has(pageWords(inner)))
+        : onlyWords(inner, cellHtml(readCell(inner), linking(lib, work.host, page, key)), work.host);
       if (!fine) return { at: starts[(i + 1) * spec.columns.length + c]!, found: inner };
     }
   }
@@ -310,10 +340,9 @@ function predict(lib: Library, edits: readonly SourceEdit[], findings: string[])
   const lines: string[] = [];
   // `modified` last: any other write to a note dates it, over a day that was typed
   const dated = (e: SourceEdit) => Number(e.key === 'modified');
-  const find = (name: string) => lib.index.resolve(name)?.relpath ?? null;
   for (const edit of edits.filter((e) => e.refused === null).toSorted((a, b) => dated(a) - dated(b))) {
     const { relpath, key, value, old } = edit;
-    const got = setProperty(after.get(relpath) ?? fileOf(lib, relpath), key, value, { today: lib.today, vocabulary: lib.scheme.vocabulary, path: relpath, find });
+    const got = setProperty(after.get(relpath) ?? fileOf(lib, relpath), key, value, { today: lib.today, vocabulary: lib.scheme.vocabulary, path: relpath, find: finder(lib, relpath) });
     if (got.refused !== null) {
       edit.refused = got.refused;
       findings.push(at(relpath, null, got.refused));
@@ -358,7 +387,7 @@ function finalBlock(lib: Library, work: Work, refused: readonly SourceEdit[]): {
       work.said.push(`\`${edit.relpath}\`'s \`${edit.key}\` value \`${valueText(edit.value)}\` was not written (${edit.refused}) and its row no longer matches the table's filter, so the table is left as it is -- put the value in the note yourself, take the row out of the table, and rerun \`librarian tables\``);
       return null;
     }
-    cells[row]![spec.columns.indexOf(edit.key)] = cellHtml(valueText(edit.value), linking(lib, work.host));
+    cells[row]![spec.columns.indexOf(edit.key)] = cellHtml(valueText(edit.value), linking(lib, work.host, edit.relpath, edit.key));
     failures.push({ page: pageName(edit.relpath), key: edit.key, value: edit.value, old: edit.old, reason: edit.refused! });
   }
   const callout = renderCallout([], failures);
@@ -400,7 +429,7 @@ function writeHost(lib: Library, { rel, work }: Host, text: string, edits: reado
 /** The whole run: the report's lines, and whether the exit is to be 1. */
 export function refresh(run: TablesRun): { lines: string[]; dirty: boolean } {
   const lib: Library = {
-    ...run, index: PageIndex.fromNotes(run.notes, run.attachments),
+    ...run, index: PageIndex.fromNotes(run.notes, run.attachments), finder: pageFinder(run.notes, run.attachments, run.layout),
     paths: new Set(run.notes.map(([rel]) => rel)), rows: new Map(), held: new Map(),
   };
   lib.rows = new Map(candidatesOf(run.notes, run.layout));
