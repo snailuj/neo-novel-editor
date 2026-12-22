@@ -6,7 +6,7 @@ import { BOOK_RULES } from '../../server/merge/book.ts';
 import { mergeHtml } from '../../server/merge/html.ts';
 import { mergeJsonText } from '../../server/merge/json.ts';
 import type { ClashHow } from './lib/content.ts';
-import { makeRoom, tailOf, twoChanges, type Meet } from './lib/meet.ts';
+import { changeAt, makeRoom, tailOf, twoChanges, type Meet } from './lib/meet.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { rng } from './lib/rng.ts';
 
@@ -68,4 +68,15 @@ test('a file has a tail to change only when it ends in enough distinct units', (
   const { note, ...without } = JSON.parse(json) as { note: string };
   assert.ok(note);
   assert.equal(tailOf('library.json', JSON.stringify(without)), null, 'a key is missing');
+});
+
+test('a change of a tag list puts a tag in ahead of the one named or takes that one out, rewording none', () => {
+  const base = makeRoom('library.json', jsonBase(), mint).after!;
+  const tags = (text: string) => (JSON.parse(text) as { tags: string[] }).tags;
+  const word = tailOf('library.json', base)![4];
+  const at = tags(base).indexOf(word);
+  const change = changeAt(rng(1), 'library.json', word);
+  const put = tags(change(base, 'append', mint).after!);
+  assert.deepEqual([put.length, put.toSpliced(at, 1)], [tags(base).length + 1, tags(base)]);
+  assert.deepEqual(tags(change(base, 'delete', mint).after!), tags(base).toSpliced(at, 1));
 });
