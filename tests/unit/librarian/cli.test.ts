@@ -199,6 +199,21 @@ test('relink --apply swaps a renamed page, within its scope', () => {
   assert.equal(read(root, 'writing/w.html'), html('<p><a href="../lore/Sea%20Door.html">the gate</a></p>'));
 });
 
+test('relink --apply follows a chain of renames in one run, and refuses a circle as a usage error', () => {
+  const root = vault({ 'lore/Flood.html': html('<p>x</p>'), 'lore/X.html': html('<p>[[Ebb]] <a href="Neap.html">Neap</a></p>') });
+  const chain = ['relink', '--vault', root, '--apply', '--map', 'Ebb=Neap', '--map', 'Neap=Flood'];
+  const got = run(chain);
+  assert.equal(got.code, 0, got.out + got.err);
+  const settled = html('<p><a href="Flood.html">Flood</a> <a href="Flood.html">Flood</a></p>');
+  assert.equal(read(root, 'lore/X.html'), settled);
+  assert.deepEqual([run(chain).code, read(root, 'lore/X.html')], [0, settled]);
+  const circle = vault({ 'lore/X.html': html('<p>[[Ebb]]</p>'), 'map.txt': 'Ebb -> Neap\nNeap -> Ebb\n' });
+  const refused = run(['relink', '--vault', circle, '--apply', '--map-file', 'map.txt'], circle);
+  assert.equal(refused.code, 2, refused.err);
+  assert.ok(refused.err.includes("goes in a circle (map.txt:1; map.txt:2): take one of these entries out"), refused.err);
+  assert.equal(read(circle, 'lore/X.html'), html('<p>[[Ebb]]</p>'));
+});
+
 test('relink --apply with --check is an error, and nothing is written', () => {
   const root = vault({ 'lore/A.html': html('<p>[[A]]</p>') });
   const got = run(['relink', '--vault', root, '--apply', '--check']);

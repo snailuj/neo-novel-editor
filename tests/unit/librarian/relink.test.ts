@@ -16,6 +16,7 @@ import { normalise } from '../../../src/librarian/quotes.ts';
 import {
   type Scope, type Target, parseMap, plan, reportLines, rewriteLink, rewriteText, splice, validateMap,
 } from '../../../src/librarian/relink.ts';
+import { UsageError } from '../../../src/librarian/command.ts';
 
 const MIRELO = '---\ntype: lore\nsetting: brs\naliases:\n- mirelo\n---\n';
 const PAGE = '---\ntype: subject\n---\n';
@@ -237,6 +238,33 @@ test('parseMap reads a short name after a bar in a map file, and refuses an empt
   assert.throws(() => parseMap(null, null, 'Old -> New | One\nOld -> New | Two\n'), /'Old' is mapped twice/);
   // a bar is part of a name given as a pair
   assert.deepEqual(parseMap(['Old=New | One'], null), map({ Old: target('New | One') }));
+});
+
+test('a chain of renames is followed to its end, the words changing as one run after another would have changed them', () => {
+  const got = (swaps: string[], pipes: string[] = []) => [...parseMap(swaps, pipes)];
+  const to = (old: string, held: ReturnType<typeof target>) => [old, held];
+  assert.deepEqual(got(['Ebb=Neap', 'Neap=Spring', 'Spring=Flood']),
+    [to('Ebb', target('Flood')), to('Neap', target('Flood')), to('Spring', target('Flood'))]);
+  // a swap then a merge: the words take the new name, then keep it
+  assert.deepEqual(got(['Ebb=Neap'], ['Neap=Flood']), [to('Ebb', target('Flood', false, 'Neap')), to('Neap', target('Flood', true))]);
+  // a merge then a swap: the words stay the old name all along
+  assert.deepEqual(got(['Neap=Flood'], ['Ebb=Neap']), [to('Neap', target('Flood')), to('Ebb', target('Flood', true))]);
+  assert.deepEqual(got([], ['Ebb=Neap', 'Neap=Flood']), [to('Ebb', target('Flood', true)), to('Neap', target('Flood', true))]);
+  // a short name holds through later renames, unless one renames the short name itself
+  const file = (text: string) => parseMap(null, null, text).get('Ebb');
+  assert.deepEqual(file('Ebb -> Neap | the ebb\nNeap -> Flood\n'), target('Flood', false, 'the ebb'));
+  assert.deepEqual(file('Ebb -> Neap\nNeap -> Flood | the flood\n'), target('Flood', false, 'the flood'));
+  assert.deepEqual(file('Ebb -> Neap | Neap\nNeap -> Flood\n'), target('Flood', false, undefined));
+});
+
+test('a map that goes in a circle is refused as a usage error that names each entry of it', () => {
+  assert.throws(() => parseMap(['Ebb=Neap'], ['Neap=Ebb']), (err: Error) => err instanceof UsageError
+    && err.message === "map: 'Ebb' -> 'Neap' -> 'Ebb' goes in a circle (--map Ebb=Neap; --map-pipe Neap=Ebb): take one of these entries out");
+  // a circle reached from outside it
+  assert.throws(() => parseMap(['Low=Ebb'], null, '# c\nEbb -> Neap\nNeap -> Ebb\n', 'moves.txt'),
+    { message: "map: 'Ebb' -> 'Neap' -> 'Ebb' goes in a circle (moves.txt:2; moves.txt:3): take one of these entries out" });
+  // a name mapped to itself is left for validateMap to name
+  assert.deepEqual(parseMap(['Ebb=Ebb'], null), map({ Ebb: target('Ebb') }));
 });
 
 test('validateMap refuses a live old name and self maps', () => {

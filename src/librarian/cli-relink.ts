@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { Command, Context } from './command.ts';
+import { type Command, type Context, UsageError } from './command.ts';
 import { getLogger } from './log.ts';
 import { applyRewrites, pageFinder, rewriteHtml } from './relink-html.ts';
 import * as relink from './relink.ts';
@@ -26,7 +26,7 @@ function asked({ args, io }: Context) {
   const mapFile = args.values.get('--map-file');
   return {
     mapping: relink.parseMap(args.repeated.get('--map') ?? null, args.repeated.get('--map-pipe') ?? null,
-      mapFile === undefined ? null : readText(path.resolve(io.cwd, mapFile))),
+      mapFile === undefined ? null : readText(path.resolve(io.cwd, mapFile)), mapFile),
     scope: (args.values.get('--scope') ?? 'all') as relink.Scope,
     mapOnly: args.flags.has('--map-only'),
   };
@@ -80,7 +80,14 @@ function check(context: Context, wanted: ReturnType<typeof asked>): number {
 function run(context: Context): number {
   const { flags } = context.args;
   if (flags.has('--apply') && flags.has('--check')) throw new Error('--apply and --check are exclusive');
-  const wanted = asked(context);
+  let wanted: ReturnType<typeof asked>;
+  try {
+    wanted = asked(context);
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err;
+    context.io.stderr(`librarian relink: error: ${err.message}\n`);
+    return 2;
+  }
   return timed(context, () => (flags.has('--apply') ? apply : check)(context, wanted));
 }
 

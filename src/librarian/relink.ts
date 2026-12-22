@@ -21,6 +21,7 @@
 // must still swap); a target that resolves by basename is never touched; an alias that
 // would lead outside the librarian zone (a ghost in `_deprecated/`) or is contested is
 // left for a human.
+import { UsageError } from './command.ts';
 import {
   FrontmatterError, FrontmatterIntegrityError, isMapping, loadYaml, locateFrontmatter, split, terminator,
 } from './frontmatter.ts';
@@ -303,13 +304,15 @@ function partition(text: string, sep: string): [string, boolean, string] {
  * (swap; blank and `#` lines ignored), which the caller reads, where `OLD -> NEW | SHORT`
  * gives a bare link the short name. Keys are NFC; a duplicate OLD with a different NEW is
  * an error, because one run must be unambiguous. Throws RangeError where hoard raises
- * ValueError.
+ * ValueError, and UsageError for entries that go in a circle, naming them by `fileName`.
+ * A chain of entries comes back with each OLD led to its end, so that one run finishes it.
  */
 export function parseMap(swaps: readonly string[] | null, pipes: readonly string[] | null,
-  fileText: string | null = null): LinkMap {
+  fileText: string | null = null, fileName = 'map file'): LinkMap {
   const mapping: LinkMap = new Map();
+  const sources = new Map<string, string>();
 
-  const put = (rawOld: string, rawNew: string, pipe: boolean, rawShort?: string) => {
+  const put = (source: string, rawOld: string, rawNew: string, pipe: boolean, rawShort?: string) => {
     const old = nfc(pyStrip(rawOld));
     const name = nfc(pyStrip(rawNew));
     if (!old || !name) throw new RangeError(`map: empty name in '${old}=${name}'`);
@@ -319,26 +322,53 @@ export function parseMap(swaps: readonly string[] | null, pipes: readonly string
     if (held && (held.name !== name || held.pipe !== pipe || held.display !== display)) {
       throw new RangeError(`map: '${old}' is mapped twice, to '${held.name}' and '${name}'`);
     }
-    if (!held) mapping.set(old, display === undefined ? { name, pipe } : { name, pipe, display });
+    if (held) return;
+    mapping.set(old, display === undefined ? { name, pipe } : { name, pipe, display });
+    sources.set(old, source);
   };
 
   for (const [pairs, pipe] of [[swaps ?? [], false], [pipes ?? [], true]] as const) {
     for (const pair of pairs) {
       const [old, found, name] = partition(pair, '=');
       if (!found) throw new RangeError(`map: expected OLD=NEW, got '${pair}'`);
-      put(old, name, pipe);
+      put(`${pipe ? '--map-pipe' : '--map'} ${pair}`, old, name, pipe);
     }
   }
   if (fileText !== null) {
-    for (const line of splitlines(fileText)) {
+    for (const [i, line] of splitlines(fileText).entries()) {
       if (!pyStrip(line) || pyLstrip(line).startsWith('#')) continue;
       const [old, found, rest] = partition(line, '->');
       if (!found) throw new RangeError(`map file: expected 'OLD -> NEW', got '${line}'`);
       const [name, bar, short] = partition(rest, '|');
-      put(old, name, false, bar ? short : undefined);
+      put(`${fileName}:${i + 1}`, old, name, false, bar ? short : undefined);
     }
   }
-  return mapping;
+  return new Map([...mapping.keys()].map((old) => [old, followed(mapping, old, sources)]));
+}
+
+/**
+ * Where `start` ends up once every later entry has had its turn, and what a bare link to it
+ * then reads as: the same as a run for each entry would have left.
+ */
+function followed(mapping: LinkMap, start: string, sources: ReadonlyMap<string, string>): Target {
+  const first = mapping.get(start)!;
+  let name = first.name;
+  let shown = first.display ?? name;
+  const seen = [start];
+  // a name mapped to itself ends the chain: validateMap says what is wrong with it
+  for (let next = mapping.get(name); next && next.name !== name; next = mapping.get(name)) {
+    if (seen.includes(name)) throw circle(seen.slice(seen.indexOf(name)), sources);
+    seen.push(name);
+    if (!next.pipe && shown === name) shown = next.display ?? next.name;
+    name = next.name;
+  }
+  if (name === first.name) return first;
+  return first.pipe || shown === name ? { name, pipe: first.pipe } : { name, pipe: false, display: shown };
+}
+
+function circle(names: readonly string[], sources: ReadonlyMap<string, string>): UsageError {
+  const path = [...names, names[0]!].map((n) => `'${n}'`).join(' -> ');
+  return new UsageError(`map: ${path} goes in a circle (${names.map((n) => sources.get(n)).join('; ')}): take one of these entries out`);
 }
 
 /**
