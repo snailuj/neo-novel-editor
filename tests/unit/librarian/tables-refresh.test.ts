@@ -512,3 +512,11 @@ test('a row typed by a name two pages have is written to neither', () => {
   assert.equal(lib.run().dirty, true);
   assert.deepEqual(lib.disk, held);
 });
+
+test('a page link typed over with another row\'s words is not taken for the run\'s own', () => {
+  const lib = filled();
+  lib.edit(HUB, '>Ebb</a>', '>Weir</a>');
+  const held = new Map(lib.disk);
+  assert.match(lib.run().lines.join(), /UNPLACEABLE: line \d+ holds `<a href="\.\.\/writing\/Ebb\.html">Weir<\/a>`/);
+  assert.deepEqual(lib.disk, held);
+});

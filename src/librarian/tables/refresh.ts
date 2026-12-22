@@ -211,10 +211,12 @@ function strayFrame(lib: Library, work: Work, spec: Spec, table: Table, last: Wr
 function strayCell(lib: Library, work: Work, spec: Spec, table: Table, current: Grid, last: Written | null, now: ReadonlyMap<string, string[]>): Stray | null {
   const starts = cellsAt(work.block);
   const pageAt = spec.columns.indexOf('page');
-  const shownBefore = new Set(last?.table.rows.map((row) => pageWords(row[last.base.columns.indexOf('page')] ?? '')));
   for (const [i, row] of table.rows.entries()) {
     const page = current.rows[i]!.page!;
     const left = last?.table.rows[last.base.rows.findIndex((r) => r.page === page)];
+    // the words the last run showed for this page, or for one that is gone since: a rename
+    const shownBefore = new Set(last?.table.rows.filter((_, n) => [page, null].includes(last.base.rows[n]!.page))
+      .map((cells) => pageWords(cells[last.base.columns.indexOf('page')] ?? '')));
     for (const [c, inner] of row.entries()) {
       const key = spec.columns[c]!;
       const was = left?.[last!.base.columns.indexOf(key)];
