@@ -360,7 +360,7 @@ const putBackBeforeItCame = ({ typed, cut }: { typed: boolean; cut: boolean }): 
   assert.equal(w.meta.chapterOrder.includes(id), typed && !cut, 'whether the window has the chapter again');
   await settle(run);
 };
-// app/saving.js:1332 (refreshFromDisk) leaves out a chapter taken out here whose file is empty or not there, and the next save says so to every device
+// app/saving.js:1330 (refreshFromDisk) leaves out a chapter taken out here whose file is empty or not there, and the next save says so to every device
 test('Put-Back-Chapter-Dropped-Before-It-Came: a deleted chapter the other device wrote in is listed again, and this window looks before its file is there', limit, () =>
   fails(['Hidden-Words', 'Unlisted-Chapter'], putBackBeforeItCame({ typed: true, cut: true }), null));
 test('twin: the file came with the list, or nothing was written in the chapter', limit, async () => {
