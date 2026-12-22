@@ -2,7 +2,7 @@
 // writes itself into the step list, then acts.
 import { PATHS } from './content.ts';
 import {
-  anyDevice, applyEdit, chooseFault, crash, createFile, duringPut, faultName, runTick, say, viaStore, type Run,
+  anyDevice, applyEdit, chooseFault, crash, createFile, duringPut, faultName, isSidecar, runTick, say, viaStore, type Run,
 } from './run.ts';
 import { opFault, stepCrossed, stepMark, stepRace, stepReply } from './steps-ops.ts';
 import { stepClash, stepOutside } from './steps-sync.ts';
@@ -29,7 +29,7 @@ async function stepTick(run: Run): Promise<void> {
 }
 
 /** A tick held at its first put while another write lands on the same device. */
-async function stepInterleave(run: Run): Promise<void> {
+export async function stepInterleave(run: Run): Promise<void> {
   const d = anyDevice(run);
   const first = run.rng.pick(PATHS);
   const phase = run.rng.pick(['before', 'after'] as const);
@@ -43,7 +43,7 @@ async function stepInterleave(run: Run): Promise<void> {
   d.link.fault = fault;
   await duringPut(run, d, phase, save, async (sending) => {
     run.events.interleaved += 1;
-    await viaStore(run, d, samePath ? sending : other);
+    await viaStore(run, d, samePath && !isSidecar(sending) ? sending : other);
   });
 }
 

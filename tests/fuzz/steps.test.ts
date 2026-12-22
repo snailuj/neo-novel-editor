@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createFile, newRun, say, viaStore } from './lib/run.ts';
+import { stepInterleave } from './lib/actions.ts';
 import { stepClash, stepOutside } from './lib/steps-sync.ts';
+import { markByFile } from './lib/steps-ops.ts';
 import { settle } from './lib/settle.ts';
 
 
@@ -89,5 +91,23 @@ test('a write\'s step names the words it wrote, so a lost word leads back to its
       const added = [...run.ledger.written.keys()].slice(known);
       assert.deepEqual(run.steps.at(-1)!.match(/w[ABO]\d+[a-z]/g) ?? [], added, run.steps.at(-1));
     }
+  });
+});
+
+test('a write meanwhile leaves a marks sidecar to the marks store', async () => {
+  await withRun(3, async (run) => {
+    const { A, B } = run.world.devices;
+    for (let n = 0; n < 8; n += 1) {
+      for (const d of [A, B]) {
+        d.link.online = false;
+        await markByFile(run, d, ['book-a', 'c1']);
+      }
+      await stepInterleave(run);
+      for (const d of [A, B]) {
+        const sidecar = JSON.parse(read(path.join(d.root, '.neo', 'book-a', 'chapters', 'c1.json')));
+        assert.deepEqual(Object.keys(sidecar), ['version', 'marks'], run.steps.join('\n'));
+      }
+    }
+    assert.ok(run.steps.some((s) => s.includes('held .neo/book-a/chapters/c1.json')), 'a sidecar was the held send');
   });
 });

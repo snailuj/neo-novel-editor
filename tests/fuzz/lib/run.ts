@@ -50,6 +50,9 @@ export function detail(run: Run, text: string): void {
   run.steps[run.steps.length - 1] += ` [${text}]`;
 }
 
+/** A marks sidecar: only the marks store writes one, so no random edit goes into it. */
+export const isSidecar = (p: string) => p.startsWith('.neo/');
+
 export const fileOf = (d: Device, p: string) => path.join(d.root, ...p.split('/'));
 
 export function readText(file: string): string | null {
