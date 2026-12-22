@@ -6,7 +6,7 @@ import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import { type WriteOptions, appendProperty, setProperty } from './note-props.ts';
 import { type Find, pageFinder } from './relink-html.ts';
-import { readExact, readVault, writeAtomic } from './vault-fs.ts';
+import { OutsideVault, inVault, readExact, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.setkey');
 
@@ -42,14 +42,20 @@ function setkey(context: Context): number {
     print(`Not written: ${given} is no file in the library.`);
     return 1;
   }
-  const file = path.join(root, rel);
+  try {
+    inVault(root, rel);
+  } catch (err) {
+    if (!(err instanceof OutsideVault)) throw err;
+    print(`Not written: ${err.message}.`);
+    return 1;
+  }
   const write = args.flags.has('--append') ? appendProperty : setProperty;
-  const got = write(readExact(file), key, value, writeOptions(context, rel));
+  const got = write(readExact(path.join(root, rel)), key, value, writeOptions(context, rel));
   if (got.refused !== null) {
     print(got.refused);
     return 1;
   }
-  if (got.wrote) writeAtomic(file, got.html);
+  if (got.wrote) writeAtomic(root, rel, got.html);
   else log.info(`${rel}: ${key} holds that value already; nothing written`);
   print(`${rel}: ${key} = ${value}`);
   return 0;

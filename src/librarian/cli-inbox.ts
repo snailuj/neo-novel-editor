@@ -3,9 +3,7 @@
 // clock and git. `file` stages what it did and never commits.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync,
-} from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { addRecord, fileSha, loadManifest, recordTime } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
@@ -14,7 +12,7 @@ import * as facts from './inbox/facts.ts';
 import { type FilingProbe, type Plan, Refused, planFiling } from './inbox/filer.ts';
 import { DEFAULT_MAX_INBOX, type WorkOrder, summaryLines, workOrder } from './inbox/tick.ts';
 import { getLogger } from './log.ts';
-import { readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
+import { OutsideVault, appendVault, inVault, isUnlinked, readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.inbox');
 
@@ -99,8 +97,7 @@ function mediaSha(root: string, media: string): string {
   if (held?.size === size && held.mtime === mtime) return held.sha256;
   const sha256 = bigSha(media);
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeAtomic(file, `${JSON.stringify({ ...cache, [media]: { size, mtime, sha256 } }, null, 1)}\n`);
+    writeAtomic(root, MEDIA_HASHES, `${JSON.stringify({ ...cache, [media]: { size, mtime, sha256 } }, null, 1)}\n`);
   } catch (err) {
     log.warning(`media hash cache ${file} not written (${(err as Error).message})`);
   }
@@ -192,8 +189,7 @@ function decide({ args, root, print }: Context): number {
   }));
   const file = path.join(root, clock.DECISIONS_PATH);
   const before = existsSync(file) ? readText(file) : '';
-  mkdirSync(path.dirname(file), { recursive: true });
-  appendFileSync(file, `${before && !before.endsWith('\n') ? '\n' : ''}${line}`);
+  appendVault(root, clock.DECISIONS_PATH, `${before && !before.endsWith('\n') ? '\n' : ''}${line}`);
   print(line.trimEnd());
   return 0;
 }
@@ -226,11 +222,11 @@ function apply(context: Context, plan: Plan, fix: boolean) {
   const at = (rel: string) => path.join(root, rel);
   const { path: rel, dest } = plan;
   const copy = `${FILED_COPIES}/${plan.src_sha256}.html`;
-  mkdirSync(at(FILED_COPIES), { recursive: true });
-  copyFileSync(at(rel), at(copy));
+  mkdirSync(inVault(root, FILED_COPIES), { recursive: true });
+  copyFileSync(at(rel), inVault(root, copy));
   mkdirSync(path.dirname(at(dest)), { recursive: true });
   git(root, 'mv', '--', rel, dest);
-  writeAtomic(at(dest), plan.text);
+  writeAtomic(root, dest, plan.text);
   git(root, 'add', '--', dest);
   try {
     addRecord(root, layout, {
@@ -242,7 +238,7 @@ function apply(context: Context, plan: Plan, fix: boolean) {
       + `\`librarian record --src ${rel} --src-file ${copy} --dest ${dest} --method verbatim\` and stage _meta/`, { cause: err });
   }
   const fixed = fix ? [...plan.readdressed.keys()] : [];
-  for (const page of fixed) writeAtomic(at(page), plan.readdressed.get(page)!.text);
+  for (const page of fixed) writeAtomic(root, page, plan.readdressed.get(page)!.text);
   if (fixed.length) git(root, 'add', '--', ...fixed);
   return { src_copy: copy, staged: [...new Set([rel, dest, layout.manifestPath, ...fixed])].sort(), fixed };
 }
@@ -251,6 +247,20 @@ function apply(context: Context, plan: Plan, fix: boolean) {
 function pairsMove(root: string, rel: string, dest: string): boolean {
   const fields = git(root, 'diff', '--cached', '--name-status', '-z', '-M', '-l0').split('\0');
   return fields.some((f, i) => f.startsWith('R') && fields[i + 1] === rel && fields[i + 2] === dest);
+}
+
+/** Refuses a file that a filing would move or stage through a link: it would leave the library, or git would not follow. */
+function refuseLinks(root: string, ...files: string[]): void {
+  for (const rel of files) {
+    let unlinked: boolean;
+    try {
+      unlinked = isUnlinked(root, rel);
+    } catch (err) {
+      if (!(err instanceof OutsideVault)) throw err;
+      throw new Refused(err.message, { cause: err });
+    }
+    if (!unlinked) throw new Refused(`${rel} goes through a link, which git does not follow; name the file or folder it leads to`);
+  }
 }
 
 /** The plan, checked as far as it can be before anything is written; throws Refused. */
@@ -262,9 +272,10 @@ function checkedPlan(context: Context): Plan {
   } catch (err) {
     throw new Refused(`--fields is not JSON: ${(err as Error).message}`, { cause: err });
   }
-  const plan = planFiling(filingProbe(context), {
-    path: args.values.get('--path')!, dest: args.values.get('--dest')!, fields, now: new Date(),
-  });
+  const [from, to] = [args.values.get('--path')!, args.values.get('--dest')!];
+  refuseLinks(root, clock.asPosix(from), clock.asPosix(to));
+  const plan = planFiling(filingProbe(context), { path: from, dest: to, fields, now: new Date() });
+  refuseLinks(root, context.layout.manifestPath, ...(args.flags.has('--fix-links') ? plan.readdressed.keys() : []));
   if (args.flags.has('--dry-run')) return plan;
   if (plan.lint_fails) throw new Refused(`lint would fail on the filed page: ${plan.lint.join('; ')}`);
   if (args.flags.has('--fix-links') && plan.readdressed.size) {
@@ -323,9 +334,8 @@ function tick(context: Context): number {
     rows: statusRows(root, quietHours, now), head: git(root, 'rev-parse', 'HEAD').trim(), now, quietHours, maxInbox,
     previous: lastOrder(file), sha: (rel) => fileSha(path.join(root, rel)), facts: dossiers(context),
   });
-  mkdirSync(path.dirname(file), { recursive: true });
   const written = `${JSON.stringify(order, null, 2)}\n`;
-  writeAtomic(file, written);
+  writeAtomic(root, WORK_ORDER, written);
   if (args.flags.has('--json')) io.stdout(written);
   else summaryLines(order, file).forEach(print);
   return order.has_work ? 1 : 0;

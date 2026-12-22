@@ -7,7 +7,7 @@ import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import { applyRewrites, pageFinder, rewriteHtml } from './relink-html.ts';
 import * as relink from './relink.ts';
-import { readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
+import { inVault, readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.relink');
 
@@ -51,8 +51,10 @@ function apply(context: Context, wanted: ReturnType<typeof asked>): number {
   const { root, print } = context;
   const { report, read, rewrite } = pass(context, wanted);
   const markdown = report.rewrites.filter((r) => !isHtml(r));
+  // before the first write, so that a refusal leaves every note as it was
+  report.rewrites.filter(isHtml).forEach((r) => inVault(root, r.relpath));
   const { applied, findings } = applyRewrites(report.rewrites.filter(isHtml), {
-    read, rewrite, write: (rel, text) => writeAtomic(path.join(root, rel), text),
+    read, rewrite, write: (rel, text) => writeAtomic(root, rel, text),
   });
   relink.reportLines(applied, [...report.notes, ...findings], 'applied').forEach(print);
   relink.reportLines(markdown, [], 'pending').forEach(print);

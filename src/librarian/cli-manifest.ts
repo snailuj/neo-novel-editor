@@ -2,13 +2,13 @@
 // `repair`, over the pure functions of manifest.ts, with hoard's arguments, exit codes
 // and lines. The manifest is append-only; only `repair --apply` rewrites it.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import * as mf from './manifest.ts';
 import type { Layout } from './scheme.ts';
-import { readText, writeAtomic } from './vault-fs.ts';
+import { appendVault, readText, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.cli');
 
@@ -28,8 +28,7 @@ export function addRecord(root: string, layout: Layout, record: mf.ManifestRecor
   const file = path.join(root, layout.manifestPath);
   const before = existsSync(file) ? readText(file) : '';
   if (!mf.appendRecord(before ? mf.parseManifest(before) : [], record, { dedupe }).added) return false;
-  mkdirSync(path.dirname(file), { recursive: true });
-  appendFileSync(file, `${before && !before.endsWith('\n') ? '\n' : ''}${mf.serialiseRecord(record)}`);
+  appendVault(root, layout.manifestPath, `${before && !before.endsWith('\n') ? '\n' : ''}${mf.serialiseRecord(record)}`);
   return true;
 }
 
@@ -106,7 +105,7 @@ function repair({ args, root, layout, print }: Context): number {
     log.info(`repair: ${changes.length} record(s) need fixing; re-run with --apply`);
     return 1;
   }
-  writeAtomic(path.join(root, layout.manifestPath), repaired.map(mf.serialiseRecord).join(''));
+  writeAtomic(root, layout.manifestPath, repaired.map(mf.serialiseRecord).join(''));
   log.info(`repair: fixed ${changes.length} record(s) across ${records.length}`);
   return 0;
 }
