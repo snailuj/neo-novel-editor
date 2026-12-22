@@ -704,8 +704,9 @@ for (const [name, p, first, sent, removed, mine] of [
       } }));
       await a.sync.tick();
       assert.match((await serverFiles(client))[p], /[Rr]estored/, 'the restored words stand on the server');
+      // a clash or, for a list file or on a server that merges, one file with both sides' words
       const kept = a.sync.clashes().map((c) => fs.readFileSync(path.join(a.root, ...c.kept!.split('/')), 'utf8'));
-      assert.deepEqual(kept, [mine], 'and what was written here is kept aside');
+      assert.match([a.read(p), ...kept].join('\n'), /[Mm]ine/, 'and what was written here is not lost');
     });
   }
 }

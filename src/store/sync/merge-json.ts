@@ -9,7 +9,8 @@ import type { Json } from '../types.ts';
 // merge (app/cards.js mergeSidecar): an entry either side added stays, one either side removed
 // goes unless the other side changed it, and one both kept is merged in turn, so a book added
 // to a shelf there survives the shelf's rename here. A list keeps the order of the side that
-// reordered it; when both reordered it, or it is not a list of records or ids, it is one value.
+// reordered it; when both reordered it, ours is kept as the order, a conflict, and the entries
+// either side added or removed still count. A list not of records or ids is one value.
 // Where both sides changed one value
 // differently, the window's wins and the place is listed in `conflicts`, for the caller to
 // keep the disk copy aside.
@@ -56,31 +57,32 @@ function merge(base: Json, ours: Json, disk: Json, at: string, conflicts: string
     const B = new Map(b.map((e) => [keyOf(e), e]));
     const D = new Map(disk.map((e) => [keyOf(e), e]));
     const O = new Map(ours.map((e) => [keyOf(e), e]));
-    // the order both sides share: if both reordered it differently, no merge keeps both
+    // the order of the entries both sides hold
     const shared = (list: Json[], other: Map<string, Json>) => list.map(keyOf).filter((k) => other.has(k));
     const [orderO, orderD] = [shared(ours, D), shared(disk, O)];
     const orderB = b.map(keyOf).filter((k) => O.has(k) && D.has(k));
-    const oursLead = same(orderO, orderD) || same(orderD, orderB);
-    if (oursLead || same(orderO, orderB)) {
-      const [first, second] = oursLead ? [ours, disk] : [disk, ours];
-      const other = oursLead ? D : O;
-      const out: Json[] = [];
-      for (const e of first) {
-        const k = keyOf(e);
-        const where = `${at}[${k}]`;
-        if (other.has(k)) out.push(oursLead ? merge(B.get(k), e, other.get(k), where, conflicts) : merge(B.get(k), other.get(k), e, where, conflicts));
-        else if (!B.has(k)) out.push(e); // added on this side
-        else if (!same(B.get(k), e)) { conflicts.push(where); out.push(e); } // changed here, removed there: kept
-      }
-      const firstKeys = new Set(first.map(keyOf));
-      for (const e of second) {
-        const k = keyOf(e);
-        if (firstKeys.has(k)) continue;
-        if (!B.has(k)) out.push(e); // added on the other side
-        else if (!same(B.get(k), e)) { conflicts.push(`${at}[${k}]`); out.push(e); } // changed there, removed here: kept
-      }
-      return out;
+    const theirsLeads = !same(orderO, orderD) && !same(orderD, orderB) && same(orderO, orderB);
+    // both reordered it differently: ours is the order kept, and entries still come and go
+    if (!theirsLeads && !same(orderO, orderD) && !same(orderD, orderB)) conflicts.push(at || '(whole file)');
+    const oursLead = !theirsLeads;
+    const [first, second] = oursLead ? [ours, disk] : [disk, ours];
+    const other = oursLead ? D : O;
+    const out: Json[] = [];
+    for (const e of first) {
+      const k = keyOf(e);
+      const where = `${at}[${k}]`;
+      if (other.has(k)) out.push(oursLead ? merge(B.get(k), e, other.get(k), where, conflicts) : merge(B.get(k), other.get(k), e, where, conflicts));
+      else if (!B.has(k)) out.push(e); // added on this side
+      else if (!same(B.get(k), e)) { conflicts.push(where); out.push(e); } // changed here, removed there: kept
     }
+    const firstKeys = new Set(first.map(keyOf));
+    for (const e of second) {
+      const k = keyOf(e);
+      if (firstKeys.has(k)) continue;
+      if (!B.has(k)) out.push(e); // added on the other side
+      else if (!same(B.get(k), e)) { conflicts.push(`${at}[${k}]`); out.push(e); } // changed there, removed here: kept
+    }
+    return out;
   }
   conflicts.push(at || '(whole file)');
   return ours;
