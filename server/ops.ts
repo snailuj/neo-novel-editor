@@ -219,21 +219,29 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // Job records live in the state folder, so a poll after a restart finds them.
   const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, dir: path.join(options.state, 'ops-jobs') });
 
-  async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string): Promise<{ result: unknown; seq: number } | Started> {
+  /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
+  function isLong(channel: string, payload: unknown): boolean {
+    const long = longs.get(channel);
+    if (!long) return false;
+    try {
+      long.check(payload);
+      return long.long(payload);
+    } catch (err) {
+      throw apiErrorOf(err, channel);
+    }
+  }
+
+  async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string, fp?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }> {
     // The stores read the files themselves; while a rebase may have left conflict markers they must not.
     const synced = sync.status();
     if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
-    const long = longs.get(channel);
-    if (long) {
-      try {
-        long.check(payload);
-      } catch (err) {
-        throw apiErrorOf(err, channel);
-      }
-    }
-    if (long?.long(payload)) {
-      const job = jobs.start(channel, () => asOp(device, key, async () => handler(payload)), long.key?.(payload));
-      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
+    if (isLong(channel, payload)) {
+      // A long op's key is kept with its job, not as an answer: a retry gets the job back,
+      // unless the job failed in a way that passes on its own, and then it runs again.
+      const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
+      const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
+      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload)), longs.get(channel)!.key?.(payload), idem);
+      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(prior ? { replayed: true as const } : {}) };
     }
     const start = performance.now();
     try {
@@ -255,8 +263,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       const handler = handlers.get(channel);
       if (!handler) throw new ApiError('unknown_op', 404, `no op ${channel}`);
       if (key === undefined || READS.has(channel)) return runNow(channel, handler, payload, device);
-      // A long op's start sits inside the key, so a retry gets the same job id, not a second job.
       const fingerprint = createHash('sha256').update(`${channel}\n${JSON.stringify(payload)}`).digest('hex');
+      if (isLong(channel, payload)) return runNow(channel, handler, payload, device, key, fingerprint);
       const { value, replayed } = await keys.once(key, fingerprint, () => runNow(channel, handler, payload, device, key));
       return replayed ? { ...value, replayed: true } : value;
     },

@@ -16,6 +16,7 @@ import { ImportStopped, planImport, runPlan, Targets, type DestPick } from '../s
 import { PageImport, type PageMarks } from '../src/hoard/wiki/page-import.ts';
 import type { LibraryWriter } from '../src/hoard/writer.ts';
 import { currentDevice, recordingWrites } from './device.ts';
+import { StaleWrite } from '../src/hoard/writer.ts';
 import { ApiError } from './errors.ts';
 import { whoFor } from './history/commit.ts';
 import { deviceName, type History } from './history.ts';
@@ -144,6 +145,8 @@ export function serverImport(o: {
           const said = `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`;
           // a server that cannot write now (a stuck rebase) says so as itself, so the caller knows to wait and retry
           if (err.cause instanceof ApiError && err.cause.status >= 500) throw new ApiError(err.cause.code, err.cause.status, said, err.cause.extra);
+          // a device's write met mid-import: reading afresh takes it in, so it passes on its own
+          if (err.cause instanceof StaleWrite) throw new ApiError('stale', 409, said);
           throw new ApiError('import_stopped', 409, said);
         }
         throw err;

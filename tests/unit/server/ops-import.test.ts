@@ -191,7 +191,7 @@ test('Import-Never-Writes-Over-A-Device: a page a device writes mid-import keeps
     if (seen.length === 1) await tabletPut(s, 'wiki/Harbour.html', '<p>The tablet\'s harbour.</p>');
   });
   assert.equal(s.library.tree.version('wiki/Harbour.html'), null, 'the baseline: no Harbour page yet');
-  await assert.rejects(s.run(BOTH), (err: unknown) => (err as { code?: string }).code === 'import_stopped');
+  await assert.rejects(s.run(BOTH), (err: unknown) => (err as { code?: string }).code === 'stale', 'a stop that a device write caused is a stale refusal, which a retry under the same key runs again');
   assert.deepEqual(seen, ['wiki/Field Notes.html'], 'the import stopped at Harbour');
   assert.equal(readFileSync(path.join(s.lib, 'wiki', 'Harbour.html'), 'utf8'), '<p>The tablet\'s harbour.</p>');
 });
@@ -380,4 +380,52 @@ test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job
   assert.deepEqual([ended.status, ended.json.job.id, ended.json.replayed], [202, first.json.job.id, true], 'and so does one after it ended');
   const preview = await op('wiki.import', { ...payload, apply: false });
   assert.equal(preview.json.result.count, 0, 'the import ran once: nothing is left to bring in');
+});
+
+// Rule Long-Op-Key-Runs-Again-When-It-Can-Pass: a long op refused under its key with a refusal
+// that passes on its own (busy, a stuck rebase) runs under that same key once it has passed.
+test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck rebase failed, run under their key later', async (t) => {
+  const s = await started(t);
+  const send = (payload: unknown, key: string) => s.client.call('POST', '/v1/ops/wiki.import', { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key } });
+  const poll = async (id: string) => {
+    for (let i = 0; i < 500; i++) {
+      const seen = await s.client.call('GET', `/v1/ops/jobs/${id}`);
+      if (seen.json.state !== 'running') return seen.json;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`job ${id} never ended`);
+  };
+  // the first import waits at its first write until let go, so a second import meets it running
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const tree = s.library.tree as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const put = tree.put!.bind(tree);
+  let first = true;
+  tree.put = async (...args: unknown[]) => { if (first) { first = false; await held; } return put(...args); };
+  const a = await send({ list: { name: 'part-1.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true }, 'import-a');
+  assert.equal(a.status, 202);
+  const other = { list: { name: 'part-2.txt', text: 'writing/notes/Field Notes.md' }, from: 'hoard', apply: true };
+  const busy = await send(other, 'import-b');
+  assert.deepEqual([busy.status, busy.json.code], [409, 'busy'], 'the baseline: the second import met the first running');
+  release();
+  assert.equal((await poll(a.json.job.id)).state, 'done');
+  const b = await send(other, 'import-b');
+  assert.equal(b.status, 202, `the busy import starts under its key once the first has ended: ${JSON.stringify(b.json)}`);
+  assert.equal(b.json.replayed, undefined);
+  assert.equal((await poll(b.json.job.id)).state, 'done');
+  // an import a stuck rebase fails runs again under its key once the rebase is gone
+  write(path.join(s.h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
+  const state = stuckAfter(s.library, 0);
+  const update = { list: { name: 'part-3.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true };
+  const stuck = await send(update, 'import-c');
+  assert.equal(stuck.status, 202);
+  assert.equal((await poll(stuck.json.job.id)).error.code, 'rebase_in_progress');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const rerun = await send(update, 'import-c');
+  assert.equal(rerun.status, 202);
+  assert.notEqual(rerun.json.job.id, stuck.json.job.id, 'a new job runs under the key');
+  assert.equal((await poll(rerun.json.job.id)).state, 'done');
+  const again = await send(update, 'import-c');
+  assert.deepEqual([again.json.job.id, again.json.replayed], [rerun.json.job.id, true], 'and now the key answers with it');
 });

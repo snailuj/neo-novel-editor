@@ -13,6 +13,7 @@ import path from 'node:path';
 import { makeSyncDir, writeFileDurable } from './durable.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
+import { isFinal } from './op-keys.ts';
 
 export interface OpJob {
   id: string;
@@ -28,6 +29,8 @@ export interface OpJob {
   error?: { code: string; message: string; status: number } & Record<string, unknown>;
   /** The seq when it ended. */
   seq: number | null;
+  /** The Idempotency-Key it was started under, with its op's fingerprint. */
+  idem?: { key: string; fp: string };
 }
 
 export interface OpJobs {
@@ -35,7 +38,14 @@ export interface OpJobs {
    * A new job running `run`, or the running job for `channel` when it was asked with the
    * same `key`. A running job asked with another key is a 409 `busy` naming it.
    */
-  start(channel: string, run: () => Promise<unknown>, key?: string): OpJob;
+  start(channel: string, run: () => Promise<unknown>, key?: string, idem?: { key: string; fp: string }): OpJob;
+  /**
+   * The job that answers Idempotency-Key `key`: the newest started under it, unless that one
+   * failed with a refusal that can pass on its own (op-keys' isFinal), or the server cut it
+   * off; null then, and when no job has it, so the op runs. A job under `key` for another op
+   * (`fp`) is a 422 `key_reused`.
+   */
+  forKey(key: string, fp: string): OpJob | null;
   get(id: string): OpJob;
   /** Resolves once every running job has ended and its record is written. */
   settled(): Promise<void>;
@@ -100,12 +110,21 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
   }
 
   return {
-    start(channel, run, key = '') {
+    forKey(key, fp) {
+      let newest: OpJob | null = null;
+      for (const job of jobs.values()) if (job.idem?.key === key && (!newest || job.startedAt >= newest.startedAt)) newest = job;
+      if (!newest) return null;
+      if (newest.idem!.fp !== fp) throw new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
+      if (newest.state === 'interrupted') return null;
+      if (newest.state === 'failed' && newest.error && !isFinal({ refusal: { code: newest.error.code, status: newest.error.status, message: newest.error.message, extra: {} } })) return null;
+      return newest;
+    },
+    start(channel, run, key = '', idem) {
       const live = running.get(channel);
       if (live?.key === key) return live.job;
       if (live) throw new ApiError('busy', 409, `${channel} is running another job; wait for it to end`, { job: live.job.id });
       const t0 = performance.now();
-      const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null };
+      const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null, ...(idem ? { idem } : {}) };
       jobs.set(job.id, job);
       save(job).catch(() => {}); // save logs its own failure
       o.log('info', 'ops.job.start', { id: job.id, channel });

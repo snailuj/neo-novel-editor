@@ -70,3 +70,29 @@ test('Jobs-Outlive-A-Restart: an ended job is found after a restart, and one the
   assert.equal(after.start('wiki.import', async () => 1, 'list B').channel, 'wiki.import', 'an interrupted job holds its channel no longer');
   await after.settled();
 });
+
+// Rule Job-Keys-Replay-Final-Ends: a job started under an Idempotency-Key is the answer to that
+// key, running or ended, after a restart too, unless it failed with a refusal that can pass on
+// its own (a stuck rebase, a stale write, a busy channel, or a restart cutting it off): then the
+// key runs the op again. Another op under the same key is refused.
+test('Job-Keys-Replay-Final-Ends: a key gets its job back unless the job failed in a way that passes', async (t) => {
+  const dir = tempDir(t);
+  const jobs = await jobsFor(50, dir);
+  assert.equal(jobs.forKey('k-done', 'fp'), null, 'the baseline: an unused key has no job');
+  const done = jobs.start('ripple.run', async () => 1, '', { key: 'k-done', fp: 'fp' });
+  assert.equal(jobs.forKey('k-done', 'fp')?.id, done.id, 'a running job is the key\'s answer');
+  await jobs.settled();
+  assert.equal(jobs.forKey('k-done', 'fp')?.id, done.id, 'and so is an ended one');
+  assert.throws(() => jobs.forKey('k-done', 'other'), (err: unknown) => err instanceof ApiError && err.code === 'key_reused');
+  const final = jobs.start('ripple.run', async () => { throw new ApiError('bad_payload', 400, 'no'); }, '', { key: 'k-final', fp: 'fp' });
+  const passing = jobs.start('wiki.import', async () => { throw new ApiError('rebase_in_progress', 503, 'stuck'); }, '', { key: 'k-pass', fp: 'fp' });
+  await jobs.settled();
+  assert.equal(jobs.forKey('k-final', 'fp')?.id, final.id, 'a refusal that stands is replayed');
+  assert.equal(jobs.get(passing.id).state, 'failed', 'the baseline: the job failed');
+  assert.equal(jobs.forKey('k-pass', 'fp'), null, 'a stuck rebase lets the key run the op again');
+  const rerun = jobs.start('wiki.import', async () => 2, '', { key: 'k-pass', fp: 'fp' });
+  await jobs.settled();
+  assert.equal(jobs.forKey('k-pass', 'fp')?.id, rerun.id, 'the newest job under the key answers it');
+  const reopened = await jobsFor(50, dir);
+  assert.equal(reopened.forKey('k-done', 'fp')?.id, done.id, 'keys outlive a restart with their jobs');
+});
