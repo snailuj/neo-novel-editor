@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
+import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir, type WriteDurable } from './durable.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { mergeHtml } from './merge/html.ts';
@@ -20,6 +20,8 @@ export interface TreeOptions {
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Every durable write the tree makes, library and state folder alike; a test fails or stops one. */
+  writeFile?: WriteDurable;
 }
 export interface Preconditions { ifMatch?: string; ifNoneMatch?: string; /** The writer's X-Neo-Device, named in what a merge keeps. */ device?: string }
 /** A write; `merged` when the base was stale and the server merged the bytes into its copy. */
@@ -89,6 +91,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   const git = createRepoGit(repo);
   const sync = options.syncDir ?? makeSyncDir(log);
   const readBytes = options.readFile ?? ((file: string) => readFile(file));
+  const writeBytes: WriteDurable = options.writeFile ?? ((file, bytes) => writeFileDurable(file, bytes, sync));
   const onDisk = (p: string) => path.join(libraryDir, ...p.split('/'));
 
   await assertOutsideRepo(stateDir, repo);
@@ -146,7 +149,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   }
   /** The newest merged offline writes by path, base and offline version, oldest first; MERGES_KEPT at most. */
   const merges = new Map<string, MergeRecord>((loaded?.merges ?? []).map((m) => [mergeKey(m.path, m.base, m.offline), m]));
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), merges: [...merges.values()] }, sync);
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), merges: [...merges.values()] }, writeBytes);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -206,7 +209,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   async function writeLocked(p: string, bytes: Buffer, version: string, what: string): Promise<void> {
     const file = onDisk(p);
     await mkdirDurable(path.dirname(file));
-    await writeFileDurable(file, bytes, sync);
+    await writeBytes(file, bytes);
     const before = seq;
     seq += 1;
     setEntry(p, version, seq);

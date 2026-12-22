@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { ApiError } from '../../../server/errors.ts';
-import { openTree, type Tree } from '../../../server/tree.ts';
+import { openTree, type Tree, type TreeOptions } from '../../../server/tree.ts';
 import { isolateGitConfig, tempDir } from '../git-support.ts';
 
 interface Cleanup { after(fn: () => void): void }
@@ -26,8 +26,8 @@ export function tempHoard(t: Cleanup, library = 'library'): Hoard {
   return { repo, state: path.join(root, 'state'), library, root };
 }
 
-export async function openTestTree(hoard: Hoard, log = captureLog()): Promise<{ tree: Tree; lines: LogLine[] }> {
-  const tree = await openTree({ repo: hoard.repo, library: hoard.library, state: hoard.state, log: log.log });
+export async function openTestTree(hoard: Hoard, log = captureLog(), extra: Partial<TreeOptions> = {}): Promise<{ tree: Tree; lines: LogLine[] }> {
+  const tree = await openTree({ repo: hoard.repo, library: hoard.library, state: hoard.state, log: log.log, ...extra });
   return { tree, lines: log.lines };
 }
 
