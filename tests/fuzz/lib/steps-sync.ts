@@ -11,6 +11,8 @@ import type { Device } from './world.ts';
 const HOWS: [ClashHow, ClashHow][] = [
   ['append', 'append'], ['append', 'append'], ['append', 'append'], ['append', 'delete'], ['delete', 'append'],
 ];
+/** How the two sides change their units: never both deleting, which on one unit is no clash. */
+export const chooseHows = (run: Run): [ClashHow, ClashHow] => run.rng.pick(HOWS);
 const SAID: Record<Meet, string> = { apart: 'changes apart', same: 'same-block clash', beside: 'neighbouring-block clash' };
 
 export const chooseMeet = (run: Run): Meet => run.rng.weighted({ apart: 50, same: 35, beside: 15 });
@@ -62,7 +64,7 @@ async function sendOneFirst(run: Run): Promise<void> {
  * (line, key), at neighbouring ones or at blocks apart; then one sends, and a settle follows.
  * With no path, now and then the file is a marks sidecar.
  */
-export async function stepClash(run: Run, path?: string, hows = run.rng.pick(HOWS), meet = chooseMeet(run)): Promise<void> {
+export async function stepClash(run: Run, path?: string, hows = chooseHows(run), meet = chooseMeet(run)): Promise<void> {
   if (path === undefined && run.rng.chance(0.1)) return stepMarkClash(run);
   const file = path ?? run.rng.pick(PATHS);
   const { A, B } = run.world.devices;

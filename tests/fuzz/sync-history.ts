@@ -11,6 +11,8 @@ import type { World } from './lib/world.ts';
 export interface Events {
   /** Stale sends the server merged, and ones it refused. */
   merged: number; stale: number; mergeRefused: number;
+  /** Merges the server made, merged replies no device heard, and disk faults that hit inside a merge. */
+  serverMerged: number; lostMerged: number; diskInMerge: number;
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
@@ -63,6 +65,7 @@ function eventsOf(run: Run, world: World): Events {
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
     merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
+    serverMerged: tally.serverMerged, lostMerged: tally.lostMerged, diskInMerge: world.struckInMerge(),
     lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, proxied: tally.proxied, refusedStuck: tally.refusedStuck, ...run.events,
   };
 }

@@ -162,7 +162,7 @@ export interface World {
   stick(mode: StuckMode): Promise<void>;
   /** The person's abort; returns the files they had to move out of its way. */
   unstick(): string[];
-  tally: Tally & { mergeRefused: number };
+  tally: Tally & { mergeRefused: number; serverMerged: number };
   /** Errors the server logged and problems an engine logged: none is expected. */
   problems: string[];
   /** Throws the device's engine away without saving and opens another on the same folder. */
@@ -174,6 +174,8 @@ export interface World {
   serverDead(): boolean;
   /** What disk faults struck, over every server this world had. */
   struck(): string[];
+  /** How many of those hit between a merge and the end of its save. */
+  struckInMerge(): number;
   /** Every copy a device has kept aside, classed by why. */
   keptCopies(): KeptCopy[];
   /** Stops the next server op that asks for HEAD (marks.add does, after its read). */
@@ -192,7 +194,7 @@ export async function openWorld(): Promise<World> {
   const hoard = tempHoard(t);
   const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library);
   const problems: string[] = [];
-  const tally = { ...newTally(), mergeRefused: 0 };
+  const tally = { ...newTally(), mergeRefused: 0, serverMerged: 0 };
   // a rebase is only made to stick on purpose
   let sticking = false;
   const serverLog: Log = (level, msg, data) => {
@@ -201,8 +203,15 @@ export async function openWorld(): Promise<World> {
     if (said.includes('harness: injected')) tally.serverFailed += 1;
     else if (said && !expectedServerError(msg, sticking)) problems.push(said);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
+    if (msg === 'merge') merged(data as { server: string; merged: string });
     written.logged(msg, data);
   };
+  /** The server has merged; a result it holds already is filed with nothing written. */
+  function merged(out: { server: string; merged: string }): void {
+    tally.serverMerged += 1;
+    const life = lives.at(-1);
+    if (life && out.merged !== out.server) life.merging = true;
+  }
   const gate: OpGate = { next: null };
   const written = writeRecord();
   const kept: KeptCopy[] = [];
@@ -302,10 +311,12 @@ export async function openWorld(): Promise<World> {
     },
     armDisk(fault) {
       host.life.fault = fault;
+      host.life.merging = false;
       if (!fault) host.life.failing = null;
     },
     serverDead: () => host.life.dead,
     struck: () => lives.flatMap((life) => life.struck),
+    struckInMerge: () => lives.reduce((n, life) => n + life.struckInMerge, 0),
     keptCopies: () => kept,
     idle: () => asServer(async () => {
       await host.time.advance(IDLE_SECONDS * 1000 + 1);
