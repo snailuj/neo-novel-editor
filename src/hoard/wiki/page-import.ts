@@ -27,7 +27,7 @@ import type { HoardPageV1 } from '../../generated/hoard-page-v1.js';
 import { validateHoardChangeV1, validateHoardPageV1 } from '../../generated/validators.cjs';
 import { key } from '../../librarian/links.ts';
 import { appendRecord, parseManifest, serialiseRecord } from '../../librarian/manifest.ts';
-import { writeWhole } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { anchorAt, anchorPoint } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
 import { checkPath, idOf, parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
@@ -65,6 +65,8 @@ export interface PageImportOptions {
   /** Commits the library as it stands, as the author's or the librarian's; resolves once it has landed. */
   commit?: (part: 'author' | 'librarian') => Promise<void>;
   log: (level: Level, message: string, data?: unknown) => void;
+  /** How every library file the import writes is written; the disk unless the server's tree is given. */
+  writer?: LibraryWriter;
 }
 
 /** The page an update or a page beside follows, by its id. */
@@ -109,6 +111,10 @@ export class PageImport {
 
   get tree(): Tree {
     return this.#o.tree;
+  }
+
+  get #writer(): LibraryWriter {
+    return this.#o.writer ?? diskWriter;
   }
 
   get #library(): string {
@@ -207,8 +213,10 @@ export class PageImport {
       names,
       hoard: hoards.size ? HoardIndex.read(hoards, this.#o.log) : null,
       untouched: (id: string) => {
-        const was = sidecars.get(id)?.written;
-        return was !== undefined && existsSync(this.#abs(id)) && sha256(readFileSync(this.#abs(id))) === was;
+        const side = sidecars.get(id);
+        if (side?.written === undefined || !existsSync(this.#abs(id))) return false;
+        const now = sha256(readFileSync(this.#abs(id)));
+        return now === side.written || now === side.writing;
       },
       where: (pageId: string) => ({ pageId }),
       refuseName: (name) => this.#refuseName(name),
@@ -234,32 +242,72 @@ export class PageImport {
     const acts = (v: PageVerdict): v is Act => v.kind === 'new' || v.kind === 'update' || v.kind === 'beside';
     const wanted = new Set(sorted.verdicts.filter(acts).map(pickKey));
     const fresh = this.sort(sorted.picks ?? sorted.verdicts.filter(acts).map((v) => ({ path: v.path })));
-    const pages = fresh.verdicts.filter(acts).filter((v) => wanted.has(pickKey(v)));
+    const picked = fresh.verdicts.filter(acts).filter((v) => wanted.has(pickKey(v)));
     const tree = this.#o.tree;
     const applied: PageApplied = { tree, imported: [], updated: [], marks: 0, marksLeft: 0, keptAsText: 0, attachments: 0, missing: [] };
-    if (pages.length === 0) return applied;
+    if (picked.length === 0) return applied;
     const manifestFile = this.#abs('.neo/manifest.jsonl');
     const changesFile = this.#abs('.neo/changes.jsonl');
-    let records = existsSync(manifestFile) ? parseManifest(readFileSync(manifestFile, 'utf8')) : [];
-    const changesBefore = existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : '';
+    const logsRead = { manifest: existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : null, changes: existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : null };
+    let records = logsRead.manifest === null ? [] : parseManifest(logsRead.manifest);
+    const changesBefore = logsRead.changes ?? '';
     const base = this.#o.head ? await this.#o.head() : null;
     const at = this.#now();
 
     // An update keeps its page's place; a page beside another goes in its folder.
-    const ids = pages.map((p) => {
+    const placed = picked.map((p) => {
       if (p.kind === 'update') return p.pageId;
       if (p.kind === 'new') return this.#placeOf(p);
       const dir = parseId(p.pageId).path.split('/').slice(0, -1).join('/');
       return idOf({ tree, path: checkPath(dir ? `${dir}/${p.name}.html` : `${p.name}.html`) });
     });
-    // what each page holds now, so an update is announced as a change from it
-    const was = ids.map((id) => {
+    // What each file holds now (null: absent), so each write lands only over what was read
+    // and a device's write meanwhile is refused as StaleWrite, never written over.
+    const held = new Map<string, string | null>();
+    const read = (file: string): string | null => {
+      if (!held.has(file)) held.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
+      return held.get(file)!;
+    };
+    const write = async (file: string, text: string) => {
+      if (read(file) === text) return; // already so: a write would only raise the seq
+      await this.#writer.write(file, text, read(file));
+      held.set(file, text);
+    };
+    // A page whose import stopped after its change was logged and its record kept lacks only
+    // its final sidecar: it is finished as it stands, never written anew, which would log it
+    // twice. The change and the record are that import's when they carry its time, which the
+    // provisional sidecar keeps; an earlier import's change of the same page does not count.
+    const loggedAt = new Map<string, string>();
+    for (const l of changesBefore.split('\n')) {
       try {
-        return readFileSync(this.#abs(id), 'utf8');
-      } catch {
-        return '';
-      }
+        const c = JSON.parse(l) as { page?: unknown; kind?: unknown; at?: unknown };
+        if (typeof c.page === 'string' && typeof c.at === 'string') loggedAt.set(`${c.page}\0${c.at}`, String(c.kind));
+      } catch { /* a line that does not read names no change */ }
+    }
+    const finishing = picked.map((p, n): { side: HoardPageV1; kind: string } | null => {
+      const id = placed[n]!;
+      if (p.kind !== 'update' || read(this.#abs(id)) === null) return null;
+      let side: HoardPageV1;
+      try { side = JSON.parse(read(this.#abs(this.#sidecarOf(id))) ?? '') as HoardPageV1; } catch { return null; }
+      const kind = loggedAt.get(`${id}\0${side.imported}`);
+      const now = sha256(read(this.#abs(id))!);
+      if (!kind || side.source?.sha256 !== UNFINISHED || side.written !== now) return null;
+      const kept = records.some((r) => r.src === p.path && r.dest === id && r.src_sha256 === p.sha256 && r.file_sha256 === now && r.ingested_at === side.imported);
+      return kept ? { side, kind } : null;
     });
+    for (const [n, left] of finishing.entries()) {
+      if (!left) continue;
+      const id = placed[n]!;
+      const { writing: _, ...done } = { ...left.side, source: { ...left.side.source, sha256: picked[n]!.sha256 } };
+      await write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify(done, null, 2)}\n`);
+      (left.kind === 'page-imported' ? applied.imported : applied.updated).push({ page: id, name: picked[n]!.name });
+      this.#o.log('info', 'pages.import: finished a page an earlier import stopped on', { page: id });
+    }
+    const pages = picked.filter((_p, n) => !finishing[n]);
+    const ids = placed.filter((_p, n) => !finishing[n]);
+    if (pages.length === 0) return applied;
+    // what each page holds now, so an update is announced as a change from it
+    const was = ids.map((id) => read(this.#abs(id)) ?? '');
     const sidecars = pages.map((page): HoardPageV1 => {
       const sidecar: HoardPageV1 = {
         version: 1,
@@ -291,14 +339,18 @@ export class PageImport {
     // Each sidecar is provisional until its page holds its final text: its source hash
     // matches no file, and `written` is the page as it is now, so an import that stops part
     // way is taken up again as an update rather than seen as already done.
-    pages.forEach((_, n) => {
-      const file = this.#abs(ids[n]!);
-      const now = this.#o.commit ? sha256(first[n]!) : existsSync(file) ? sha256(readFileSync(file)) : sha256(first[n]!);
-      const provisional: HoardPageV1 = { ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: now };
-      writeWhole(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(provisional, null, 2)}\n`);
-    });
+    // `written` is the page as it is (the first text, for a page not yet there) and `writing`
+    // the text the import puts there next; the sidecar moves on before each page write, so a
+    // stop anywhere leaves the page holding one of the two.
+    const provisional = (n: number, next: string) => {
+      const now = read(this.#abs(ids[n]!));
+      return write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify({
+        ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: sha256(now ?? first[n]!), writing: sha256(next),
+      } satisfies HoardPageV1, null, 2)}\n`);
+    };
+    for (const n of pages.keys()) await provisional(n, first[n]!);
     if (this.#o.commit) {
-      pages.forEach((_, n) => writeWhole(this.#abs(ids[n]!), first[n]!));
+      for (const n of pages.keys()) await write(this.#abs(ids[n]!), first[n]!);
       this.#o.wrote?.(tree);
       this.#o.wrote?.('.neo');
       await this.#o.commit('author');
@@ -307,10 +359,11 @@ export class PageImport {
     const missing = new Set<string>();
     for (const [n, page] of pages.entries()) {
       const id = ids[n]!;
-      writeWhole(this.#abs(id), page.page.html);
+      await provisional(n, page.page.html);
+      await write(this.#abs(id), page.page.html);
       await this.#announce(id, was[n]!, page.page.html, ownerFromFrontmatter(page.page.frontmatter));
       // still provisional, now naming the page as it stands, until the logs are written too
-      writeWhole(this.#abs(this.#sidecarOf(id)), `${JSON.stringify({ ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED } }, null, 2)}\n`);
+      await write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify({ ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED } }, null, 2)}\n`);
       const made = this.#marks(page.page, base, at);
       if (this.#o.marks) {
         // An update keeps every mark there and adds only the source's marks it lacks.
@@ -326,7 +379,7 @@ export class PageImport {
       }
       applied.keptAsText += page.page.keptAsText;
       for (const found of page.attachments) {
-        const copy = copyAttachment(this.#library, tree, found.file);
+        const copy = await copyAttachment(this.#library, tree, found.file, this.#writer);
         records = appendRecord(records, {
           src: found.file, dest: copy.dest, method: 'verbatim', src_sha256: copy.sha256, file_sha256: copy.sha256, ingested_at: at,
         }).records;
@@ -344,12 +397,14 @@ export class PageImport {
       (fresh ? applied.imported : applied.updated).push({ page: id, name: page.name });
     }
 
-    writeWhole(manifestFile, records.map(serialiseRecord).join(''));
+    held.set(manifestFile, logsRead.manifest);
+    await write(manifestFile, records.map(serialiseRecord).join(''));
     for (const c of changes) if (!validateHoardChangeV1(c)) throw new TypeError(`pages.import: refusing to log a change: ${JSON.stringify(validateHoardChangeV1.errors)}`);
     const separator = changesBefore && !changesBefore.endsWith('\n') ? '\n' : '';
-    writeWhole(changesFile, changesBefore + separator + changes.map((c) => `${JSON.stringify(c)}\n`).join(''));
+    held.set(changesFile, logsRead.changes);
+    await write(changesFile, changesBefore + separator + changes.map((c) => `${JSON.stringify(c)}\n`).join(''));
     // Only now is each page done: its sidecar names its source.
-    pages.forEach((_, n) => writeWhole(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(sidecars[n], null, 2)}\n`));
+    for (const n of pages.keys()) await write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(sidecars[n], null, 2)}\n`);
 
     applied.missing = [...missing];
     this.#o.log('info', 'pages.import', {
