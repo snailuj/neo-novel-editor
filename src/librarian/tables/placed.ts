@@ -3,6 +3,7 @@
 // comment, a tag's attribute, markup no property can hold, a changed heading, words added
 // to the callout. Each is found here, and the region is then left alone. Pure.
 import { decode, noteHref, pathFrom, textOf } from '../html-note.ts';
+import { WIKILINK } from '../links.ts';
 import { type Table, readCell } from './read-table.ts';
 import { headerText, isAsWritten, tableHtml } from './render.ts';
 
@@ -10,6 +11,8 @@ import { headerText, isAsWritten, tableHtml } from './render.ts';
 export interface Stray {
   at: number;
   found: string;
+  /** What is wrong with them and what to do, where it is not the usual. */
+  why?: readonly [what: string, remedy: string];
 }
 
 const PART = /<!--[\s\S]*?(?:-->|$)|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|</g;
@@ -78,6 +81,12 @@ export function onlyWords(inner: string, made: string, from: string): boolean {
 
 /** The words a page cell shows, a typed [[link]] as what it would show. */
 export const pageWords = (inner: string): string => textOf(inner).replace(/^\s*\[\[(?:[^\]|]*\|)?|\]\]\s*$/g, '').trim();
+
+/** The first link in a Topics cell that has words of its own and is not one the note holds: a topic is a page or a name, with no words. */
+export function wordedTopic(words: string, held: unknown): string | null {
+  const topics = [held].flat();
+  return [...words.matchAll(WIKILINK)].find((m) => m.groups!['display'] !== undefined && !topics.includes(m[0]))?.[0] ?? null;
+}
 
 const TYPED = /^\[\[([^[\]|#<]*)(?:#[^[\]|<]*)?(?:\|[^[\]<]*)?\]\]$/;
 

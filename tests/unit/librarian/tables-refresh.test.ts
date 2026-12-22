@@ -551,3 +551,41 @@ test('a page link typed over with another row\'s words is not taken for the run\
   assert.match(lib.run().lines.join(), /UNPLACEABLE: line \d+ holds `<a href="\.\.\/writing\/Ebb\.html">Weir<\/a>`/);
   assert.deepEqual(lib.disk, held);
 });
+
+const LINKED = '<a href="../lore/Sluice.html">Sluice</a>';
+
+/** A hub of one piece whose topic is a page, filled and committed. */
+function topical(...topics: string[]) {
+  const piece = ['<!doctype html>', '<meta name="type" content="writing">', '<meta name="project" content="tide">', '<meta name="draft_status" content="updraft">',
+    ...topics, '<body>', '<p>Salt.</p>', '</body>', ''].join('\n');
+  const lib = library({ [HUB]: hub(region()), [EBB]: piece, 'lore/Sluice.html': html({ type: 'lore' }) });
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  lib.commit();
+  return lib;
+}
+
+test('no run gives a topic words of its own: the cell that asks stays, the note keeps its link, and the words are named', () => {
+  for (const [from, to, named] of [
+    ['>Sluice</a>', '>The Sluice</a>', '[[Sluice|The Sluice]]'],
+    ['>Sluice</a>', '>sluice</a>', '[[Sluice|sluice]]'],
+    ['>Sluice</a>', '></a>', '[[Sluice|]]'],
+    [LINKED, `${LINKED}, [[Nobody|that one]]`, '[[Nobody|that one]]'],
+  ] as const) {
+    const lib = topical('<link rel="topic" href="../lore/Sluice.html">');
+    assert.ok(lib.get(HUB).includes(`<td>${LINKED}</td>`));
+    lib.edit(HUB, from, to);
+    const held = new Map(lib.disk);
+    const got = lib.run();
+    assert.equal(got.lines.length, 1, got.lines.join('\n'));
+    assert.ok(got.lines[0]!.startsWith('projects/Tide.html:5: UNPLACEABLE: line 18 '), got.lines[0]);
+    assert.ok(got.lines[0]!.includes(`\`${named}\``), `${got.lines[0]} names ${named}`);
+    assert.deepEqual(lib.disk, held, to);
+  }
+});
+
+test('a topic the note already holds with words stands in the way of no other', () => {
+  const lib = topical('<meta name="topics" content="[[Sluice|the old one]]">');
+  lib.edit(HUB, '>the old one</a>', '>the old one</a>, [[Nobody]]');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.ok(lib.get(EBB).includes('<meta name="topics" content="[[Sluice|the old one]]">\n<meta name="topics" content="[[Nobody]]">'), lib.get(EBB));
+});

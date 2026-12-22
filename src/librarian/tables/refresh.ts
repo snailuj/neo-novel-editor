@@ -13,7 +13,7 @@ import { type Find, pageFinder } from '../relink-html.ts';
 import { type Layout, type Scheme, startsWithAny } from '../scheme.ts';
 import type { Note } from '../vault.ts';
 import { attr } from './html.ts';
-import { type Stray, alike, cellsAt, onlyWords, pageWords, soleLink, strayHeading, strayTag, strayUnder } from './placed.ts';
+import { type Stray, alike, cellsAt, onlyWords, pageWords, soleLink, strayHeading, strayTag, strayUnder, wordedTopic } from './placed.ts';
 import { type Candidate, candidatesOf, select } from './query.ts';
 import { type Table, pageOf, parseTable, readCell } from './read-table.ts';
 import { type Grid, type Reconciled, type SourceEdit, mergeEdits, reconcileRegion } from './reconcile.ts';
@@ -194,7 +194,10 @@ function recover(lib: Library, work: Work): Written | null {
 /** The line of the page that a place in a region's block is on. */
 const lineAt = (lib: Library, work: Work, place: number) => fileOf(lib, work.host).slice(0, work.region.start).split('\n').length + work.block.slice(0, place).split('\n').length - 1;
 
-const unplaceable = (lib: Library, work: Work, { at, found }: Stray) => `UNPLACEABLE: line ${lineAt(lib, work, at)} holds \`${found}\`, which no run wrote there and no note's property can hold, so the table is left as it is -- take it out, or move it outside the markers, and rerun \`librarian tables\``;
+const NOWHERE = ['which no run wrote there and no note\'s property can hold', 'take it out, or move it outside the markers,'] as const;
+const WORDED = ['which gives a topic words of its own, and a topic has none', 'make the link\'s words the page\'s name again, or take the link out,'] as const;
+
+const unplaceable = (lib: Library, work: Work, { at, found, why: [what, remedy] = NOWHERE }: Stray) => `UNPLACEABLE: line ${lineAt(lib, work, at)} holds \`${found}\`, ${what}, so the table is left as it is -- ${remedy} and rerun \`librarian tables\``;
 
 /** What is wrong with the frame of a table, its cells apart: its tags, its headings, what stands under it. */
 function strayFrame(lib: Library, work: Work, spec: Spec, table: Table, last: Written | null): string | null {
@@ -221,10 +224,13 @@ function strayCell(lib: Library, work: Work, spec: Spec, table: Table, current: 
       const key = spec.columns[c]!;
       const was = left?.[last!.base.columns.indexOf(key)];
       if (alike(inner, now.get(page)![c]!) || (was !== undefined && alike(inner, was))) continue;
+      const at = starts[(i + 1) * spec.columns.length + c]!;
+      const worded = key === 'topics' ? wordedTopic(readCell(inner), lib.rows.get(page)!['topics']) : null;
+      if (worded !== null) return { at, found: worded, why: WORDED };
       const fine = c === pageAt
         ? soleLink(inner, work.host, page, finder(lib, null)) && (shortens(pageWords(inner), pageName(page)) || shownBefore.has(pageWords(inner)))
         : onlyWords(inner, cellHtml(readCell(inner), linking(lib, work.host, page, key)), work.host);
-      if (!fine) return { at: starts[(i + 1) * spec.columns.length + c]!, found: inner };
+      if (!fine) return { at, found: inner };
     }
   }
   return null;
