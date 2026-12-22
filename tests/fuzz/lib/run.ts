@@ -16,7 +16,7 @@ export interface Tallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number;
-  moveSteps: number; refusedRetries: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number; shelfSteps: number; reorderSteps: number;
+  moveSteps: number; refusedRetries: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number; shelfSteps: number; reorderSteps: number; stateFaults: number;
 }
 
 export interface Findings extends Seen {
@@ -40,7 +40,7 @@ export interface Run {
 export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0 },
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0 },
     marks: newMarkLedger(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null, kept: noSplit() },
   };

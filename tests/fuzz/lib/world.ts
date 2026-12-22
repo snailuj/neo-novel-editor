@@ -162,7 +162,7 @@ export interface World {
   stick(mode: StuckMode): Promise<void>;
   /** The person's abort; returns the files they had to move out of its way. */
   unstick(): string[];
-  tally: Tally & { mergeRefused: number; serverMerged: number };
+  tally: Tally & { mergeRefused: number; serverMerged: number; commitFailed: number };
   /** Errors the server logged and problems an engine logged: none is expected. */
   problems: string[];
   /** Throws the device's engine away without saving and opens another on the same folder. */
@@ -194,7 +194,7 @@ export async function openWorld(): Promise<World> {
   const hoard = tempHoard(t);
   const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library);
   const problems: string[] = [];
-  const tally = { ...newTally(), mergeRefused: 0, serverMerged: 0 };
+  const tally = { ...newTally(), mergeRefused: 0, serverMerged: 0, commitFailed: 0 };
   // a rebase is only made to stick on purpose
   let sticking = false;
   const serverLog: Log = (level, msg, data) => {
@@ -203,6 +203,7 @@ export async function openWorld(): Promise<World> {
     if (said.includes('harness: injected')) tally.serverFailed += 1;
     else if (said && !expectedServerError(msg, sticking)) problems.push(said);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
+    if (msg === 'history.commit.failed') tally.commitFailed += 1;
     if (msg === 'merge') merged(data as { server: string; merged: string });
     written.logged(msg, data);
   };
