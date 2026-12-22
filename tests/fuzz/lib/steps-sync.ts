@@ -3,6 +3,7 @@
 import { editUnit, PATHS, unitCount, type ClashHow } from './content.ts';
 import { anyDevice, applyEdit, change, detail, duringPut, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
 import { rest, settle } from './settle.ts';
+import { endStuck } from './steps-git.ts';
 import type { Device } from './world.ts';
 
 const HOWS: [ClashHow, ClashHow][] = [
@@ -15,6 +16,7 @@ const HOWS: [ClashHow, ClashHow][] = [
  */
 export async function stepClash(run: Run, path: string = run.rng.pick(PATHS), hows = run.rng.pick(HOWS)): Promise<void> {
   const { A, B } = run.world.devices;
+  await endStuck(run);
   say(run, `same-block clash on ${path}`);
   await rest(run);
   if (readText(fileOf(A, path)) === null) {
@@ -59,6 +61,7 @@ export async function stepOutside(run: Run, o: Outside = {}): Promise<void> {
   const phase = o.phase ?? run.rng.pick(['before', 'after'] as const);
   const otherFirst = o.otherFirst ?? run.rng.chance(0.75);
   const after = otherFirst ? `, after ${other.name} sent a change of it` : '';
+  await endStuck(run);
   say(run, `${d.name} sends with its put held ${phase} the server while the file is written from outside NEO${after}`);
   await rest(run);
   if (otherFirst) {

@@ -9,12 +9,14 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
 import type { Log } from '../../../server/log.ts';
 import { openOps, type Ops } from '../../../server/ops.ts';
+import type { SyncStatus } from '../../../server/sync.ts';
 import { fakeClock } from '../../unit/server/clock.ts';
 import { tempHoard, type Hoard } from '../../unit/server/hoard.ts';
 import { tempDir } from '../../unit/server/history/git-support.ts';
 import { clientFor, type Client } from '../../unit/server/support.ts';
 import { librarianOps, type LibrarianOps } from './device-ops.ts';
 import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults.ts';
+import { rebaseStopped, setUpOrigin, type Origin } from './origin.ts';
 import type { Files } from './oracle.ts';
 
 export type Name = 'A' | 'B';
@@ -37,15 +39,21 @@ const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ was refused by th
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
 
+/** A conflict with the remote is the server's to report; a failed abort only when the harness made it fail. */
+const expectedServerError = (msg: string, sticking: boolean): boolean =>
+  msg.startsWith('sync.conflict') || (sticking && msg.startsWith('sync.rebase_stuck'));
+
 /** Longer than any history, so no timer of an engine or a server ever fires by itself. */
 const NEVER_MS = 2 ** 31 - 1;
 const IDLE_SECONDS = 60;
+/** Far longer than a history's idle steps add up to, so the sync runs only when a step asks. */
+const SYNC_SECONDS = 100_000;
 
 async function openHost(hoard: Hoard, log: Log, gate: OpGate): Promise<Host> {
   const time = fakeClock();
   const library = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
-    author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: 0,
+    author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: SYNC_SECONDS,
   });
   // The ops get the server's own history but for head(), which waits on the gate when one is
   // armed. The tree takes its version at write time, so a send that lands during the wait is
@@ -85,8 +93,25 @@ export function readFiles(dir: string, skip: readonly string[] = []): Files {
   return out;
 }
 
+/** How a rebase came to stick: in the server's own sync, or in a pull run by hand. */
+export type StuckMode = 'abort-fails' | 'by-hand';
+
 export interface World {
   devices: Record<Name, Device>;
+  origin: Origin;
+  /** The server's clone. */
+  repo: string;
+  /** Paths the last `serverFiles` was listed but refused as not there. */
+  unservable: string[];
+  /** Set while a rebase sits in the server's clone. */
+  stuck: StuckMode | null;
+  /** Lets the server's sync timer fire, and waits for the cycle. */
+  sync(): Promise<void>;
+  syncStatus(): SyncStatus;
+  /** Tries to leave the server's clone in a stopped rebase; `stuck` says whether it did. */
+  stick(mode: StuckMode): Promise<void>;
+  /** The person's abort; returns the files they had to move out of its way. */
+  unstick(): string[];
   tally: Tally & { mergeRefused: number };
   /** Errors the server logged and problems an engine logged: none is expected. */
   problems: string[];
@@ -107,10 +132,13 @@ export async function openWorld(): Promise<World> {
   const cleanups: (() => void)[] = [];
   const t = { after: (fn: () => void) => { cleanups.push(fn); } };
   const hoard = tempHoard(t);
+  const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library);
   const problems: string[] = [];
   const tally = { ...newTally(), mergeRefused: 0 };
+  // a rebase is only made to stick on purpose
+  let sticking = false;
   const serverLog: Log = (level, msg, data) => {
-    if (level === 'error') problems.push(`server error: ${msg} ${JSON.stringify(data)}`);
+    if (level === 'error' && !expectedServerError(msg, sticking)) problems.push(`server error: ${msg} ${JSON.stringify(data)}`);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
   };
   const gate: OpGate = { next: null };
@@ -133,14 +161,53 @@ export async function openWorld(): Promise<World> {
     return { name, root, link, ...engine(name, root, link) };
   }
 
-  return {
+  async function sync(): Promise<void> {
+    await host.time.advance(SYNC_SECONDS * 1000);
+    await host.library.sync.settled();
+    await host.library.history.drained();
+  }
+
+  const world: World = {
     devices: { A: device('A'), B: device('B') },
+    origin,
+    repo: hoard.repo,
+    unservable: [],
+    stuck: null,
+    sync,
+    syncStatus: () => host.library.sync.status(),
+    async stick(mode) {
+      if (mode === 'by-hand') {
+        // the server commits what it holds, so the pull has nothing uncommitted to refuse
+        await world.idle();
+        origin.pullByHand();
+        tally.holding = rebaseStopped(hoard.repo);
+        await sync();
+      } else {
+        sticking = true;
+        tally.holding = true;
+        await origin.whileAbortFails(sync);
+        sticking = false;
+      }
+      tally.holding = rebaseStopped(hoard.repo);
+      world.stuck = tally.holding ? mode : null;
+    },
+    unstick() {
+      const moved = origin.abortRebase();
+      world.stuck = null;
+      tally.holding = false;
+      return moved;
+    },
     tally,
     problems,
     restartDevice(d) { Object.assign(d, engine(d.name, d.root, d.link)); },
     async restartServer() {
       await closeHost(host);
       host = await openHost(hoard, serverLog, gate);
+      // a restart aborts a rebase the server itself began
+      if (world.stuck && !rebaseStopped(hoard.repo)) {
+        world.stuck = null;
+        tally.holding = false;
+      }
     },
     holdNextOp() {
       let release = () => {};
@@ -157,9 +224,16 @@ export async function openWorld(): Promise<World> {
     serverSeq: () => host.library.tree.currentSeq(),
     async serverFiles() {
       const live: Files = new Map();
+      world.unservable = [];
       for (let since = 0, more = true; more;) {
         const page = (await host.client.changes(since, 5000)).json as { seq: number; more: boolean; changes: { path: string; version: string | null }[] };
-        for (const c of page.changes) if (c.version !== null) live.set(c.path, (await host.client.get(c.path)).body);
+        for (const c of page.changes) {
+          if (c.version === null) continue;
+          const reply = await host.client.get(c.path);
+          if (reply.status === 404) world.unservable.push(c.path);
+          else if (reply.status !== 200) throw new Error(`reading ${c.path}: ${reply.status} ${reply.body.toString('utf8')}`);
+          else live.set(c.path, reply.body);
+        }
         ({ seq: since, more } = page);
       }
       return live;
@@ -171,4 +245,5 @@ export async function openWorld(): Promise<World> {
       for (const fn of cleanups.reverse()) fn();
     },
   };
+  return world;
 }

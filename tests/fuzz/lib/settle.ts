@@ -4,6 +4,7 @@ import path from 'node:path';
 import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
+import { endStuck } from './steps-git.ts';
 import { wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
@@ -41,17 +42,22 @@ async function check(run: Run): Promise<void> {
   const { found } = run;
   const step = run.steps.length;
   const server = await run.world.serverFiles();
+  for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
-  const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)]);
+  const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
   wordViolations(found, step, verdict);
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
 }
 
+/** Ends a stuck rebase, then: the devices to the server, the server with its remote, and back to the devices. */
 export async function settle(run: Run): Promise<void> {
+  await endStuck(run);
   say(run, 'settle');
   const devices = Object.values(run.world.devices);
-  if (!await rest(run)) {
+  const first = await rest(run);
+  await run.world.sync();
+  if (!await rest(run) || !first) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())} and ${d.ops.pending()} ops`).join(', ');
     run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);
   }

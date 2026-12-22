@@ -4,8 +4,10 @@
 
 export type Files = Map<string, Buffer>;
 
-/** `w`, the device, a counter and one letter. The letter ends it, so no word is a prefix of another. */
-const WORD = /w[AB]\d+[a-z]/g;
+/** `w`, the writer, a counter and one letter. The letter ends it, so no word is a prefix of another. */
+const WORD = /w[ABO]\d+[a-z]/g;
+/** The other writer's words, who works in a clone of the server's remote. */
+const isOthers = (word: string) => word.startsWith('wO');
 
 const wordsIn = (text: string): string[] => text.match(WORD) ?? [];
 
@@ -29,6 +31,8 @@ export function note(ledger: Ledger, p: string, before: string | null, after: st
 export interface Counts {
   written: number; removed: number;
   onPage: number; keptOnServer: number; keptOnDeviceOnly: number; lost: number;
+  /** The other writer's words that only the server's remote holds: not merged into the server. */
+  keptInOrigin: number;
   /** Of keptOnServer: words whose only server copy is the text a mark quotes, not anything kept for the author. */
   anchorOnly: number;
   /** Words that stand on their page more than once, removed ones included. */
@@ -62,12 +66,13 @@ function tallyWords(server: Files): Map<string, Map<string, number>> {
   return out;
 }
 
-export function classify(ledger: Ledger, server: Files, kept: Files[]): Verdict {
+export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map()): Verdict {
   const pages = tallyWords(server);
   const anywhere = union([server]);
   const unquotedWords = new Set([...server].flatMap(([p, b]) => wordsIn(unquoted(p, b.toString('utf8')))));
   const onDevice = union(kept);
-  const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0 };
+  const onRemote = union([origin]);
+  const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, keptInOrigin: 0, anchorOnly: 0, duplicatedOnPage: 0 };
   const lost: Owed[] = [];
   const duplicated: Owed[] = [];
   for (const [word, p] of ledger.written) {
@@ -80,6 +85,8 @@ export function classify(ledger: Ledger, server: Files, kept: Files[]): Verdict 
     } else if (anywhere.has(word)) {
       counts.keptOnServer += 1;
       if (!unquotedWords.has(word)) counts.anchorOnly += 1;
+    } else if (isOthers(word) && onRemote.has(word)) {
+      counts.keptInOrigin += 1;
     } else if (onDevice.has(word)) {
       counts.keptOnDeviceOnly += 1;
     } else {

@@ -5,6 +5,7 @@ import { OpRefused } from '../../../src/store/sync/ops.ts';
 import { DeviceCrash, type Link } from './faults.ts';
 import { anyDevice, crash, detail, fileOf, readText, say, writeText, type Run } from './run.ts';
 import { rest } from './settle.ts';
+import { endStuck } from './steps-git.ts';
 import type { Device } from './world.ts';
 
 type Chapter = readonly [bookId: string, chId: string];
@@ -101,6 +102,7 @@ export async function stepRace(run: Run, o: RaceStep = {}): Promise<void> {
   const d = o.d ?? anyDevice(run);
   const other = otherThan(run, d);
   const chapter = o.chapter ?? run.rng.pick(CHAPTERS);
+  await endStuck(run);
   say(run, `the server holds ${d.name}'s mark op on ${chapter.join('/')} between read and write while ${other.name} sends that sidecar`);
   await rest(run);
   const hold = run.world.holdNextOp();
@@ -154,6 +156,7 @@ export async function stepCrossed(run: Run): Promise<void> {
   const d = anyDevice(run);
   const other = otherThan(run, d);
   const chapter = run.rng.pick(CHAPTERS);
+  await endStuck(run);
   say(run, `${d.name} goes offline to mark and reply in ${chapter.join('/')} while ${other.name} marks it`);
   await rest(run);
   d.link.online = false;

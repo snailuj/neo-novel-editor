@@ -23,7 +23,7 @@ test('each word still owed is on its page, kept on the server, kept on a device,
   const kept = [files({}), files({ '.neo-sync/clashes/t/notes.md': 'wA3s' })];
   const verdict = classify(ledger, server, kept);
   assert.deepEqual(verdict.counts, {
-    written: 6, removed: 1, onPage: 2, keptOnServer: 1, keptOnDeviceOnly: 1, lost: 1, anchorOnly: 0, duplicatedOnPage: 0,
+    written: 6, removed: 1, onPage: 2, keptOnServer: 1, keptOnDeviceOnly: 1, lost: 1, anchorOnly: 0, duplicatedOnPage: 0, keptInOrigin: 0,
   });
   assert.deepEqual(verdict.lost, [{ token: 'wA4t', path: 'notes.md' }]);
 });

@@ -14,6 +14,7 @@ export interface Events {
   clashRecords: number;
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
+  syncs: number; originCommits: number; stuck: number; stuckWrites: number; refusedStuck: number;
 }
 
 export interface Result {
@@ -28,7 +29,7 @@ export interface Result {
 
 export interface Options { stepTimeoutMs?: number }
 
-const NO_COUNTS: Counts = { written: 0, removed: 0, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0 };
+const NO_COUNTS: Counts = { written: 0, removed: 0, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0, keptInOrigin: 0 };
 
 /** `work`, or an error once `ms` have passed; the work itself cannot be stopped. */
 async function within<T>(ms: number, work: Promise<T>): Promise<T> {
@@ -56,7 +57,7 @@ function eventsOf(run: Run, world: World): Events {
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
     merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
-    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, ...run.events,
+    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, refusedStuck: tally.refusedStuck, ...run.events,
   };
 }
 

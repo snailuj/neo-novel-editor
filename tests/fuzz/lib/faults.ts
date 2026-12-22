@@ -21,13 +21,16 @@ export interface Tally {
   merged: number; stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number;
   /** Failures the server or network caused without being asked to. */
   realOffline: string[];
+  /** Set while the server is meant to refuse with rebase_in_progress; such refusals are counted apart. */
+  holding: boolean;
+  refusedStuck: number;
 }
 
 /** A pause taken up by one put. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null });
-export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, realOffline: [] });
+export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, realOffline: [], holding: false, refusedStuck: 0 });
 
 /** The fault that strikes this call, if any. */
 function strike(link: Link, isOp: boolean): FaultKind | null {
@@ -51,6 +54,11 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     if (fault === 'slow') { tally.slow += 1; throw new SyncOffline('harness: the server answered after the client gave up'); }
     if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash(); }
   }
+  /** A failure no fault asked for; a stuck server's own refusal is one it owes. */
+  function unasked(message: string): void {
+    if (tally.holding && message.includes('rebase_in_progress')) tally.refusedStuck += 1;
+    else tally.realOffline.push(message);
+  }
   async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null, isOp = false): Promise<T> {
     if (!link.online) throw new SyncOffline('harness: offline');
     const fault = strike(link, isOp);
@@ -60,7 +68,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     try {
       out = await run(real());
     } catch (err) {
-      if (err instanceof SyncOffline) tally.realOffline.push(err.message);
+      if (err instanceof SyncOffline) unasked(err.message);
       throw err;
     }
     observe(tally, out);

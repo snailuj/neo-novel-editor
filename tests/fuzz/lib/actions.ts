@@ -6,6 +6,7 @@ import {
 } from './run.ts';
 import { opFault, stepCrossed, stepMark, stepRace, stepReply } from './steps-ops.ts';
 import { stepClash, stepOutside } from './steps-sync.ts';
+import { endStuck, stepOrigin, stepStuck, stepSync } from './steps-git.ts';
 
 async function stepEdit(run: Run): Promise<void> {
   await createFile(run, anyDevice(run), run.rng.pick(PATHS));
@@ -67,6 +68,8 @@ function stepDiskCrash(run: Run): void {
 }
 
 async function stepServerRestart(run: Run): Promise<void> {
+  // the server will not start on a rebase it did not begin
+  if (run.world.stuck === 'by-hand') await endStuck(run);
   say(run, 'server restarts');
   await run.world.restartServer();
   run.events.restarts += 1;
@@ -78,11 +81,12 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
   mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed, race: (run) => stepRace(run),
+  origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck,
 };
 
 export async function randomStep(run: Run): Promise<void> {
