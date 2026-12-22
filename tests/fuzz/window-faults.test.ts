@@ -453,7 +453,7 @@ const redoesOver = (held: boolean): Script => async (run) => {
   detail(run, 'A undoes the merge and does it again');
   await settle(run);
 };
-// app/undo.js:255 seals the redo once every save of the undo is over, so what a look brought in meanwhile counts as the undo's own
+// app/undo.js:254 seals the redo once every save of the undo is over, so what a look brought in meanwhile counts as the undo's own
 test('Redo-Takes-Out-What-Came-In-During-The-Undo: a note and a chapter arrive by the look the undo\'s own save made', limit, () =>
   fails(['Hidden-Words', 'Lost-Words', 'Unlisted-Chapter'], redoesOver(true), null));
 test('twin: nothing held the undo\'s save back', limit, () => clean(redoesOver(false), null));
