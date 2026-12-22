@@ -13,6 +13,19 @@ export interface Lock {
 
 const locked = new Map<string, { code: LockCode; stopped: number }>();
 
+/** Everything asked of the disks is taken back: they are well again. */
+export function healDisks(): void {
+  once = null;
+  locked.clear();
+  unreadable.clear();
+}
+
+/** Files that another program holds, so the app's window cannot read them. The sync and the oracle can. */
+export const unreadable = new Set<string>();
+
+/** Whether the error is one a step asked the disk for. */
+export const isInjected = (err: unknown): boolean => err instanceof Error && err.message.includes('harness: injected');
+
 export type OnceCode = LockCode | 'ENOSPC';
 export type OnceAt = 'open' | 'rename';
 let once: { file: string; at: OnceAt; code: OnceCode; stopped: number } | null = null;

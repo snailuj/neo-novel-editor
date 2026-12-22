@@ -5,7 +5,7 @@
 // acts, and the write the second; the oracle excuses the words the chapter had when it was split
 // or merged, up to the next settle, and no others. A settle does not make every window look, so
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
-// The third needs no other device: a chapter a split made is run back, that is undone while the
+// A split taken back is a merge of the chapter it made. The last needs no other device: a chapter a split made is run back, that is undone while the
 // delete it sent is on its way, and then the split is undone too. The chapter may then come back
 // into the list, and what stood on its page at that moment is what it may double.
 import { readText } from './books.ts';
@@ -17,11 +17,12 @@ const LIMITS = [
   'Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles',
   // it wrote after that, and could not see it yet
   'Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles',
+  'Undone-Split-Of-A-Changed-Chapter-Doubles', 'Late-Write-In-An-Undone-Split-Doubles',
   'Undone-Merge-And-Split-Doubles',
 ] as const;
 export type LimitName = (typeof LIMITS)[number];
 /** What a split or a merge is called when the write that doubles it came later. */
-const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles' } as const;
+const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles', 'Undone-Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-An-Undone-Split-Doubles' } as const;
 const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
 
 /** One action of a window that the limit covers. */

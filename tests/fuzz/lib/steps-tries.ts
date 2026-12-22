@@ -8,7 +8,7 @@ import { jsonText } from './content.ts';
 import { failOnce, type OnceAt, type OnceCode } from './device-disk.ts';
 import type { ListTallies } from './list-tallies.ts';
 import { note, wordsIn } from './oracle.ts';
-import { changeOn, detail, fileOf, mintFor, readText, say, type Run } from './run.ts';
+import { changeOn, detail, fileOf, mintFor, say, type Run } from './run.ts';
 import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';

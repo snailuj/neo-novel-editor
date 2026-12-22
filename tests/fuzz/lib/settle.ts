@@ -16,8 +16,8 @@ const ROUNDS = 8;
 /** Longer than the ten minutes a device leaves a chapter in no list before it lists it. */
 export const LONG_WAIT_MS = 11 * 60_000;
 
-/** A device's copy as the sync sees it: without the app store's own catalog and JSON spares. */
-export const copyOf = (d: Device): Files => new Map([...readFiles(d.root, ['.neo-sync', '_catalog.txt'])].filter(([p]) => !p.endsWith('.json.bak')));
+/** A device's copy as the sync sees it: without the app store's own catalog and JSON spares, and what a refused swap left. */
+export const copyOf = (d: Device): Files => new Map([...readFiles(d.root, ['.neo-sync', '_catalog.txt'])].filter(([p]) => !p.endsWith('.json.bak') && !p.endsWith('.tmp')));
 export const clashesOf = (d: Device): Files => readFiles(path.join(d.root, '.neo-sync', 'clashes'));
 
 /** Everything a round could move: both copies and the server's seq. */

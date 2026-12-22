@@ -10,7 +10,7 @@ import { changeOn, detail, duringCall, fileOf, mintFor, readText, runTick, say, 
 import { rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { closeWindow, deleteChapter, look, mergeUp, reopen, split, stick, typeIn, undo, type Snap, type Win } from './window.ts';
+import { closeWindow, deleteChapter, look, mergeUp, pageOf, reopen, split, stick, typeIn, undo, type Snap, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 export interface UndoStep {
@@ -36,7 +36,6 @@ export interface UndoStep {
 interface Meeting { d: Device; other: Device; book: BookId; o: UndoStep; meets: boolean }
 
 const lastOf = (w: Win) => w.meta.chapterOrder.at(-1)!;
-const pageOf = (w: Win, id: string) => w.pages.get(id) ?? '';
 
 /** The other device writes a paragraph in a chapter of its copy; the word. */
 export async function writes(run: Run, d: Device, p: string): Promise<string> {

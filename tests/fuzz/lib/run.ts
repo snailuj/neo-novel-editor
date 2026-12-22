@@ -13,6 +13,7 @@ import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts'
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
 import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
+import { dies } from './window-leave.ts';
 import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
@@ -140,6 +141,7 @@ export async function viaStore(run: Run, d: Device, p: string): Promise<void> {
 export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Name>(['A', 'B'])];
 
 export function crash(run: Run, d: Device): void {
+  for (const w of [...run.windows.values()]) if (w.d === d) dies(w);
   run.world.restartDevice(d);
   for (const book of BOOKS) reopenWindow(run, d, book);
   run.events.crashes += 1;

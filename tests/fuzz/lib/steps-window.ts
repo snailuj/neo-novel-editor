@@ -9,12 +9,11 @@ import { anyDevice, changeOn, detail, mintFor, say, type Run } from './run.ts';
 import { LONG_WAIT_MS, rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { addChapter, deleteChapter as deleteOn, listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { chaptersIn, closeWindow, deleteChapter, look, mergeUp, reopen, savePlace, split, typeIn, undo, windowOn, type Snap, type Win } from './window.ts';
+import { chaptersIn, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, split, typeIn, undo, windowOn, type Snap, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
-type Act = 'save' | 'look' | 'type' | 'split' | 'merge' | 'delete' | 'undo';
+type Act = 'save' | 'look' | 'type' | 'split' | 'merge' | 'delete' | 'darlings' | 'undo' | 'redo';
 
-const pageOf = (w: Win, id: string) => w.pages.get(id) ?? '';
 /** The chapters with a page above them, so they can run into it. */
 const below = (w: Win) => chaptersIn(w).filter((id) => w.meta.chapterOrder.indexOf(id) > 0);
 const roomToSplit = (w: Win) => chaptersIn(w).filter((id) => halves(w.run.rng, pageOf(w, id)) !== null);
@@ -45,6 +44,12 @@ const ACTS: Record<Act, (w: Win) => Promise<void>> = {
     detail(w.run, `${w.d.name} deletes ${id}`);
     await deleteChapter(w, id);
   },
+  async darlings(w) {
+    const id = w.run.rng.pick(chaptersIn(w));
+    detail(w.run, `${w.d.name} deletes ${id}, its words to Darlings`);
+    await deleteToDarlings(w, id);
+  },
+  async redo(w) { detail(w.run, `${w.d.name} does its ${await redo(w)} again and holds ${w.meta.chapterOrder.join()}`); },
   async undo(w) { detail(w.run, `${w.d.name} undoes its ${await undo(w)} and holds ${w.meta.chapterOrder.join()}`); },
 };
 
@@ -53,11 +58,12 @@ const doable = (w: Win): Record<Act, number> => {
   const some = chaptersIn(w).length > 0;
   return {
     save: 20, look: 14, type: some ? 14 : 0, split: roomToSplit(w).length ? 16 : 0,
-    merge: below(w).length ? 9 : 0, delete: some ? 6 : 0, undo: w.undo.length ? 21 : 0,
+    merge: below(w).length ? 9 : 0, delete: some ? 6 : 0, darlings: some ? 6 : 0,
+    undo: w.undo.length ? 21 : 0, redo: w.redo.length ? 21 : 0,
   };
 };
 const TALLY: Record<Act, keyof ListTallies> = {
-  save: 'windowSaves', look: 'windowLooks', type: 'windowTyping', split: 'windowSplits', merge: 'windowMerges', delete: 'windowDeletes', undo: 'windowUndoes',
+  save: 'windowSaves', look: 'windowLooks', type: 'windowTyping', split: 'windowSplits', merge: 'windowMerges', delete: 'windowDeletes', undo: 'windowUndoes', darlings: 'windowDarlings', redo: 'windowRedoes',
 };
 
 async function act(w: Win, how: Act): Promise<void> {

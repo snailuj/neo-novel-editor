@@ -237,6 +237,19 @@ test('a known limit holds for a write the other device makes just after the spli
   }
 });
 
+test('and for one made in the new chapter of a split that is undone, heard of or not', limit, async () => {
+  const undoesOver = (before: boolean) => story({ pulled: false, mine: async (w) => {
+    await splits(w);
+    await hears(w);
+    const p = pages(w).at(-1)!;
+    if (before) await writesAfter(w, p);
+    await undo(w);
+    if (!before) await writesAfter(w, p);
+  } });
+  await limited('Undone-Split-Of-A-Changed-Chapter-Doubles', undoesOver(true));
+  await limited('Late-Write-In-An-Undone-Split-Doubles', undoesOver(false));
+});
+
 /** A splits; B's device hears of it, by a pull or a whole settle; then B types in its window, which has looked since or not. */
 const typesInOld = (o: { settles: boolean; looks: boolean }, then: (w: Win, word: string) => Promise<void> = async () => {}) => story({ pulled: false, mine: async (w) => {
   const id = last(w);

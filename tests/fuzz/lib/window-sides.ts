@@ -4,6 +4,7 @@
 // app/saving.js flushAllSaves, :520, on a blur and every twenty seconds, :1540-1541).
 import path from 'node:path';
 import { readText } from './books.ts';
+import { isInjected } from './device-disk.ts';
 import { copyWords, note, wordsIn } from './oracle.ts';
 import { detail } from './run.ts';
 import { introduce, type Win } from './window.ts';
@@ -43,8 +44,6 @@ export function mergeSidecar(base: Entry[], local: Entry[], remote: Entry[], new
   return newestFirst ? [...added, ...out] : [...out, ...added];
 }
 
-const isInjected = (err: unknown) => err instanceof Error && err.message.includes('harness: injected');
-
 /** The list goes to the disk. A write the disk refuses is logged and stays owed; false then. */
 export async function writeSide(w: Win, name: SideName): Promise<boolean> {
   const side = w.sides[name];
@@ -58,6 +57,7 @@ export async function writeSide(w: Win, name: SideName): Promise<boolean> {
   }
   side.pending = false;
   side.base = json;
+  for (const word of wordsIn(json)) w.fresh.delete(word);
   return true;
 }
 
@@ -89,12 +89,20 @@ export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> 
   }
 }
 
+/** Of these words, the ones in Darlings already: in this window's, or put there by the other device. */
+export function alreadyAside(w: Win, words: string[]): string[] {
+  const there = new Set(wordsIn(JSON.stringify(w.sides.darlings.now)));
+  return words.filter((x) => there.has(x) || w.run.ledger.written.get(x) === sidePath(w.book, 'darlings'));
+}
+
 /** Entries that hold these pages go on top of Darlings, unwritten. A word there already now stands there once more. */
 export function toDarlings(w: Win, pages: string[]): void {
-  const { now } = w.sides.darlings;
-  const there = new Set(wordsIn(JSON.stringify(now)));
-  copyWords(w.run.ledger, pages.flatMap(wordsIn).filter((x) => there.has(x)));
-  now.unshift(...pages.map((html) => ({ id: `d-${w.run.chapters += 1}`, html })));
+  copyWords(w.run.ledger, alreadyAside(w, pages.flatMap(wordsIn)));
+  const entries = pages.map((html) => {
+    w.run.chapters += 1;
+    return { id: `d-${w.run.chapters}`, html };
+  });
+  w.sides.darlings.now.unshift(...entries);
 }
 
 /** The writer changes the sticky notes, whether or not the disk takes it. */

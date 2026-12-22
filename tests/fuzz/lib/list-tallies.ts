@@ -24,6 +24,11 @@ const KINDS = [
   'listsRefused', 'refusedDarlings', 'refusedStickies', 'refusedLibrary',
   'savesGivenUp', 'givenUpThenDelete', 'givenUpThenMerge', 'givenUpThenRestore',
   'firstFetchFails', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge', 'emptyThenLeave',
+  // the window's other doings: a chapter that goes to Darlings, a redo, words typed and not saved, a window closed over them, and what a refused save or a held file makes of it
+  'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded', 'undoesStopped',
+  'pagesBothChanged', 'closedOverRefusals', 'heldAtOpen', 'refusedActions', 'redone',
+  // long stretches in both windows with no settle
+  'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;

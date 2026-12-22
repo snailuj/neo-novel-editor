@@ -11,6 +11,8 @@ export interface Gone {
   deleted: Map<string, string>;
   /** The chapters whose split was undone, and that nobody has touched since. */
   undone: Set<string>;
+  /** Files a refused save or delete left on the disk after their chapter was taken out here, and which stay marked whoever writes in them: a word nobody deleted that ends in one is Hidden-Words. */
+  left: Set<string>;
   /** Who wrote each file since all copies were last the same. */
   writers: Map<string, Set<string>>;
   /** At which count of chapter writes each writer last wrote in each chapter; a delete is no writing in it. */
@@ -22,7 +24,7 @@ export interface Gone {
   onEdit?(p: string, who: string): void;
 }
 
-export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
+export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), left: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
 
 /** `who` wrote, deleted or left behind the file `p`, meaning to. */
 export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
@@ -53,9 +55,9 @@ export function remoteMerged(gone: Gone): void {
   for (const [p, who] of gone.deleted) if (who === 'O') gone.deleted.set(p, MERGED);
 }
 
-/** The faults that are none: a file an undone split left, which its list names as taken out. */
+/** The faults that are none: a file an undone split or a refused delete left, which its list names as taken out. */
 export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): ListFault[] => faults.filter((f) =>
-  !(f.name === 'Unlisted-Chapter' && gone.undone.has(`${f.book}/chapters/${f.chapter}.html`) && removedIn(server, f.book).includes(f.chapter)));
+  !(f.name === 'Unlisted-Chapter' && [gone.undone, gone.left].some((all) => all.has(`${f.book}/chapters/${f.chapter}.html`)) && removedIn(server, f.book).includes(f.chapter)));
 
 /** The chapters that came back into a list by themselves, but for the ones a known limit lets return; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
 export function cameBack(gone: Gone, step: number, server: Files, mayReturn: ReadonlySet<string> = new Set()): string[] {
