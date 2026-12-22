@@ -255,7 +255,8 @@ test('every channel reaches the library only through the store', async () => {
     // the error log, and the export beside the books
     await main.call('log:error', 'a renderer error');
     const kept = await main.call('chapter:keepUnsaved', { bookId: book.id, chId: 'c1', html: '<p>refused</p>' });
-    assert.equal(fs.readFileSync(path.join(pc.library, kept), 'utf8'), '<p>refused</p>', 'refused words are kept in the library');
+    assert.equal(kept.where, 'library');
+    assert.equal(fs.readFileSync(kept.file, 'utf8'), '<p>refused</p>', 'refused words are kept in the library');
     main.run('renderPDF = async () => Buffer.from("%PDF-guard")');
     const draft = await main.call('email:draft', { to: 'me@example.com', subject: 's', body: 'b', html: '<p>x</p>', defaultName: 'Guard', method: 'gmail' });
     assert.equal(draft.ok, true);

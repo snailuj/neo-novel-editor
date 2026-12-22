@@ -578,26 +578,30 @@ ipcMain.handle('chapter:stamps', (_e, bookId) => libraryStore().chapterStamps(bo
 ipcMain.handle('chapter:read', (_e, bookId, chapterId) => libraryStore().readChapter(bookId, chapterId));
 ipcMain.handle('chapter:write', async (_e, bookId, chapterId, html, expected) => {
   const out = await libraryStore().writeChapter(bookId, chapterId, html, expected);
-  if (out === true) plugins.afterWrite('chapter', bookId, chapterId);
+  if (out === true) {
+    plugins.afterWrite('chapter', bookId, chapterId);
+    if (appUnsaved) appUnsaved.landed(bookId, chapterId, html);
+  }
   return out;
 });
 ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => libraryStore().deleteChapter(bookId, chapterId));
-// Synchronous, because the window sends it as it closes and would not wait for a promise.
-// Words the library refuses too go to the app's own folder, so they are never only in memory.
-ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => {
+// Words the window could not confirm as saved, as it closes or goes back to the shelf.
+// Synchronous, because a closing window does not wait for a promise. The answer says where
+// they went: { where: 'library' | 'app', file }, { saved: true } when the chapter file
+// already holds them, or { lost: true } when neither the library nor the app's own folder
+// would take them.
+let appUnsaved = null;
+async function keepUnsavedWords(bookId, chId, html) {
   try {
-    e.returnValue = await libraryStore().keepUnsaved(bookId, chId, html);
-  } catch (err) {
-    logError('keep-unsaved', err);
-    try {
-      const dir = path.join(app.getPath('userData'), 'Unsaved');
-      fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `${String(chId).replace(/[^\w-]/g, '_')}-${Date.now()}.html`);
-      fs.writeFileSync(file, html);
-      e.returnValue = file;
-    } catch (err2) { logError('keep-unsaved', err2); e.returnValue = null; }
-  }
-});
+    const file = await libraryStore().keepUnsaved(bookId, chId, html);
+    return file === null ? { saved: true } : { where: 'library', file };
+  } catch (err) { logError('keep-unsaved', err); }
+  try {
+    appUnsaved = appUnsaved || store.createUnsaved({ dir: path.join(app.getPath('userData'), 'Unsaved'), log: (source, detail) => logError(source, detail) });
+    return { where: 'app', file: appUnsaved.keep(bookId, chId, html) };
+  } catch (err) { logError('keep-unsaved', err); return { lost: true }; }
+}
+ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => { e.returnValue = await keepUnsavedWords(bookId, chId, html); });
 // A page the book has never had answers null, not '': the window shows it empty and saves
 // it against a base of '' (aux:write), so a page another device made meanwhile is kept.
 ipcMain.handle('aux:read', (_e, bookId, name) => libraryStore().readAux(bookId, name)); // null: no page yet
