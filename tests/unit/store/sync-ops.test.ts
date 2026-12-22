@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
 import { createOpsQueue } from '../../../src/store/sync/ops.ts';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { openTestTree, tempHoard } from '../server/support.ts';
 import { device } from './sync-support.ts';
 
@@ -95,10 +95,15 @@ async function opsServer(t: Cleanup) {
 const CHANNELS = new Set(['notes.add', 'notes.reply', 'pages.append']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void } = {}) {
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void } = {}) {
   const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
   // `duringOp` runs while an op is on its way to the server
-  const real: Remote = options.duringOp ? { ...plain, op: async (c, p, k) => { options.duringOp!(); return plain.op(c, p, k); } } : plain;
+  // `get` runs before each fetch of a file, and can refuse it
+  const real: Remote = {
+    ...plain,
+    op: async (c, p, k) => { options.duringOp?.(); return plain.op(c, p, k); },
+    get: async (p) => { options.get?.(p); return plain.get(p); },
+  };
   const dead = createRemote({ url: 'http://127.0.0.1:9', device: 'd', timeoutMs: 2000 });
   const remote = () => (online.on ? real : dead);
   const box: { d?: ReturnType<typeof device> } = {};
@@ -664,4 +669,98 @@ test('a server not set up for ops (503): online calls run here, queued ones are 
   assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['queued', 'later']);
   assert.deepEqual(await s.read('notes/p.json'), localRead('p'));
   assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
+});
+
+// Rules for an op that is done on the server and whose files cannot be brought down yet: it
+// waits alone. The ops behind it go up, the pull runs, and what a refused one wrote here is kept
+// aside once, however many ticks it takes.
+const locked = (t: Cleanup, d: ReturnType<typeof device>, p: string) => {
+  const real = fs.renameSync;
+  const at = path.join(d.root, ...p.split('/'));
+  const mocked = { on: true };
+  fs.renameSync = (from, to) => {
+    if (mocked.on && String(to) === at) throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${p}'`), { code: 'EBUSY' });
+    return real(from, to);
+  };
+  t.after(() => { fs.renameSync = real; });
+  return mocked;
+};
+
+for (const refused of [true, false]) {
+  test(`the file of ${refused ? 'a refused' : 'an accepted'} op is locked: it waits alone, and is kept aside at most once`, async (t) => {
+    const s = await opsServer(t);
+    const online = { on: false };
+    const { d, ops, call } = opsDevice(t, s.url, online);
+    await s.write('notes/q.json', { notes: [{ id: 'srv-0', text: 'there before', replies: [] }] });
+    online.on = true; await d.sync.tick(); online.on = false;
+    await call('notes.add', { page: 'q', text: refused ? 'server-refuses' : 'fine' });
+    await call('notes.add', { page: 'other', text: 'behind it' });
+    await s.tree.put('from-b.html', Buffer.from('<p>from another device</p>'), { ifNoneMatch: '*' });
+    const lock = locked(t, d, 'notes/q.json');
+    online.on = true;
+    for (let i = 0; i < 4; i += 1) await d.sync.tick();
+    assert.equal(d.read('from-b.html'), '<p>from another device</p>', 'the pull ran');
+    assert.deepEqual((await s.read('notes/other.json')).notes.map((n) => n.text), ['behind it'], 'the op behind it went up');
+    assert.equal(ops.pending(), 1);
+    assert.equal(d.sync.clashes().length, refused ? 1 : 0);
+    assert.equal(s.calls.length, 2, 'neither op was sent again');
+    assert.ok(d.logs.filter((l) => /EBUSY/.test(l)).length === 1, `logged once: ${d.logs.join(' | ')}`);
+    // a new process on the same folder still has only that file to bring in
+    const again = opsDevice(t, s.url, online, { root: d.root });
+    await again.d.sync.tick();
+    assert.equal(again.d.sync.clashes().length, refused ? 1 : 0);
+    lock.on = false;
+    await again.d.sync.tick();
+    assert.equal(again.ops.pending(), 0);
+    assert.deepEqual(again.d.sync.pending(), []);
+    assert.equal(again.d.sync.clashes().length, refused ? 1 : 0);
+    assert.equal(again.d.read('notes/q.json'), (await s.tree.read('notes/q.json')).bytes.toString('utf8'));
+  });
+}
+
+test('the fetch after an op is refused every time: the ops behind it still go up, and its words are kept aside', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const bad = { on: true, asked: 0 };
+  const { d, ops, call } = opsDevice(t, s.url, online, { get: (p) => { if (bad.on && p === 'notes/q.json') { bad.asked += 1; throw new SyncOffline(`GET ${p}: 403`); } } });
+  await call('notes.add', { page: 'q', text: 'server-refuses' });
+  await call('notes.add', { page: 'other', text: 'behind it' });
+  await call('notes.add', { page: 'q', text: 'fine' });
+  online.on = true;
+  for (let i = 0; i < 4; i += 1) await d.sync.tick();
+  assert.deepEqual((await s.read('notes/other.json')).notes.map((n) => n.text), ['behind it']);
+  assert.deepEqual((await s.read('notes/q.json')).notes.map((n) => n.text), ['fine']);
+  assert.equal(ops.pending(), 2);
+  assert.equal(d.sync.clashes().length, 1);
+  assert.match(fs.readFileSync(path.join(d.root, ...d.sync.clashes()[0].kept!.split('/')), 'utf8'), /server-refuses/);
+  bad.on = false;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.deepEqual(d.sync.pending(), []);
+  assert.equal(d.read('notes/q.json'), (await s.tree.read('notes/q.json')).bytes.toString('utf8'));
+});
+
+test('when every fetch is refused the queue asks a few times and stops', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const bad = { on: true, asked: 0 };
+  const { d, ops, call } = opsDevice(t, s.url, online, { get: (p) => { if (bad.on) { bad.asked += 1; throw new SyncOffline(`GET ${p}: 403`); } } });
+  for (let i = 0; i < 12; i += 1) await call('notes.add', { page: `p${i}`, text: `t${i}` });
+  online.on = true;
+  await d.sync.tick();
+  assert.ok(bad.asked <= 6, `asked ${bad.asked} times`); // three by the queue, three by the pull
+  assert.equal(ops.pending(), 12);
+  bad.on = false;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+});
+
+test('a fault in the queue does not keep the pull from running', async (t) => {
+  const s = await opsServer(t);
+  const { d } = opsDevice(t, s.url, { on: true });
+  await s.tree.put('from-b.html', Buffer.from('<p>b</p>'), { ifNoneMatch: '*' });
+  d.sync.setAfterPush(async () => { throw new Error('EIO: ops.jsonl'); });
+  await d.sync.tick();
+  assert.equal(d.read('from-b.html'), '<p>b</p>');
+  assert.equal(d.logs.filter((l) => /EIO/.test(l)).length, 1);
 });
