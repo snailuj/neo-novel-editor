@@ -269,7 +269,9 @@ export function assertSameWords(html: string, edits: readonly Edit[], relpath: s
   }
   const next = splice(html, sorted.map((e) => [[e.at, e.end], e.next]));
   const got = wordsBetween(next, shownLinks(next), bodyAt(next), next.length);
-  if (got !== wantedWords(html, sorted)) throw new Error(`relink: the rewrite changed the words of ${relpath}; nothing written`);
+  if (got === wantedWords(html, sorted)) return;
+  const lines = [...new Set(sorted.map((e) => lineOf(html, e.at)))].join(', ');
+  throw new Error(`relink: the rewrite changed the words of ${relpath} (at lines ${lines}); nothing written -- mend those links by hand`);
 }
 
 // ---- the rewrites ------------------------------------------------------------------------
@@ -431,10 +433,8 @@ function ledTo(work: Work, tag: string, attrsFrom: number, { href }: Missing, pa
   return tag.slice(0, attrsFrom + href.at) + value + tag.slice(attrsFrom + href.end);
 }
 
-/** Whether a link's words can stand in a typed link and read the same, where the link is one that may hold brackets. */
-function typable(words: string, barred: boolean): boolean {
-  return !barred && !!textOf(words).trim() && !/[\]\n]|\[\[/.test(words) && !/<a[\s>]/i.test(words);
-}
+/** Whether a typed link reads back as one, from end to end: its words hold no `]`, line end, link, block or tag left open. */
+const readsBack = (form: string) => typedLinks(form).some((t) => t.at === 0 && t.end === form.length && t.stuck === null);
 
 /** An <a> to a page a map names but nobody has made: the typed link it becomes, or null. */
 function backToTyped(work: Work, a: Element, link: Missing, target: Target, words: string): Pending | null {
@@ -442,8 +442,10 @@ function backToTyped(work: Work, a: Element, link: Missing, target: Target, word
   const inBrackets = typedLinks(work.html).some((t) => a.at > t.at && a.at < t.end);
   const next = newWords(work, words, link.name, link.anchor, target, a.at);
   const name = target.name + link.anchor;
-  if (!typable(next, inCode || inBrackets)) return null;
-  return { at: a.at, end: a.end, next: typedForm('', name, next, true), renames: wordsChange(words, next), where: 'body' };
+  const form = typedForm('', name, next, true);
+  // a link with no words would come to show its name
+  if (inCode || inBrackets || !textOf(next).trim() || next.includes('[[') || !readsBack(form)) return null;
+  return { at: a.at, end: a.end, next: form, renames: wordsChange(words, next), where: 'body' };
 }
 
 function addressLink(work: Work, a: Element): void {

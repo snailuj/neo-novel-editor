@@ -305,6 +305,22 @@ test('a rename to a name with no page leaves a typed link, and turns a link by a
   assert.deepEqual(nested.rewrites, []);
 });
 
+test('a link whose words no typed link can hold is reported, and the run goes on', () => {
+  const rename = mapped({ Gate: swap('Sea Door') });
+  const held = [
+    '<p><a href="Gate.html"><em>the gate</p>', // a tag left open where the <a> ends with its block
+    '<div><a href="Gate.html"><div>the gate</div></a></div>',
+    '<div><a href="Gate.html">the<p>gate</p></a></div>',
+    '<p><a href="Gate.html"></a></p>', // no words: a typed link would show its name
+    '<p><a href="Gate.html">the]] gate</a></p>', // the typed link would end at the words' own ]]
+  ];
+  for (const words of held) {
+    const got = body(`${words}\n<p>[[Gate]]</p>`, rename);
+    assert.equal(got.text, `${words}\n<p>[[Sea Door]]</p>`, words);
+    assert.deepEqual(got.notes, ['lore/X.html:5: not rewritten: <a href="Gate.html"> cannot be written as a typed link; edit it by hand'], words);
+  }
+});
+
 test('a rename reaches the topics, as a link or as a name', () => {
   const rename = mapped({ Gate: swap('Storm Gate', 'the Gate'), Quay: { name: 'Jetty', pipe: true } });
   const got = topics('<meta name="topics" content="[[Gate]]">\n<meta name="topics" content="[[Quay]]">\n<link rel="topic" href="Gate.html">\n<link rel="topic" href="Quay.html">\n', rename);
@@ -362,6 +378,13 @@ test('a rewrite that changes what a reader sees is thrown, not kept', () => {
   for (const wrong of ['<a href="Harbour.html">Harbou</a>', '<a href="Harbour.html">Harbour</a>!', '<a href="Harbour.html">Harbour</a><!--', '']) {
     assert.throws(() => assertSameWords(before, edit(wrong), 'lore/X.html'), /changed the words of lore\/X\.html/, wrong);
   }
+});
+
+test('a refusal over changed words names the file, the lines and what to do', () => {
+  const before = page('<p>one</p>\n<p>two</p>');
+  const edits = ['one', 'two'].map((word) => ({ at: before.indexOf(word), end: before.indexOf(word) + 3, next: 'six' }));
+  assert.throws(() => assertSameWords(before, edits, 'lore/X.html'),
+    { message: 'relink: the rewrite changed the words of lore/X.html (at lines 5, 6); nothing written -- mend those links by hand' });
 });
 
 test('the words are judged against the note as it was: an edit may change only the name a map renames', () => {
