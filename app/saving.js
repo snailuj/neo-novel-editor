@@ -666,7 +666,7 @@ async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
   // day's own, taken at the first change of the day, goes without a toast)
   if (book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) {
     if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
-    else console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
+    else dailySnapshotWaits();
     return null;
   }
   const bookId = book.id;
@@ -722,6 +722,18 @@ async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
 // The first change of a writing day keeps the book as the day found it
 // (what's on disk: savedHTML, before this change reaches it)
 const snapDay = {};
+// A chapter not loaded holds the day's snapshot back: the writer is told once a
+// day for each book, and the next change after it loads takes the snapshot
+const snapWaitTold = {};
+function dailySnapshotWaits() {
+  const today = new Date().toDateString();
+  delete snapDay[book.id];
+  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
+  if (snapWaitTold[book.id] === today) return;
+  snapWaitTold[book.id] = today;
+  const stuck = book.chapterOrder.filter((c) => chapterUnloaded(book.id, c));
+  toast(t('Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.', { name: stuck.map((c) => chapterName(c)).join('”, “') }), 10000);
+}
 function maybeDailySnapshot() {
   if (!book || !snapsCan() || shelfExport) return;
   const today = new Date().toDateString();
