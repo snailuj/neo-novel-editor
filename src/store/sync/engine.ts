@@ -74,6 +74,8 @@ export interface Sync {
   status(): SyncStatus;
   /** A routine line for .neo-sync/sync.log. */
   trace(source: string, line: string): void;
+  /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
+  keepAside(p: string, why: string): void;
 }
 
 export interface SyncOptions {
@@ -581,6 +583,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
     trace: (source, line) => { open(); trace(source, line); },
+    keepAside(p, why) {
+      open();
+      const at = new Date().toISOString();
+      const kept = keepLocal(p, at);
+      record({ at, path: p, kind: 'stale', code: why, ...(kept ? { kept } : {}) });
+    },
   };
   return sync;
 }
