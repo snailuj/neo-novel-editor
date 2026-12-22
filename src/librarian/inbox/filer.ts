@@ -257,11 +257,17 @@ function settled(html: string, at: string): string {
 }
 
 /** The round trip: the words and where the links lead are the old ones, and the legacy value reads back whole. */
-function checkRoundTrip(page: string, filing: { rel: string; dest: string }, legacy: Legacy): void {
-  const read = (noteProperties(page)['provenance'] as Fields)['legacy_frontmatter'];
-  if (settled(page, filing.dest) !== settled(legacy.text, filing.rel) || (read ?? null) !== legacy.value) {
-    throw new Error('filer: the new page does not round-trip its body or legacy value; refusing to write');
+export function checkRoundTrip(page: string, filing: { rel: string; dest: string }, legacy: Legacy): void {
+  const [got, was] = [settled(page, filing.dest), settled(legacy.text, filing.rel)];
+  if (got !== was) {
+    const lines = got.split('\n');
+    const above = legacy.text.slice(0, legacy.text.search(/<body\b/i)).split('\n').length;
+    const line = above + was.split('\n').findIndex((l, i) => l !== lines[i]);
+    throw new Refused(`${filing.rel}: line ${line}: the filed page would not keep the body of the note as it is there, `
+      + 'so nothing is written; file it by hand, or change that line first');
   }
+  const read = (noteProperties(page)['provenance'] as Fields)['legacy_frontmatter'];
+  if ((read ?? null) !== legacy.value) throw new Error(`filer: the new page does not keep the old head of ${filing.rel} whole; refusing to write`);
 }
 
 /** Every other page that names the note by address or, where its name changes, by a typed [[link]]. */

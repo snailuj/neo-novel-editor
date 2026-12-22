@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { noteMarkdown, noteProperties } from '../../../src/librarian/html-note.ts';
-import { type FilingProbe, Refused, planFiling } from '../../../src/librarian/inbox/filer.ts';
+import { type FilingProbe, Refused, checkRoundTrip, planFiling } from '../../../src/librarian/inbox/filer.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Scheme } from '../../../src/librarian/scheme.ts';
 
 const NOW = new Date('2026-12-04T12:00:00Z');
@@ -225,4 +225,30 @@ test('a filing links no topic that two pages answer to, nor one that is no note'
   const files = { 'lore/Gate.html': html('<p>x</p>'), 'writing/Gate.html': html('<p>y</p>') };
   const got = plan({ files }, 'writing/quay/New Name.html', { ...WRITING, topics: ['[[Gate]]', '[[Tides]]'] });
   assert.ok(got.text.includes('<meta name="topics" content="[[Gate]]">\n<link rel="topic" href="../../lore/Tides.html">'), got.text);
+});
+
+test('no filed page differs from its note from <body> on but in its addresses', () => {
+  const note = html('<p><a href="../lore/Tides.html">The tide</a> turned.</p>\n<p>It went out.</p>');
+  const filing = { rel: 'inbox/old-name.html', dest: 'writing/quay/New Name.html' };
+  const page = plan({ note }).text;
+  checkRoundTrip(page, filing, { value: null, text: note });
+  for (const [was, now] of [['went out', 'went in'], ['Tides.html', 'Ebb.html'], ['<p>It went out.</p>', '']] as const) {
+    assert.throws(() => checkRoundTrip(page.replace(was, now), filing, { value: null, text: note }),
+      (err: Error) => err instanceof Refused && /^inbox\/old-name\.html: line \d+: .*would not keep the body.*by hand/.test(err.message), was);
+  }
+});
+
+test('a filing that would change a word of the body does not happen', () => {
+  // with no title in its head, the picture's is the first title the note has
+  const picture = '<p><svg><title>old-name</title></svg> The harbour.</p>';
+  const note = `<!doctype html>\n<meta charset="utf-8">\n<body>\n<p>One.</p>\n${picture}\n</body>\n`;
+  let text: string;
+  try {
+    text = plan({ note }).text;
+  } catch (err) {
+    assert.ok(err instanceof Refused, String(err));
+    assert.match(err.message, /^inbox\/old-name\.html: line 5: /);
+    return;
+  }
+  assert.ok(text.includes(picture), text);
 });
