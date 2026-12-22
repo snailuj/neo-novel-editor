@@ -3,6 +3,7 @@
 // file has moved, and a name a rename map swaps. A rewrite replaces only the bytes of its
 // link, and the words a reader sees change only where a map changes them, which is checked
 // before the new text is handed back. Pure: the caller reads and writes.
+import { posix } from 'node:path';
 import { decode, escapeAttr, escapeHtml, hrefTo, noteBlocks, noteHref, pathFrom, propertyTags, textOf } from './html-note.ts';
 import { WIKILINK, fileKey, key, pageName, withoutExtension } from './links.ts';
 import { getLogger } from './log.ts';
@@ -276,7 +277,7 @@ export function assertSameWords(html: string, edits: readonly Edit[], relpath: s
 export interface HtmlOptions {
   mapping: LinkMap;
   find: Find;
-  /** Whether a file is in the library, by its path there. */
+  /** Whether a file is there, by its path from the library's folder, which `..` may climb out of. */
   exists: (relpath: string) => boolean;
   /** Whose rewrites to keep; all when null or not given. */
   owners?: ReadonlySet<Owner> | null;
@@ -401,11 +402,21 @@ function climbsOut(from: string, file: string): boolean {
   return false;
 }
 
-/** A tag's href to a note that is not there, taken apart; null for a link to leave be. */
-function missingLink(work: Work, attrs: string) {
+/**
+ * A tag's href to a note of the library that is not there, taken apart; null for a link to
+ * leave be. One that climbs out of the library names another folder's file, so it is never
+ * looked up by name, and is reported only where no file is there.
+ */
+function missingLink(work: Work, attrs: string, at: number, open: string) {
   const href = attribute(attrs, 'href');
   const to = href && noteHref(decode(href.raw));
-  if (!href || !to || (!climbsOut(work.relpath, to.file) && work.exists(pathFrom(work.relpath, to.file)))) return null;
+  if (!href || !to) return null;
+  if (climbsOut(work.relpath, to.file)) {
+    const there = work.exists(posix.join(posix.dirname(work.relpath), to.file));
+    if (!there && !work.mapOnly) leave(work, at, open, 'leads outside the library, to no file');
+    return null;
+  }
+  if (work.exists(pathFrom(work.relpath, to.file))) return null;
   return { href, name: pageName(to.file), anchor: to.anchor };
 }
 
@@ -436,12 +447,12 @@ function backToTyped(work: Work, a: Element, link: Missing, target: Target, word
 }
 
 function addressLink(work: Work, a: Element): void {
-  const link = missingLink(work, a.attrs);
+  const open = work.html.slice(a.at, a.inner);
+  const link = missingLink(work, a.attrs, a.at, open);
   if (!link) return;
   const target = mapped(work, link.name, a.at);
   if (!target && work.mapOnly) return;
   const found = work.find(target?.name ?? link.name);
-  const open = work.html.slice(a.at, a.inner);
   const words = work.html.slice(a.inner, a.close);
   if (found.page !== undefined) {
     const shown = target ? newWords(work, words, link.name, link.anchor, target, a.at) : words;
@@ -470,7 +481,7 @@ function topicTag(work: Work, name: string, page: string | undefined): string {
 
 /** A <link rel="topic"> whose file is not there. */
 function topicLink(work: Work, at: number, raw: string): void {
-  const link = missingLink(work, raw.slice('<link'.length));
+  const link = missingLink(work, raw.slice('<link'.length), at, raw);
   if (!link) return;
   const target = mapped(work, link.name, at);
   if (!target && work.mapOnly) return;

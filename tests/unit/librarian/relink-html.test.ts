@@ -129,8 +129,6 @@ test('a link to a note that is not there is led to the page of its name, its wor
     ['<a href="Storm%20Gate.md#Iron%20Hinge">x &amp; y</a>', '<a href="Storm%20Gate.html#Iron%20Hinge">x &amp; y</a>'],
     ['<a class="far" href=\'../Storm%20Gate.html\' title="href=x">x</a>', '<a class="far" href=\'Storm%20Gate.html\' title="href=x">x</a>'],
     ['<a href=../Storm%20Gate.html>x</a>', '<a href="Storm%20Gate.html">x</a>'],
-    ['<a href="../../../Storm%20Gate.html">x</a>', '<a href="Storm%20Gate.html">x</a>'],
-    ['<a href="../../../lore/Harbour.html">x</a>', '<a href="Harbour.html">x</a>'],
     ['<a href="Tide%20Table.html">x</a>', '<a href="../sources/Tide%20Table.html">x</a>'],
     ['<a href="Almanac.html#**LOW**">x</a>', '<a href="../sources/Tide%20Table.html#**LOW**">x</a>'],
     ["<a href=\"Gull&#39;s%20Stair.md\">x</a>", '<a href="Gull\'s%20Stair.html">x</a>'],
@@ -181,6 +179,24 @@ test('no run of relink writes a word twice: one <a> never takes in another', () 
     assert.equal(got.text, page(now), was);
     assert.deepEqual(got.notes, [], was);
   }
+});
+
+// It may be a working link to a file beside the library, and a page of the same name here is another page.
+test('a link that climbs out of the library is never led to a page of its name', () => {
+  const beside = new Set([...FILES, '../bsite/Harbour.html']);
+  const there = { exists: (rel: string) => beside.has(rel), ...mapped({ Harbour: swap('Storm Gate') }) };
+  const working = '<a href="../../bsite/Harbour.html">Harbour</a>';
+  assert.deepEqual(body(`<p>${working}</p>`, there), { text: `<p>${working}</p>`, notes: [], rewrites: [] });
+  const gone = ['<a href="../../bsite/Storm%20Gate.html">', '<a href="../../../lore/Harbour.html">'];
+  for (const open of gone) {
+    const got = body(`<p>${open}x</a></p>`, there);
+    assert.equal(got.text, `<p>${open}x</a></p>`, open);
+    assert.deepEqual(got.notes, [`lore/X.html:5: not rewritten: ${open} leads outside the library, to no file`], open);
+  }
+  const topic = '<link rel="topic" href="../../bsite/Harbour.html">\n<link rel="topic" href="../../old/Harbour.html">\n';
+  const got = run('lore/X.html', page('<p>x</p>', topic), there);
+  assert.equal(got.text, page('<p>x</p>', topic));
+  assert.deepEqual(got.notes, ['lore/X.html:5: not rewritten: <link rel="topic" href="../../old/Harbour.html"> leads outside the library, to no file']);
 });
 
 // --- topics -----------------------------------------------------------------------------
