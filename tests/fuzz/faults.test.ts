@@ -77,7 +77,8 @@ test('a pause holds the next put, before or after the server sees it, once', asy
     let release!: () => void;
     let entered!: () => void;
     const paused = new Promise<void>((resolve) => { entered = resolve; });
-    link.pause = { phase, hit: () => { entered(); return new Promise<void>((resolve) => { release = resolve; }); } };
+    const held: string[] = [];
+    link.pause = { phase, hit: (path) => { held.push(path); entered(); return new Promise<void>((resolve) => { release = resolve; }); } };
     let done = false;
     const first = put(remote).then(() => { done = true; });
     await paused;
@@ -85,6 +86,6 @@ test('a pause holds the next put, before or after the server sees it, once', asy
     release();
     await first;
     await put(remote);
-    assert.deepEqual(calls, ['put', 'put'], phase);
+    assert.deepEqual([calls, held], [['put', 'put'], ['a.md']], phase);
   }
 });

@@ -1,0 +1,29 @@
+// A few random histories, to show the generator runs to the end, repeats itself from a seed
+// and reaches the states the oracle is there for. Whether they lose words is the runner's to say.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { runHistory, type Result } from './sync-history.ts';
+
+const results: Result[] = [];
+
+test('seeds 1 to 5 run to their final settle, and between them reach clashes and crashes', async () => {
+  for (let seed = 1; seed <= 5; seed += 1) results.push(await runHistory(seed));
+  for (const r of results) {
+    const settles = r.steps.filter((s) => / settle$/.test(s)).length;
+    assert.ok(r.steps.length >= 30 && r.steps.length <= 80, `seed ${r.seed} has ${r.steps.length} steps`);
+    assert.ok(settles >= 2 && settles <= 5, `seed ${r.seed} has ${settles} settle points`);
+    assert.match(r.steps.at(-1)!, / settle$/, `seed ${r.seed}: ${r.violations.join('; ')}`);
+    assert.ok(r.counts.written > 0 && r.counts.onPage > 0, `seed ${r.seed} wrote nothing that stayed`);
+    assert.equal(r.ok, r.violations.length === 0);
+  }
+  const total = (key: keyof Result['events']) => results.reduce((n, r) => n + r.events[key], 0);
+  assert.ok(total('merged') + total('stale') > 0, 'no history clashed');
+  assert.ok(total('crashes') > 0, 'no history crashed a device');
+});
+
+test('a seed gives the same steps each time, and another seed gives others', async () => {
+  const again = await runHistory(results[2].seed);
+  assert.deepEqual(again.steps, results[2].steps);
+  assert.deepEqual(again.counts, results[2].counts);
+  assert.notDeepEqual(results[1].steps, results[2].steps);
+});

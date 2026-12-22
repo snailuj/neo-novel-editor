@@ -13,7 +13,7 @@ export interface Link {
   /** Strikes the call that comes `after` further calls, once. */
   fault: { kind: FaultKind; after: number } | null;
   /** Holds the next put, before the call is made or after the server has answered it. */
-  pause: { phase: 'before' | 'after'; hit(): Promise<void> } | null;
+  pause: { phase: 'before' | 'after'; hit(path: string): Promise<void> } | null;
 }
 
 export interface Tally {
@@ -21,6 +21,9 @@ export interface Tally {
   /** Failures the server or network caused without being asked to. */
   realOffline: string[];
 }
+
+/** A pause taken up by one put. */
+interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null });
 export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, crashAfter: 0, realOffline: [] });
@@ -41,7 +44,7 @@ function observe(tally: Tally, out: unknown): void {
 }
 
 export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remote {
-  async function call<T>(run: (r: Remote) => Promise<T>, pause: Link['pause'] = null): Promise<T> {
+  async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null): Promise<T> {
     if (!link.online) throw new SyncOffline('harness: offline');
     const fault = strike(link);
     if (fault === 'drop-before') { tally.dropBefore += 1; throw new SyncOffline('harness: the request was lost'); }
@@ -59,13 +62,17 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash(); }
     return out;
   }
-  const takePause = () => { const pause = link.pause; link.pause = null; return pause; };
+  const takePause = (path: string): Held | null => {
+    const pause = link.pause;
+    link.pause = null;
+    return pause && { phase: pause.phase, hit: () => pause.hit(path) };
+  };
   return {
     get url() { return real().url; },
     state: () => call((r) => r.state()),
     changes: (since, limit) => call((r) => r.changes(since, limit)),
     get: (p) => call((r) => r.get(p)),
-    put: (p, bytes, base) => call((r) => r.put(p, bytes, base), takePause()),
+    put: (p, bytes, base) => call((r) => r.put(p, bytes, base), takePause(p)),
     remove: (p, base) => call((r) => r.remove(p, base)),
     op: (channel, payload) => call((r) => r.op(channel, payload)),
   };

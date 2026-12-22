@@ -1,0 +1,134 @@
+// One history's world: a server with its history on a fake clock, in a fresh hoard, and two
+// devices that reach it through the fault wrapper.
+import fs from 'node:fs';
+import type { Server } from 'node:http';
+import path from 'node:path';
+import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
+import { createRemote } from '../../../src/store/sync/remote.ts';
+import { createServer } from '../../../server/http.ts';
+import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
+import type { Log } from '../../../server/log.ts';
+import { fakeClock } from '../../unit/server/clock.ts';
+import { tempHoard, type Hoard } from '../../unit/server/hoard.ts';
+import { tempDir } from '../../unit/server/history/git-support.ts';
+import { clientFor, type Client } from '../../unit/server/support.ts';
+import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults.ts';
+import type { Files } from './oracle.ts';
+
+export type Name = 'A' | 'B';
+export interface Device { name: Name; root: string; link: Link; sync: Sync }
+
+interface Host { library: OpenLibrary; server: Server; client: Client; time: ReturnType<typeof fakeClock> }
+
+/** Longer than any history, so no timer of an engine or a server ever fires by itself. */
+const NEVER_MS = 2 ** 31 - 1;
+const IDLE_SECONDS = 60;
+
+async function openHost(hoard: Hoard, log: Log): Promise<Host> {
+  const time = fakeClock();
+  const library = await openLibrary({
+    repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
+    author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: 0,
+  });
+  const server = createServer(library.tree, { log });
+  // Longer than a step may take, so an idle socket never closes under a device and passes for a fault.
+  server.keepAliveTimeout = 10 * 60_000;
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { library, server, client: clientFor(server, 'oracle'), time };
+}
+
+async function closeHost(host: Host): Promise<void> {
+  host.server.closeAllConnections();
+  await new Promise((resolve) => host.server.close(resolve));
+  await host.library.close();
+}
+
+/** Every file under `dir`, by wire path, but for the top folders in `skip`. */
+export function readFiles(dir: string, skip: readonly string[] = []): Files {
+  const out: Files = new Map();
+  const walk = (at: string, rel: string) => {
+    for (const e of fs.readdirSync(at, { withFileTypes: true })) {
+      const p = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (rel === '' && skip.includes(e.name)) continue;
+      if (e.isDirectory()) walk(path.join(at, e.name), p); else out.set(p, fs.readFileSync(path.join(at, e.name)));
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir, '');
+  return out;
+}
+
+export interface World {
+  devices: Record<Name, Device>;
+  tally: Tally & { mergeRefused: number };
+  /** Errors the server logged and problems an engine logged: none is expected. */
+  problems: string[];
+  /** Throws the device's engine away without saving and opens another on the same folder. */
+  restartDevice(d: Device): void;
+  restartServer(): Promise<void>;
+  /** Lets the server's idle commit run. */
+  idle(): Promise<void>;
+  serverSeq(): number;
+  /** The server's live files, as a client is given them. */
+  serverFiles(): Promise<Files>;
+  close(): Promise<void>;
+}
+
+export async function openWorld(): Promise<World> {
+  const cleanups: (() => void)[] = [];
+  const t = { after: (fn: () => void) => { cleanups.push(fn); } };
+  const hoard = tempHoard(t);
+  const problems: string[] = [];
+  const tally = { ...newTally(), mergeRefused: 0 };
+  const serverLog: Log = (level, msg, data) => {
+    if (level === 'error') problems.push(`server error: ${msg} ${JSON.stringify(data)}`);
+    if (msg === 'merge.refused') tally.mergeRefused += 1;
+  };
+  let host = await openHost(hoard, serverLog);
+  const engines: Sync[] = [];
+
+  function engine(name: Name, root: string, link: Link): Sync {
+    const real = () => createRemote({ url: `http://127.0.0.1:${(host.server.address() as { port: number }).port}`, device: name, timeoutMs: 60_000 });
+    const log = (source: string, detail: unknown) => {
+      if (source !== 'sync clash') problems.push(`device ${name} logged ${source}: ${detail instanceof Error ? detail.message : String(detail)}`);
+    };
+    const sync = createSync({ root, log, remote: faultyRemote(real, link, tally), saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
+    engines.push(sync);
+    return sync;
+  }
+  function device(name: Name): Device {
+    const root = tempDir(t, `neo-fuzz-${name}-`);
+    const link = newLink();
+    return { name, root, link, sync: engine(name, root, link) };
+  }
+
+  return {
+    devices: { A: device('A'), B: device('B') },
+    tally,
+    problems,
+    restartDevice(d) { d.sync = engine(d.name, d.root, d.link); },
+    async restartServer() {
+      await closeHost(host);
+      host = await openHost(hoard, serverLog);
+    },
+    async idle() {
+      await host.time.advance(IDLE_SECONDS * 1000 + 1);
+      await host.library.history.drained();
+    },
+    serverSeq: () => host.library.tree.currentSeq(),
+    async serverFiles() {
+      const live: Files = new Map();
+      for (let since = 0, more = true; more;) {
+        const page = (await host.client.changes(since, 5000)).json as { seq: number; more: boolean; changes: { path: string; version: string | null }[] };
+        for (const c of page.changes) if (c.version !== null) live.set(c.path, (await host.client.get(c.path)).body);
+        ({ seq: since, more } = page);
+      }
+      return live;
+    },
+    async close() {
+      // Stopping saves each index and clears its timers; the folders go next.
+      for (const sync of engines) await sync.stop();
+      await closeHost(host);
+      for (const fn of cleanups.reverse()) fn();
+    },
+  };
+}
