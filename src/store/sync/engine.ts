@@ -29,7 +29,7 @@ const PERMANENT = new Set(['bad_path', 'case_clash', 'path_conflict', 'too_large
 interface FileState {
   /** The server version the local file is based on; null when the server has never had it. */
   version: string | null;
-  /** Blob id of the local bytes; null when the file is gone here. */
+  /** Blob id of the local bytes; null when the file is gone here, '' when it changed and could not be read. */
   hash: string | null;
   /** size:mtime:inode of the local file when `hash` was taken, so an unchanged file is not read. */
   stamp: string;
@@ -148,7 +148,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- scanning: journal every file whose bytes the index does not know
-  function checkOne(p: string): void {
+  /** Journals `p` if its bytes changed; false when the file is there but could not be read. */
+  function checkOne(p: string): boolean {
     const file = localPath(root, p);
     let st: fs.BigIntStats | undefined;
     try { st = fs.statSync(file, { bigint: true }); } catch { /* gone */ }
@@ -161,15 +162,35 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         trace('sync journal', `delete ${p}`);
         dirty();
       }
-      return;
+      return true;
     }
     const stamp = stampOf(st);
-    if (known && known.hash !== null && known.stamp === stamp) return;
-    const hash = blobId(fs.readFileSync(file));
-    if (known && known.hash === hash) { known.stamp = stamp; dirty(); return; }
+    if (known && known.hash !== null && known.stamp === stamp) return true;
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(file); } catch (err) {
+      // not readable now (locked, busy, or gone since the stat): left as the index knows it, so the next scan looks again
+      trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
+      return false;
+    }
+    const hash = blobId(bytes);
+    if (known && known.hash === hash) { known.stamp = stamp; dirty(); return true; }
     journal.append('put', p);
     files[p] = { version: known?.version ?? null, hash, stamp };
     trace('sync journal', `put ${p}`);
+    dirty();
+    return true;
+  }
+
+  /**
+   * Before the server's bytes go in: a file changed here outside the store becomes a local edit.
+   * One that changed and cannot be read is taken for an edit too, so it is never written over
+   * unseen: once readable it is sent, and a clash keeps it aside.
+   */
+  function localFirst(p: string): void {
+    if (checkOne(p)) return;
+    files[p] ??= { version: null, hash: '', stamp: '' };
+    journal.append('put', p);
+    trace('sync journal', `put ${p} (changed here, not readable now)`);
     dirty();
   }
 
@@ -212,7 +233,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** Puts the server's bytes (or its delete) into the local copy, unless the path has local edits. */
   function applyRemote(p: string, got: { bytes: Uint8Array; version: string } | null): void {
     if (journal.latest(p)) return;
-    checkOne(p); // a file changed here outside the store becomes a local edit first
+    localFirst(p);
     if (journal.latest(p)) return;
     const file = localPath(root, p);
     if (got === null) {
@@ -364,7 +385,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         const got = await r.get(p);
         await lock(() => {
           journal.ack(p, job.upTo);
-          checkOne(p); // an edit made outside the store during the send becomes a local edit first
+          localFirst(p); // an edit made outside the store during the send becomes a local edit first
           if (got && !journal.latest(p)) writeServerCopy(p, got);
           dirty();
         });

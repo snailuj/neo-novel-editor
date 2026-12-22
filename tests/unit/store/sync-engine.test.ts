@@ -435,3 +435,33 @@ test('a same-size edit that keeps the modified time is still found', async (t) =
   await a.sync.scan();
   assert.deepEqual(a.sync.pending(), ['c.html']);
 });
+
+// Rule: a pull never writes over a local file it could not read; once readable, its bytes are kept.
+test('a pull leaves a changed file it cannot read alone, and keeps its words once it can', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('c.html', 'base');
+  await a.sync.tick();
+  await b.sync.tick();
+  await a.write('c.html', 'from a');
+  await a.sync.tick();
+  const file = path.join(b.root, 'c.html');
+  fs.writeFileSync(file, 'from b, outside the store');
+  const real = fs.readFileSync;
+  (fs as { readFileSync: unknown }).readFileSync = (p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...x: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await b.sync.tick();
+    assert.equal(b.sync.status().online, true, 'the tick ran');
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  assert.equal(b.read('c.html'), 'from b, outside the store');
+  await b.sync.tick();
+  assert.equal(b.read('c.html'), 'from a');
+  const [clash] = b.sync.clashes();
+  assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'from b, outside the store');
+});
