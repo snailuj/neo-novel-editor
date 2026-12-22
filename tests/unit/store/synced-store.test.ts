@@ -63,3 +63,44 @@ test('the synced store says where its copy is', () => {
   const { h, store } = synced();
   assert.equal(store.root, h.dir);
 });
+
+// Rule: a whole-file JSON write from the window never drops a change another device made since the window last read the file.
+test('a library.json write keeps the keys another device changed since the window read it', async () => {
+  const { h, store } = synced();
+  await store.open();
+  const seen = await store.readLibrary();
+  // a pull brings in the other device's library.json
+  const disk = JSON.parse(h.read('library.json'));
+  h.write(['library.json'], JSON.stringify({ ...disk, fromOther: 1, spellLanguage: 'de' }));
+  await store.writeLibrary({ ...seen, firstRunDone: true });
+  let now = JSON.parse(h.read('library.json'));
+  assert.equal(now.fromOther, 1, 'a key the other device added stays');
+  assert.equal(now.spellLanguage, 'de', 'a key only the other device changed keeps its value');
+  assert.equal(now.firstRunDone, true, 'the change made here lands');
+  // the window still has not seen them: its next write keeps them too
+  await store.writeLibrary({ ...seen, firstRunDone: true, uiZoom: 2 });
+  now = JSON.parse(h.read('library.json'));
+  assert.deepEqual([now.fromOther, now.spellLanguage, now.uiZoom], [1, 'de', 2]);
+  // a key both sides changed takes this window's value, and a key removed here goes
+  h.write(['library.json'], JSON.stringify({ ...now, uiZoom: 3, extra: true }));
+  const { uiZoom: _, ...withoutZoom } = { ...seen, firstRunDone: true, uiZoom: 2 };
+  await store.writeLibrary({ ...withoutZoom, firstRunDone: false });
+  now = JSON.parse(h.read('library.json'));
+  assert.deepEqual([now.firstRunDone, 'uiZoom' in now, now.extra], [false, false, true]);
+});
+
+test('a sidecar list write keeps the entries another device added since the window read it', async () => {
+  const { h, store } = synced();
+  const book = await h.withBook();
+  await store.open();
+  assert.deepEqual(await store.readJSON(book.id, 'stickies', []), []);
+  await store.writeJSON(book.id, 'stickies', [{ id: 's1', text: 'mine' }]);
+  h.write([book.id, 'stickies.json'], JSON.stringify([{ id: 's1', text: 'mine' }, { id: 's2', text: 'theirs' }]));
+  await store.writeJSON(book.id, 'stickies', [{ id: 's1', text: 'mine, edited' }, { id: 's3', text: 'mine too' }]);
+  const now = JSON.parse(h.read(book.id, 'stickies.json'));
+  assert.deepEqual(now.map((e: { id: string }) => e.id).sort(), ['s1', 's2', 's3']);
+  assert.equal(now.find((e: { id: string }) => e.id === 's1').text, 'mine, edited');
+  // an entry this window removed goes, one the other device added stays
+  await store.writeJSON(book.id, 'stickies', [{ id: 's3', text: 'mine too' }]);
+  assert.deepEqual(JSON.parse(h.read(book.id, 'stickies.json')).map((e: { id: string }) => e.id).sort(), ['s2', 's3']);
+});

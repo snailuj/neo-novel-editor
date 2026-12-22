@@ -71,6 +71,8 @@ export interface Sync {
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
+  /** A routine line for .neo-sync/sync.log. */
+  trace(source: string, line: string): void;
 }
 
 export interface SyncOptions {
@@ -539,6 +541,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
+    trace: (source, line) => { open(); trace(source, line); },
   };
   return sync;
 }
