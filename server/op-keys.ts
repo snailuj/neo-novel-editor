@@ -1,0 +1,158 @@
+// Idempotency keys for ops. A client that sends an op and loses the answer (its own crash, a
+// dropped connection) sends it again with the same key; the op then runs once, and the retry
+// gets the first answer. Answers are kept in `ops-keys.jsonl` in the state folder, one line
+// per key, appended and fsynced before the answer goes out, so they outlive a restart. Kept:
+// a value and a refusal (an ApiError under 500). Not kept: a server error, which a retry may
+// get past. A crash while the op runs leaves no line, so its retry runs the op again.
+import { appendFile, open, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { makeSyncDir, writeFileDurable } from './durable.ts';
+import { ApiError } from './errors.ts';
+import type { Log } from './log.ts';
+
+export interface OpKeysOptions {
+  state: string;
+  log: Log;
+  /** How long a key is remembered. Default 7 days. */
+  retentionMs?: number;
+  /** How many keys are remembered at most, the newest kept. Default 10,000. */
+  maxEntries?: number;
+  now?: () => number;
+}
+
+export interface OpKeys {
+  /**
+   * Runs `job` once for `key`. A key already answered gives that answer (a value, or the
+   * refusal thrown again) with `replayed`, and `job` does not run. `fingerprint` names the op
+   * and its payload: the same key with another fingerprint is refused as `key_reused`.
+   */
+  once<T>(key: string, fingerprint: string, job: () => Promise<T>): Promise<{ value: T; replayed: boolean }>;
+  close(): Promise<void>;
+}
+
+type Answer = { value: unknown } | { refusal: { code: string; status: number; message: string; extra: Record<string, unknown> } };
+interface Record_ { key: string; fp: string; at: number; answer: Answer }
+
+const FILE = 'ops-keys.jsonl';
+export const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+const reused = (key: string) => new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
+
+function parseLine(line: string): Record_ | null {
+  try {
+    const r = JSON.parse(line) as Record_;
+    if (typeof r.key === 'string' && typeof r.fp === 'string' && Number.isFinite(r.at) && r.answer && typeof r.answer === 'object') return r;
+  } catch { /* reported by the caller */ }
+  return null;
+}
+
+export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
+  const { log } = options;
+  const retentionMs = options.retentionMs ?? 7 * 24 * 60 * 60_000;
+  const maxEntries = options.maxEntries ?? 10_000;
+  const now = options.now ?? Date.now;
+  const file = path.join(options.state, FILE);
+  const sync = makeSyncDir(log);
+  /** Insertion order is age order: a key answered again is deleted and set anew. */
+  const kept = new Map<string, Record_>();
+  const running = new Map<string, { fp: string; done: Promise<unknown> }>();
+  let lines = 0;
+  let tail: Promise<unknown> = Promise.resolve();
+
+  const expired = (r: Record_) => now() - r.at > retentionMs;
+  function remember(r: Record_): void {
+    kept.delete(r.key);
+    kept.set(r.key, r);
+    while (kept.size > maxEntries) kept.delete(kept.keys().next().value!);
+  }
+  async function compact(): Promise<void> {
+    for (const [k, r] of kept) if (expired(r)) kept.delete(k);
+    const text = [...kept.values()].map((r) => `${JSON.stringify(r)}\n`).join('');
+    await writeFileDurable(file, text, sync);
+    lines = kept.size;
+    log('info', 'ops.keys.compacted', { keys: kept.size });
+  }
+  async function append(r: Record_): Promise<void> {
+    const write = tail.then(async () => {
+      if (lines + 1 > maxEntries * 2) { await compact(); return; }
+      const handle = await open(file, 'a');
+      try {
+        await handle.appendFile(`${JSON.stringify(r)}\n`);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      lines += 1;
+    });
+    tail = write.catch(() => {});
+    return write;
+  }
+
+  let text = '';
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    await appendFile(file, '');
+  }
+  let bad = 0;
+  for (const line of text.split('\n')) {
+    if (line === '') continue;
+    lines += 1;
+    const r = parseLine(line);
+    if (r) remember(r); else bad += 1;
+  }
+  if (bad) log('warn', 'ops.keys.bad_lines', { file, bad });
+  // At open the file is rewritten whenever it holds more than it keeps, so it never grows past twice maxEntries.
+  if (lines !== kept.size || [...kept.values()].some(expired)) await compact();
+  log('info', 'ops.keys.open', { keys: kept.size, retentionMs, maxEntries });
+
+  const replay = <T>(r: Record_): { value: T; replayed: boolean } => {
+    if ('refusal' in r.answer) {
+      const { code, status, message, extra } = r.answer.refusal;
+      throw new ApiError(code, status, message, { ...extra, replayed: true });
+    }
+    return { value: r.answer.value as T, replayed: true };
+  };
+
+  return {
+    async once<T>(key: string, fingerprint: string, job: () => Promise<T>) {
+      const inFlight = running.get(key);
+      if (inFlight) {
+        if (inFlight.fp !== fingerprint) throw reused(key);
+        await inFlight.done.catch(() => {});
+      }
+      const found = kept.get(key);
+      if (found && !expired(found)) {
+        if (found.fp !== fingerprint) throw reused(key);
+        log('info', 'ops.keys.replayed', { key });
+        return replay<T>(found);
+      }
+      const run = (async () => {
+        let answer: Answer;
+        let value: T | undefined;
+        let refusal: ApiError | null = null;
+        try {
+          value = await job();
+          answer = { value };
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.status >= 500) throw err;
+          refusal = err;
+          answer = { refusal: { code: err.code, status: err.status, message: err.message, extra: err.extra } };
+        }
+        const r: Record_ = { key, fp: fingerprint, at: now(), answer };
+        await append(r);
+        remember(r);
+        if (refusal) throw refusal;
+        return value as T;
+      })();
+      running.set(key, { fp: fingerprint, done: run });
+      try {
+        return { value: await run, replayed: false };
+      } finally {
+        running.delete(key);
+      }
+    },
+    async close() { await tail; },
+  };
+}

@@ -3,8 +3,8 @@
 // handlers, the server's history in place of the plugin's git layer, and a writer that sends
 // every store change through the tree. Nothing here opens a dialog or touches Electron: what
 // the plugin showed in a message box is returned, and the window shows it.
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
@@ -31,6 +31,7 @@ import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
+import { openOpKeys } from './op-keys.ts';
 import { treeWriter } from './writer.ts';
 
 /** A long op's answer: the job to ask after (202). */
@@ -39,12 +40,18 @@ export interface Started { job: Pick<OpJob, 'id' | 'channel' | 'state' | 'starte
 export interface Ops {
   /** The channels served, sorted. */
   readonly channels: readonly string[];
-  /** Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its job. */
-  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number } | Started>;
+  /**
+   * Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its
+   * job. With `key` (the Idempotency-Key header) an op already answered under that key is not
+   * run again: the first answer, a long op's job included, comes back with `replayed: true`.
+   */
+  run(channel: string, payload: unknown, device?: string, key?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }>;
   /** A job a long op started, running or ended. */
   job(id: string): OpJob;
   /** Resolves once no job is running. */
   settled(): Promise<void>;
+  /** Waits for the keys' last write. */
+  close(): Promise<void>;
 }
 
 type Handler = (payload: unknown) => unknown;
@@ -74,12 +81,14 @@ function apiErrorOf(err: unknown, channel: string): unknown {
 
 export interface OpsOptions {
   log: Log;
-  /** The server's state folder, outside the library; job records are kept in it. */
-  state?: string;
+  /** The server's state folder, outside the library; op keys and job records are kept in it. */
+  state: string;
+  /** How long and how many op keys are kept. */
+  keys?: { retentionMs?: number; maxEntries?: number };
   /**
    * Ripple's meaning model: the device it runs on, the folder its vectors are cached in
    * (outside the library), and, for a test, what loads it. By default it runs on the CPU
-   * with its cache in the system's temporary folder.
+   * with its cache in the state folder.
    */
   embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
   /** The old vault's checkout, for Import List lists that read from it. */
@@ -130,7 +139,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // Ripple names its files relative to the library, which is where a device's local copy holds them.
   const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
   // The meaning model loads at the first ripple.embed and then serves every run's packets too.
-  const embedding = options.embed ?? { device: 'cpu', cache: path.join(tmpdir(), 'neo-ripple') };
+  const embedding = options.embed ?? { device: 'cpu', cache: path.join(options.state, 'neo-ripple') };
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
@@ -197,44 +206,54 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // the same list asked again gets the running import; another list waits for it to end
   longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
+  const keys = await openOpKeys({ state: options.state, log: options.log, ...options.keys });
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
-  // Job records live in the state folder, so a poll after a restart finds them; without one, in memory.
-  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, ...(options.state ? { dir: path.join(options.state, 'ops-jobs') } : {}) });
+  // Job records live in the state folder, so a poll after a restart finds them.
+  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, dir: path.join(options.state, 'ops-jobs') });
+
+  async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined): Promise<{ result: unknown; seq: number } | Started> {
+    // The stores read the files themselves; while a rebase may have left conflict markers they must not.
+    const synced = sync.status();
+    if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
+    const long = longs.get(channel);
+    if (long) {
+      try {
+        long.check(payload);
+      } catch (err) {
+        throw apiErrorOf(err, channel);
+      }
+    }
+    if (long?.long(payload)) {
+      const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)), long.key?.(payload));
+      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
+    }
+    const start = performance.now();
+    try {
+      const result = await asDevice(device, async () => handler(payload));
+      log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
+      return { result: result ?? null, seq: tree.currentSeq() };
+    } catch (err) {
+      const reported = apiErrorOf(err, channel);
+      if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
+      throw reported;
+    }
+  }
 
   return {
     channels,
     job: (id) => jobs.get(id),
     settled: () => jobs.settled(),
-    async run(channel, payload, device) {
+    async run(channel, payload, device, key) {
       const handler = handlers.get(channel);
       if (!handler) throw new ApiError('unknown_op', 404, `no op ${channel}`);
-      // The stores read the files themselves; while a rebase may have left conflict markers they must not.
-      const synced = sync.status();
-      if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
-      const long = longs.get(channel);
-      if (long) {
-        try {
-          long.check(payload);
-        } catch (err) {
-          throw apiErrorOf(err, channel);
-        }
-      }
-      if (long?.long(payload)) {
-        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)), long.key?.(payload));
-        return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
-      }
-      const start = performance.now();
-      try {
-        const result = await asDevice(device, async () => handler(payload));
-        log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
-        return { result: result ?? null, seq: tree.currentSeq() };
-      } catch (err) {
-        const reported = apiErrorOf(err, channel);
-        if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
-        throw reported;
-      }
+      if (key === undefined) return runNow(channel, handler, payload, device);
+      // A long op's start sits inside the key, so a retry gets the same job id, not a second job.
+      const fingerprint = createHash('sha256').update(`${channel}\n${JSON.stringify(payload)}`).digest('hex');
+      const { value, replayed } = await keys.once(key, fingerprint, () => runNow(channel, handler, payload, device));
+      return replayed ? { ...value, replayed: true } : value;
     },
+    close: () => keys.close(),
   };
 }

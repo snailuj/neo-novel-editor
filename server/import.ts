@@ -15,12 +15,11 @@ import { ListError, readImportList, type ImportList, type ListEntry } from '../s
 import { ImportStopped, planImport, runPlan, Targets, type DestPick } from '../src/hoard/wiki/import-run.ts';
 import { PageImport, type PageMarks } from '../src/hoard/wiki/page-import.ts';
 import type { LibraryWriter } from '../src/hoard/writer.ts';
-import { currentDevice } from './device.ts';
+import { currentDevice, recordingWrites } from './device.ts';
 import { ApiError } from './errors.ts';
 import { whoFor } from './history/commit.ts';
 import { deviceName, type History } from './history.ts';
 import type { Tree } from './tree.ts';
-import { recordingWrites } from './writer.ts';
 
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
 
@@ -74,17 +73,18 @@ export function serverImport(o: {
   library: string;
   writer: LibraryWriter;
   history: Pick<History, 'head' | 'commit'>;
-  tree: Pick<Tree, 'exclusive'>;
+  tree: Pick<Tree, 'exclusive' | 'version'>;
   pages: Pick<PageStore, 'announce' | 'list'>;
   marks: PageMarks;
   ripple: Pick<Ripple, 'watch'>;
   log: Log;
 }): ServerImport {
-  // The files the running import wrote, so its commits hold those alone: a device's write
-  // that lands mid-import waits for the next commit, as the author's. Imports run one at a
-  // time (the jobs refuse a second), so one pair of sets serves. Ripple's cursor is the
-  // librarian's, so it waits for the librarian's commit.
-  let wrote: { pages: Set<string>; ripple: Set<string> } | null = null;
+  // The files the running import wrote, with the version each write left, so its commits
+  // hold those alone, and only while the tree still holds that version: a device's write that
+  // lands mid-import, on any file, waits for the next commit, as the author's. Imports run one
+  // at a time (the jobs refuse a second), so one pair of records serves. Ripple's cursor is
+  // the librarian's, so it waits for the librarian's commit.
+  let wrote: { pages: Map<string, string | null>; ripple: Map<string, string | null> } | null = null;
   const targets = new Targets((tree) => new PageImport({
     library: () => o.library,
     tree,
@@ -94,7 +94,9 @@ export function serverImport(o: {
     // the tree tells the history of every write itself
     commit: async (part) => {
       const reason = part === 'author' ? 'import-author' : 'import';
-      const paths = wrote ? [...wrote.pages, ...(part === 'author' ? [] : wrote.ripple)] : [];
+      const writes = wrote ? [...wrote.pages, ...(part === 'author' ? [] : wrote.ripple)] : [];
+      const paths = writes.filter(([p, version]) => o.tree.version(p) === version).map(([p]) => p);
+      if (paths.length < writes.length) o.log('info', 'wiki.import: files a device wrote over mid-import wait for the author\'s next commit', { paths: writes.filter(([p]) => !paths.includes(p)).map(([p]) => p) });
       if (!paths.length) return;
       await o.tree.exclusive(() => o.history.commit(reason, { who: whoFor(reason), paths, device: deviceName(currentDevice()) }));
     },
@@ -129,7 +131,7 @@ export function serverImport(o: {
       const picks: DestPick[] = list.entries.map(({ path: p, name: n, folder, section, sha, to, lookIn }) => ({ path: p, name: n, folder, section, sha, to, lookIn }));
       const plan = planImport(picks, list.left, targets);
       if (!apply || plan.count === 0) return { count: plan.count, message: plan.message, detail: plan.detail, left: list.left, applied: false };
-      const paths = { pages: new Set<string>(), ripple: new Set<string>() };
+      const paths = { pages: new Map<string, string | null>(), ripple: new Map<string, string | null>() };
       wrote = paths;
       const watching = await recordingWrites(paths.ripple, () => o.ripple.watch());
       try {

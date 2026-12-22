@@ -58,6 +58,8 @@ export interface Tree {
   exclusive<T>(job: (held: Held) => Promise<T>): Promise<T>;
   /** The version the tree holds for `p`, or null when it holds none. */
   version(p: string): string | null;
+  /** The version `bytes` would have, without storing them. */
+  hash(bytes: Buffer): Promise<string>;
   /** `Held.rescan` for a caller that holds nothing: it waits its turn like a write. */
   rescan(paths: readonly string[]): Promise<number>;
   /** Waits for queued writes to finish. */
@@ -456,6 +458,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     },
 
     version: (p) => index.get(p)?.version ?? null,
+
+    hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
 

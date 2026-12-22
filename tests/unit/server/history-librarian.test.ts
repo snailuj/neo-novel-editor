@@ -1,7 +1,9 @@
 // Rules: a librarian edit on the server lands between two commits, the pending writing as the
 // author's and the edit's paths alone as the librarian's, each naming the device that asked;
 // blame reads those commits as the librarian's lines for a library below the clone's top; and
-// head is the last commit the server knows.
+// head is the last commit the server knows; while an edit runs, its paths are in no other
+// commit; and a device write that lands on an edit's page before the edit's commit is never
+// committed as the librarian's.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -68,4 +70,32 @@ test('blame of a page below the clone\'s top names the librarian\'s line and the
   });
   const lines = await lib.history.blame({ page: 'wiki/Page.html' });
   assert.deepEqual(lines.map((l) => l.who), ['author', 'librarian']);
+});
+
+test('a device write that lands on the edited page before the edit commits is left for the author', async (t) => {
+  const { h, lib, writer, at } = await seeded(t);
+  await writer.write(at('wiki/Page.html'), '<p>one</p>\n');
+  const paired = await lib.history.around(['wiki/Page.html'], async () => {
+    await writer.write(at('wiki/Page.html'), '<p>one</p>\n<p>librarian</p>\n');
+    // A device's save of the same page lands while the edit is still running.
+    await lib.tree.put('wiki/Page.html', Buffer.from('<p>one</p>\n<p>librarian</p>\n<p>device</p>\n'), { ifMatch: lib.tree.version('wiki/Page.html')!, device: 'laptop' });
+  });
+  assert.equal(paired.after, null, 'no librarian commit took the device\'s words');
+  assert.ok(commits(h.repo).every((c) => c.checkpoint !== 'librarian-after'));
+  await lib.time.advance(61_000);
+  await lib.history.drained();
+  const [last] = commits(h.repo);
+  assert.deepEqual([last.checkpoint, last.files, last.devices], ['idle', ['library/wiki/Page.html'], ['laptop', 'server']], 'the author\'s commit takes the page, both writers named');
+});
+
+test('a commit made while an edit runs leaves the edit\'s page out', async (t) => {
+  const { h, lib, writer, at } = await seeded(t);
+  await lib.history.around(['wiki/Page.html'], async () => {
+    await writer.write(at('wiki/Page.html'), '<p>librarian</p>');
+    await lib.tree.put('wiki/Other.html', Buffer.from('<p>other</p>'), { ...NEW, device: 'laptop' });
+    await lib.tree.exclusive(() => lib.history.commit('book-close'));
+  });
+  const [edit, close] = commits(h.repo);
+  assert.deepEqual([close.checkpoint, close.files], ['book-close', ['library/wiki/Other.html']]);
+  assert.deepEqual([edit.checkpoint, edit.files], ['librarian-after', ['library/wiki/Page.html']]);
 });
