@@ -3,10 +3,10 @@
 // Rule: every update source the packaged app reads names the fork
 // (snailuj/neo-novel-editor), never upstream hughhowey/neo. A fork install
 // that looked upstream would download upstream NEO over the fork on its next
-// quit. There are two sources: electron-builder writes build.publish from
-// package.json into app-update.yml, which electron-updater reads; and main.js
-// asks the GitHub API for the latest release (version and release page) on
-// the fallback path. Loads main.js the way updater-portable.test.js does.
+// quit. There are two sources: electron-builder writes the publish settings
+// under package.json's build into app-update.yml, which electron-updater
+// reads; and main.js asks the GitHub API for the latest release (version and
+// release page) on the fallback path. Loads main.js the way updater-portable.test.js does.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -58,14 +58,37 @@ async function urlsFetchedByUpdateCheck({ portable }) {
   return fetched;
 }
 
-test('electron-updater (app-update.yml, from build.publish) reads the fork\'s GitHub releases', () => {
-  const publish = [].concat(pkg.build.publish);
-  assert.ok(publish.length > 0, 'package.json build.publish is missing');
-  for (const p of publish) {
-    assert.equal(p.provider, 'github');
-    assert.equal(p.owner, FORK.owner);
-    assert.equal(p.repo, FORK.repo);
+// Every publish setting under build, at the top or inside a platform or
+// target block (build.win, build.mac, build.nsis ...): electron-builder lets
+// any of them override the top-level one for that build.
+function publishSettings(build, where = 'build') {
+  const found = [];
+  for (const [key, value] of Object.entries(build || {})) {
+    if (key === 'publish') {
+      for (const p of [].concat(value)) found.push({ where: `${where}.publish`, p });
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      found.push(...publishSettings(value, `${where}.${key}`));
+    }
   }
+  return found;
+}
+
+// Each setting must be a full object: a bare "github" would take the owner
+// from package.json's repository field instead.
+function notTheFork({ p }) {
+  return !(p && typeof p === 'object' && p.provider === 'github' && p.owner === FORK.owner && p.repo === FORK.repo);
+}
+
+test('electron-updater (app-update.yml, from every build publish setting) reads the fork\'s GitHub releases', () => {
+  const settings = publishSettings(pkg.build);
+  assert.ok(settings.length > 0, 'package.json build.publish is missing');
+  assert.deepEqual(settings.filter(notTheFork), []);
+});
+
+test('an upstream publish setting under a platform block is caught', () => {
+  const planted = { ...pkg.build, win: { ...pkg.build.win, publish: { provider: 'github', owner: 'hughhowey', repo: 'neo' } } };
+  assert.deepEqual(publishSettings(planted).filter(notTheFork).map((s) => s.where), ['build.win.publish']);
+  assert.deepEqual(publishSettings({ publish: 'github' }).filter(notTheFork).map((s) => s.where), ['build.publish']);
 });
 
 for (const portable of [false, true]) {
