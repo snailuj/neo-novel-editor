@@ -28,10 +28,15 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
   // what the window last read or wrote of each whole-file JSON, as JSON text
   const seen = new Map<string, string>();
   const saw = <T>(key: string, value: T): T => { seen.set(key, JSON.stringify(value)); return value; };
-  /** `data`, merged with the disk copy when that changed since the window last saw the file. */
-  async function againstDisk(key: string, data: Json, disk: () => Promise<Json>): Promise<Json> {
+  /** Writes `data`, merged with the disk copy when that changed since the window last saw the file. */
+  async function againstDisk<T>(key: string, data: Json, disk: () => Promise<Json>, write: (merged: Json) => Promise<T>): Promise<T> {
+    const text = JSON.stringify(data); // as it is now: the window may change it during the write
+    const out = await write(await merged(key, data, disk));
+    seen.set(key, text); // a write that failed leaves the old one, or its retry would take the new entries for ones removed elsewhere
+    return out;
+  }
+  async function merged(key: string, data: Json, disk: () => Promise<Json>): Promise<Json> {
     const base = seen.get(key);
-    seen.set(key, JSON.stringify(data));
     if (base === undefined) return data;
     const now = await disk();
     if (now === null || now === undefined || JSON.stringify(now) === base) return data;
@@ -88,7 +93,7 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     appendErrorLog: (line) => local.appendErrorLog(line),
     // seeds or recovers library.json, and listing may rebuild it from the book folders
     readLibrary: () => onLibrary(async () => saw(LIBRARY, await local.readLibrary())),
-    writeLibrary: (data) => onLibrary(async () => local.writeLibrary(await againstDisk(LIBRARY, data, () => local.peekLibrary()) as typeof data)),
+    writeLibrary: (data) => onLibrary(() => againstDisk(LIBRARY, data, () => local.peekLibrary(), (out) => local.writeLibrary(out as typeof data))),
     peekLibrary: () => local.peekLibrary(),
     listBooks: () => onLibrary(() => local.listBooks()),
 
@@ -125,7 +130,7 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
       // no file yet: the window saw the fallback, so a file a pull brings in is merged with
       return saw(sidecarKey(bookId, name), value === null ? fallback : value);
     }),
-    writeJSON: (bookId, name, data) => onBook(bookId, async () => local.writeJSON(bookId, name, await againstDisk(sidecarKey(bookId, name), data, () => local.readJSON(bookId, name, null)))),
+    writeJSON: (bookId, name, data) => onBook(bookId, () => againstDisk(sidecarKey(bookId, name), data, () => local.readJSON(bookId, name, null), (out) => local.writeJSON(bookId, name, out))),
 
     setCover: (bookId, sourcePath) => onBook(bookId, () => local.setCover(bookId, sourcePath)),
     removeCover: (bookId) => onBook(bookId, () => local.removeCover(bookId)),

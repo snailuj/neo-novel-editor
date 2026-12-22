@@ -109,6 +109,36 @@ test('a sidecar list write keeps the entries another device added since the wind
   assert.deepEqual(JSON.parse(h.read(book.id, 'stickies.json')).map((e: { id: string }) => e.id).sort(), ['s2', 's3']);
 });
 
+// Rule: what the window is taken to have seen of a file moves only once its write is on disk.
+test('a sidecar or library save that failed once keeps its new entries when the window saves again', async () => {
+  const { h, sync } = synced();
+  const book = await h.withBook();
+  let fail = false;
+  const refuse = () => { if (fail) { fail = false; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } };
+  const store = createSyncedStore({
+    ...h.store,
+    writeJSON: async (...a) => { refuse(); return h.store.writeJSON(...a); },
+    writeLibrary: async (...a) => { refuse(); return h.store.writeLibrary(...a); },
+  }, sync);
+  await store.open();
+  await store.readJSON(book.id, 'darlings', []);
+  const lib = await store.readLibrary();
+  await store.writeJSON(book.id, 'darlings', [{ id: 'd1', text: 'old' }]);
+  const saves: [string, () => Promise<unknown>][] = [
+    ['darlings.json', () => store.writeJSON(book.id, 'darlings', [{ id: 'd2', text: 'new' }, { id: 'd1', text: 'old' }])],
+    ['library.json', () => store.writeLibrary({ ...lib, words: ['new'] })],
+  ];
+  for (const [name, save] of saves) {
+    fail = true;
+    await assert.rejects(save(), /ENOSPC/);
+    assert.equal(fail, false, `${name}: the write was reached`);
+    await save();
+  }
+  assert.deepEqual(JSON.parse(h.read(book.id, 'darlings.json')).map((e: { id: string }) => e.id), ['d2', 'd1']);
+  assert.deepEqual(JSON.parse(h.read('library.json')).words, ['new']);
+  assert.deepEqual(sync.clashes(), []);
+});
+
 // Rule: a file this device cannot read (locked, busy) refuses its own save and is skipped by the scan; it never stops the other files or the sync.
 test('a chapter that is there but cannot be read refuses its save, and the rest still journals and scans', async () => {
   const { h, sync, store } = synced();
