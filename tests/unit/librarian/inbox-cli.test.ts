@@ -217,3 +217,13 @@ test('a marker is held until its media is here whole, and the hash is kept', (t)
   v.write('_meta/infra/derived/ambient/media-hashes.json', JSON.stringify({ [media]: { ...cache[media], sha256: sha('other') } }));
   assert.equal(states(v)['inbox/media-arrived-bad.md'], 'media-marker', 'an unchanged file is not hashed again');
 });
+
+test('a move git cannot pair is said to be unseen by the gate', (t) => {
+  const v = vault(t, { 'inbox/scrap.html': html('<p>Low tide.</p>') });
+  const tags = Array.from({ length: 40 }, (_, i) => `harbour-${i}`);
+  const got = v.run('inbox', 'file', '--path', 'inbox/scrap.html', '--dest', 'writing/quay/Low tide.html', '--fields', JSON.stringify({ ...JSON.parse(WRITING), tags }));
+  assert.equal(got.code, 0, got.err);
+  assert.equal((JSON.parse(got.out) as Record<string, unknown>)['gate_sees_move'], false);
+  assert.match(v.state(), /^A {2}"?writing\/quay\/Low tide\.html"?$/m);
+  assert.match(v.state(), /^D {2}inbox\/scrap\.html$/m);
+});
