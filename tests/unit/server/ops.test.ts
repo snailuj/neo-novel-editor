@@ -237,3 +237,91 @@ test('Ops-Retry-Applies-Once: an add and a reply run again under their key, with
   await Promise.all([first.close(), second.close()]);
   assert.ok(h);
 });
+
+// Rule: Ops-Survive-A-Stuck-Rebase: an op that meets a rebase that sticks while it runs answers
+// 503 rebase_in_progress, keeps no answer for its key and holds nothing; once the rebase is gone,
+// the same op under the same key runs, finishes what the refused run began, and applies once.
+function stuckAfter(library: Awaited<ReturnType<typeof started>>['library'], writes: number) {
+  const state = { stuck: false, seen: 0 };
+  const real = library.sync.status.bind(library.sync);
+  library.sync.status = () => state.stuck ? { ...real(), state: 'rebase_in_progress', message: 'a rebase is stuck in the clone' } : real();
+  // The rebase sticks after the op has passed the check at its start and made `writes` writes.
+  for (const name of ['put', 'remove', 'move'] as const) {
+    const fn = library.tree[name].bind(library.tree) as (...args: unknown[]) => Promise<unknown>;
+    (library.tree as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      if (state.seen++ === writes) state.stuck = true;
+      return fn(...args);
+    };
+  }
+  return state;
+}
+
+test('Ops-Survive-A-Stuck-Rebase: a mark refused part way is not kept, and its retry under the key adds one mark', async (t) => {
+  const { op, library, h } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const mark = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const state = stuckAfter(library, 0);
+  const seq = library.tree.currentSeq();
+  const refused = await op('marks.add', mark, 'add-stuck');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  assert.ok(state.stuck, 'the baseline: the rebase stuck inside the op');
+  assert.equal(library.tree.currentSeq(), seq, 'nothing was written');
+  const again = await op('marks.add', mark, 'add-stuck');
+  assert.equal(again.status, 503, 'still refused while the rebase is stuck');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const ran = await op('marks.add', mark, 'add-stuck');
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.equal(ran.json.replayed, undefined, 'the op ran: a 503 is not replayed');
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 1);
+  assert.ok(!readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8').includes('"status":503'));
+});
+
+test('Ops-Survive-A-Stuck-Rebase: a rename refused part way is finished by its retry under the key, links and all', async (t) => {
+  const { op, library, lib } = await started(t);
+  await library.tree.put('wiki/Quay.html', Buffer.from('<p data-block="q1">By the [[Harbour]].</p>'), { ifNoneMatch: '*' });
+  // The rename writes its note, moves the page, then meets the stuck rebase moving the sidecar.
+  const state = stuckAfter(library, 2);
+  const rename = { id: OURS, newPath: 'Old Harbour.html', openBookId: null };
+  const refused = await op('pages.rename', rename, 'rename-stuck');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  const part = filesUnder(lib);
+  assert.ok(state.stuck && part.includes('wiki/Old Harbour.html') && part.includes(`.neo/pages/${OURS}.json`) && part.includes('.neo/pages/.rename.json'),
+    `the baseline: the page moved, its sidecar did not, the note is kept: ${part.join(', ')}`);
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const ran = await op('pages.rename', rename, 'rename-stuck');
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.equal(ran.json.replayed, undefined);
+  assert.equal((await op('pages.read', { id: 'wiki/Old Harbour.html' })).json.result.html, BEFORE);
+  assert.equal((await op('pages.read', { id: 'wiki/Quay.html' })).json.result.html, '<p data-block="q1">By the [[Old Harbour]].</p>');
+  const files = filesUnder(lib);
+  assert.ok(!files.includes(OURS) && !files.includes(`.neo/pages/${OURS}.json`) && files.includes('.neo/pages/wiki/Old Harbour.html.json') && !files.includes('.neo/pages/.rename.json'), files.join(', '));
+  assert.equal(await library.tree.rescan(files), 0);
+});
+
+test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothing, and the next edit is one librarian commit', async (t) => {
+  const { op, library, h, lib } = await started(t);
+  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
+    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
+  ]);
+  const state = stuckAfter(library, 0);
+  const edit = { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' };
+  const refused = await deadline(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  assert.ok(state.stuck, 'the baseline: the rebase stuck inside the edit');
+  assert.equal(readFileSync(path.join(lib, OURS), 'utf8'), BEFORE, 'the page is as it was');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  // Nothing is left holding the tree or the page: a device save and a commit of it go through.
+  const typed = '<p data-block="b1">The quay is old and wet.</p>';
+  await deadline(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
+  assert.equal((await deadline(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
+  assert.deepEqual(commits(h.repo)[0].files, [`library/${OURS}`], 'the edited page is no longer kept out of commits');
+  const retry = { ...edit, before: typed, after: AFTER };
+  const ran = await deadline(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
+  assert.deepEqual([ran.status, ran.json.result, ran.json.replayed], [200, { ok: true }, undefined]);
+  const [librarian] = commits(h.repo);
+  assert.deepEqual(librarian.files, [`library/${OURS}`]);
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), 'Librarian');
+});
