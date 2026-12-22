@@ -1,13 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
-import { openJournal, type Journal } from './journal.ts';
+import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { isList, listedIn, mergeList, withChapter } from './lists.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
-import { SyncOffline, type Change, type Refused, type Remote } from './remote.ts';
+import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
 //
@@ -25,7 +26,7 @@ import { SyncOffline, type Change, type Refused, type Remote } from './remote.ts
 export const SYNC_DIR = '.neo-sync';
 
 /** The server's refusals that sending again can never change (contract: server/tree.ts, server/http.ts). */
-const PERMANENT = new Set(['bad_path', 'case_clash', 'path_conflict', 'too_large']);
+const PERMANENT = new Set(['bad_path', 'case_clash', 'path_conflict', 'too_large', 'bad_header', 'precondition_required']);
 
 /** What the device knows of one path: the server's version and the local bytes last accounted for. */
 interface FileState {
@@ -176,9 +177,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (id < (state.journalAt ?? 0)) continue;
       // a pull's line goes down before its file: it counts once the file has the bytes, or a later
       // write was journalled (writes are journalled after the pull, under the same lock)
-      if (by === 'pull' && !((journal.latest(p)?.id ?? 0) > id) && !holds(p, version)) continue;
+      if (by === 'pull' && !((journal.latest(p)?.id ?? 0) > id) && !(version && holds(p, version))) continue;
+      if (version === null) { if (files[p]) files[p].version = null; continue; }
       if (files[p]) { files[p].version = version; files[p].hash = version; files[p].stamp = ''; } else files[p] = { version, hash: version, stamp: '' };
     }
+    sweepSends();
   }
 
   function holds(p: string, version: string): boolean {
@@ -313,6 +316,29 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const version = files[p]?.version;
     if (!version) return null;
     try { const bytes = fs.readFileSync(path.join(baseDir(p), version)); return blobId(bytes) === version ? bytes : null; } catch { return null; }
+  }
+
+  // --- the exact bytes of each open save, by its id: a save whose answer never came goes out
+  // again as it was (save-id.md), whatever the file holds by then
+  const sendFile = (key: string) => path.join(dir, 'sends', key);
+  function openSave(p: string, bytes: Buffer, upTo: number, base: string | null): OpenSave {
+    const save = { key: randomUUID(), version: blobId(bytes), base, upTo };
+    fs.mkdirSync(path.join(dir, 'sends'), { recursive: true });
+    writeFileDurable(sendFile(save.key), bytes, platform);
+    journal.sending(p, save);
+    return save;
+  }
+  function savedBytes(p: string, save: OpenSave): Buffer | null {
+    try { const bytes = fs.readFileSync(sendFile(save.key)); if (blobId(bytes) === save.version) return bytes; } catch { /* gone */ }
+    log('sync push', `${p}: the bytes of a save with no answer are gone from here, so the file goes up as it is now`);
+    return null;
+  }
+  /** Removes the bytes of saves that ended. */
+  function sweepSends(): void {
+    const open = new Set(journal.openSaves().map((s) => s.key));
+    let names: string[] = [];
+    try { names = fs.readdirSync(path.join(dir, 'sends')); } catch { return; }
+    for (const name of names) if (!open.has(name)) { try { fs.rmSync(path.join(dir, 'sends', name), { force: true }); } catch (err) { log('sync sends', err); } }
   }
 
   /** Puts the server's bytes (or its delete) into the local copy, unless the path has local edits. */
@@ -470,7 +496,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- sending
-  type Job = { op: 'put'; path: string; upTo: number; base: string | null; bytes: Buffer } | { op: 'delete'; path: string; upTo: number; base: string };
+  type Job = { op: 'put'; path: string; upTo: number; base: string | null; bytes: Buffer; key: string; again: boolean } | { op: 'delete'; path: string; upTo: number; base: string };
 
   function nextJob(tried: Set<string>): Job | null {
     for (let again = true; again;) {
@@ -485,6 +511,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const [p, entry] of journal.pending()) {
       if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
+      // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
+      const open = journal.openSave(p);
+      if (open) {
+        const bytes = savedBytes(p, open);
+        if (bytes) return { op: 'put', path: p, upTo: open.upTo, base: open.base, bytes, key: open.key, again: true };
+        journal.unsent(p);
+      }
       if (entry.op === 'delete' || !known || known.hash === null) {
         // the delete's own base outlives a crash that lost the index, which may be older
         const base = (entry.op === 'delete' ? entry.base : null) ?? known?.version ?? null;
@@ -506,8 +539,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         tried.add(p);
         continue;
       }
-      journal.sending(p, blobId(bytes));
-      return { op: 'put', path: p, upTo: entry.id, base: known.version, bytes };
+      const { key } = openSave(p, bytes, entry.id, known.version);
+      return { op: 'put', path: p, upTo: entry.id, base: known.version, bytes, key, again: false };
     }
     return null;
   }
@@ -538,56 +571,65 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
     }
     await lock(settle);
+    await lock(sweepSends);
   }
 
-  /** The local file has every word of `server`; false when it is gone or cannot be read. */
-  function keepsWords(p: string, server: Uint8Array): boolean {
-    try { return !holdsMore(p, server, fs.readFileSync(localPath(root, p))); } catch { return false; }
+  /** The save landed. What this device writes next is based on the bytes it sent, whatever the server's file is by now. */
+  async function saved(r: Remote, job: Job & { op: 'put' }, out: PutResult & { ok: true }): Promise<void> {
+    const p = job.path;
+    const sent = blobId(job.bytes);
+    // The save stays open until the merged file is here: closed first, a stop in between would
+    // leave nothing to fetch it until it next changed.
+    const got = out.merged && out.version !== null ? await r.get(p) : null;
+    await lock(() => {
+      if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
+      const later = journal.latest(p);
+      // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
+      const newer = later !== undefined && later.id > job.upTo && !(later.op === 'put' && holds(p, sent));
+      const upTo = newer ? job.upTo : Math.max(job.upTo, later?.id ?? 0);
+      if (out.merged && got && !newer) {
+        writeServerCopy(p, got);
+        journal.ack(p, upTo);
+      } else if (out.merged && !got) {
+        // it went in, and the file is gone since: here too, unless something newer is here
+        if (!newer) { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); }
+        journal.landed(p, null, upTo);
+        if (!newer) delete files[p];
+        else if (later.op === 'delete') { journal.ack(p, later.id); delete files[p]; }
+        else { if (files[p]) files[p].version = null; keepListed(p); }
+      } else {
+        // Newer text lacks the other side's words, if the server merged any in, but was written on
+        // the bytes sent. Based on those it brings in only what is newer; on the version it would
+        // take the other side's words out, and on the old base its own would come in twice.
+        keepBase(p, sent, job.bytes);
+        if (files[p]) files[p].version = sent;
+        journal.landed(p, sent, upTo);
+        // a delete made since takes away the bytes sent and nothing the other side added
+        if (newer && later.op === 'delete') journal.append('delete', p, sent, later.after);
+      }
+      dirty();
+    });
+    trace('sync push', `sent ${p}${out.merged ? (out.version === null ? '; it is gone from the server since' : '; the server has more than was sent') : ''}`);
   }
 
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
-      const out = await r.put(p, job.bytes, job.base);
-      if (out.ok && out.merged) {
-        // The server kept both sides, so its merged file replaces this one. A newer write made
-        // here meanwhile lacks the other side's words but holds the sent ones, which the server
-        // has now: it goes up based on the bytes sent (the server keeps every body it is sent),
-        // so the server merges in only what is newer. On the old base, a paragraph sent and then
-        // typed on would come in twice.
-        const got = await r.get(p);
-        await lock(() => {
-          localFirst(p); // an edit made outside the store during the send becomes a local edit first
-          const newer = (journal.latest(p)?.id ?? 0) > job.upTo;
-          if (newer && files[p]) { keepBase(p, blobId(job.bytes), job.bytes); files[p].version = blobId(job.bytes); journal.seen(p, files[p].version!, 'send'); }
-          journal.ack(p, job.upTo);
-          if (got && !newer) writeServerCopy(p, got);
-          dirty();
-        });
-        trace('sync push', `sent ${p}; the server merged it with its copy`);
-      } else if (out.ok) {
-        await lock(() => {
-          if (files[p]) { keepBase(p, out.version, job.bytes); files[p].version = out.version; journal.seen(p, out.version, 'send'); }
-          journal.ack(p, job.upTo);
-          // deleted while this send was on its way: its entry named no base, so it gets one
-          const later = journal.latest(p);
-          if (later?.op === 'delete' && later.base == null) journal.append('delete', p, out.version, later.after);
-          dirty();
-        });
-        trace('sync push', `sent ${p}`);
-      } else if (out.code === 'stale' && out.version) {
-        const got = await r.get(p);
+      const out = await r.put(p, job.bytes, job.base, job.key);
+      if (out.ok) await saved(r, job, out);
+      else {
+        // `permanent` throws for an answer that is not final, and the save stays open
+        const stale = out.code === 'stale' || out.code === 'key_reused' || !permanent(out);
+        const got = out.code === 'stale' && out.version ? await r.get(p) : null;
         const again = await lock(() => {
-          if (!got) { if (files[p]) { files[p].version = null; dirty(); } keepListed(p); return true; }
-          // The server holds bytes this device sent, so most likely a reply was lost and there is no
-          // clash. But a version names bytes, not a moment: another device may have changed them and
-          // put them back since. So the file goes up again on them only if it takes no words out.
-          if (files[p] && !retried.has(p) && journal.sent(p, got.version) && keepsWords(p, got.bytes)) {
-            keepBase(p, got.version, got.bytes);
-            files[p].version = got.version;
-            journal.seen(p, got.version, 'send');
-            dirty();
-            trace('sync push', `${p}: the server has this device's own earlier send; sending again on it`);
+          journal.unsent(p);
+          if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
+          if (out.code === 'key_reused') { log('sync push', `${p}: the server says key_reused for this save's id; sending it under a new one`); return true; }
+          if (!got) {
+            // the server deleted it meanwhile: an edit outlives a delete, so it goes up again as new
+            if (files[p]) { files[p].version = null; dirty(); }
+            keepListed(p);
+            trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
             return true;
           }
           if (isList(p) && mergeStaleList(p, got)) return true;
@@ -595,14 +637,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           return false;
         });
         if (again && !retried.has(p)) { retried.add(p); tried.delete(p); }
-      } else if (out.code === 'stale' || out.code === 'not_found') {
-        // the server deleted it meanwhile: an edit outlives a delete, so send it again as new
-        await lock(() => { if (files[p]) { files[p].version = null; dirty(); } keepListed(p); });
-        trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
-        if (!retried.has(p)) { retried.add(p); tried.delete(p); }
-      } else if (permanent(out)) {
-        await lock(() => refusedNow(p, job.upTo, out.status, out.code));
       }
+      // what was typed after an old save went out has waited for its answer
+      if (job.again && out.ok) tried.delete(p);
     } else {
       const out = await r.remove(p, job.base);
       if (out.ok || out.code === 'not_found' || (out.code === 'stale' && !out.version)) {

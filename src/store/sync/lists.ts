@@ -8,7 +8,7 @@ import { mergeJson } from './merge-json.ts';
 const BOOK_JSON = /^[^/]+\/book\.json$/;
 const CHAPTER = /^([^/]+)\/chapters\/([^/]+)\.html$/;
 /** Written on every save and holding no words: the server's value stands, and that is no clash. */
-const VOLATILE = /^(modified|lastPosition|dailyCounts)\b/;
+const VOLATILE = /^(modified|lastPosition|wordCount|dailyCounts)\b/;
 
 export const isList = (p: string) => p === 'library.json' || BOOK_JSON.test(p);
 
@@ -38,5 +38,11 @@ export function listedIn(p: string): { list: string; id: string } | null {
 export function withChapter(book: Uint8Array, id: string): Buffer | null {
   const b = parse(book);
   if (!isObject(b) || !Array.isArray(b.chapterOrder) || b.chapterOrder.includes(id)) return null;
-  return bytesOf({ ...b, chapterOrder: [...b.chapterOrder, id] });
+  const out: Record<string, Json> = { ...b, chapterOrder: [...b.chapterOrder, id] };
+  // the app leaves out a chapter this list names (app/saving.js), so it must not stay there
+  if (Array.isArray(b.removedChapters)) {
+    const left = b.removedChapters.filter((c) => c !== id);
+    if (left.length) out.removedChapters = left; else delete out.removedChapters;
+  }
+  return bytesOf(out);
 }

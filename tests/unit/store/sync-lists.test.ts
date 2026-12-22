@@ -82,13 +82,14 @@ test('a chapter deleted on one device stays deleted when the other added one', a
 for (const first of ['delete', 'edit']) {
   test(`a chapter deleted on one device and edited on the other stays in the book (the ${first} is sent first)`, async (t) => {
     const { a, b } = await two(t, { [BOOK]: book(['c1', 'c2']), [chapter('c1')]: '<p>1</p>', [chapter('c2')]: '<p>2</p>' });
-    await a.remove(chapter('c2')); await a.write(BOOK, book(['c1']));
+    await a.remove(chapter('c2')); await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] }));
     await b.write(chapter('c2'), '<p>2 edited</p>');
     await settle(...(first === 'delete' ? [a, b] : [b, a]) as [Device, Device]);
     await settle(a, b);
     agreed(a, b);
     assert.deepEqual(order(a), ['c1', 'c2']);
     assert.equal(a.read(chapter('c2')), '<p>2 edited</p>');
+    assert.equal(JSON.parse(a.read(BOOK)!).removedChapters, undefined, 'and is no longer marked as removed');
   });
 }
 
