@@ -1267,6 +1267,7 @@ async function refreshFromDisk() {
       // the chapters with unsaved words here, and ours (when this device
       // restructured too and hasn't saved yet) takes in the chapters they wrote.
       const hasWords = (h) => /[^\s]/.test(String(h || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
+      const keepsWords = (chId) => chapterUnloaded(bookId, chId) || hasWords(chapterHTML[chId]);
       const theirRemoved = new Set(Array.isArray(meta.removedChapters) ? meta.removedChapters : []);
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);
       // (a chapter taken out here, its file gone, that a book.json written
@@ -1283,8 +1284,9 @@ async function refreshFromDisk() {
           // so, or its file is gone from the disk): it goes. Otherwise their
           // book.json was written without ever having heard of it (both
           // devices added a chapter while apart, or an older NEO saved over
-          // the list): a chapter with words in it stays in the book.
-          if (!hasWords(chapterHTML[chId]) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
+          // the list): a chapter with words in it stays in the book, and so
+          // does one not loaded here, whose words are on disk unread.
+          if (!keepsWords(chId) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
         }
         if (!mine) kept.push(chId);
         const prev = other.slice(0, i).reverse().find((c) => order.includes(c));

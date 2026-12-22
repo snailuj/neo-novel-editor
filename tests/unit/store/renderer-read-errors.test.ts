@@ -350,6 +350,26 @@ test('a chapter another device added while this one restructured too, that canno
   assert.equal(w.run(`chapterUnloaded(${JSON.stringify(book.id)}, 'stuck')`), true);
 });
 
+// Rule: a chapter not loaded here stays in the book when another device's book.json was written
+// without ever hearing of it; only their taking it out, or its file going, drops it.
+for (const tookOut of [false, true]) test(`a chapter not loaded here ${tookOut ? 'goes when another device says it took it out' : 'stays in the book when another device saves a book.json that never listed it'}`, async () => {
+  const h = library();
+  const book = await bookWith(h, { a: '<p>one</p>', stuck: '<p>words only the disk holds</p>' }, ['a', 'stuck']);
+  const w = windowFor(h.store, book.id);
+  w.run(slice(saving, 'function noteRemovedChapters(', 'function flushAllSaves('));
+  failRead(w, h, 'stuck', stuckCodes.cloud_only);
+  await w.run(`openBook(${JSON.stringify(book.id)})`);
+  assert.equal(w.run(`chapterUnloaded(${JSON.stringify(book.id)}, 'stuck')`), true, 'the chapter is not loaded');
+  const theirs = (await h.store.readBookMeta(book.id))!;
+  theirs.chapterOrder = ['a', 'fresh'];
+  if (tookOut) (theirs as Anything).removedChapters = ['stuck'];
+  await h.store.writeBookMeta(book.id, theirs);
+  fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'fresh.html'), '<p>added over there</p>');
+  await w.run('refreshFromDisk()');
+  assert.ok(w.plain('[...book.chapterOrder]').includes('fresh'), 'their chapter came in');
+  assert.equal(w.plain('[...book.chapterOrder]').includes('stuck'), !tookOut, tookOut ? 'they took it out, so it goes' : 'the chapter not loaded here stays in the book');
+});
+
 // Rule: a not-loaded chapter's file is never deleted: its words are on disk and nowhere else.
 test('deleting a chapter that is not loaded is refused: it stays in the book and on disk, the refusal is logged and the writer told', async () => {
   const h = library();
