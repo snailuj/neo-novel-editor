@@ -54,13 +54,16 @@ export function tailOf(p: string, text: string): string[] | null {
   return last.length === ROOM && distinct(last, text) ? last.map((u) => wordsIn(u)[0]) : null;
 }
 
-/** A change of the tag holding `word`. */
+/**
+ * A change of a tag list at the tag holding `word`: a new tag put in ahead of it, or it taken
+ * out. No tag is reworded, as the app rewords no item of its lists: the device would keep both.
+ */
 const tagChange = (word: string): Change => (before, how, mint) => {
   const data = JSON.parse(before) as Fields;
   const at = data.tags!.findIndex((t) => wordsIn(t).includes(word));
   if (how === 'delete') data.tags!.splice(at, 1);
-  else data.tags![at] = `${data.tags![at]} ${mint()}`;
-  return { name: `${how === 'delete' ? 'remove' : 'append to'} list item ${at}`, after: jsonText(data) };
+  else data.tags!.splice(at, 0, mint());
+  return { name: `${how === 'delete' ? 'remove' : 'insert'} list item ${at}`, after: jsonText(data) };
 };
 
 /** A change of the unit holding `word`, on a page, in a text file or in a tag list. */
@@ -92,7 +95,8 @@ export function twoChanges(rng: Rng, p: string, text: string, meet: Meet): [Chan
     made = [keyChange(rng, p, key), keyChange(rng, p, other)];
   } else {
     const [i, j] = places(rng, meet);
-    made = [changeAt(rng, p, tail[i]), changeAt(rng, p, tail[j])];
+    // two tags put in ahead of neighbours stand apart, so a tag list has no neighbouring change
+    made = [changeAt(rng, p, tail[i]), changeAt(rng, p, tail[p.endsWith('.json') && meet === 'beside' ? i : j])];
   }
   return rng.chance(0.5) ? made : [made[1], made[0]];
 }
