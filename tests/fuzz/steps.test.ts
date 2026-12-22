@@ -28,7 +28,7 @@ test('a clash step has both devices change one unit offline, so one send reaches
       assert.ok(stale(run) >= 1, `${path}: ${run.steps.join('\n')}`);
       assert.ok(wroteBy(run, 'A') > before[0] && wroteBy(run, 'B') > before[1], `${path}: both devices wrote`);
       const line = run.steps.find((s) => s.includes('same-block clash'))!;
-      const units = [...line.matchAll(/(?:A|B): (append to .*?)(?=[,\]])/g)].map((m) => m[1]);
+      const units = [...line.matchAll(/(?:A|B): (append to .*?)(?= \+|[,\]])/g)].map((m) => m[1]);
       assert.equal(units.length, 2, line);
       assert.equal(units[0], units[1], `${path}: the same unit on both`);
       assert.match(run.steps.at(-1)!, / settle$/);
@@ -69,5 +69,17 @@ test('with a change sent first by the other device, the held send is stale', asy
     await settle(run);
     await stepOutside(run, { path: 'notes.md', phase: 'after', otherFirst: true });
     assert.ok(stale(run) >= 1, run.steps.join('\n'));
+  });
+});
+
+test('a write\'s step names the words it wrote, so a lost word leads back to its step', async () => {
+  await withRun(3, async (run) => {
+    await createFile(run, run.world.devices.A, 'notes.md');
+    await createFile(run, run.world.devices.A, 'wiki/Harbour.html');
+    for (const [line, path] of [[run.steps[0], 'notes.md'], [run.steps[1], 'wiki/Harbour.html']]) {
+      const written = [...run.ledger.written].filter(([, p]) => p === path).map(([word]) => word);
+      assert.ok(written.length >= 2, `${path}: more than one word, so a list that stops at the first shows`);
+      assert.deepEqual(line.match(/w[ABO]\d+[a-z]/g), written, line);
+    }
   });
 });

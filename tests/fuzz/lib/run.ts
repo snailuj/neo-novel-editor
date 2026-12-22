@@ -5,7 +5,7 @@ import path from 'node:path';
 import { edit, type Edit, type Mint } from './content.ts';
 import { DeviceCrash, type FaultKind, type Link } from './faults.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
-import { newLedger, note, type Counts, type Ledger } from './oracle.ts';
+import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
 import { openWorld, type Device, type Name, type World } from './world.ts';
@@ -69,13 +69,15 @@ export function writeText(file: string, text: string | null): void {
 
 export const mintFor = (run: Run, who: string): Mint => () => `w${who}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`;
 
-/** Plans one change of the file `p` under `root`, records its words and writes it. */
+/** Plans one change of the file `p` under `root`, records its words and writes it; returns its name and the words it added. */
 export function change(run: Run, file: string, p: string, who: string, plan: (before: string | null, mint: Mint) => Edit): string {
   const before = readText(file);
   const made = plan(before, mintFor(run, who));
   note(run.ledger, p, before, made.after);
   writeText(file, made.after);
-  return made.name;
+  const had = new Set(wordsIn(before ?? ''));
+  const added = wordsIn(made.after ?? '').filter((w) => !had.has(w));
+  return added.length ? `${made.name} +${added.join(',')}` : made.name;
 }
 
 /** One random edit of the device's copy of `p`, straight to the disk. */

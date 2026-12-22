@@ -9,7 +9,7 @@ const WORD = /w[ABO]\d+[a-z]/g;
 /** The other writer's words, who works in a clone of the server's remote. */
 const isOthers = (word: string) => word.startsWith('wO');
 
-const wordsIn = (text: string): string[] => text.match(WORD) ?? [];
+export const wordsIn = (text: string): string[] => text.match(WORD) ?? [];
 
 export interface Ledger {
   /** Every word any device wrote, with the file it was written to. */
