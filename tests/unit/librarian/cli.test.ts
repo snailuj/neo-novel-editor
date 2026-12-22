@@ -169,7 +169,6 @@ test('repair reports a fixable absolute dest and exits 1, writing nothing', () =
   assert.equal(got.code, 1);
   assert.equal(got.out, `dest absolute -> vault-relative: ${root}/lore/a.md -> lore/a.md\n`);
   assert.equal(readFileSync(path.join(root, '_meta/MANIFEST.jsonl'), 'utf8'), text);
-  assert.equal(run(['repair', '--vault', root, '--apply']).code, 2);
 });
 
 test('repair and verify are clean on a vault with no manifest', () => {

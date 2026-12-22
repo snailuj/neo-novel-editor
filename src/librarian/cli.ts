@@ -1,6 +1,6 @@
 // The librarian's command line: deterministic checks over a vault on disk. Ported from
 // hoard's cli.py, for the commands this port carries: lint, dangling, quotes, relink
-// (report only), verify, repair (report only), duplicates, check, and those of COMMANDS.
+// (report only), verify, duplicates, check, and those of COMMANDS.
 //
 //   npm run librarian -- <command> [--vault DIR] [--scheme FILE] [--layout hoard] ...
 //
@@ -9,10 +9,11 @@
 // source). HOARD_TIMING=1 times each command on stderr.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { loadManifest, manifestCommands } from './cli-manifest.ts';
 import { propertyCommands } from './cli-props.ts';
 import { tableCommands } from './cli-tables.ts';
 import { type Args, type Command, type Context, type Io, type Spec, UsageError, parseArgs } from './command.ts';
@@ -22,7 +23,7 @@ import { type LogRecord, getLogger, setLogSink } from './log.ts';
 import * as mf from './manifest.ts';
 import * as quotes from './quotes.ts';
 import * as relink from './relink.ts';
-import { DEFAULT_SCHEME, HOARD_LAYOUT, type Layout, type Scheme, schemeFrom } from './scheme.ts';
+import { DEFAULT_SCHEME, HOARD_LAYOUT, type Scheme, schemeFrom } from './scheme.ts';
 import { readText, readVault } from './vault-fs.ts';
 
 export type { Io } from './command.ts';
@@ -47,7 +48,6 @@ const SPECS: Record<string, Spec> = {
   quotes: {},
   verify: {},
   duplicates: {},
-  repair: { refused: { '--apply': 'repair reports only here; run hoard\'s librarian to rewrite the manifest' } },
   check: { values: ['--src', '--src-file'], required: ['--src'] },
   relink: {
     values: ['--scope', '--map-file'],
@@ -59,7 +59,7 @@ const SPECS: Record<string, Spec> = {
 };
 
 /** The commands that came after the first eight, by name; one with two words is two arguments. */
-const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands };
+const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands, ...manifestCommands };
 
 const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;
 
@@ -80,11 +80,6 @@ function loadScheme(file: string): Scheme {
 }
 
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
-
-function loadManifest(root: string, layout: Layout): mf.ManifestRecordV1[] {
-  const file = path.join(root, layout.manifestPath);
-  return existsSync(file) ? mf.parseManifest(readText(file)) : [];
-}
 
 const HEX40 = /^[0-9a-f]{40}$/;
 
@@ -177,24 +172,6 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
       const errors = timed('verify', () => mf.verify(loadManifest(root, layout), probe(root)));
       errors.forEach(print);
       return errors.length ? 1 : 0;
-    }
-    case 'repair': {
-      const vaultRoot = existsSync(root) ? realpathSync(root) : root;
-      const records = loadManifest(root, layout);
-      const { changes } = mf.repairRecords(records, vaultRoot);
-      for (const [old, fixed] of changes) print(`dest absolute -> vault-relative: ${old} -> ${fixed}`);
-      const stranded = mf.unrepairableDests(records, vaultRoot);
-      for (const dest of stranded) print(`dest absolute, NOT under ${vaultRoot} -- run repair on that checkout: ${dest}`);
-      if (!changes.length) {
-        if (stranded.length) {
-          log.info(`repair: ${stranded.length} record(s) need another checkout`);
-          return 1;
-        }
-        log.info(`repair: nothing to fix across ${records.length} record(s)`);
-        return 0;
-      }
-      log.info(`repair: ${changes.length} record(s) need fixing; this port reports only`);
-      return 1;
     }
     case 'duplicates': {
       for (const group of mf.duplicates(loadManifest(root, layout))) {
