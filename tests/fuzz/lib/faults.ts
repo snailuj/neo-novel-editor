@@ -23,7 +23,9 @@ export const BODIES = ['<html><body><h1>Refused</h1></body></html>', '{"message"
 export interface Link {
   online: boolean;
   /** Strikes the call that comes `after` further calls, once; with `on` or `path`, only calls of that name or about that file count. */
-  fault: { kind: FaultKind; after: number; on?: CallName; path?: string; answer?: Answer } | null;
+  fault: { kind: FaultKind; after: number; on?: CallName; path?: string; answer?: Answer; cut?: true } | null;
+  /** The line went with the call a `cut` fault struck: no other call gets through until the tick is over. */
+  cut: boolean;
   /** Stands between device and server for one file: every put of it gets this answer, until the wall is taken away. */
   wall: { path: string; answer(base: string | null): Answer } | null;
   /**
@@ -64,7 +66,7 @@ export interface Tally {
 /** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
-export const newLink = (): Link => ({ online: true, fault: null, wall: null, pause: null, died: null });
+export const newLink = (): Link => ({ online: true, cut: false, fault: null, wall: null, pause: null, died: null });
 export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0 });
 
 /** The fault that strikes this call, if any. */
@@ -73,6 +75,7 @@ function strike(link: Link, name: CallName, what: string | undefined): NonNullab
   if (!fault || (fault.on ?? name) !== name || (fault.path !== undefined && fault.path !== what)) return null;
   if (fault.after > 0) { fault.after -= 1; return null; }
   link.fault = null;
+  link.cut = fault.cut === true;
   return fault;
 }
 
@@ -115,7 +118,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
   }
   async function call<T>(name: CallName, run: (r: Remote) => Promise<T>, pause: Held | null = null, what?: string): Promise<T> {
     if (dead) return never();
-    if (!link.online) throw new SyncOffline('harness: offline');
+    if (!link.online || link.cut) throw new SyncOffline('harness: offline');
     const struck = strike(link, name, what);
     const fault = struck?.kind ?? null;
     if (fault === 'drop-before') { tally.dropBefore += 1; throw new SyncOffline('harness: the request was lost'); }
@@ -148,7 +151,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     // the rest too: a save carries its id
     put: (p, bytes, base, ...rest) => {
       const wall = link.wall;
-      if (dead || !link.online || wall?.path !== p) return call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p);
+      if (dead || !link.online || link.cut || wall?.path !== p) return call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p);
       tally.walled += 1;
       return behindProxy(real().url, wall.answer(base)).put(p, bytes, base, ...rest);
     },

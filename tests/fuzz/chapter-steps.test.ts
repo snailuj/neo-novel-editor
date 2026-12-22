@@ -109,7 +109,7 @@ test('a fault aimed at one file lets the calls about others through', limit, asy
     say(run, 'A writes two files');
     await viaStore(run, A, 'notes.md');
     await viaStore(run, A, 'wiki/Harbour.html');
-    A.link.fault = { kind: 'drop-before', after: 0, on: 'put', path: 'wiki/Harbour.html' };
+    A.link.fault = { kind: 'drop-before', after: 0, on: 'put', path: 'wiki/Harbour.html', cut: true };
     await runTick(run, A, true);
     assert.equal(run.world.tally.dropBefore, 1);
     assert.deepEqual(A.sync.pending(), ['wiki/Harbour.html']);

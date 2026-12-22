@@ -67,7 +67,7 @@ async function lostInsert(run: Run, d: Device, other: Device, path: string, gap:
     await other.sync.tick();
   }
   d.link.online = true;
-  d.link.fault = { kind: o.lose, after: 0, on: 'put' };
+  d.link.fault = { kind: o.lose, after: 0, on: 'put', cut: true };
   say(run, `${d.name} tick, the reply to its put lost (${o.lose})`);
   await runTick(run, d, false);
   return mine;

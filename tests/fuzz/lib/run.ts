@@ -127,9 +127,10 @@ export const chooseAnswer = (run: Run): Answer => ({ status: run.rng.pick(STATUS
 export function chooseFault(run: Run, p: number): Link['fault'] {
   if (!run.rng.chance(p)) return null;
   const kind = run.rng.pick<FaultKind>(['drop-before', 'drop-after', 'crash-after', 'proxy']);
-  return { kind, after: run.rng.int(6), ...(kind === 'proxy' ? { answer: chooseAnswer(run) } : {}) };
+  // a tick tries a lost call again by its end, unless the line has gone with it
+  return { kind, after: run.rng.int(6), ...(kind === 'proxy' ? { answer: chooseAnswer(run) } : {}), ...(run.rng.chance(0.5) ? { cut: true as const } : {}) };
 }
-export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}${fault.answer ? ` ${fault.answer.status}` : ''}` : '');
+export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}${fault.answer ? ` ${fault.answer.status}` : ''}${fault.cut ? ', the line gone' : ''}` : '');
 
 /** One tick. A crash fault ends the engine there; otherwise its index is saved if `save`, as its timer would. */
 export async function runTick(run: Run, d: Device, save: boolean): Promise<void> {
@@ -142,6 +143,7 @@ export async function runTick(run: Run, d: Device, save: boolean): Promise<void>
     return;
   } finally {
     d.link.fault = null;
+    d.link.cut = false;
     d.link.pause = null;
   }
   if (save) d.sync.saveIndex();

@@ -26,8 +26,9 @@ function chooseFault(run: Run, o: StateStep) {
   const code = o.code ?? run.rng.pick(['ENOSPC', 'EPERM'] as const);
   const under = o.under ?? run.rng.weighted({ saves: 70, state: 30 });
   const after = o.after ?? (under === 'state' ? run.rng.int(3) : 0);
-  // enough tries for the send and the step ahead of the commit; the server tries a rename refused EPERM eight times
-  const times = op === 'rename' && code === 'EPERM' ? 16 : 2;
+  // enough tries for the send, the device's second go in the same tick and the step ahead of the
+  // commit; the server tries a rename refused EPERM eight times
+  const times = op === 'rename' && code === 'EPERM' ? 24 : 3;
   return { mode: 'fail', op, under, code, after, times } as const;
 }
 

@@ -6,9 +6,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { listed, parseBook, startingBooks } from './lib/books.ts';
 import { edit } from './lib/content.ts';
+import { listFaults, note } from './lib/oracle.ts';
 import { rng } from './lib/rng.ts';
 import { applyEdit, changeOn, fileOf, newRun, readText, type Run } from './lib/run.ts';
-import { settle } from './lib/settle.ts';
+import { rest, settle } from './lib/settle.ts';
 import { stepOrigin, stepSync } from './lib/steps-git.ts';
 import type { Device } from './lib/world.ts';
 
@@ -83,13 +84,27 @@ test('a write from outside NEO and the other writer\'s commit keep the list too'
   });
 });
 
-test('a chapter whose list lost it shows at the settle', async () => {
+test('a chapter with no file shows at the settle', async () => {
+  await withRun(1, async (run) => {
+    const { A } = run.world.devices;
+    await changeOn(run, A, C1, () => ({ name: 'create', after: '<p>wA1q</p>' }));
+    note(run.ledger, C1, '<p>wA1q</p>', null, 'A');
+    fs.rmSync(fileOf(A, C1));
+    await settle(run);
+    assert.deepEqual(run.found.violations, ['Missing-Chapter step 1: c1 of book-a is listed and has no file']);
+  });
+});
+
+test('a chapter whose list lost it is listed again, but only once the devices have waited', async () => {
   await withRun(1, async (run) => {
     const { A } = run.world.devices;
     await changeOn(run, A, C1, () => ({ name: 'create', after: '<p>wA1q</p>' }));
     fs.writeFileSync(fileOf(A, LIST), Object.values(startingBooks())[0]);
+    await rest(run);
+    assert.deepEqual(listFaults(await run.world.serverFiles()).map((f) => f.name), ['Unlisted-Chapter']);
     await settle(run);
-    assert.deepEqual(run.found.violations, ['Unlisted-Chapter step 1: c1 of book-a has a file and is in no list']);
+    assert.deepEqual(run.found.violations, []);
+    assert.deepEqual(listOn(A).chapterOrder, ['c1']);
   });
 });
 

@@ -12,7 +12,7 @@ export interface LibrarianOps {
   pending(): number;
 }
 
-export function librarianOps(root: string, sync: Sync, log: Log): LibrarianOps {
+export function librarianOps(root: string, sync: Sync, log: Log, now?: () => number): LibrarianOps {
   const handlers = new Map<string, (payload: unknown) => unknown>();
   const host: ChannelHost = {
     handle: (channel, fn) => { handlers.set(channel, fn); },
@@ -21,7 +21,7 @@ export function librarianOps(root: string, sync: Sync, log: Log): LibrarianOps {
     paths: { library: () => root },
   };
   startMarks(host, { head: async () => null, wrote: () => {} });
-  const queue = createOpsQueue({ root, sync, remote: () => sync.remote(), log });
+  const queue = createOpsQueue({ root, sync, remote: () => sync.remote(), log, now });
   sync.setAfterPush((r) => queue.flush(r));
   return {
     async call(channel, payload) {

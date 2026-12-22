@@ -101,13 +101,13 @@ export async function sharedBook(run: Run, d: Device, book: string, n: number): 
   return chaptersOn(d, book);
 }
 
-/** One tick in which `path`'s call `on` is lost; false when there was no such call. */
+/** One tick in which the line goes at `path`'s call `on`, or at its answer, so nothing is tried again in it; false when there was no such call. */
 export async function tickLosing(run: Run, d: Device, kind: FaultKind, on: 'put' | 'remove', path: string, save: boolean): Promise<boolean> {
   d.link.online = true;
   const { tally } = run.world;
   const before = tally.dropBefore + tally.dropAfter;
   say(run, `${d.name} tick, ${kind === 'drop-before' ? 'its' : 'the answer to its'} ${on} of ${path} lost`);
-  d.link.fault = { kind, after: 0, on, path };
+  d.link.fault = { kind, after: 0, on, path, cut: true };
   await runTick(run, d, save);
   return tally.dropBefore + tally.dropAfter > before;
 }

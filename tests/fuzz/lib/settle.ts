@@ -10,6 +10,8 @@ import { listViolations, proposedDeletions, wordViolations } from './violations.
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
+/** Longer than the ten minutes a device leaves a chapter in no list before it lists it. */
+export const LONG_WAIT_MS = 11 * 60_000;
 
 /** A device's copy as the sync sees it: without the app store's own catalog and JSON spares. */
 export const copyOf = (d: Device): Files => new Map([...readFiles(d.root, ['.neo-sync', '_catalog.txt'])].filter(([p]) => !p.endsWith('.json.bak')));
@@ -55,14 +57,19 @@ async function check(run: Run): Promise<void> {
   found.kept = splitKept(verdict.deviceOnly, run.world.keptCopies());
 }
 
-/** Ends a stuck rebase, then: the devices to the server, the server with its remote, and back to the devices. */
+/**
+ * Ends a stuck rebase, then: the devices to the server, the server with its remote, and back to
+ * the devices. Then the devices' clock passes what they wait out, and they come to rest again.
+ */
 export async function settle(run: Run): Promise<void> {
   await endStuck(run);
   say(run, 'settle');
   const devices = Object.values(run.world.devices);
   const first = await rest(run);
   await run.world.sync();
-  if (!await rest(run) || !first) {
+  const second = await rest(run);
+  run.world.passTime(LONG_WAIT_MS);
+  if (!await rest(run) || !first || !second) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())} and ${d.ops.pending()} ops`).join(', ');
     run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);
   }

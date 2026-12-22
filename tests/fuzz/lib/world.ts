@@ -75,6 +75,8 @@ const expectedServerError = (msg: string, sticking: boolean): boolean =>
 
 /** Longer than any history, so no timer of an engine or a server ever fires by itself. */
 const NEVER_MS = 2 ** 31 - 1;
+/** Any time will do, so long as it is no time before the epoch. */
+const DEVICE_START_MS = Date.UTC(2027, 0, 1);
 const IDLE_SECONDS = 60;
 /** Far longer than a history's idle steps add up to, so the sync runs only when a step asks. */
 const SYNC_SECONDS = 100_000;
@@ -188,6 +190,10 @@ export interface World {
   /** Lets the server's idle commit run. */
   idle(): Promise<void>;
   serverSeq(): number;
+  /** Moves the devices' clock on. The server has a clock of its own, which only its own steps move. */
+  passTime(ms: number): void;
+  /** False: from now on the server is one from before the save ids. */
+  hearIds(on: boolean): void;
   /** The server's live files, as a client is given them. */
   serverFiles(): Promise<Files>;
   close(): Promise<void>;
@@ -195,6 +201,16 @@ export interface World {
 
 /** `saveIds` false: the server is one from before the save ids, which hears none. */
 export interface WorldOptions { saveIds?: boolean }
+
+/** The server as one from before the save ids: it hears none, and its answers name no `sent`, by which a device knows it has them. */
+const withoutIds = (r: Remote): Remote => ({
+  ...r,
+  async put(p, bytes, base) {
+    const out = await r.put(p, bytes, base);
+    if (out.ok) delete out.knowsIds;
+    return out;
+  },
+});
 
 export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
   const cleanups: (() => void)[] = [];
@@ -233,6 +249,10 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     return opened;
   };
   let host = await open();
+  // the devices' clock: only steps move it, so a history waits the same however slow the machine is
+  let time = DEVICE_START_MS;
+  let idsHeard = saveIds;
+  const now = () => time;
   const engines: { sync: Sync; isDead(): boolean }[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
@@ -248,12 +268,12 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message) && !askedFor(link, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const heard = (): Remote => { const r = real(); return saveIds ? r : { ...r, put: (p, bytes, base) => r.put(p, bytes, base) }; };
+    const heard = (): Remote => { const r = real(); return idsHeard ? r : withoutIds(r); };
     const remote = faultyRemote(heard, link, tally);
-    const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
+    const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS, now });
     markRefusedOps(sync, byOp);
     engines.push({ sync, isDead: remote.isDead });
-    return { sync, ops: librarianOps(root, sync, log) };
+    return { sync, ops: librarianOps(root, sync, log, now) };
   }
   function device(name: Name): Device {
     const root = tempDir(t, `neo-fuzz-${name}-`);
@@ -332,6 +352,8 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
       await host.time.advance(IDLE_SECONDS * 1000 + 1);
       await host.library.history.drained();
     }),
+    passTime(ms) { time += ms; },
+    hearIds(on) { idsHeard = on; },
     serverSeq: () => host.library.tree.currentSeq(),
     async serverFiles() {
       const live: Files = new Map();

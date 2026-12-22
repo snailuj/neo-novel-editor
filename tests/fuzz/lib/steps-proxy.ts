@@ -35,7 +35,7 @@ async function lostSend(run: Run, d: Device, o: RefusedStep, path: string): Prom
     await changeOn(run, d, path, () => ({ name: 'delete file', after: null }));
   }
   say(run, `${d.name} tick, the reply to its ${o.kind} lost`);
-  d.link.fault = fault;
+  d.link.fault = { ...fault, cut: true };
   await runTick(run, d, run.rng.chance(0.5));
 }
 
@@ -52,7 +52,7 @@ export async function stepRefused(run: Run, o: RefusedStep = {}): Promise<void> 
   for (let n = 0; n < tries; n += 1) {
     if (run.rng.chance(0.15)) { say(run, `${d.name} crashes and restarts`); crash(run, d); }
     say(run, `${d.name} tick, refused ${status}`);
-    d.link.fault = { kind: 'proxy', after: 0, on: kind, answer: { status, body: run.rng.pick(BODIES) } };
+    d.link.fault = { kind: 'proxy', after: 0, on: kind, answer: { status, body: run.rng.pick(BODIES) }, cut: true };
     await runTick(run, d, run.rng.chance(0.5));
   }
   run.events.refusedRetries += 1;
