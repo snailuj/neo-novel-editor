@@ -176,7 +176,7 @@ test('no run of relink writes a word twice: one <a> never takes in another', () 
       '<p>[[Sea Door]][[Sea Door]]</p>', mapped({ Gate: swap('Sea Door') })],
   ];
   for (const [was, now, more] of cases) {
-    const got = run('writing/w/Z.html', page(was), more);
+    const got = run('projects/w/Z.html', page(was), more);
     assert.equal(got.text, page(now), was);
     assert.deepEqual(got.notes, [], was);
   }
@@ -349,14 +349,71 @@ test('mapOnly touches mapped names alone', () => {
 // --- owners, bytes ----------------------------------------------------------------------
 
 test('a rewrite is the author\'s in writing/, sources/ and a human callout, else the librarian\'s', () => {
-  const words = '<p>[[Harbour]]</p>\n<blockquote data-callout="Human">\n<p>[[Harbour]]</p>\n<blockquote data-callout="note">[[Harbour]]</blockquote>\n</blockquote>\n<blockquote data-callout="librarian">[[Harbour]]</blockquote>';
+  const far = '<a href="old/Harbour.html">h</a>';
+  const words = `<p>${far}</p>\n<blockquote data-callout="Human">\n<p>${far}</p>\n<blockquote data-callout="note">${far}</blockquote>\n</blockquote>\n<blockquote data-callout="librarian">${far}</blockquote>`;
   const owners = (relpath: string) => run(relpath, page(words, '<meta name="topics" content="[[Harbour]]">\n')).rewrites.map((r) => r.owner);
   assert.deepEqual(owners('lore/X.html'), ['librarian', 'librarian', 'human-span', 'human-span', 'librarian']);
   assert.deepEqual(owners('writing/x.html'), ['librarian', 'author-body', 'author-body', 'author-body', 'author-body']);
   assert.deepEqual(owners('sources/x.html')[1], 'author-body');
   const only = (wanted: Owner[]) => run('lore/X.html', page(words), { owners: new Set(wanted) });
-  assert.equal(only(['human-span']).text, page(words.replace('<p>[[Harbour]]</p>\n<blockquote data-callout="note">[[Harbour]]', '<p><a href="Harbour.html">Harbour</a></p>\n<blockquote data-callout="note"><a href="Harbour.html">Harbour</a>')));
+  const near = '<a href="Harbour.html">h</a>';
+  assert.equal(only(['human-span']).text, page(words.replace(`<p>${far}</p>\n<blockquote data-callout="note">${far}`, `<p>${near}</p>\n<blockquote data-callout="note">${near}`)));
   assert.deepEqual(only(['librarian']).rewrites.map((r) => r.lineno), [5, 10]);
+});
+
+// The commit gate takes two changes to a line of the writer's: where an address leads, and the name a typed link targets.
+const THEIRS: [relpath: string, wrap: (words: string) => string][] = [
+  ['writing/x.html', (words) => `<p>${words}</p>`],
+  ['sources/x.html', (words) => `<p>${words}</p>`],
+  ['lore/X.html', (words) => `<blockquote data-callout="human">\n<p>${words}</p>\n</blockquote>`],
+];
+
+test('no run of relink turns a typed link in the writer\'s line into an <a>: it stays, and is said', () => {
+  const cases: [typed: string, said: string][] = [
+    ['[[Harbour]]', "[[Harbour]] is in the writer's line, so it stays typed; NEO's wiki pane shows it as a link as it is"],
+    ['[[lore/Storm Gate|the gate]]', "[[lore/Storm Gate|the gate]] is in the writer's line, so it stays typed; NEO's wiki pane shows it as a link as it is"],
+    ['[[The Quay]]', "[[The Quay]] is in the writer's line, so it stays typed; NEO does not show it as a link, since lore/Harbour.html has that name only as another: to link it, write [[Harbour|The Quay]] there by hand"],
+    ['[[chart.png]]', "[[chart.png]] is in the writer's line, so it stays typed; NEO does not show it as a link, since sources/chart.png is no HTML note"],
+  ];
+  for (const [relpath, wrap] of THEIRS) {
+    for (const [typed, said] of cases) {
+      for (const owners of [null, new Set<Owner>(['author-body', 'human-span'])]) {
+        const was = page(wrap(`By ${typed}, then.`));
+        const got = run(relpath, was, { owners });
+        assert.equal(got.text, was, `${relpath} ${typed}`);
+        assert.deepEqual(got.notes, [`${relpath}:${relpath.startsWith('lore') ? 6 : 5}: not rewritten: ${said}`], `${relpath} ${typed}`);
+      }
+    }
+  }
+});
+
+test('a rename in the writer\'s line changes a typed link\'s target or an address, and no word of theirs beside', () => {
+  const rename = mapped({ Gate: swap('Storm Gate', 'the Gate'), Quay: { name: 'Jetty', pipe: true }, Stair: swap('Sea Door') });
+  const cases: [from: string, to: string][] = [
+    ['[[Gate]]', '[[Storm Gate]]'],
+    ['[[Gate|Gate]]', '[[Storm Gate|Gate]]'],
+    ['[[ Gate |the <em>gate</em>]]', '[[ Storm Gate |the <em>gate</em>]]'],
+    ['[[Gate#Hinge]]', '[[Storm Gate#Hinge]]'],
+    ['[[Gate|]]', '[[Storm Gate|]]'],
+    ['![[Gate|300]]', '![[Storm Gate|300]]'],
+    ['[[Stair]]', '[[Sea Door]]'],
+    ['[[Quay]]', '[[Jetty|Quay]]'],
+    ['[[Quay#Hinge]]', '[[Jetty#Hinge|Hinge]]'],
+    ['<a href="Gate.html">Gate</a>', '<a href="../lore/Storm%20Gate.html">Gate</a>'],
+    ['<a href="Harbour.md">h</a>', '<a href="../lore/Harbour.html">h</a>'],
+  ];
+  for (const [relpath, wrap] of THEIRS.slice(0, 2)) {
+    for (const [from, to] of cases) assert.equal(run(relpath, page(wrap(from)), rename).text, page(wrap(to)), `${relpath} ${from}`);
+  }
+  const span = '<blockquote data-callout="human">\n<p>[[Gate]] <a href="Gate.html">Gate</a></p>\n</blockquote>\n<p>[[Gate]]</p>';
+  assert.equal(body(span, rename).text,
+    '<blockquote data-callout="human">\n<p>[[Storm Gate]] <a href="Storm%20Gate.html">Gate</a></p>\n</blockquote>\n<p><a href="Storm%20Gate.html">the Gate</a></p>');
+  const kept = run('writing/x.html', page('<p><a href="Gate.html">Gate</a></p>\n<p><a href="Stair.html">door</a></p>'), rename);
+  assert.equal(kept.text, page('<p><a href="../lore/Storm%20Gate.html">Gate</a></p>\n<p><a href="Stair.html">door</a></p>'));
+  assert.deepEqual(kept.notes, [
+    "writing/x.html:5: the words Gate keep the old name: they are in the writer's line",
+    'writing/x.html:6: not rewritten: <a href="Stair.html"> leads to a page nobody has made, and a typed link in its place would change the writer\'s line; edit it by hand',
+  ]);
 });
 
 test('every other byte stays, and a second run finds nothing', () => {

@@ -196,7 +196,8 @@ test('relink --apply swaps a renamed page, within its scope', () => {
   assert.equal(read(root, 'writing/w.html'), html('<p>[[Gate|the gate]]</p>'));
   const his = run(['relink', '--vault', root, '--apply', '--map-only', '--map', 'Gate=Sea Door', '--scope', 'author'], root);
   assert.ok(his.out.includes('[author-body]'), his.out);
-  assert.equal(read(root, 'writing/w.html'), html('<p><a href="../lore/Sea%20Door.html">the gate</a></p>'));
+  // the writer's line: the typed link's target is swapped, and it stays typed
+  assert.equal(read(root, 'writing/w.html'), html('<p>[[Sea Door|the gate]]</p>'));
 });
 
 test('relink --apply follows a chain of renames in one run, and refuses a circle as a usage error', () => {

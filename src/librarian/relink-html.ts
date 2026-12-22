@@ -163,6 +163,10 @@ interface Typed {
   piped: boolean;
   words: string;
   wordsAt: number;
+  /** Where the target's and the anchor's own bytes are, and where the closing brackets start. */
+  name: [from: number, to: number];
+  hash: [from: number, to: number] | null;
+  shut: number;
   /** Why the markup around it stops a rewrite, or null. */
   stuck: string | null;
 }
@@ -208,7 +212,15 @@ function typedAt(html: string, m: RegExpExecArray, { text, from, to }: ReturnTyp
     wordsAt += words.length - words.trimStart().length;
     words = words.trim();
   }
-  return { at, end, embed: embed!, target: target!, anchor, piped, words, wordsAt, stuck: stuckBy(html, at, end, wordsAt, words) };
+  const place = (group: string) => {
+    const [s, e] = m.indices!.groups![group]!;
+    return [from[s]!, to[e - 1]!] as [number, number];
+  };
+  return {
+    at, end, embed: embed!, target: target!, anchor, piped, words, wordsAt,
+    name: place('target'), hash: anchor ? place('anchor') : null, shut: from[last - 1]!,
+    stuck: stuckBy(html, at, end, wordsAt, words),
+  };
 }
 
 /** Every link typed in the note's text: none in code, pre, a comment, an attribute or another link. */
@@ -296,6 +308,8 @@ interface Pending extends Edit {
 interface Work extends HtmlOptions {
   relpath: string;
   html: string;
+  /** Whether a place is in a line of the writer's, where the commit gate takes no change but an address or a typed target. */
+  theirs: (at: number) => boolean;
   pending: Pending[];
   notes: string[];
 }
@@ -343,6 +357,10 @@ function reword(words: string, to: string): string | null {
 function newWords(work: Work, words: string, old: string, anchor: string, target: Target, at: number): string {
   const to = renamed(words, old, anchor, target);
   if (to === null) return words;
+  if (work.theirs(at)) {
+    work.notes.push(`${work.relpath}:${lineOf(work.html, at)}: the words ${words} keep the old name: they are in the writer's line`);
+    return words;
+  }
   const got = reword(words, to);
   if (got === null) work.notes.push(`${work.relpath}:${lineOf(work.html, at)}: the words ${words} keep the old name: markup splits it`);
   return got ?? words;
@@ -362,17 +380,36 @@ function typedForm(embed: string, name: string, words: string, piped: boolean): 
 const anchorTag = (work: Work, page: string, anchor: string, words: string) =>
   `<a href="${escapeAttr(hrefTo(work.relpath, page, anchor))}">${words}</a>`;
 
+/** A typed link in the writer's line under a map: its target swapped, a merged name piped to what it showed, every other byte kept. */
+function retargeted(work: Work, t: Typed, target: Target): void {
+  const [from, to] = t.name;
+  const shown = t.hash && t.anchor.startsWith('#') ? work.html.slice(t.hash[0] + 1, t.hash[1]) : work.html.slice(from, t.hash?.[1] ?? to);
+  const pipe = target.pipe && !t.embed && !work.html.slice(t.hash?.[1] ?? to, t.shut).includes('|') ? `|${shown}` : '';
+  const next = work.html.slice(t.at, from) + escapeHtml(target.name) + work.html.slice(to, t.shut) + pipe + work.html.slice(t.shut, t.end);
+  const read = typedLinks(next)[0];
+  if (!read || read.end !== next.length) return leave(work, t.at, work.html.slice(t.at, t.end), 'cannot take the new name; edit it by hand');
+  const renames = t.embed ? wordsChange(work.html.slice(t.at, t.end), next) : wordsChange(t.words, read.words);
+  work.pending.push({ at: t.at, end: t.end, next, renames, where: 'body' });
+}
+
+/** What to say of a typed link left in the writer's line: whether NEO shows it as a link, by the page's own name. */
+function keptTyped(t: Typed, page: string): string {
+  const stays = "is in the writer's line, so it stays typed";
+  if (!page.endsWith('.html')) return `${stays}; NEO does not show it as a link, since ${page} is no HTML note`;
+  if (key(page) === key(t.target)) return `${stays}; NEO's wiki pane shows it as a link as it is`;
+  return `${stays}; NEO does not show it as a link, since ${page} has that name only as another: to link it, write [[${pageName(page)}|${textOf(t.words)}]] there by hand`;
+}
+
 function typedMapped(work: Work, t: Typed, target: Target): void {
   const found = work.find(target.name);
   const raw = work.html.slice(t.at, t.end);
   if (found.why === 'ghost') return leave(work, t.at, raw, REFUSALS.ghost);
+  if (found.why === 'contested' || found.why === 'outside') leave(work, t.at, `[[${target.name}]]`, REFUSALS[found.why]);
+  if (work.theirs(t.at)) return retargeted(work, t, target);
   const words = newWords(work, t.words, t.target, t.anchor, target, t.at);
   let next: string;
   if (found.page !== undefined && !t.embed) next = anchorTag(work, found.page, t.anchor, words);
-  else {
-    if (found.why === 'contested' || found.why === 'outside') leave(work, t.at, `[[${target.name}]]`, REFUSALS[found.why]);
-    next = typedForm(t.embed, target.name + t.anchor, words, t.embed ? t.piped : true);
-  }
+  else next = typedForm(t.embed, target.name + t.anchor, words, t.embed ? t.piped : true);
   // an embed is shown as typed, so retargeting it changes the words it is
   const renames = t.embed ? wordsChange(raw, next) : wordsChange(t.words, words);
   work.pending.push({ at: t.at, end: t.end, next, renames, where: 'body' });
@@ -387,6 +424,7 @@ function typedLink(work: Work, t: Typed): void {
   if (t.embed) return leave(work, t.at, raw, 'is an embed, which no link stands for');
   const found = work.find(t.target);
   if (found.page !== undefined) {
+    if (work.theirs(t.at)) return leave(work, t.at, raw, keptTyped(t, found.page));
     work.pending.push({ at: t.at, end: t.end, next: anchorTag(work, found.page, t.anchor, t.words), where: 'body' });
   } else if (found.why !== 'none') leave(work, t.at, raw, REFUSALS[found.why]);
 }
@@ -463,6 +501,7 @@ function addressLink(work: Work, a: Element): void {
     return;
   }
   if (!target || found.why !== 'none') return leave(work, a.at, open, REFUSALS[found.why]);
+  if (work.theirs(a.at)) return leave(work, a.at, open, "leads to a page nobody has made, and a typed link in its place would change the writer's line; edit it by hand");
   const typed = backToTyped(work, a, link, target, words);
   if (typed) work.pending.push(typed);
   else leave(work, a.at, open, 'cannot be written as a typed link; edit it by hand');
@@ -536,7 +575,7 @@ function topics(work: Work): void {
 // ---- one note ----------------------------------------------------------------------------
 
 /** Whose words a rewrite at `at` sits in. */
-function ownerOf(relpath: string, html: string, layout: Layout): (p: Pending) => Owner {
+function ownerOf(relpath: string, html: string, layout: Layout): (p: Pick<Pending, 'where' | 'at'>) => Owner {
   const human = elements(html, new Set(['blockquote']))
     .filter((e) => attribute(e.attrs, 'data-callout')?.raw.toLowerCase() === 'human');
   const authorBody = startsWithAny(relpath, layout.authorBodyDirs);
@@ -553,12 +592,13 @@ function ownerOf(relpath: string, html: string, layout: Layout): (p: Pending) =>
  * stays. Throws where a rewrite would change what a reader sees other than by a map.
  */
 export function rewriteHtml(relpath: string, html: string, options: HtmlOptions): Rewritten {
-  const work: Work = { ...options, relpath, html, pending: [], notes: [] };
+  const owner = ownerOf(relpath, html, options.layout ?? HOARD_LAYOUT);
+  const theirs = (at: number) => owner({ where: 'body', at }) !== 'librarian';
+  const work: Work = { ...options, relpath, html, theirs, pending: [], notes: [] };
   topics(work);
   typedLinks(html).forEach((t) => typedLink(work, t));
   elements(html, new Set(['a'])).forEach((a) => addressLink(work, a));
 
-  const owner = ownerOf(relpath, html, options.layout ?? HOARD_LAYOUT);
   const kept = work.pending.filter((p) => options.owners?.has(owner(p)) ?? true).sort((a, b) => a.at - b.at);
   if (!kept.length) return { text: html, rewrites: [], notes: work.notes };
   assertSameWords(html, kept, relpath);
