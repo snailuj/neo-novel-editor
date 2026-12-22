@@ -337,3 +337,19 @@ test('an op the server keeps putting off holds the queue but not the pull', asyn
   await d.sync.tick();
   assert.equal(d.logs.filter((l) => /409 busy/.test(l)).length, 1, `logged once: ${d.logs.join(' | ')}`);
 });
+
+// Rule: the server's copy that ends a hold never replaces words written to that file from outside the store meanwhile.
+test('an edit made outside the store to a held file outlives the op that held it', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'p', text: 'queued' });
+  const file = path.join(d.root, 'notes', 'p.json');
+  fs.writeFileSync(file, JSON.stringify({ notes: [{ id: 'hand', text: 'typed outside', replies: [] }] }));
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  const here = fs.readFileSync(file, 'utf8');
+  const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
+  assert.ok([here, ...kept].some((x) => x.includes('typed outside')), `the outside words survive: ${here} | ${kept.join(' | ')}`);
+});
