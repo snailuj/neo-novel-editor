@@ -31,6 +31,7 @@ test('each write method journals everything it changed before it resolves', asyn
   steps.push(['removeSnapshot', () => store.removeSnapshot(id, 'snap-1')]);
   steps.push(['writeJSON', () => store.writeJSON(id, 'sidecar.json', { a: 1 })]);
   steps.push(['writePainting', () => store.writePainting(id, { buffer: new Uint8Array([1, 2, 3]), ext: 'png', art: {} })]);
+  steps.push(['keepUnsaved', () => store.keepUnsaved(id, 'ch-a', '<p>refused words</p>')]);
   steps.push(['deleteChapter', () => store.deleteChapter(id, 'ch-a')]);
   steps.push(['duplicateBook', () => store.duplicateBook(id, 'Copy')]);
   steps.push(['writeLibrary', async () => store.writeLibrary({ ...(await store.readLibrary()), firstRunDone: true })]);
@@ -146,4 +147,15 @@ test('where the window and another device changed one library value, the window 
   assert.equal(clash.path, 'library.json');
   assert.match(clash.code ?? '', /spellLanguage/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, ...clash.kept!.split('/')), 'utf8')).spellLanguage, 'de');
+});
+
+// Rule: words kept after a refused save travel to the server like any file, outside every book and page tree.
+test('words kept in Unsaved/ are journalled to go up, and are no chapter of any book', async () => {
+  const { sync, store } = synced();
+  await store.open();
+  const book = await store.createBook({ title: 'Kept' });
+  const where = await store.keepUnsaved(book.id, 'c1', '<p>refused words</p>');
+  assert.match(where, /^Unsaved\//);
+  assert.ok(sync.pending().includes(where));
+  assert.deepEqual((await store.readBookMeta(book.id))!.chapterOrder ?? [], []);
 });

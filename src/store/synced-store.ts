@@ -61,6 +61,8 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     chapterStamps: (bookId) => local.chapterStamps(bookId),
     readChapter: (bookId, chapterId) => local.readChapter(bookId, chapterId),
     writeChapter: (bookId, chapterId, html, expected) => onBook(bookId, () => local.writeChapter(bookId, chapterId, html, expected)),
+    // words a refused save left only in the window: they go up too, so they outlast this device
+    keepUnsaved: (bookId, chapterId, html) => sync.write(['Unsaved'], () => local.keepUnsaved(bookId, chapterId, html)),
     deleteChapter: (bookId, chapterId) => onBook(bookId, () => local.deleteChapter(bookId, chapterId)),
 
     readAux: (bookId, name) => local.readAux(bookId, name),
