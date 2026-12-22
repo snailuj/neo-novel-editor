@@ -50,9 +50,9 @@ export function mergeList(base: Uint8Array | null, server: Uint8Array, local: Ui
   return { bytes: JSON.stringify(value) === JSON.stringify(s) ? Buffer.from(server) : bytesOf(value), conflicts: conflicts.filter((c) => !VOLATILE.test(c)), doubted };
 }
 
-/** The chapters a book.json lists. */
-export function chaptersOf(book: Uint8Array): string[] { return idsOf(parse(book)); }
-const idsOf = (v: Json): string[] => (isObject(v) && Array.isArray(v.chapterOrder) ? v.chapterOrder.filter((c): c is string => typeof c === 'string') : []);
+/** The chapters a book.json lists, and those it names as taken out. */
+export function chaptersOf(book: Uint8Array): { ids: string[]; removed: string[] } { const b = parse(book); return { ids: idsOf(b), removed: idsOf(b, 'removedChapters') }; }
+const idsOf = (v: Json, key = 'chapterOrder'): string[] => { const list = isObject(v) ? v[key] : null; return Array.isArray(list) ? list.filter((c): c is string => typeof c === 'string') : []; };
 
 /** The book.json that lists a chapter file, and the chapter's id; null for any other path. */
 export function listedIn(p: string): { list: string; id: string } | null {
