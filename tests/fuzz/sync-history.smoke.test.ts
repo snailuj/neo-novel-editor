@@ -17,7 +17,8 @@ test('seeds 1 to 5 run to their final settle, and between them reach clashes and
     assert.equal(r.ok, r.violations.length === 0);
   }
   const total = (key: keyof Result['events']) => results.reduce((n, r) => n + r.events[key], 0);
-  assert.ok(total('merged') + total('stale') > 0, 'no history clashed');
+  assert.ok(total('merged') > 0, 'no stale send was merged by the server');
+  assert.ok(total('stale') > 0, 'no stale send was refused');
   assert.ok(total('crashes') > 0, 'no history crashed a device');
 });
 
