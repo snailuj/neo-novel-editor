@@ -48,7 +48,7 @@ test('a save a proxy keeps refusing for its size gives way to the smaller text t
 test('text that takes the place of a save which landed after all is no clash', async (t) => {
   const { a, b, net } = await behindProxy(t);
   await a.write(FILE, '<p>start</p>'); await ticks(1, a, b);
-  net.rule = async (r, send) => { if (r.method !== 'PUT' || !r.body.includes('old')) return undefined; await send(); return page(502); };
+  net.rule = async (r, send) => { if (r.method !== 'PUT' || !r.body.includes('old')) return undefined; await send(); return page(403); };
   await a.write(FILE, '<p>old</p>'); await ticks(3, a);
   await a.write(FILE, '<p>newer</p>'); await ticks(3, a, b);
   same(a, b);
@@ -59,7 +59,7 @@ test('text that takes the place of a save which landed after all is no clash', a
 test('text that takes the place of a save another device undid is a clash, not a silent overwrite', async (t) => {
   const { a, b, net } = await behindProxy(t);
   await a.write(FILE, '<p>start</p>'); await ticks(1, a, b);
-  net.rule = async (r, send) => { if (r.method !== 'PUT' || !r.body.includes('old')) return undefined; await send(); return page(502); };
+  net.rule = async (r, send) => { if (r.method !== 'PUT' || !r.body.includes('old')) return undefined; await send(); return page(403); };
   await a.write(FILE, '<p>old</p>'); await ticks(3, a);
   await a.write(FILE, '<p>newer</p>');
   await ticks(1, b); await b.write(FILE, '<p>start</p>'); await ticks(1, b);
@@ -67,6 +67,40 @@ test('text that takes the place of a save another device undid is a clash, not a
   same(a, b);
   const everywhere = [b.read(FILE), ...a.clashes().map(([, , text]) => text)];
   for (const text of ['<p>start</p>', '<p>newer</p>']) assert.ok(everywhere.includes(text), `${text} is kept`);
+});
+
+test('a save whose first answer was lost never gives way, however often it is refused after, also over a restart', async (t) => {
+  for (const restart of [false, true]) {
+    const { a, b, net } = await behindProxy(t);
+    await a.write(FILE, '<p>start</p>'); await ticks(1, a, b);
+    let tries = 0;
+    net.rule = async (r, send) => { if (r.method !== 'PUT') return undefined; tries += 1; if (tries > 1) return page(403); await send(); return page(502); };
+    await a.write(FILE, '<p>landed</p>'); await ticks(1, a);
+    if (restart) a.crash();
+    await ticks(4, a);
+    await a.remove(FILE); await ticks(1, a);
+    net.rule = null;
+    await ticks(3, a, b);
+    same(a, b);
+    assert.ok(tries >= 5);
+    assert.equal(b.read(FILE), null, 'the delete is of the version that landed');
+  }
+});
+
+test('a save made with no server to reach, then refused for its size, gives way, also over a restart', async (t) => {
+  for (const restart of [false, true]) {
+    const { a, b, net } = await behindProxy(t);
+    await a.write(FILE, '<p>start</p>'); await ticks(1, a, b);
+    net.rule = () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }); };
+    await a.write(FILE, `<p>start</p><img src="${'x'.repeat(2000)}">`); await a.sync.push();
+    net.rule = (r) => (r.method === 'PUT' && r.body.length > 1000 ? page(413) : undefined);
+    await ticks(1, a);
+    if (restart) a.crash();
+    await ticks(3, a);
+    await a.write(FILE, '<p>no picture</p>'); await ticks(3, a, b);
+    same(a, b);
+    assert.equal(b.read(FILE), '<p>no picture</p>');
+  }
 });
 
 test('a delete made after a save that keeps being refused goes out', async (t) => {

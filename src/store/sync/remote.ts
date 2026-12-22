@@ -33,10 +33,13 @@ export interface Remote {
 export class SyncOffline extends Error {
   /** The answer was about every file for now, not this one. */
   readonly whole: boolean;
-  constructor(message: string, { whole = false, ...options }: { cause?: unknown; whole?: boolean } = {}) {
+  /** The request was turned away, or found nobody to send it to: a save it carried cannot be on the server. */
+  readonly refused: boolean;
+  constructor(message: string, { whole = false, refused = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
+    this.refused = refused;
   }
 }
 
@@ -46,6 +49,9 @@ export interface RemoteOptions {
   timeoutMs?: number;
   fetch?: typeof fetch;
 }
+
+/** `fetch` failed before there was a connection. */
+const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -62,9 +68,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
-      throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
+      throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
-    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true });
+    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true });
     if (res.status >= 500) {
       const text = await res.text().catch(() => '');
       // the library is held as a whole while the server's git is stuck: no other file will do better

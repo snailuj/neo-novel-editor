@@ -533,7 +533,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** A refusal the server will give every time; any other 4xx (a proxy's 401, a 429) is retried later. */
   function permanent(out: Refused): boolean {
     if (PERMANENT.has(out.code)) return true;
-    throw new SyncOffline(`${out.status} ${out.code}: sending again later`);
+    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true });
   }
 
   function settle(): void {
@@ -564,9 +564,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
       const open = journal.openSave(p);
       if (open) {
-        // one that keeps failing (too big for a proxy, say) gives way to newer text on the same base
+        // one that keeps being refused (too big for a proxy, say) gives way to newer text on the same base
         const newer = entry.id > open.upTo && (entry.op === 'delete' || !holds(p, open.version));
-        const bytes = newer && unsent.fails(p) >= GIVE_UP_AFTER ? null : savedBytes(p, open);
+        const bytes = newer && open.refused && unsent.fails(p) >= GIVE_UP_AFTER ? null : savedBytes(p, open);
         if (bytes) return { op: 'put', path: p, upTo: open.upTo, base: open.base, bytes, key: open.key, again: true, seq: open.seq, over: open.over };
         journal.unsent(p);
         gaveUp = open;
@@ -747,10 +747,27 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
 
+  /** Sends a save. One that stays open notes whether every try so far was refused: only then is it surely not on the server. */
+  async function put(r: Remote, job: Job & { op: 'put' }): Promise<PutResult> {
+    try {
+      const out = await r.put(job.path, job.bytes, job.base, job.key);
+      if (!out.ok && out.code !== 'stale' && out.code !== 'key_reused') permanent(out);
+      return out;
+    } catch (err) {
+      await lock(() => {
+        const open = journal.openSave(job.path);
+        if (open?.key !== job.key) return;
+        const refused = err instanceof SyncOffline && err.refused && (!job.again || open.refused === true);
+        if (refused !== (open.refused === true)) journal.sending(job.path, { ...open, refused: refused || undefined });
+      });
+      throw err;
+    }
+  }
+
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
-      const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await r.put(p, job.bytes, job.base, job.key);
+      const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await put(r, job);
       if (out.ok) await saved(r, job, out);
       else {
         // `permanent` throws for an answer that is not final, and the save stays open
