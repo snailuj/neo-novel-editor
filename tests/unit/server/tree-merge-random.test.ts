@@ -1,64 +1,83 @@
-// Rule: a save sent again after a lost answer never changes the file again, whatever another
-// device wrote in between, and whatever the first send could not put in the file is kept
-// aside or refused. Checked on random saves of one-word paragraphs from a tiny vocabulary,
-// so repeats, and changes that cancel out, are common.
+// Rule: over any run of saves, lost answers, repeats, restarts and other devices' writes, a
+// device that follows port-plan/holiday-review/save-id.md never has a save applied twice, and
+// a save that is answered as in holds both sides' changes exactly once. Checked on random
+// one-word paragraphs from a small vocabulary, so repeats and changes that cancel are common.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ApiError } from '../../../server/errors.ts';
-import type { PutResult } from '../../../server/tree.ts';
-import { openTestTree, tempHoard } from './hoard.ts';
+import type { SaveResult } from '../../../server/tree.ts';
+import { type Hoard, openTestTree, tempHoard } from './hoard.ts';
 
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
-}
+const WORDS = [...'abcdefgh'];
+const html = (list: string[]) => Buffer.from(list.map((w) => `<p>${w}</p>`).join(''));
+const times = (list: string[], w: string) => list.filter((x) => x === w).length;
 
-test('a merged save sent again leaves the file as it stands, whatever was written since', async (t) => {
+test('random saves with lost answers and typing meanwhile hold each change once, or are refused with nothing moved', async (t) => {
   const h = tempHoard(t);
-  const { tree } = await openTestTree(h);
-  const seen = { merged: 0, refused: 0, backToBase: 0 };
-  for (let seed = 1; seed <= 500; seed += 1) {
-    const r = rng(seed);
+  const seen = { plain: 0, merged: 0, refused: 0, repeats: 0, typedOn: 0 };
+  // Four servers at once, each with its own library and state, to keep the run short.
+  await Promise.all([1, 2, 3, 4].map((n) => seeds({ ...h, library: `library${n}`, state: `${h.state}${n}` }, n, seen)));
+  assert.ok(Object.values(seen).every((n) => n > 60), JSON.stringify(seen));
+});
+
+async function seeds(h: Hoard, first: number, seen: Record<'plain' | 'merged' | 'refused' | 'repeats' | 'typedOn', number>): Promise<void> {
+  let { tree } = await openTestTree(h);
+  for (let seed = first; seed <= 600; seed += 4) {
+    let state = seed;
+    const r = () => { state = (state * 1664525 + 1013904223) >>> 0; return state / 2 ** 32; };
     const pick = (n: number) => Math.floor(r() * n);
     const mutate = (list: string[]) => {
       const out = [...list];
       for (let n = 1 + pick(2); n > 0; n -= 1) {
         const i = pick(out.length + 1);
-        if (r() < 0.5) out.splice(i, 0, 'xyz'[pick(3)]); else out.splice(i, 1);
+        if (r() < 0.6) out.splice(i, 0, WORDS[pick(WORDS.length)]); else out.splice(i, 1);
       }
       return out;
     };
-    const html = (list: string[]) => Buffer.from(`<h2>T</h2>${list.map((w) => `<p>${w}</p>`).join('')}`);
     const p = `book-b1/chapters/r${seed}.html`;
-    const onDisk = () => readFileSync(path.join(h.repo, 'library', p), 'utf8');
-    const send = (bytes: Buffer, ifMatch: string): Promise<PutResult | ApiError> => tree.put(p, bytes, { ifMatch })
-      .catch((e) => { if (e instanceof ApiError && e.code === 'stale') return e; throw e; });
+    const file = () => [...readFileSync(path.join(h.repo, h.library, p), 'utf8').matchAll(/<p>(.)<\/p>/g)].map((m) => m[1]);
+    let ids = 0;
+    const other = async (list: string[]) => { await tree.put(p, html(list), { ifMatch: (await tree.read(p)).version }); };
 
-    const base = Array.from({ length: 1 + pick(3) }, () => 'xyz'[pick(3)]);
-    const v0 = (await tree.put(p, html(base), { ifNoneMatch: '*' })).version;
-    const v1 = (await tree.put(p, html(mutate(base)), { ifMatch: v0 })).version;
-    if (v1 === v0) continue; // the server side changed nothing, so the save below is no merge
-    const before = onDisk();
-    const offline = html(mutate(base));
-    const first = await send(offline, v0);
-    if (first instanceof ApiError) { seen.refused += 1; assert.equal(onDisk(), before, `seed ${seed}: refused, yet the file moved`); }
-    else if (first.merged) seen.merged += 1;
-    else continue; // both sides made the same file
+    let text = Array.from({ length: 2 + pick(5) }, () => WORDS[pick(WORDS.length)]);
+    let version = (await tree.put(p, html(text), { ifNoneMatch: '*' })).version;
+    const history = [text];
+    for (let step = 0; step < 3; step += 1) {
+      const start = text;
+      if (r() < 0.6) await other(mutate(file()));
+      const mine = mutate(start);
+      const before = file();
+      const save = { ifMatch: version, device: 'laptop', saveId: `s${seed}-${ids += 1}` };
+      const send = (): Promise<SaveResult | ApiError> => tree.put(p, html(mine), save).catch((e) => { if (e instanceof ApiError && e.code === 'stale') return e; throw e; });
+      const label = `seed ${seed} step ${step}: base ${start} server ${before} offline ${mine}`;
 
-    // Half the time another device writes in between, often putting the file back as the base was.
-    if (r() < 0.5) {
-      const now = (await tree.read(p)).version;
-      await tree.put(p, html(r() < 0.5 ? base : mutate(base)), { ifMatch: now });
+      let answer = await send();
+      const after = file();
+      if (answer instanceof ApiError) {
+        seen.refused += 1;
+        assert.deepEqual(after, before, `${label}: refused, yet the file moved`);
+        break; // the device keeps its copy aside and starts again from the server's
+      }
+      seen[answer.merged ? 'merged' : 'plain'] += 1;
+      // One side alone changed it, or both did: every word counts what each side added and took.
+      for (const w of WORDS) assert.equal(times(after, w), answer.merged ? times(before, w) + times(mine, w) - times(start, w) : times(mine, w), `${label} gives ${after}: ${w}`);
+
+      if (r() < 0.6) {
+        // The answer is lost. Others write, often an older text; the server may restart; the save goes out again.
+        if (r() < 0.7) await other(r() < 0.6 ? history[pick(history.length)] : mutate(file()));
+        if (r() < 0.1) { await tree.close(); ({ tree } = await openTestTree(h)); }
+        const between = file();
+        answer = await send();
+        seen.repeats += 1;
+        assert.deepEqual(file(), between, `${label} then ${between}: sent again, it changed the file`);
+        assert.ok(!(answer instanceof ApiError), `${label}: a save that is in was refused when sent again`);
+      }
+      history.push(mine);
+      if (answer.merged && r() < 0.5) { text = mine; version = answer.sent; seen.typedOn += 1; } // typed on meanwhile
+      else { text = file(); version = (await tree.read(p)).version; }
     }
-    const between = onDisk();
-    if (between === html(base).toString()) seen.backToBase += 1;
-    if (between === offline.toString()) continue;
-    const again = await send(offline, v0);
-    if (first instanceof ApiError) continue; // never saved, so this is its first save: nothing to repeat
-    assert.equal(onDisk(), between, `seed ${seed}: base ${html(base)} server ${before} offline ${offline} then ${between}: the second send changed the file (${JSON.stringify(again)})`);
   }
-  assert.ok(seen.merged > 150 && seen.backToBase > 30, JSON.stringify(seen));
   await tree.close();
-});
+}

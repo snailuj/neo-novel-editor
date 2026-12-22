@@ -5,7 +5,7 @@ import { ApiError } from './errors.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { checkPath } from './paths.ts';
-import type { Tree } from './tree.ts';
+import type { Preconditions, Tree } from './tree.ts';
 
 export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools }
 
@@ -41,11 +41,18 @@ function etag(value: string | string[] | undefined): string | undefined {
   return value.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
-function preconditions(req: IncomingMessage): { ifMatch?: string; ifNoneMatch?: string; device?: string } {
+function preconditions(req: IncomingMessage): Preconditions {
   const none = req.headers['if-none-match'];
   if (none !== undefined && none !== '*') throw new ApiError('bad_header', 400, 'If-None-Match accepts only *');
   const device = req.headers['x-neo-device'];
-  return { ifMatch: etag(req.headers['if-match']), ifNoneMatch: none, ...(typeof device === 'string' && device !== '' ? { device } : {}) };
+  const saveId = req.headers['idempotency-key'];
+  if (saveId !== undefined && (typeof saveId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(saveId))) {
+    throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+  }
+  return {
+    ifMatch: etag(req.headers['if-match']), ifNoneMatch: none, ...(saveId === undefined ? {} : { saveId }),
+    ...(typeof device === 'string' && device !== '' ? { device } : {}),
+  };
 }
 
 function decodePath(rest: string): string {
@@ -110,7 +117,7 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     if (method === 'PUT') {
       const pre = preconditions(req);
       const result = await tree.put(p, await readBody(req, limit), pre);
-      return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
+      return { status: 200, json: result, headers: result.version === null ? {} : { ETag: `"${result.version}"` } };
     }
     if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match'])) };
     throw methodNotAllowed();

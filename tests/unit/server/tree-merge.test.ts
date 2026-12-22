@@ -1,337 +1,312 @@
-// Rule: a write against a stale base on an HTML or JSON file never loses the offline
-// words and never undoes a server change: everything the offline side changed is in the
-// merged file, a mark or the sync report, or the write is refused as stale and nothing
-// moves. Repeating a merged write changes nothing.
+// Rule: a save against a stale base is merged whole or refused as stale with nothing moved,
+// and a save sent again under its id is never applied twice.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
-import { validateHoardMarksV1 } from '../../../src/generated/validators.cjs';
 import { openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor, startServer } from './support.ts';
 
 const NEW = { ifNoneMatch: '*' } as const;
 const CH = 'book-b1/chapters/c1.html';
 const base = '<p>One.</p><p>Two.</p><p>Three.</p><p>Four.</p>';
+const server = base.replace('One', 'One, server');
+const offline = base.replace('Four', 'Four, offline');
+const both = server.replace('Four', 'Four, offline');
 const onDisk = (h: Hoard, p: string) => readFileSync(path.join(h.repo, 'library', p), 'utf8');
 const blob = (repo: string, text: string) => execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: repo, input: text }).toString().trim();
 
-async function twoSides(h: Hoard, p: string, baseText: string, serverText: string) {
+async function twoSides(h: Hoard, p = CH, baseText = base, serverText = server) {
   const { tree, lines } = await openTestTree(h);
   const v0 = (await tree.put(p, Buffer.from(baseText), NEW)).version;
   await tree.put(p, Buffer.from(serverText), { ifMatch: v0 });
   return { tree, lines, v0 };
 }
 
-test('offline edits to other paragraphs merge into the server copy with nothing kept aside', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  const r = await tree.put(CH, Buffer.from('<p>One.</p><p>Two.</p><p>Three, offline.</p><p>Four.</p>'), { ifMatch: v0 });
-  const merged = '<p>One.</p><p>Two, server.</p><p>Three, offline.</p><p>Four.</p>';
-  assert.deepEqual(r, { version: blob(h.repo, merged), seq: 3, merged: true, kept: [] });
-  assert.equal(onDisk(h, CH), merged);
-  assert.equal(existsSync(path.join(h.repo, 'library/.neo')), false, 'a clean merge writes no marks and no report');
-  await tree.close();
-});
-
-test('a same-paragraph clash keeps the server words and files the offline ones as a suggestion and in the report', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  const r = await tree.put(CH, Buffer.from('<p>One.</p><p>Two, offline.</p><p>Three.</p><p>Four.</p>'), { ifMatch: v0, device: 'laptop' });
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  assert.equal(r.merged, true);
-  const marksPath = '.neo/book-b1/chapters/c1.json';
-  const marks = JSON.parse(onDisk(h, marksPath));
-  assert.ok(validateHoardMarksV1(marks));
-  assert.deepEqual(marks.marks.map((m: any) => [m.kind, m.anchor.exact, m.proposed]), [['substitution', 'Two, server.', 'Two, offline.']]);
-  assert.deepEqual(r.kept, [{ kind: 'suggestion', marks: marksPath, id: marks.marks[0].id, pIdx: 1 }]);
-  const report = JSON.parse(onDisk(h, '.neo/sync-report.json'));
-  assert.deepEqual(report.entries.map((e: any) => [e.path, e.device, e.kept]), [[CH, 'laptop', r.kept]]);
-  // The chapter's version did not move, so the feed lists only the two side files after seq 2.
-  assert.deepEqual(tree.changes(2, 500).changes.map((c) => c.path).sort(), ['.neo/book-b1/chapters/c1.json', '.neo/sync-report.json']);
-  await tree.close();
-});
-
-test('repeating a merged write changes no file and no seq', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  const offline = Buffer.from('<p>One.</p><p>Two, offline.</p><p>Three.</p><p>Four, offline.</p>');
-  const first = await tree.put(CH, offline, { ifMatch: v0, device: 'laptop' });
-  const files = ['book-b1/chapters/c1.html', '.neo/book-b1/chapters/c1.json', '.neo/sync-report.json'].map((p) => onDisk(h, p));
-  const again = await tree.put(CH, offline, { ifMatch: v0, device: 'laptop' });
-  assert.deepEqual(again, first);
-  assert.deepEqual(['book-b1/chapters/c1.html', '.neo/book-b1/chapters/c1.json', '.neo/sync-report.json'].map((p) => onDisk(h, p)), files);
-  await tree.close();
-});
-
-test('book.json merges by key, and a same-key clash keeps the server value and reports the offline one', async (t) => {
-  const h = tempHoard(t);
-  const p = 'book-b1/book.json';
-  const json = (v: unknown) => JSON.stringify(v, null, 2);
-  const { tree, v0 } = await twoSides(h, p, json({ title: 'T', chapterOrder: ['c1'], subtitle: 'S' }), json({ title: 'T, server', chapterOrder: ['c1', 'c2'], subtitle: 'S' }));
-  const r = await tree.put(p, Buffer.from(json({ title: 'T, offline', chapterOrder: ['c1', 'c3'], subtitle: 'S, offline' })), { ifMatch: v0 });
-  assert.equal(onDisk(h, p), json({ title: 'T, server', chapterOrder: ['c1', 'c2', 'c3'], subtitle: 'S, offline' }));
-  assert.deepEqual(r.kept, [{ kind: 'value', key: ['title'], server: 'T, server', offline: 'T, offline' }]);
-  assert.deepEqual(JSON.parse(onDisk(h, '.neo/sync-report.json')).entries[0].kept, r.kept);
-  await tree.close();
-});
-
-test('what cannot be merged or kept stays refused as stale, and no file moves', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, base, '<p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  const seq = tree.currentSeq();
-  // A base the object store never held.
-  await refused(tree.put(CH, Buffer.from('<p>x</p>'), { ifMatch: 'f'.repeat(40) }), 'stale', 412);
-  // A clash whose suggestion would need a sidecar that does not read as the schema says.
-  await tree.put('.neo/book-b1/chapters/c1.json', Buffer.from('{"broken":'), NEW);
-  await refused(tree.put(CH, Buffer.from('<p>One, offline.</p><p>Two.</p><p>Three.</p><p>Four.</p>'), { ifMatch: v0 }), 'stale', 412);
-  assert.equal(onDisk(h, '.neo/book-b1/chapters/c1.json'), '{"broken":');
-  // A clash on a page with no marks sidecar (a notes page).
-  const notes = await twoSides(tempHoard(t), 'book-b1/notes.html', base, '<p>One, server.</p><p>Two.</p><p>Three.</p><p>Four.</p>');
-  await refused(notes.tree.put('book-b1/notes.html', Buffer.from('<p>One, offline.</p><p>Two.</p><p>Three.</p><p>Four.</p>'), { ifMatch: notes.v0 }), 'stale', 412);
-  await notes.tree.close();
-  // A clash with no paragraph left anywhere to hang a suggestion on.
-  const emptied = await twoSides(tempHoard(t), CH, '<p>Only.</p>', '');
-  await refused(emptied.tree.put(CH, Buffer.from('<p>Only, offline.</p>'), { ifMatch: emptied.v0 }), 'stale', 412);
-  assert.ok(emptied.lines.some((l) => l.msg === 'merge.refused' && l.unanchored === 1));
-  await emptied.tree.close();
-  assert.equal(onDisk(h, CH), '<p>Two, server.</p><p>Three.</p><p>Four.</p>');
-  assert.equal(existsSync(path.join(h.repo, 'library/.neo/sync-report.json')), false);
-  assert.equal(seq + 1, tree.currentSeq(), 'only the broken sidecar was written');
-  await tree.close();
-});
-
-test('JSON that does not parse on any side stays refused as stale', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, 'library.json', '{"a":1}', '{"a":2}');
-  await refused(tree.put('library.json', Buffer.from('{"a":'), { ifMatch: v0 }), 'stale', 412);
-  await tree.close();
-});
-
-test('over HTTP a merged PUT answers 200 with merged, kept and the new ETag, and names the device in the mark', async (t) => {
-  const h = tempHoard(t);
-  const { server } = await startServer(t, h);
-  const c = clientFor(server, 'desk-2');
-  const v0 = (await c.put(CH, base, { 'If-None-Match': '*' })).json.version;
-  await c.put(CH, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>', { 'If-Match': `"${v0}"` });
-  const r = await c.put(CH, '<p>One.</p><p>Two, offline.</p><p>Three.</p><p>Four, offline.</p>', { 'If-Match': `"${v0}"` });
-  assert.equal(r.status, 200);
-  assert.equal(r.json.merged, true);
-  assert.equal(r.headers.etag, `"${r.json.version}"`);
-  assert.equal(r.json.kept.length, 1);
-  const marks = JSON.parse((await c.get('.neo/book-b1/chapters/c1.json')).body.toString());
-  assert.match(marks.marks[0].thread[0].body, /desk-2/);
-  assert.equal((await c.get(CH)).body.toString(), '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four, offline.</p>');
-  // A file type that does not merge still answers 412 stale.
-  const t0 = (await c.put('notes.txt', 'a', { 'If-None-Match': '*' })).json.version;
-  await c.put('notes.txt', 'b', { 'If-Match': `"${t0}"` });
-  const stale = await c.put('notes.txt', 'c', { 'If-Match': `"${t0}"` });
-  assert.equal(stale.status, 412);
-  assert.equal(stale.json.code, 'stale');
-});
-
-test('a clashing offline edit to a heading is refused as stale, never answered merged with nothing kept', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, '<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One.</p>');
-  await refused(tree.put(CH, Buffer.from('<h2>Title, offline</h2><p>One.</p>'), { ifMatch: v0 }), 'stale', 412);
-  assert.equal(onDisk(h, CH), '<h2>Title, server</h2><p>One.</p>');
-  await tree.close();
-});
-
-test('a retried write whose paragraph insert met the server\'s at one point adds no paragraph twice', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>Server new.</p><p>Two.</p>');
-  const offline = Buffer.from('<p>One.</p><p>Offline new.</p><p>Two.</p>');
-  const first = await tree.put(CH, offline, { ifMatch: v0 });
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>Server new.</p><p>Offline new.</p><p>Two.</p>');
-  assert.deepEqual(await tree.put(CH, offline, { ifMatch: v0 }), first);
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>Server new.</p><p>Offline new.</p><p>Two.</p>');
-  await tree.close();
-});
-
-// Rule: one offline write (the same bytes against the same base) is merged at most once,
-// whatever was written since and across a restart, so a retry after a lost answer never
-// applies the offline changes twice.
-test('a retry after another device wrote over the merge answers merged and changes nothing', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>X.</p><p>Two.</p>');
-  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
-  const first = await tree.put(CH, offline, { ifMatch: v0 });
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Two.</p>');
-  const later = await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: first.version });
-  const seq = tree.currentSeq();
-  const again = await tree.put(CH, offline, { ifMatch: v0 });
-  assert.deepEqual(again, { version: later.version, seq, merged: true, kept: [] });
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>');
-  assert.equal(tree.currentSeq(), seq);
-  await tree.close();
-});
-
-test('a retry after a restart still merges nothing twice, and a different offline write from the same base still merges', async (t) => {
-  const h = tempHoard(t);
-  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>X.</p><p>Two.</p>');
-  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
-  const first = await tree.put(CH, offline, { ifMatch: v0 });
-  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: first.version });
-  await tree.close();
-  const { tree: reopened } = await openTestTree(h);
-  const again = await reopened.put(CH, offline, { ifMatch: v0 });
-  assert.equal(again.merged, true);
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>');
-  await reopened.put(CH, Buffer.from('<p>One.</p><p>Two.</p><p>W.</p>'), { ifMatch: v0 });
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p><p>W.</p>');
-  await reopened.close();
-});
-
-// Rule: the server answers a retry as already merged only when the file is known to hold
-// the merged bytes, so a write that failed or never finished is merged again on retry.
 const plainWrite: WriteDurable = (file, bytes) => writeFileDurable(file, bytes, async () => {});
-const count = (text: string, part: string) => text.split(part).length - 1;
 
-test('a merged write whose file write failed is merged again on retry, never answered as saved', async (t) => {
+test('a stale save with an id, clearly apart from the server\'s change, merges and writes no other file', async (t) => {
   const h = tempHoard(t);
-  let failing: string | null = null;
+  const { tree, v0 } = await twoSides(h);
+  const r = await tree.put(CH, Buffer.from(offline), { ifMatch: v0, saveId: 'a' });
+  assert.deepEqual(r, { version: blob(h.repo, both), seq: 3, sent: blob(h.repo, offline), merged: true });
+  assert.equal(onDisk(h, CH), both);
+  assert.equal(existsSync(path.join(h.repo, 'library/.neo')), false);
+  await tree.close();
+});
+
+test('a stale save is refused with nothing moved when it has no id, touches the other change, or cannot be read', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h);
+  const seq = () => tree.currentSeq();
+  const refuse = async (p: string, bytes: string, ifMatch: string, saveId?: string) => {
+    const [before, text] = [seq(), onDisk(h, p)];
+    const e = await refused(tree.put(p, Buffer.from(bytes), { ifMatch, ...(saveId ? { saveId } : {}) }), 'stale', 412);
+    assert.equal(e.extra.version, blob(h.repo, text), 'names the version there now');
+    assert.equal(seq(), before);
+    assert.equal(onDisk(h, p), text);
+  };
+  await refuse(CH, offline, v0);
+  await refuse(CH, base.replace('One', 'One, offline'), v0, 'clash');
+  await refuse(CH, base.replace('Two', 'Two, offline'), v0, 'neighbour');
+  await refuse(CH, offline, '0'.repeat(40), 'no such base');
+  const txt = (await tree.put('wiki/a.txt', Buffer.from('a'), NEW)).version;
+  await tree.put('wiki/a.txt', Buffer.from('b'), { ifMatch: txt });
+  await refuse('wiki/a.txt', 'c', txt, 'text');
+  const json = (await tree.put('wiki/a.json', Buffer.from('{}'), NEW)).version;
+  await tree.put('wiki/a.json', Buffer.from('{"a":1}'), { ifMatch: json });
+  await refuse('wiki/a.json', '{"b":', json, 'broken');
+  await tree.close();
+});
+
+test('book.json merges by its own rules, and another JSON file does not', async (t) => {
+  const h = tempHoard(t);
+  const make = (n: number, ...added: string[]) => JSON.stringify({ title: 'A', modified: n, chapterOrder: ['c1', ...added] });
+  const { tree, v0 } = await twoSides(h, 'book-b1/book.json', make(1), make(2, 'c2'));
+  assert.equal((await tree.put('book-b1/book.json', Buffer.from(make(3, 'c9')), { ifMatch: v0, saveId: 'a' })).merged, true);
+  assert.equal(onDisk(h, 'book-b1/book.json'), make(2, 'c2', 'c9'));
+  assert.equal(existsSync(path.join(h.repo, 'library/.neo')), false, 'nothing was dropped, so there is no report');
+  await tree.put('wiki/x.json', Buffer.from(make(1)), NEW);
+  await tree.put('wiki/x.json', Buffer.from(make(2, 'c2')), { ifMatch: v0 });
+  await refused(tree.put('wiki/x.json', Buffer.from(make(3, 'c9')), { ifMatch: v0, saveId: 'b' }), 'stale', 412);
+  await tree.close();
+});
+
+test('a chapter order the merge drops is in the sync report, once however often the save is sent, even where the report landed and the book did not', async (t) => {
+  const h = tempHoard(t);
+  const BOOK = 'book-b1/book.json';
+  const make = (...chapterOrder: string[]) => JSON.stringify({ title: 'A', chapterOrder });
+  let failing = false;
   const writeFile: WriteDurable = async (file, bytes) => {
-    if (failing !== null && file.endsWith(failing)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    if (failing && file.endsWith('book.json')) throw new Error('disk full');
     return plainWrite(file, bytes);
   };
   const { tree } = await openTestTree(h, undefined, { writeFile });
-  const v0 = (await tree.put(CH, Buffer.from('<p>One.</p><p>Two.</p>'), NEW)).version;
-  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Two.</p>'), { ifMatch: v0 });
-  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
-  failing = 'c1.html';
-  await assert.rejects(tree.put(CH, offline, { ifMatch: v0 }), /EPERM/);
-  failing = null;
-  assert.equal(count(onDisk(h, CH), '<p>Y.</p>'), 0, 'the failed write left the file without the offline words');
-  const again = await tree.put(CH, offline, { ifMatch: v0 });
-  assert.equal(again.merged, true);
-  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Two.</p>');
+  const v0 = (await tree.put(BOOK, Buffer.from(make('1', '2', '3')), NEW)).version;
+  await tree.put(BOOK, Buffer.from(make('2', '3', '1')), { ifMatch: v0 });
+  const save = { ifMatch: v0, saveId: 'a', device: 'laptop' };
+  const mine = Buffer.from(make('2', '1', '3', '9'));
+  failing = true;
+  await assert.rejects(tree.put(BOOK, mine, save), /disk full/);
+  failing = false;
+  assert.equal((await tree.put(BOOK, mine, save)).merged, true);
+  assert.equal((await tree.put(BOOK, mine, save)).merged, true);
+  assert.equal(onDisk(h, BOOK), make('2', '3', '9', '1'));
+  const { entries } = JSON.parse(onDisk(h, '.neo/sync-report.json'));
+  assert.deepEqual(entries.map(({ at, ...e }: { at: string }) => e), [{ path: BOOK, device: 'laptop', id: 'a', kept: [{ kind: 'value', key: ['chapterOrder'], server: ['2', '3', '1'], offline: ['2', '1', '3', '9'] }] }]);
+  assert.ok(tree.changes(0, 500).changes.some((c) => c.path === '.neo/sync-report.json'), 'devices fetch the report');
   await tree.close();
 });
 
-// Rule: a crash at any step of a merged write, then another device's write, then the retry,
-// leaves the offline words in the file and in the marks exactly once, or the retry is refused
-// as stale and the device keeps them. The test stops the server before and after each durable
-// write the merge makes, in turn, until one run finishes with no stop.
-test('a crash at any step of a merged write never doubles or loses the offline words on retry', async (t) => {
-  const start = '<p>One.</p><p>Two.</p><p>Three.</p>';
-  const server = '<p>One.</p><p>X.</p><p>Two.</p><p>Three, server.</p>';
-  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p><p>Three, offline.</p>');
-  const seen = { landed: 0, notLanded: 0, refused: 0 };
-  let finished = false;
-  for (let stop = 1; !finished; stop += 1) {
-    for (const when of ['before', 'after'] as const) {
-      const h = tempHoard(t);
-      let writes = -1; // counting starts at the offline write
-      let dead = false;
-      const writeFile: WriteDurable = async (file, bytes) => {
-        if (dead) throw new Error('server stopped');
-        if (writes >= 0) writes += 1;
-        if (writes === stop && when === 'before') { dead = true; throw new Error('server stopped'); }
-        await plainWrite(file, bytes);
-        if (writes === stop) { dead = true; throw new Error('server stopped'); }
-      };
-      const { tree } = await openTestTree(h, undefined, { writeFile });
-      const v0 = (await tree.put(CH, Buffer.from(start), NEW)).version;
-      await tree.put(CH, Buffer.from(server), { ifMatch: v0 });
-      writes = 0;
-      const first = await tree.put(CH, offline, { ifMatch: v0 }).then(() => true, (e: Error) => { assert.equal(e.message, 'server stopped'); return false; });
-      if (first) { finished = true; assert.equal(dead, false); }
-      const { tree: reopened } = await openTestTree(h);
-      const now = onDisk(h, CH);
-      if (now.includes('<p>Y.</p>')) seen.landed += 1; else seen.notLanded += 1;
-      const current = (await reopened.read(CH)).version;
-      await reopened.put(CH, Buffer.from(now.replace('<p>Two.</p>', '<p>Z.</p><p>Two.</p>')), { ifMatch: current });
-      const label = `stopped ${when} write ${stop}`;
-      const retry = await reopened.put(CH, offline, { ifMatch: v0 }).then((r) => r, (e) => e);
-      const marksFile = path.join(h.repo, 'library/.neo/book-b1/chapters/c1.json');
-      const marks = (existsSync(marksFile) ? JSON.parse(readFileSync(marksFile, 'utf8')).marks : []).filter((m: any) => m.proposed === 'Three, offline.');
-      if (retry instanceof Error) {
-        assert.equal((retry as any).code, 'stale', label);
-        seen.refused += 1;
-      } else {
-        assert.equal(retry.merged, true, label);
-        assert.equal(count(onDisk(h, CH), '<p>Y.</p>'), 1, `${label}: the inserted paragraph once`);
-        assert.equal(marks.length, 1, `${label}: the clashing paragraph kept once as a suggestion`);
-      }
-      await reopened.close();
-      if (finished) break;
-    }
-  }
-  assert.ok(seen.landed > 0 && seen.notLanded > 0, `the stops fell both before and after the file landed: ${JSON.stringify(seen)}`);
-});
-
-// Rule: merges into other files never push a file's own records out, and an ordinary write
-// rewrites none of them: each file's records are its own, outside the index.
-test('merges into other files neither evict a file\'s record nor ride on every write', async (t) => {
+test('the sync report never reads as new bytes under an old version while a merge adds to it', async (t) => {
   const h = tempHoard(t);
-  const writes: string[] = [];
-  const writeFile: WriteDurable = async (file, bytes) => { writes.push(path.basename(file)); return plainWrite(file, bytes); };
-  const { tree } = await openTestTree(h, undefined, { writeFile, mergesPerFile: 2 });
-  async function mergeInto(p: string, offline: string) {
-    const v0 = (await tree.put(p, Buffer.from(offline.replace('<p>Y.</p>', '')), NEW)).version;
-    await tree.put(p, Buffer.from(offline.replace('<p>Y.</p>', '<p>X.</p>')), { ifMatch: v0 });
-    assert.equal((await tree.put(p, Buffer.from(offline), { ifMatch: v0 })).merged, true);
-    return v0;
+  const REPORT = '.neo/sync-report.json';
+  const make = (...chapterOrder: string[]) => Buffer.from(JSON.stringify({ chapterOrder }));
+  let reading: Promise<{ bytes: Buffer; version: string }> | null = null;
+  let watch = false;
+  const writeFile: WriteDurable = async (file, bytes) => {
+    await plainWrite(file, bytes);
+    if (!watch || !file.endsWith('sync-report.json')) return;
+    reading = tree.read(REPORT);
+    await sleep(50);
+  };
+  const { tree } = await openTestTree(h, undefined, { writeFile });
+  for (const n of [1, 2]) {
+    const p = `book-b${n}/book.json`;
+    const v0 = (await tree.put(p, make('1', '2', '3'), NEW)).version;
+    await tree.put(p, make('2', '3', '1'), { ifMatch: v0 });
+    watch = n === 2;
+    await tree.put(p, make('2', '1', '3', '9'), { ifMatch: v0, saveId: 'a' });
   }
-  const offline = '<p>One.</p><p>Y.</p><p>Two.</p>';
-  const v0 = await mergeInto(CH, offline);
-  // Another device writes after the merge, so merging the retry again would add Y twice.
-  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: (await tree.read(CH)).version });
-  for (let i = 2; i <= 5; i += 1) await mergeInto(`book-b1/chapters/c${i}.html`, `<p>One.</p><p>Y.</p><p>Two, ${i}.</p>`);
-  const before = onDisk(h, CH);
-  const again = await tree.put(CH, Buffer.from(offline), { ifMatch: v0 });
-  assert.equal(again.merged, true);
-  assert.equal(onDisk(h, CH), before, 'the retry merged nothing again');
-  const state = JSON.parse(readFileSync(path.join(h.state, 'state.json'), 'utf8'));
-  assert.deepEqual(Object.keys(state).sort(), ['entries', 'epoch', 'format', 'seq'], 'the index holds no merge records');
-  writes.length = 0;
-  await tree.put('wiki/place.txt', Buffer.from('plain'), NEW);
-  assert.deepEqual(writes, ['place.txt', 'state.json'], 'an ordinary write writes the file and the index only');
+  assert.ok(reading !== null);
+  const { bytes, version } = await (reading as Promise<{ bytes: Buffer; version: string }>);
+  assert.equal(blob(h.repo, bytes.toString()), version);
   await tree.close();
 });
 
-// Rule: a file never comes back to a base a device still holds with the server's words left
-// out of it, so no retry or later save on that base erases them as an up-to-date write.
-test('changes that cancel out are refused, and neither a retry nor a newer save erases the server\'s words', async (t) => {
+test('a save sent again under its id changes nothing, even after the file came back to its base and across a restart', async (t) => {
   const h = tempHoard(t);
-  const server = '<p>She left.</p><p>He waited.</p><p>He waited.</p>';
-  const { tree, v0 } = await twoSides(h, CH, '<p>She left.</p><p>He waited.</p>', server);
-  for (const offline of ['<p>She left.</p>', '<p>She left.</p>']) {
-    await refused(tree.put(CH, Buffer.from(offline), { ifMatch: v0 }), 'stale', 412);
-    assert.equal(onDisk(h, CH), server);
-  }
-  // The device wrote on before it heard back, so its newer save still names the old base.
-  const newer = await tree.put(CH, Buffer.from('<p>She left.</p><p>Rain.</p>'), { ifMatch: v0 });
-  assert.equal(newer.merged, true);
-  assert.equal(onDisk(h, CH), '<p>She left.</p><p>Rain.</p><p>He waited.</p>', 'the paragraph the server added stands');
+  const { tree, v0 } = await twoSides(h);
+  const save = { ifMatch: v0, saveId: 'a', device: 'laptop' };
+  const first = await tree.put(CH, Buffer.from(offline), save);
+  assert.deepEqual(await tree.put(CH, Buffer.from(offline), save), first);
+  // Another device puts the base's text back: only the id tells the repeat from a new save.
+  await tree.put(CH, Buffer.from(base), { ifMatch: first.version! });
+  await tree.close();
+  const { tree: again } = await openTestTree(h);
+  const seq = again.currentSeq();
+  assert.deepEqual(await again.put(CH, Buffer.from(offline), save), { version: v0, seq, sent: blob(h.repo, offline), merged: true });
+  assert.equal(onDisk(h, CH), base);
+  // The same edit made afresh has a new id, and is saved.
+  assert.deepEqual(await again.put(CH, Buffer.from(offline), { ...save, saveId: 'b' }), { version: blob(h.repo, offline), seq: seq + 1, sent: blob(h.repo, offline) });
+  await again.close();
+});
+
+test('an id also covers a create and a save that needed no merge', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  const create = { ...NEW, saveId: 'a' };
+  const v0 = (await tree.put(CH, Buffer.from(base), create)).sent;
+  const v1 = (await tree.put(CH, Buffer.from(server), { ifMatch: v0, saveId: 'b' })).sent;
+  const v2 = (await tree.put(CH, Buffer.from(base), { ifMatch: v1, saveId: 'c' })).sent;
+  assert.equal((await tree.put(CH, Buffer.from(server), { ifMatch: v0, saveId: 'b' })).version, v2);
+  assert.equal(onDisk(h, CH), base, 'the plain save was not applied again');
+  const v3 = (await tree.put(CH, Buffer.from(server), { ifMatch: v2 })).version;
+  assert.deepEqual(await tree.put(CH, Buffer.from(base), create), { version: v3, seq: tree.currentSeq(), sent: v0, merged: true });
+  // Deleted or renamed since: still in, and never made again.
+  await tree.move(CH, 'book-b1/chapters/c2.html', v3);
+  assert.deepEqual(await tree.put(CH, Buffer.from(base), create), { version: null, seq: tree.currentSeq(), sent: v0, merged: true });
+  assert.equal(existsSync(path.join(h.repo, 'library', CH)), false);
   await tree.close();
 });
 
-// Rule: a caller that read the file and must not have its write mixed with a newer one can
-// ask for the refusal: with merge: false a stale write moves nothing, whatever the file type.
-test('with merge: false a stale write is refused and moves nothing, and one that is up to date still saves', async (t) => {
+test('a save that finds its own words already there is remembered, and so is one whose record could not be filed', async (t) => {
   const h = tempHoard(t);
-  const server = '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>';
-  const { tree, v0 } = await twoSides(h, CH, base, server);
-  const book = 'book-b1/book.json';
-  const b0 = (await tree.put(book, Buffer.from('{"title":"A"}'), NEW)).version;
-  await tree.put(book, Buffer.from('{"title":"A","x":1}'), { ifMatch: b0 });
-  const seq = tree.currentSeq();
-  const offline = Buffer.from('<p>One.</p><p>Two.</p><p>Three.</p><p>Four, offline.</p>');
-  const e = await refused(tree.put(CH, offline, { ifMatch: v0, merge: false }), 'stale', 412);
-  const current = blob(h.repo, server);
-  assert.equal((e.extra as any).version, current);
-  await refused(tree.put(book, Buffer.from('{"title":"B"}'), { ifMatch: b0, merge: false }), 'stale', 412);
-  assert.equal(tree.currentSeq(), seq);
+  let failing = false;
+  const writeFile: WriteDurable = async (file, bytes) => {
+    if (failing && file.includes(`${path.sep}saves${path.sep}`)) throw new Error('disk full');
+    return plainWrite(file, bytes);
+  };
+  const { tree } = await openTestTree(h, undefined, { writeFile });
+  const v0 = (await tree.put(CH, Buffer.from(base), NEW)).version;
+  const v1 = (await tree.put(CH, Buffer.from(server), { ifMatch: v0 })).version;
+  const nothingToDo = { ifMatch: v0, saveId: 'a' };
+  assert.equal((await tree.put(CH, Buffer.from(server), nothingToDo)).version, v1);
+  const v2 = (await tree.put(CH, Buffer.from(base), { ifMatch: v1 })).version;
+  assert.equal((await tree.put(CH, Buffer.from(server), nothingToDo)).version, v2);
+  failing = true;
+  const unfiled = { ifMatch: v2, saveId: 'b' };
+  await assert.rejects(tree.put(CH, Buffer.from(server), unfiled), /disk full/);
+  assert.equal(onDisk(h, CH), server, 'the save itself landed');
+  await assert.rejects(tree.put(CH, Buffer.from(base), { ifMatch: v1 }), /disk full/, 'nothing is written until the record is filed');
+  failing = false;
+  await tree.put(CH, Buffer.from(base), { ifMatch: v1 });
+  assert.equal((await tree.put(CH, Buffer.from(server), unfiled)).version, v0);
+  assert.equal(onDisk(h, CH), base);
+  await tree.close();
+});
+
+test('an id used for another base or other bytes is refused, and is free for another file', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h);
+  const v1 = (await tree.put(CH, Buffer.from(offline), { ifMatch: v0, saveId: 'a' })).version!;
+  await refused(tree.put(CH, Buffer.from(base), { ifMatch: v0, saveId: 'a' }), 'key_reused', 422);
+  await refused(tree.put(CH, Buffer.from(offline), { ifMatch: v1, saveId: 'a' }), 'key_reused', 422);
+  assert.equal(onDisk(h, CH), both);
+  await tree.put('wiki/a.html', Buffer.from(base), { ...NEW, saveId: 'a' });
+  await tree.close();
+});
+
+test('text typed on top of a merged save, sent on that save\'s own version, merges and doubles nothing', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h);
+  const first = await tree.put(CH, Buffer.from(offline), { ifMatch: v0, saveId: 'a' });
+  const newer = `${offline}<p>Five.</p>`;
+  const second = await tree.put(CH, Buffer.from(newer), { ifMatch: first.sent, saveId: 'b' });
+  assert.equal(second.merged, true);
+  assert.equal(onDisk(h, CH), `${both}<p>Five.</p>`);
+  await tree.close();
+});
+
+test('other devices\' saves never push a device\'s newest ids out, and its own old ones go', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  let version = (await tree.put(CH, Buffer.from(base), { ...NEW, saveId: 'mine', device: 'laptop' })).sent;
+  for (let i = 0; i < 40; i += 1) version = (await tree.put(CH, Buffer.from(`<p>${i}</p>`), { ifMatch: version, saveId: `d${i}`, device: 'desk' })).sent;
+  assert.equal((await tree.put(CH, Buffer.from(base), { ...NEW, saveId: 'mine', device: 'laptop' })).version, version);
+  const [file] = execFileSync('ls', [path.join(h.state, 'saves')]).toString().trim().split('\n');
+  assert.equal(JSON.parse(readFileSync(path.join(h.state, 'saves', file), 'utf8')).records.length, 17);
+  await tree.close();
+});
+
+test('a save whose file write failed is saved when sent again, never answered as in', async (t) => {
+  const h = tempHoard(t);
+  let failing = false;
+  const writeFile: WriteDurable = async (file, bytes) => {
+    if (failing && file.endsWith('c1.html')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    return plainWrite(file, bytes);
+  };
+  const { tree } = await openTestTree(h, undefined, { writeFile });
+  const v0 = (await tree.put(CH, Buffer.from(base), NEW)).version;
+  await tree.put(CH, Buffer.from(server), { ifMatch: v0 });
+  failing = true;
+  await assert.rejects(tree.put(CH, Buffer.from(offline), { ifMatch: v0, saveId: 'a' }), /EPERM/);
+  failing = false;
   assert.equal(onDisk(h, CH), server);
-  // Even where the same bytes were merged for another caller: this one asked for its own write or nothing.
-  const merged = await tree.put(CH, offline, { ifMatch: v0 });
-  assert.equal(merged.merged, true);
-  await refused(tree.put(CH, offline, { ifMatch: v0, merge: false }), 'stale', 412);
-  assert.equal((await tree.put(CH, offline, { ifMatch: merged.version, merge: false })).merged, undefined);
-  assert.equal(onDisk(h, CH), offline.toString());
+  assert.equal((await tree.put(CH, Buffer.from(offline), { ifMatch: v0, saveId: 'a' })).merged, true);
+  assert.equal(onDisk(h, CH), both);
   await tree.close();
+});
+
+// The server is stopped before and after each durable write a save makes, in turn, until one
+// run finishes with no stop. Then it restarts, another device deletes the offline words (which
+// brings a plain save back to its base), and the save is sent again.
+test('a stop at any step of a save loses nothing and applies nothing twice when it is sent again', async (t) => {
+  for (const kind of ['merged', 'plain'] as const) {
+    const seen = { landed: 0, notLanded: 0 };
+    let finished = false;
+    for (let stop = 1; !finished; stop += 1) {
+      for (const when of ['before', 'after'] as const) {
+        const h = tempHoard(t);
+        let writes = -1; // counting starts at the save under test
+        let dead = false;
+        const writeFile: WriteDurable = async (file, bytes) => {
+          if (dead) throw new Error('server stopped');
+          if (writes >= 0) writes += 1;
+          if (writes === stop && when === 'before') { dead = true; throw new Error('server stopped'); }
+          await plainWrite(file, bytes);
+          if (writes === stop) { dead = true; throw new Error('server stopped'); }
+        };
+        const { tree } = await openTestTree(h, undefined, { writeFile });
+        const v0 = (await tree.put(CH, Buffer.from(base), NEW)).version;
+        if (kind === 'merged') await tree.put(CH, Buffer.from(server), { ifMatch: v0 });
+        writes = 0;
+        const save = { ifMatch: v0, saveId: 'a' };
+        finished = await tree.put(CH, Buffer.from(offline), save).then(() => true, (e: Error) => { assert.equal(e.message, 'server stopped'); return false; });
+        const { tree: reopened } = await openTestTree(h);
+        const label = `${kind}, stopped ${when} write ${stop}`;
+        const now = onDisk(h, CH);
+        const want = kind === 'merged' ? both : offline;
+        if (now === want) {
+          seen.landed += 1;
+          const undone = now.replace('Four, offline', 'Four');
+          await reopened.put(CH, Buffer.from(undone), { ifMatch: (await reopened.read(CH)).version });
+          await reopened.put(CH, Buffer.from(offline), save);
+          assert.equal(onDisk(h, CH), undone, `${label}: the other device's delete stands`);
+        } else {
+          seen.notLanded += 1;
+          await reopened.put(CH, Buffer.from(offline), save);
+          assert.equal(onDisk(h, CH), want, `${label}: the save is in`);
+        }
+        await reopened.close();
+        if (finished) break;
+      }
+    }
+    assert.ok(seen.landed > 2 && seen.notLanded > 1, `${kind}: ${JSON.stringify(seen)}`);
+  }
+});
+
+test('over HTTP the id travels as Idempotency-Key, a merged save answers merged, sent and the new ETag, and a bad id is refused', async (t) => {
+  const h = tempHoard(t);
+  const { server: http } = await startServer(t, h);
+  const c = clientFor(http, 'desk-2');
+  const v0 = (await c.put(CH, base, { 'If-None-Match': '*' })).json.version;
+  await c.put(CH, server, { 'If-Match': `"${v0}"` });
+  const none = await c.put(CH, offline, { 'If-Match': `"${v0}"` });
+  assert.deepEqual([none.status, none.json.code], [412, 'stale']);
+  const bad = await c.put(CH, offline, { 'If-Match': `"${v0}"`, 'Idempotency-Key': 'a b' });
+  assert.deepEqual([bad.status, bad.json.code], [400, 'bad_header']);
+  const save = { 'If-Match': `"${v0}"`, 'Idempotency-Key': 'save:1' };
+  const r = await c.put(CH, offline, save);
+  assert.deepEqual([r.status, r.json], [200, { version: blob(h.repo, both), seq: 3, sent: blob(h.repo, offline), merged: true }]);
+  assert.equal(r.headers.etag, `"${r.json.version}"`);
+  assert.deepEqual((await c.put(CH, offline, save)).json, r.json);
+  const reused = await c.put(CH, base, save);
+  assert.deepEqual([reused.status, reused.json.code], [422, 'key_reused']);
+  await c.del(CH, r.json.version);
+  const gone = await c.put(CH, offline, save);
+  assert.deepEqual([gone.status, gone.json, gone.headers.etag], [200, { version: null, seq: 4, sent: blob(h.repo, offline), merged: true }, undefined]);
 });
