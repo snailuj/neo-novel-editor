@@ -71,6 +71,11 @@ const tagsOf = (html: string, key: string, path: string) => [...propertyTags(htm
   .map((t) => ({ text: html.slice(t.at, t.end), value: t.value, page: t.to === undefined ? null : pathFrom(path, t.to) }));
 const valuesOf = (html: string, key: string) => [...propertyTags(html)].filter((t) => t.name === key && !t.sub).map((t) => t.value);
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+type Held = ReturnType<typeof tagsOf>[number];
+/** Two links that read alike may still lead to two pages. */
+const onePage = (a: Held, b: Held) => a.page === null || b.page === null || a.page === b.page;
+/** A topic's name as links compare it, in any letter case. */
+const folded = (name: string) => name.normalize('NFC').toLowerCase();
 
 /** Every property tag but those of `keys`, and the note under the head: what a write must leave as it was. */
 function others(html: string, keys: readonly string[]): string {
@@ -101,8 +106,7 @@ function tagsFor(html: string, key: string, values: readonly string[], options: 
     if (exact !== -1) return take(exact);
     const made = propertyTag(key, value, options);
     const as = tagsOf(made, key, options.path)[0];
-    // two links that read alike may still lead to two pages
-    const alike = held.findIndex((h) => h.value === as?.value && (h.page === null || as.page === null || h.page === as.page));
+    const alike = held.findIndex((h) => h.value === as?.value && onePage(h, as));
     return alike === -1 ? made : take(alike);
   });
 }
@@ -139,7 +143,9 @@ export function appendProperty(html: string, key: string, value: string, options
   if (!LIST_KEYS.has(key)) return refused(html, `\`${key}\` holds one value, so there is no list to add to`);
   const why = refusal(html, key, [value], options.vocabulary);
   if (why !== null) return refused(html, why);
-  const held = tagsOf(html, key, options.path).filter((t) => t.value).map((t) => t.text);
+  const held = tagsOf(html, key, options.path).filter((t) => t.value);
   const [next] = tagsFor(html, key, [value], options) as [string];
-  return held.includes(next) ? { html, wrote: false, refused: null } : write(html, key, [...held, next], options, false);
+  const as = tagsOf(next, key, options.path)[0];
+  const there = held.some((h) => h.text === next || (key === 'topics' && !!as && folded(h.value) === folded(as.value) && onePage(h, as)));
+  return there ? { html, wrote: false, refused: null } : write(html, key, [...held.map((t) => t.text), next], options, false);
 }

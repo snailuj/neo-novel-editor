@@ -108,3 +108,23 @@ test('a topic the note holds is not added again, whatever letter case names it',
   }
   assert.deepEqual(topics(), [HELD, '<link rel="topic" href="Gate.html">']);
 });
+
+test('no append adds a topic the note holds under another letter case, page or no page', (t) => {
+  const { run, topics, tide, HELD } = contested(t);
+  run('lore/Tide.html', 'topics', '[[Unmade Ré]]', '--append');
+  const once = tide();
+  // the last with its accent as two code points
+  for (const name of ['[[unmade ré]]', '[[UNMADE RÉ]]', '[[unmade re\u0301]]']) {
+    assert.equal(run('lore/Tide.html', 'topics', name, '--append').code, 0);
+    assert.equal(tide(), once, name);
+  }
+  run('lore/Tide.html', 'topics', '[[Unmade reef]]', '--append');
+  assert.deepEqual(topics(), [HELD, '<meta name="topics" content="[[Unmade Ré]]">', '<meta name="topics" content="[[Unmade reef]]">']);
+});
+
+test('letter case counts for a value that is no link', (t) => {
+  const { run, tide } = contested(t);
+  run('lore/Tide.html', 'tags', 'ebb', '--append');
+  run('lore/Tide.html', 'tags', 'Ebb', '--append');
+  assert.equal(tide().split('name="tags"').length - 1, 2);
+});
