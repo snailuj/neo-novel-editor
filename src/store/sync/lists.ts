@@ -1,5 +1,5 @@
 import type { Json } from '../types.ts';
-import { mergeJson } from './merge-json.ts';
+import { mergeJson, type Merged } from './merge-json.ts';
 
 // library.json and each book.json name the library's books and a book's chapters. A chapter
 // file no list names is out of the writer's sight, so when the server refuses one of these as
@@ -41,13 +41,25 @@ export function mergeList(base: Uint8Array | null, server: Uint8Array, local: Ui
     ] };
     doubted = inS.filter((c) => !inL.includes(c) && inB.includes(c) && !inSent.includes(c));
   }
-  const { value, conflicts } = mergeJson(b, s, l);
+  const { value, conflicts } = mergeBook(b, s, l);
+  return { bytes: JSON.stringify(value) === JSON.stringify(s) ? Buffer.from(server) : bytesOf(value), conflicts, doubted };
+}
+
+/** Two sides' changes to one list file since `base`; where both changed one value `first`'s stands. */
+export function mergeBook(base: Json, first: Json, second: Json): Merged {
+  const { value, conflicts } = mergeJson(base, first, second);
   // one side may have taken a chapter off while the other put it back: what the list names is in the book
   if (isObject(value) && Array.isArray(value.removedChapters)) {
     const listed = idsOf(value);
-    value.removedChapters = value.removedChapters.filter((c) => !listed.includes(c as string));
+    const left = value.removedChapters.filter((c) => !listed.includes(c as string));
+    if (left.length) value.removedChapters = left; else delete value.removedChapters;
   }
-  return { bytes: JSON.stringify(value) === JSON.stringify(s) ? Buffer.from(server) : bytesOf(value), conflicts: conflicts.filter((c) => !VOLATILE.test(c)), doubted };
+  // a place in the book is one value: half of one and half of the other is nowhere
+  if (isObject(value) && isObject(first) && isObject(second) && first.lastPosition && second.lastPosition) {
+    const was = JSON.stringify(isObject(base) ? base.lastPosition : undefined);
+    value.lastPosition = was === JSON.stringify(first.lastPosition) ? second.lastPosition : first.lastPosition;
+  }
+  return { value, conflicts: conflicts.filter((c) => !VOLATILE.test(c)) };
 }
 
 /** The chapters a book.json lists, and those it names as taken out. */

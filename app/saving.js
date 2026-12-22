@@ -457,6 +457,8 @@ async function saveMeta(again) {
   for (const c of book.chapterOrder) knownChapters.add(c);
   const sig = metaSig(book);
   const order = [...book.chapterOrder];
+  // on its way to disk already: one taken out before the answer comes is named as well
+  savedOrder = [...new Set([...savedOrder, ...order])];
   const stamp = await writeBookMeta(bookId, book, [...knownChapters]);
   // the answer belongs to the book that was saved; another one may be open now
   if (!book || book.id !== bookId) return;
@@ -1366,6 +1368,7 @@ async function refreshFromDisk() {
             book.removedChapters = book.removedChapters.filter((c) => !order.includes(c));
             if (!book.removedChapters.length) delete book.removedChapters;
           }
+          tookMeta(meta);
           savedMetaSig = metaSig(meta);
           savedOrder = [...meta.chapterOrder];
         }
