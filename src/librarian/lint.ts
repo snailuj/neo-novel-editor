@@ -539,6 +539,7 @@ export function checkGhostLinks(relpath: string, text: string, index: PageIndex,
 export function checkSpeakerLadder(notes: readonly Note[], logText: string,
   scheme: Scheme = DEFAULT_SCHEME, layout: Layout = HOARD_LAYOUT): string[] {
   const stems = new Set(splitlines(logText).flatMap(pySplit).map((w) => casefold(pyStrip(w, '[]*`,;:."\'()'))));
+  const whole = casefold(logText);
   const flagged: string[] = [];
   for (const [relpath, text] of notes) {
     let fm: Frontmatter | null;
@@ -557,7 +558,8 @@ export function checkSpeakerLadder(notes: readonly Note[], logText: string,
       && v.split(',').map((p) => pyStrip(p)).includes(scheme.unattributed));
     if (!unattributed) continue;
     const stem = casefold(pageName(relpath));
-    if (![...stems].some((word) => word.includes(stem))) {
+    // a name with spaces is never inside one word
+    if (!(stem.includes(' ') ? whole.includes(stem) : [...stems].some((word) => word.includes(stem)))) {
       flagged.push(`${relpath}: CS2 provenance.author ${scheme.unattributed} with no ${layout.logPath} line recording the ladder check`);
     }
   }
