@@ -23,16 +23,17 @@ export function opFault(run: Run, p: number): Link['fault'] {
 
 const token = (run: Run, kind: 'm' | 'r', d: Device) => `${kind}${d.name}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`;
 
-/** One channel call as the window makes it. False when the window was told it was refused. */
+/** One channel call as the window makes it. False when the server or the local copy refused it, so nothing is owed. */
 async function callOp(run: Run, d: Device, channel: string, payload: unknown, fault: Link['fault']): Promise<boolean> {
   d.link.fault = fault;
   try {
     await d.ops.call(channel, payload);
   } catch (err) {
     if (err instanceof DeviceCrash) {
-      detail(run, `${d.name} crashed`);
+      detail(run, `${d.name} crashed${err.refused ? ' before hearing it was refused' : ''}`);
       crash(run, d);
-      return true;
+      if (err.refused) run.events.opsRefused += 1;
+      return !err.refused;
     }
     // the server's refusal, or the local handler finding no such mark
     if (!(err instanceof OpRefused) && !(err instanceof RangeError)) throw err;

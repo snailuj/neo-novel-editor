@@ -4,7 +4,9 @@
 import { SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 
 export class DeviceCrash extends Error {
-  constructor() { super('harness: the device crashed'); this.name = 'DeviceCrash'; }
+  /** The answer the device died before hearing was a refusal. */
+  readonly refused: boolean;
+  constructor(refused = false) { super('harness: the device crashed'); this.name = 'DeviceCrash'; this.refused = refused; }
 }
 
 export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after';
@@ -49,10 +51,10 @@ function observe(tally: Tally, out: unknown): void {
 
 export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remote {
   /** What becomes of an answer the server gave, under the fault that struck its call. */
-  function lose(fault: FaultKind | null): void {
+  function lose(fault: FaultKind | null, out: unknown): void {
     if (fault === 'drop-after') { tally.dropAfter += 1; throw new SyncOffline('harness: the reply was lost'); }
     if (fault === 'slow') { tally.slow += 1; throw new SyncOffline('harness: the server answered after the client gave up'); }
-    if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash(); }
+    if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash((out as { ok?: boolean } | null)?.ok === false); }
   }
   /** A failure no fault asked for; a stuck server's own refusal is one it owes. */
   function unasked(message: string): void {
@@ -73,7 +75,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     }
     observe(tally, out);
     if (pause?.phase === 'after') await pause.hit();
-    lose(fault);
+    lose(fault, out);
     return out;
   }
   const takePause = (path: string): Held | null => {

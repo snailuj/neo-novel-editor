@@ -137,3 +137,23 @@ test('with no hold, the same two writes one after the other both stand', async (
     assert.equal((await threads(run)).length, 3);
   });
 });
+
+test('a reply the device crashed on is owed only when the server took it', async () => {
+  await withRun(2, async (run) => {
+    const { A } = run.world.devices;
+    const lost = { kind: 'crash-after', after: 0, on: 'op' } as const;
+    // the server has no such mark yet, so it refuses the reply, and the crash keeps A from hearing it
+    const unsent = await markByFile(run, A, C1);
+    await stepReply(run, { d: A, fault: { ...lost }, to: unsent });
+    assert.equal(run.world.tally.crashAfter, 1);
+    assert.equal(run.marks.replies.size, 0, run.steps.join('\n'));
+    assert.equal(run.events.opsRefused, 1);
+    await settle(run);
+    assert.deepEqual(run.found.violations, []);
+    await stepReply(run, { d: A, fault: { ...lost }, to: unsent });
+    assert.equal(run.world.tally.crashAfter, 2);
+    assert.equal(run.marks.replies.size, 1, 'taken by the server, so owed');
+    await settle(run);
+    assert.deepEqual(run.found.violations, []);
+  });
+});
