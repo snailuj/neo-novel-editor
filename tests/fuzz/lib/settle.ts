@@ -47,7 +47,7 @@ async function check(run: Run): Promise<void> {
   for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
-  settleLedger(run.ledger);
+  settleLedger(run.ledger, server);
   wordViolations(found, step, verdict, proposedDeletions(server));
   listViolations(found, step, listFaults(server));
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));

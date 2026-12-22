@@ -80,11 +80,18 @@ export function note(ledger: Ledger, p: string, before: string | null, after: st
 }
 
 /**
- * Every device has seen every removal: a word that was taken out more than once is out as if
- * once, so putting it back once owes it again.
+ * Every device has seen every write, and `server` is what stands. A word that was taken out more
+ * than once is out as if once, so putting it back once owes it again. A copy that no longer
+ * stands anywhere counts as taken out, so the word is out once those that do stand are.
  */
-export function settleLedger(ledger: Ledger): void {
+export function settleLedger(ledger: Ledger, server: Files): void {
   for (const word of ledger.removed) ledger.removals.set(word, (ledger.copies.get(word) ?? 0) + 1);
+  // a sidecar's quote of a word is no instance of it
+  const standing = counted([...server].filter(([p]) => !p.startsWith('.neo/')).map(([, bytes]) => bytes.toString('utf8')).join('\n'));
+  for (const [word, copies] of ledger.copies) {
+    const stands = standing.get(word) ?? 0;
+    if (stands > 0 && !ledger.removed.has(word)) ledger.removals.set(word, Math.max(ledger.removals.get(word) ?? 0, copies + 1 - stands));
+  }
 }
 
 export interface Counts {

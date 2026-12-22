@@ -65,10 +65,29 @@ test('with two devices each taking a word out, one putting it back owes it only 
   note(apart, 'notes.md', '', 'wA1q', 'A');
   assert.deepEqual(lost(apart), [], 'the other removal may still arrive');
   const settled = both();
-  settleLedger(settled);
+  settleLedger(settled, files({}));
   assert.deepEqual(lost(settled), []);
   note(settled, 'notes.md', '', 'wA1q', 'A');
   assert.deepEqual(lost(settled), ['wA1q']);
+});
+
+test('a word whose copy never arrived is out once the instances that settled are taken out', () => {
+  const p = 'notes.md';
+  const copied = () => {
+    const ledger = newLedger();
+    note(ledger, p, null, 'wA1q', 'A');
+    note(ledger, p, 'wA1q', 'wA1q wA1q', 'O');
+    return ledger;
+  };
+  const dropped = copied();
+  settleLedger(dropped, files({ [p]: 'wA1q' }));
+  assert.deepEqual(lost(dropped), ['wA1q'], 'nobody took it out yet');
+  note(dropped, p, 'wA1q', '', 'B');
+  assert.deepEqual(lost(dropped), []);
+  const both = copied();
+  settleLedger(both, files({ [p]: 'wA1q wA1q' }));
+  note(both, p, 'wA1q wA1q', 'wA1q', 'B');
+  assert.deepEqual(lost(both), ['wA1q'], 'the other instance is still owed');
 });
 
 test('a chapter put back while its file is still there owes its words', () => {
