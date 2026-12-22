@@ -4,6 +4,7 @@ import path from 'node:path';
 import { edit, editUnit, PATHS } from './content.ts';
 import { anyDevice, change, detail, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
 import { rest } from './settle.ts';
+import { stepMark } from './steps-ops.ts';
 import type { StuckMode } from './world.ts';
 
 export async function stepSync(run: Run): Promise<void> {
@@ -58,6 +59,8 @@ async function writeWhileStuck(run: Run, p: string): Promise<void> {
     await viaStore(run, d, run.rng.chance(0.5) ? p : run.rng.pick(PATHS));
     await runTick(run, d, run.rng.chance(0.5));
     run.events.stuckWrites += 1;
+    // the server refuses the mark, and the device is gone before it hears that
+    if (run.rng.chance(0.2)) await stepMark(run, { d, fault: { kind: 'crash-after', after: 0, on: 'op' } });
   }
 }
 
