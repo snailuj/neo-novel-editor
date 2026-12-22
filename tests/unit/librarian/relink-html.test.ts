@@ -453,6 +453,12 @@ test('a rewrite that changes what a reader sees is thrown, not kept', () => {
   }
 });
 
+// A link inside a link is not HTML, and no typed link written there shows as one.
+test('a run whose rewrites would change the words of a note stops, and hands back no text', () => {
+  const nested = page('<p><a href="Harbour.html">see <a href="Gate.html">Gate</a></p>');
+  assert.throws(() => run('lore/X.html', nested, mapped({ Gate: swap('Sea Door') })), /changed the words of lore\/X\.html \(at lines 5\)/);
+});
+
 test('a refusal over changed words names the file, the lines and what to do', () => {
   const before = page('<p>one</p>\n<p>two</p>');
   const edits = ['one', 'two'].map((word) => ({ at: before.indexOf(word), end: before.indexOf(word) + 3, next: 'six' }));

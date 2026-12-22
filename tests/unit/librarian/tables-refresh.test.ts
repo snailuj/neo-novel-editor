@@ -584,6 +584,18 @@ test('no run gives a topic words of its own: the cell that asks stays, the note 
   }
 });
 
+test('a link in a cell is taken only as often as a run would make it, and the region stays else', () => {
+  const link = '<a href="../lore/Sluice.html">Sluice</a>';
+  // after a `!` the same words would not be made a link again
+  const lib = topical('<link rel="topic" href="../lore/Sluice.html">');
+  lib.edit(HUB, `<td>${link}</td>`, `<td>${link} !${link}</td>`);
+  const held = new Map(lib.disk);
+  const got = lib.run();
+  assert.equal(got.lines.length, 1, got.lines.join('\n'));
+  assert.match(got.lines[0]!, /^projects\/Tide\.html:5: UNPLACEABLE: line 18 /);
+  assert.deepEqual(lib.disk, held);
+});
+
 test('a topic the note already holds with words stands in the way of no other', () => {
   const lib = topical('<meta name="topics" content="[[Sluice|the old one]]">');
   lib.edit(HUB, '>the old one</a>', '>the old one</a>, [[Nobody]]');

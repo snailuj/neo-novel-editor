@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { main } from '../../../src/librarian/cli.ts';
-import { writeAtomic } from '../../../src/librarian/vault-fs.ts';
+import { OutsideVault, inVault, writeAtomic } from '../../../src/librarian/vault-fs.ts';
 
 const note = (body: string, head = '') => `<!doctype html>\n<title>Log</title>\n${head}<body>\n${body}\n</body>\n`;
 const PROSE = Array.from({ length: 8 }, (_, i) => `<p>Tide ${i} came over the wall and went out again.</p>`).join('\n');
@@ -79,6 +79,14 @@ test('a write through a link inside the library lands in the file it leads to, a
   assert.match(readFileSync(v.at('lore/Tides.html'), 'utf8'), /content="baby"[\s\S]*content="writer"/);
   assert.equal(statSync(v.at('lore/Tides.html')).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(v.at('lore')).filter((f) => f.startsWith('.')), []);
+});
+
+test('the folder that holds the library is outside it, by name or through a link', (t) => {
+  const v = vault(t);
+  v.link('lore/up', path.dirname(v.root));
+  for (const rel of ['..', 'lore/up', 'lore/up/outside', '.']) assert.throws(() => inVault(v.root, rel), OutsideVault, rel);
+  // a name that only begins with two dots is inside
+  for (const rel of ['..tides', 'lore/Tides.html']) assert.doesNotThrow(() => inVault(v.root, rel), rel);
 });
 
 test('a write leaves a mode the umask would not give', (t) => {
