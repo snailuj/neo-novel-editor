@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { OpRefused } from '../../../src/store/sync/ops.ts';
 import { DeviceCrash, orCrash, type Link } from './faults.ts';
-import { anyDevice, crash, detail, fileOf, readText, say, writeText, type Run } from './run.ts';
+import { anyDevice, chooseAnswer, crash, detail, fileOf, readText, say, writeText, type Run } from './run.ts';
 import { rest } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import type { Device } from './world.ts';
@@ -18,7 +18,8 @@ const sidecarOf = ([bookId, chId]: Chapter) => `.neo/${bookId}/chapters/${chId}.
  */
 export function opFault(run: Run, p: number): Link['fault'] {
   if (!run.rng.chance(p)) return null;
-  return { kind: run.rng.pick(['slow', 'slow', 'drop-after', 'crash-after', 'drop-before'] as const), after: 0, on: 'op' };
+  const kind = run.rng.pick(['slow', 'slow', 'drop-after', 'crash-after', 'drop-before', 'proxy'] as const);
+  return { kind, after: 0, on: 'op', ...(kind === 'proxy' ? { answer: chooseAnswer(run) } : {}) };
 }
 
 const token = (run: Run, kind: 'm' | 'r', d: Device) => `${kind}${d.name}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`;

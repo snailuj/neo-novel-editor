@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { edit, type Edit, type Mint } from './content.ts';
-import { DeviceCrash, orCrash, type FaultKind, type Link } from './faults.ts';
+import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type FaultKind, type Link } from './faults.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
@@ -15,7 +15,7 @@ export interface Tallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number;
-  moveSteps: number;
+  moveSteps: number; refusedRetries: number;
 }
 
 export interface Findings extends Seen {
@@ -37,7 +37,7 @@ export interface Run {
 export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0 },
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0 },
     marks: newMarkLedger(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
   };
@@ -98,12 +98,14 @@ export function crash(run: Run, d: Device): void {
   run.events.crashes += 1;
 }
 
+export const chooseAnswer = (run: Run): Answer => ({ status: run.rng.pick(STATUSES), body: run.rng.pick(BODIES) });
+
 export function chooseFault(run: Run, p: number): Link['fault'] {
   if (!run.rng.chance(p)) return null;
-  const kind = run.rng.pick<FaultKind>(['drop-before', 'drop-after', 'crash-after']);
-  return { kind, after: run.rng.int(6) };
+  const kind = run.rng.pick<FaultKind>(['drop-before', 'drop-after', 'crash-after', 'proxy']);
+  return { kind, after: run.rng.int(6), ...(kind === 'proxy' ? { answer: chooseAnswer(run) } : {}) };
 }
-export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}` : '');
+export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}${fault.answer ? ` ${fault.answer.status}` : ''}` : '');
 
 /** One tick. A crash fault ends the engine there; otherwise its index is saved if `save`, as its timer would. */
 export async function runTick(run: Run, d: Device, save: boolean): Promise<void> {

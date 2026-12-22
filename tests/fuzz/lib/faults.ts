@@ -1,7 +1,7 @@
 // A Remote that fails on command: offline, one lost request or reply, an answer too slow for the
-// client, a device crash just after a call, and a pause around a put so a local write can land
-// while it is in flight.
-import { SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
+// client, a device crash just after a call, a refusal from something between the two, and a
+// pause around a put so a local write can land while it is in flight.
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 
 export class DeviceCrash extends Error {
   /** The answer the device died before hearing was a refusal. */
@@ -9,12 +9,21 @@ export class DeviceCrash extends Error {
   constructor(refused = false) { super('harness: the device crashed'); this.name = 'DeviceCrash'; this.refused = refused; }
 }
 
-export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after';
+export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after' | 'proxy';
+/** The calls a fault can be aimed at. */
+export type CallName = 'state' | 'changes' | 'get' | 'put' | 'remove' | 'op';
+
+/** An answer made between device and server: a proxy's own, so its body is not the API's. */
+export interface Answer { status: 401 | 403 | 408 | 429; body: string }
+
+export const STATUSES = [401, 403, 408, 429] as const;
+/** Bodies a proxy, a captive portal or a tunnel sends: a page, its own JSON, or nothing. */
+export const BODIES = ['<html><body><h1>Refused</h1></body></html>', '{"message":"sign in again"}', '{"code":"proxy_denied","message":"by policy"}', ''] as const;
 
 export interface Link {
   online: boolean;
-  /** Strikes the call that comes `after` further calls, once; with `on`, only op calls count. */
-  fault: { kind: FaultKind; after: number; on?: 'op' } | null;
+  /** Strikes the call that comes `after` further calls, once; with `on`, only calls of that name count. */
+  fault: { kind: FaultKind; after: number; on?: CallName; answer?: Answer } | null;
   /** Holds the next put, before the call is made or after the server has answered it. */
   pause: { phase: 'before' | 'after'; hit(path: string): Promise<void> } | null;
   /** Told of a crash; while nobody listens the crash is thrown at the engine instead. */
@@ -30,7 +39,7 @@ export function orCrash<T>(link: Link, work: () => Promise<T>): Promise<T> {
 }
 
 export interface Tally {
-  merged: number; stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number;
+  merged: number; stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number; proxied: number;
   /** Failures the server or network caused without being asked to. */
   realOffline: string[];
   /** Set while the server is meant to refuse with rebase_in_progress; such refusals are counted apart. */
@@ -42,16 +51,20 @@ export interface Tally {
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null, died: null });
-export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, realOffline: [], holding: false, refusedStuck: 0 });
+export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0 });
 
 /** The fault that strikes this call, if any. */
-function strike(link: Link, isOp: boolean): FaultKind | null {
+function strike(link: Link, name: CallName): NonNullable<Link['fault']> | null {
   const fault = link.fault;
-  if (!fault || (fault.on === 'op' && !isOp)) return null;
+  if (!fault || (fault.on && fault.on !== name)) return null;
   if (fault.after > 0) { fault.after -= 1; return null; }
   link.fault = null;
-  return fault.kind;
+  return fault;
 }
+
+/** The client's own reading of `answer`: its transport returns it, and the server hears nothing. */
+const behindProxy = (url: string, { status, body }: Answer): Remote =>
+  createRemote({ url, device: 'proxy', fetch: async () => new Response(body, { status }) });
 
 function observe(tally: Tally, out: unknown): void {
   const reply = out as { ok?: boolean; merged?: boolean; code?: string };
@@ -83,11 +96,13 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     if (tally.holding && message.includes('rebase_in_progress')) tally.refusedStuck += 1;
     else tally.realOffline.push(message);
   }
-  async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null, isOp = false): Promise<T> {
+  async function call<T>(name: CallName, run: (r: Remote) => Promise<T>, pause: Held | null = null): Promise<T> {
     if (dead) return never();
     if (!link.online) throw new SyncOffline('harness: offline');
-    const fault = strike(link, isOp);
+    const struck = strike(link, name);
+    const fault = struck?.kind ?? null;
     if (fault === 'drop-before') { tally.dropBefore += 1; throw new SyncOffline('harness: the request was lost'); }
+    if (fault === 'proxy') { tally.proxied += 1; return run(behindProxy(real().url, struck!.answer!)); }
     if (pause?.phase === 'before') await pause.hit();
     let out: T;
     try {
@@ -109,12 +124,12 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
   return {
     isDead: () => dead,
     get url() { return real().url; },
-    state: () => call((r) => r.state()),
-    changes: (since, limit) => call((r) => r.changes(since, limit)),
-    get: (p) => call((r) => r.get(p)),
-    put: (p, bytes, base) => call((r) => r.put(p, bytes, base), takePause(p)),
-    remove: (p, base) => call((r) => r.remove(p, base)),
+    state: () => call('state', (r) => r.state()),
+    changes: (since, limit) => call('changes', (r) => r.changes(since, limit)),
+    get: (p) => call('get', (r) => r.get(p)),
+    put: (p, bytes, base) => call('put', (r) => r.put(p, bytes, base), takePause(p)),
+    remove: (p, base) => call('remove', (r) => r.remove(p, base)),
     // whatever else a client comes to send with an op is passed on
-    op: (...args) => call((r) => r.op(...args), null, true),
+    op: (...args) => call('op', (r) => r.op(...args)),
   };
 }

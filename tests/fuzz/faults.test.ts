@@ -129,3 +129,32 @@ test('after a crash the engine hears no answer, on that call or any later one', 
   const later = await Promise.race([remote.get('b').then(() => 'answered'), new Promise((r) => { setTimeout(() => r('silent'), 20); })]);
   assert.deepEqual([went, later, calls], [0, 'silent', 1]);
 });
+
+const HTML = '<html><h1>429 Too Many Requests</h1></html>';
+
+test('a refusal from between device and server is read as the client reads it, and the server hears nothing', async () => {
+  const { calls, link, tally, remote } = wrapped();
+  const meet = <T>(status: 401 | 403 | 408 | 429, body: string, on: 'put' | 'remove' | 'op', call: () => Promise<T>) => {
+    link.fault = { kind: 'proxy', after: 0, on, answer: { status, body } };
+    return call();
+  };
+  assert.deepEqual(await meet(429, HTML, 'put', () => put(remote)), { ok: false, status: 429, code: 'unknown' });
+  assert.deepEqual(await meet(401, '{"message":"sign in"}', 'remove', () => remote.remove('a.md', 'v1')), { ok: false, status: 401, code: 'unknown', message: 'sign in' });
+  assert.deepEqual(await meet(403, '{"code":"denied"}', 'op', () => remote.op('marks.add', {})), { ok: false, status: 403, code: 'denied' });
+  for (const name of ['get', 'changes', 'state'] as const) {
+    link.fault = { kind: 'proxy', after: 0, answer: { status: 408, body: '' } };
+    await assert.rejects(name === 'get' ? remote.get('a.md') : name === 'changes' ? remote.changes(0) : remote.state(), { name: 'SyncOffline', message: /408/ });
+  }
+  assert.deepEqual([calls, tally.proxied, tally.realOffline, tally.stale], [[], 6, [], 0]);
+  await put(remote);
+  assert.deepEqual(calls, ['put'], 'once: the next call reaches the server');
+});
+
+test('a fault aimed at puts lets other calls by', async () => {
+  const { calls, link, tally, remote } = wrapped();
+  link.fault = { kind: 'drop-after', after: 0, on: 'put' };
+  await remote.changes(0);
+  await remote.op('marks.add', {});
+  await assert.rejects(put(remote), SyncOffline);
+  assert.deepEqual([calls, tally.dropAfter], [['changes', 'op', 'put'], 1]);
+});

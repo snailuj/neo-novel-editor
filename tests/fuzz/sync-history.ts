@@ -15,7 +15,7 @@ export interface Events {
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number; refusedStuck: number;
-  moveSteps: number;
+  moveSteps: number; refusedRetries: number; proxied: number;
 }
 
 export interface Result {
@@ -58,7 +58,7 @@ function eventsOf(run: Run, world: World): Events {
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
     merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
-    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, refusedStuck: tally.refusedStuck, ...run.events,
+    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, proxied: tally.proxied, refusedStuck: tally.refusedStuck, ...run.events,
   };
 }
 
