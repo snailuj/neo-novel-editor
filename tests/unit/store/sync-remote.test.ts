@@ -19,9 +19,14 @@ test('create, read, update with the version, and delete a file', async (t) => {
   assert.equal(got?.version, blobId(bytes));
   assert.equal(Buffer.from(got!.bytes).toString(), '<p>one</p>');
   const two = await remote.put('book-a/chapters/c1.html', Buffer.from('<p>two</p>'), blobId(bytes));
-  assert.ok(two.ok);
+  assert.ok(two.ok && two.version !== null);
   assert.deepEqual(await remote.remove('book-a/chapters/c1.html', two.version), { ok: true, seq: 3 });
   assert.equal(await remote.get('book-a/chapters/c1.html'), null);
+});
+
+test('a 404 page from something in between does not say the file is gone', async () => {
+  const remote = createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => new Response('<html>no such page</html>', { status: 404 }) });
+  await assert.rejects(remote.get('a.html'), { name: 'SyncOffline' });
 });
 
 test('a stale base comes back as stale with the current version', async (t) => {
