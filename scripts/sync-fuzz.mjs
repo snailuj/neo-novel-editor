@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { classCounts } from '../tests/fuzz/lib/violations.ts';
 import { runHistory } from '../tests/fuzz/sync-history.ts';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -40,14 +41,14 @@ function readResults(out) {
 
 const report = (r) => [
   ...r.steps, '', `seed ${r.seed}: ${r.ok ? 'ok' : 'FAILED'} in ${seconds(r.ms)}`,
-  ...r.violations.map((v) => `violation: ${v}`), ...r.duplicated.map((d) => `doubled: ${d}`),
+  ...r.violations.map((v) => `violation: ${v}`),
   `counts ${JSON.stringify(r.counts)}`, `events ${JSON.stringify(r.events)}`,
 ].join('\n');
 
 /** Appends the seed's line and, when it failed, its steps. */
 function keep(out, r) {
-  const { steps, duplicated, ...line } = r;
-  fs.appendFileSync(out, `${JSON.stringify({ ...line, steps: steps.length, duplicated: duplicated.length })}\n`);
+  const { steps, ...line } = r;
+  fs.appendFileSync(out, `${JSON.stringify({ ...line, steps: steps.length })}\n`);
   if (r.ok) return;
   const dir = `${out.replace(/\.jsonl$/, '')}-failures`;
   fs.mkdirSync(dir, { recursive: true });
@@ -55,7 +56,7 @@ function keep(out, r) {
 }
 
 /** The result to file for a seed whose worker died or hung. */
-const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [why], duplicated: [], counts: {}, events: {}, ms: 0 });
+const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, events: {}, ms: 0 });
 
 /** One worker process taking seeds off `queue` until none is left; a worker that dies or hangs is replaced. */
 function work(queue, onResult) {
@@ -92,16 +93,24 @@ function addUp(results, key) {
   return total;
 }
 
+const ms = (n) => `${Math.round(n)} ms`;
+
+function timing(times) {
+  const sorted = [...times].sort((a, b) => a - b);
+  const mean = sorted.reduce((a, b) => a + b, 0) / (sorted.length || 1);
+  const half = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[half] : ((sorted[half - 1] ?? 0) + (sorted[half] ?? 0)) / 2;
+  return `per history: mean ${ms(mean)}, median ${ms(median)}, max ${ms(sorted.at(-1) ?? 0)}`;
+}
+
 function summarise(results, wanted) {
   const bad = results.filter((r) => !r.ok);
-  const times = results.map((r) => r.ms);
-  const doubled = results.filter((r) => r.duplicated > 0).map((r) => r.seed);
   console.log(`${results.length - bad.length} of ${wanted} seeds ok, ${bad.length} failed`);
   if (bad.length) console.log(`failed seeds: ${bad.map((r) => r.seed).join(' ')}`);
   console.log(`words ${JSON.stringify(addUp(results, 'counts'))}`);
   console.log(`events ${JSON.stringify(addUp(results, 'events'))}`);
-  console.log(`seeds with a doubled word: ${doubled.length}${doubled.length ? ` (first: ${doubled.slice(0, 20).join(' ')})` : ''}`);
-  console.log(`per history: mean ${seconds(times.reduce((a, b) => a + b, 0) / (times.length || 1))}, longest ${seconds(Math.max(0, ...times))}`);
+  for (const [name, n] of Object.entries(classCounts(results))) console.log(`class ${name}: ${n.seeds} seeds, ${n.violations} violations`);
+  console.log(timing(results.map((r) => r.ms)));
 }
 
 async function batch({ from, count, jobs, out }) {

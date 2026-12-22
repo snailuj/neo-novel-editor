@@ -32,6 +32,8 @@ test('a rerun over the same file runs only the seeds it lacks, torn last line in
   assert.ok(second.status === 0 || second.status === 1, second.output);
   assert.match(second.output, /ran 1, already done 2/);
   assert.match(second.output, /[0-3] of 3 seeds ok/);
+  assert.match(second.output, /per history: mean \d+ ms, median \d+ ms, max \d+ ms/);
+  assert.equal(/^class [\w-]+: \d+ seeds, \d+ violations$/m.test(second.output), second.status === 1, 'classes are listed when a seed failed');
   assert.equal(JSON.parse(lines().at(-1)!).seed, 5);
   assert.equal(lines().length, 4, 'the torn line stays on a line of its own');
 });

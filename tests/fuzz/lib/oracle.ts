@@ -31,12 +31,12 @@ export interface Counts {
   onPage: number; keptOnServer: number; keptOnDeviceOnly: number; lost: number;
   /** Of keptOnServer: words whose only server copy is the text a mark quotes, not anything kept for the author. */
   anchorOnly: number;
-  /** Of onPage: words that stand on their page more than once. */
+  /** Words that stand on their page more than once, removed ones included. */
   duplicatedOnPage: number;
 }
 
 export interface Owed { token: string; path: string }
-/** `duplicated` is not a loss: it is reported so that a merge which doubles words shows. */
+/** `duplicated` is not a loss, and fails a history all the same: a merge doubled a word. */
 export interface Verdict { counts: Counts; lost: Owed[]; duplicated: Owed[] }
 
 const union = (trees: Files[]): Set<string> => new Set(trees.flatMap((tree) => [...tree.values()].flatMap((b) => wordsIn(b.toString('utf8')))));
@@ -71,11 +71,12 @@ export function classify(ledger: Ledger, server: Files, kept: Files[]): Verdict 
   const lost: Owed[] = [];
   const duplicated: Owed[] = [];
   for (const [word, p] of ledger.written) {
-    if (ledger.removed.has(word)) continue;
     const times = pages.get(p)?.get(word) ?? 0;
+    // a removed word may come back, as a merge can bring it, but never twice over
+    if (times > 1) duplicated.push({ token: word, path: p });
+    if (ledger.removed.has(word)) continue;
     if (times > 0) {
       counts.onPage += 1;
-      if (times > 1) duplicated.push({ token: word, path: p });
     } else if (anywhere.has(word)) {
       counts.keptOnServer += 1;
       if (!unquotedWords.has(word)) counts.anchorOnly += 1;

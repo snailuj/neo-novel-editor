@@ -6,17 +6,13 @@ import { edit, type Edit, type Mint } from './content.ts';
 import { DeviceCrash, type FaultKind, type Link } from './faults.ts';
 import { newLedger, note, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
+import type { Seen } from './violations.ts';
 import { openWorld, type Device, type Name, type World } from './world.ts';
 
 /** How often each thing happened in a history. */
 export interface Tallies { crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number }
 
-export interface Findings {
-  violations: string[];
-  /** Words already reported lost, so each is reported once. */
-  lost: Set<string>;
-  /** Each doubled word, with the settle point that first showed it. */
-  duplicated: Map<string, string>;
+export interface Findings extends Seen {
   counts: Counts | null;
 }
 
@@ -35,7 +31,7 @@ export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
     events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0 },
-    found: { violations: [], lost: new Set(), duplicated: new Map(), counts: null },
+    found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
   };
 }
 

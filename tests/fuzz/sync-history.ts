@@ -20,8 +20,6 @@ export interface Result {
   steps: string[];
   ok: boolean;
   violations: string[];
-  /** Doubled words; not violations. */
-  duplicated: string[];
   counts: Counts;
   events: Events;
   ms: number;
@@ -69,15 +67,15 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
   try {
     await drive(run, stepTimeoutMs);
   } catch (err) {
-    found.violations.push(`step ${run.steps.length}: threw ${err instanceof Error ? err.stack : String(err)}`);
+    found.violations.push(`Stopped step ${run.steps.length}: threw ${err instanceof Error ? err.stack : String(err)}`);
   } finally {
-    for (const failure of world.tally.realOffline) found.violations.push(`a call failed with no fault armed: ${failure}`);
-    found.violations.push(...world.problems);
+    for (const failure of world.tally.realOffline) found.violations.push(`Unasked-Failure: a call failed with no fault armed: ${failure}`);
+    found.violations.push(...world.problems.map((p) => `Logged-Problem: ${p}`));
     events = eventsOf(run, world);
-    await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`closing: ${err.message}`));
+    await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`Stopped closing: ${err.message}`));
   }
   return {
-    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations, duplicated: [...found.duplicated.values()],
+    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations,
     counts: found.counts ?? NO_COUNTS, events, ms: Math.round(performance.now() - started),
   };
 }

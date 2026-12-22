@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { classify, divergences, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
+import { wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
@@ -39,16 +40,9 @@ async function check(run: Run): Promise<void> {
   const { found } = run;
   const step = run.steps.length;
   const server = await run.world.serverFiles();
-  for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`step ${step}: ${difference}`);
+  for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)]);
-  for (const { token, path: p } of verdict.lost) {
-    if (found.lost.has(token)) continue;
-    found.lost.add(token);
-    found.violations.push(`step ${step}: lost ${token}, written to ${p}`);
-  }
-  for (const { token, path: p } of verdict.duplicated) {
-    if (!found.duplicated.has(token)) found.duplicated.set(token, `step ${step}: ${token} stands twice on ${p}`);
-  }
+  wordViolations(found, step, verdict);
   found.counts = verdict.counts;
 }
 
@@ -57,7 +51,7 @@ export async function settle(run: Run): Promise<void> {
   const devices = Object.values(run.world.devices);
   if (!await rest(run)) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())}`).join(', ');
-    run.found.violations.push(`step ${run.steps.length}: not settled after ${ROUNDS} rounds (${pending})`);
+    run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);
   }
   for (const d of devices) if (run.rng.chance(0.7)) d.sync.saveIndex();
   await check(run);
