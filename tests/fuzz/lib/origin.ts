@@ -1,7 +1,7 @@
 // The remote of the server's clone: a bare repository, the clone another writer works in, and
 // the few git commands a person runs by hand. Plain git throughout, none of the server's code.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Files } from './oracle.ts';
 
@@ -62,6 +62,40 @@ exec '${real}' "$@"
   return dir;
 }
 
+/** The bytes of each blob in `ids`, from one git process. */
+function readBlobs(bare: string, ids: string[]): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  if (!ids.length) return out;
+  const raw = execFileSync('git', ['cat-file', '--batch'], { cwd: bare, input: `${ids.join('\n')}\n`, maxBuffer: 256 * 1024 * 1024 });
+  let at = 0;
+  for (const id of ids) {
+    const end = raw.indexOf(10, at);
+    const [named, kind, size] = raw.toString('utf8', at, end).split(' ');
+    if (named !== id || kind !== 'blob') throw new Error(`harness: git answered ${raw.toString('utf8', at, end)} for blob ${id}`);
+    out.set(id, raw.subarray(end + 1, end + 1 + Number(size)));
+    at = end + 1 + Number(size) + 1;
+  }
+  return out;
+}
+
+/** Reads the library at the remote's branch; a commit read before, and a blob read before, are not read again. */
+function originReader(bare: string, library: string): () => Files {
+  const blobs = new Map<string, Buffer>();
+  let last: { commit: string; files: Files } | null = null;
+  return () => {
+    // a push to a bare repository writes the branch as a file of its own
+    const commit = readFileSync(path.join(bare, 'refs', 'heads', BRANCH), 'utf8').trim();
+    if (last?.commit === commit) return last.files;
+    const entries = git(bare, 'ls-tree', '-r', '-z', commit, '--', library).split('\0').filter(Boolean).map((line) => {
+      const [about, p] = line.split('\t');
+      return { id: about.split(' ')[2], p: p.slice(library.length + 1) };
+    });
+    for (const [id, bytes] of readBlobs(bare, [...new Set(entries.map((e) => e.id))].filter((id) => !blobs.has(id)))) blobs.set(id, bytes);
+    last = { commit, files: new Map(entries.map(({ id, p }) => [p, blobs.get(id)!])) };
+    return last.files;
+  };
+}
+
 /** Gives `repo`, which has no commit yet, a remote under `root` that shares its first commit, with the library's `files` in it. */
 export function setUpOrigin(repo: string, root: string, library: string, files: Record<string, string>): Origin {
   const bare = path.join(root, 'origin.git');
@@ -79,7 +113,6 @@ export function setUpOrigin(repo: string, root: string, library: string, files: 
   git(repo, 'push', '-q', 'origin', BRANCH);
   git(root, 'clone', '-q', bare, other);
   const bin = shim(path.join(root, 'bin'));
-  const paths = () => git(bare, 'ls-tree', '-r', '-z', '--name-only', BRANCH, '--', library).split('\0').filter(Boolean);
   return {
     pull() {
       git(other, 'pull', '-q', '--rebase', 'origin', BRANCH);
@@ -93,9 +126,7 @@ export function setUpOrigin(repo: string, root: string, library: string, files: 
       git(other, 'push', '-q', 'origin', BRANCH);
       return true;
     },
-    files: () => new Map(paths().map((p) => [
-      p.slice(library.length + 1), execFileSync('git', ['cat-file', 'blob', `${BRANCH}:${p}`], { cwd: bare }),
-    ])),
+    files: originReader(bare, library),
     pullByHand() {
       try { git(repo, 'pull', '-q', '--rebase', 'origin', BRANCH); } catch (err) {
         if (!rebaseStopped(repo)) throw err;
