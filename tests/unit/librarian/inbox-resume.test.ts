@@ -22,11 +22,13 @@ const STOP = `
 import fs from 'node:fs';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-const { STOP_AT, STOP_ON, STOP_HOW } = process.env;
+const { STOP_AT, STOP_ON, STOP_HOW, KILL_ON } = process.env;
 let n = 0;
 let done = false;
 function step(label) {
   n++;
+  // a second stop, for a run that is killed while it undoes what a failed change left
+  if (done && KILL_ON && new RegExp(KILL_ON).test(label)) process.kill(process.pid, 'SIGKILL');
   if (done || !(n === Number(STOP_AT) || (STOP_ON && new RegExp(STOP_ON).test(label)))) return;
   done = true;
   process.stderr.write('stopped at ' + label + '\\n');
@@ -73,14 +75,16 @@ function vault(t: TestContext, seed: (write: (rel: string, text: string) => void
     return { code: got.status, signal: got.signal, out: got.stdout, err: got.stderr };
   };
   const read = (rel: string) => (existsSync(at(rel)) ? readFileSync(at(rel), 'utf8') : null);
-  /** What a filing is judged by: the index, the four files it may touch, and the journal. A temporary file a kill left is no part of it. */
+  /** What a filing is judged by: the index and every file git would take, the four files it may touch, and the journal. */
   const state = () => ({
-    status: git('status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l && !/\.write-[\d-]+\.tmp/.test(l)),
+    status: git('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean),
     files: ['inbox/dock.html', DEST, 'lore/Linker.html'].map(read),
     records: (read('_meta/MANIFEST.jsonl') ?? '').replace(/"ingested_at": "[^"]*"/g, '"ingested_at": ""'),
     journal: read(JOURNAL) !== null,
   });
-  return { root, at, write, read, git, run, state };
+  /** The temporary files git would take, were everything added now. */
+  const waiting = () => state().status.filter((line) => line.includes('.write-'));
+  return { root, at, write, read, git, run, state, waiting };
 }
 
 test('a filing killed before any change it makes is finished by running it again', (t) => {
@@ -132,6 +136,28 @@ test('a filing whose change fails is undone, or done whole, and running it again
   assert.ok(undone >= 10, `only ${undone} failures undone`);
 });
 
+test('a filing killed while it undoes a failed change leaves no temporary file once it is finished', (t) => {
+  for (const restoring of ['Linker', 'MANIFEST', 'Harbour log']) {
+    const v = vault(t);
+    const killed = v.run(ARGS, { STOP_ON: '^git add', STOP_HOW: 'fail', KILL_ON: `renameSync .*${restoring}` });
+    assert.equal(killed.signal, 'SIGKILL', killed.err);
+    assert.equal(v.waiting().length, 1, `${restoring}: the kill left the file being restored waiting`);
+    const again = v.run();
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual(v.waiting(), [], restoring);
+  }
+});
+
+test('no rerun of a filing deletes a temporary file the filing does not name', (t) => {
+  const v = vault(t);
+  v.run(ARGS, { STOP_ON: 'renameSync .*Linker', STOP_HOW: 'kill' });
+  const others = ['lore/.write-99-0.tmp', 'writing/quay/.write-99-1.tmp', '_meta/.write-0123456789ab-2.tmp'];
+  for (const other of others) v.write(other, 'not the filing\'s');
+  assert.ok(v.waiting().length > others.length, 'the kill left the filing\'s own files waiting');
+  assert.equal(v.run().code, 0);
+  assert.deepEqual(v.waiting().sort(), others.map((other) => `?? ${other}`).sort());
+});
+
 test('a name as long as the disk takes is filed, with the note\'s mode', (t) => {
   const v = vault(t);
   chmodSync(v.at('inbox/dock.html'), 0o600);
@@ -176,6 +202,7 @@ test('words written since a filing was cut short are left, and the steps it give
   assert.equal(got.code, 2);
   assert.ok(got.err.includes(`refused: the filing of inbox/dock.html to ${DEST} was cut short, and ${DEST} has changed since. Nothing more is written.`), got.err);
   assert.equal(v.read(DEST), mine);
+  assert.deepEqual(v.waiting(), [], 'what the cut left waiting is gone, since its steps delete the journal that names it');
   // the steps, as the message gives them
   const [restore, unstage] = [...got.err.matchAll(/`git ([^`]+)`/g)].map((m) => [...m[1]!.matchAll(/'([^']*)'|(\S+)/g)].map((a) => a[1] ?? a[2]!));
   v.git(...restore!);

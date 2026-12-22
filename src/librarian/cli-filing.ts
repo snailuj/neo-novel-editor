@@ -11,7 +11,7 @@ import type { Context } from './command.ts';
 import { type Plan, Refused } from './inbox/filer.ts';
 import { getLogger } from './log.ts';
 import * as mf from './manifest.ts';
-import { inVault, prepareWrite, readExact, writeAtomic } from './vault-fs.ts';
+import { discardWrite, inVault, prepareWrite, readExact, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.inbox');
 
@@ -49,6 +49,22 @@ const linkersOf = (filing: Filing) => filing.pages.slice(1).map((p) => p.rel);
 const stagedBy = (context: Context, filing: Filing) => [...new Set([filing.path, filing.dest, context.layout.manifestPath, ...linkersOf(filing)])].sort();
 /** The manifest's text with the filing's record on a line of its own. */
 const withRecord = (before: string | null, filing: Filing) => `${before ?? ''}${before && !before.endsWith('\n') ? '\n' : ''}${mf.serialiseRecord(filing.record)}`;
+
+/**
+ * The name a file of this filing waits under before it is put in place. What the journal holds
+ * settles it, so a later run knows which temporary files are this filing's.
+ */
+function tempName({ record, pages }: Filing, rel: string): string {
+  const at = pages.findIndex((page) => page.rel === rel);
+  return `.write-${record.src_sha256!.slice(0, 12)}-${at < 0 ? pages.length : at}.tmp`;
+}
+
+/** Removes what a killed run of this filing left waiting. No other temporary file is its to delete. */
+function sweep({ root, layout }: Context, filing: Filing): void {
+  for (const rel of [...filing.pages.map((page) => page.rel), layout.manifestPath]) {
+    if (discardWrite(root, rel, tempName(filing, rel))) log.info(`${rel}: removed the temporary file a killed run left beside it`);
+  }
+}
 
 function indexEntries(root: string, files: readonly string[]): Filing['index'] {
   const held = new Map(git(root, 'ls-files', '-s', '-z', '--', ...files).split('\0').filter(Boolean).map((line) => {
@@ -144,11 +160,12 @@ function remaining(context: Context, filing: Filing): Todo {
 }
 
 /** Every new text is on the disk before the note moves, so what is left to fail after it is small. */
-function perform({ root }: Context, { path: rel, dest }: Filing, { move, writes, stage }: Todo): void {
+function perform({ root }: Context, filing: Filing, { move, writes, stage }: Todo): void {
+  const { path: rel, dest } = filing;
   const ready: ReturnType<typeof prepareWrite>[] = [];
   try {
     // the new page takes the mode of the note it was
-    for (const [at, text] of writes) ready.push(prepareWrite(root, at, text, at === dest && move ? rel : at));
+    for (const [at, text] of writes) ready.push(prepareWrite(root, at, text, at === dest && move ? rel : at, tempName(filing, at)));
     if (move) git(root, 'mv', '--', rel, dest);
     for (const write of ready) write.commit();
     // a run killed between the move and git's note of it leaves the old name in the index
@@ -164,13 +181,14 @@ function perform({ root }: Context, { path: rel, dest }: Filing, { move, writes,
 function putBack(context: Context, filing: Filing): void {
   const { root, layout } = context;
   const { path: rel, dest, pages, manifestBefore } = filing;
-  for (const page of pages.slice(1)) if (readIf(root, page.rel) === page.after) writeAtomic(root, page.rel, page.before);
+  const restore = (at: string, text: string) => writeAtomic(root, at, text, tempName(filing, at));
+  for (const page of pages.slice(1)) if (readIf(root, page.rel) === page.after) restore(page.rel, page.before);
   if (readIf(root, layout.manifestPath) === withRecord(manifestBefore, filing)) {
     if (manifestBefore === null) rmSync(path.join(root, layout.manifestPath));
-    else writeAtomic(root, layout.manifestPath, manifestBefore);
+    else restore(layout.manifestPath, manifestBefore);
   }
   if (!existsSync(path.join(root, rel)) && existsSync(path.join(root, dest))) {
-    if (readIf(root, dest) === pages[0]!.after) writeAtomic(root, dest, pages[0]!.before);
+    if (readIf(root, dest) === pages[0]!.after) restore(dest, pages[0]!.before);
     renameSync(path.join(root, dest), path.join(root, rel));
   }
   const now = new Map(indexEntries(root, filing.index.map(([at]) => at)));
@@ -202,6 +220,8 @@ function pairsMove(root: string, rel: string, dest: string): boolean {
 /** Does what is left of a filing and returns what to say of it. Running it twice does it once. */
 export function carryOut(context: Context, filing: Filing): Record<string, unknown> {
   const { root } = context;
+  // first, since a filing that can no longer be finished is started again without its journal
+  sweep(context, filing);
   const todo = remaining(context, filing);
   try {
     perform(context, filing, todo);

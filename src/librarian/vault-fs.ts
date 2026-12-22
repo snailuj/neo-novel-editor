@@ -2,7 +2,7 @@
 // check is pure over what this returns, and every file a command writes is written here,
 // so that none lands outside the library.
 import {
-  appendFileSync, chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
+  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -64,16 +64,21 @@ export const isUnlinked = (root: string, rel: string) => inVault(root, rel) === 
 
 let written = 0;
 
+/** Where a write of `rel` under the temporary name `name` waits. */
+const besideOf = (root: string, rel: string, name: string) => path.join(path.dirname(inVault(root, rel)), name);
+
 /**
  * A file's new text, on the disk beside it and not yet in its place. A link is followed, so
  * it stays a link, and the file keeps its mode (that of `modeOf`). The temporary name is short, so that a long
- * file name never makes it too long.
+ * file name never makes it too long; a caller that is to clear up after a killed run names it.
  */
-export function prepareWrite(root: string, rel: string, text: string, modeOf = rel): { commit(): void; discard(): void } {
+export function prepareWrite(
+  root: string, rel: string, text: string, modeOf = rel, name = `.write-${process.pid}-${written++}.tmp`,
+): { commit(): void; discard(): void } {
   const file = inVault(root, rel);
   mkdirSync(path.dirname(file), { recursive: true });
   const held = statSync(inVault(root, modeOf), { throwIfNoEntry: false });
-  const beside = path.join(path.dirname(file), `.write-${process.pid}-${written++}.tmp`);
+  const beside = besideOf(root, rel, name);
   const discard = () => rmSync(beside, { force: true });
   try {
     writeFileSync(beside, text);
@@ -85,9 +90,17 @@ export function prepareWrite(root: string, rel: string, text: string, modeOf = r
   return { commit: () => renameSync(beside, file), discard };
 }
 
+/** Removes the temporary file a killed write of `rel` left under `name`; says whether there was one. */
+export function discardWrite(root: string, rel: string, name: string): boolean {
+  const beside = besideOf(root, rel, name);
+  const found = existsSync(beside);
+  rmSync(beside, { force: true });
+  return found;
+}
+
 /** Writes a file of the library whole or not at all: a run that is cut short leaves the old one. */
-export function writeAtomic(root: string, rel: string, text: string): void {
-  const pending = prepareWrite(root, rel, text);
+export function writeAtomic(root: string, rel: string, text: string, name?: string): void {
+  const pending = prepareWrite(root, rel, text, rel, name);
   try {
     pending.commit();
   } catch (err) {
