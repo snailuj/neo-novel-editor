@@ -60,3 +60,9 @@ test('a copy that does not parse cannot be merged', () => {
   assert.equal(mergeJsonText('{}', '{"a":1}', '{"b":'), null);
   assert.equal(mergeJsonText('{', '{"a":1}', '{"b":2}'), null);
 });
+
+test('a retry after a list merge keeps each new item once', () => {
+  const first = mergeJson({ o: ['c1'] }, { o: ['c1', 'c2'] }, { o: ['c1', 'c3'] }).value;
+  assert.deepEqual(first, { o: ['c1', 'c2', 'c3'] });
+  assert.deepEqual(mergeJson({ o: ['c1'] }, first, { o: ['c1', 'c3'] }), { value: { o: ['c1', 'c2', 'c3'] }, clashes: [] });
+});

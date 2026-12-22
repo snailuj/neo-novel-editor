@@ -138,3 +138,14 @@ test('a clashing offline edit to a heading is refused as stale, never answered m
   assert.equal(onDisk(h, CH), '<h2>Title, server</h2><p>One.</p>');
   await tree.close();
 });
+
+test('a retried write whose paragraph insert met the server\'s at one point adds no paragraph twice', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>Server new.</p><p>Two.</p>');
+  const offline = Buffer.from('<p>One.</p><p>Offline new.</p><p>Two.</p>');
+  const first = await tree.put(CH, offline, { ifMatch: v0 });
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>Server new.</p><p>Offline new.</p><p>Two.</p>');
+  assert.deepEqual(await tree.put(CH, offline, { ifMatch: v0 }), first);
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>Server new.</p><p>Offline new.</p><p>Two.</p>');
+  await tree.close();
+});

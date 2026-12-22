@@ -1,7 +1,8 @@
 // A three-way merge of two lists that both started from one base list. Each side's changes
 // are found as hunks against the base (Myers' diff); hunks from the two sides that touch
 // the same base items are grouped, and a group is a clash only when the two sides made it
-// come out differently. Two inserts at one point keep both, the server's first. An insert
+// come out differently. Two inserts at one point keep both, the server's first, with what
+// they share at either end once. An insert
 // at the edge of the other side's change is no clash: it lands before or after it.
 
 export type Piece<T> =
@@ -94,6 +95,19 @@ function apply<T>(base: readonly T[], lo: number, hi: number, group: Hunk<T>[], 
   return out;
 }
 
+/**
+ * Two inserts at one point: what they share at the start and the end once, and between
+ * them the server's own items, then the offline side's. A retry of a merge already holds
+ * the offline insert inside the server's, and this keeps it from landing twice.
+ */
+function bothInserts<T>(s: T[], o: T[], key: (item: T) => string): T[] {
+  let head = 0;
+  while (head < s.length && head < o.length && key(s[head]) === key(o[head])) head += 1;
+  let tail = 0;
+  while (tail < s.length - head && tail < o.length - head && key(s[s.length - 1 - tail]) === key(o[o.length - 1 - tail])) tail += 1;
+  return [...s.slice(0, s.length - tail), ...o.slice(head, o.length - tail), ...s.slice(s.length - tail)];
+}
+
 export function merge3<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string): Piece<T>[] {
   const baseKeys = base.map(key);
   const all = [
@@ -127,7 +141,7 @@ export function merge3<T>(base: readonly T[], server: readonly T[], offline: rea
     const sides = new Set(g.hunks.map((h) => h.side));
     if (sides.size === 1) ok(sides.has('server') ? s : o);
     else if (s.length === o.length && s.every((item, i) => key(item) === key(o[i]))) ok(s);
-    else if (g.lo === g.hi) ok([...s, ...o]); // two inserts at one point
+    else if (g.lo === g.hi) ok(bothInserts(s, o, key));
     else pieces.push({ kind: 'clash', base: base.slice(g.lo, g.hi), server: s, offline: o });
     at = g.hi;
   }

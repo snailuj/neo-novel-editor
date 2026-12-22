@@ -50,6 +50,16 @@ test('inserts at the same point keep both, the server first', () => {
   assert.equal(show(run('', 'X', 'Y')), 'XY');
 });
 
+test('a retry of a merge whose inserts met at one point keeps each insert once', () => {
+  // First merge: base ab, the server put X between, the offline side Y. Result aXYb.
+  assert.equal(show(run('ab', 'aXb', 'aYb')), 'aXYb');
+  // The answer is lost and the offline side sends aYb again against base ab: the server now holds aXYb.
+  assert.equal(show(run('ab', 'aXYb', 'aYb')), 'aXYb');
+  // Shared runs at either end of the two inserts count once too.
+  assert.equal(show(run('ab', 'aPXQb', 'aPYQb')), 'aPXYQb');
+  assert.equal(show(run('', 'XY', 'X')), 'XY');
+});
+
 test('an insert just before or after an item the other side edits is no clash', () => {
   assert.equal(show(run('abcd', 'aXcd', 'aYbcd')), 'aYXcd');
   assert.equal(show(run('abcd', 'aXcd', 'abYcd')), 'aXYcd');
