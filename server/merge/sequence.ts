@@ -1,9 +1,9 @@
 // A three-way merge of two lists that both started from one base list. Each side's changes
 // are found as hunks against the base (Myers' diff); hunks from the two sides that touch
-// the same base items are grouped, and a group is a clash only when the two sides made it
-// come out differently. Two inserts at one point keep both, the server's first, with what
-// they share at either end once. An insert
-// at the edge of the other side's change is no clash: it lands before or after it.
+// the same base items, or meet at an edge, are grouped, and a group is a clash only when
+// the two sides made it come out differently. A change both sides made counts once,
+// however the two diffs split it. Two inserts at one point keep both, the server's first.
+// An insert at the edge of the other side's change is no clash: it lands before or after it.
 
 export type Piece<T> =
   | { kind: 'ok'; items: T[] }
@@ -98,18 +98,42 @@ function apply<T>(base: readonly T[], lo: number, hi: number, group: Hunk<T>[], 
   return out;
 }
 
+const sameKeys = <T>(a: readonly T[], b: readonly T[], key: (item: T) => string) => a.length === b.length && a.every((item, i) => key(item) === key(b[i]));
+
 /**
- * Two inserts at one point: what they share at the start and the end once, and between
- * them the server's own items, then the offline side's. A retry of a merge already holds
- * the offline insert inside the server's, and this keeps it from landing twice.
+ * One group's result where both sides changed it, or null for a clash. What the two sides'
+ * versions share at the start and the end is taken once (a change both made, however the
+ * diffs split it); of the middles left, one side that matches the base gives way to the
+ * other, and two pure inserts keep both, the server's first. A group whose hunks only meet
+ * at an edge, never overlap, applies both sides' hunks in base order.
  */
-function bothInserts<T>(s: T[], o: T[], key: (item: T) => string): T[] {
+function resolve<T>(base: readonly T[], g: Group<T>, s: T[], o: T[], key: (item: T) => string): T[] | null {
+  if (sameKeys(s, o, key)) return s;
   let head = 0;
   while (head < s.length && head < o.length && key(s[head]) === key(o[head])) head += 1;
   let tail = 0;
   while (tail < s.length - head && tail < o.length - head && key(s[s.length - 1 - tail]) === key(o[o.length - 1 - tail])) tail += 1;
-  return [...s.slice(0, s.length - tail), ...o.slice(head, o.length - tail), ...s.slice(s.length - tail)];
+  const sm = s.slice(head, s.length - tail);
+  const om = o.slice(head, o.length - tail);
+  let b = base.slice(g.lo, g.hi);
+  // The base loses what was shared only where it held it: shared items it lacks were inserted by both.
+  if (sameKeys(b.slice(0, head), s.slice(0, head), key)) b = b.slice(head);
+  if (tail > 0 && sameKeys(b.slice(b.length - tail), s.slice(s.length - tail), key)) b = b.slice(0, b.length - tail);
+  const wrap = (middle: T[]) => [...s.slice(0, head), ...middle, ...s.slice(s.length - tail)];
+  if (sameKeys(om, b, key)) return wrap(sm);
+  if (sameKeys(sm, b, key)) return wrap(om);
+  if (b.length === 0) return wrap([...sm, ...om]);
+  if (!g.overlaps) {
+    const out: T[] = [];
+    let at = g.lo;
+    for (const h of g.hunks) { out.push(...base.slice(at, h.start), ...h.items); at = h.end; }
+    out.push(...base.slice(at, g.hi));
+    return out;
+  }
+  return null;
 }
+
+interface Group<T> { lo: number; hi: number; hunks: Hunk<T>[]; overlaps: boolean }
 
 export function merge3<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string): Piece<T>[] {
   const baseKeys = base.map(key);
@@ -119,15 +143,24 @@ export function merge3<T>(base: readonly T[], server: readonly T[], offline: rea
     // By start; at one start an insert comes first, so it lands before the other side's change there.
   ].sort((p, q) => (p.start - q.start) || (Number(p.end > p.start) - Number(q.end > q.start)));
 
-  // Group hunks that touch the same base items.
-  const groups: Array<{ lo: number; hi: number; hunks: Hunk<T>[] }> = [];
+  // Group hunks that touch the same base items: they overlap, or one side's insert sits at
+  // the edge of the other side's change. Edge-only groups are not clashes (resolve applies
+  // both), but grouping them lets a change both sides made be seen as one.
+  const groups: Group<T>[] = [];
   for (const h of all) {
     const g = groups[groups.length - 1];
     const insert = h.start === h.end;
-    const touches = g !== undefined && (insert
+    const overlaps = g !== undefined && (insert
       ? (h.start > g.lo && h.start < g.hi) || g.hunks.some((o) => o.start === o.end && o.start === h.start)
       : h.start < g.hi);
-    if (touches) { g.hunks.push(h); g.hi = Math.max(g.hi, h.end); } else groups.push({ lo: h.start, hi: h.end, hunks: [h] });
+    const edge = g !== undefined && !overlaps && (insert
+      ? g.hunks.some((o) => o.side !== h.side && o.end > o.start && o.end === h.start)
+      : g.hunks.some((o) => o.side !== h.side && o.start === o.end && o.start === h.start));
+    if (overlaps || edge) {
+      g.hunks.push(h);
+      g.hi = Math.max(g.hi, h.end);
+      g.overlaps ||= overlaps;
+    } else groups.push({ lo: h.start, hi: h.end, hunks: [h], overlaps: false });
   }
 
   const pieces: Piece<T>[] = [];
@@ -142,9 +175,8 @@ export function merge3<T>(base: readonly T[], server: readonly T[], offline: rea
     const s = apply(base, g.lo, g.hi, g.hunks, 'server');
     const o = apply(base, g.lo, g.hi, g.hunks, 'offline');
     const sides = new Set(g.hunks.map((h) => h.side));
-    if (sides.size === 1) ok(sides.has('server') ? s : o);
-    else if (s.length === o.length && s.every((item, i) => key(item) === key(o[i]))) ok(s);
-    else if (g.lo === g.hi) ok(bothInserts(s, o, key));
+    const merged = sides.size === 1 ? (sides.has('server') ? s : o) : resolve(base, g, s, o, key);
+    if (merged !== null) ok(merged);
     else pieces.push({ kind: 'clash', base: base.slice(g.lo, g.hi), server: s, offline: o });
     at = g.hi;
   }

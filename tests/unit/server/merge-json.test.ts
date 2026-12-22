@@ -76,3 +76,9 @@ test('an offline __proto__ key is kept like any other key', () => {
   assert.deepEqual(clash.clashes, [{ key: ['__proto__'], server: 2, offline: 3 }]);
   assert.equal(mergeJsonText('{"a":1}', '{"a":1}', '{"a":1,"__proto__":5}')?.text, '{"a":1,"__proto__":5}');
 });
+
+test('a retry whose list insert sits at the edge of the server\'s change keeps it once', () => {
+  const first = mergeJson({ o: ['c1', 'c2'] }, { o: ['c1', 'cX'] }, { o: ['c1', 'c4', 'c2'] }).value;
+  assert.deepEqual(first, { o: ['c1', 'c4', 'cX'] });
+  assert.deepEqual(mergeJson({ o: ['c1', 'c2'] }, first, { o: ['c1', 'c4', 'c2'] }).value, { o: ['c1', 'c4', 'cX'] });
+});

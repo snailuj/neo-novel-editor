@@ -61,6 +61,17 @@ test('a retry of a merge whose inserts met at one point keeps each insert once',
   assert.equal(show(run('', 'XY', 'X')), 'XY');
 });
 
+test('an insert at the edge of the other side\'s change, already made by that side too, counts once', () => {
+  // The first merge put Y before the server's X; merging the same offline side again must not add Y twice.
+  assert.equal(show(run('abcd', 'aXcd', 'aYbcd')), 'aYXcd');
+  assert.equal(show(run('abcd', 'aYXcd', 'aYbcd')), 'aYXcd');
+  // The mirror: Y after the server's X.
+  assert.equal(show(run('abcd', 'aXcd', 'abYcd')), 'aXYcd');
+  assert.equal(show(run('abcd', 'aXYcd', 'abYcd')), 'aXYcd');
+  // A later offline save that holds the same insert and one more change.
+  assert.equal(show(run('abcde', 'aYXcde', 'aYbcdE')), 'aYXcdE');
+});
+
 test('an insert just before or after an item the other side edits is no clash', () => {
   assert.equal(show(run('abcd', 'aXcd', 'aYbcd')), 'aYXcd');
   assert.equal(show(run('abcd', 'aXcd', 'abYcd')), 'aXYcd');
