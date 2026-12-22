@@ -19,7 +19,7 @@ export function writeRecord() {
   return {
     /** A line of the server's log. A write for a caller is followed at once by `by`. */
     logged(msg: string, data: unknown): void {
-      if (!/^(?:put|remove|merge\.(?:put|marks|report)|(?:rescan|reconcile)\.(?:changed|vanished))$/.test(msg)) return;
+      if (!/^(?:put|put\.merged|remove|merge\.report|(?:rescan|reconcile)\.(?:changed|vanished))$/.test(msg)) return;
       const { path: p, version } = data as { path: string; version?: string };
       // a rescan finds the remote's writer's work; a reconcile, a write a dead server never recorded
       const write = { version: msg === 'remove' || msg.endsWith('.vanished') ? null : version!, who: msg.startsWith('rescan') ? 'origin' : 'unknown' };
@@ -73,10 +73,10 @@ export function watched(remote: Remote, bases: Bases): Remote {
       }
       return got;
     },
-    async put(p, bytes, base) {
+    async put(p, bytes, base, ...rest) {
       bases.sent.set(p, base);
-      const out = await remote.put(p, bytes, base);
-      if (out.ok && !out.merged) {
+      const out = await remote.put(p, bytes, base, ...rest);
+      if (out.ok && !out.merged && out.version !== null) {
         bases.sent.set(p, out.version);
         bases.known.set(p, out.version);
       }
