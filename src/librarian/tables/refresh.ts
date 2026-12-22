@@ -11,9 +11,10 @@ import { setProperty } from '../note-props.ts';
 import { PageIndex } from '../page-index.ts';
 import { type Layout, type Scheme, startsWithAny } from '../scheme.ts';
 import type { Note } from '../vault.ts';
+import { type Stray, alike, cellsAt, onlyWords, pageWords, soleLink, strayHeading, strayTag, strayUnder } from './placed.ts';
 import { type Candidate, candidatesOf, select } from './query.ts';
 import { type Table, pageOf, parseTable, readCell } from './read-table.ts';
-import { type Grid, type SourceEdit, mergeEdits, reconcileRegion } from './reconcile.ts';
+import { type Grid, type Reconciled, type SourceEdit, mergeEdits, reconcileRegion } from './reconcile.ts';
 import { type Linking, LIST_SEP, cellHtml, headerText, pageLink, parseCallout, renderCallout, renderTable, valueText } from './render.ts';
 import { type Region, type Spec, findRegions } from './spec.ts';
 
@@ -125,8 +126,16 @@ function rowsOf(lib: Library, work: Work, spec: Spec): Candidate[] {
 
 // ---- reading a region ---------------------------------------------------------------------
 
-/** The last run's own table and the values its callout recorded, from git. */
-function recover(lib: Library, work: Work): Pick<Parameters<typeof reconcileRegion>[0], 'base' | 'baseVault' | 'unattributed'> {
+/** The block the last run wrote, from git: its table as read, and what it recorded. */
+interface Written {
+  block: string;
+  table: Table;
+  base: Grid;
+  baseVault: Map<string, string>;
+  unattributed: Map<string, string>;
+}
+
+function recover(lib: Library, work: Work): Written | null {
   const { host, region: { digest } } = work;
   const text = digest === null ? null : lib.io.committed(host, digest);
   for (const region of text === null ? [] : findRegions(text, lib.scheme.vocabulary).regions) {
@@ -143,10 +152,50 @@ function recover(lib: Library, work: Work): Pick<Parameters<typeof reconcileRegi
         if (blind) unattributed.set(`${page}\0${key}`, value);
       }
     }
-    return { base: gridOf(lib, host, read.table, region.spec.columns, region.spec.columns.indexOf('page')), baseVault, unattributed };
+    const base = gridOf(lib, host, read.table, region.spec.columns, region.spec.columns.indexOf('page'));
+    return { block, table: read.table, base, baseVault, unattributed };
   }
   log.info(`no earlier write of the region stamped ${digest} in ${host} is in git`);
-  return { base: null, baseVault: new Map(), unattributed: new Map() };
+  return null;
+}
+
+// ---- what may be written over -------------------------------------------------------------
+
+/** The line of the page that a place in a region's block is on. */
+const lineAt = (lib: Library, work: Work, place: number) => fileOf(lib, work.host).slice(0, work.region.start).split('\n').length + work.block.slice(0, place).split('\n').length - 1;
+
+const unplaceable = (lib: Library, work: Work, { at, found }: Stray) => `UNPLACEABLE: line ${lineAt(lib, work, at)} holds \`${found}\`, which no run wrote there and no note's property can hold, so the table is left as it is -- take it out, or move it outside the markers, and rerun \`librarian tables\``;
+
+/** What is wrong with the frame of a table, its cells apart: its tags, its headings, what stands under it. */
+function strayFrame(lib: Library, work: Work, spec: Spec, table: Table, last: Written | null): string | null {
+  const tag = strayTag(work.block, table);
+  if (tag) return unplaceable(lib, work, tag);
+  // a different number of columns is the reconciler's to report
+  const head = table.header.length === spec.columns.length ? strayHeading(work.block, table, spec.columns) : null;
+  if (head) return `UNPLACEABLE: line ${lineAt(lib, work, head.at)} heads a column \`${head.found}\` where the spec has \`${head.wanted}\`, so the table is left as it is -- put the headings back in the order of \`columns\`, or empty the block and rerun \`librarian tables\``;
+  const under = strayUnder(work.block, last?.block ?? null);
+  return under && `UNPLACEABLE: line ${lineAt(lib, work, under.at)}: the block quote under the table holds \`${under.found}\`, which is not what the last run wrote there, or git has no copy of that run -- move your words outside the markers, delete the block quote, and rerun \`librarian tables\``;
+}
+
+/** The first cell that holds something no run wrote and no note can hold. Every row has its page by now. */
+function strayCell(lib: Library, work: Work, spec: Spec, table: Table, current: Grid, last: Written | null, now: ReadonlyMap<string, string[]>): Stray | null {
+  const starts = cellsAt(work.block);
+  const pageAt = spec.columns.indexOf('page');
+  const shownBefore = new Set(last?.table.rows.map((row) => pageWords(row[last.base.columns.indexOf('page')] ?? '')));
+  for (const [i, row] of table.rows.entries()) {
+    const page = current.rows[i]!.page!;
+    const left = last?.table.rows[last.base.rows.findIndex((r) => r.page === page)];
+    for (const [c, inner] of row.entries()) {
+      const key = spec.columns[c]!;
+      const was = left?.[last!.base.columns.indexOf(key)];
+      if (alike(inner, now.get(page)![c]!) || (was !== undefined && alike(inner, was))) continue;
+      const fine = c === pageAt
+        ? soleLink(inner, work.host, page) && (shortens(pageWords(inner), pageName(page)) || shownBefore.has(pageWords(inner)))
+        : onlyWords(inner, cellHtml(readCell(inner), linking(lib, work.host)), work.host);
+      if (!fine) return { at: starts[(i + 1) * spec.columns.length + c]!, found: inner };
+    }
+  }
+  return null;
 }
 
 interface Reading {
@@ -174,12 +223,27 @@ function readTable(lib: Library, work: Work, spec: Spec): Reading {
     reading.findings.push('problem' in read ? read.problem : '');
     return reading;
   }
-  const got = reconcileRegion({
-    current, spec, origin: work.origin, hostFm: work.hostFm, ...recover(lib, work),
-    generated: rows.map(([relpath, fm], i) => ({ relpath, fm, cells: generated[i]!.map(readCell) })),
-  });
+  const got = judge(lib, work, spec, table!, current, rows, generated);
   work.renderable = got.renderable;
   return { work, edits: got.edits, findings: got.findings };
+}
+
+/** What a region that has been changed by hand asks of the notes, or why it is left as it is. */
+function judge(lib: Library, work: Work, spec: Spec, table: Table, current: Grid, rows: readonly Candidate[], generated: string[][]): Reconciled {
+  const last = recover(lib, work);
+  // a block that is as the last run stamped it holds only what that run wrote
+  const untouched = digestOf(work.block) === work.region.digest;
+  const leave = (finding: string): Reconciled => ({ edits: [], findings: [finding], renderable: false });
+  const frame = untouched ? null : strayFrame(lib, work, spec, table, last);
+  if (frame !== null) return leave(frame);
+  const got = reconcileRegion({
+    current, spec, origin: work.origin, hostFm: work.hostFm,
+    base: last?.base ?? null, baseVault: last?.baseVault ?? new Map(), unattributed: last?.unattributed ?? new Map(),
+    generated: rows.map(([relpath, fm], i) => ({ relpath, fm, cells: generated[i]!.map(readCell) })),
+  });
+  if (untouched || !got.renderable) return got;
+  const cell = strayCell(lib, work, spec, table, current, last, new Map(rows.map(([relpath], i) => [relpath, generated[i]!])));
+  return cell ? leave(unplaceable(lib, work, cell)) : got;
 }
 
 function readRegion(lib: Library, host: string, hostFm: Frontmatter, region: Region, problems: readonly string[]): Reading {
@@ -329,8 +393,8 @@ function writeHost(lib: Library, { rel, work }: Host, text: string, edits: reado
 /** The whole run: the report's lines, and whether the exit is to be 1. */
 export function refresh(run: TablesRun): { lines: string[]; dirty: boolean } {
   const lib: Library = {
-    ...run, index: PageIndex.fromNotes(run.notes, run.attachments), paths: new Set(run.notes.map(([rel]) => rel)),
-    rows: new Map(), held: new Map(),
+    ...run, index: PageIndex.fromNotes(run.notes, run.attachments),
+    paths: new Set(run.notes.map(([rel]) => rel)), rows: new Map(), held: new Map(),
   };
   lib.rows = new Map(candidatesOf(run.notes, run.layout));
   const findings: string[] = [];

@@ -186,7 +186,6 @@ test('a refused edit lands, with no retyping, once what stopped it is gone', () 
   lib.run();
   lib.commit();
   assert.equal(blockOf(lib.get(HUB)), table(md('pantsing')));
-  lib.edit(HUB, '<th>Draft status</th>', '<th>Status</th>');
   lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
   const refused = lib.run();
   assert.match(refused.lines.join(), /writing\/Weir\.md: Not written: the file is not an HTML note/);
@@ -304,4 +303,130 @@ test('a hub that is also a row keeps both its new property and its new table', (
   assert.deepEqual(lib.run(), { lines: [], dirty: false });
   assert.match(lib.get(HUB), /content="child"[\s\S]*<td>child<\/td>/);
   assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+});
+
+// ---- what a run may write over -------------------------------------------------------------
+
+const PLAIN_SPEC = 'where:\n  project: self\n  type: writing\ncolumns: [page, draft_status, tags]\nsort: page';
+const tagged = (status: string, ...tags: string[]) => ['<!doctype html>', '<meta name="type" content="writing">', '<meta name="project" content="tide">',
+  `<meta name="draft_status" content="${status}">`, ...tags.map((t) => `<meta name="tags" content="${t}">`), '<body>', '<p>Salt.</p>', '</body>', ''].join('\n');
+
+/** One hub of one piece, filled and committed. */
+function harbour() {
+  const lib = library({ [HUB]: hub('<h1>Tide</h1>', region('', '', PLAIN_SPEC)), [EBB]: tagged('updraft', 'salt'), 'lore/Sluice.html': html({ type: 'lore' }) });
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  lib.commit();
+  return lib;
+}
+
+test('a table whose headings are not the spec\'s, in its order, is neither read nor written', () => {
+  const lib = harbour();
+  lib.edit(HUB, '<th>Draft status</th><th>Tags</th>', '<th>Tags</th><th>Draft status</th>');
+  lib.edit(HUB, '<td>updraft</td><td>salt</td>', '<td>salt</td><td>updraft</td>');
+  const held = new Map(lib.disk);
+  const got = lib.run();
+  assert.equal(got.dirty, true);
+  assert.match(got.lines.join(), /^projects\/Tide\.html:6: .*line 16 .*`Tags`.*`Draft status`/);
+  assert.deepEqual(lib.disk, held);
+});
+
+const ROW = '<tr><td><a href="../writing/Ebb.html">Ebb</a></td><td>updraft</td><td>salt</td></tr>';
+
+test('no run removes words or markup in a table that it did not write and no note holds', () => {
+  for (const [from, to, quoted] of [
+    ['>Ebb</a></td>', '>Ebb</a> -- ask Ada about the ending</td>', 'ask Ada about the ending'],
+    ['>Ebb</a></td>', '>Ebb, the long one</a></td>', 'Ebb, the long one'],
+    ['<a href="../writing/Ebb.html">', '<a href="../writing/Ebb.html" title="ask Ada">', 'title="ask Ada"'],
+    ['>salt</td>', '>salt <img src="../map.png"></td>', '<img src="../map.png">'],
+    ['>salt</td>', '><a href="https://example.org/salt">salt</a></td>', 'https://example.org/salt'],
+    ['>salt</td>', '><a href="../lore/Gone.html">salt</a></td>', '../lore/Gone.html'],
+    ['>salt</td>', '>salt<!-- Ada: check this word --></td>', 'Ada: check this word'],
+    ['>salt</td>', '><em>salt</em></td>', '<em>salt</em>'],
+    ['>salt</td>', '><s>brine</s> salt</td>', '<s>brine</s> salt'],
+    ['<tbody>', '<tbody>\n<!-- Ada: sorted by hand -->', 'Ada: sorted by hand'],
+    ['<table>', '<table data-note="ask Ada">', 'data-note="ask Ada"'],
+    ['<tr><td>', '<tr title="ask Ada"><td>', 'title="ask Ada"'],
+    ['<th>Tags</th>', '<th>Tags (ask Ada)</th>', 'Tags (ask Ada)'],
+    ['<th>Tags</th>', '<th><em>Tags</em></th>', '<em>Tags</em>'],
+  ] as const) {
+    const lib = harbour();
+    lib.edit(HUB, from, to);
+    const held = new Map(lib.disk);
+    const got = lib.run();
+    assert.equal(got.dirty, true, to);
+    assert.equal(got.lines.length, 1, got.lines.join('\n'));
+    assert.match(got.lines[0]!, /^projects\/Tide\.html:6: UNPLACEABLE: line \d+/, to);
+    assert.ok(got.lines[0]!.includes(quoted), `${got.lines[0]} quotes ${quoted}`);
+    assert.deepEqual(lib.disk, held, to);
+  }
+});
+
+test('a finding names the line of what it cannot place', () => {
+  for (const [from, to, line] of [
+    ['<td>updraft</td><td>salt</td>', '<td>updraft</td><td><b>salt</b></td>', 19],
+    ['<td>updraft</td><td>salt</td>', '<td>updraft</td>\n<td><b>salt</b></td>', 20],
+    ['<tbody>', '<tbody>\n\n<!-- Ada -->', 20],
+  ] as const) {
+    const lib = harbour();
+    lib.edit(HUB, from, to);
+    assert.match(lib.run().lines.join(), new RegExp(`: line ${line} `), to);
+  }
+});
+
+test('words added under a refusal stay, whether in its callout or after it', () => {
+  for (const [from, to] of [
+    ['</p>\n</blockquote>', '</p>\n<p>Ask Ada first.</p>\n</blockquote>'],
+    ['edit the cell back.</p>', 'edit the cell back. Ask Ada first.</p>'],
+    ['(UNCLASSIFIABLE', '(Ask Ada first. UNCLASSIFIABLE'],
+  ] as const) {
+    const lib = harbour();
+    lib.edit(HUB, '<td>updraft</td>', '<td></td>');
+    lib.run();
+    lib.commit();
+    lib.edit(HUB, from, to);
+    const held = new Map(lib.disk);
+    const got = lib.run();
+    assert.match(got.lines.join(), /UNPLACEABLE: line \d+: the block quote under the table holds .*Ask Ada first/, to);
+    assert.deepEqual(lib.disk, held, to);
+  }
+});
+
+test('a callout git has no copy of is kept while the table around it is changed', () => {
+  const lib = harbour();
+  lib.edit(HUB, '<td>updraft</td>', '<td></td>');
+  lib.run();
+  lib.edit(HUB, '<td></td><td>salt</td>', '<td>revising</td><td>salt</td>');
+  const held = new Map(lib.disk);
+  assert.match(lib.run().lines.join(), /UNPLACEABLE: line \d+: the block quote .*delete the block quote/);
+  assert.deepEqual(lib.disk, held);
+  // and with it deleted the table is read again
+  lib.edit(HUB, lib.get(HUB).slice(lib.get(HUB).indexOf(CALLOUT), lib.get(HUB).indexOf('\n<!-- /hoard-table')), '');
+  assert.match(lib.run().lines.join(), /no earlier write/);
+});
+
+test('words, line breaks and links the writer would make are still read from a changed cell', () => {
+  for (const [from, to, held] of [
+    ['<td>salt</td>', '<td>salt, tide</td>', /content="salt">\n<meta name="tags" content="tide"/],
+    ['<td>salt</td>', '<td><p>salt, spring<br>\ntide</p></td>', /content="spring tide"/],
+    ['<td>salt</td>', '<td>salt, [[Sluice]]</td>', /content="\[\[Sluice\]\]"/],
+    ['<td>salt</td>', '<td>salt, <a href="../lore/Sluice.html">the sluice</a></td>', /content="\[\[Sluice\|the sluice\]\]"/],
+    ['<td>salt</td>', '<td>salt, <a href="../lore/Sluice.html#Lower%20gate">Sluice#Lower gate</a></td>', /content="\[\[Sluice#Lower gate\]\]"/],
+    ['</tr>\n</tbody>', '</tr>\n  </tbody>\n', /content="salt"/],
+    ['<a href="../writing/Ebb.html">Ebb</a>', '[[Ebb]]', /content="salt"/],
+  ] as const) {
+    const lib = harbour();
+    lib.edit(HUB, from, to);
+    assert.deepEqual(lib.run(), { lines: [], dirty: false }, to);
+    assert.match(lib.get(EBB), held, to);
+    assert.deepEqual(lib.run(true), { lines: [], dirty: false }, to);
+  }
+});
+
+test('a page renamed and its address rewritten still has its old words replaced, not refused', () => {
+  const lib = harbour();
+  lib.disk.set(WEIR, lib.get(EBB));
+  lib.disk.delete(EBB);
+  lib.edit(HUB, 'href="../writing/Ebb.html"', 'href="../writing/Weir.html"');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.ok(lib.get(HUB).includes(ROW.replace('writing/Ebb.html">Ebb', 'writing/Weir.html">Weir')));
 });

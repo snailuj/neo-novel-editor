@@ -52,12 +52,15 @@ export function headerText(key: string): string {
   return text.slice(0, 1).toUpperCase() + text.slice(1);
 }
 
-/** The table of a region: headings as words, cells as their inner HTML. No rows, no body. */
-export function renderTable(header: readonly string[], rows: readonly (readonly string[])[]): string {
+/** The tags of a region's table around the inner HTML of its cells. No rows, no body. */
+export function tableHtml(header: readonly string[], rows: readonly (readonly string[])[]): string {
   const row = (tag: string, cells: readonly string[]) => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
   const body = rows.length ? ['<tbody>', ...rows.map((r) => row('td', r)), '</tbody>'] : [];
-  return ['<table>', '<thead>', row('th', header.map(escapeHtml)), '</thead>', ...body, '</table>'].join('\n');
+  return ['<table>', '<thead>', row('th', header), '</thead>', ...body, '</table>'].join('\n');
 }
+
+/** The table of a region: headings as words, cells as their inner HTML. */
+export const renderTable = (header: readonly string[], rows: readonly (readonly string[])[]) => tableHtml(header.map(escapeHtml), rows);
 
 /** One edit a run would not write, as the callout names it. */
 export interface Failure {
