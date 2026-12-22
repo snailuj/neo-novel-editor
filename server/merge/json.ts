@@ -42,7 +42,13 @@ function mergeValue(b: Json | undefined, s: Json | undefined, o: Json | undefine
   }
   if (isFlatList(s) && isFlatList(o) && (b === undefined || isFlatList(b))) {
     const pieces = merge3(b ?? [], s, o, (x) => JSON.stringify(x));
-    if (pieces.every((p) => p.kind === 'ok')) return pieces.flatMap((p) => (p.kind === 'ok' ? p.items : []));
+    if (pieces.every((p) => p.kind === 'ok')) {
+      const merged = pieces.flatMap((p) => (p.kind === 'ok' ? p.items : []));
+      // An item each side moved somewhere else would stand in both places.
+      const times = (list: Json[]) => list.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<Json, number>());
+      const [inServer, inOffline] = [times(s), times(o)];
+      if ([...times(merged)].every(([x, n]) => n <= Math.max(inServer.get(x) ?? 0, inOffline.get(x) ?? 0))) return merged;
+    }
   }
   const clash: JsonClash = { key };
   if (s !== undefined) clash.server = s;

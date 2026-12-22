@@ -82,3 +82,13 @@ test('a retry whose list insert sits at the edge of the server\'s change keeps i
   assert.deepEqual(first, { o: ['c1', 'c4', 'cX'] });
   assert.deepEqual(mergeJson({ o: ['c1', 'c2'] }, first, { o: ['c1', 'c4', 'c2'] }).value, { o: ['c1', 'c4', 'cX'] });
 });
+
+// Rule: a merged list never holds an item more often than the side that holds it most.
+test('an item both sides moved to different places is a clash, never listed twice', () => {
+  const order = (...ids: string[]) => ({ chapterOrder: ids });
+  const r = mergeJson(order('c1', 'c2', 'c3', 'c4'), order('c2', 'c3', 'c4', 'c1'), order('c2', 'c3', 'c1', 'c4'));
+  assert.deepEqual(r.value, order('c2', 'c3', 'c4', 'c1'));
+  assert.deepEqual(r.clashes, [{ key: ['chapterOrder'], server: ['c2', 'c3', 'c4', 'c1'], offline: ['c2', 'c3', 'c1', 'c4'] }]);
+  // Moves of different chapters still merge.
+  assert.deepEqual(mergeJson(order('c1', 'c2', 'c3', 'c4'), order('c2', 'c1', 'c3', 'c4'), order('c1', 'c2', 'c4', 'c3')).value, order('c2', 'c1', 'c4', 'c3'));
+});
