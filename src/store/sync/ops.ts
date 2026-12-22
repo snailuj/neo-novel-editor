@@ -38,16 +38,23 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
 /** A server that does not serve this op: one from before Librarian-Moves-To-Server, or a channel it leaves to the device. */
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
 
-/** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
+/** Refusals sending again cannot change: the ones #39 keeps under the key (isFinal, server/op-keys.ts), and those it answers before storing anything. */
 const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header', 'case_clash', 'path_conflict', 'exists']);
 
 /**
- * Any other answered failure puts the op off. A 4xx means the op did not run, and the server
- * keeps that answer under the key, so the next send takes a new key. Once an op has been put off
+ * Any other answered failure puts the op off (busy, stale, every 5xx, and a `{ ok: false }` answer
+ * whose reason is stale or held). The op did not run, so the next send after a 4xx takes a new key. Once an op has been put off
  * this many times over at least this long, it is refused like a permanent refusal: kept aside,
  * recorded, and the queue moves on. No answer at all (offline) never counts.
  */
 const PUT_OFF_TRIES = 20;
+/** `{ ok: false }` answers whose reason can change on a later send (#39 does not keep them under the key); any other reason is final. */
+const RESULT_PUT_OFF = new Set(['stale', 'held']);
+const failedResult = (result: unknown): string | null => {
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== false) return null;
+  const reason = (result as { reason?: unknown }).reason;
+  return typeof reason === 'string' ? reason : 'unknown';
+};
 const PUT_OFF_MS = 60 * 60_000;
 
 /** How long a learned id is kept: past this, no window still holds the local id. */
@@ -167,18 +174,21 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         append({ done: op.id });
         return;
       }
-      if (!out.ok && !PERMANENT.has(out.code)) {
+      // an answer of { ok: false } did nothing on the server: a refusal by another name
+      const failed = out.ok ? failedResult(out.result) : null;
+      const why = !out.ok ? `${out.status} ${out.code}` : failed;
+      if ((!out.ok && !PERMANENT.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
         const at = now();
-        const key = out.status < 500 ? randomUUID() : op.key;
+        const key = !out.ok && out.status < 500 ? randomUUID() : op.key;
         putOff(op, at, key);
         append({ putOff: op.id, at, key });
-        if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${out.status} ${out.code}, sending again later`);
+        if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
         log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
       }
-      op.sent = out.ok ? { result: out.result } : { result: null, refused: `${out.status} ${out.code}` };
+      op.sent = out.ok && failed === null ? { result: out.result } : { result: out.ok ? out.result : null, refused: why! };
       append({ sent: op.id, ...op.sent });
-      if (out.ok) {
-        const learned = learnedId(op.local, out.result);
+      if (op.sent.refused === undefined) {
+        const learned = learnedId(op.local, op.sent.result);
         if (learned) {
           const at = now();
           ids.set(learned[0], { to: learned[1], at });

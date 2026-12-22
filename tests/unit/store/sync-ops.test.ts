@@ -57,6 +57,8 @@ async function opsServer(t: Cleanup) {
     const data = await read(p);
     if (!payload.text || payload.text === 'server-refuses') return [400, { code: 'bad_payload', message: 'no text' }];
     if (payload.text === 'server-busy') return [409, { code: 'busy', message: 'try later' }];
+    // an answer that is not a refusal but says the op did nothing, as pages.write's and pages.edit's do
+    if (payload.text === 'server-owned' || payload.text === 'server-stale') return [200, { result: { ok: false, reason: payload.text.slice(7) }, seq: tree.currentSeq() }];
     if (channel === 'notes.add') {
       n += 1;
       const note = { id: `srv-${n}`, text: payload.text, replies: [] };
@@ -403,4 +405,35 @@ test('a queued op the server refuses for good leaves a clash record', async (t) 
   await d.sync.tick();
   const [clash] = d.sync.clashes();
   assert.deepEqual([clash.kind, clash.path, clash.code], ['refused', 'notes/q.json', '400 bad_payload']);
+});
+
+// Rule: an op the server answers with { ok: false } did nothing there, so its local words are never replaced without a record.
+test('an op answered { ok: false, reason: owned } is refused for good, kept aside and recorded', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'q', text: 'server-owned' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.code], ['refused', 'owned']);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-owned/);
+});
+
+test('an op answered { ok: false, reason: stale } is put off, then refused on the record, and never holds the queue for good', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'q', text: 'server-stale' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 1, 'put off, not taken as done');
+  assert.deepEqual(d.sync.clashes(), []);
+  for (let i = 0; i < 25 && ops.pending() === 1; i += 1) { now += 5 * 60_000; await d.sync.tick(); }
+  assert.equal(ops.pending(), 0);
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.code], ['refused', 'stale']);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-stale/);
 });
