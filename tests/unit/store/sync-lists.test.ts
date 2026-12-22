@@ -281,3 +281,17 @@ test('a file made and deleted here before it was sent is taken in when another d
   agreed(a, b);
   assert.equal(b.read(chapter('c2')), '<p>theirs</p>');
 });
+
+test('a fetch that fails once is not logged as a problem; one that keeps failing is, once', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await a.write(chapter('c1'), '<p>new</p>'); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: chapter('c1'), times: 4 });
+  const problems = () => b.logs.filter((l) => l.includes(chapter('c1')));
+  for (let i = 0; i < 2; i += 1) await b.sync.pull();
+  assert.equal(b.faults[0].times, 2, 'both pulls asked for it');
+  assert.deepEqual(problems(), []);
+  for (let i = 0; i < 2; i += 1) await b.sync.pull();
+  assert.equal(problems().length, 1);
+  await b.sync.pull();
+  assert.equal(b.read(chapter('c1')), '<p>new</p>');
+});

@@ -616,18 +616,24 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   // A path whose step failed (its clash copy could not be written here, a proxy refuses it for its
   // size) waits for the next push; the other paths and the pull go on. Logged once per path and
   // reason, traced after that. A request that failed is logged only when it fails again and again.
-  const stuck = new Map<string, string>();
-  const failed = new Map<string, number>();
-  function waits(p: string, err: unknown): void {
-    const why = (err as Error)?.message ?? String(err);
-    if (err instanceof SyncOffline) {
-      failed.set(p, (failed.get(p) ?? 0) + 1);
-      if (failed.get(p)! < 3) { trace('sync push', `${p} waits: ${why}`); return; }
-    }
-    if (stuck.get(p) === why) { trace('sync push', `${p} still waits: ${why}`); return; }
-    stuck.set(p, why);
-    log('sync push', `${p} could not be synced, so its edit waits for the next try: ${why}`);
+  function waitList(source: string, what: string) {
+    const stuck = new Map<string, string>();
+    const failed = new Map<string, number>();
+    return {
+      add(p: string, err: unknown): void {
+        const why = (err as Error)?.message ?? String(err);
+        if (err instanceof SyncOffline) {
+          failed.set(p, (failed.get(p) ?? 0) + 1);
+          if (failed.get(p)! < 3) { trace(source, `${p} waits: ${why}`); return; }
+        }
+        if (stuck.get(p) === why) { trace(source, `${p} still waits: ${why}`); return; }
+        stuck.set(p, why);
+        log(source, `${p} ${what}: ${why}`);
+      },
+      done(p: string): void { stuck.delete(p); failed.delete(p); },
+    };
   }
+  const unsent = waitList('sync push', 'could not be synced, so its edit waits for the next try');
 
   /** Whether a failed request says something about its own file only: the server still answers. */
   async function onlyThisFile(r: Remote, err: unknown): Promise<boolean> {
@@ -645,11 +651,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       tried.add(job.path);
       try {
         await sendJob(r, job, tried, retried);
-        stuck.delete(job.path);
-        failed.delete(job.path);
+        unsent.done(job.path);
       } catch (err) {
         if (!(await onlyThisFile(r, err))) throw err;
-        waits(job.path, err);
+        unsent.add(job.path, err);
       }
     }
     await lock(settle);
@@ -813,19 +818,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   // A path whose server copy could not be put here (a folder that cannot be made, say) waits:
   // it is kept in the index's `retry` and fetched again at the start of each pull, and the rest
-  // of the pull goes on. Logged once per path and reason, traced after that.
-  const pullStuck = new Map<string, string>();
+  // of the pull goes on. Logged as an unsent path is.
+  const unfetched = waitList('sync pull', 'could not be taken in here, so it waits for the next pull');
   async function pullOne(r: Remote, p: string, fn: () => Promise<void | 'later'>): Promise<void> {
     try {
       if (await fn() === 'later') return;
       if (state.retry?.includes(p)) { state.retry = state.retry.filter((x) => x !== p); await lock(dirty); }
-      pullStuck.delete(p);
+      unfetched.done(p);
     } catch (err) {
       if (!(await onlyThisFile(r, err))) throw err;
-      const why = (err as Error)?.message ?? String(err);
-      if (pullStuck.get(p) === why) trace('sync pull', `${p} still waits: ${why}`);
-      else log('sync pull', `${p} could not be taken in here, so it waits for the next pull: ${why}`);
-      pullStuck.set(p, why);
+      unfetched.add(p, err);
       if (retryLater(p)) await lock(dirty);
     }
   }
