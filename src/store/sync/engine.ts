@@ -425,13 +425,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const out = await r.put(p, job.bytes, job.base);
       if (out.ok && out.merged) {
         // The server kept both sides, so its merged file replaces this one. A newer write made
-        // here meanwhile lacks the other side's words: it keeps the old base, so the server
-        // merges it again rather than taking it over the merge.
+        // here meanwhile lacks the other side's words but holds the sent ones, which the server
+        // has now: it goes up based on the bytes sent (the server keeps every body it is sent),
+        // so the server merges in only what is newer. On the old base, a paragraph sent and then
+        // typed on would come in twice.
         const got = await r.get(p);
         await lock(() => {
-          journal.ack(p, job.upTo);
           localFirst(p); // an edit made outside the store during the send becomes a local edit first
-          if (got && !journal.latest(p)) writeServerCopy(p, got);
+          const newer = (journal.latest(p)?.id ?? 0) > job.upTo;
+          if (newer && files[p]) { files[p].version = blobId(job.bytes); journal.seen(p, files[p].version!, 'send'); }
+          journal.ack(p, job.upTo);
+          if (got && !newer) writeServerCopy(p, got);
           dirty();
         });
         trace('sync push', `sent ${p}; the server merged it with its copy`);
