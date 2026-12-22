@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
 import { createRemote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { faulty, type Faulty } from './sync-support.ts';
@@ -33,6 +34,22 @@ async function behindProxy(t: Cleanup) {
 }
 const ticks = async (n: number, ...ds: Faulty[]) => { for (let i = 0; i < n; i += 1) for (const d of ds) await d.sync.tick(); };
 const same = (a: Faulty, b: Faulty) => { assert.deepEqual(a.files(), b.files()); assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]); };
+
+// The server's answer contradicts itself, so sending again cannot help.
+test('a list refused as stale on the very version it was made on is kept aside and let go, as a page is', async (t) => {
+  const { a, b, net } = await behindProxy(t);
+  const LIST = 'book-a/book.json';
+  const list = (title: string) => JSON.stringify({ id: 'book-a', title, chapterOrder: [] });
+  await a.write(LIST, list('One')); await ticks(1, a, b);
+  const base = blobId(Buffer.from(list('One')));
+  net.rule = (r) => (r.method === 'PUT' ? new Response(JSON.stringify({ code: 'stale', message: 'the file has changed', version: base }), { status: 412, headers: { 'content-type': 'application/json' } }) : undefined);
+  net.seen.length = 0;
+  await a.write(LIST, list('Two')); await ticks(3, a);
+  assert.equal(net.seen.filter((r) => r.method === 'PUT').length, 2, 'sent, merged with the same copy and sent once more');
+  assert.deepEqual(a.clashes().map(([kind, p, kept]) => [kind, p, JSON.parse(kept!).title]), [['stale', LIST, 'Two']]);
+  net.rule = null; await ticks(1, a, b);
+  same(a, b);
+});
 
 test('a save a proxy keeps refusing for its size gives way to the smaller text typed since', async (t) => {
   const { a, b, net } = await behindProxy(t);

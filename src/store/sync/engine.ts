@@ -772,7 +772,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
             return true;
           }
-          if (isList(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
+          // merged once with the copy it was made on and still called stale: no merge will help
+          const pointless = got.version === job.base && retried.has(p);
+          if (isList(p) && !pointless && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
           // deleted here since, while the other device wrote in it: it stays, and its list must name it
           if (journal.latest(p)?.op === 'delete') outlived(p);
           serverWins(p, got, 'stale');
