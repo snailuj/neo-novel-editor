@@ -3,7 +3,7 @@
 // it was.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -196,4 +196,17 @@ test('a filing already recorded is closed without writing over what came after i
   assert.equal(v.read(DEST), mine);
   assert.equal(v.read(JOURNAL), null);
   assert.match(v.git('status', '--porcelain'), /^ M "?writing/m);
+});
+
+test('a filing killed inside git\'s own move is finished by running it again', (t) => {
+  const clean = vault(t);
+  clean.run();
+  const v = vault(t);
+  v.run(ARGS, { STOP_ON: '^git mv', STOP_HOW: 'kill' });
+  // what git leaves when it dies between renaming the file and writing its index
+  mkdirSync(path.dirname(v.at(DEST)), { recursive: true });
+  renameSync(v.at('inbox/dock.html'), v.at(DEST));
+  const got = v.run();
+  assert.equal(got.code, 0, got.err);
+  assert.deepEqual(v.state(), clean.state());
 });

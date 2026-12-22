@@ -225,6 +225,9 @@ test('a filing links no topic that two pages answer to, nor one that is no note'
   const files = { 'lore/Gate.html': html('<p>x</p>'), 'writing/Gate.html': html('<p>y</p>') };
   const got = plan({ files }, 'writing/quay/New Name.html', { ...WRITING, topics: ['[[Gate]]', '[[Tides]]'] });
   assert.ok(got.text.includes('<meta name="topics" content="[[Gate]]">\n<link rel="topic" href="../../lore/Tides.html">'), got.text);
+  // the note being filed is leaving the inbox, so it contests no name
+  const own = plan({ files: { 'lore/old-name.html': html('<p>x</p>') } }, 'writing/quay/New Name.html', { ...WRITING, topics: ['[[old-name]]'] });
+  assert.ok(own.text.includes('<link rel="topic" href="../../lore/old-name.html">'), own.text);
 });
 
 test('no filed page differs from its note from <body> on but in its addresses', () => {
