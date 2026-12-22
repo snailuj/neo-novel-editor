@@ -52,5 +52,5 @@ test('set-aside, captured and as-is folders give no rows, and unreadable propert
   const where = { project: 'self' };
   const hidden = ['_deprecated/a.md', 'inbox/a.html', '_meta/a.md', '_sync/a.md', 'Daily/a.md', '_tasks/a.md', '.a.md']
     .map((rel) => [rel, fm('project: tide')] as const);
-  assert.deepEqual(names(rows(where, {}, undefined, [...hidden, ['garden/Kept.md', fm('project: tide')], ['lore/Bad.md', fm('project: [')]])), ['Kept']);
+  assert.deepEqual(names(rows(where, {}, undefined, [...hidden, ['marsh/Kept.md', fm('project: tide')], ['lore/Bad.md', fm('project: [')]])), ['Kept']);
 });

@@ -52,7 +52,7 @@ test('a link in a footer section or a quotation is no entry', () => {
 });
 
 test('an entry whose opening link leads to no note is not named by a link further along it', () => {
-  const chart = '<a href="../writing/material/Chart.canvas">Chart.canvas</a>';
+  const chart = '<a href="../writing/charts/Chart.canvas">Chart.canvas</a>';
   for (const opening of [chart, '[[Chart.canvas]]', '[[Nowhere]]']) {
     assert.deepEqual(entries({ [HUB]: hub(region('project'), list(`${opening} -- the chart of ${link('Missed')}`)) }), [], opening);
   }
