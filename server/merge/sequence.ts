@@ -1,9 +1,8 @@
 // A three-way merge of two lists that both started from one base list. Each side's changes
-// are found as hunks against the base (Myers' diff); hunks from the two sides that touch
-// the same base items, or meet at an edge, are grouped, and a group is a clash only when
-// the two sides made it come out differently. A change both sides made counts once,
-// however the two diffs split it. Two inserts at one point keep both, the server's first.
-// An insert at the edge of the other side's change is no clash: it lands before or after it.
+// are found as hunks against the base (Myers' diff). Hunks of the two sides that change
+// different base items both apply, in base order, the server's first at one point. Hunks that
+// overlap are a clash unless the two sides made them come out alike. A change both sides made
+// counts once, however the two diffs split it.
 
 export type Piece<T> =
   | { kind: 'ok'; items: T[] }
@@ -98,17 +97,48 @@ function apply<T>(base: readonly T[], lo: number, hi: number, group: Hunk<T>[], 
   return out;
 }
 
+function share<T>(a: readonly T[], b: readonly T[], key: (item: T) => string): boolean {
+  const have = new Set(a.map(key));
+  return b.some((item) => have.has(key(item)));
+}
+
 const sameKeys = <T>(a: readonly T[], b: readonly T[], key: (item: T) => string) => a.length === b.length && a.every((item, i) => key(item) === key(b[i]));
 
 /**
- * One group's result where both sides changed it, or null for a clash. What the two sides'
- * versions share at the start and the end is taken once (a change both made, however the
- * diffs split it); of the middles left, one side that matches the base gives way to the
- * other, and two pure inserts keep both, the server's first. A group whose hunks only meet
- * at an edge, never overlap, applies both sides' hunks in base order.
+ * Both sides' new items as one list, for a place where no base item is left between them.
+ * An item both sides hold in the same order is one change and is taken once; the items
+ * around it follow base order, the server's first at one point. Null when the two sides hold
+ * the same items in different orders: taking both would double them.
+ */
+function union<T>(hunks: ReadonlyArray<Pick<Hunk<T>, 'items' | 'side'>>, key: (item: T) => string): T[] | null {
+  const ranked = hunks.flatMap((h, rank) => h.items.map((item) => ({ item, rank, key: key(item), side: h.side })));
+  const s = ranked.filter((x) => x.side === 'server');
+  const o = ranked.filter((x) => x.side === 'offline');
+  const out: T[] = [];
+  const serverOnly = new Set<string>();
+  const offlineOnly: string[] = [];
+  let i = 0;
+  let j = 0;
+  for (const [si, oi] of [...matches(s.map((x) => x.key), o.map((x) => x.key)), [s.length, o.length]]) {
+    while (i < si || j < oi) {
+      if (j >= oi || (i < si && s[i].rank <= o[j].rank)) { serverOnly.add(s[i].key); out.push(s[i].item); i += 1; }
+      else { offlineOnly.push(o[j].key); out.push(o[j].item); j += 1; }
+    }
+    if (si < s.length) { out.push(s[si].item); i += 1; j += 1; }
+  }
+  return offlineOnly.some((k) => serverOnly.has(k)) ? null : out;
+}
+
+/**
+ * One group's result where both sides changed it, or null for a clash. Hunks that only meet
+ * at an edge change different base items, so both apply, and what they share counts once.
+ * Where they overlap, what the two sides' versions share at the start and the end is taken
+ * once (a change both made, however the diffs split it); of the middles left, one side that
+ * matches the base gives way to the other, and two pure inserts keep both.
  */
 function resolve<T>(base: readonly T[], g: Group<T>, s: T[], o: T[], key: (item: T) => string): T[] | null {
   if (sameKeys(s, o, key)) return s;
+  if (!g.overlaps) return union(g.hunks, key);
   let head = 0;
   while (head < s.length && head < o.length && key(s[head]) === key(o[head])) head += 1;
   let tail = 0;
@@ -122,15 +152,9 @@ function resolve<T>(base: readonly T[], g: Group<T>, s: T[], o: T[], key: (item:
   const wrap = (middle: T[]) => [...s.slice(0, head), ...middle, ...s.slice(s.length - tail)];
   if (sameKeys(om, b, key)) return wrap(sm);
   if (sameKeys(sm, b, key)) return wrap(om);
-  if (b.length === 0) return wrap([...sm, ...om]);
-  if (!g.overlaps) {
-    const out: T[] = [];
-    let at = g.lo;
-    for (const h of g.hunks) { out.push(...base.slice(at, h.start), ...h.items); at = h.end; }
-    out.push(...base.slice(at, g.hi));
-    return out;
-  }
-  return null;
+  if (b.length > 0) return null;
+  const middle = union([{ items: sm, side: 'server' }, { items: om, side: 'offline' }], key);
+  return middle === null ? null : wrap(middle);
 }
 
 interface Group<T> { lo: number; hi: number; hunks: Hunk<T>[]; overlaps: boolean }
@@ -143,20 +167,14 @@ export function merge3<T>(base: readonly T[], server: readonly T[], offline: rea
     // By start; at one start an insert comes first, so it lands before the other side's change there.
   ].sort((p, q) => (p.start - q.start) || (Number(p.end > p.start) - Number(q.end > q.start)));
 
-  // Group hunks that touch the same base items: they overlap, or one side's insert sits at
-  // the edge of the other side's change. Edge-only groups are not clashes (resolve applies
-  // both), but grouping them lets a change both sides made be seen as one.
+  // Group hunks that overlap in the base, and hunks of the two sides that meet at an edge
+  // with an item in common: that item is one change, though the two diffs hang it on
+  // different base items. Others that only meet are separate changes, and both apply.
   const groups: Group<T>[] = [];
   for (const h of all) {
     const g = groups[groups.length - 1];
-    const insert = h.start === h.end;
-    const overlaps = g !== undefined && (insert
-      ? (h.start > g.lo && h.start < g.hi) || g.hunks.some((o) => o.start === o.end && o.start === h.start)
-      : h.start < g.hi);
-    const edge = g !== undefined && !overlaps && (insert
-      ? g.hunks.some((o) => o.side !== h.side && o.end > o.start && o.end === h.start)
-      : g.hunks.some((o) => o.side !== h.side && o.start === o.end && o.start === h.start));
-    if (overlaps || edge) {
+    const overlaps = g !== undefined && h.start < g.hi;
+    if (overlaps || g?.hunks.some((o) => o.side !== h.side && o.end === h.start && share(o.items, h.items, key))) {
       g.hunks.push(h);
       g.hi = Math.max(g.hi, h.end);
       g.overlaps ||= overlaps;

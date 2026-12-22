@@ -72,6 +72,18 @@ test('an insert at the edge of the other side\'s change, already made by that si
   assert.equal(show(run('abcde', 'aYXcde', 'aYbcdE')), 'aYXcdE');
 });
 
+test('a change both sides made counts once when the server also changed the item beside it', () => {
+  // The first merge put a before x; then the server dropped x and the offline side added b after it.
+  assert.equal(show(run('x', 'a', 'axb')), 'ab');
+  // The mirror, and both sides dropping the item on their own side of the shared insert.
+  assert.equal(show(run('x', 'axb', 'a')), 'ab');
+  assert.equal(show(run('xy', 'ay', 'xa')), 'a');
+  // Two inserts that share an item in the middle.
+  assert.equal(show(run('', 'ca', 'ab')), 'cab');
+  // Shared inserts in another order have no one answer: a clash, never both orders in a row.
+  assert.equal(show(run('', 'ab', 'ba')), '{ab|ba}');
+});
+
 test('an insert just before or after an item the other side edits is no clash', () => {
   assert.equal(show(run('abcd', 'aXcd', 'aYbcd')), 'aYXcd');
   assert.equal(show(run('abcd', 'aXcd', 'abYcd')), 'aXYcd');
@@ -127,6 +139,45 @@ test('whatever the edits, one unchanged side gives the other, and equal sides gi
     assert.deepEqual(flat(merge3(base, base, side, id)), side, `seed ${seed} offline`);
     assert.deepEqual(flat(merge3(base, side, side, id)), side, `seed ${seed} both`);
   }
+});
+
+// Rule: the merged list holds everything either side added, and nothing one side added
+// appears in it twice. The sides start from the base with some changes already shared, as they
+// are when a merge reached one device and its answer was lost, then each edits on. Every item
+// is distinct, so an item counts as added once however many sides hold it.
+test('on random lists with shared changes, every added item is there and none is doubled', () => {
+  let sharedAdds = 0;
+  let clashes = 0;
+  for (let seed = 1; seed <= 20000; seed += 1) {
+    const r = rng(seed);
+    const pick = (n: number) => Math.floor(r() * n);
+    const mutate = (list: string[], tag: string, changes: number) => {
+      const out = [...list];
+      for (let n = 0; n < changes; n += 1) {
+        const i = pick(out.length + 1);
+        const roll = r();
+        if (roll < 0.4) out.splice(i, 0, `${tag}${n}`);
+        else if (i < out.length) out.splice(i, 1, ...(roll < 0.7 ? [`${tag}${n}`] : []));
+      }
+      return out;
+    };
+    const base = Array.from({ length: pick(5) }, (_, i) => `b${i}`);
+    const shared = mutate(base, 'm', pick(4));
+    const server = mutate(shared, 's', pick(4));
+    const offline = mutate(shared, 'o', pick(4));
+    const pieces = merge3(base, server, offline, id);
+    const label = `seed ${seed}: [${base}] [${server}] [${offline}] gives ${JSON.stringify(pieces)}`;
+    // In a clash the server's items stand and the offline ones are handed back to be kept aside.
+    const text = pieces.flatMap((p) => (p.kind === 'ok' ? p.items : p.server));
+    const aside = pieces.flatMap((p) => (p.kind === 'ok' ? [] : p.offline));
+    assert.equal(new Set(text).size, text.length, `doubled, ${label}`);
+    for (const x of [...server, ...offline]) {
+      if (!base.includes(x)) assert.ok(text.includes(x) || aside.includes(x), `${x} is missing, ${label}`);
+    }
+    if (server.some((x) => !base.includes(x) && offline.includes(x))) sharedAdds += 1;
+    if (aside.length > 0) clashes += 1;
+  }
+  assert.ok(sharedAdds > 2000 && clashes > 2000, `the lists reached both cases often enough: ${sharedAdds} shared adds, ${clashes} clashes`);
 });
 
 test('two lists too far apart to diff are one change, in bounded memory', () => {
