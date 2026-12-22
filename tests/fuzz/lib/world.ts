@@ -199,6 +199,7 @@ export interface World {
   passTime(ms: number): void;
   /** False: from now on the server is one from before the save ids. */
   hearIds(on: boolean): void;
+  hearsIds(): boolean;
   /** The server's live files, as a client is given them. */
   serverFiles(): Promise<Files>;
   close(): Promise<void>;
@@ -207,10 +208,14 @@ export interface World {
 /** `saveIds` false: the server is one from before the save ids, which hears none. */
 export interface WorldOptions { saveIds?: boolean }
 
-/** The server as one from before the save ids: it hears none. */
+/** The server as one from before the save ids: it hears none. A client that looks for word of them in the answers finds none there either. */
 const withoutIds = (r: Remote): Remote => ({
   ...r,
-  put: (p, bytes, base) => r.put(p, bytes, base),
+  async put(p, bytes, base) {
+    const out = await r.put(p, bytes, base);
+    delete (out as { knowsIds?: true }).knowsIds;
+    return out;
+  },
 });
 
 export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
@@ -356,6 +361,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     }),
     passTime(ms) { time += ms; },
     hearIds(on) { idsHeard = on; },
+    hearsIds: () => idsHeard,
     serverSeq: () => host.library.tree.currentSeq(),
     async serverFiles() {
       const live: Files = new Map();

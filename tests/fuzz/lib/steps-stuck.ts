@@ -122,13 +122,14 @@ async function lockedPage(run: Run, m: Meeting): Promise<boolean> {
   const lock = m.fails ? lockFile(fileOf(d, at), run.rng.pick(['EPERM', 'EBUSY'] as const)) : null;
   detail(run, `${at} is ${lock ? 'locked' : 'free'} on ${d.name}`);
   const kept = clashesOf(d).size;
+  const met = run.world.tally.proxied;
   if (refused) refuseNextOp(run, d);
   let threw = 0;
   try { threw = await ticks(run, d, TRIES); } finally { lock?.release(); }
   if (!(readText(fileOf(d, p)) ?? '').includes(word)) fault(run, 'Pull-Stopped', `${word} of ${p} has not come down to ${d.name} in ${TRIES} ticks with ${at} locked; ${threw} threw`);
   const copies = clashesOf(d).size - kept;
   if (copies > 2) fault(run, 'Copy-Every-Tick', `${copies} copies kept on ${d.name} in ${TRIES} ticks with ${at} locked`);
-  return (lock?.stopped() ?? 1) > 0;
+  return (lock?.stopped() ?? 1) > 0 && (!refused || run.world.tally.proxied > met);
 }
 
 /** The server's own final word on the next op: the marks store knows no such kind of answer, so it comes from between. */
