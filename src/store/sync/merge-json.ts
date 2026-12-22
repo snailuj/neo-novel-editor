@@ -4,11 +4,13 @@ import type { Json } from '../types.ts';
 // have changed the file since, so a blind write would drop the other device's change. This
 // three-way merge keeps both: `base` is what the window last saw, `ours` what it writes now,
 // `disk` the file as it is. It goes down the tree: objects merge key by key, lists entry by
-// entry (an entry is matched by its `id`, or by the whole entry when it has none), and a value
+// entry (records by their `id`, distinct strings by value; see listLike), and a value
 // only one side changed takes that side's. Lists follow the rule of the window's own sidecar
 // merge (app/cards.js mergeSidecar): an entry either side added stays, one either side removed
 // goes unless the other side changed it, and one both kept is merged in turn, so a book added
-// to a shelf there survives the shelf's rename here. Where both sides changed one value
+// to a shelf there survives the shelf's rename here. A list keeps the order of the side that
+// reordered it; when both reordered it, or it is not a list of records or ids, it is one value.
+// Where both sides changed one value
 // differently, the window's wins and the place is listed in `conflicts`, for the caller to
 // keep the disk copy aside.
 
@@ -18,6 +20,15 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isObject = (v: unknown): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v);
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 const keyOf = (e: Json) => (isObject(e) && typeof e.id === 'string' ? `id:${e.id}` : JSON.stringify(e));
+/**
+ * A list that merges entry by entry: records each with its own string `id`, or distinct strings
+ * (book ids on a shelf). Anything else (numbers, repeats, records without ids) is one value,
+ * whose order or position may mean something, so a change on both sides is a conflict.
+ */
+function listLike(list: Json[]): boolean {
+  const keys = list.map((e) => (isObject(e) && typeof e.id === 'string' ? `id:${e.id}` : typeof e === 'string' ? JSON.stringify(e) : null));
+  return keys.every((k) => k !== null) && new Set(keys).size === keys.length && (keys.every((k) => k!.startsWith('id:')) || keys.every((k) => !k!.startsWith('id:')));
+}
 
 export function mergeJson(base: Json, ours: Json, disk: Json): Merged {
   const conflicts: string[] = [];
@@ -40,25 +51,36 @@ function merge(base: Json, ours: Json, disk: Json, at: string, conflicts: string
     // fromEntries, not assignment, so a "__proto__" key stays a key
     return Object.fromEntries(out);
   }
-  if (Array.isArray(ours) && Array.isArray(disk)) {
-    const B = new Map((Array.isArray(base) ? base : []).map((e) => [keyOf(e), e]));
+  if (Array.isArray(ours) && Array.isArray(disk) && listLike(ours) && listLike(disk) && (!Array.isArray(base) || listLike(base))) {
+    const b = Array.isArray(base) ? base : [];
+    const B = new Map(b.map((e) => [keyOf(e), e]));
     const D = new Map(disk.map((e) => [keyOf(e), e]));
-    const O = new Set(ours.map(keyOf));
-    const out: Json[] = [];
-    for (const e of ours) {
-      const k = keyOf(e);
-      const where = `${at}[${k}]`;
-      if (D.has(k)) out.push(merge(B.get(k), e, D.get(k), where, conflicts));
-      else if (!B.has(k)) out.push(e); // added here
-      else if (!same(B.get(k), e)) { conflicts.push(where); out.push(e); } // changed here, removed there: kept
+    const O = new Map(ours.map((e) => [keyOf(e), e]));
+    // the order both sides share: if both reordered it differently, no merge keeps both
+    const shared = (list: Json[], other: Map<string, Json>) => list.map(keyOf).filter((k) => other.has(k));
+    const [orderO, orderD] = [shared(ours, D), shared(disk, O)];
+    const orderB = b.map(keyOf).filter((k) => O.has(k) && D.has(k));
+    const oursLead = same(orderO, orderD) || same(orderD, orderB);
+    if (oursLead || same(orderO, orderB)) {
+      const [first, second] = oursLead ? [ours, disk] : [disk, ours];
+      const other = oursLead ? D : O;
+      const out: Json[] = [];
+      for (const e of first) {
+        const k = keyOf(e);
+        const where = `${at}[${k}]`;
+        if (other.has(k)) out.push(oursLead ? merge(B.get(k), e, other.get(k), where, conflicts) : merge(B.get(k), other.get(k), e, where, conflicts));
+        else if (!B.has(k)) out.push(e); // added on this side
+        else if (!same(B.get(k), e)) { conflicts.push(where); out.push(e); } // changed here, removed there: kept
+      }
+      const firstKeys = new Set(first.map(keyOf));
+      for (const e of second) {
+        const k = keyOf(e);
+        if (firstKeys.has(k)) continue;
+        if (!B.has(k)) out.push(e); // added on the other side
+        else if (!same(B.get(k), e)) { conflicts.push(`${at}[${k}]`); out.push(e); } // changed there, removed here: kept
+      }
+      return out;
     }
-    for (const e of disk) {
-      const k = keyOf(e);
-      if (O.has(k)) continue;
-      if (!B.has(k)) out.push(e); // added there
-      else if (!same(B.get(k), e)) { conflicts.push(`${at}[${k}]`); out.push(e); } // changed there, removed here: kept
-    }
-    return out;
   }
   conflicts.push(at || '(whole file)');
   return ours;
