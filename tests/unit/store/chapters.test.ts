@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { harness } from './support.ts';
 
@@ -188,8 +189,24 @@ test('keepUnsaved writes the words to a new file in Unsaved each time', async (t
   const second = await h.store.keepUnsaved(book.id, 'c1', '<p>second try</p>');
   assert.notEqual(first, second);
   for (const [file, html] of [[first, '<p>first try</p>'], [second, '<p>second try</p>']]) {
-    assert.ok(file.startsWith('Unsaved/'), file);
-    assert.equal(fs.readFileSync(h.at(...file.split('/')), 'utf8'), html);
+    assert.ok(file!.startsWith(h.at('Unsaved') + path.sep), file!);
+    assert.equal(fs.readFileSync(file!, 'utf8'), html);
   }
   await assert.rejects(h.store.keepUnsaved('../out', 'c1', 'x'), (err: { code?: string }) => err.code === 'bad_name');
+});
+
+// Rule: a kept copy holds only words the chapter file lacks. Words already in the file are not
+// copied, and a copy whose words then land in the file goes; a copy of other words stays.
+test('keepUnsaved copies nothing the chapter file already holds, and a copy goes once its words land', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  await h.store.writeChapter(book.id, 'c1', '<p>on disk</p>');
+  assert.equal(await h.store.keepUnsaved(book.id, 'c1', '<p>on disk</p>'), null, 'already saved: nothing kept');
+  assert.equal(fs.existsSync(h.at('Unsaved')), false);
+  const landing = await h.store.keepUnsaved(book.id, 'c1', '<p>on their way</p>');
+  const other = await h.store.keepUnsaved(book.id, 'c1', '<p>never saved</p>');
+  assert.ok(fs.existsSync(landing!) && fs.existsSync(other!), 'baseline: both copies are there');
+  await h.store.writeChapter(book.id, 'c1', '<p>on their way</p>');
+  assert.equal(fs.existsSync(landing!), false, 'the copy whose words landed goes');
+  assert.equal(fs.readFileSync(other!, 'utf8'), '<p>never saved</p>', 'the other stays');
 });

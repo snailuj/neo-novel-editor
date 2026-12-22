@@ -261,32 +261,51 @@ const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
-// Chapters whose last save was refused (the file locked, the disk gone), by bookId/chId.
-// Their words are only in this window, so leaving the book keeps them in Unsaved/.
-const refusedSaves = {};
+// A refused save (the file locked, the disk gone) is told once per chapter. The words stay
+// only in this window until a save lands, so leaving the book keeps them (keepUnsavedWords).
 const refusedTold = {};
 function saveRefused(bookId, chId, err) {
   const key = bookId + '/' + chId;
-  refusedSaves[key] = true;
   console.error('save: refused', key, err);
   if (refusedTold[key]) return;
   refusedTold[key] = true;
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
-  toast(t('“{name}” could not be saved. NEO keeps trying, and if you close the book or quit first, its words are kept in the Unsaved folder of your library.', { name: chapterName(chId) }), 10000);
+  toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
 }
-// Called as the writer leaves the book, while it is still open: the store's keep is
-// synchronous, because a closing window does not wait for a promise.
-function keepRefusedWords() {
-  if (!book) return;
+// Called as the writer leaves the book, while it is still open. Every chapter whose words
+// the disk has not confirmed is kept: a save refused, or one the last flush has only just
+// started. The store copies nothing the chapter file already holds, and drops a copy whose
+// words land after all. The keep is synchronous, because a closing window does not wait.
+function keepUnsavedWords() {
+  if (!book) return [];
+  const out = [];
   for (const chId of book.chapterOrder) {
     const key = book.id + '/' + chId;
-    if (!refusedSaves[key]) continue;
-    try {
-      if (!window.neo.keepUnsaved) throw new Error('this device has no Unsaved folder');
-      const where = window.neo.keepUnsaved(book.id, chId, chapterHTML[chId] || '');
-      console.error('save: kept the refused words of', key, 'in', where);
-      delete refusedSaves[key];
-    } catch (err) { console.error('save: could not keep the refused words of', key, err); }
+    const html = chapterHTML[chId];
+    if (html === undefined || chapterUnloaded(book.id, chId)) continue;
+    if (html === (key in diskKnown ? diskKnown[key] : '')) continue; // confirmed on disk
+    out.push({ chId, ...keepOneChapter(book.id, chId, html) });
+  }
+  return out;
+}
+function keepOneChapter(bookId, chId, html) {
+  const key = bookId + '/' + chId;
+  let r = null;
+  try { if (window.neo.keepUnsaved) r = window.neo.keepUnsaved(bookId, chId, html); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
+  if (r && r.saved) return { saved: true };
+  if (r && r.file) {
+    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
+    return { file: r.file };
+  }
+  console.error('save: the words of', key, 'were NOT kept: no folder would take them');
+  window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
+  return { lost: true };
+}
+// Back on the shelf the window is still there to say where the words went
+function tellKept(kept) {
+  for (const k of kept) {
+    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: chapterName(k.chId), file: k.file }), 12000);
+    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: chapterName(k.chId) }), 12000);
   }
 }
 function persistChapter(chId, html) {
@@ -312,7 +331,6 @@ function persistChapter(chId, html) {
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
     const previous = key in diskKnown ? diskKnown[key] : null;
     knowDisk(bookId, chId, html);
-    delete refusedSaves[key];
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
@@ -1507,7 +1525,7 @@ document.addEventListener('visibilitychange', () => {
   else if (book) flushAllSaves(); // iOS may end a backgrounded app without warning
 });
 
-window.addEventListener('beforeunload', () => { flushAllSaves(); keepRefusedWords(); });
+window.addEventListener('beforeunload', () => { flushAllSaves(); keepUnsavedWords(); });
 // flush whenever focus leaves NEO, and every 20 seconds
 window.addEventListener('blur', () => { if (book) flushAllSaves(); });
 setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
@@ -1515,7 +1533,7 @@ setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
 async function backToShelf() {
   if (reading) stopReadAloud(false);
   flushAllSaves();
-  keepRefusedWords();
+  tellKept(keepUnsavedWords()); // while the book is open, for its chapter names
   if (window.NeoPlugins && book) NeoPlugins.emit('book-close', { bookId: book.id });
   tabPlaces = {};
   book = null;

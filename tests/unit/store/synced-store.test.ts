@@ -155,7 +155,36 @@ test('words kept in Unsaved/ are journalled to go up, and are no chapter of any 
   await store.open();
   const book = await store.createBook({ title: 'Kept' });
   const where = await store.keepUnsaved(book.id, 'c1', '<p>refused words</p>');
-  assert.match(where, /^Unsaved\//);
-  assert.ok(sync.pending().includes(where));
+  assert.ok(where);
+  assert.ok(sync.pending().includes(`Unsaved/${path.basename(where)}`));
   assert.deepEqual((await store.readBookMeta(book.id))!.chapterOrder ?? [], []);
 });
+
+// Rule: a copy kept at quit that the chapter's save confirms before the next send never reaches the server;
+// one a send caught first is deleted there too, so no other device keeps it.
+for (const sentFirst of [false, true]) {
+  test(`an Unsaved/ copy removed when its chapter save lands ${sentFirst ? 'after a send is gone from the server too' : 'is never sent'}`, async (t) => {
+  const { startServer, tempHoard } = await import('../server/support.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { client } = await startServer(t, tempHoard(t));
+  const { h, sync, store } = synced();
+  sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await store.open();
+  const book = await store.createBook({ title: 'Quit' });
+  await store.writeChapter(book.id, 'c1', '<p>one</p>', '');
+  await sync.tick();
+  const where = await store.keepUnsaved(book.id, 'c1', '<p>one two</p>');
+  assert.ok(where && fs.existsSync(where));
+  if (sentFirst) {
+    await sync.tick();
+    assert.ok((await client.changes(0, 5000)).json.changes.some((c: { path: string; version: string | null }) => c.path.startsWith('Unsaved/') && c.version), 'the copy reached the server');
+  }
+  await store.writeChapter(book.id, 'c1', '<p>one two</p>', '<p>one</p>');
+  assert.equal(fs.existsSync(where!), false, 'the save landed and the copy went');
+  await sync.tick();
+  const live = (await client.changes(0, 5000)).json.changes.filter((c: { version: string | null }) => c.version !== null).map((c: { path: string }) => c.path);
+  assert.deepEqual(live.filter((p: string) => p.startsWith('Unsaved/')), []);
+  assert.deepEqual(sync.pending(), []);
+  if (!sentFirst) assert.ok(!fs.readFileSync(path.join(h.dir, '.neo-sync', 'sync.log'), 'utf8').includes('sent Unsaved/'), 'nothing about the copy was sent');
+  });
+}
