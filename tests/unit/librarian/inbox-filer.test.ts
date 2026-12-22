@@ -110,9 +110,26 @@ test('a tag wall at the top of the body moves into the legacy value when the hea
   assert.equal(bodyOf(got.text), '<body>\n<h1>Log</h1>\n\n<p>Prose.</p>\n</body>\n');
 });
 
-test('a title that is the file name follows it, another stays with the old head gone', () => {
-  assert.match(plan({ note: html(PROSE) }).text, /<title>New Name<\/title>/);
-  assert.match(plan({ note: html(PROSE).replace('<title>old-name', '<title>Something else') }).text, /<title>New Name<\/title>/);
+const legacyOf = (text: string) => (noteProperties(text)['provenance'] as Record<string, string>)['legacy_frontmatter'] ?? null;
+
+test('no filing drops a title of the note\'s own: it is kept with the old head', () => {
+  const retitled = (note: string, title: string) => note.replace('<title>old-name</title>', `<title>${title}</title>`);
+  // said by the file's name, old or new, or by the first heading, it is kept already
+  for (const title of ['old-name', 'New Name', ' Harbour log ']) {
+    const got = plan({ note: retitled(html(PROSE), title) });
+    assert.equal(legacyOf(got.text), null, title);
+    assert.match(got.text, /<title>New Name<\/title>/);
+  }
+  const own = '<title>Ebb &amp; flow</title>';
+  const bare = plan({ note: retitled(html(PROSE), 'Ebb &amp; flow') });
+  assert.equal(legacyOf(bare.text), own);
+  assert.match(bare.text, /<title>New Name<\/title>/);
+  assert.equal(bare.legacy_moved, true);
+  const headed = plan({ note: retitled(html(PROSE, META), 'Ebb &amp; flow') });
+  assert.equal(legacyOf(headed.text), `${own}\n${META.trimEnd()}`);
+  assert.equal(bodyOf(headed.text), bodyOf(plan().text));
+  assert.throws(() => plan({ note: retitled(html('<p>Type:: x</p>\n<p>y</p>'), 'Ebb') }),
+    (err: Error) => err instanceof Refused && /inbox\/old-name\.html: line 3: .*title of its own and a tag wall.*by hand/.test(err.message));
 });
 
 test('the old name becomes an alias unless the key is the same or another page holds it', () => {

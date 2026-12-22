@@ -4,7 +4,7 @@
 // and what the old one said goes into provenance.legacy_frontmatter. Everything here is
 // planning and checking: refusals come first and nothing is written. Pure.
 import {
-  type PropertyTag, escapeHtml, isHtmlNote, noteMarkdown, noteProperties, propertyTags,
+  type PropertyTag, escapeHtml, isHtmlNote, noteBlocks, noteMarkdown, noteProperties, propertyTags, textOf,
 } from '../html-note.ts';
 import { key, linksIn } from '../links.ts';
 import * as lint from '../lint.ts';
@@ -126,8 +126,21 @@ interface Legacy {
   text: string;
 }
 
+type Span = Pick<PropertyTag, 'at' | 'end'>;
+
+const plain = (text: string) => textOf(text).replace(/\s+/g, ' ').trim();
+
+/** The note's <title> where it says something of its own: not a name the file has or had, and not the first heading. */
+function ownTitle(html: string, names: readonly string[]): Span | null {
+  const found = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html.slice(0, html.search(/<body\b/i)));
+  const said = plain(found?.[1] ?? '');
+  const heading = noteBlocks(html).find((b) => /^h[1-6]$/.test(b.kind));
+  if (!found || !said || [...names, ...(heading ? [plain(heading.inner)] : [])].includes(said)) return null;
+  return { at: found.index, end: found.index + found[0].length };
+}
+
 /** The whole lines that the tags stand on, in order, each line once. */
-function wholeLines(html: string, tags: readonly PropertyTag[], eol: string): string {
+function wholeLines(html: string, tags: readonly Span[], eol: string): string {
   const ranges: [number, number][] = [];
   for (const { at, end } of tags) {
     const start = html.lastIndexOf('\n', at) + 1;
@@ -164,16 +177,23 @@ function withoutWall(html: string): Legacy {
  * What the note's head or tag wall said, and the note to move. One legacy source to a
  * filing, as the commit gate takes one.
  */
-function splitLegacy(html: string, eol: string): Legacy {
+function splitLegacy(html: string, rel: string, names: readonly string[], eol: string): Legacy {
   const tags = [...propertyTags(html)];
   checkHead(html, tags);
-  if (!tags.length) return withoutWall(html);
+  const title = ownTitle(html, names);
+  if (!tags.length) {
+    const wall = withoutWall(html);
+    if (!title) return wall;
+    refuseUnless(wall.value === null, `${rel}: line ${html.slice(0, title.at).split('\n').length}: the note has a title of its own and a tag wall, `
+      + 'and the commit gate takes one legacy source per filing, so file it by hand');
+    return { value: wholeLines(html, [title], eol), text: html };
+  }
   refuseUnless(!topWall('note.html', html), 'the note has both properties in its head and a tag wall or `Key::` run at the top '
     + 'of its body; the commit gate takes one legacy source per filing, so file it by hand');
   const provenance = tags.filter((t) => t.name === 'provenance').map((t) => t.sub);
   refuseUnless(!provenance.includes('legacy_frontmatter') || provenance.every((s) => s === 'legacy_frontmatter'),
     'the note has a legacy_frontmatter and other provenance, so it was filed before');
-  return { value: wholeLines(html, tags, eol), text: html };
+  return { value: wholeLines(html, [...tags, ...(title ? [title] : [])].sort((a, b) => a.at - b.at), eol), text: html };
 }
 
 // ---- the plan ---------------------------------------------------------------------------------
@@ -282,7 +302,7 @@ export function planFiling(probe: FilingProbe, { path, dest: to, fields: given, 
   refuseUnless(!taken.length, `basename ${pyRepr(stem)} is taken by ${taken.join(', ')} (lint LK2)`);
 
   const eol = /\r\n/.test(text) ? '\r\n' : '\n';
-  const legacy = splitLegacy(text, eol);
+  const legacy = splitLegacy(text, rel, [oldStem, stem], eol);
   const aliases = [...((fields['aliases'] ?? []) as string[])];
   // every old name a page has carried is an alias on it, unless another page holds it
   const adds = key(oldStem) !== key(stem) && !aliases.includes(oldStem) && !holders(view, oldStem, rel).length;
