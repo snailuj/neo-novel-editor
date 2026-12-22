@@ -259,6 +259,11 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
+// A chapter's file goes. The store is told what this window knows the file to hold (what it last
+// read or wrote there, and what it is writing now), so words another device put there since are
+// kept aside first.
+const deleteChapterFile = (bookId, chId) =>
+  window.neo.deleteChapter(bookId, chId, [diskKnown[bookId + '/' + chId], book && book.id === bookId ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
 // A refused save (the file locked, the disk gone) is told once per chapter. The words stay
@@ -1158,7 +1163,7 @@ async function restoreSnapshot(chId) {
     // (refused above already; and a chapter not loaded here is never deleted)
     if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
     delete chapterHTML[c];
-    await window.neo.deleteChapter(book.id, c);
+    await deleteChapterFile(book.id, c);
   }
   showDarlingsAgain();
   switchTab('manuscript');

@@ -360,14 +360,13 @@ test('a new file whose request was lost goes up even if another device deleted t
   settled(d);
 });
 
-test('once a server from before save ids is there again, a repeat is checked against its changes again', async (t) => {
+test('a repeat that is the first call to a server from before save ids does not go over what another device put back', async (t) => {
   const s = await server(t, { ids: true });
   const d = copy(t, s.url);
   await d.write('c.html', 'one KEEP'); await d.sync.tick();
-  s.forgetIds();
-  await d.write('other.html', 'x'); await d.sync.tick();
   s.faults.push('lost');
   await d.write('c.html', 'one'); await d.sync.push();
+  s.forgetIds();
   await s.other('c.html', 'one KEEP');
   await d.sync.tick();
   assert.equal(await s.read('c.html'), 'one KEEP');

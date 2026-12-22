@@ -10,9 +10,9 @@ export interface Refused { ok: false; status: number; code: string; version?: st
 /**
  * `merged`: the save is in, but the server's file is not the bytes sent: it merged them with its copy
  * (Clashes-Merge-By-Paragraph), or this is a repeat and the file changed since. `version` null, only
- * then: the save went in and the file is gone since. `knowsIds`: the server tells a repeat by its id.
+ * then: the save went in and the file is gone since.
  */
-export type PutResult = ({ ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true }) & { knowsIds?: true } | Refused;
+export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
 export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
 
@@ -131,10 +131,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);
-      const knowsIds = typeof body?.sent === 'string' ? { knowsIds: true as const } : {};
-      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true, ...knowsIds };
+      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true };
       if (typeof body?.seq !== 'number' || typeof body.version !== 'string') throw new SyncOffline(`PUT ${p}: a ${res.status} that is not the library server's answer`);
-      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}), ...knowsIds };
+      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}) };
     },
     async op(channel, payload, key) {
       const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {

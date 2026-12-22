@@ -117,7 +117,8 @@ export interface LibraryStore {
   /** Throws not_found for a chapter with no file yet, unreadable, cloud_only. */
   readChapter(bookId: string, chapterId: string): Promise<string>;
   writeChapter(bookId: string, chapterId: string, html: string, expected?: string): Promise<true | { conflict: string }>;
-  deleteChapter(bookId: string, chapterId: string): Promise<true>;
+  /** `seen`: the texts of its file the window knows of. Words in any other are kept aside before it goes. */
+  deleteChapter(bookId: string, chapterId: string, seen?: string[]): Promise<true>;
   /** Words not confirmed saved, kept in a new file in the library's Unsaved folder: its path, or null when the chapter file already holds them. */
   keepUnsaved(bookId: string, chapterId: string, html: string): Promise<string | null>;
 

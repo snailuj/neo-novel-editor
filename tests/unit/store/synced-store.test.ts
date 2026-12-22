@@ -306,3 +306,28 @@ test('two titles given to one book on two devices: the window\'s stands and the 
   assert.equal(disk().title, 'Here');
   assert.equal(sync.clashes().length, 1);
 });
+
+// Rule: a delete takes away what the window saw of a chapter; words that reached the file since are kept aside first.
+test('a chapter deleted with words in its file the window never saw leaves them in a clash copy', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const { id } = await store.createBook({ title: 'A Book' });
+  await store.writeChapter(id, 'c2', '<p>seen</p>');
+  h.write([id, 'chapters', 'c2.html'], '<p>seen, and more of b</p>'); // a pull brings them in
+  await store.deleteChapter(id, 'c2', ['<p>seen</p>']);
+  assert.equal(fs.existsSync(h.at(id, 'chapters', 'c2.html')), false, 'the delete stands');
+  const kept = sync.clashes().map((c) => [c.path, fs.readFileSync(h.at(...c.kept!.split('/')), 'utf8')]);
+  assert.deepEqual(kept, [[`${id}/chapters/c2.html`, '<p>seen, and more of b</p>']]);
+});
+
+test('a chapter deleted as the window saw it, or with no words in it, leaves no copy', async () => {
+  const { sync, store } = synced();
+  await store.open();
+  const { id } = await store.createBook({ title: 'A Book' });
+  await store.writeChapter(id, 'c1', '<p>one</p>');
+  await store.writeChapter(id, 'c2', '<p><br></p>');
+  await store.deleteChapter(id, 'c1', ['<p>before</p>', '<p>one</p>']);
+  await store.deleteChapter(id, 'c2', []);
+  await store.deleteChapter(id, 'never-there', []);
+  assert.deepEqual(sync.clashes(), []);
+});
