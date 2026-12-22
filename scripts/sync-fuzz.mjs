@@ -3,6 +3,8 @@
 //   node scripts/sync-fuzz.mjs --from 1 --count 1000 --jobs 3 --out tests/fuzz/results/name.jsonl
 //   node scripts/sync-fuzz.mjs --seed 42 --verbose
 //
+// TMPDIR=/dev/shm makes a history about a sixth faster: every write in one is fsynced.
+//
 // Seeds already in the out file are skipped, so a run that was cut off carries on. A failing
 // seed's steps go to <name>-failures/<seed>.txt beside it. Exit 1 when any seed in range failed.
 import { fork } from 'node:child_process';
