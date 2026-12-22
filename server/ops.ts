@@ -74,6 +74,8 @@ function apiErrorOf(err: unknown, channel: string): unknown {
 
 export interface OpsOptions {
   log: Log;
+  /** The server's state folder, outside the library; job records are kept in it. */
+  state?: string;
   /**
    * Ripple's meaning model: the device it runs on, the folder its vectors are cached in
    * (outside the library), and, for a test, what loads it. By default it runs on the CPU
@@ -198,7 +200,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
-  const jobs = openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf });
+  // Job records live in the state folder, so a poll after a restart finds them; without one, in memory.
+  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, ...(options.state ? { dir: path.join(options.state, 'ops-jobs') } : {}) });
 
   return {
     channels,

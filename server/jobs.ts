@@ -1,16 +1,24 @@
 // Ops that can outrun a request run as jobs: the op answers 202 with the job, and
 // `GET /v1/ops/jobs/<id>` gives its state, then its result or its error, as the hoard tool
-// jobs do (hoard.ts). One job per channel runs at a time: the same ask (by its key) while it
-// runs gets the running job, and a different one is refused as busy. Finished jobs are kept, oldest dropped first, up to `keep`. Jobs live
-// in memory: a restart forgets them, and a client that asks for one gets 404.
+// jobs do (hoard.ts). One job per channel runs at a time: the same ask (by its key) while
+// it runs gets the running job, and a different one is refused as busy. Ended jobs are
+// kept, oldest dropped first, up to `keep`.
+//
+// With `dir` (a folder in the server's state, outside the library), every job's record is
+// written there when it starts and when it ends, so a poll after a restart still finds it.
+// A job still running when the server stopped is read back as `interrupted`.
 import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { makeSyncDir, writeFileDurable } from './durable.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
 
 export interface OpJob {
   id: string;
   channel: string;
-  state: 'running' | 'done' | 'failed';
+  /** interrupted: the server stopped while it ran, so its work may be part done. */
+  state: 'running' | 'done' | 'failed' | 'interrupted';
   startedAt: string;
   endedAt: string | null;
   ms: number | null;
@@ -29,15 +37,67 @@ export interface OpJobs {
    */
   start(channel: string, run: () => Promise<unknown>, key?: string): OpJob;
   get(id: string): OpJob;
-  /** Resolves once every running job has ended. */
+  /** Resolves once every running job has ended and its record is written. */
   settled(): Promise<void>;
 }
 
-export function openJobs(o: { log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown }): OpJobs {
+const ID = /^[0-9a-f-]{36}$/;
+const INTERRUPTED = { code: 'interrupted', message: 'the server stopped before this job ended, so its work may be part done; ask for it again', status: 503 };
+
+export async function openJobs(o: { log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown; dir?: string }): Promise<OpJobs> {
   const keep = o.keep ?? 50;
   const jobs = new Map<string, OpJob>();
   const running = new Map<string, { job: OpJob; done: Promise<void>; key: string }>();
   const ended: string[] = [];
+  const syncDir = makeSyncDir(o.log);
+  const file = (id: string) => path.join(o.dir!, `${id}.json`);
+  // Each job's writes in order; a record that cannot be written is logged, and the job goes on in memory.
+  const writes = new Map<string, Promise<void>>();
+  const save = (job: OpJob): Promise<void> => {
+    if (!o.dir) return Promise.resolve();
+    const bytes = `${JSON.stringify(job)}\n`;
+    const next = (writes.get(job.id) ?? Promise.resolve()).then(() => writeFileDurable(file(job.id), bytes, syncDir)).catch((err: unknown) => {
+      o.log('warn', 'ops.job.unsaved: a job record was not written, so a restart forgets it', { id: job.id, message: String(err) });
+    });
+    writes.set(job.id, next);
+    return next;
+  };
+  const drop = (id: string) => {
+    jobs.delete(id);
+    if (!o.dir) return;
+    const removed = (writes.get(id) ?? Promise.resolve()).then(() => rm(file(id), { force: true })).catch((err: unknown) => {
+      o.log('warn', 'ops.job.not_removed', { id, message: String(err) });
+    }).then(() => { writes.delete(id); });
+    writes.set(id, removed);
+  };
+  const evict = (id: string) => {
+    ended.push(id);
+    for (const old of ended.splice(0, Math.max(0, ended.length - keep))) drop(old);
+  };
+
+  if (o.dir) {
+    await mkdir(o.dir, { recursive: true });
+    const found: OpJob[] = [];
+    for (const name of await readdir(o.dir)) {
+      if (!name.endsWith('.json') || !ID.test(name.slice(0, -5))) continue;
+      try {
+        found.push(JSON.parse(await readFile(path.join(o.dir, name), 'utf8')) as OpJob);
+      } catch (err) {
+        o.log('warn', 'ops.job.unreadable: a job record does not read, so it is left out', { file: name, message: String(err) });
+      }
+    }
+    let interrupted = 0;
+    for (const job of found) {
+      if (job.state !== 'running') continue;
+      Object.assign(job, { state: 'interrupted', endedAt: new Date().toISOString(), error: INTERRUPTED });
+      interrupted++;
+      await save(job);
+    }
+    found.sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? ''));
+    for (const job of found) jobs.set(job.id, job);
+    for (const job of found) evict(job.id);
+    o.log('info', 'ops.jobs.open', { kept: jobs.size, interrupted });
+  }
 
   return {
     start(channel, run, key = '') {
@@ -47,6 +107,7 @@ export function openJobs(o: { log: Log; seq: () => number; keep?: number; report
       const t0 = performance.now();
       const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null };
       jobs.set(job.id, job);
+      save(job).catch(() => {}); // save logs its own failure
       o.log('info', 'ops.job.start', { id: job.id, channel });
       const end = (state: 'done' | 'failed') => {
         job.state = state;
@@ -54,13 +115,14 @@ export function openJobs(o: { log: Log; seq: () => number; keep?: number; report
         job.ms = Math.round(performance.now() - t0);
         job.seq = o.seq();
         running.delete(channel);
-        ended.push(job.id);
-        for (const old of ended.splice(0, Math.max(0, ended.length - keep))) jobs.delete(old);
+        const saved = save(job);
+        evict(job.id);
         o.log(state === 'done' ? 'info' : 'warn', 'ops.job.end', { id: job.id, channel, state, ms: job.ms, seq: job.seq, ...(job.error ? { code: job.error.code } : {}) });
+        return saved;
       };
       const done = Promise.resolve().then(run).then((result) => {
         job.result = result ?? null;
-        end('done');
+        return end('done');
       }, (err: unknown) => {
         const reported = o.reported(err, channel);
         if (reported instanceof ApiError) {
@@ -69,7 +131,7 @@ export function openJobs(o: { log: Log; seq: () => number; keep?: number; report
           o.log('error', 'ops.job.failed', { id: job.id, channel, stack: err instanceof Error ? err.stack : String(err) });
           job.error = { code: 'internal', message: err instanceof Error ? err.message : String(err), status: 500 };
         }
-        end('failed');
+        return end('failed');
       });
       running.set(channel, { job, done, key });
       return job;
@@ -81,6 +143,7 @@ export function openJobs(o: { log: Log; seq: () => number; keep?: number; report
     },
     async settled() {
       await Promise.all([...running.values()].map((r) => r.done));
+      await Promise.all(writes.values());
     },
   };
 }

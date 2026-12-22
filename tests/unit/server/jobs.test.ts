@@ -2,17 +2,22 @@
 // - One-Job-Per-Channel: asking for a channel's job while one runs gets the running job,
 //   and a new one starts only after it ends;
 // - Jobs-Keep-Their-End: an ended job keeps its result or its error until `keep` newer jobs
-//   have ended, then it is gone (404).
+//   have ended, then it is gone (404);
+// - Jobs-Outlive-A-Restart: a job's record is kept in the state folder, so after a restart a
+//   poll still finds it, and a job the restart cut off reads `interrupted`, not 404.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { ApiError } from '../../../server/errors.ts';
 import { openJobs } from '../../../server/jobs.ts';
+import { tempDir } from './history/git-support.ts';
 import { captureLog } from './hoard.ts';
 
-const jobsFor = (keep = 50) => openJobs({ log: captureLog().log, seq: () => 7, keep, reported: (err) => err });
+const jobsFor = (keep = 50, dir?: string) => openJobs({ log: captureLog().log, seq: () => 7, keep, reported: (err) => err, ...(dir ? { dir } : {}) });
 
 test('One-Job-Per-Channel: a second ask while a job runs gets that job', async () => {
-  const jobs = jobsFor();
+  const jobs = await jobsFor();
   let finish!: (v: unknown) => void;
   const first = jobs.start('ripple.run', () => new Promise((resolve) => { finish = resolve; }));
   const again = jobs.start('ripple.run', async () => assert.fail('a second run started'));
@@ -27,7 +32,7 @@ test('One-Job-Per-Channel: a second ask while a job runs gets that job', async (
 });
 
 test('Jobs-Keep-Their-End: an error is kept as the API reports it, and old jobs go', async () => {
-  const jobs = jobsFor(1);
+  const jobs = await jobsFor(1);
   const failed = jobs.start('ripple.run', async () => { throw new ApiError('bad_payload', 400, 'no'); });
   await jobs.settled();
   assert.deepEqual(jobs.get(failed.id).error, { code: 'bad_payload', message: 'no', status: 400 });
@@ -38,7 +43,7 @@ test('Jobs-Keep-Their-End: an error is kept as the API reports it, and old jobs 
 });
 
 test('Busy-Channel-Refuses-Another-Ask: while a job runs, a different ask on its channel is 409 busy, and the same ask gets the running job', async () => {
-  const jobs = jobsFor();
+  const jobs = await jobsFor();
   let finish!: (v: unknown) => void;
   const first = jobs.start('wiki.import', () => new Promise((resolve) => { finish = resolve; }), 'list A');
   assert.equal(jobs.start('wiki.import', async () => assert.fail('ran twice'), 'list A').id, first.id);
@@ -47,4 +52,21 @@ test('Busy-Channel-Refuses-Another-Ask: while a job runs, a different ask on its
   finish(null);
   await jobs.settled();
   assert.equal(jobs.start('wiki.import', async () => 1, 'list B').channel, 'wiki.import', 'once it ends, another ask runs');
+});
+
+test('Jobs-Outlive-A-Restart: an ended job is found after a restart, and one the restart cut off reads interrupted', async (t) => {
+  const dir = tempDir(t, 'jobs-');
+  const before = await jobsFor(50, dir);
+  const done = before.start('ripple.run', async () => ({ made: 2 }));
+  await before.settled();
+  const cut = before.start('wiki.import', () => new Promise(() => {}), 'list A'); // never ends: the server stops first
+  for (let i = 0; i < 200 && !existsSync(path.join(dir, `${cut.id}.json`)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const after = await jobsFor(50, dir);
+  assert.deepEqual([after.get(done.id).state, after.get(done.id).result], ['done', { made: 2 }]);
+  const seen = after.get(cut.id);
+  assert.equal(seen.state, 'interrupted');
+  assert.equal(seen.error?.code, 'interrupted');
+  assert.ok(seen.endedAt, 'an interrupted job has ended');
+  assert.equal(after.start('wiki.import', async () => 1, 'list B').channel, 'wiki.import', 'an interrupted job holds its channel no longer');
+  await after.settled();
 });
