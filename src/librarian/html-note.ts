@@ -244,21 +244,27 @@ const scalar = (value: string) => (PLAIN.test(value) ? value : JSON.stringify(va
 
 interface Property { at: number; name: string; sub: string; value: string }
 
+/** The topic a <link rel="topic"> names, or null for any other link. */
+function topicIn(attrs: string, at: number): Property | null {
+  const to = attr(attrs, 'rel')?.toLowerCase() === 'topic' ? noteHref(attr(attrs, 'href') ?? '') : null;
+  return to && { at, name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]` };
+}
+
+/** The property a <meta name content> holds, a dot parting a nested name, or null for the page's own machinery. */
+function propertyIn(attrs: string, at: number): Property | null {
+  const full = attr(attrs, 'name');
+  if (!full || NOT_PROPERTIES.has(full.toLowerCase())) return null;
+  const [name, sub] = full.includes('.') ? [full.slice(0, full.indexOf('.')), full.slice(full.indexOf('.') + 1)] : [full, ''];
+  return { at, name, sub, value: attr(attrs, 'content') ?? '' };
+}
+
 function* properties(html: string): Generator<Property> {
   const body = html.search(/<body\b/i);
   for (const m of (body === -1 ? html : html.slice(0, body)).matchAll(TAG)) {
     const tag = m[2]?.toLowerCase();
     if (m[1] || (tag !== 'meta' && tag !== 'link')) continue;
-    const attrs = m[3] ?? '';
-    if (tag === 'link') {
-      const to = attr(attrs, 'rel')?.toLowerCase() === 'topic' ? noteHref(attr(attrs, 'href') ?? '') : null;
-      if (to) yield { at: m.index, name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]` };
-      continue;
-    }
-    const full = attr(attrs, 'name');
-    if (!full || NOT_PROPERTIES.has(full.toLowerCase())) continue;
-    const dot = full.indexOf('.');
-    yield { at: m.index, name: dot === -1 ? full : full.slice(0, dot), sub: dot === -1 ? '' : full.slice(dot + 1), value: attr(attrs, 'content') ?? '' };
+    const found = tag === 'link' ? topicIn(m[3] ?? '', m.index) : propertyIn(m[3] ?? '', m.index);
+    if (found) yield found;
   }
 }
 

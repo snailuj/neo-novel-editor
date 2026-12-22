@@ -51,6 +51,17 @@ export function editPage(html: string, at: Spot, expected: string, text: string)
   return html.replace(P, (whole) => (++n === at.pIdx ? p.outerHTML : whole));
 }
 
+// The range's words made to read text; an element the change empties goes.
+function putWords(p: Element, range: Range, text: string): void {
+  // the elements that held words before, so only those the change empties go
+  const held = new Set([...p.querySelectorAll('*')].filter((e) => e.textContent));
+  range.deleteContents();
+  if (text) range.insertNode(p.ownerDocument.createTextNode(text));
+  for (const e of [...p.querySelectorAll('*')].reverse()) {
+    if (held.has(e) && !e.textContent && !e.querySelector('br, img')) e.remove();
+  }
+}
+
 // The len units at off in a parsed paragraph made to read text; false when they do not read expected.
 function changeWords(p: Element, at: Spot, expected: string, text: string): boolean {
   const doc = p.ownerDocument;
@@ -61,13 +72,7 @@ function changeWords(p: Element, at: Spot, expected: string, text: string): bool
   const want = was.slice(0, at.off) + text + was.slice(at.off + at.len);
   const range = rangeIn(p, at.off, at.len);
   if (!range) return false;
-  // the elements that held words before, so only those the change empties go
-  const held = new Set([...p.querySelectorAll('*')].filter((e) => e.textContent));
-  range.deleteContents();
-  if (text) range.insertNode(doc.createTextNode(text));
-  for (const e of [...p.querySelectorAll('*')].reverse()) {
-    if (held.has(e) && !e.textContent && !e.querySelector('br, img')) e.remove();
-  }
+  putWords(p, range, text);
   if (placeholder && text) p.querySelector('br')?.remove();
   p.normalize();
   // NEO's empty paragraph holds a <br>, so it keeps its height

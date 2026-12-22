@@ -458,9 +458,6 @@ export class PageStore {
       if (existsSync(there) && !(existsSync(here) && sameFile(here, there))) throw new PageRefused('taken', `${theirs} is left over from an earlier page of that name`);
     }
     const plan: HoardRenameV1 = { version: 1, from: id, to: newId, files: [], at: new Date().toISOString() };
-    await this.#noNoteLinksTo(id);
-    if (newTitle === oldTitle) return plan;
-
     // A wiki page takes the links of a source of its title, so a new title another tree
     // holds would re-point that page's links without anyone asking.
     if (key(newTitle) !== key(oldTitle)) {
@@ -468,31 +465,31 @@ export class PageStore {
       if (held) throw new PageRefused('other-tree', `${JSON.stringify(newTitle)} is already a page in another tree (${held.id}), and taking it would move that page's links`);
     }
     // Links reach the page only if it is the one their title resolves to.
-    if (index.resolve(oldTitle)?.id !== id) {
-      this.o.log('info', 'pages.rename: another page holds this title, so no link is rewritten', { id, holder: index.resolve(oldTitle)?.id });
-      return plan;
-    }
-    const retarget = this.#retarget(oldTitle, newTitle);
-    const files: string[] = [];
-    for await (const rel of this.#linkFiles()) {
-      const html = await readFile(path.join(this.o.library(), rel), 'utf8').catch(() => null);
-      if (html === null || !html.includes('[[')) continue;
-      const out = rewriteHtml(html, retarget);
-      if (out.rewritten) files.push(rel === id ? newId : rel);
-      if (out.skipped) this.o.log('warn', `pages.rename: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { id });
-    }
-    plan.files = files.sort();
+    const holder = index.resolve(oldTitle)?.id;
+    if (newTitle !== oldTitle && holder !== id) this.o.log('info', 'pages.rename: another page holds this title, so no link is rewritten', { id, holder });
+    const retarget = newTitle !== oldTitle && holder === id ? this.#retarget(oldTitle, newTitle) : null;
+    const files = await this.#filesToRewrite(id, retarget);
+    plan.files = files.map((rel) => (rel === id ? newId : rel)).sort();
     return plan;
   }
 
-  // An ordinary HTML note links to a page by its address, which a rename and a move both change.
-  async #noNoteLinksTo(id: string): Promise<void> {
-    for await (const { id: from } of this.entries()) {
-      const html = await readFile(path.join(this.o.library(), ...from.split('/')), 'utf8').catch(() => '');
-      if (isHtmlNote(html) && noteLinks(from, html).includes(id)) {
-        throw new PageRefused('note', `${from} is an ordinary HTML note that links to ${id} by its address, which NEO does not rewrite yet`);
+  // The files whose links `retarget` changes (none when it is null), from one walk of the
+  // library. Refuses when an ordinary HTML note links to the page by its address, which a
+  // rename and a move both change.
+  async #filesToRewrite(id: string, retarget: Retarget | null): Promise<string[]> {
+    const files: string[] = [];
+    for await (const rel of this.#linkFiles()) {
+      const html = await readFile(path.join(this.o.library(), rel), 'utf8').catch(() => null);
+      if (html === null) continue;
+      if (isHtmlNote(html) && noteLinks(rel, html).includes(id)) {
+        throw new PageRefused('note', `${rel} is an ordinary HTML note that links to ${id} by its address, which NEO does not rewrite yet`);
       }
+      if (!retarget || !html.includes('[[')) continue;
+      const out = rewriteHtml(html, retarget);
+      if (out.rewritten) files.push(rel);
+      if (out.skipped) this.o.log('warn', `pages.rename: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { id });
     }
+    return files;
   }
 
   #retarget(oldTitle: string, newTitle: string): Retarget {

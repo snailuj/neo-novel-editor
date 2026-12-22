@@ -58,6 +58,10 @@ const ACTION: Record<Ask['op'], { label: string; busy: string }> = {
   new: { label: 'Make page', busy: 'Making…' },
 };
 
+// what the tree offers on a page: nothing on a vault's, which is named and moved outside NEO
+const ACTS = [['rename', 'Rename'], ['move', 'Move']] as const;
+const actsOn = (tree: Tree) => (VAULT_TREES.has(tree) ? [] : ACTS);
+
 export function startPagesTree(neo: Neo, host: TreeHost) {
   let entries: Listed[] = [];
   let roots: Folder[] = buildTree([]);
@@ -209,7 +213,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         line.append(count);
       } else {
         if (r.key === shownId) name.setAttribute('aria-current', 'page');
-        for (const [kind, text] of VAULT_TREES.has(r.tree) ? [] : [['rename', 'Rename'], ['move', 'Move']] as const) {
+        for (const [kind, text] of actsOn(r.tree)) {
           const act = button(`hoard-tree-act hoard-tree-${kind}`, text);
           act.setAttribute('aria-label', `${text} ${r.name}`);
           act.dataset['act'] = kind;
