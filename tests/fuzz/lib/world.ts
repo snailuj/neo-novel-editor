@@ -19,6 +19,7 @@ import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults
 import { rebaseStopped, setUpOrigin, type Origin } from './origin.ts';
 import type { Files } from './oracle.ts';
 import { lastKept, newBases, watched, writeRecord, type KeptCopy, type WriteRecord } from './clashes.ts';
+import { startingBooks } from './books.ts';
 import { newLife, within, type DiskFault, type Life } from './disk.ts';
 
 export type Name = 'A' | 'B';
@@ -190,7 +191,7 @@ export async function openWorld(): Promise<World> {
   const cleanups: (() => void)[] = [];
   const t = { after: (fn: () => void) => { cleanups.push(fn); } };
   const hoard = tempHoard(t);
-  const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library);
+  const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library, startingBooks());
   const problems: string[] = [];
   const tally = { ...newTally(), mergeRefused: 0 };
   // a rebase is only made to stick on purpose

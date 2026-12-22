@@ -10,7 +10,11 @@ export const PATHS = [
 
 export type Mint = () => string;
 /** The file's text after the edit (null: deleted), and what the edit was. */
-export interface Edit { name: string; after: string | null }
+export interface Edit {
+  name: string; after: string | null;
+  /** A chapter put back: its words are owed again, whether or not its file had gone. */
+  back?: true;
+}
 /** What a clash does to the unit both devices edit. */
 export type ClashHow = 'append' | 'delete';
 
@@ -21,6 +25,8 @@ const without = <T>(xs: readonly T[], i: number): T[] => xs.filter((_, at) => at
 
 /** NEO's blank paragraph, what an empty chapter or page holds. */
 const BLANK = '<br>';
+/** A scene break: the one paragraph a page holds many of, word for word the same. */
+export const BREAK = '***';
 
 /**
  * One top-level block. NEO writes paragraphs; a contenteditable page and a paste also leave
@@ -65,6 +71,8 @@ function blockCodec(p: string): Codec {
   };
 }
 
+const isBook = (p: string) => p.endsWith('/book.json');
+
 /** A JSON file that a line merge broke is edited by line, as any text is. */
 function isJson(p: string, text: string): boolean {
   if (!p.endsWith('.json')) return false;
@@ -103,6 +111,7 @@ function addBlock(rng: Rng, p: string, blocks: Block[], block: Block): string {
   blocks.splice(at, 0, block);
   const blank = block.items[0] === BLANK;
   if (blank) return `insert blank paragraph ${at}`;
+  if (block.items[0] === BREAK) return `insert scene break ${at}`;
   return p.endsWith('.html') ? `insert ${block.kind} block ${at}` : `insert line block ${at}`;
 }
 
@@ -167,7 +176,7 @@ export function withBlocks(rng: Rng, p: string, before: string, n: number, mint:
   return { name: `add ${added} paragraphs`, after: codec.write(blocks) };
 }
 
-/** A page can gain a blank paragraph, as a press of Enter leaves one; a text file cannot. */
+/** A page can gain a blank paragraph, as a press of Enter leaves one, or a scene break; a text file cannot. */
 function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
   const codec = blockCodec(p);
   const blocks = codec.read(before);
@@ -178,7 +187,7 @@ function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
     const made = shiftBlocks(rng, blocks, kind) ?? { name: addBlock(rng, p, blocks, newBlock(rng, p, mint)) };
     return { name: made.name, after: codec.write(blocks) };
   }
-  if (kind === 'blank') return { name: addBlock(rng, p, blocks, { kind: 'p', items: [BLANK] }), after: codec.write(blocks) };
+  if (kind === 'blank') return { name: addBlock(rng, p, blocks, { kind: 'p', items: [rng.chance(0.5) ? BLANK : BREAK] }), after: codec.write(blocks) };
   if (kind === 'item') {
     const name = addItem(rng, blocks, mint);
     if (name) return { name, after: codec.write(blocks) };
@@ -189,7 +198,7 @@ function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
 }
 
 const KEYS = ['title', 'note', 'blurb'] as const;
-const jsonText = (value: Fields) => `${JSON.stringify(value, null, 2)}\n`;
+export const jsonText = (value: Fields) => `${JSON.stringify(value, null, 2)}\n`;
 const listOf = (data: Fields): string[] => (Array.isArray(data.tags) ? data.tags as string[] : []);
 
 function editFields(rng: Rng, before: string, mint: Mint): Edit {
@@ -255,7 +264,8 @@ function create(rng: Rng, p: string, mint: Mint): Edit {
 
 export function edit(rng: Rng, p: string, before: string | null, mint: Mint): Edit {
   if (before === null) return create(rng, p, mint);
-  if (rng.chance(0.06)) return { name: 'delete file', after: null };
+  // a book goes by its folder, never by its book.json alone
+  if (!isBook(p) && rng.chance(0.06)) return { name: 'delete file', after: null };
   return isJson(p, before) ? editFields(rng, before, mint) : editBlocks(rng, p, before, mint);
 }
 

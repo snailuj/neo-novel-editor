@@ -93,7 +93,7 @@ test('a write made while stuck waits on the device, and arrives once the person 
     await run.world.idle();
     const theirs = run.world.origin.pull();
     fs.writeFileSync(path.join(theirs, 'notes.md'), 'wO902c\n');
-    run.world.origin.push('notes.md');
+    run.world.origin.push();
     await run.world.stick('abort-fails');
     assert.equal(run.world.stuck, 'abort-fails');
     await A.sync.write([''], () => fs.writeFileSync(path.join(A.root, 'library.json'), '{\n  "title": "wA903d"\n}\n'));

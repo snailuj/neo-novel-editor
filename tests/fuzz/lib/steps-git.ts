@@ -18,7 +18,7 @@ export async function stepOrigin(run: Run, p: string = run.rng.pick(PATHS)): Pro
   say(run, `O pushes a change of ${p} to the remote`);
   const library = run.world.origin.pull();
   detail(run, change(run, path.join(library, ...p.split('/')), p, 'O', (before, mint) => edit(run.rng, p, before, mint)));
-  if (run.world.origin.push(p)) run.events.originCommits += 1;
+  if (run.world.origin.push()) run.events.originCommits += 1;
 }
 
 /** The person at the server does what its message says: abort the rebase. The next sync clears the message. */
@@ -45,7 +45,7 @@ async function conflictOn(run: Run, p: string): Promise<void> {
   await d.sync.write([''], () => { mine = clash(fileOf(d, p), d.name); });
   await d.sync.tick();
   const theirs = clash(path.join(run.world.origin.pull(), ...p.split('/')), 'O');
-  if (run.world.origin.push(p)) run.events.originCommits += 1;
+  if (run.world.origin.push()) run.events.originCommits += 1;
   detail(run, `${d.name}: ${mine}, O: ${theirs}`);
 }
 

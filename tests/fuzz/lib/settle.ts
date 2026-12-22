@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { splitKept } from './clashes.ts';
 import { classifyMarks, markViolations } from './marks.ts';
-import { classify, divergences, type Files } from './oracle.ts';
+import { classify, divergences, listFaults, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
-import { proposedDeletions, wordViolations } from './violations.ts';
+import { listViolations, proposedDeletions, wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
@@ -47,7 +47,9 @@ async function check(run: Run): Promise<void> {
   for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
+  settleLedger(run.ledger);
   wordViolations(found, step, verdict, proposedDeletions(server));
+  listViolations(found, step, listFaults(server));
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
   found.kept = splitKept(verdict.deviceOnly, run.world.keptCopies());

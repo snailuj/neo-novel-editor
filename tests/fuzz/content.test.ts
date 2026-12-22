@@ -24,7 +24,7 @@ function assertNewWordsAreMinted(before: string, made: ReturnType<typeof sample>
 }
 
 const words = 'w[AB]\\d+[a-z](?: w[AB]\\d+[a-z])*';
-const BLOCK = `<p>(?:<br>|${words})</p>|<h2>${words}</h2>|<div>${words}</div>|<ul>(?:<li>${words}</li>)+</ul>|<ol>(?:<li>${words}</li>)+</ol>|${words}`;
+const BLOCK = `<p>(?:<br>|\\*\\*\\*(?: ${words})?|${words})</p>|<h2>${words}</h2>|<div>${words}</div>|<ul>(?:<li>${words}</li>)+</ul>|<ol>(?:<li>${words}</li>)+</ol>|${words}`;
 const PAGE = new RegExp(`^(?:${BLOCK})+$`);
 const RICH = '<h2>wA1b</h2><p><br></p>wA4e<ul><li>wA2c</li><li>wA3d</li></ul><div>wA5f</div>';
 
@@ -42,7 +42,7 @@ test('a page stays blocks of the kinds an editable page holds, and every kind is
     assert.ok(kinds.includes(`delete ${kind} block`), `delete ${kind}: ${kinds.join(', ')}`);
     assert.ok(kinds.includes(`append to ${kind} block`), `append ${kind}: ${kinds.join(', ')}`);
   }
-  for (const kind of ['append to li of ul block', 'delete li of ul block', 'insert li in ul block', 'insert blank paragraph', 'delete file']) {
+  for (const kind of ['append to li of ul block', 'delete li of ul block', 'insert li in ul block', 'insert blank paragraph', 'insert scene break', 'delete file']) {
     assert.ok(kinds.includes(kind), `${kind}: ${kinds.join(', ')}`);
   }
   const emptied = sample('book-a/chapters/c1.html', '<h2>wA1b</h2>').find((m) => m.kind === 'delete h2 block')!;
@@ -51,10 +51,12 @@ test('a page stays blocks of the kinds an editable page holds, and every kind is
 
 test('a JSON file has keys set and deleted and list items added and removed', () => {
   const before = '{\n  "title": "wA1b",\n  "tags": [\n    "wA2c",\n    "wA3d"\n  ]\n}\n';
-  const made = sample('book-a/book.json', before);
-  assert.deepEqual(kindsOf(made), ['add list item', 'delete file', 'delete key', 'remove list item', 'set key']);
-  for (const m of made) if (m.after !== null) JSON.parse(m.after);
-  assertNewWordsAreMinted(before, made);
+  for (const [p, gone] of [['library.json', ['delete file']], ['book-a/book.json', []]] as const) {
+    const made = sample(p, before);
+    assert.deepEqual(kindsOf(made), ['add list item', ...gone, 'delete key', 'remove list item', 'set key'], p);
+    for (const m of made) if (m.after !== null) JSON.parse(m.after);
+    assertNewWordsAreMinted(before, made);
+  }
 });
 
 test('a JSON file that no longer parses is edited by line', () => {

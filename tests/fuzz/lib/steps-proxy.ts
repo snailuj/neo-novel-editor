@@ -1,9 +1,10 @@
 // The composite step about refusals from between device and server: a write or an op is applied
 // and its reply lost, then the next one to three tries meet a proxy's refusal before one goes
 // through. A mark must land once and a file must arrive.
+import { isBookJson } from './books.ts';
 import { PATHS } from './content.ts';
 import { BODIES, STATUSES, type Answer, type Link } from './faults.ts';
-import { anyDevice, change, crash, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
+import { anyDevice, changeOn, crash, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
 import { rest, settle } from './settle.ts';
 import { stepMark, type MarkStep } from './steps-ops.ts';
 import { endStuck } from './steps-git.ts';
@@ -31,7 +32,7 @@ async function lostSend(run: Run, d: Device, o: RefusedStep, path: string): Prom
   if (o.kind === 'put') await viaStore(run, d, path);
   else {
     say(run, `${d.name} deletes ${path}`);
-    await d.sync.write([''], () => { change(run, fileOf(d, path), path, d.name, () => ({ name: 'delete file', after: null })); });
+    await changeOn(run, d, path, () => ({ name: 'delete file', after: null }));
   }
   say(run, `${d.name} tick, the reply to its ${o.kind} lost`);
   d.link.fault = fault;
@@ -41,7 +42,7 @@ async function lostSend(run: Run, d: Device, o: RefusedStep, path: string): Prom
 export async function stepRefused(run: Run, o: RefusedStep = {}): Promise<void> {
   const d = o.d ?? anyDevice(run);
   const kind = o.kind ?? run.rng.weighted({ op: 55, put: 35, remove: 10 });
-  const path = o.path ?? run.rng.pick(PATHS);
+  const path = o.path ?? run.rng.pick(kind === 'remove' ? PATHS.filter((p) => !isBookJson(p)) : PATHS);
   const status = o.status ?? run.rng.pick(STATUSES);
   const tries = o.tries ?? 1 + run.rng.int(3);
   await endStuck(run);
