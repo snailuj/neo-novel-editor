@@ -15,7 +15,7 @@ import { DEFAULT_LIBRARIAN, type Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import type { LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
-import { currentDevice } from './device.ts';
+import { currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
@@ -33,6 +33,8 @@ export interface HistoryOptions {
   log: Log;
   /** The tree's exclusive: runs a job with every write and read held. */
   exclusive<T>(job: () => Promise<T>): Promise<T>;
+  /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
+  version?: (p: string) => string | null;
   clock?: Clock;
   /** How long close waits for its last commit. Default 30 s. */
   closeTimeoutMs?: number;
@@ -60,11 +62,15 @@ export interface History {
   /** The gate every commit runs; told of the author's page saves, it gives held pages back. */
   readonly gate: Gate;
   /**
-   * An edit between two commits, in one exclusive hold: the pending writing as the author's,
-   * then `apply` (whose tree writes run inside the hold), then `paths` (library-relative) as
-   * `as`'s. The second commit names the device the edit was asked from (`asDevice`). As
-   * GitLayer.around: a failed first commit refuses the edit, a failed apply still has its
-   * paths committed, and `wrote` returning false means no second commit.
+   * An edit between two commits: the pending writing as the author's, then `apply`, then
+   * those of `paths` (library-relative) that the edit wrote as `as`'s. The tree is held only
+   * for each commit, never while `apply` runs, so a store queue `apply` waits on can never
+   * wait on the tree in turn. While the edit runs its paths are kept out of every other
+   * commit, and its second commit takes a path only while the tree still holds the version
+   * the edit wrote: a device's write that lands on top is left for the author's next commit.
+   * The second commit names the device the edit was asked from (`asDevice`). As
+   * GitLayer.around: a failed first commit refuses the edit, a failed apply still has what it
+   * wrote committed, and `wrote` returning false means no second commit.
    */
   around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
   /** HEAD of the clone, or null before the first commit. */
@@ -177,6 +183,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     retryMs = 0;
   };
 
+  /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
+  const editing = new Map<string, number>();
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
@@ -188,6 +196,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       const made = await commitAll(git, repo, {
         who: edit?.who ?? 'author', reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
+        exclude: edit ? undefined : [...editing.keys()],
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
       lastFailure = '';
@@ -243,15 +252,25 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
     const device = deviceName(currentDevice());
-    return options.exclusive(async () => {
-      const start = performance.now();
-      // The pending writing carries its writers' devices; the device that asked for the edit is in the second commit.
-      const before = await commit(first);
+    const start = performance.now();
+    // The pending writing on these paths, before the edit, is the author's.
+    const before = await options.exclusive(() => commit(first));
+    for (const p of paths) editing.set(p, (editing.get(p) ?? 0) + 1);
+    const writes = new Map<string, string | null>();
+    const commitEdit = () => options.exclusive(async () => {
+      const current = options.version ?? (() => undefined);
+      const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
+      const dropped = paths.filter((p) => !standing.includes(p));
+      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or a device wrote over, wait for the author\'s next commit', { paths: dropped });
+      if (!standing.length) return null;
+      return commit(second, { who: as, paths: standing, device });
+    });
+    try {
       let result: T;
       try {
-        result = await apply();
+        result = await recordingWrites(writes, apply);
       } catch (err) {
-        await commit(second, { who: as, paths, device }).catch((late: unknown) => {
+        await commitEdit().catch((late: unknown) => {
           log('error', 'history.edit: the edit failed, and so did its commit', { message: String(late) });
         });
         throw err;
@@ -260,10 +279,17 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         log('info', 'history.edit: the edit wrote nothing, so no commit follows it', { paths, before });
         return { result, before, after: null };
       }
-      const after = await commit(second, { who: as, paths, device });
+      const after = await commitEdit();
       log('info', 'history.edit', { as, paths, before, after, device, ms: Math.round(performance.now() - start) });
       return { result, before, after };
-    });
+    } finally {
+      for (const p of paths) {
+        const n = (editing.get(p) ?? 1) - 1;
+        if (n === 0) editing.delete(p); else editing.set(p, n);
+      }
+      // A device write held out while the edit ran is the author's: let the idle commit take it.
+      if (pending.size) checkpoints.wrote();
+    }
   }
 
   return {

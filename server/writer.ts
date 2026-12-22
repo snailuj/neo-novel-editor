@@ -4,7 +4,7 @@
 // client write that lands in between is refused as stale rather than lost.
 import path from 'node:path';
 import type { LibraryWriter } from '../src/hoard/writer.ts';
-import { currentDevice } from './device.ts';
+import { currentDevice, noteWrite } from './device.ts';
 import type { Tree } from './tree.ts';
 
 export { asDevice } from './device.ts';
@@ -21,17 +21,21 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
     async write(file, bytes) {
       const p = rel(file);
       const current = tree.version(p);
-      await tree.put(p, Buffer.from(bytes), current === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: current, device: who() });
+      const { version } = await tree.put(p, Buffer.from(bytes), current === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: current, device: who() });
+      noteWrite(p, version);
     },
     async remove(file) {
       const p = rel(file);
       const current = tree.version(p);
       if (current === null) return;
       await tree.remove(p, current, who());
+      noteWrite(p, null);
     },
     async move(from, to) {
       const p = rel(from);
-      await tree.move(p, rel(to), tree.version(p) ?? undefined, who());
+      const { version } = await tree.move(p, rel(to), tree.version(p) ?? undefined, who());
+      noteWrite(p, null);
+      noteWrite(rel(to), version);
     },
   };
 }

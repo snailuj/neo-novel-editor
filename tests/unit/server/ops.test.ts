@@ -183,3 +183,25 @@ test('Ops-Retry-Applies-Once: a key sent with another op is 422, and a key that 
   const bad = await op('companion.quiet', { page: THEIRS, quiet: false }, 'has space');
   assert.deepEqual([bad.status, bad.json.code], [400, 'bad_header']);
 });
+
+// Rule: Ops-Never-Deadlock: page saves, renames and librarian page edits arriving together all
+// finish, in any order, and the tree still takes writes afterwards.
+test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together all finish', async (t) => {
+  const { op, library } = await started(t);
+  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
+    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
+  ]);
+  await op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' });
+  let text = '<p>A light.</p>';
+  const saves = [];
+  for (let i = 0; i < 4; i += 1) {
+    const before = text;
+    text = `<p>A light ${i}.</p>`;
+    saves.push(op('pages.write', { id: 'wiki/Lighthouse.html', before, after: text }));
+  }
+  const edit = op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' });
+  const rename = op('pages.rename', { id: THEIRS, newPath: 'Old Ferry.html', openBookId: null });
+  const answers = await deadline(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
+  assert.deepEqual(answers.map((a) => a.status), [200, 200, 200, 200, 200, 200]);
+  await deadline(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
+});

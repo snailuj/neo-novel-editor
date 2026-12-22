@@ -1,5 +1,6 @@
-// The device an op was asked from, carried through everything the op does: the tree writes it
-// makes are credited to it, and so is a librarian edit's commit.
+// What an op carries through everything it does: the device it was asked from, which its tree
+// writes and a librarian edit's commit are credited to, and, inside an edit, a record of the
+// versions the edit itself wrote, so the edit's commit holds its own words and nobody else's.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const device = new AsyncLocalStorage<string>();
@@ -11,3 +12,15 @@ export function asDevice<T>(name: string | undefined, job: () => Promise<T>): Pr
 
 /** The device of the op running now, or `server`. */
 export const currentDevice = (): string => device.getStore() ?? 'server';
+
+const edit = new AsyncLocalStorage<Map<string, string | null>>();
+
+/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). */
+export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>): Promise<T> {
+  return edit.run(writes, job);
+}
+
+/** Called by the tree writer after each change; outside an edit it does nothing. */
+export function noteWrite(p: string, version: string | null): void {
+  edit.getStore()?.set(p, version);
+}
