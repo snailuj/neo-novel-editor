@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import {
   appendParagraph, isHtmlNote, linkedText, linkTo, noteBlocks, noteMarkdown, noteProperties, replaceBlock,
 } from '../../../src/librarian/html-note.ts';
+import { maskCodeSpans } from '../../../src/librarian/links.ts';
 
 const NOTE = `<!doctype html>
 <meta charset="utf-8">
@@ -102,4 +103,12 @@ test('replacing a block and adding a paragraph leave every other byte alone', ()
   assert.equal(replaceBlock(NOTE, boats, 'Ships'), NOTE.replace('Boats', 'Ships'));
   assert.equal(appendParagraph(NOTE, 'new'), NOTE.replace('</table>\n</body>', '</table>\n<p>new</p>\n</body>'));
   assert.equal(appendParagraph('<!doctype html>\n<p>a</p>\n', 'new'), '<!doctype html>\n<p>a</p>\n<p>new</p>\n');
+});
+
+test('code keeps its words for a quotation to be found in, and a link in it is no link', () => {
+  const note = '<!doctype html>\n<body>\n<pre><code class="language-md">Ask one question.\n[[Tide]]</code></pre>\n<p>as in <code>`[[Ebb]]`</code> here</p>\n</body>\n';
+  const markdown = noteMarkdown(note);
+  assert.match(markdown, /Ask one question\. \[\[Tide\]\]/);
+  assert.match(markdown, /as in .*\[\[Ebb\]\].* here/);
+  assert.doesNotMatch(maskCodeSpans(markdown), /\[\[/);
 });

@@ -297,16 +297,20 @@ export function noteProperties(html: string): Frontmatter {
 
 // ---- the note as Markdown ----------------------------------------------------------------
 
-const MARKS: readonly [RegExp, string][] = [[/<\/?(?:strong|b)>/gi, '**'], [/<\/?(?:em|i)>/gi, '*'], [/<\/?code>/gi, '`'], [/<\/?(?:s|del)>/gi, '~~'], [/<\/?mark>/gi, '==']];
+const MARKS: readonly [RegExp, string][] = [[/<\/?(?:strong|b)>/gi, '**'], [/<\/?(?:em|i)>/gi, '*'], [/<\/?(?:s|del)>/gi, '~~'], [/<\/?mark>/gi, '==']];
+
+/** Words as inline code: between two marks when they hold one themselves. */
+const asCode = (words: string) => (words.includes('`') ? `\`\` ${words} \`\`` : `\`${words}\``);
 
 function inlineMarkdown(inner: string): string {
-  let out = linksAsWiki(inner).replace(/<br\s*\/?>/gi, ' ');
+  let out = linksAsWiki(inner).replace(/<br\s*\/?>/gi, ' ').replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, words: string) => asCode(words));
   for (const [tag, mark] of MARKS) out = out.replace(tag, mark);
   return textOf(out).replace(/\s+/g, ' ').trim();
 }
 
 function blockMarkdown(b: NoteBlock, opensCallout: boolean): string {
-  if (b.kind === 'code') return ''; // no check reads fenced code
+  // words a quotation may be from, on the one line the block has
+  if (b.kind === 'code') return asCode(b.text.replace(/\s+/g, ' ').trim());
   const words = inlineMarkdown(b.inner);
   if (b.kind === 'cell') return `| ${words} |`;
   const quote = b.quoted ? `> ${opensCallout ? `[!${b.callout}] ` : ''}` : '';
