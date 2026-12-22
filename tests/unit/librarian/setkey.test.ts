@@ -101,7 +101,10 @@ test('a topic the note holds is not added again, whatever letter case names it',
   const { run, topics, tide, HELD } = contested(t);
   run('lore/Tide.html', 'topics', '[[gate]]', '--append');
   const once = tide();
-  assert.equal(run('lore/Tide.html', 'topics', '[[gate]]', '--append').code, 0);
-  assert.equal(tide(), once);
+  // the second names a held tag that is not written as a new one would be
+  for (const name of ['[[gate]]', '[[w/harbour]]']) {
+    assert.equal(run('lore/Tide.html', 'topics', name, '--append').code, 0);
+    assert.equal(tide(), once, name);
+  }
   assert.deepEqual(topics(), [HELD, '<link rel="topic" href="Gate.html">']);
 });
