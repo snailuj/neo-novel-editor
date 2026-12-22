@@ -70,6 +70,12 @@ test('the tag wall of an HTML body is whole blocks after any heading, on lines o
     assert.equal(topWall('inbox/a.html', html(body)), null, body);
   }
   assert.equal(topWall('inbox/a.html', html('<p>Type:: x</p><p>Prose on the same line.</p>'))!.alone, false);
+  // a rule or a comment between two wall paragraphs ends the run
+  for (const gap of ['<hr>', '<!-- kept -->']) {
+    const parted = html(`<p>#a #b</p>\n${gap}\n<p>#c</p>`);
+    const first = topWall('inbox/a.html', parted)!;
+    assert.equal(parted.slice(first.start, first.end), '<p>#a #b</p>\n', gap);
+  }
 });
 
 const meta = (name: string, value: string) => `<meta name="${name}" content="${value}">\n`;

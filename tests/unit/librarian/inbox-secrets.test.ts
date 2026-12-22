@@ -32,6 +32,8 @@ test('a placeholder, a variable or a path is not a credential', () => {
     '~/.config/harbour/key', '/etc/harbour/key.txt', 'e.g. the one on the wall', 'xxxxxxxxxxxxxxxx']) {
     assert.equal(flagged(`token: ${value}`), false, value);
   }
+  // quoted or in code marks, it is the same value
+  for (const mark of ['"', "'", '`']) assert.equal(flagged(`token: ${mark}$HARBOUR_TOKEN_NAME${mark}`), false, mark);
   // only a whole value is a placeholder
   assert.equal(flagged(`token: REDACTED${body}`), true);
 });
