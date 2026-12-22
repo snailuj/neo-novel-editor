@@ -17,7 +17,7 @@ import { stepShelve } from './steps-shelf.ts';
 import { BOOKS } from './books.ts';
 import { chaptersOn, stepChapter, stepList } from './steps-list.ts';
 import { stepWords } from './steps-words.ts';
-import { stepWall } from './steps-walls.ts';
+import { stepBlocked } from './steps-walls.ts';
 import { stepStop } from './steps-crash.ts';
 import { stepFailing } from './steps-stuck.ts';
 import { stepRepeat } from './steps-repeat.ts';
@@ -110,7 +110,7 @@ const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = 
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
   mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed, race: (run) => stepRace(run, chooseRace(run)),
   origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck, move: async (run) => { await stepMove(run); }, refused: (run) => stepRefused(run), disk: (run) => stepDisk(run), insert: (run) => stepInsert(run), opOutside: (run) => stepOpOutside(run), shelf: (run) => stepShelve(run), reorder: (run) => stepReorder(run), state: (run) => stepStateDisk(run),
-  chapter: (run) => stepChapter(run), list: (run) => stepList(run), words: (run) => stepWords(run), wall: stepWall, stop: (run) => stepStop(run),
+  chapter: (run) => stepChapter(run), list: (run) => stepList(run), words: (run) => stepWords(run), wall: (run) => stepBlocked(run), stop: (run) => stepStop(run),
   window: (run) => stepWindow(run), stale: (run) => stepStale(run), time: stepTime, failing: (run) => stepFailing(run), repeat: (run) => stepRepeat(run),
 };
 

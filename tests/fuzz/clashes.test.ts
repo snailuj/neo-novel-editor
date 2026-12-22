@@ -10,6 +10,7 @@ import { classOfClash, lastKept, newBases, noSplit, splitKept, watched, writeRec
 import { changeOn, newRun, runTick, viaStore, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import { stepMark } from './lib/steps-ops.ts';
+import { stepSameBase } from './lib/steps-walls.ts';
 import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 90_000 };
@@ -50,6 +51,8 @@ test('a kept copy is classed by what refused it and who wrote the winner', () =>
   assert.equal(classOfClash('stale', false, by('A'), 'B'), 'clashWithOther');
   assert.equal(classOfClash('stale', false, by(), 'A'), null);
   assert.equal(classOfClash('stale', false, by('A', 'unknown'), 'A'), null, 'an unattributed write may have been anyone');
+  assert.equal(classOfClash('stale', false, by(), 'A', true), 'refusedOnTheWay');
+  assert.equal(classOfClash('stale', false, by('B'), 'A', true), 'clashWithOther', 'somebody did write it meanwhile');
 });
 
 test('the base of a send is the one it named, or the one it left once taken whole', async () => {
@@ -125,6 +128,15 @@ test('a page neither side can merge, changed on both devices, counts as a clash 
     assert.ok(owed > 0, run.steps.join('\n'));
     assert.deepEqual(run.found.kept, { ...noSplit(), clashWithOther: owed });
     assert.deepEqual(run.found.violations, []);
+  });
+});
+
+test('a page refused between device and server on the version it was sent on is kept as such', limit, async () => {
+  await withRun(3, async (run) => {
+    await stepSameBase(run, { d: run.world.devices.A, path: 'notes.md', other: 'wiki/Harbour.html' });
+    const owed = run.found.counts!.keptOnDeviceOnly;
+    assert.ok(owed > 0, run.steps.join('\n'));
+    assert.deepEqual(run.found.kept, { ...noSplit(), refusedOnTheWay: owed });
   });
 });
 

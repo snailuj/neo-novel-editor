@@ -54,6 +54,9 @@ export const expected = (source: string, message: string): boolean =>
 const askedFor = (link: Link, message: string): boolean =>
   message.includes('harness: injected') || (link.wall !== null && (link.wall.path === null ? /^\S+ could not be synced/.test(message) : message.startsWith(`${link.wall.path} `)));
 
+/** Whether something between device and server answers the puts of `p`. */
+const putWall = ({ wall }: Link, p: string): boolean => wall !== null && (wall.on ?? 'put') === 'put' && (wall.path ?? p) === p;
+
 /** Each write the server tells its history of is the asking device's. */
 function creditWrites({ history }: OpenLibrary, written: WriteRecord): void {
   const wrote = history.wrote.bind(history);
@@ -262,7 +265,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     const real = () => watched(createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 }), bases);
     const log = (source: string, detail: unknown) => {
       if (source === 'sync clash') {
-        const copy = lastKept(root, name, bases, written, byOp);
+        const copy = lastKept(root, name, bases, written, byOp, (p) => putWall(link, p));
         if (copy) kept.push(copy);
       }
       const message = detail instanceof Error ? detail.message : String(detail);

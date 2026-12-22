@@ -1,6 +1,7 @@
 // The steps about one file the server never hears of: a proxy that refuses it every time, and an
 // answer that says the file is stale while naming the version it was sent on. The rest of the
-// library has to go on syncing.
+// library has to go on syncing. No server gives that second answer (server/tree.ts:475), so it is
+// for scripts only.
 import { PATHS } from './content.ts';
 import type { Link } from './faults.ts';
 import { wordsIn, divergences, type Files } from './oracle.ts';
@@ -91,5 +92,3 @@ export async function stepSameBase(run: Run, o: WallStep = {}): Promise<void> {
   if (tally.walled > met) run.events.sameBaseRefusals += 1;
   await settle(run);
 }
-
-export const stepWall = (run: Run): Promise<void> => (run.rng.chance(0.65) ? stepBlocked(run) : stepSameBase(run));

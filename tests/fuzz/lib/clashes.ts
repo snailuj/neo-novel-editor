@@ -6,9 +6,9 @@ import path from 'node:path';
 import type { Remote } from '../../../src/store/sync/remote.ts';
 import { wordsIn } from './oracle.ts';
 
-export type KeptClass = 'clashWithOther' | 'clashWithSelf' | 'opRefused' | 'refusedFile';
+export type KeptClass = 'clashWithOther' | 'clashWithSelf' | 'opRefused' | 'refusedFile' | 'refusedOnTheWay';
 export type KeptSplit = Record<KeptClass | 'unexplained', number>;
-export const noSplit = (): KeptSplit => ({ clashWithOther: 0, clashWithSelf: 0, opRefused: 0, refusedFile: 0, unexplained: 0 });
+export const noSplit = (): KeptSplit => ({ clashWithOther: 0, clashWithSelf: 0, opRefused: 0, refusedFile: 0, refusedOnTheWay: 0, unexplained: 0 });
 
 export interface KeptCopy { at: string; text: string; cls: KeptClass | null }
 
@@ -40,8 +40,10 @@ export function writeRecord() {
 }
 export type WriteRecord = ReturnType<typeof writeRecord>;
 
-export function classOfClash(kind: string, byOp: boolean, writers: ReadonlySet<string>, device: string): KeptClass | null {
+/** `onTheWay`: an answer from between device and server refused it, so with nobody else writing the winner is the version it was sent on. */
+export function classOfClash(kind: string, byOp: boolean, writers: ReadonlySet<string>, device: string, onTheWay = false): KeptClass | null {
   if (kind === 'refused') return byOp ? 'opRefused' : 'refusedFile';
+  if (onTheWay && !writers.size) return 'refusedOnTheWay';
   if ([...writers].some((who) => who !== device && who !== 'unknown')) return 'clashWithOther';
   return writers.size && !writers.has('unknown') ? 'clashWithSelf' : null;
 }
@@ -92,7 +94,7 @@ export function watched(remote: Remote, bases: Bases): Remote {
 interface Line { at: string; path: string; kind: string; version?: string; kept?: string }
 
 /** The copy the last line of a device's clashes.jsonl keeps, classed; null when it keeps none. */
-export function lastKept(root: string, device: string, bases: Bases, record: WriteRecord, byOp: ReadonlySet<string>): KeptCopy | null {
+export function lastKept(root: string, device: string, bases: Bases, record: WriteRecord, byOp: ReadonlySet<string>, onTheWay: (p: string) => boolean = () => false): KeptCopy | null {
   const lines = fs.readFileSync(path.join(root, '.neo-sync', 'clashes.jsonl'), 'utf8').trim().split('\n');
   const line = JSON.parse(lines.at(-1)!) as Line;
   if (!line.kept) return null;
@@ -102,6 +104,6 @@ export function lastKept(root: string, device: string, bases: Bases, record: Wri
   return {
     at: line.at,
     text: fs.readFileSync(path.join(root, ...line.kept.split('/')), 'utf8'),
-    cls: classOfClash(line.kind, byOp.has(line.path), record.since(line.path, base), device),
+    cls: classOfClash(line.kind, byOp.has(line.path), record.since(line.path, base), device, onTheWay(line.path)),
   };
 }
