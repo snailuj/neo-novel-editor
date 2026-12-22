@@ -1,0 +1,90 @@
+// The fault wrapper: what reaches the server, and what the device hears, under each fault.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { SyncOffline, type Remote } from '../../src/store/sync/remote.ts';
+import { DeviceCrash, faultyRemote, newLink, newTally } from './lib/faults.ts';
+
+function fake(reply: unknown = { ok: true, version: 'v2', seq: 7 }) {
+  const calls: string[] = [];
+  const answer = async (name: string) => { calls.push(name); return reply as never; };
+  const real: Remote = {
+    url: 'http://fake', state: () => answer('state'), changes: () => answer('changes'), get: () => answer('get'),
+    put: () => answer('put'), remove: () => answer('remove'), op: () => answer('op'),
+  };
+  return { calls, real };
+}
+
+function wrapped(reply?: unknown) {
+  const { calls, real } = fake(reply);
+  const link = newLink();
+  const tally = newTally();
+  return { calls, link, tally, remote: faultyRemote(() => real, link, tally) };
+}
+
+const put = (remote: Remote) => remote.put('a.md', new Uint8Array([9]), null);
+
+test('offline, no call is made', async () => {
+  const { calls, link, remote } = wrapped();
+  link.online = false;
+  await assert.rejects(put(remote), SyncOffline);
+  assert.deepEqual(calls, []);
+});
+
+test('drop-before skips the armed call only, and counts it', async () => {
+  const { calls, link, tally, remote } = wrapped();
+  link.fault = { kind: 'drop-before', after: 1 };
+  await remote.changes(0);
+  await assert.rejects(put(remote), SyncOffline);
+  await remote.get('a.md');
+  assert.deepEqual(calls, ['changes', 'get']);
+  assert.equal(tally.dropBefore, 1);
+});
+
+test('drop-after and crash-after make the call and then lose the reply', async () => {
+  const lost = wrapped();
+  lost.link.fault = { kind: 'drop-after', after: 0 };
+  await assert.rejects(put(lost.remote), SyncOffline);
+  assert.deepEqual([lost.calls, lost.tally.dropAfter, lost.tally.crashAfter], [['put'], 1, 0]);
+
+  const dead = wrapped();
+  dead.link.fault = { kind: 'crash-after', after: 0 };
+  await assert.rejects(put(dead.remote), DeviceCrash);
+  assert.deepEqual([dead.calls, dead.tally.dropAfter, dead.tally.crashAfter], [['put'], 0, 1]);
+});
+
+test('a merged reply and a stale reply are counted, even when the reply is then lost', async () => {
+  const merged = wrapped({ ok: true, version: 'v3', seq: 8, merged: true });
+  merged.link.fault = { kind: 'drop-after', after: 0 };
+  await assert.rejects(put(merged.remote), SyncOffline);
+  assert.deepEqual([merged.tally.merged, merged.tally.stale], [1, 0]);
+
+  const stale = wrapped({ ok: false, status: 412, code: 'stale', version: 'v9' });
+  await put(stale.remote);
+  await stale.remote.remove('a.md', 'v1');
+  assert.deepEqual([stale.tally.merged, stale.tally.stale], [0, 2]);
+});
+
+test('a real network failure is noted apart from an injected one', async () => {
+  const { link, tally } = wrapped();
+  const down: Remote = { ...fake().real, state: async () => { throw new SyncOffline('GET /v1/state: 500'); } };
+  await assert.rejects(faultyRemote(() => down, link, tally).state(), SyncOffline);
+  assert.deepEqual(tally.realOffline, ['GET /v1/state: 500']);
+});
+
+test('a pause holds the next put, before or after the server sees it, once', async () => {
+  for (const phase of ['before', 'after'] as const) {
+    const { calls, link, remote } = wrapped();
+    let release!: () => void;
+    let entered!: () => void;
+    const paused = new Promise<void>((resolve) => { entered = resolve; });
+    link.pause = { phase, hit: () => { entered(); return new Promise<void>((resolve) => { release = resolve; }); } };
+    let done = false;
+    const first = put(remote).then(() => { done = true; });
+    await paused;
+    assert.deepEqual([calls, done], [phase === 'before' ? [] : ['put'], false], phase);
+    release();
+    await first;
+    await put(remote);
+    assert.deepEqual(calls, ['put', 'put'], phase);
+  }
+});
