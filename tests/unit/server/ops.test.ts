@@ -325,3 +325,17 @@ test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothin
   assert.deepEqual(librarian.files, [`library/${OURS}`]);
   assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), 'Librarian');
 });
+
+test('Keys-Keep-Final-Answers: a page save refused as stale is not kept, so its retry under the key saves once the page is back', async (t) => {
+  const { op, library, lib } = await started(t);
+  const typed = '<p data-block="b1">The quay is wet.</p>';
+  await library.tree.put(THEIRS, Buffer.from(typed), { ifMatch: library.tree.version(THEIRS)!, device: 'laptop' });
+  const save = { id: THEIRS, before: BEFORE, after: AFTER };
+  const refused = await op('pages.write', save, 'save-1');
+  assert.deepEqual(refused.json.result, { ok: false, reason: 'stale' }, 'the baseline: the save met a device write');
+  // The device undoes its edit, so the save's base is the page again.
+  await library.tree.put(THEIRS, Buffer.from(BEFORE), { ifMatch: library.tree.version(THEIRS)!, device: 'laptop' });
+  const ran = await op('pages.write', save, 'save-1');
+  assert.deepEqual([ran.json.result, ran.json.replayed], [{ ok: true }, undefined]);
+  assert.equal(readFileSync(path.join(lib, THEIRS), 'utf8'), AFTER);
+});
