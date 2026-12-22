@@ -6,7 +6,7 @@
 // `topics` entry becomes the bare basename; a rename map swaps the target with no pipe
 // added; a merge map pipes like an alias hit. The rewrite is permitted in author bytes too.
 //
-// Left out here: `--apply` and its tests are not ported (Relink-Reports-Only); the `--check` command-line cases are in cli.test.ts.
+// The HTML half and `--apply` are in relink-html.test.ts; the command-line cases are in cli.test.ts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FrontmatterIntegrityError } from '../../../src/librarian/frontmatter.ts';
@@ -34,7 +34,8 @@ function occ(link: string, where: Occurrence['where'] = 'body', quote = ''): Occ
   };
 }
 
-const target = (name: string, pipe = false): Target => ({ name, pipe });
+const target = (name: string, pipe = false, display?: string): Target => (
+  display === undefined ? { name, pipe } : { name, pipe, display });
 const map = (entries: Record<string, Target>) => new Map(Object.entries(entries));
 const NONE = new Map<string, Target>();
 
@@ -87,6 +88,23 @@ test('map pipe mode keeps the written text as display', () => {
   // An anchored link rendered as its heading, exactly as the alias branch reads it;
   // pinning the written TARGET here changed the rendered text.
   assert.equal(rewriteLink(occ('[[Folded-Sky#Eras]]'), IDX, mapping), '[[folded-sky-(project)#Eras|Eras]]');
+});
+
+// A renamed note's basename may carry more than a sentence wants, so a map can give the
+// short name a bare link reads as.
+test('a map with a short name gives a bare link that name, and no other', () => {
+  const mapping = map({ 'Tide-Tables': target('Tide Tables (North Quay)', false, 'Tide Tables') });
+  const next = (link: string, where: Occurrence['where'] = 'body') => rewriteLink(occ(link, where, '"'), IDX, mapping);
+  assert.equal(next('[[Tide-Tables]]'), '[[Tide Tables (North Quay)|Tide Tables]]');
+  assert.equal(next('[[Tide-Tables|the tables]]'), '[[Tide Tables (North Quay)|the tables]]');
+  assert.equal(next('[[Tide-Tables]]', 'topics'), '[[Tide Tables (North Quay)]]');
+  assert.equal(next('[[Tide-Tables#Spring]]'), '[[Tide Tables (North Quay)#Spring|Spring]]');
+  assert.equal(next('![[Tide-Tables]]'), '![[Tide Tables (North Quay)]]');
+  // a short name equal to the new name adds no pipe
+  const same = map({ 'Old-Name': target('Old Name', false, 'Old Name') });
+  assert.equal(rewriteLink(occ('[[Old-Name]]'), IDX, same), '[[Old Name]]');
+  const table = map({ 'Old-Name': target('New Name (North Quay)', false, 'New Name') });
+  assert.equal(rewriteLink(occ('[[Old-Name]]'), IDX, table, false, true), '[[New Name (North Quay)\\|New Name]]');
 });
 
 // After both renames of a page the key `the-lantern` belongs to the entity page; the hub
@@ -210,6 +228,17 @@ test('parseMap reads pairs and a map file', () => {
   }));
 });
 
+test('parseMap reads a short name after a bar in a map file, and refuses an empty one', () => {
+  assert.deepEqual(parseMap(null, null, 'Tide-Tables -> Tide Tables (North Quay) |  Tide Tables \nOld -> New\n'), map({
+    'Tide-Tables': target('Tide Tables (North Quay)', false, 'Tide Tables'),
+    Old: target('New'),
+  }));
+  assert.throws(() => parseMap(null, null, 'Old -> New | \n'), /map: empty display text for 'Old'/);
+  assert.throws(() => parseMap(null, null, 'Old -> New | One\nOld -> New | Two\n'), /'Old' is mapped twice/);
+  // a bar is part of a name given as a pair
+  assert.deepEqual(parseMap(['Old=New | One'], null), map({ Old: target('New | One') }));
+});
+
 test('validateMap refuses a live old name and self maps', () => {
   const idx = index({ 'lore/The Lantern.md': PAGE });
   assert.deepEqual(validateMap(map({ 'The Lantern': target('The-Lantern') }), idx).errors,
@@ -272,6 +301,26 @@ test('plan mapOnly leaves alias hits for a later run, and needs a map', () => {
   const report = plan(notes, map({ 'The Lantern': target('The-Lantern') }), 'all', true);
   assert.equal(report.texts['lore/X.md'], `${PAGE}[[The-Lantern]] and [[mirelo]]\n`);
   assert.throws(() => plan(notes, NONE, 'all', true), /--map-only needs at least one --map entry/);
+});
+
+test('plan takes a converted index page, and hands HTML notes to the HTML rewriter', () => {
+  const notes: [string, string][] = [["lore/Mirel'o.md", MIRELO], ['INDEX.html', 'See [[mirelo]].\n'],
+    ['lore/X.html', 'See [[mirelo]].\n'], ['inbox/i.html', 'See [[mirelo]].\n'], ['lore/Y.md', `${PAGE}[[mirelo]]\n`]];
+  const seen: string[] = [];
+  const found = { relpath: 'lore/X.html', lineno: 9, where: 'body', owner: 'librarian', old: 'a', new: 'b' } as const;
+  const report = plan(notes, NONE, 'all', false, {
+    html: (relpath, idx) => {
+      seen.push(relpath);
+      assert.equal(idx.resolveAlias('mirelo')!.relpath, "lore/Mirel'o.md");
+      return relpath === 'lore/X.html' ? { text: 'new text', rewrites: [found], notes: ['a note'] } : { text: '', rewrites: [], notes: [] };
+    },
+  });
+  assert.deepEqual(seen, ['INDEX.html', 'lore/X.html']);
+  assert.deepEqual(report.rewrites.map((r) => r.relpath), ['lore/X.html', 'lore/Y.md']);
+  assert.equal(report.texts['lore/X.html'], 'new text');
+  assert.deepEqual(report.notes, ['a note']);
+  // with no HTML rewriter the Markdown rules never run over an HTML note's Markdown form
+  assert.deepEqual(plan(notes, NONE, 'all').rewrites.map((r) => r.relpath), ['lore/Y.md']);
 });
 
 test('reportLines says nothing of counts when nothing is pending', () => {
