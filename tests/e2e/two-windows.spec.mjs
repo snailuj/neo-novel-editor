@@ -212,6 +212,37 @@ for (const [name, by, undone] of [
   });
 }
 
+test('undo after only a comment and a Darlings entry came in from the other device: both stay', async () => {
+  const id = await openInBoth();
+  await ACTIONS.delete.by(a);
+  await settled(id, ACTIONS.delete.gives);
+  await b.page.evaluate(() => {
+    stickies.push({ id: 's-theirs', text: 'Their comment.', chapterId: 'ch-one', anchorId: null, createdAt: new Date().toISOString() });
+    darlings.unshift({ id: 'd-theirs', text: 'Set aside there.', html: '<p>Set aside there.</p>', date: new Date().toISOString() });
+    return Promise.all([writeSidecar(book.id, 'stickies', stickies), writeSidecar(book.id, 'darlings', darlings)]);
+  });
+  const comments = (d) => d.page.evaluate(() => stickies.map((x) => x.text));
+  await expect.poll(() => look(a).then(async () => [await comments(a), await darlingsOf(a)])).toEqual([['Their comment.'], ['Set aside there.']]);
+  await a.page.evaluate(() => structuralUndo());
+  await stays(id, BEFORE);
+  for (const d of [a, b]) expect([await comments(d), await darlingsOf(d)]).toEqual([['Their comment.'], ['Set aside there.']]);
+});
+
+// Rule: an undo writes only the chapters it changes, so an old page never goes back over a newer file.
+test('undo of a delete in a window that has not seen the other device split another chapter: no words are doubled', async () => {
+  const id = await openInBoth();
+  await ACTIONS.delete.by(a);
+  await settled(id, ACTIONS.delete.gives);
+  await a.page.evaluate(() => { refreshing = true; }); // a's window takes nothing in for now
+  await ACTIONS.split.by(b);
+  await b.page.evaluate(() => flushAllSaves());
+  await expect.poll(() => onDisk(a.library, id)).toEqual(['Alpha line.', 'Bravo line.', 'Delta line.']);
+  expect(await onPage(a)).toEqual(ACTIONS.delete.gives); // a's window has not looked
+  await a.page.evaluate(() => structuralUndo());
+  await a.page.evaluate(() => { refreshing = false; });
+  await stays(id, ACTIONS.split.gives);
+});
+
 test('undo of a split after the other device wrote in the new chapter: its words go to Darlings, and the chapter goes from both', async () => {
   const id = await openInBoth();
   await ACTIONS.split.by(a);
