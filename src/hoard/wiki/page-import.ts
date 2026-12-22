@@ -269,29 +269,38 @@ export class PageImport {
       return held.get(file)!;
     };
     const write = async (file: string, text: string) => {
+      if (read(file) === text) return; // already so: a write would only raise the seq
       await this.#writer.write(file, text, read(file));
       held.set(file, text);
     };
     // A page whose import stopped after its change was logged and its record kept lacks only
-    // its final sidecar: it is finished as it stands, never written anew, which would log it twice.
-    const loggedAs = new Map(changesBefore.split('\n').flatMap((l) => {
-      try { const c = JSON.parse(l) as { page?: unknown; kind?: unknown }; return typeof c.page === 'string' ? [[c.page, String(c.kind)] as const] : []; } catch { return []; }
-    }));
-    const finishing = picked.map((p, n): HoardPageV1 | null => {
+    // its final sidecar: it is finished as it stands, never written anew, which would log it
+    // twice. The change and the record are that import's when they carry its time, which the
+    // provisional sidecar keeps; an earlier import's change of the same page does not count.
+    const loggedAt = new Map<string, string>();
+    for (const l of changesBefore.split('\n')) {
+      try {
+        const c = JSON.parse(l) as { page?: unknown; kind?: unknown; at?: unknown };
+        if (typeof c.page === 'string' && typeof c.at === 'string') loggedAt.set(`${c.page}\0${c.at}`, String(c.kind));
+      } catch { /* a line that does not read names no change */ }
+    }
+    const finishing = picked.map((p, n): { side: HoardPageV1; kind: string } | null => {
       const id = placed[n]!;
-      if (p.kind !== 'update' || !loggedAs.has(id) || read(this.#abs(id)) === null) return null;
+      if (p.kind !== 'update' || read(this.#abs(id)) === null) return null;
       let side: HoardPageV1;
       try { side = JSON.parse(read(this.#abs(this.#sidecarOf(id))) ?? '') as HoardPageV1; } catch { return null; }
+      const kind = loggedAt.get(`${id}\0${side.imported}`);
       const now = sha256(read(this.#abs(id))!);
-      if (side.source?.sha256 !== UNFINISHED || side.written !== now) return null;
-      return records.some((r) => r.src === p.path && r.dest === id && r.src_sha256 === p.sha256 && r.file_sha256 === now) ? side : null;
+      if (!kind || side.source?.sha256 !== UNFINISHED || side.written !== now) return null;
+      const kept = records.some((r) => r.src === p.path && r.dest === id && r.src_sha256 === p.sha256 && r.file_sha256 === now && r.ingested_at === side.imported);
+      return kept ? { side, kind } : null;
     });
-    for (const [n, side] of finishing.entries()) {
-      if (!side) continue;
+    for (const [n, left] of finishing.entries()) {
+      if (!left) continue;
       const id = placed[n]!;
-      const { writing: _, ...done } = { ...side, source: { ...side.source, sha256: picked[n]!.sha256 } };
+      const { writing: _, ...done } = { ...left.side, source: { ...left.side.source, sha256: picked[n]!.sha256 } };
       await write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify(done, null, 2)}\n`);
-      (loggedAs.get(id) === 'page-imported' ? applied.imported : applied.updated).push({ page: id, name: picked[n]!.name });
+      (left.kind === 'page-imported' ? applied.imported : applied.updated).push({ page: id, name: picked[n]!.name });
       this.#o.log('info', 'pages.import: finished a page an earlier import stopped on', { page: id });
     }
     const pages = picked.filter((_p, n) => !finishing[n]);
@@ -330,12 +339,16 @@ export class PageImport {
     // Each sidecar is provisional until its page holds its final text: its source hash
     // matches no file, and `written` is the page as it is now, so an import that stops part
     // way is taken up again as an update rather than seen as already done.
-    for (const n of pages.keys()) {
-      const file = this.#abs(ids[n]!);
-      const now = this.#o.commit ? sha256(first[n]!) : existsSync(file) ? sha256(readFileSync(file)) : sha256(first[n]!);
-      const provisional: HoardPageV1 = { ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: now, writing: sidecars[n]!.written! };
-      await write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(provisional, null, 2)}\n`);
-    }
+    // `written` is the page as it is (the first text, for a page not yet there) and `writing`
+    // the text the import puts there next; the sidecar moves on before each page write, so a
+    // stop anywhere leaves the page holding one of the two.
+    const provisional = (n: number, next: string) => {
+      const now = read(this.#abs(ids[n]!));
+      return write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify({
+        ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: sha256(now ?? first[n]!), writing: sha256(next),
+      } satisfies HoardPageV1, null, 2)}\n`);
+    };
+    for (const n of pages.keys()) await provisional(n, first[n]!);
     if (this.#o.commit) {
       for (const n of pages.keys()) await write(this.#abs(ids[n]!), first[n]!);
       this.#o.wrote?.(tree);
@@ -346,6 +359,7 @@ export class PageImport {
     const missing = new Set<string>();
     for (const [n, page] of pages.entries()) {
       const id = ids[n]!;
+      await provisional(n, page.page.html);
       await write(this.#abs(id), page.page.html);
       await this.#announce(id, was[n]!, page.page.html, ownerFromFrontmatter(page.page.frontmatter));
       // still provisional, now naming the page as it stands, until the logs are written too

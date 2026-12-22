@@ -258,40 +258,65 @@ function footprint(lib: string, repo: string) {
 // Rule Import-Survives-A-Stuck-Rebase: an import that meets a stuck rebase part way fails as
 // 503 rebase_in_progress, its job record still reads, and the same list run again once the
 // rebase is gone leaves the library as one clean import does, with nothing doubled.
-test('Import-Survives-A-Stuck-Rebase: an import refused part way finishes on a second run, with nothing doubled', async (t) => {
-  const clean = await started(t);
-  assert.equal((await clean.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true })).status, 200);
+type Started = Awaited<ReturnType<typeof started>>;
+const importAll = (s: Started) => s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+
+// Stops the import at each of its writes in turn, in a library `prepare` readied, and
+// checks that the import run again leaves the library as one import that never stopped.
+async function survivesEveryStop(t: Parameters<typeof tempHoard>[0], prepare: (s: Started) => Promise<void>, least: number) {
+  const ready = async () => {
+    const s = await started(t);
+    await prepare(s);
+    return s;
+  };
+  const clean = await ready();
+  assert.equal((await importAll(clean)).status, 200);
   assert.equal((await clean.op('ripple.run', {})).status, 200);
   const want = footprint(clean.lib, clean.h.repo);
   assert.equal(want.current, true, 'the baseline: a clean import\'s records name its files');
   let writes = 0;
   {
-    const counting = await started(t);
+    const counting = await ready();
     const state = stuckAfter(counting.library, Number.POSITIVE_INFINITY);
-    await counting.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    await importAll(counting);
     writes = state.seen;
   }
-  assert.ok(writes > 6, `the baseline: the import makes many writes (${writes})`);
+  assert.ok(writes >= least, `the baseline: the import makes many writes (${writes})`);
   const wrong: string[] = [];
   for (let at = 0; at < writes; at++) {
-    const s = await started(t);
+    const s = await ready();
     const state = stuckAfter(s.library, at);
-    const refused = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    const refused = await importAll(s);
     assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], `stuck after ${at} writes: ${JSON.stringify(refused.json)}`);
     assert.ok(state.stuck, 'the baseline: the rebase stuck inside the import');
     const record = await s.client.call('GET', `/v1/ops/jobs/${encodeURIComponent(refused.job!)}`);
     assert.deepEqual([record.status, record.json.state, record.json.error.code], [200, 'failed', 'rebase_in_progress'], 'the job record reads');
     state.stuck = false;
     state.seen = Number.NEGATIVE_INFINITY;
-    const again = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    const again = await importAll(s);
     assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
     assert.equal((await s.op('ripple.run', {})).status, 200);
     const got = footprint(s.lib, s.h.repo);
     for (const k of Object.keys(want) as (keyof typeof want)[]) {
       if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) wrong.push(`stuck after ${at} writes: ${k} differs: ${JSON.stringify(got[k])}`);
     }
+    const again2 = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' });
+    if (again2.json.result.count !== 0) wrong.push(`stuck after ${at} writes: a later import still finds ${again2.json.result.count} to do: ${again2.json.result.detail}`);
   }
   assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
+}
+
+test('Import-Survives-A-Stuck-Rebase: a first import refused part way finishes on a second run, with nothing doubled', async (t) => {
+  await survivesEveryStop(t, async () => {}, 7);
+});
+
+test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a second run, with nothing doubled', async (t) => {
+  await survivesEveryStop(t, async (s) => {
+    assert.equal((await importAll(s)).status, 200);
+    assert.equal((await s.op('ripple.run', {})).status, 200);
+    // the source changes, so the next import updates its page
+    write(path.join(s.h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
+  }, 4);
 });
 
 // Rule Ripple-Run-Survives-A-Stuck-Rebase: a Ripple run that meets a stuck rebase part way
