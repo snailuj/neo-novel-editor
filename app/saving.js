@@ -659,16 +659,18 @@ function takeSnapshot(kind, htmlOf = (c) => chapterHTML[c] || '', { ifNoneToday 
   snapChain = p;
   return p;
 }
+// a chapter not loaded here would be kept as empty, and a restore of that
+// snapshot would empty it or delete its file: no snapshot while one is (the
+// day's own, taken at the first change of the day, waits with its own notice)
+function snapshotHeldBack(kind) {
+  if (!book || !snapsCan()) return true;
+  if (!book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) return false;
+  if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
+  else dailySnapshotWaits();
+  return true;
+}
 async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
-  if (!book || !snapsCan()) return null;
-  // a chapter not loaded here would be kept as empty, and a restore of that
-  // snapshot would empty it or delete its file: no snapshot while one is (the
-  // day's own, taken at the first change of the day, goes without a toast)
-  if (book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) {
-    if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
-    else dailySnapshotWaits();
-    return null;
-  }
+  if (snapshotHeldBack(kind)) return null;
   const bookId = book.id;
   const order = [...book.chapterOrder];
   const titles = { ...(book.chapterTitles || {}) };
