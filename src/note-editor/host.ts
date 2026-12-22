@@ -1,0 +1,23 @@
+// The editor knows nothing about vaults or files. Everything it needs from
+// outside comes through this.
+
+import { Facet } from '@codemirror/state';
+
+export interface NoteRef {
+  title: string;
+  href: string;
+  detail?: string;
+}
+
+export interface NoteHost {
+  /** A displayable URL for an img src as written in the note, or null if missing. */
+  resourceUrl(src: string): string | null;
+  linkExists(href: string): boolean;
+  openLink(href: string, newTab: boolean): void;
+  /** Notes to offer after "[[" or in the link command; href is what to write in this note. */
+  suggestNotes(query: string): NoteRef[] | Promise<NoteRef[]>;
+}
+
+const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes: () => [] };
+
+export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => values[0] ?? NOWHERE });

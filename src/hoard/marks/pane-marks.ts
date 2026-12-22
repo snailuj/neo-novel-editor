@@ -17,6 +17,8 @@ import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
+import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
+import { merge } from '../wiki/note-merge.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import { anchorAt, anchorPoint } from './anchor.ts';
@@ -27,7 +29,9 @@ interface Pane {
   root: HTMLDivElement;
   body: HTMLDivElement;
   shown(): ShownPage | null;
+  open(id: string): Promise<void>;
   reload(): Promise<void>;
+  took(html: string): void;
   onShown(fn: (page: ShownPage | null) => void): void;
   beforeLeave(fn: () => Promise<void>): void;
   onRenamed(fn: (from: string, to: string) => void): void;
@@ -304,6 +308,10 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
 
   // The page written with one change, as whose it is; resolves with why not, or null.
   async function write(id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author'): Promise<string | null> {
+    // what is being typed in a note goes first, so the change is made to the note as it stands
+    const was = page?.html;
+    await notes.flush();
+    if (page?.html !== was) return `${REFUSED.words} as you typed; try it again`;
     const why = cannotWrite();
     if (why) return why;
     const shown = page!;
@@ -348,6 +356,34 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (page === shown) shown.html = after;
     o.saved?.({ page: id, before, after });
     return null;
+  }
+
+  // What the writer typed in an ordinary HTML note, saved whole while the file is as it was
+  // read; one changed elsewhere meanwhile takes both changes, or is handed back to choose.
+  async function saveNote(id: string, before: string, after: string): Promise<NoteSaved> {
+    const why = cannotWrite();
+    if (why) return { why };
+    let from = before;
+    let to = after;
+    let written = await edit(id, from, to, 'author');
+    if (!written.ok && written.reason === 'stale') {
+      const fresh = await neo.invoke('pages.read', { id }) as { html: string } | null;
+      if (!fresh) return { why: REFUSED.missing! };
+      const both = merge(before, after, fresh.html);
+      if (both === null) return { conflict: fresh.html };
+      from = fresh.html;
+      to = both;
+      written = from === to ? { ok: true } : await edit(id, from, to, 'author');
+    }
+    if (!written.ok) return { why: refusal(written) };
+    if (page?.id === id && page.html !== to) {
+      page.html = to;
+      // its comments and suggestions are placed by the lines as they now read
+      pane.took(to);
+      redraw();
+    }
+    if (from !== to) o.saved?.({ page: id, before: from, after: to });
+    return { html: to };
   }
 
   const flow = reviewFlow(neo, o.pages, {
@@ -519,8 +555,9 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
       alert.textContent = `Whose page this is could not be read: ${message(err)}. It is treated as yours; open it again to read it again.`;
     }
     ownerKnown = true;
-    suggestButton.hidden = !librarians.has(forPage.id);
+    suggestButton.hidden = notes.editing() || !librarians.has(forPage.id);
     editing.refresh();
+    notes.refresh();
     render();
   }
 
@@ -544,10 +581,24 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     warn: (text) => { alert.textContent = text; },
   });
 
+  const notes = startNoteEdit(neo, pane, {
+    page: () => page,
+    isLibrarians: (id) => librarians.has(id),
+    save: saveNote,
+    changed: (on) => {
+      addButton.hidden = on;
+      suggestButton.hidden = on || !page || !librarians.has(page.id);
+      if (on) stopComposing();
+    },
+    tell: (text) => { status.textContent = text; },
+    warn: (text) => { alert.textContent = text; },
+  });
+
   // The tree renamed or moved a page: the one shown keeps its marks and typing under its new id.
   pane.onRenamed((from, to) => {
     if (librarians.delete(from)) librarians.add(to);
     editing.renamed(from, to);
+    notes.renamed(from, to);
     if (page?.id === from) page.id = to;
   });
 
@@ -557,6 +608,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     readAgain = false;
     if (!samePage) ownerKnown = false;
     editing.shown();
+    notes.shown();
     stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
@@ -574,9 +626,9 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     /** The page's HTML with one change made, as the pane makes it (wiki/edit.ts). */
     editPage,
     /** What was typed in the page, saved now. */
-    flush: () => editing.flush(),
+    flush: async () => { await editing.flush(); await notes.flush(); },
     reload: load,
     /** For tests and the console. */
-    state: () => structuredClone({ page: page && { id: page.id }, marks, stale: drawn?.stale ?? [], editing: editing.state() }),
+    state: () => structuredClone({ page: page && { id: page.id }, marks, stale: drawn?.stale ?? [], editing: editing.state(), note: notes.state() }),
   };
 }

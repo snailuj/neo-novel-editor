@@ -15,7 +15,8 @@ export const ENTITIES: Readonly<Record<string, string>> = {
   mdash: '\u2014', ndash: '\u2013', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d',
 };
 
-function decode(text: string): string {
+/** Text with its entities read. */
+export function decode(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
     if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole;
     const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
@@ -32,7 +33,7 @@ export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;');
 }
 
-const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, '&quot;');
+export const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, '&quot;');
 
 /** Whether a file is an ordinary HTML note, not one of NEO's own fragments. */
 export function isHtmlNote(text: string): boolean {
@@ -124,6 +125,17 @@ function pastSilent(html: string, tag: string, from: number): number {
   return close.exec(html) ? close.lastIndex : html.length;
 }
 
+/** Each tag that opens in the note, with where its attributes begin; none in a comment, a script or a style. */
+export function* openTags(html: string): Generator<{ at: number; attrs: string }> {
+  const tags = new RegExp(TAG.source, TAG.flags);
+  for (let m = tags.exec(html); m; m = tags.exec(html)) {
+    const tag = m[2]?.toLowerCase();
+    if (tag === undefined || m[1]) continue;
+    yield { at: m.index + 1 + tag.length, attrs: m[3] ?? '' };
+    if (SILENT.has(tag)) tags.lastIndex = pastSilent(html, tag, tags.lastIndex);
+  }
+}
+
 /** The note's blocks in order: each run of words that no block tag parts. */
 export function noteBlocks(html: string): NoteBlock[] {
   const blocks: NoteBlock[] = [];
@@ -174,8 +186,6 @@ export function newNote(title: string, props: readonly (readonly [name: string, 
 
 const LINK = /<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi;
 
-const LINK_OR_TOPIC = /<(?:a|link)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-
 /** The file a link to another note names, relative to the note, and its #fragment; null for any other link. */
 export function noteHref(href: string): { file: string; anchor: string } | null {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) return null;
@@ -204,12 +214,6 @@ export function pathFrom(from: string, file: string): string {
   return out.join('/');
 }
 
-/** The paths in the library of the notes that the one at `from` links to, its topics among them. */
-export function noteLinks(from: string, html: string): string[] {
-  const hrefs = [...html.matchAll(LINK_OR_TOPIC)].map((m) => attr(m[1]!, 'href') ?? '');
-  return hrefs.flatMap((href) => noteHref(href)?.file ?? []).map((file) => pathFrom(from, file));
-}
-
 /** A block's inner HTML with each link to a note as the [[link]] it stands for. */
 export function linksAsWiki(inner: string): string {
   return inner.replace(LINK, (whole, attrs: string, shown: string) => {
@@ -223,14 +227,19 @@ export function linksAsWiki(inner: string): string {
 /** A block's words with its links to notes written as [[links]]. */
 export const linkedText = (inner: string): string => textOf(linksAsWiki(inner));
 
-/** An <a> from one page to another, both named by their paths in the library. */
-export function linkTo(from: string, to: string, shown: string, anchor = ''): string {
+/** The address of one page in a link from another, both named by their paths in the library. */
+export function hrefTo(from: string, to: string, anchor = ''): string {
   const [a, b] = [from.split('/').slice(0, -1), to.split('/')];
   let same = 0;
   while (same < a.length && same < b.length - 1 && a[same] === b[same]) same++;
   const steps = [...a.slice(same).map(() => '..'), ...b.slice(same).map(encodeURIComponent)];
   const tail = anchor ? `#${encodeURIComponent(anchor.replace(/^#/, ''))}` : '';
-  return `<a href="${escapeAttr(steps.join('/') + tail)}">${escapeHtml(shown)}</a>`;
+  return steps.join('/') + tail;
+}
+
+/** An <a> from one page to another. */
+export function linkTo(from: string, to: string, shown: string, anchor = ''): string {
+  return `<a href="${escapeAttr(hrefTo(from, to, anchor))}">${escapeHtml(shown)}</a>`;
 }
 
 // ---- properties --------------------------------------------------------------------------
@@ -288,16 +297,20 @@ export function noteProperties(html: string): Frontmatter {
 
 // ---- the note as Markdown ----------------------------------------------------------------
 
-const MARKS: readonly [RegExp, string][] = [[/<\/?(?:strong|b)>/gi, '**'], [/<\/?(?:em|i)>/gi, '*'], [/<\/?code>/gi, '`'], [/<\/?(?:s|del)>/gi, '~~'], [/<\/?mark>/gi, '==']];
+const MARKS: readonly [RegExp, string][] = [[/<\/?(?:strong|b)>/gi, '**'], [/<\/?(?:em|i)>/gi, '*'], [/<\/?(?:s|del)>/gi, '~~'], [/<\/?mark>/gi, '==']];
+
+/** Words as inline code: between two marks when they hold one themselves. */
+const asCode = (words: string) => (words.includes('`') ? `\`\` ${words} \`\`` : `\`${words}\``);
 
 function inlineMarkdown(inner: string): string {
-  let out = linksAsWiki(inner).replace(/<br\s*\/?>/gi, ' ');
+  let out = linksAsWiki(inner).replace(/<br\s*\/?>/gi, ' ').replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, words: string) => asCode(words));
   for (const [tag, mark] of MARKS) out = out.replace(tag, mark);
   return textOf(out).replace(/\s+/g, ' ').trim();
 }
 
 function blockMarkdown(b: NoteBlock, opensCallout: boolean): string {
-  if (b.kind === 'code') return ''; // no check reads fenced code
+  // words a quotation may be from, on the one line the block has
+  if (b.kind === 'code') return asCode(b.text.replace(/\s+/g, ' ').trim());
   const words = inlineMarkdown(b.inner);
   if (b.kind === 'cell') return `| ${words} |`;
   const quote = b.quoted ? `> ${opensCallout ? `[!${b.callout}] ` : ''}` : '';

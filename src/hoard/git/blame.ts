@@ -3,6 +3,7 @@
 // paragraph per line on any machine, set up or not; textconv's cache keeps the second
 // blame of a chapter fast.
 import { parseId } from '../pages/identity.ts';
+import { convertedBy } from './converted.ts';
 import type { Git } from './runner.ts';
 
 export interface BlameLine {
@@ -22,6 +23,9 @@ export interface BlameOptions {
   attributesFile: string;
   textconv: { command: string; env?: Record<string, string> };
 }
+
+/** A line, and where it was and in which file when its commit wrote it. */
+type Traced = BlameLine & { origin: { file: string; line: number } };
 
 const UNCOMMITTED = /^0{40}$/;
 
@@ -46,18 +50,22 @@ function oneName(name: unknown, what: string): string {
   return name;
 }
 
-export function parseLinePorcelain(text: string, librarianEmail: string): BlameLine[] {
-  const lines: BlameLine[] = [];
+export function parseLinePorcelain(text: string, librarianEmail: string): Traced[] {
+  const lines: Traced[] = [];
   let entry: Partial<BlameLine> = {};
+  let origin = { file: '', line: 0 };
   for (const row of text.split('\n')) {
     if (row.startsWith('\t')) {
       const commit = entry.commit ?? '';
       const email = entry.email ?? '';
       const who = UNCOMMITTED.test(commit) ? 'uncommitted' : email === librarianEmail ? 'librarian' : 'author';
-      lines.push({ html: row.slice(1), commit, author: entry.author ?? '', email, time: entry.time ?? 0, who });
+      lines.push({ html: row.slice(1), commit, origin, author: entry.author ?? '', email, time: entry.time ?? 0, who });
       entry = {};
     } else if (/^[0-9a-f]{40} /.test(row)) {
       entry.commit = row.slice(0, 40);
+      origin = { file: '', line: Number(row.split(' ', 2)[1]) };
+    } else if (row.startsWith('filename ')) {
+      origin.file = row.slice(9);
     } else if (row.startsWith('author ')) {
       entry.author = row.slice(7);
     } else if (row.startsWith('author-mail ')) {
@@ -86,10 +94,17 @@ export async function blamePage(git: Git, library: string, page: unknown, option
 
 async function blameFile(git: Git, library: string, file: string, options: BlameOptions): Promise<BlameLine[]> {
   const { stdout } = await git.run(library, [
+    // a name with a letter outside ASCII is given as it is, not in quotes
+    '-c', 'core.quotePath=false',
     '-c', `core.attributesFile=${options.attributesFile}`,
     '-c', `diff.neochapter.textconv=${options.textconv.command}`,
     '-c', 'diff.neochapter.cachetextconv=true',
     'blame', '--line-porcelain', '--', file,
   ], { env: { ...CACHE_IDENTITY, ...options.textconv.env } });
-  return parseLinePorcelain(stdout, options.librarian.email);
+  const lines = parseLinePorcelain(stdout, options.librarian.email);
+  const converted = await convertedBy(git, library, new Set(lines.map((l) => l.commit)));
+  return lines.map(({ origin, ...l }) => {
+    const owner = l.who === 'librarian' ? converted(l.commit, origin.file, origin.line) : undefined;
+    return owner === undefined || owner === 'librarian' ? l : { ...l, who: 'author' as const, author: owner };
+  });
 }

@@ -270,7 +270,9 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     return 'opened';
   };
 
+  let resolver: Resolver | null = null;
   const render = (page: { title: string; html: string }, pages: Resolver) => {
+    resolver = pages;
     title.textContent = page.title;
     CSS.highlights?.delete(FOUND);
     body.replaceChildren(...[...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
@@ -328,7 +330,8 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     // a page opened from the tree leaves the focus on its row, and a writer gone back to the
     // book while the page was read stays there; a link drawn over falls to the body
     const here = document.activeElement;
-    const inPane = !here || here === document.body || (root.contains(here) && !tree.element.contains(here));
+    // and one typing in a note's editor, which the page shown again leaves open, stays there
+    const inPane = !here || here === document.body || (root.contains(here) && !tree.element.contains(here) && !here.closest('.hoard-note-editor'));
     if (hadFocus && inPane) title.focus();
   };
 
@@ -373,6 +376,12 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     /** The pane's section, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,
+    /** The page shown has just been saved with this HTML: its lines are drawn from it. */
+    took(html: string) {
+      if (!stored || !resolver) return;
+      stored = { ...stored, html };
+      render(stored, resolver);
+    },
     /** The page shown, as last drawn; null while none is. */
     shown: (): ShownPage | null => (stored ? { ...stored } : null),
     /** Told after each page is drawn in the pane, with null when it is gone. */

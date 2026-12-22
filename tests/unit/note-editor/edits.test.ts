@@ -1,0 +1,194 @@
+import { describe, expect, it } from './kit.ts';
+import { backspace, deleteForward, deleteRange, insertText, softBreak, splitBlock, type Edit } from '../../../src/note-editor/edits.ts';
+import { parseModel, type Model } from '../../../src/note-editor/model.ts';
+import { applyChanges } from '../../../src/note-editor/patch.ts';
+import { marked, withCursor } from './marked.ts';
+
+const run = (input: string, op: (model: Model, from: number, to: number) => Edit): string => {
+  const { source, from, to } = marked(input);
+  const edit = op(parseModel(source), from, to);
+  return withCursor(applyChanges(source, edit.changes), edit.cursor);
+};
+const del = (input: string) => run(input, (m, from, to) => deleteRange(m, from, to));
+const type = (input: string, text: string) => run(input, (m, from, to) => insertText(m, from, to, text));
+const enter = (input: string) => run(input, (m, from) => splitBlock(m, from));
+const back = (input: string) => run(input, (m, from) => backspace(m, from));
+const forward = (input: string) => run(input, (m, from) => deleteForward(m, from));
+
+describe("deleting a selection", () => {
+  it("keeps the tags of an inline element it only partly covers", () => {
+    expect(del("<p>ab<strong>c|d</strong>ef|g</p>")).toBe("<p>ab<strong>c|</strong>g</p>");
+    expect(del("<p>a|b<em>cd|e</em></p>")).toBe("<p>a|<em>e</em></p>");
+  });
+
+  it("removes an inline element it covers or empties", () => {
+    expect(del("<p>a|<strong>bc</strong>|d</p>")).toBe("<p>a|d</p>");
+    expect(del("<p>a<strong>|bc|</strong>d</p>")).toBe("<p>a|d</p>");
+  });
+
+  it("joins the end of the last run to the first and drops the blocks between", () => {
+    expect(del("<p>ab|c</p>\n<p>gone</p>\n<hr>\n<p>de|f</p>")).toBe("<p>ab|f</p>");
+  });
+
+  it("carries the formatting of both ends across a join", () => {
+    expect(del("<p><em>ab|c</em></p>\n<p><strong>d|ef</strong> g</p>")).toBe("<p><em>ab|</em><strong>ef</strong> g</p>");
+    expect(del("<p><em>ab|c</em></p>\n<p><em>d|ef</em></p>")).toBe("<p><em>ab|ef</em></p>");
+  });
+
+  it("keeps the element two joined halves now share", () => {
+    expect(del("<ul>\n<li>o<code>|ne</code></li>\n<li><code>tw|o</code> x</li>\n</ul>")).toBe("<ul>\n<li>o<code>|o</code> x</li>\n</ul>");
+  });
+
+  it("removes a list it leaves with no items, and keeps one with items left", () => {
+    expect(del("<p>ab|c</p>\n<ul>\n<li>d|ef</li>\n</ul>")).toBe("<p>ab|ef</p>");
+    expect(del("<p>ab|c</p>\n<ul>\n<li>d|ef</li>\n<li>g</li>\n</ul>")).toBe("<p>ab|ef</p>\n<ul>\n<li>g</li>\n</ul>");
+  });
+
+  it("does not merge a list it is deleting into the one that stays", () => {
+    expect(del("<p>a|b</p>\n<ol>\n<li>c</li>\n</ol><h1>d</h1>\n<ol>\n<li>e|f</li>\n<li>g</li>\n</ol>")).toBe(
+      "<p>a|f</p>\n<ol>\n<li>g</li>\n</ol>",
+    );
+  });
+
+  it("keeps the next list whole when the one before the heading goes", () => {
+    expect(del("<p>|x</p>\n<ol>\n<li>c</li>\n</ol><h1>|d</h1>\n<ol>\n<li>e</li>\n</ol>")).toBe("<p>|d</p><ol>\n<li>e</li>\n</ol>");
+  });
+
+  it("joins two lists again when what parted them goes", () => {
+    expect(back("<ul>\n<li>a</li>\n</ul>\n<p>|</p>\n<ul>\n<li>b</li>\n</ul>")).toBe("<ul>\n<li>a|</li>\n<li>b</li>\n</ul>");
+  });
+
+  it("never cuts into a comment or half a surrogate pair", () => {
+    expect(del("<p>ab<!-- c|c -->d|e</p>")).toBe("<p>ab|e</p>");
+    // Between blocks there is no run to say where the comment lies.
+    expect(del("<p>a</p>\n<!-- x|y -->\n<p>c|d</p>")).toBe("<p>a</p>\n<p>|d</p>");
+    expect(del("<p>a\ud83d|\udea2b|c</p>")).toBe("<p>a|c</p>");
+  });
+
+  it("types over a selection that starts between list items", () => {
+    expect(type("<body><ul>|<li></li></ul></body>|\n", '"')).toBe('<body><p>"|</p></body>\n');
+  });
+
+  it("does not send the cursor back past a rule", () => {
+    expect(del("<p>a</p>\n<hr>\n|<p>bc</p>|\n<p>d</p>")).toBe("<p>a</p>\n<hr>\n\n<p>|d</p>");
+  });
+
+  it("keeps a container whose other tag is outside the range", () => {
+    expect(del("<ul>\n<li>a</li>\n<li>b|b</li>\n</ul>\n<p>c|c</p>")).toBe("<ul>\n<li>a</li>\n<li>b|c</li>\n</ul>");
+  });
+
+  it("never touches the head, and leaves a paragraph behind when the body empties", () => {
+    const note = "<head><title>T</title></head>\n<body>\n<h1>a</h1>\n<p>b</p>\n</body>";
+    const { source } = marked(`|${note}`);
+    const edit = deleteRange(parseModel(source), 0, source.length);
+    const out = withCursor(applyChanges(source, edit.changes), edit.cursor);
+    expect(out).toBe("<head><title>T</title></head>\n<body><p>|</p></body>");
+  });
+});
+
+describe("typing", () => {
+  it("escapes what would be markup", () => {
+    expect(type("<p>a|</p>", "<b&>")).toBe("<p>a&lt;b&amp;>|</p>");
+  });
+
+  it("keeps the formatting of a word typed over", () => {
+    expect(type("<p>a <strong>|old|</strong> b</p>", "new")).toBe("<p>a <strong>new|</strong> b</p>");
+  });
+
+  it("wraps text typed where no run is", () => {
+    expect(type("<body>|</body>", "x")).toBe("<body><p>x|</p></body>");
+  });
+
+  it("goes to the text beside it rather than between list items", () => {
+    expect(type("<ul>\n<li>a</li>|\n<li>b</li>\n</ul>", "x")).toBe("<ul>\n<li>ax|</li>\n<li>b</li>\n</ul>");
+    expect(type("<p>\n|\na</p>", "x")).toBe("<p>\n\nx|a</p>");
+  });
+
+  it("makes a new item when the list has no text beside it", () => {
+    expect(type("<hr><ul>|</ul><hr>", "x")).toBe("<hr><ul><li>x|</li></ul><hr>");
+  });
+
+  it("never parts the two halves of a Windows line end", () => {
+    expect(del("<ul>\r\n<li>a</li>\r|\n</ul>|")).toBe("<ul>\r\n<li>a|</li></ul>");
+  });
+
+  it("never splits a character reference", () => {
+    expect(type("<p>a&a|mp;b</p>", "x")).toBe("<p>ax|&amp;b</p>");
+  });
+});
+
+describe("Enter", () => {
+  it("splits a paragraph, closing and reopening what is open, without copying the id", () => {
+    expect(enter('<p id="x" class="c"><em>ab|cd</em></p>')).toBe('<p id="x" class="c"><em>ab</em></p>\n<p class="c"><em>|cd</em></p>');
+  });
+
+  it("does not leave an empty element behind at the edge of a bold word", () => {
+    expect(enter("<p><strong>ab|</strong> cd</p>")).toBe("<p><strong>ab</strong></p>\n<p>| cd</p>");
+  });
+
+  it("starts a paragraph after a heading", () => {
+    expect(enter('<h2 id="h">Title|</h2>')).toBe('<h2 id="h">Title</h2>\n<p>|</p>');
+  });
+
+  it("opens an empty line above when at the start", () => {
+    expect(enter('<h2 id="h">|Title</h2>')).toBe('<p></p>\n<h2 id="h">|Title</h2>');
+  });
+
+  it("makes a new item, unchecked in a task list", () => {
+    expect(enter('<ul>\n<li><input type="checkbox" checked> ab|</li>\n</ul>')).toBe(
+      '<ul>\n<li><input type="checkbox" checked> ab</li>\n<li><input type="checkbox"> |</li>\n</ul>',
+    );
+  });
+
+  it("leaves the list from an empty item", () => {
+    expect(enter("<ul>\n<li>a</li>\n<li>|</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n</ul>\n<p>|</p>");
+    expect(enter("<ol>\n<li>a</li>\n<li>|</li>\n<li>c</li>\n</ol>")).toBe("<ol>\n<li>a</li>\n</ol>\n<p>|</p>\n<ol>\n<li>c</li>\n</ol>");
+  });
+
+  it("outdents an empty nested item", () => {
+    expect(enter("<ul><li>a<ul><li>b</li><li>|</li></ul></li></ul>")).toBe("<ul><li>a<ul><li>b</li></ul></li>\n<li>|</li></ul>");
+  });
+
+  it("is a newline in pre, and Shift-Enter is a break elsewhere", () => {
+    expect(enter("<pre>a|b</pre>")).toBe("<pre>a\n|b</pre>");
+    expect(run("<p>a|b</p>", (m, from) => softBreak(m, from))).toBe("<p>a<br>|b</p>");
+  });
+
+  it("closes and reopens formatting when splitting text written straight into the body", () => {
+    expect(enter("<body><code>w|x</code></body>")).toBe("<body><p><code>w</code></p>\n<p><code>|x</code></p></body>");
+  });
+
+  it("adds the close tag a block was missing", () => {
+    expect(enter("<body>\n<p>ab|cd\n</body>")).toBe("<body>\n<p>ab</p>\n<p>|cd</p>\n</body>");
+  });
+});
+
+describe("Backspace and Delete", () => {
+  it("delete one visible thing, whole", () => {
+    expect(back("<p>a&amp;|b</p>")).toBe("<p>a|b</p>");
+    expect(back("<p>a<strong>b</strong>|c</p>")).toBe("<p>a|c</p>");
+    expect(back("<p>a<br>|c</p>")).toBe("<p>a|c</p>");
+    expect(forward("<p>a|<em>bc</em></p>")).toBe("<p>a<em>|c</em></p>");
+  });
+
+  it("turn a heading or quote into a paragraph before joining", () => {
+    expect(back('<p>a</p>\n<h2 id="h">|b</h2>')).toBe('<p>a</p>\n<p id="h">|b</p>');
+    expect(back("<p>a</p>\n<p>|b</p>")).toBe("<p>a|b</p>");
+    expect(back("<p>a</p>\n<blockquote><p>|b</p></blockquote>")).toBe("<p>a</p>\n<p>|b</p>");
+  });
+
+  it("turn a list item into a paragraph, splitting the list", () => {
+    expect(back("<ul>\n<li>a</li>\n<li>|b</li>\n<li>c</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n</ul>\n<p>|b</p>\n<ul>\n<li>c</li>\n</ul>");
+    expect(back('<ul>\n<li><input type="checkbox"> |b</li>\n</ul>')).toBe("<p>|b</p>");
+  });
+
+  it("remove a rule or table before joining across it", () => {
+    expect(back("<p>a</p>\n<hr>\n<p>|b</p>")).toBe("<p>a</p>\n<p>|b</p>");
+    expect(forward("<p>a|</p>\n<table></table>\n<p>b</p>")).toBe("<p>a|</p>\n<p>b</p>");
+  });
+
+  it("remove an empty paragraph rather than the block before it", () => {
+    expect(back("<p>a</p>\n<hr>\n<p>|</p>")).toBe("<p>a|</p>\n<hr>");
+    expect(forward("<p>|</p>\n<h1>b</h1>")).toBe("<h1>|b</h1>");
+  });
+});

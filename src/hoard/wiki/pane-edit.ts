@@ -176,7 +176,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.before(mode);
 
   const lines = () => [...body.querySelectorAll<HTMLElement>(':scope > p')];
-  // an ordinary HTML note holds headings, lists and tables the pane cannot type in yet
+  // an ordinary HTML note has an editor of its own (note-edit.ts)
   const isNote = () => isHtmlNote(o.page()?.html ?? '');
   const editable = () => !!o.page() && !o.cannotWrite() && !isNote();
   const suggesting = () => {
@@ -195,15 +195,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     const on = editable();
     body.contentEditable = on ? 'true' : 'false';
     body.setAttribute('aria-label', on ? 'Page text, editable' : 'Page text');
-    if (!on && body.contains(document.activeElement)) pane.wide(false);
-    const note = !!page && isNote();
-    directButton.hidden = note;
-    mode.hidden = !note && (!on || !page || !o.isLibrarians(page.id));
+    if (!on && !isNote() && body.contains(document.activeElement)) pane.wide(false);
+    mode.hidden = !on || !page || !o.isLibrarians(page.id);
     if (mode.hidden || !page) return;
-    if (note) {
-      modeText.textContent = 'This note can be read and commented on here. Its text is edited outside NEO for now.';
-      return;
-    }
     const isDirect = direct.has(page.id);
     modeText.textContent = isDirect
       ? 'The librarian\'s page, edited directly: your edits are yours, and the history says so.'
@@ -491,7 +485,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.addEventListener('keydown', () => { if (editable()) pane.wide(true); });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   pane.root.addEventListener('focusout', (e) => {
-    if (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget)) pane.wide(false);
+    if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
   });
   window.addEventListener('blur', () => { if (timer) flush(); });
 
