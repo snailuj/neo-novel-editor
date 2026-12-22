@@ -22,13 +22,12 @@ export function isCandidate(relpath: string, layout: Layout): boolean {
     && !startsWithAny(relpath, [...layout.asIsDirs, layout.deprecatedDir, ...layout.captureDirs, '_meta/', '_sync/']);
 }
 
-export function candidatesOf(notes: Iterable<Note>, layout: Layout,
-  propertiesOf: (relpath: string, text: string) => Frontmatter = (_, text) => split(text).fm ?? {}): Candidate[] {
+export function candidatesOf(notes: Iterable<Note>, layout: Layout): Candidate[] {
   const out: Candidate[] = [];
   for (const [relpath, text] of notes) {
     if (!isCandidate(relpath, layout)) continue;
     try {
-      out.push([relpath, propertiesOf(relpath, text)]);
+      out.push([relpath, split(text).fm ?? {}]);
     } catch (err) {
       if (!(err instanceof FrontmatterError)) throw err;
       log.info(`${relpath} has properties that do not read and is no row (lint FM2 reports it)`);

@@ -29,10 +29,7 @@ export interface Linking {
   find(name: string): string | null;
 }
 
-/** The address of one page in a link from another; the converter leaves a comma as it is. */
-export const pageHref = (from: string, to: string, anchor = '') => hrefTo(from, to, anchor).replace(/%2C/g, ',');
-
-export const pageLink = (from: string, to: string, shown: string, anchor = '') => `<a href="${escapeAttr(pageHref(from, to, anchor))}">${escapeHtml(shown)}</a>`;
+export const pageLink = (from: string, to: string, shown: string, anchor = '') => `<a href="${escapeAttr(hrefTo(from, to, anchor))}">${escapeHtml(shown)}</a>`;
 
 /** The words of a cell: a [[link]] to a page is a link by address, one to no page stays typed. */
 export function cellHtml(text: string, { path, find }: Linking): string {

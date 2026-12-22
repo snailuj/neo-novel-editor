@@ -2,8 +2,8 @@
 // note the hub lists but whose `project` (or `setting`) lacks the hub's own value never
 // reaches one. A report with the `setkey --append` that fixes each, not a check: it leaves the
 // exit status alone. Ported from hoard's tables/drift.py. Pure.
-import { type Frontmatter, split } from '../frontmatter.ts';
-import { noteBlocks, noteProperties } from '../html-note.ts';
+import { type Frontmatter } from '../frontmatter.ts';
+import { noteBlocks } from '../html-note.ts';
 import { getLogger } from '../log.ts';
 import { PageIndex } from '../page-index.ts';
 import type { Layout, Scheme } from '../scheme.ts';
@@ -83,7 +83,7 @@ function hubLines(lib: Library, rel: string, html: string, specs: readonly Spec[
 
 /** One report line for each hub entry that no table on its hub shows. */
 export function unshownEntries({ notes, attachments, layout, scheme, read }: DriftInput): string[] {
-  const candidates = candidatesOf(notes, layout, (rel, markdown) => (rel.endsWith('.html') ? noteProperties(read(rel)) : split(markdown).fm ?? {}));
+  const candidates = candidatesOf(notes, layout);
   const lib: Library = {
     candidates, rows: new Map(candidates), ladder: scheme.draftStatuses,
     paths: new Set(notes.map(([rel]) => rel)), index: PageIndex.fromNotes(notes, attachments),

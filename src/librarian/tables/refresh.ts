@@ -3,7 +3,7 @@
 // the same path up to the writing. A writer's bytes are written over only where the run can
 // account for them. Ported from hoard's tables/apply.py. Disk and git arrive as `io`.
 import { createHash } from 'node:crypto';
-import { FrontmatterError, type Frontmatter, split } from '../frontmatter.ts';
+import { FrontmatterError, type Frontmatter } from '../frontmatter.ts';
 import { noteProperties, textOf } from '../html-note.ts';
 import { isFence, pageName } from '../links.ts';
 import { getLogger } from '../log.ts';
@@ -326,21 +326,13 @@ function writeHost(lib: Library, { rel, work }: Host, text: string, edits: reado
   return changed;
 }
 
-/**
- * A note's properties, an HTML note's from its own head: the Markdown it is read as has none
- * where the note holds no words (a fault of noteMarkdown's).
- */
-function propertiesOf(lib: Library, rel: string, markdown: string): Frontmatter {
-  return rel.endsWith('.html') ? noteProperties(fileOf(lib, rel)) : split(markdown).fm ?? {};
-}
-
 /** The whole run: the report's lines, and whether the exit is to be 1. */
 export function refresh(run: TablesRun): { lines: string[]; dirty: boolean } {
   const lib: Library = {
     ...run, index: PageIndex.fromNotes(run.notes, run.attachments), paths: new Set(run.notes.map(([rel]) => rel)),
     rows: new Map(), held: new Map(),
   };
-  lib.rows = new Map(candidatesOf(run.notes, run.layout, (rel, markdown) => propertiesOf(lib, rel, markdown)));
+  lib.rows = new Map(candidatesOf(run.notes, run.layout));
   const findings: string[] = [];
   const edits: SourceEdit[] = [];
   const hosts: Host[] = [];
