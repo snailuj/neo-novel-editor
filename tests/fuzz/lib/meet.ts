@@ -71,9 +71,12 @@ export const changeAt = (rng: Rng, p: string, word: string): Change => (p.endsWi
 /** A change of the `at`th of the three keys, which `tailOf` asks a JSON file to have. */
 const keyChange = (rng: Rng, p: string, at: number): Change => (before, how, mint) => editUnit(rng, p, before, at, how, mint);
 
-/** Two places of the tail that meet as asked. */
+/**
+ * Two places of the tail that meet as asked. Never the first: the server holds it in one block
+ * with what comes before, and deleting it would draw the second into that block.
+ */
 export function places(rng: Rng, meet: Meet): [number, number] {
-  const i = rng.int(ROOM - 2);
+  const i = 1 + rng.int(ROOM - 3);
   if (meet === 'same') return [i, i];
   return [i, meet === 'beside' ? i + 1 : i + 2 + rng.int(ROOM - 2 - i)];
 }
