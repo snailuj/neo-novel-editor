@@ -26,7 +26,13 @@ export interface TreeOptions {
   /** How many merged writes are remembered per file; a test makes it small. */
   mergesPerFile?: number;
 }
-export interface Preconditions { ifMatch?: string; ifNoneMatch?: string; /** The writer's X-Neo-Device, named in what a merge keeps. */ device?: string }
+export interface Preconditions {
+  ifMatch?: string; ifNoneMatch?: string;
+  /** The writer's X-Neo-Device, named in what a merge keeps. */
+  device?: string;
+  /** false: refuse a stale write as stale rather than merge it, for a caller whose write must stand on what it read. */
+  merge?: false;
+}
 /** A write; `merged` when the base was stale and the server merged the bytes into its copy. */
 export interface PutResult { version: string; seq: number; merged?: true; kept?: Kept[] }
 export interface Change { path: string; version: string | null }
@@ -363,10 +369,10 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       throw new Error(`reading ${p} kept overlapping writes`);
     },
 
-    async put(p, bytes, { ifMatch, ifNoneMatch, device }) {
+    async put(p, bytes, { ifMatch, ifNoneMatch, device, merge: merging }) {
       checkPath(p);
       const version = await git.hashBytes(bytes);
-      const kind = mergeKind(p);
+      const kind = merging === false ? null : mergeKind(p);
       const marksPath = kind === 'html' ? marksPathFor(p) : null;
       const touched = kind === null ? [p] : [p, REPORT_PATH, ...(marksPath === null ? [] : [marksPath])];
       return enqueue(touched, async () => {

@@ -309,3 +309,29 @@ test('changes that cancel out are refused, and neither a retry nor a newer save 
   assert.equal(onDisk(h, CH), '<p>She left.</p><p>Rain.</p><p>He waited.</p>', 'the paragraph the server added stands');
   await tree.close();
 });
+
+// Rule: a caller that read the file and must not have its write mixed with a newer one can
+// ask for the refusal: with merge: false a stale write moves nothing, whatever the file type.
+test('with merge: false a stale write is refused and moves nothing, and one that is up to date still saves', async (t) => {
+  const h = tempHoard(t);
+  const server = '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>';
+  const { tree, v0 } = await twoSides(h, CH, base, server);
+  const book = 'book-b1/book.json';
+  const b0 = (await tree.put(book, Buffer.from('{"title":"A"}'), NEW)).version;
+  await tree.put(book, Buffer.from('{"title":"A","x":1}'), { ifMatch: b0 });
+  const seq = tree.currentSeq();
+  const offline = Buffer.from('<p>One.</p><p>Two.</p><p>Three.</p><p>Four, offline.</p>');
+  const e = await refused(tree.put(CH, offline, { ifMatch: v0, merge: false }), 'stale', 412);
+  const current = blob(h.repo, server);
+  assert.equal((e.extra as any).version, current);
+  await refused(tree.put(book, Buffer.from('{"title":"B"}'), { ifMatch: b0, merge: false }), 'stale', 412);
+  assert.equal(tree.currentSeq(), seq);
+  assert.equal(onDisk(h, CH), server);
+  // Even where the same bytes were merged for another caller: this one asked for its own write or nothing.
+  const merged = await tree.put(CH, offline, { ifMatch: v0 });
+  assert.equal(merged.merged, true);
+  await refused(tree.put(CH, offline, { ifMatch: v0, merge: false }), 'stale', 412);
+  assert.equal((await tree.put(CH, offline, { ifMatch: merged.version, merge: false })).merged, undefined);
+  assert.equal(onDisk(h, CH), offline.toString());
+  await tree.close();
+});
