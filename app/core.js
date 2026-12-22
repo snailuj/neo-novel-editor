@@ -268,6 +268,13 @@ let savedMetaSig = '';       // book.json as last read/written, minus the volati
 // its book.json merely never heard of is kept.
 let knownChapters = new Set();
 let savedOrder = [];
+// The open book's book.json as this window last took it from the disk. It goes with every write
+// of the open book, so a change another device made that this window has not taken in yet (a
+// chapter deleted there) is kept, not written over. The key tells one taking from the next.
+let takenMeta = null; // { bookId, key, text }
+function tookMeta(meta) {
+  takenMeta = { bookId: meta.id, key: Date.now().toString(36) + Math.random().toString(36).slice(2), text: JSON.stringify(meta) };
+}
 let diskStamps = {};         // chapterId -> file mtime as of the last look at the disk
 let writing = {};            // chapterId -> chapter writes still on their way to disk
 let stickies = [];           // [{id, chapterId, text, resolved}]

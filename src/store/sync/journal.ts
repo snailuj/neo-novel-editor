@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileDurable } from '../durable.ts';
+import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 
 // The journal: one JSON line per local write the server has not accepted yet, appended and
@@ -14,9 +14,11 @@ export type Op = 'put' | 'delete';
  * `base`: the server version the written or deleted file was based on, as known when that was
  * done. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
  * `after` on a delete: another path that now holds the deleted file's words. The delete is not
- * sent while that path has an entry of its own waiting.
+ * sent while that path has an entry of its own waiting. `asked` on a delete: it has gone out, and
+ * this is a server seq from before that at which the file was at `base` (null: not known).
  */
-export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null; after?: string }
+export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null; after?: string; asked?: number | null }
+type Asked = { asked: string; id: number; seq: number | null };
 type Ack = { ack: string; upTo: number };
 /**
  * `by`: a pull's line is written before the file, so it counts only once the file matches; a send's
@@ -30,9 +32,10 @@ export type SeenVersion = Pick<Ver, 'version' | 'id' | 'by' | 'seq'>;
  * A save on its way: one path, one base, one exact body, under one id (`key`, the Idempotency-Key).
  * Its bytes are kept beside the journal under that id. Until a final answer it is the only save of
  * its path that goes out. `upTo`: the entry whose bytes it holds. `seq`: a server seq at which the
- * file was at `base`; null when that is not known.
+ * file was at `base`; null when that is not known. `over`: the version of an earlier save on the
+ * same base that was given up with no final answer, for this one with newer text.
  */
-export interface OpenSave { key: string; version: string; base: string | null; upTo: number; seq: number | null }
+export interface OpenSave { key: string; version: string; base: string | null; upTo: number; seq: number | null; over?: string }
 type Sending = OpenSave & { sending: string; id: number };
 /** The open save of a path ended with nothing written on the server. */
 type Unsent = { unsent: string };
@@ -49,6 +52,8 @@ export interface Journal {
   seen(p: string, version: string, by: 'pull' | 'send', seq?: number): void;
   /** The version lines of each path read when the journal was opened, oldest first. */
   versions(): Map<string, SeenVersion[]>;
+  /** Records that the pending delete of `p` is about to go out. */
+  asking(p: string, seq: number | null): void;
   /** Records a save about to go out. */
   sending(p: string, save: OpenSave): void;
   /** The save of `p` that has no final answer yet. */
@@ -64,11 +69,6 @@ export interface Journal {
   nextId(): number;
   /** Rewrites the file with only what is pending. Version lines go, so the index is saved first. */
   compact(): void;
-}
-
-function appendDurable(file: string, line: string): void {
-  const fd = fs.openSync(file, 'a');
-  try { fs.writeSync(fd, line); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
 export function openJournal(file: string, log: Log, { beforeCompact }: { beforeCompact?: () => void } = {}): Journal {
@@ -88,9 +88,9 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   const raws = text.split('\n');
   raws.forEach((raw, i) => {
     if (raw.trim() === '') return;
-    let line: Entry | Ack | Mark | Ver | Sending | Unsent;
+    let line: Entry | Ack | Mark | Ver | Sending | Unsent | Asked;
     try { line = JSON.parse(raw); } catch {
-      // only the last line can be torn by a crash; one in the middle means damage worth hearing about
+      // a crash tears the last line, a full disk any line
       log('sync journal', `dropped unreadable line ${i + 1} of ${raws.length}${i < raws.length - 1 ? ' (not the last)' : ''}`);
       return;
     }
@@ -101,25 +101,26 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       next = Math.max(next, line.id + 1);
       entries.delete(line.path); // keep insertion order = order of the latest write
       entries.set(line.path, line);
+    } else if ('asked' in line) {
+      const entry = entries.get(line.asked);
+      if (entry?.id === line.id) entry.asked = line.seq;
     } else if ('ver' in line) {
       next = Math.max(next, line.id + 1);
       versions.set(line.ver, [...(versions.get(line.ver) ?? []), { version: line.version, id: line.id, by: line.by, seq: line.seq }]);
       if (line.upTo !== undefined) close(line.ver, line.upTo);
     } else if ('sending' in line) {
       next = Math.max(next, line.id + 1);
-      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo, seq: line.seq });
+      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo, seq: line.seq ?? null, ...(line.over === undefined ? {} : { over: line.over }) });
     } else if ('unsent' in line) {
       saves.delete(line.unsent);
     } else if ('next' in line) next = Math.max(next, line.next);
   });
-  // a torn last line has no newline: start the next append on a line of its own
-  if (text !== '' && !text.endsWith('\n')) appendDurable(file, '\n');
 
   // many saves while offline, or many pulls while one path stays pending: keep the file near the size of what is pending
   const big = () => lines > 1000 && lines > 4 * (entries.size + saves.size);
   /** An entry or ack may compact at once; a version line waits for the caller (`due`), whose index may not hold it yet. */
   function line(text: string, compactNow: boolean): void {
-    appendDurable(file, text + '\n');
+    appendLineDurable(file, text);
     lines += 1;
     if (compactNow && big()) journal.compact();
   }
@@ -143,6 +144,12 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       const id = next;
       next += 1;
       line(JSON.stringify({ ver: p, version, id, by, seq } satisfies Ver), false);
+    },
+    asking(p, seq) {
+      const entry = entries.get(p);
+      if (!entry) return;
+      entry.asked = seq;
+      line(JSON.stringify({ asked: p, id: entry.id, seq } satisfies Asked), false);
     },
     sending(p, save) {
       const id = next;

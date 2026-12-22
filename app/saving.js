@@ -457,6 +457,8 @@ async function saveMeta(again) {
   for (const c of book.chapterOrder) knownChapters.add(c);
   const sig = metaSig(book);
   const order = [...book.chapterOrder];
+  // on its way to disk already: one taken out before the answer comes is named as well
+  savedOrder = [...new Set([...savedOrder, ...order])];
   const stamp = await writeBookMeta(bookId, book, [...knownChapters]);
   // the answer belongs to the book that was saved; another one may be open now
   if (!book || book.id !== bookId) return;
@@ -1326,6 +1328,8 @@ async function refreshFromDisk() {
       other.forEach((chId, i) => {
         if (order.includes(chId)) return;
         if (mine) {
+          // taken out here since the last save, which their list is older than: it stays out
+          if (savedOrder.includes(chId) && myRemoved.has(chId)) return;
           if (!hasWords(incoming[chId]) && !chapterUnloaded(bookId, chId)) return;
         } else if (chapterHTML[chId] === savedHTML[chId]) {
           // Saved here, and not in their list. They took it out (they say
@@ -1366,6 +1370,7 @@ async function refreshFromDisk() {
             book.removedChapters = book.removedChapters.filter((c) => !order.includes(c));
             if (!book.removedChapters.length) delete book.removedChapters;
           }
+          tookMeta(meta);
           savedMetaSig = metaSig(meta);
           savedOrder = [...meta.chapterOrder];
         }

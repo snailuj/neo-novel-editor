@@ -1,0 +1,156 @@
+import { test, expect } from '@playwright/test';
+import { launchProfile } from '../support/electron-profile.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { openTree } from '../../server/tree.ts';
+import { createServer } from '../../server/http.ts';
+
+// Two real windows, each on its own copy of the library, with a real server between them. The
+// unit tests of the sync write files; only a window writes its own idea of the book, which can be
+// older than the file, and leaves the files its undo does not need.
+//
+// Rule: what the writer last did to the book's chapters is what both windows and the server have,
+// however long ago the other window looked and however late the clock says it is, and every word is
+// in the book once.
+
+const CHAPTERS = { 'ch-one': '<p>Alpha line.</p><p>Bravo line.</p>', 'ch-two': '<p>Charlie line.</p>', 'ch-three': '<p>Delta line.</p>' };
+const MAIN = 'tests/support/electron-sync-main.cjs';
+const text = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+
+async function startServer(dir) {
+  const repo = path.join(dir, 'hoard');
+  execFileSync('git', ['init', '-q', repo]);
+  const log = () => {};
+  const tree = await openTree({ repo, library: 'library', state: path.join(dir, 'state'), log });
+  const server = createServer(tree, { log });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, library: path.join(repo, 'library'), async close() { server.closeAllConnections(); server.close(); await tree.close(); } };
+}
+
+/** A book's chapters as a library folder has them: each listed chapter's text, in order. */
+async function onDisk(library, bookId) {
+  const meta = JSON.parse(await readFile(path.join(library, bookId, 'book.json'), 'utf8'));
+  return Promise.all(meta.chapterOrder.map(async (c) => text(await readFile(path.join(library, bookId, 'chapters', `${c}.html`), 'utf8').catch(() => `${c}: NO FILE`))));
+}
+const onPage = (d) => d.page.evaluate(() => book.chapterOrder.map((c) => chapterHTML[c] ?? '')).then((all) => all.map(text));
+const look = (d) => d.page.evaluate(() => refreshFromDisk());
+const clock = (d, change) => d.app.evaluate((_electron, c) => { if (c.by) globalThis.__clock.by += c.by; if (c.online !== undefined) globalThis.__clock.online = c.online; }, change);
+
+let dir, server, a, b;
+test.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  dir = await mkdtemp(path.join(tmpdir(), 'neo-two-windows-'));
+  server = await startServer(dir);
+  a = await launchProfile(undefined, { server: server.url, main: MAIN });
+  await expect.poll(() => a.page.evaluate(async () => (await neo.syncStatus()).lastSync !== null)).toBe(true);
+  // b begins with an empty copy, so a's library is the one there is
+  const profile = path.join(dir, 'b');
+  await mkdir(path.join(profile, 'documents', 'NEO Library'), { recursive: true });
+  b = await launchProfile(profile, { server: server.url, main: MAIN });
+  for (const d of [a, b]) d.library = path.join(d.profile, 'documents', 'NEO Library');
+});
+test.afterAll(async () => {
+  for (const d of [b, a]) await d?.close().catch((err) => console.warn(err.message));
+  await server?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** A new book open in both windows. */
+async function openInBoth() {
+  const id = await a.page.evaluate(async (chapters) => {
+    const meta = await neo.createBook({ title: 'Synthetic book', author: 'Test author' });
+    for (const [c, html] of Object.entries(chapters)) await neo.writeChapter(meta.id, c, html);
+    await neo.writeBookMeta(meta.id, { ...meta, chapterOrder: Object.keys(chapters) });
+    await openBook(meta.id);
+    return meta.id;
+  }, CHAPTERS);
+  await expect.poll(() => onDisk(b.library, id).catch(() => null), { timeout: 20_000 }).toEqual(Object.values(CHAPTERS).map(text));
+  await b.page.evaluate((bookId) => openBook(bookId), id);
+  await settled(id, Object.values(CHAPTERS).map(text));
+  return id;
+}
+
+/** Both windows, both copies and the server come to `expected`, and nothing waits. */
+async function settled(id, expected) {
+  await expect.poll(async () => {
+    for (const d of [a, b]) await look(d);
+    const pending = await Promise.all([a, b].map((d) => d.page.evaluate(async () => (await neo.syncStatus()).pending)));
+    return { a: await onPage(a), b: await onPage(b), aDisk: await onDisk(a.library, id), bDisk: await onDisk(b.library, id), server: await onDisk(server.library, id), pending };
+  }, { timeout: 20_000, intervals: [300] }).toEqual({ a: expected, b: expected, aDisk: expected, bDisk: expected, server: expected, pending: [0, 0] });
+}
+/** The same, and still so once every wait in the sync is long over. */
+async function stays(id, expected) {
+  await settled(id, expected);
+  for (let i = 0; i < 2; i += 1) {
+    for (const d of [a, b]) await clock(d, { by: 11 * 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1500)); // two ticks each
+    await settled(id, expected);
+  }
+}
+
+const paragraph = (d, words) => d.page.locator('.chapter-body p', { hasText: words });
+/** Three Enters running begin a new chapter there. */
+async function threeEntersAfter(d, words) {
+  await paragraph(d, words).click();
+  await d.page.keyboard.press('End');
+  for (let i = 0; i < 3; i += 1) { await d.page.keyboard.press('Enter'); await d.page.waitForTimeout(80); }
+}
+const ACTIONS = {
+  split: { by: (d) => threeEntersAfter(d, 'Alpha line'), gives: ['Alpha line.', 'Bravo line.', 'Charlie line.', 'Delta line.'], undone: ['Alpha line. *** Bravo line.', 'Charlie line.', 'Delta line.'] }, // the third Enter is undone, the scene break of the second stays
+  'new chapter': { by: (d) => threeEntersAfter(d, 'Bravo line'), gives: ['Alpha line. Bravo line.', '', 'Charlie line.', 'Delta line.'], undone: ['Alpha line. Bravo line. ***', 'Charlie line.', 'Delta line.'] },
+  merge: { by: async (d) => { await paragraph(d, 'Charlie line').click(); await d.page.keyboard.press('Home'); await d.page.keyboard.press('Backspace'); await d.page.waitForTimeout(80); }, gives: ['Alpha line. Bravo line. Charlie line.', 'Delta line.'] },
+  delete: { by: (d) => d.page.evaluate(async () => { snapshotStructure('chapter delete'); await deleteChapterQuiet('ch-two'); }), gives: ['Alpha line. Bravo line.', 'Delta line.'] },
+  reorder: { by: (d) => d.page.evaluate(() => moveChapterCard('ch-three', 0)), gives: ['Delta line.', 'Alpha line. Bravo line.', 'Charlie line.'] },
+};
+const BEFORE = Object.values(CHAPTERS).map(text);
+
+for (const [name, { by, gives, undone = BEFORE }] of Object.entries(ACTIONS)) {
+  test(`${name}: both windows follow, and it stays so`, async () => {
+    const id = await openInBoth();
+    await by(a);
+    expect(await onPage(a)).toEqual(gives);
+    await stays(id, gives);
+  });
+
+  test(`${name} and undo at once: the chapters are back as they were, and stay so`, async () => {
+    const id = await openInBoth();
+    await by(a);
+    expect(await onPage(a)).toEqual(gives);
+    await a.page.waitForTimeout(1200); // the window's own saves
+    await a.page.evaluate(() => structuralUndo());
+    await expect.poll(() => onPage(a)).toEqual(undone);
+    await stays(id, undone);
+  });
+
+  test(`${name} in one window while the other, back from offline, writes before it looks`, async () => {
+    const id = await openInBoth();
+    await clock(b, { online: false });
+    await by(a);
+    await expect.poll(() => onDisk(server.library, id)).toEqual(gives);
+    await clock(b, { online: true });
+    // b's sync takes the change in while its window, which has not looked, goes on writing and saving
+    for (let i = 0; i < 8; i += 1) {
+      await paragraph(b, 'Delta line').click(); await b.page.keyboard.press('End'); await b.page.keyboard.insertText(' x');
+      await b.page.evaluate(() => { book.lastPosition = { ...book.lastPosition, at: Date.now() }; return saveMeta(); });
+      await b.page.waitForTimeout(250);
+    }
+    await b.page.evaluate(() => flushAllSaves());
+    await stays(id, gives.map((c) => (c.includes('Delta') ? `${c}${' x'.repeat(8)}` : c)));
+  });
+}
+
+// A save is held back while the file lists a chapter this window has never seen: it looks, and
+// saves again. What the writer did in between counts as much as what came in.
+test('delete in one window just after the other added a chapter: the one goes, the other comes', async () => {
+  const id = await openInBoth();
+  await b.page.evaluate(() => { refreshing = true; }); // as if a look were under way: b's window takes nothing in
+  await a.page.evaluate(() => { const c = createChapterAt(3); chapterHTML[c] = '<p>Echo line.</p>'; return persistChapter(c).then(() => saveMeta()); });
+  await expect.poll(() => onDisk(b.library, id)).toEqual([...BEFORE, 'Echo line.']);
+  expect(await onPage(b)).toEqual(BEFORE); // b's window has not looked
+  await b.page.evaluate(() => { refreshing = false; });
+  await ACTIONS.delete.by(b);
+  await stays(id, [...ACTIONS.delete.gives, 'Echo line.']);
+});

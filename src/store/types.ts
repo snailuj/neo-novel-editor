@@ -31,6 +31,8 @@ export type Translate = (text: string) => string;
 
 export type Json = unknown;
 export type LibraryRecord = Record<string, unknown>;
+/** A book.json as a window took it from the disk, as JSON text, under a key new for each time it did. */
+export interface TakenMeta { key: string; text: string }
 export type BookMeta = Record<string, unknown> & { id: string; chapterOrder: string[] };
 
 export interface BookSummary {
@@ -101,8 +103,13 @@ export interface LibraryStore {
   duplicateBook(bookId: string, title?: string): Promise<BookMeta>;
   /** null when the book is there but iCloud has not brought its book.json down. */
   readBookMeta(bookId: string): Promise<BookMeta | null>;
-  /** The new `modified`, or `{ unseen }` (nothing written) when disk lists chapters `known` lacks. */
-  writeBookMeta(bookId: string, meta: BookMeta, known?: string[]): Promise<string | { unseen: string[] }>;
+  /** book.json as it is, with no waiting or rebuilding; null when absent or not an object. */
+  peekBookMeta(bookId: string): Promise<BookMeta | null>;
+  /**
+   * The new `modified`, or `{ unseen }` (nothing written) when disk lists chapters `known` lacks.
+   * `taken`: from a window with the book open, the book.json it last took in.
+   */
+  writeBookMeta(bookId: string, meta: BookMeta, known?: string[], taken?: TakenMeta): Promise<string | { unseen: string[] }>;
   /** Hands the folder to `mover`; false when it could not go (the book is untouched). */
   trashBook(bookId: string, mover: BookMover): Promise<boolean>;
 
