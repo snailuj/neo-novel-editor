@@ -29,6 +29,8 @@ export interface OpKeys {
    * and its payload: the same key with another fingerprint is refused as `key_reused`.
    */
   once<T>(key: string, fingerprint: string, job: () => Promise<T>): Promise<{ value: T; replayed: boolean }>;
+  /** Whether `key` holds an answer or an op running now. */
+  has(key: string): boolean;
   close(): Promise<void>;
 }
 
@@ -180,6 +182,10 @@ export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
       } finally {
         running.delete(key);
       }
+    },
+    has(key) {
+      const found = kept.get(key);
+      return running.has(key) || (found !== undefined && !expired(found));
     },
     async close() { await tail; },
   };

@@ -429,3 +429,54 @@ test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck re
   const again = await send(update, 'import-c');
   assert.deepEqual([again.json.job.id, again.json.replayed], [rerun.json.job.id, true], 'and now the key answers with it');
 });
+
+// Holds `s`'s tree at its next write until the returned function lets it go.
+function holdNextWrite(s: Started): () => void {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const tree = s.library.tree as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const put = tree.put!.bind(tree);
+  let first = true;
+  tree.put = async (...args: unknown[]) => { if (first) { first = false; await held; } return put(...args); };
+  return release;
+}
+const sendKeyed = (s: Started, channel: string, payload: unknown, key: string) => s.client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key } });
+async function jobEnd(s: Started, id: string) {
+  for (let i = 0; i < 500; i++) {
+    const seen = await s.client.call('GET', `/v1/ops/jobs/${id}`);
+    if (seen.json.state !== 'running') return seen.json;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`job ${id} never ended`);
+}
+
+// Rule Long-Op-Keys-Join-The-Running-Job: a second key sent for the job already running with
+// the same payload joins that job: it is answered with it as a replay, then and after it ends.
+test('Long-Op-Keys-Join-The-Running-Job: two keys for one running import are one job', async (t) => {
+  const s = await started(t);
+  const release = holdNextWrite(s);
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const a = await sendKeyed(s, 'wiki.import', payload, 'join-a');
+  assert.equal(a.status, 202);
+  const b = await sendKeyed(s, 'wiki.import', payload, 'join-b');
+  assert.deepEqual([b.status, b.json.job.id, b.json.replayed], [202, a.json.job.id, true], 'the second key gets the running job, as a replay');
+  release();
+  assert.equal((await jobEnd(s, a.json.job.id)).state, 'done');
+  const later = await sendKeyed(s, 'wiki.import', payload, 'join-b');
+  assert.deepEqual([later.json.job.id, later.json.replayed], [a.json.job.id, true], 'and after it ended, never a new job');
+});
+
+// Rule One-Key-One-Op: a key names one op, short or long; using it for another is a 422.
+test('One-Key-One-Op: a key a short op used cannot start a long op, nor the other way', async (t) => {
+  const s = await started(t);
+  const preview = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' };
+  const apply = { ...preview, apply: true };
+  assert.equal((await sendKeyed(s, 'wiki.import', preview, 'shared-1')).status, 200, 'the baseline: the short op ran under the key');
+  const long = await sendKeyed(s, 'wiki.import', apply, 'shared-1');
+  assert.deepEqual([long.status, long.json.code], [422, 'key_reused']);
+  const started2 = await sendKeyed(s, 'wiki.import', apply, 'shared-2');
+  assert.equal(started2.status, 202, 'the baseline: the long op started under the key');
+  await jobEnd(s, started2.json.job.id);
+  const short = await sendKeyed(s, 'wiki.import', preview, 'shared-2');
+  assert.deepEqual([short.status, short.json.code], [422, 'key_reused']);
+});

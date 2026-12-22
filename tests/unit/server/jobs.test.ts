@@ -96,3 +96,17 @@ test('Job-Keys-Replay-Final-Ends: a key gets its job back unless the job failed 
   const reopened = await jobsFor(50, dir);
   assert.equal(reopened.forKey('k-done', 'fp')?.id, done.id, 'keys outlive a restart with their jobs');
 });
+
+test('Job-Keys-Replay-Final-Ends: a job a restart cut off runs again under its key', async (t) => {
+  const dir = tempDir(t, 'jobs-');
+  const before = await jobsFor(50, dir);
+  const cut = before.start('wiki.import', () => new Promise(() => {}), 'list A', { key: 'k-cut', fp: 'fp' }); // never ends: the server stops first
+  assert.equal(before.forKey('k-cut', 'fp')?.id, cut.id, 'the baseline: the running job answers its key');
+  for (let i = 0; i < 200 && !existsSync(path.join(dir, `${cut.id}.json`)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const after = await jobsFor(50, dir);
+  assert.equal(after.get(cut.id).state, 'interrupted', 'the baseline: the restart cut it off');
+  assert.equal(after.forKey('k-cut', 'fp'), null, 'so its key runs the op again');
+  const rerun = after.start('wiki.import', async () => 1, 'list A', { key: 'k-cut', fp: 'fp' });
+  await after.settled();
+  assert.equal(after.forKey('k-cut', 'fp')?.id, rerun.id);
+});

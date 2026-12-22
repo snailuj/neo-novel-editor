@@ -239,9 +239,12 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       // A long op's key is kept with its job, not as an answer: a retry gets the job back,
       // unless the job failed in a way that passes on its own, and then it runs again.
       const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
+      if (idem && keys.has(idem.key)) throw new ApiError('key_reused', 422, `idempotency key ${idem.key} was used for a different op or payload`);
       const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
       const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload)), longs.get(channel)!.key?.(payload), idem);
-      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(prior ? { replayed: true as const } : {}) };
+      // a key that joined a job another key started is answered with it as a replay
+      const replayed = prior !== null || (idem !== undefined && job.idems?.[0]?.key !== idem.key);
+      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(replayed ? { replayed: true as const } : {}) };
     }
     const start = performance.now();
     try {
@@ -265,6 +268,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       if (key === undefined || READS.has(channel)) return runNow(channel, handler, payload, device);
       const fingerprint = createHash('sha256').update(`${channel}\n${JSON.stringify(payload)}`).digest('hex');
       if (isLong(channel, payload)) return runNow(channel, handler, payload, device, key, fingerprint);
+      // one key names one op: a key a long op's job answers is not a short op's
+      if (jobs.forKey(key, fingerprint)) throw new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
       const { value, replayed } = await keys.once(key, fingerprint, () => runNow(channel, handler, payload, device, key));
       return replayed ? { ...value, replayed: true } : value;
     },
