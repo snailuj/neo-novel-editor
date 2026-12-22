@@ -1,18 +1,18 @@
 // One seeded random history of two devices and a server, checked at each settle point for
 // convergence and lost words. The same seed gives the same steps.
-import { createFile, randomStep, type Run } from './lib/actions.ts';
+import { randomStep } from './lib/actions.ts';
 import { PATHS } from './lib/content.ts';
-import { newLedger, type Counts } from './lib/oracle.ts';
-import { rng } from './lib/rng.ts';
-import { settle, type Findings } from './lib/settle.ts';
-import { openWorld, type World } from './lib/world.ts';
+import type { Counts } from './lib/oracle.ts';
+import { createFile, newRun, type Run } from './lib/run.ts';
+import { settle } from './lib/settle.ts';
+import type { World } from './lib/world.ts';
 
 export interface Events {
   /** Stale sends the server merged, and ones it refused. */
   merged: number; stale: number; mergeRefused: number;
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
-  crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number;
+  crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number;
 }
 
 export interface Result {
@@ -39,37 +39,35 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 }
 
 /** Some shared files to clash over, then random steps with settle points among them. */
-async function drive(run: Run, found: Findings, limit: number): Promise<void> {
+async function drive(run: Run, limit: number): Promise<void> {
   const total = 30 + run.rng.int(51);
   const shared = new Set(Array.from({ length: 4 + run.rng.int(5) }, () => run.rng.pick(PATHS)));
   for (const p of shared) await within(limit, createFile(run, run.world.devices.A, p));
-  await within(limit, settle(run, found));
+  await within(limit, settle(run));
   const from = run.steps.length;
   const settles = new Set(Array.from({ length: run.rng.int(4) }, () => from + 3 + run.rng.int(total - from - 6)));
   while (run.steps.length < total - 1) {
-    await within(limit, settles.has(run.steps.length) ? settle(run, found) : randomStep(run));
+    await within(limit, settles.has(run.steps.length) ? settle(run) : randomStep(run));
   }
-  await within(limit, settle(run, found));
+  await within(limit, settle(run));
 }
 
 function eventsOf(run: Run, world: World): Events {
   const { tally } = world;
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
-  const { crashes, restarts, idles, interleaved } = run.events;
   return {
     merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
-    crashes, lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, restarts, idles, interleaved,
+    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, ...run.events,
   };
 }
 
 export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Options = {}): Promise<Result> {
   const started = performance.now();
-  const world = await openWorld();
-  const run: Run = { rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0, events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0 } };
-  const found: Findings = { violations: [], lost: new Set(), duplicated: new Map(), counts: null };
+  const run = await newRun(seed);
+  const { world, found } = run;
   let events: Events;
   try {
-    await drive(run, found, stepTimeoutMs);
+    await drive(run, stepTimeoutMs);
   } catch (err) {
     found.violations.push(`step ${run.steps.length}: threw ${err instanceof Error ? err.stack : String(err)}`);
   } finally {

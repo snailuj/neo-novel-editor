@@ -1,92 +1,10 @@
-// The steps of a history. Each makes its random choices, writes itself into the step list,
-// then acts, so the list names the step that failed.
-import fs from 'node:fs';
-import path from 'node:path';
-import { edit, PATHS } from './content.ts';
-import { DeviceCrash, type FaultKind, type Link } from './faults.ts';
-import { note, type Ledger } from './oracle.ts';
-import type { Rng } from './rng.ts';
-import type { Device, Name, World } from './world.ts';
-
-export interface Run {
-  rng: Rng;
-  world: World;
-  ledger: Ledger;
-  steps: string[];
-  /** Words minted so far. */
-  words: number;
-  events: { crashes: number; restarts: number; idles: number; interleaved: number };
-}
-
-export function say(run: Run, text: string): void {
-  run.steps.push(`${run.steps.length + 1}. ${text}`);
-}
-/** Adds what was only known once the step was under way. */
-function detail(run: Run, text: string): void {
-  run.steps[run.steps.length - 1] += ` [${text}]`;
-}
-
-function readText(file: string): string | null {
-  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw err;
-  }
-}
-
-/** Swaps the file in by rename, as the store writes; null deletes it. */
-function writeText(file: string, text: string | null): void {
-  if (text === null) { fs.rmSync(file); return; }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, text);
-  fs.renameSync(`${file}.tmp`, file);
-}
-
-/** Plans one edit of the device's copy of `p`, records its words and writes it. */
-function applyEdit(run: Run, d: Device, p: string): void {
-  const file = path.join(d.root, ...p.split('/'));
-  const before = readText(file);
-  const made = edit(run.rng, p, before, () => `w${d.name}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`);
-  note(run.ledger, p, before, made.after);
-  detail(run, `${made.name} ${p}`);
-  writeText(file, made.after);
-}
-
-const viaStore = (run: Run, d: Device, p: string) => d.sync.write([''], () => applyEdit(run, d, p));
-
-const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Name>(['A', 'B'])];
-
-function crash(run: Run, d: Device): void {
-  run.world.restartDevice(d);
-  run.events.crashes += 1;
-}
-
-function chooseFault(run: Run, p: number): Link['fault'] {
-  if (!run.rng.chance(p)) return null;
-  const kind = run.rng.pick<FaultKind>(['drop-before', 'drop-after', 'crash-after']);
-  return { kind, after: run.rng.int(6) };
-}
-const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}` : '');
-
-/** One tick. A crash fault ends the engine there; otherwise its index is saved if `save`, as its timer would. */
-async function runTick(run: Run, d: Device, save: boolean): Promise<void> {
-  try {
-    await d.sync.tick();
-  } catch (err) {
-    if (!(err instanceof DeviceCrash)) throw err;
-    detail(run, `${d.name} crashed`);
-    crash(run, d);
-    return;
-  } finally {
-    d.link.fault = null;
-    d.link.pause = null;
-  }
-  if (save) d.sync.saveIndex();
-}
-
-export async function createFile(run: Run, d: Device, p: string): Promise<void> {
-  say(run, `${d.name} write`);
-  await viaStore(run, d, p);
-}
+// The random steps of a history and how often each comes up. Each makes its random choices,
+// writes itself into the step list, then acts.
+import { PATHS } from './content.ts';
+import {
+  anyDevice, applyEdit, chooseFault, crash, createFile, detail, faultName, runTick, say, viaStore, type Run,
+} from './run.ts';
+import { stepClash } from './steps-sync.ts';
 
 async function stepEdit(run: Run): Promise<void> {
   await createFile(run, anyDevice(run), run.rng.pick(PATHS));
@@ -166,10 +84,10 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
-  save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle,
+  save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run),
 };
 
 export async function randomStep(run: Run): Promise<void> {

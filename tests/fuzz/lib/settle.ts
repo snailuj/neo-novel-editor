@@ -1,8 +1,8 @@
 // A settle point: both devices online and ticking until nothing moves, then the oracle.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { say, type Run } from './actions.ts';
-import { classify, divergences, type Counts, type Files } from './oracle.ts';
+import { classify, divergences, type Files } from './oracle.ts';
+import { say, type Run } from './run.ts';
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
@@ -19,9 +19,11 @@ function fingerprint(run: Run): string {
   return hash.digest('hex');
 }
 
-/** Ticks A and B in turn; false when eight rounds do not bring them to rest. */
-async function rest(run: Run): Promise<boolean> {
+/** Ticks A and B in turn, both online; false when eight rounds do not bring them to rest. */
+export async function rest(run: Run): Promise<boolean> {
   const { A, B } = run.world.devices;
+  A.link.online = true;
+  B.link.online = true;
   for (let before = fingerprint(run), round = 0; round < ROUNDS; round += 1) {
     await A.sync.tick();
     await B.sync.tick();
@@ -32,17 +34,9 @@ async function rest(run: Run): Promise<boolean> {
   return false;
 }
 
-export interface Findings {
-  violations: string[];
-  /** Words already reported lost, so each is reported once. */
-  lost: Set<string>;
-  /** Each doubled word, with the settle point that first showed it. */
-  duplicated: Map<string, string>;
-  counts: Counts | null;
-}
-
-async function check(run: Run, found: Findings): Promise<void> {
+async function check(run: Run): Promise<void> {
   const { A, B } = run.world.devices;
+  const { found } = run;
   const step = run.steps.length;
   const server = await run.world.serverFiles();
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`step ${step}: ${difference}`);
@@ -58,14 +52,13 @@ async function check(run: Run, found: Findings): Promise<void> {
   found.counts = verdict.counts;
 }
 
-export async function settle(run: Run, found: Findings): Promise<void> {
+export async function settle(run: Run): Promise<void> {
   say(run, 'settle');
   const devices = Object.values(run.world.devices);
-  for (const d of devices) d.link.online = true;
   if (!await rest(run)) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())}`).join(', ');
-    found.violations.push(`step ${run.steps.length}: not settled after ${ROUNDS} rounds (${pending})`);
+    run.found.violations.push(`step ${run.steps.length}: not settled after ${ROUNDS} rounds (${pending})`);
   }
   for (const d of devices) if (run.rng.chance(0.7)) d.sync.saveIndex();
-  await check(run, found);
+  await check(run);
 }

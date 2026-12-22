@@ -1,0 +1,118 @@
+// One history under way: its world, its ledger and its step list, and the moves the steps are
+// made of. Each step writes itself into the list, then acts, so the list names what failed.
+import fs from 'node:fs';
+import path from 'node:path';
+import { edit, type Edit, type Mint } from './content.ts';
+import { DeviceCrash, type FaultKind, type Link } from './faults.ts';
+import { newLedger, note, type Counts, type Ledger } from './oracle.ts';
+import { rng, type Rng } from './rng.ts';
+import { openWorld, type Device, type Name, type World } from './world.ts';
+
+/** How often each thing happened in a history. */
+export interface Tallies { crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number }
+
+export interface Findings {
+  violations: string[];
+  /** Words already reported lost, so each is reported once. */
+  lost: Set<string>;
+  /** Each doubled word, with the settle point that first showed it. */
+  duplicated: Map<string, string>;
+  counts: Counts | null;
+}
+
+export interface Run {
+  rng: Rng;
+  world: World;
+  ledger: Ledger;
+  steps: string[];
+  /** Words minted so far. */
+  words: number;
+  events: Tallies;
+  found: Findings;
+}
+
+export async function newRun(seed: number): Promise<Run> {
+  return {
+    rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0 },
+    found: { violations: [], lost: new Set(), duplicated: new Map(), counts: null },
+  };
+}
+
+export function say(run: Run, text: string): void {
+  run.steps.push(`${run.steps.length + 1}. ${text}`);
+}
+/** Adds what was only known once the step was under way. */
+export function detail(run: Run, text: string): void {
+  run.steps[run.steps.length - 1] += ` [${text}]`;
+}
+
+export const fileOf = (d: Device, p: string) => path.join(d.root, ...p.split('/'));
+
+export function readText(file: string): string | null {
+  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/** Swaps the file in by rename, as the store writes; null deletes it. */
+function writeText(file: string, text: string | null): void {
+  if (text === null) { fs.rmSync(file); return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, text);
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+export const mintFor = (run: Run, who: string): Mint => () => `w${who}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`;
+
+/** Plans one change of the file `p` under `root`, records its words and writes it. */
+export function change(run: Run, file: string, p: string, who: string, plan: (before: string | null, mint: Mint) => Edit): string {
+  const before = readText(file);
+  const made = plan(before, mintFor(run, who));
+  note(run.ledger, p, before, made.after);
+  writeText(file, made.after);
+  return made.name;
+}
+
+/** One random edit of the device's copy of `p`, straight to the disk. */
+export function applyEdit(run: Run, d: Device, p: string): void {
+  detail(run, `${change(run, fileOf(d, p), p, d.name, (before, mint) => edit(run.rng, p, before, mint))} ${p}`);
+}
+
+export const viaStore = (run: Run, d: Device, p: string) => d.sync.write([''], () => applyEdit(run, d, p));
+
+export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Name>(['A', 'B'])];
+
+export function crash(run: Run, d: Device): void {
+  run.world.restartDevice(d);
+  run.events.crashes += 1;
+}
+
+export function chooseFault(run: Run, p: number): Link['fault'] {
+  if (!run.rng.chance(p)) return null;
+  const kind = run.rng.pick<FaultKind>(['drop-before', 'drop-after', 'crash-after']);
+  return { kind, after: run.rng.int(6) };
+}
+export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind}@${fault.after}` : '');
+
+/** One tick. A crash fault ends the engine there; otherwise its index is saved if `save`, as its timer would. */
+export async function runTick(run: Run, d: Device, save: boolean): Promise<void> {
+  try {
+    await d.sync.tick();
+  } catch (err) {
+    if (!(err instanceof DeviceCrash)) throw err;
+    detail(run, `${d.name} crashed`);
+    crash(run, d);
+    return;
+  } finally {
+    d.link.fault = null;
+    d.link.pause = null;
+  }
+  if (save) d.sync.saveIndex();
+}
+
+export async function createFile(run: Run, d: Device, p: string): Promise<void> {
+  say(run, `${d.name} write`);
+  await viaStore(run, d, p);
+}
