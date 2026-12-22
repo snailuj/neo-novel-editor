@@ -136,7 +136,9 @@ test('a filing whose change fails is undone, or done whole, and running it again
   assert.ok(undone >= 10, `only ${undone} failures undone`);
 });
 
-test('a filing killed while it undoes a failed change leaves no temporary file once it is finished', (t) => {
+test('a filing killed while it undoes a failed change is done whole when it is run again', (t) => {
+  const whole = vault(t);
+  whole.run();
   for (const restoring of ['Linker', 'MANIFEST', 'Harbour log']) {
     const v = vault(t);
     const killed = v.run(ARGS, { STOP_ON: '^git add', STOP_HOW: 'fail', KILL_ON: `renameSync .*${restoring}` });
@@ -145,6 +147,7 @@ test('a filing killed while it undoes a failed change leaves no temporary file o
     const again = v.run();
     assert.equal(again.code, 0, again.err);
     assert.deepEqual(v.waiting(), [], restoring);
+    assert.deepEqual(v.state(), whole.state(), restoring);
   }
 });
 

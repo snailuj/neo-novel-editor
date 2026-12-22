@@ -182,11 +182,12 @@ function putBack(context: Context, filing: Filing): void {
   const { root, layout } = context;
   const { path: rel, dest, pages, manifestBefore } = filing;
   const restore = (at: string, text: string) => writeAtomic(root, at, text, tempName(filing, at));
-  for (const page of pages.slice(1)) if (readIf(root, page.rel) === page.after) restore(page.rel, page.before);
+  // the record first: a rerun takes a filing that has its record for one that was finished
   if (readIf(root, layout.manifestPath) === withRecord(manifestBefore, filing)) {
     if (manifestBefore === null) rmSync(path.join(root, layout.manifestPath));
     else restore(layout.manifestPath, manifestBefore);
   }
+  for (const page of pages.slice(1)) if (readIf(root, page.rel) === page.after) restore(page.rel, page.before);
   if (!existsSync(path.join(root, rel)) && existsSync(path.join(root, dest))) {
     if (readIf(root, dest) === pages[0]!.after) restore(dest, pages[0]!.before);
     renameSync(path.join(root, dest), path.join(root, rel));
