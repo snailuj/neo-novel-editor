@@ -338,3 +338,15 @@ test('a chapter put back, then taken off again before the next pull, stays off',
   await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
   assert.deepEqual([order(a), order(b)], [['c1'], ['c1']]);
 });
+
+test('words sent over a delete elsewhere bring the chapter back, though this list is written again before it hears of the delete', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(b, ['c1'], 'c2'); await b.sync.tick();
+  await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+  a.faults.push({ kind: 'drop', call: 'changes' });
+  await a.sync.tick(); // the words go up as a new file; the pull is cut off
+  await a.write(BOOK, book(['c1', 'c2'], { lastPosition: { chapterId: 'c2' } })); // the window's place, saved as always
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+});

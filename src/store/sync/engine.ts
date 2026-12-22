@@ -41,7 +41,7 @@ interface FileState {
 
 /** `journalAt`: the journal's next id when the index was saved; version lines from there on are newer. */
 interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number; retry?: string[];
-  /** Chapter files in no list, and since when (`listChapters`); 0 for one known to have outlived its delete, which need not wait. */
+  /** Chapter files in no list, and since when (`listChapters`); OUTLIVED or REWRITTEN for one that need not wait. */
   unlisted?: Record<string, number>;
   /** The server tells a repeated save by its id. */
   knowsIds?: true;
@@ -54,6 +54,10 @@ const GIVE_UP_AFTER = 3;
 
 /** How long a chapter file may be in no list before it is put in one: its list, or its delete, may still be on the way from the device that made or deleted it. */
 const UNLISTED_MS = 10 * 60_000;
+/** Words from two devices met over a chapter's delete: only a list that names it with nothing left to send or fetch ends this. */
+const OUTLIVED = 0;
+/** Its file was written here again after it went: the next list written here says whether it is wanted. */
+const REWRITTEN = 1;
 
 export interface Clash {
   at: string;
@@ -225,11 +229,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const hash = blobId(bytes);
     if (known && known.hash === hash) { known.stamp = stamp; dirty(); return true; }
     // a chapter written again after its file went (its page was still open): someone wants it
-    if ((known?.hash ?? null) === null && !journal.latest(p) && takenOff(p)) outlived(p);
+    if ((known?.hash ?? null) === null && !journal.latest(p) && takenOff(p)) outlived(p, REWRITTEN);
     journal.append('put', p, known?.version ?? null);
     files[p] = { ...known, version: known?.version ?? null, hash, stamp };
     trace('sync journal', `put ${p}`);
-    if (isList(p) && state.unlisted) for (const id of listed(p)?.ids ?? []) delete state.unlisted[chapterPath(p, id)];
+    if (isList(p) && state.unlisted) for (const id of listed(p)?.ids ?? []) if (state.unlisted[chapterPath(p, id)] !== OUTLIVED) delete state.unlisted[chapterPath(p, id)];
     dirty();
     return true;
   }
@@ -470,9 +474,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
   const waiting = (p: string) => journal.latest(p) !== undefined || state.retry?.includes(p) === true;
   /** Words written in chapter `p` outlived its delete, so the list goes without it wrongly. Saved at once: the entry that shows it closes. */
-  function outlived(p: string): void {
-    if (!listedIn(p) || state.unlisted?.[p] === 0) return;
-    state.unlisted = { ...state.unlisted, [p]: 0 };
+  function outlived(p: string, how: typeof OUTLIVED | typeof REWRITTEN = OUTLIVED): void {
+    if (!listedIn(p) || state.unlisted?.[p] === OUTLIVED || state.unlisted?.[p] === how) return;
+    state.unlisted = { ...state.unlisted, [p]: how };
     saveNow();
   }
   /**
@@ -488,7 +492,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (!at || files[p].hash === null) continue;
       if (waiting(p) || waiting(at.list)) { if (p in before) unlisted[p] = before[p]; continue; }
       const list = listed(at.list);
-      if (!list || list.ids.has(at.id) || (list.removed.has(at.id) && before[p] !== 0)) continue;
+      if (!list || list.ids.has(at.id) || (list.removed.has(at.id) && before[p] !== OUTLIVED && before[p] !== REWRITTEN)) continue;
       unlisted[p] = before[p] ?? now();
       if (now() - unlisted[p] >= UNLISTED_MS) add.set(at.list, [...(add.get(at.list) ?? []), at.id]);
     }
