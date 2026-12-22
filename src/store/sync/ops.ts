@@ -19,6 +19,10 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // local files are kept aside under .neo-sync/clashes/ first.
 //
 // A crash after the server accepted an op and before that was written down sends it again.
+//
+// A send the server puts off (any refusal but a permanent one, or no answer) leaves that op at
+// the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
+// pull and the file sends go on.
 
 export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'marks.add', 'marks.reply', 'marks.state',
@@ -49,7 +53,7 @@ export class OpRefused extends Error {
 export interface OpsQueue {
   /** Answers one channel call: through the server, or here and queued. `local` is the channel's own handler on the local copy. */
   call(channel: string, payload: unknown, local: (payload: unknown) => unknown): Promise<unknown>;
-  /** Sends the queued ops in order; throws SyncOffline when the server stops answering. */
+  /** Sends the queued ops in order, stopping at one the server puts off or does not answer. */
   flush(r: Remote): Promise<void>;
   pending(): number;
 }
@@ -90,6 +94,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   let queue: (QueuedOp & { sent?: { result: unknown; refused?: string } })[] | null = null;
   const ids: Record<string, string> = {};
   let next = 1;
+  // the head op the server is putting off, and why: logged once, traced after that
+  let stuck: { id: number; why: string } | null = null;
 
   function append(line: Line): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -182,7 +188,17 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const q = load();
       if (!q.length) return;
       while (q.length) {
-        await sendOne(r, q[0]);
+        try {
+          await sendOne(r, q[0]);
+        } catch (err) {
+          if (!(err instanceof SyncOffline)) throw err;
+          const why = err.message;
+          if (stuck?.id === q[0].id && stuck.why === why) trace(`${q[0].channel} queued at ${q[0].at} still waits: ${why}`);
+          else log('sync ops', `${q[0].channel} queued at ${q[0].at} waits, with ${q.length - 1} op(s) behind it: ${why}`);
+          stuck = { id: q[0].id, why };
+          return;
+        }
+        stuck = null;
         q.shift();
       }
       compact();
