@@ -41,8 +41,12 @@ const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknow
 /** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
 const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header']);
 
+/** How long a learned id is kept: past this, no window still holds the local id. */
+const IDS_KEPT_MS = 7 * 24 * 60 * 60_000;
+const IDS_MAX = 10_000;
+
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
-type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string> };
+type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number };
 
 export class OpRefused extends Error {
   readonly code: string;
@@ -69,35 +73,36 @@ export interface OpsQueueOptions {
   remote: () => Remote | null;
   log: Log;
   channels?: ReadonlySet<string>;
+  now?: () => number;
 }
 
-const ID_KEY = /^id$|Id$/;
-
-/** Each id the server gave where the local run gave another, found at the same place in the two answers. */
-function learnIds(local: unknown, server: unknown, ids: Record<string, string>): void {
-  if (Array.isArray(local) && Array.isArray(server)) { local.forEach((v, i) => learnIds(v, server[i], ids)); return; }
-  if (!local || !server || typeof local !== 'object' || typeof server !== 'object') return;
-  for (const [k, v] of Object.entries(local)) {
-    const w = (server as Record<string, unknown>)[k];
-    if (ID_KEY.test(k) && typeof v === 'string' && typeof w === 'string' && v !== w) ids[v] = w;
-    else learnIds(v, w, ids);
-  }
+/**
+ * The id the server gave the thing an op made, where the local run gave it another: the
+ * top-level `id` of the two answers (marks.add answers `{ id, marks }`). Nothing deeper: the
+ * server's lists hold other devices' entries too, so the same place in two lists is no match.
+ */
+function learnedId(local: unknown, server: unknown): [string, string] | null {
+  const idOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { id?: unknown }).id : undefined);
+  const a = idOf(local);
+  const b = idOf(server);
+  return typeof a === 'string' && typeof b === 'string' && a !== b ? [a, b] : null;
 }
 
-function mapIds(value: unknown, ids: Record<string, string>): unknown {
-  if (typeof value === 'string') return ids[value] ?? value;
+function mapIds(value: unknown, ids: ReadonlyMap<string, { to: string }>): unknown {
+  if (typeof value === 'string') return ids.get(value)?.to ?? value;
   if (Array.isArray(value)) return value.map((v) => mapIds(v, ids));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapIds(v, ids)]));
   return value;
 }
 
-export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHANNELS }: OpsQueueOptions): OpsQueue {
+export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHANNELS, now = Date.now }: OpsQueueOptions): OpsQueue {
   const file = path.join(root, SYNC_DIR, 'ops.jsonl');
   const trace = (line: string) => {
     try { fs.appendFileSync(path.join(root, SYNC_DIR, 'sync.log'), `${new Date().toISOString()} sync ops: ${line}\n`); } catch (err) { log('sync ops', err); }
   };
   let queue: (QueuedOp & { sent?: { result: unknown; refused?: string } })[] | null = null;
-  const ids: Record<string, string> = {};
+  // local id -> server id, and when it was learned; insertion order is age order
+  const ids = new Map<string, { to: string; at: number }>();
   let next = 1;
   // the head op the server is putting off, and why: logged once, traced after that
   let stuck: { id: number; why: string } | null = null;
@@ -120,7 +125,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
-      else if ('ids' in line) Object.assign(ids, line.ids);
+      else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
     return queue;
@@ -128,7 +133,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
 
   function compact(): void {
     const q = load();
-    const body = [{ ids }, ...q.flatMap((op) => [{ ...op, sent: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
+    for (const [k, v] of ids) if (now() - v.at > IDS_KEPT_MS || ids.size > IDS_MAX) ids.delete(k);
+    const kept = [...ids].map(([k, v]) => ({ ids: { [k]: v.to }, at: v.at }));
+    const body = [...kept, ...q.flatMap((op) => [{ ...op, sent: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
 
@@ -146,9 +153,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       op.sent = out.ok ? { result: out.result } : { result: null, refused: `${out.status} ${out.code}` };
       append({ sent: op.id, ...op.sent });
       if (out.ok) {
-        const learned: Record<string, string> = {};
-        learnIds(op.local, out.result, learned);
-        if (Object.keys(learned).length) { Object.assign(ids, learned); append({ ids: learned }); }
+        const learned = learnedId(op.local, out.result);
+        if (learned) {
+          const at = now();
+          ids.set(learned[0], { to: learned[1], at });
+          append({ ids: { [learned[0]]: learned[1] }, at });
+        }
       } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
     }
     const server = new Map<string, { bytes: Uint8Array; version: string } | null>();

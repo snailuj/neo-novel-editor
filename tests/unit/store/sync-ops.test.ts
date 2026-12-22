@@ -285,6 +285,42 @@ test('an op sent before a crash is sent again under the same key after it', asyn
   assert.deepEqual([...new Set(s.keys)].length, 2);
 });
 
+// Rule: a queued op that names a local id reaches the thing that op made, never another device's.
+test('a reply queued on a new note lands on that note when the answer lists other devices\' notes too', async (t) => {
+  const s = await opsServer(t);
+  await s.write('notes/p.json', { notes: [{ id: 'srv-0', text: 'from another device', replies: [] }] });
+  const online = { on: false };
+  const { d, call } = opsDevice(t, s.url, online);
+  const { id } = await call('notes.add', { page: 'p', text: 'mine', withList: true }) as { id: string };
+  await call('notes.reply', { page: 'p', id, text: 'my reply' });
+  online.on = true;
+  await d.sync.tick();
+  const notes = (await s.read('notes/p.json')).notes;
+  assert.deepEqual(notes.find((x) => x.text === 'from another device')!.replies, []);
+  assert.deepEqual(notes.find((x) => x.text === 'mine')!.replies, ['my reply']);
+});
+
+// Rule: the map of local ids to server ids forgets an id once no window can still hold it.
+test('learned ids are forgotten after a week', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'p', text: 'one' });
+  online.on = true;
+  await d.sync.tick();
+  const file = path.join(d.root, '.neo-sync', 'ops.jsonl');
+  assert.match(fs.readFileSync(file, 'utf8'), /loc-1/);
+  now += 8 * 24 * 60 * 60_000;
+  online.on = false;
+  await call('notes.add', { page: 'p', text: 'two' });
+  online.on = true;
+  await d.sync.tick();
+  const text = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /"loc-1"/);
+  assert.match(text, /loc-2/);
+});
+
 // Rule: one op the server keeps putting off waits at the head of the queue, and never stops the pull.
 test('an op the server keeps putting off holds the queue but not the pull', async (t) => {
   const s = await opsServer(t);
