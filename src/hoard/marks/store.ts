@@ -23,6 +23,11 @@ type Level = 'error' | 'warn' | 'info' | 'debug';
 export interface MarkStoreOptions {
   library: () => string;
   now?: () => Date;
+  /**
+   * Makes a mark ('m') or reply ('e') id; random when absent. The server makes them from the
+   * op's Idempotency-Key, so an add or a reply made again under the same key finds its id
+   * already there and is not made twice.
+   */
   newId?: (prefix: 'm' | 'e') => string;
   /** The library's last commit, or null. */
   head?: () => Promise<string | null>;
@@ -91,7 +96,7 @@ export function pageSidecarPath(library: string, page: string): string {
 const fileOf = (library: string, target: MarkTarget) =>
   isPage(target) ? pageSidecarPath(library, target.page) : sidecarPath(library, target.bookId, target.chId);
 
-function randomId(prefix: 'm' | 'e'): string {
+export function randomId(prefix: 'm' | 'e'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -139,6 +144,11 @@ export class MarkStore {
       const { data, raw } = this.#load(file);
       const commit = this.#o.head ? await this.#o.head() : null;
       const id = this.#id('m');
+      // An id the store has seen is a re-run of an add that landed (see MarkStoreOptions.newId).
+      if (data.marks.some((m) => m.id === id)) {
+        this.#o.log('info', 'marks.add: the mark is there already, so the add is not made again', { file, id });
+        return { id, marks: data.marks };
+      }
       const mark = newMark({
         id, kind: req.kind, anchor: { ...req.anchor, commit }, body: req.body, proposed: req.proposed, who, at: this.#now(),
       });
@@ -164,11 +174,11 @@ export class MarkStore {
   }
 
   async reply(req: ReplyRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => reply(mark, { id: this.#id('e'), who, at: this.#now(), body: req.body }), 'reply');
+    return this.#change(req, (mark) => this.#reply(mark, { who, at: this.#now(), body: req.body }), 'reply');
   }
 
   async setState(req: StateRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => transition(mark, req.state, who, this.#now()), `state:${req.state}`);
+    return this.#change(req, (mark) => (mark.state === req.state ? mark : transition(mark, req.state, who, this.#now())), `state:${req.state}`);
   }
 
   /**
@@ -179,8 +189,9 @@ export class MarkStore {
     return this.#change(req, (mark) => {
       if (!isSuggestion(mark.kind)) throw new RangeError(`${req.markId} is a ${mark.kind}, not a suggestion`);
       const at = this.#now();
-      const moved = transition(mark, req.state, who, at);
-      return note === undefined ? moved : reply(moved, { id: this.#id('e'), who, at, body: note });
+      // A mark already in the verdict's state is a re-run of a verdict that landed.
+      const moved = mark.state === req.state ? mark : transition(mark, req.state, who, at);
+      return note === undefined ? moved : this.#reply(moved, { who, at, body: note });
     }, `review:${req.state}`);
   }
 
@@ -192,6 +203,10 @@ export class MarkStore {
       if (i === -1) throw new RangeError(`no mark ${req.markId} in ${labelOf(req)}`);
       const marks = data.marks.slice();
       marks[i] = change(marks[i]);
+      if (marks[i] === data.marks[i]) {
+        this.#o.log('info', 'marks: the change is there already, so nothing is written', { file, action, id: req.markId });
+        return { marks };
+      }
       await this.#write(file, marks, { action, id: req.markId }, raw);
       return { marks };
     }));
@@ -278,6 +293,12 @@ export class MarkStore {
     await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`, base);
     this.#o.log('debug', 'marks.write', { file, marks: marks.length, ...trace });
     this.#o.wrote?.('.neo');
+  }
+
+  /** A reply, unless the thread holds its id already: a re-run of a reply that landed. */
+  #reply(mark: Mark, entry: Omit<Parameters<typeof reply>[1], 'id'>): Mark {
+    const id = this.#id('e');
+    return mark.thread.some((e) => e.id === id) ? mark : reply(mark, { id, ...entry });
   }
 
   #now(): string {
