@@ -30,7 +30,8 @@ const RICH = '<h2>wA1b</h2><p><br></p>wA4e<ul><li>wA2c</li><li>wA3d</li></ul><di
 
 test('a page stays blocks of the kinds an editable page holds, and every kind is edited', () => {
   const made = sample('wiki/Harbour.html', RICH);
-  for (const m of made) if (m.after !== null) {
+  for (const m of made) {
+    if (m.after === null) continue;
     assert.match(m.after, PAGE, m.name);
     assert.doesNotMatch(m.after, /[a-z]w[AB]\d/, `${m.name}: two words fused`);
   }

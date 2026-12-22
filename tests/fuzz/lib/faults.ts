@@ -1,23 +1,24 @@
-// A Remote that fails on command: offline, one lost request or reply, a device crash just after
-// a call, and a pause around a put so a local write can land while it is in flight.
+// A Remote that fails on command: offline, one lost request or reply, an answer too slow for the
+// client, a device crash just after a call, and a pause around a put so a local write can land
+// while it is in flight.
 import { SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 
 export class DeviceCrash extends Error {
   constructor() { super('harness: the device crashed'); this.name = 'DeviceCrash'; }
 }
 
-export type FaultKind = 'drop-before' | 'drop-after' | 'crash-after';
+export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after';
 
 export interface Link {
   online: boolean;
-  /** Strikes the call that comes `after` further calls, once. */
-  fault: { kind: FaultKind; after: number } | null;
+  /** Strikes the call that comes `after` further calls, once; with `on`, only op calls count. */
+  fault: { kind: FaultKind; after: number; on?: 'op' } | null;
   /** Holds the next put, before the call is made or after the server has answered it. */
   pause: { phase: 'before' | 'after'; hit(path: string): Promise<void> } | null;
 }
 
 export interface Tally {
-  merged: number; stale: number; dropBefore: number; dropAfter: number; crashAfter: number;
+  merged: number; stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number;
   /** Failures the server or network caused without being asked to. */
   realOffline: string[];
 }
@@ -26,12 +27,12 @@ export interface Tally {
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null });
-export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, crashAfter: 0, realOffline: [] });
+export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, realOffline: [] });
 
 /** The fault that strikes this call, if any. */
-function strike(link: Link): FaultKind | null {
+function strike(link: Link, isOp: boolean): FaultKind | null {
   const fault = link.fault;
-  if (!fault) return null;
+  if (!fault || (fault.on === 'op' && !isOp)) return null;
   if (fault.after > 0) { fault.after -= 1; return null; }
   link.fault = null;
   return fault.kind;
@@ -44,9 +45,15 @@ function observe(tally: Tally, out: unknown): void {
 }
 
 export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remote {
-  async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null): Promise<T> {
+  /** What becomes of an answer the server gave, under the fault that struck its call. */
+  function lose(fault: FaultKind | null): void {
+    if (fault === 'drop-after') { tally.dropAfter += 1; throw new SyncOffline('harness: the reply was lost'); }
+    if (fault === 'slow') { tally.slow += 1; throw new SyncOffline('harness: the server answered after the client gave up'); }
+    if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash(); }
+  }
+  async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null, isOp = false): Promise<T> {
     if (!link.online) throw new SyncOffline('harness: offline');
-    const fault = strike(link);
+    const fault = strike(link, isOp);
     if (fault === 'drop-before') { tally.dropBefore += 1; throw new SyncOffline('harness: the request was lost'); }
     if (pause?.phase === 'before') await pause.hit();
     let out: T;
@@ -58,8 +65,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     }
     observe(tally, out);
     if (pause?.phase === 'after') await pause.hit();
-    if (fault === 'drop-after') { tally.dropAfter += 1; throw new SyncOffline('harness: the reply was lost'); }
-    if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash(); }
+    lose(fault);
     return out;
   }
   const takePause = (path: string): Held | null => {
@@ -74,6 +80,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     get: (p) => call((r) => r.get(p)),
     put: (p, bytes, base) => call((r) => r.put(p, bytes, base), takePause(p)),
     remove: (p, base) => call((r) => r.remove(p, base)),
-    op: (channel, payload) => call((r) => r.op(channel, payload)),
+    // whatever else a client comes to send with an op is passed on
+    op: (...args) => call((r) => r.op(...args), null, true),
   };
 }

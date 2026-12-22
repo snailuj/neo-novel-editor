@@ -8,17 +8,28 @@ import { createRemote } from '../../../src/store/sync/remote.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
 import type { Log } from '../../../server/log.ts';
+import { openOps, type Ops } from '../../../server/ops.ts';
 import { fakeClock } from '../../unit/server/clock.ts';
 import { tempHoard, type Hoard } from '../../unit/server/hoard.ts';
 import { tempDir } from '../../unit/server/history/git-support.ts';
 import { clientFor, type Client } from '../../unit/server/support.ts';
+import { librarianOps, type LibrarianOps } from './device-ops.ts';
 import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults.ts';
 import type { Files } from './oracle.ts';
 
 export type Name = 'A' | 'B';
-export interface Device { name: Name; root: string; link: Link; sync: Sync }
+export interface Device { name: Name; root: string; link: Link; sync: Sync; ops: LibrarianOps }
 
-interface Host { library: OpenLibrary; server: Server; client: Client; time: ReturnType<typeof fakeClock> }
+interface Host { library: OpenLibrary; ops: Ops; server: Server; client: Client; time: ReturnType<typeof fakeClock> }
+
+/**
+ * What an ops queue says in the ordinary course: an op that could not be held goes up as
+ * files, and a queued op the server refused has its local copy kept aside.
+ */
+const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ was refused by the server)/;
+
+export const expected = (source: string, message: string): boolean =>
+  source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
 
 /** Longer than any history, so no timer of an engine or a server ever fires by itself. */
 const NEVER_MS = 2 ** 31 - 1;
@@ -30,16 +41,18 @@ async function openHost(hoard: Hoard, log: Log): Promise<Host> {
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
     author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: 0,
   });
-  const server = createServer(library.tree, { log });
+  const ops = await openOps(library, { log });
+  const server = createServer(library.tree, { log, ops });
   // Longer than a step may take, so an idle socket never closes under a device and passes for a fault.
   server.keepAliveTimeout = 10 * 60_000;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { library, server, client: clientFor(server, 'oracle'), time };
+  return { library, ops, server, client: clientFor(server, 'oracle'), time };
 }
 
 async function closeHost(host: Host): Promise<void> {
   host.server.closeAllConnections();
   await new Promise((resolve) => host.server.close(resolve));
+  await host.ops.settled();
   await host.library.close();
 }
 
@@ -86,26 +99,27 @@ export async function openWorld(): Promise<World> {
   let host = await openHost(hoard, serverLog);
   const engines: Sync[] = [];
 
-  function engine(name: Name, root: string, link: Link): Sync {
+  function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
     const real = () => createRemote({ url: `http://127.0.0.1:${(host.server.address() as { port: number }).port}`, device: name, timeoutMs: 60_000 });
     const log = (source: string, detail: unknown) => {
-      if (source !== 'sync clash') problems.push(`device ${name} logged ${source}: ${detail instanceof Error ? detail.message : String(detail)}`);
+      const message = detail instanceof Error ? detail.message : String(detail);
+      if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
     const sync = createSync({ root, log, remote: faultyRemote(real, link, tally), saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
     engines.push(sync);
-    return sync;
+    return { sync, ops: librarianOps(root, sync, log) };
   }
   function device(name: Name): Device {
     const root = tempDir(t, `neo-fuzz-${name}-`);
     const link = newLink();
-    return { name, root, link, sync: engine(name, root, link) };
+    return { name, root, link, ...engine(name, root, link) };
   }
 
   return {
     devices: { A: device('A'), B: device('B') },
     tally,
     problems,
-    restartDevice(d) { d.sync = engine(d.name, d.root, d.link); },
+    restartDevice(d) { Object.assign(d, engine(d.name, d.root, d.link)); },
     async restartServer() {
       await closeHost(host);
       host = await openHost(hoard, serverLog);

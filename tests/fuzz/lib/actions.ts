@@ -4,6 +4,7 @@ import { PATHS } from './content.ts';
 import {
   anyDevice, applyEdit, chooseFault, crash, createFile, duringPut, faultName, runTick, say, viaStore, type Run,
 } from './run.ts';
+import { opFault, stepCrossed, stepMark, stepReply } from './steps-ops.ts';
 import { stepClash, stepOutside } from './steps-sync.ts';
 
 async function stepEdit(run: Run): Promise<void> {
@@ -18,7 +19,8 @@ function stepToggle(run: Run): void {
 
 async function stepTick(run: Run): Promise<void> {
   const d = anyDevice(run);
-  const fault = chooseFault(run, 0.4);
+  // with ops queued, as often as not the fault is one of theirs
+  const fault = d.ops.pending() > 0 && run.rng.chance(0.5) ? opFault(run, 0.8) : chooseFault(run, 0.4);
   const save = run.rng.chance(0.7);
   say(run, `${d.name} tick${faultName(fault)}${save ? ' then save' : ''}`);
   d.link.fault = fault;
@@ -76,10 +78,11 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
+  mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed,
 };
 
 export async function randomStep(run: Run): Promise<void> {

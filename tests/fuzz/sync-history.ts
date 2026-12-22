@@ -13,6 +13,7 @@ export interface Events {
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
+  marksAdded: number; replies: number; opsRefused: number; slowAnswers: number;
 }
 
 export interface Result {
@@ -55,7 +56,7 @@ function eventsOf(run: Run, world: World): Events {
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
     merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
-    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, ...run.events,
+    lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, ...run.events,
   };
 }
 

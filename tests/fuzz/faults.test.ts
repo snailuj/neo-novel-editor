@@ -89,3 +89,28 @@ test('a pause holds the next put, before or after the server sees it, once', asy
     assert.deepEqual([calls, held], [['put', 'put'], ['a.md']], phase);
   }
 });
+
+test('a slow answer is applied and then given up on, and is not a real failure', async () => {
+  const { calls, link, tally, remote } = wrapped();
+  link.fault = { kind: 'slow', after: 0 };
+  await assert.rejects(remote.op('marks.add', {}), SyncOffline);
+  assert.deepEqual([calls, tally.slow, tally.realOffline], [['op'], 1, []]);
+});
+
+test('a fault aimed at ops lets other calls by', async () => {
+  const { calls, link, tally, remote } = wrapped();
+  link.fault = { kind: 'drop-before', after: 0, on: 'op' };
+  await put(remote);
+  await remote.changes(0);
+  await assert.rejects(remote.op('marks.add', {}), SyncOffline);
+  await remote.op('marks.add', {});
+  assert.deepEqual([calls, tally.dropBefore], [['put', 'changes', 'op'], 1]);
+});
+
+test('an op is passed on with every argument it was given', async () => {
+  const seen: unknown[][] = [];
+  const real = { ...fake().real, op: async (...args: unknown[]) => { seen.push(args); return { ok: true as const, result: null, seq: 1 }; } };
+  const op = faultyRemote(() => real, newLink(), newTally()).op as (...args: unknown[]) => Promise<unknown>;
+  await op('marks.add', { a: 2 }, 'key-7');
+  assert.deepEqual(seen, [['marks.add', { a: 2 }, 'key-7']]);
+});

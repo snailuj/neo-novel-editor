@@ -1,6 +1,7 @@
 // A settle point: both devices online and ticking until nothing moves, then the oracle.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { wordViolations } from './violations.ts';
@@ -29,7 +30,7 @@ export async function rest(run: Run): Promise<boolean> {
     await A.sync.tick();
     await B.sync.tick();
     const after = fingerprint(run);
-    if (after === before && A.sync.pending().length === 0 && B.sync.pending().length === 0) return true;
+    if (after === before && [A, B].every((d) => d.sync.pending().length === 0 && d.ops.pending() === 0)) return true;
     before = after;
   }
   return false;
@@ -43,6 +44,7 @@ async function check(run: Run): Promise<void> {
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)]);
   wordViolations(found, step, verdict);
+  markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
 }
 
@@ -50,7 +52,7 @@ export async function settle(run: Run): Promise<void> {
   say(run, 'settle');
   const devices = Object.values(run.world.devices);
   if (!await rest(run)) {
-    const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())}`).join(', ');
+    const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())} and ${d.ops.pending()} ops`).join(', ');
     run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);
   }
   for (const d of devices) if (run.rng.chance(0.7)) d.sync.saveIndex();
