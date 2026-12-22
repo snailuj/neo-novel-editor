@@ -10,7 +10,7 @@ import type { Seen } from './violations.ts';
 import { openWorld, type Device, type Name, type World } from './world.ts';
 
 /** How often each thing happened in a history. */
-export interface Tallies { crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number }
+export interface Tallies { crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number }
 
 export interface Findings extends Seen {
   counts: Counts | null;
@@ -30,7 +30,7 @@ export interface Run {
 export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0 },
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0 },
     found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
   };
 }
@@ -106,6 +106,27 @@ export async function runTick(run: Run, d: Device, save: boolean): Promise<void>
     d.link.pause = null;
   }
   if (save) d.sync.saveIndex();
+}
+
+/**
+ * One tick held at its first put, before or after the server sees it, while `meanwhile` runs.
+ * False when the tick sent no file.
+ */
+export async function duringPut(
+  run: Run, d: Device, phase: 'before' | 'after', save: boolean, meanwhile: (sending: string) => unknown,
+): Promise<boolean> {
+  let release = () => {};
+  let held: (p: string) => void = () => {};
+  const reached = new Promise<string>((resolve) => { held = resolve; });
+  d.link.pause = { phase, hit: (p) => { held(p); return new Promise<void>((resolve) => { release = resolve; }); } };
+  const ticking = runTick(run, d, save);
+  const sending = await Promise.race([reached, ticking.then(() => null)]);
+  if (sending === null) { detail(run, 'no put'); return false; }
+  detail(run, `held ${sending}`);
+  await meanwhile(sending);
+  release();
+  await ticking;
+  return true;
 }
 
 export async function createFile(run: Run, d: Device, p: string): Promise<void> {

@@ -1,9 +1,11 @@
 // The composite steps, each run once on a fresh world: that it reaches the state it is there
 // to reach. Whether words are lost there is the runner's to say.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { createFile, newRun } from './lib/run.ts';
-import { stepClash } from './lib/steps-sync.ts';
+import { stepClash, stepOutside } from './lib/steps-sync.ts';
 import { settle } from './lib/settle.ts';
 
 
@@ -33,4 +35,39 @@ test('a clash step has both devices change one unit offline, so one send reaches
       assert.equal(run.events.clashSteps, 1);
     });
   }
+});
+
+const read = (file: string) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+
+test('an outside write lands on disk during a held put, unseen by the store, and is owed', async () => {
+  for (const phase of ['before', 'after'] as const) {
+    await withRun(5, async (run) => {
+      await createFile(run, run.world.devices.A, 'notes.md');
+      await settle(run);
+      const probed: { root: string; file: string; journal: string; owed: number }[] = [];
+      const probe = ({ root }: { root: string }) => probed.push({
+        root, file: read(path.join(root, 'notes.md')), journal: read(path.join(root, '.neo-sync', 'journal.jsonl')), owed: run.ledger.written.size,
+      });
+      await stepOutside(run, { path: 'notes.md', phase, otherFirst: false, probe });
+      const line = run.steps.find((s) => s.includes('from outside NEO'))!;
+      assert.match(line, /\[held notes\.md\]/, run.steps.join('\n'));
+      const [before, after] = probed;
+      assert.notEqual(after.file, before.file, 'the file changed during the send');
+      assert.equal(after.journal, before.journal, 'and the store was not told');
+      assert.ok(after.owed > before.owed, 'its new words are owed');
+      assert.equal(run.events.outsideWrites, 1);
+      assert.match(run.steps.at(-1)!, / settle$/);
+      // nothing else changed the file on the server, so nothing may be lost here
+      assert.deepEqual(run.found.violations, []);
+    });
+  }
+});
+
+test('with a change sent first by the other device, the held send is stale', async () => {
+  await withRun(5, async (run) => {
+    await createFile(run, run.world.devices.A, 'notes.md');
+    await settle(run);
+    await stepOutside(run, { path: 'notes.md', phase: 'after', otherFirst: true });
+    assert.ok(stale(run) >= 1, run.steps.join('\n'));
+  });
 });

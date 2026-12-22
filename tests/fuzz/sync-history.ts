@@ -12,7 +12,7 @@ export interface Events {
   merged: number; stale: number; mergeRefused: number;
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
-  crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number;
+  crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
 }
 
 export interface Result {

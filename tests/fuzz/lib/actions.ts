@@ -2,9 +2,9 @@
 // writes itself into the step list, then acts.
 import { PATHS } from './content.ts';
 import {
-  anyDevice, applyEdit, chooseFault, crash, createFile, detail, faultName, runTick, say, viaStore, type Run,
+  anyDevice, applyEdit, chooseFault, crash, createFile, duringPut, faultName, runTick, say, viaStore, type Run,
 } from './run.ts';
-import { stepClash } from './steps-sync.ts';
+import { stepClash, stepOutside } from './steps-sync.ts';
 
 async function stepEdit(run: Run): Promise<void> {
   await createFile(run, anyDevice(run), run.rng.pick(PATHS));
@@ -38,18 +38,10 @@ async function stepInterleave(run: Run): Promise<void> {
   say(run, `${d.name} online, write then tick with a write while the first put is held ${phase} the server${faultName(fault)}${save ? ' then save' : ''}`);
   await viaStore(run, d, first);
   d.link.fault = fault;
-  let release = () => {};
-  let held: (p: string) => void = () => {};
-  const reached = new Promise<string>((resolve) => { held = resolve; });
-  d.link.pause = { phase, hit: (p) => { held(p); return new Promise<void>((resolve) => { release = resolve; }); } };
-  const ticking = runTick(run, d, save);
-  const sending = await Promise.race([reached, ticking.then(() => null)]);
-  if (sending === null) { detail(run, 'no put'); return; }
-  detail(run, `held ${sending}`);
-  run.events.interleaved += 1;
-  await viaStore(run, d, samePath ? sending : other);
-  release();
-  await ticking;
+  await duringPut(run, d, phase, save, async (sending) => {
+    run.events.interleaved += 1;
+    await viaStore(run, d, samePath ? sending : other);
+  });
 }
 
 function stepCrash(run: Run): void {
@@ -84,10 +76,10 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
-  save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run),
+  save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
 };
 
 export async function randomStep(run: Run): Promise<void> {
