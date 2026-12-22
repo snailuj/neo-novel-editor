@@ -1,51 +1,49 @@
-// Rule: a JSON merge takes every key that only one side changed, and where both sides
-// changed one key differently it keeps the server's value and reports the offline one.
+// Rule: a JSON merge takes every key that only one side changed, and is refused whole where
+// both sides changed one value differently.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeJson, mergeJsonText } from '../../../server/merge/json.ts';
+import { mergeJsonText, type Rule } from '../../../server/merge/json.ts';
+
+const merge = (b: unknown, s: unknown, o: unknown, rules?: ReadonlyMap<string, Rule>) => {
+  const merged = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), rules);
+  return merged === null ? null : JSON.parse(merged.text);
+};
+const order = (...ids: string[]) => ({ chapterOrder: ids });
 
 test('keys changed on different sides both land, at any depth', () => {
   const base = { title: 'A', chapterTitles: { c1: 'One', c2: 'Two' }, n: 1 };
   const server = { title: 'B', chapterTitles: { c1: 'Uno', c2: 'Two' }, n: 1 };
   const offline = { title: 'A', chapterTitles: { c1: 'One', c2: 'Dos' }, n: 2 };
-  assert.deepEqual(mergeJson(base, server, offline), {
-    value: { title: 'B', chapterTitles: { c1: 'Uno', c2: 'Dos' }, n: 2 },
-    clashes: [],
-  });
+  assert.deepEqual(merge(base, server, offline), { title: 'B', chapterTitles: { c1: 'Uno', c2: 'Dos' }, n: 2 });
+  assert.deepEqual(merge({}, { m: { a: 1 } }, { m: { b: 2 } }), { m: { a: 1, b: 2 } }, 'an object added on both sides');
+  assert.deepEqual(merge({ a: 1, b: 2 }, { a: 1 }, { a: 1, b: 2, c: 3 }), { a: 1, c: 3 }, 'a key deleted on one side');
 });
 
-test('a same-key clash keeps the server value and lists both', () => {
-  const r = mergeJson({ t: { a: 1 } }, { t: { a: 2 } }, { t: { a: 3 } });
-  assert.deepEqual(r.value, { t: { a: 2 } });
-  assert.deepEqual(r.clashes, [{ key: ['t', 'a'], server: 2, offline: 3 }]);
+test('one value changed to different things is refused, a delete against an edit included', () => {
+  assert.equal(merge({ t: { a: 1 }, u: 1 }, { t: { a: 2 }, u: 1 }, { t: { a: 3 }, u: 2 }), null);
+  assert.equal(merge({ a: 1 }, {}, { a: 5 }), null);
+  assert.equal(merge({ a: 1 }, { a: 5 }, {}), null);
 });
 
-test('a key deleted on one side and unchanged on the other is deleted; deleted against changed is a clash', () => {
-  assert.deepEqual(mergeJson({ a: 1, b: 2 }, { a: 1 }, { a: 1, b: 2, c: 3 }).value, { a: 1, c: 3 });
-  const r = mergeJson({ a: 1 }, {}, { a: 5 });
-  assert.deepEqual(r.value, {});
-  assert.deepEqual(r.clashes, [{ key: ['a'], offline: 5 }]);
+test('the same value set on both sides is no clash, whatever the key order', () => {
+  assert.deepEqual(merge({ a: 1 }, { a: { x: 1, y: 2 } }, { a: { y: 2, x: 1 } }), { a: { x: 1, y: 2 } });
 });
 
-test('the same change on both sides is no clash, whatever the key order', () => {
-  assert.deepEqual(mergeJson({ a: 1 }, { a: { x: 1, y: 2 } }, { a: { y: 2, x: 1 } }), { value: { a: { x: 1, y: 2 } }, clashes: [] });
+test('a rule merges its own top-level key where both sides changed it, and nothing deeper', () => {
+  const rules = new Map<string, Rule>([['n', (_b, s) => ({ value: s })]]);
+  assert.deepEqual(merge({ n: 1, t: 1 }, { n: 2, t: 1 }, { n: 3, t: 2 }, rules), { n: 2, t: 2 });
+  assert.deepEqual(merge({ n: 1, t: 1 }, { n: 1, t: 2 }, { n: 3, t: 1 }, rules), { n: 3, t: 2 });
+  assert.equal(merge({ x: { n: 1 } }, { x: { n: 2 } }, { x: { n: 3 } }, rules), null);
+  assert.equal(merge({ n: 1 }, { n: 2 }, { n: 3 }, new Map([['n', () => null]])), null, 'a rule that does not apply');
 });
 
-test('objects added on both sides under one key merge key by key', () => {
-  assert.deepEqual(mergeJson({}, { m: { a: 1 } }, { m: { b: 2 } }), { value: { m: { a: 1, b: 2 } }, clashes: [] });
-});
-
-test('a list of strings merges as a list: two new chapters both stay in the order', () => {
-  const r = mergeJson({ chapterOrder: ['c1', 'c2'] }, { chapterOrder: ['c1', 'c2', 'c3'] }, { chapterOrder: ['c0', 'c1', 'c2', 'c4'] });
-  assert.deepEqual(r, { value: { chapterOrder: ['c0', 'c1', 'c2', 'c3', 'c4'] }, clashes: [] });
-});
-
-test('a list that clashes inside, or a list of objects, is one value', () => {
-  const words = mergeJson({ w: ['a', 'b'] }, { w: ['a', 'X'] }, { w: ['a', 'Y'] });
-  assert.deepEqual(words, { value: { w: ['a', 'X'] }, clashes: [{ key: ['w'], server: ['a', 'X'], offline: ['a', 'Y'] }] });
-  const objects = mergeJson({ s: [{ id: 1 }] }, { s: [{ id: 1 }, { id: 2 }] }, { s: [{ id: 1 }, { id: 3 }] });
-  assert.deepEqual(objects.value, { s: [{ id: 1 }, { id: 2 }] });
-  assert.equal(objects.clashes.length, 1);
+test('a list of ids merges where the changes stand apart, and is refused whole otherwise', () => {
+  assert.deepEqual(merge(order('c1', 'c2', 'c3'), order('c1', 'c2', 'c3', 'c4'), order('c0', 'c1', 'c2', 'c3')), order('c0', 'c1', 'c2', 'c3', 'c4'));
+  assert.equal(merge(order('c1'), order('c1', 'c2'), order('c1', 'c3')), null, 'a chapter added at the end on each side');
+  assert.equal(merge(order('c1', 'c2', 'c3', 'c4'), order('c2', 'c3', 'c4', 'c1'), order('c2', 'c3', 'c1', 'c4')), null, 'one chapter moved on both sides');
+  assert.equal(merge(order('c1', 'c2', 'c3'), order('c2', 'c3', 'c1'), order('c2', 'c1', 'c3', 'c9')), null, 'and one side adding a chapter as well');
+  assert.equal(merge({ s: [{ id: 1 }] }, { s: [{ id: 1 }, { id: 2 }] }, { s: [{ id: 0 }, { id: 1 }] }), null, 'a list of objects is one value');
+  assert.equal(merge({}, { l: ['a'] }, { l: ['b'] }), null, 'a list added on both sides');
 });
 
 test('text keeps the server copy\'s indent, trailing newline and key order, with offline-only keys after', () => {
@@ -61,24 +59,7 @@ test('a copy that does not parse cannot be merged', () => {
   assert.equal(mergeJsonText('{', '{"a":1}', '{"b":2}'), null);
 });
 
-test('a retry after a list merge keeps each new item once', () => {
-  const first = mergeJson({ o: ['c1'] }, { o: ['c1', 'c2'] }, { o: ['c1', 'c3'] }).value;
-  assert.deepEqual(first, { o: ['c1', 'c2', 'c3'] });
-  assert.deepEqual(mergeJson({ o: ['c1'] }, first, { o: ['c1', 'c3'] }), { value: { o: ['c1', 'c2', 'c3'] }, clashes: [] });
-});
-
 test('an offline __proto__ key is kept like any other key', () => {
-  const offline = JSON.parse('{"a":1,"__proto__":{"x":1}}');
-  const r = mergeJson({ a: 1 }, { a: 2 }, offline);
-  assert.equal(JSON.stringify(r.value), '{"a":2,"__proto__":{"x":1}}');
-  assert.equal(Object.getPrototypeOf(r.value), Object.prototype, 'the key is data, not a prototype');
-  const clash = mergeJson(JSON.parse('{"__proto__":1}'), JSON.parse('{"__proto__":2}'), JSON.parse('{"__proto__":3}'));
-  assert.deepEqual(clash.clashes, [{ key: ['__proto__'], server: 2, offline: 3 }]);
-  assert.equal(mergeJsonText('{"a":1}', '{"a":1}', '{"a":1,"__proto__":5}')?.text, '{"a":1,"__proto__":5}');
-});
-
-test('a retry whose list insert sits at the edge of the server\'s change keeps it once', () => {
-  const first = mergeJson({ o: ['c1', 'c2'] }, { o: ['c1', 'cX'] }, { o: ['c1', 'c4', 'c2'] }).value;
-  assert.deepEqual(first, { o: ['c1', 'c4', 'cX'] });
-  assert.deepEqual(mergeJson({ o: ['c1', 'c2'] }, first, { o: ['c1', 'c4', 'c2'] }).value, { o: ['c1', 'c4', 'cX'] });
+  assert.equal(mergeJsonText('{"a":1}', '{"a":2}', '{"a":1,"__proto__":{"x":1}}')?.text, '{"a":2,"__proto__":{"x":1}}');
+  assert.equal(mergeJsonText('{"__proto__":1}', '{"__proto__":2}', '{"__proto__":3}'), null);
 });

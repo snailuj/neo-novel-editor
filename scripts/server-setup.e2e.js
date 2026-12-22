@@ -120,7 +120,8 @@ async function main() {
         const ids = library.shelves[0].bookIds; return ids[ids.length - 1];
       })()`);
       let listed = [];
-      for (let i = 0; i < 100 && !listed.some((p) => p.startsWith(bookId + '/chapters/')); i++) { await tick(100); listed = hoard.tree.changes(0, 5000).changes.map((c) => c.path); }
+      const sent = () => listed.includes(bookId + '/book.json') && listed.some((p) => p.startsWith(bookId + '/chapters/'));
+      for (let i = 0; i < 100 && !sent(); i++) { await tick(100); listed = hoard.tree.changes(0, 5000).changes.map((c) => c.path); }
       assert.ok(listed.includes(bookId + '/book.json'), listed.join(', '));
       assert.ok(listed.some((p) => p.startsWith(bookId + '/chapters/')), listed.join(', '));
     });

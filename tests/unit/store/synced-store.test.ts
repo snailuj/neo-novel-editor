@@ -188,3 +188,60 @@ for (const sentFirst of [false, true]) {
   if (!sentFirst) assert.ok(!fs.readFileSync(path.join(h.dir, '.neo-sync', 'sync.log'), 'utf8').includes('sent Unsaved/'), 'nothing about the copy was sent');
   });
 }
+
+// Rule: the server keeps an Unsaved/ copy until it has the chapter that holds the same words.
+for (const ending of ['accepted', 'clash'] as const) {
+  test(`the server's Unsaved/ copy waits for its chapter, across a restart, and ${ending === 'clash' ? 'stays when the chapter clashes' : 'goes once the chapter is accepted'}`, async (t) => {
+    const { startServer, tempHoard } = await import('../server/support.ts');
+    const { createRemote } = await import('../../../src/store/sync/remote.ts');
+    const { client } = await startServer(t, tempHoard(t));
+    const { h, sync, store } = synced();
+    const real = createRemote({ url: client.url, device: 'a' });
+    sync.setRemote(real);
+    await store.open();
+    const book = await store.createBook({ title: 'Quit' });
+    await store.writeChapter(book.id, 'c1', '<p>one</p>', '');
+    await sync.tick();
+    const where = (await store.keepUnsaved(book.id, 'c1', '<p>one two</p>'))!;
+    await sync.tick();
+    const copy = `Unsaved/${path.basename(where)}`;
+    const chapter = `${book.id}/chapters/c1.html`;
+    assert.equal((await real.get(copy)) !== null, true, 'the copy reached the server');
+
+    // the server puts the chapter's send off, so the landed words are only here
+    const putsOff = { ...real, put: async (p: string, bytes: Uint8Array, base: string | null) => (p === chapter ? { ok: false as const, status: 429, code: 'unknown' } : real.put(p, bytes, base)) };
+    sync.setRemote(putsOff);
+    await store.writeChapter(book.id, 'c1', '<p>one two</p>', '<p>one</p>');
+    assert.equal(fs.existsSync(where), false, 'the save landed and the copy went here');
+    await sync.scan();
+    await store.writeChapter(book.id, 'c1', '<p>one two three</p>', '<p>one two</p>'); // typing goes on: the chapter's entry is now the later one
+    await sync.tick();
+    assert.ok(await real.get(copy), 'the server keeps the copy while the chapter waits');
+    await sync.stop();
+
+    const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, remote: putsOff });
+    await again.tick();
+    assert.ok(await real.get(copy), 'and after a restart');
+    let theirs: string | null = null;
+    if (ending === 'clash') {
+      const out = await real.put(chapter, Buffer.from('<p>from another device</p>'), (await real.get(chapter))!.version);
+      assert.ok(out.ok);
+      theirs = out.version;
+    }
+    // answered as stale here, since a server that merges (Clashes-Merge-By-Paragraph) could settle this one itself
+    again.setRemote(theirs === null ? real : { ...real, put: async (p, bytes, base) => (p === chapter ? { ok: false, status: 412, code: 'stale', version: theirs } : real.put(p, bytes, base)) });
+    await again.tick();
+    assert.deepEqual(again.pending(), []);
+    if (ending === 'clash') {
+      assert.deepEqual(again.clashes().map((c) => c.path), [chapter]);
+      assert.equal(Buffer.from((await real.get(copy))!.bytes).toString('utf8'), '<p>one two</p>');
+      assert.equal(fs.readFileSync(where, 'utf8'), '<p>one two</p>', 'and it is back here, so no later scan deletes it there');
+      await again.tick();
+      assert.ok(await real.get(copy));
+    } else {
+      assert.equal(await real.get(copy), null);
+      assert.equal(Buffer.from((await real.get(chapter))!.bytes).toString('utf8'), '<p>one two three</p>');
+    }
+    await again.stop();
+  });
+}

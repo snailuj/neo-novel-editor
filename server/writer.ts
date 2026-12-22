@@ -23,8 +23,7 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
     async write(file, bytes, base) {
       const p = rel(file);
       const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
-      // merge: false, so a device write that beat the store is refused and the op runs again on the new bytes.
-      const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who(), merge: false as const };
+      const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
       try {
         const { version } = await tree.put(p, Buffer.from(bytes), pre);
         noteWrite(p, version);

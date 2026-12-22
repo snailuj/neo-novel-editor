@@ -13,18 +13,31 @@ export type Op = 'put' | 'delete';
 /**
  * `base` on a delete: the server version the deleted file was based on, as known when it was
  * deleted. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
+ * `after` on a delete: another path that now holds the deleted file's words. The delete is not
+ * sent while that path has an entry of its own waiting.
  */
-export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null }
+export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null; after?: string }
 type Ack = { ack: string; upTo: number };
-/** `by`: a pull's line is written before the file, so it counts only once the file matches; a send's means the server has the bytes. */
-type Ver = { ver: string; version: string; id: number; by: 'pull' | 'send' };
-/** Written before a send goes out: if its reply is lost, a later stale answer naming this version is this device's own send. */
-type Sending = { sending: string; version: string; id: number };
+/**
+ * `by`: a pull's line is written before the file, so it counts only once the file matches; a send's
+ * means the server has the bytes. `upTo` on a send's: in the same step the open save ends and the
+ * entries it covered close. `version` null: the server has no such file.
+ */
+type Ver = { ver: string; version: string | null; id: number; by: 'pull' | 'send'; upTo?: number };
+/**
+ * A save on its way: one path, one base, one exact body, under one id (`key`, the Idempotency-Key).
+ * Its bytes are kept beside the journal under that id. Until a final answer it is the only save of
+ * its path that goes out. `upTo`: the entry whose bytes it holds.
+ */
+export interface OpenSave { key: string; version: string; base: string | null; upTo: number }
+type Sending = OpenSave & { sending: string; id: number };
+/** The open save of a path ended with nothing written on the server. */
+type Unsent = { unsent: string };
 /** The highest id ever used is kept in the emptied file, so ids keep rising after a compaction. */
 type Mark = { next: number };
 
 export interface Journal {
-  append(op: Op, p: string, base?: string | null): Entry;
+  append(op: Op, p: string, base?: string | null, after?: string): Entry;
   ack(p: string, upTo: number): void;
   /** The latest pending entry of each path, oldest path first. */
   pending(): Map<string, Entry>;
@@ -32,11 +45,16 @@ export interface Journal {
   /** Records that the local bytes of `p` are (or, for a pull, are about to be) the server's `version`. */
   seen(p: string, version: string, by: 'pull' | 'send'): void;
   /** The latest version line of each path read when the journal was opened, with its id. */
-  versions(): Map<string, { version: string; id: number; by: 'pull' | 'send' }>;
-  /** Records a send about to go out. */
-  sending(p: string, version: string): void;
-  /** Whether this device sent `version` of `p`, since the journal last compacted away its entries. */
-  sent(p: string, version: string): boolean;
+  versions(): Map<string, { version: string | null; id: number; by: 'pull' | 'send' }>;
+  /** Records a save about to go out. */
+  sending(p: string, save: OpenSave): void;
+  /** The save of `p` that has no final answer yet. */
+  openSave(p: string): OpenSave | undefined;
+  openSaves(): OpenSave[];
+  /** The open save landed: it ends, what it covered closes, and the file here is based on `version` (null: the server has it no more). */
+  landed(p: string, version: string | null, upTo: number): void;
+  /** The open save ended with nothing written. */
+  unsent(p: string): void;
   /** The file has grown well past what is pending: compact once the index holds every version line. */
   due(): boolean;
   /** The id the next line will take: lines from here on are newer than anything saved before. */
@@ -54,9 +72,12 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // only the latest entry of each path is kept: an ack closes it when its id is covered
   const entries = new Map<string, Entry>();
-  const versions = new Map<string, { version: string; id: number; by: 'pull' | 'send' }>();
-  const sends = new Map<string, Set<string>>();
-  const noteSend = (p: string, v: string) => { let s = sends.get(p); if (!s) sends.set(p, s = new Set()); s.add(v); };
+  const versions = new Map<string, { version: string | null; id: number; by: 'pull' | 'send' }>();
+  const saves = new Map<string, OpenSave>();
+  const close = (p: string, upTo: number) => {
+    if ((entries.get(p)?.id ?? Infinity) <= upTo) entries.delete(p);
+    if ((saves.get(p)?.upTo ?? Infinity) <= upTo) saves.delete(p);
+  };
   let lines = 0;
   let next = 1;
   let text = '';
@@ -64,7 +85,7 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   const raws = text.split('\n');
   raws.forEach((raw, i) => {
     if (raw.trim() === '') return;
-    let line: Entry | Ack | Mark | Ver | Sending;
+    let line: Entry | Ack | Mark | Ver | Sending | Unsent;
     try { line = JSON.parse(raw); } catch {
       // only the last line can be torn by a crash; one in the middle means damage worth hearing about
       log('sync journal', `dropped unreadable line ${i + 1} of ${raws.length}${i < raws.length - 1 ? ' (not the last)' : ''}`);
@@ -72,24 +93,27 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
     }
     lines += 1;
     if ('ack' in line) {
-      if ((entries.get(line.ack)?.id ?? Infinity) <= line.upTo) entries.delete(line.ack);
+      close(line.ack, line.upTo);
     } else if ('op' in line) {
       next = Math.max(next, line.id + 1);
       entries.delete(line.path); // keep insertion order = order of the latest write
       entries.set(line.path, line);
     } else if ('ver' in line) {
       next = Math.max(next, line.id + 1);
-      versions.set(line.ver, { version: line.version, id: line.id, by: line.by ?? 'send' });
+      versions.set(line.ver, { version: line.version, id: line.id, by: line.by });
+      if (line.upTo !== undefined) close(line.ver, line.upTo);
     } else if ('sending' in line) {
       next = Math.max(next, line.id + 1);
-      noteSend(line.sending, line.version);
+      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo });
+    } else if ('unsent' in line) {
+      saves.delete(line.unsent);
     } else if ('next' in line) next = Math.max(next, line.next);
   });
   // a torn last line has no newline: start the next append on a line of its own
   if (text !== '' && !text.endsWith('\n')) appendDurable(file, '\n');
 
   // many saves while offline, or many pulls while one path stays pending: keep the file near the size of what is pending
-  const big = () => lines > 1000 && lines > 4 * (entries.size + sends.size);
+  const big = () => lines > 1000 && lines > 4 * (entries.size + saves.size);
   /** An entry or ack may compact at once; a version line waits for the caller (`due`), whose index may not hold it yet. */
   function line(text: string, compactNow: boolean): void {
     appendDurable(file, text + '\n');
@@ -98,8 +122,8 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   }
 
   const journal: Journal = {
-    append(op, p, base) {
-      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString(), ...(base === undefined ? {} : { base }) };
+    append(op, p, base, after) {
+      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString(), ...(base === undefined ? {} : { base }), ...(after === undefined ? {} : { after }) };
       next += 1;
       entries.delete(p);
       entries.set(p, entry);
@@ -109,7 +133,7 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
     ack(p, upTo) {
       const entry = entries.get(p);
       if (!entry || entry.id > upTo) return;
-      entries.delete(p);
+      close(p, upTo);
       line(JSON.stringify({ ack: p, upTo } satisfies Ack), true);
     },
     seen(p, version, by) {
@@ -117,13 +141,24 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       next += 1;
       line(JSON.stringify({ ver: p, version, id, by } satisfies Ver), false);
     },
-    sending(p, version) {
+    sending(p, save) {
       const id = next;
       next += 1;
-      noteSend(p, version);
-      line(JSON.stringify({ sending: p, version, id } satisfies Sending), false);
+      saves.set(p, save);
+      line(JSON.stringify({ sending: p, ...save, id } satisfies Sending), false);
     },
-    sent: (p, version) => sends.get(p)?.has(version) ?? false,
+    openSave: (p) => saves.get(p),
+    openSaves: () => [...saves.values()],
+    landed(p, version, upTo) {
+      const id = next;
+      next += 1;
+      close(p, upTo);
+      line(JSON.stringify({ ver: p, version, id, by: 'send', upTo } satisfies Ver), false);
+    },
+    unsent(p) {
+      if (!saves.delete(p)) return;
+      line(JSON.stringify({ unsent: p } satisfies Unsent), false);
+    },
     due: big,
     versions: () => new Map(versions),
     nextId: () => next,
@@ -136,9 +171,7 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
     compact() {
       beforeCompact?.();
       versions.clear();
-      // a send's record outlives the compaction while its path is pending: its reply may be the one lost
-      for (const p of sends.keys()) if (!entries.has(p)) sends.delete(p);
-      const kept = [...sends].flatMap(([p, vs]) => [...vs].map((version) => JSON.stringify({ sending: p, version, id: next - 1 } satisfies Sending)));
+      const kept = [...saves].map(([p, save]) => JSON.stringify({ sending: p, ...save, id: next - 1 } satisfies Sending));
       const body = [JSON.stringify({ next } satisfies Mark), ...kept, ...[...entries.values()].map((e) => JSON.stringify(e))];
       writeFileDurable(file, body.join('\n') + '\n');
       lines = body.length;

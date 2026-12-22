@@ -25,7 +25,7 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // and the server answers it from its record instead of running it twice. A server from before
 // the keys ignores the header, and a lost answer there can still repeat the op.
 //
-// A send the server puts off (any refusal but a permanent one, or no answer) leaves that op at
+// A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
 // pull and the file sends go on.
 
@@ -35,25 +35,25 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'review.verdict', 'companion.quiet',
 ]);
 
-/** A server that does not serve this op: one from before Librarian-Moves-To-Server, or a channel it leaves to the device. */
-const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
-
-/** Refusals sending again cannot change: the ones #39 keeps under the key (isFinal, server/op-keys.ts), and those it answers before storing anything. */
-const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header', 'case_clash', 'path_conflict', 'exists']);
+/** A server that does not serve this op: one from before Librarian-Moves-To-Server, one not set up for ops (503 tool_unavailable), or a channel it leaves to the device. */
+const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || out.code === 'tool_unavailable' || (out.status === 404 && /^no route /.test(out.message ?? ''));
 
 /**
- * Every other failure leaves the op at the head of the queue to send again, always under the same
- * key: once a send may have reached the server, a new key could run the op twice, and #39 keeps
- * nothing for the answers below, so the same key runs it afresh. Pulls and file sends go on.
- * - The library server's own verdict that the op cannot run yet (`PUT_OFF_CODES`, and a
- *   `{ ok: false }` answer whose reason is in `RESULT_PUT_OFF`) counts as a put-off. After
- *   `PUT_OFF_TRIES` put-offs over at least `PUT_OFF_MS`, the op is refused like a permanent
- *   refusal: kept aside, recorded, and the queue moves on, so a stale op never blocks it for good.
- * - Anything else is waited out for as long as it lasts and never uses up a try: no answer, a
- *   5xx (rebase_in_progress included; remote.ts reports every 5xx as offline), and a 4xx that is
- *   not the server's verdict on this op (a proxy's 401, 403, 408 or 429).
+ * An error in the library server's own form is its verdict on the op, and final: sending again
+ * cannot change it, so the op is refused, kept aside and recorded, and the queue moves on. Only
+ * the codes in the two sets below pass, and leave the op at the head of the queue to send again.
+ * It always goes under the same key: once a send may have reached the server, a new key could run
+ * the op twice, and #39 keeps nothing under the key for these. Pulls and file sends go on.
+ * - `PUT_OFF_CODES`, and a `{ ok: false }` answer whose reason is in `RESULT_PUT_OFF`, count as
+ *   put-offs. After `PUT_OFF_TRIES` over at least `PUT_OFF_MS` the op is refused as well, so a
+ *   stale op, or one that breaks the server each time (internal), never blocks the queue for good.
+ * - `WAIT_CODES` say the server itself is stuck. They are waited out for as long as that lasts and
+ *   never use up a try. So is every answer that is not the library server's (no answer, a proxy's
+ *   error), which remote.ts throws as SyncOffline.
  */
-const PUT_OFF_CODES = new Set(['busy', 'stale']);
+const PUT_OFF_CODES = new Set(['busy', 'stale', 'internal']);
+const WAIT_CODES = new Set(['rebase_in_progress']);
+const isFinal = (out: Exclude<OpResult, { ok: true }>) => !PUT_OFF_CODES.has(out.code) && !WAIT_CODES.has(out.code);
 const PUT_OFF_TRIES = 20;
 /** `{ ok: false }` answers whose reason can change on a later send (#39 does not keep them under the key); any other reason is final. */
 const RESULT_PUT_OFF = new Set(['stale', 'held']);
@@ -183,7 +183,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // an answer of { ok: false } did nothing on the server: a refusal by another name
       const failed = out.ok ? failedResult(out.result) : null;
       const why = !out.ok ? `${out.status} ${out.code}` : failed;
-      if (!out.ok && !PERMANENT.has(out.code) && !PUT_OFF_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
+      if (!out.ok && WAIT_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
       if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
         const at = now();
         putOff(op, at);
@@ -215,7 +215,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key
       const key = randomUUID();
+      let sentAt: Map<string, string | null> | undefined;
       if (r && q.length === 0) {
+        sentAt = sync.versions();
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
           if (out.ok) {
@@ -224,13 +226,13 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           }
           // run here, and its files go up as files
           if (notServed(out)) return local(payload);
-          if (PERMANENT.has(out.code)) throw new OpRefused(channel, out);
+          if (isFinal(out)) throw new OpRefused(channel, out);
           // any other refusal: queued as if offline, under the same key, since the send may have reached the server
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
         }
       }
-      const { out, touched, mixed } = await sync.writeHeld(() => local(payload));
+      const { out, touched, mixed } = await sync.writeHeld(() => local(payload), sentAt);
       if (mixed.length) {
         // its change travels inside those files instead of as an op
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);

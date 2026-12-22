@@ -5,8 +5,12 @@
 export interface Change { path: string; version: string | null }
 export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
 export interface Refused { ok: false; status: number; code: string; version?: string | null }
-/** `merged`: the server merged a stale send with its copy (Clashes-Merge-By-Paragraph), so its bytes are not the ones sent. */
-export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | Refused;
+/**
+ * `merged`: the save is in, but the server's file is not the bytes sent: it merged them with its copy
+ * (Clashes-Merge-By-Paragraph), or this is a repeat and the file changed since. `version` null, only
+ * then: the save went in and the file is gone since.
+ */
+export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
 export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
 
@@ -16,10 +20,18 @@ export interface Remote {
   changes(since: number, limit?: number): Promise<ChangesPage>;
   /** null when the server has no such file. */
   get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
-  /** `base` null creates (If-None-Match: *). */
-  put(p: string, bytes: Uint8Array, base: string | null): Promise<PutResult>;
+  /**
+   * `base` null creates (If-None-Match: *). `key` goes as the Idempotency-Key: a save sent again
+   * under its key, with the same base and bytes, is the same save. A server from before the keys
+   * ignores it. Any answer that is not the library server's own throws SyncOffline.
+   */
+  put(p: string, bytes: Uint8Array, base: string | null, key?: string): Promise<PutResult>;
   remove(p: string, base: string): Promise<RemoveResult>;
-  /** A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). */
+  /**
+   * A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). A refusal,
+   * a 5xx included, comes back as a value only in the library server's own form, `{ code, message }`
+   * (server/errors.ts); any other failed answer came from something in between and throws SyncOffline.
+   */
   /** `key` goes as the Idempotency-Key header: a server that answered it already answers the same again, and does not run the op twice. */
   op(channel: string, payload: unknown, key?: string): Promise<OpResult>;
 }
@@ -38,12 +50,15 @@ export interface RemoteOptions {
   fetch?: typeof fetch;
 }
 
+/** What a gateway says of the connection, the sign-in or the rate: the library server answers none of these. */
+const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
+
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
 export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
   const base = url.replace(/\/+$/, '');
 
-  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string> } = {}): Promise<Response> {
+  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string>; answers5xx?: boolean } = {}): Promise<Response> {
     let res: Response;
     try {
       res = await fetchFn(base + route, {
@@ -55,7 +70,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
     }
-    if (res.status >= 500) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
+    if (res.status >= 500 && !init.answers5xx) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
     return res;
   }
 
@@ -91,26 +106,35 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     },
     async get(p) {
       const res = await call('GET', filePath(p));
-      if (res.status === 404) { await res.body?.cancel(); return null; }
+      // only the library server's own word that the file is gone: a proxy's 404 page is no reason to delete it here
+      if (res.status === 404 && (await refused(res)).code === 'not_found') return null;
       if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
       const version = (res.headers.get('etag') ?? '').replace(/^"|"$/g, '');
       return { bytes: new Uint8Array(await res.arrayBuffer()), version };
     },
-    async put(p, bytes, baseVersion) {
+    async put(p, bytes, baseVersion, key) {
       const res = await call('PUT', filePath(p), {
         body: bytes,
-        headers: { 'Content-Type': 'application/octet-stream', ...(baseVersion === null ? { 'If-None-Match': '*' } : { 'If-Match': `"${baseVersion}"` }) },
+        headers: { 'Content-Type': 'application/octet-stream', ...(key === undefined ? {} : { 'Idempotency-Key': key }), ...(baseVersion === null ? { 'If-None-Match': '*' } : { 'If-Match': `"${baseVersion}"` }) },
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);
-      return { ok: true, version: String(body.version), seq: Number(body.seq), ...(body.merged === true ? { merged: true } : {}) };
+      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true };
+      if (typeof body?.seq !== 'number' || typeof body.version !== 'string') throw new SyncOffline(`PUT ${p}: a ${res.status} that is not the library server's answer`);
+      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}) };
     },
     async op(channel, payload, key) {
       const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {
         body: new TextEncoder().encode(JSON.stringify(payload ?? null)),
+        answers5xx: true,
         headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
       });
-      if (!ok(res)) return refused(res);
+      if (!ok(res)) {
+        const out = await refused(res);
+        const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
+        if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`);
+        return out;
+      }
       const body = await json(res);
       return { ok: true, result: body.result ?? null, seq: Number(body.seq) };
     },

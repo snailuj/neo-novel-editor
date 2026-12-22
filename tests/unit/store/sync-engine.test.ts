@@ -430,6 +430,25 @@ test('a write through the store during a merged send outlives the merged file', 
   assert.ok(a.sync.pending().includes('c.html') || /<p>newer<\/p>/.test((await serverFiles(client))['c.html']), 'the newer words are pending or on the server');
 });
 
+// Rule: the server has the words of a send it merged, so a newer write goes up based on that send and not on the version before it, or those words would be merged in twice.
+test('a newer write after a merged send is sent on the bytes the server merged', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { blobId } = await import('../../../src/store/sync/blob.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  const bases: (string | null)[] = [];
+  let once = false;
+  const merges = merging(real, async (p) => { if (!once) { once = true; await a.write(p, '<p>one</p><p>mine, and more</p>'); } });
+  a.sync.setRemote(wrapped(merges, { put: (p, bytes, base) => { bases.push(base); return merges.put(p, bytes, base); } }));
+  await a.write('c.html', '<p>one</p><p>mine</p>');
+  await a.sync.tick();
+  assert.deepEqual(bases, [blobId(Buffer.from('<p>one</p>')), blobId(Buffer.from('<p>one</p><p>mine</p>'))]);
+  assert.deepEqual(a.sync.pending(), []);
+});
+
 test('an edit made outside the store during a merged send outlives the merged file', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
   const { createRemote } = await import('../../../src/store/sync/remote.ts');
@@ -640,6 +659,25 @@ test('an edit after a crash that lost a send\'s reply goes up with no clash', as
   await again.tick();
   assert.deepEqual(again.clashes(), []);
   assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+});
+
+// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a stale answer is a clash whatever version it names.
+test('words another device restored to an earlier send of this device are not taken out by a stale save', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('c.html', '<p>one restored</p>');
+  await a.sync.tick();
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  await b.sync.tick();
+  await b.write('c.html', '<p>one restored</p>');
+  await b.sync.tick();
+  await a.write('c.html', '<p>one</p><p>mine</p>');
+  await a.sync.tick();
+  assert.equal((await serverFiles(client))['c.html'], '<p>one restored</p>');
+  const kept = a.sync.clashes().map((c) => fs.readFileSync(path.join(a.root, ...c.kept!.split('/')), 'utf8'));
+  assert.deepEqual(kept, ['<p>one</p><p>mine</p>']);
 });
 
 test('an edit after a crash between a pull\'s write and its version line goes up with no clash', async (t) => {
