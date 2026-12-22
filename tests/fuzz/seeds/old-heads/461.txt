@@ -1,0 +1,57 @@
+1. A write [create +wA1p,wA2r library.json]
+2. A write [create +wA3j,wA4k,wA5t,wA6p book-b/book.json]
+3. A write [create +wA7m,wA8k,wA9p,wA10r,wA11x,wA12j book-a/chapters/c2.html]
+4. A write [create +wA13k,wA14c,wA15s,wA16c wiki/Harbour.html]
+5. settle
+6. O pushes a change of book-a/chapters/c2.html to the remote [insert p block 1 +wO17b]
+7. O pushes a change of library.json to the remote [set key title +wO18n,wO19j]
+8. B write [append to div block 1 +wB20m,wB21v book-a/chapters/c2.html]
+9. a rebase sticks (by-hand) on book-a/chapters/c2.html [A: append to p block 0 +wA22x, O: append to p block 0 +wO23d]
+10. A writes and ticks while the server is stuck [insert text block 0 +wA24b book-a/chapters/c2.html]
+11. B writes and ticks while the server is stuck [append to div block 1 +wB25r,wB26f,wB27g book-a/chapters/c2.html]
+12. A writes and ticks while the server is stuck [insert li 0 in ol block 1 +wA28p wiki/Harbour.html]
+13. a person aborts the stuck rebase, restarts the server and the server syncs [it said: a rebase is in progress in the clone]
+14. A sends with its put held after the server while the file is written from outside NEO, after B sent a change of it [add list item 0 +wB29h library.json] [set key blurb +wA30v,wA31d,wA32q library.json] [held library.json] [add list item 1 +wA33r library.json]
+15. settle
+16. B write [create +wB34g,wB35d book-a/book.json]
+17. A tick then save
+18. O pushes a change of book-a/chapters/c1.html to the remote [create +wO36c,wO37f,wO38z,wO39h,wO40g,wO41r,wO42q,wO43x]
+19. A tick then save
+20. A tick
+21. B fault=slow adds a mark mB44b to book-b/c1
+22. A goes offline
+23. A goes offline to mark and reply in book-b/c1 while B marks it
+24. A offline adds a mark mA45g to book-b/c1
+25. A offline replies rA46v to mark mA45g in book-b/c1
+26. B adds a mark mB47v to book-b/c1
+27. A comes back and sends its queue
+28. the server syncs with its remote [conflict]
+29. A write [add list item 0 +wA48x library.json]
+30. B write [delete key title book-b/book.json]
+31. B tick then save
+32. O pushes a change of book-b/chapters/c1.html to the remote [create +wO49h,wO50x,wO51k,wO52z,wO53q,wO54k,wO55t]
+33. settle
+34. A crashes between a file write and its journal line, and restarts [create +wA56x,wA57z notes.md]
+35. B tick fault=crash-after@0 then save [B crashed]
+36. B goes offline
+37. A online, write then tick with a write while the first put is held after the server then save [append to line block 1 +wA58h,wA59c notes.md] [held notes.md] [insert line block 1 +wA60x,wA61d notes.md]
+38. B write [create +wB62p,wB63k,wB64g,wB65s,wB66h,wB67r,wB68t notes.md]
+39. A tick
+40. B write [insert ul block 3 +wB69s book-a/chapters/c2.html]
+41. B tick then save
+42. A goes offline
+43. A tick fault=drop-after@4
+44. B write [insert blank paragraph 0 book-a/chapters/c2.html]
+45. A write [insert line block 3 +wA70v notes.md]
+46. B tick
+47. A goes online
+48. settle
+
+seed 461: FAILED in 5.5 s
+violation: Lost-Words step 15: wA24b, written to book-a/chapters/c2.html
+violation: Lost-Words step 15: wA28p, written to wiki/Harbour.html
+violation: Lost-Words step 15: wA33r, written to library.json
+violation: Doubled-Marks step 33: mB44b stands more than once, first in .neo/book-b/chapters/c1.json
+violation: Reply-On-Wrong-Mark step 33: rA46v, written for mA45g, sits on another mark in .neo/book-b/chapters/c1.json
+counts {"written":66,"removed":4,"onPage":33,"keptOnServer":0,"keptOnDeviceOnly":7,"lost":3,"keptInOrigin":19,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":2,"stale":1,"mergeRefused":0,"clashRecords":1,"lostRequests":0,"lostReplies":0,"slowAnswers":1,"refusedStuck":1,"crashes":2,"restarts":0,"idles":0,"interleaved":1,"clashSteps":0,"outsideWrites":1,"marksAdded":3,"replies":1,"opsRefused":0,"opRaces":0,"syncs":1,"originCommits":5,"stuck":1,"stuckWrites":3}

@@ -1,0 +1,73 @@
+1. A write [create +wA1v,wA2f,wA3t wiki/Harbour.html]
+2. A write [create +wA4g,wA5v,wA6x book-b/book.json]
+3. A write [create +wA7h,wA8s,wA9v,wA10v,wA11n,wA12c,wA13r book-b/chapters/c1.html]
+4. A write [create +wA14p,wA15c book-a/book.json]
+5. settle
+6. B tick fault=crash-after@1 then save
+7. A write [append to text block 2 +wA16m book-b/chapters/c1.html]
+8. A write [create +wA17h,wA18b,wA19g book-a/chapters/c1.html]
+9. B crashes between a file write and its journal line, and restarts [append to p block 0 +wB20f,wB21h wiki/Harbour.html]
+10. B fault=drop-after adds a mark mB22v to book-a/c1
+11. A tick then save
+12. settle
+13. A write [create +wA23j,wA24h,wA25z,wA26n,wA27f,wA28p notes.md]
+14. B saves its index
+15. O pushes a change of book-a/book.json to the remote [delete key title]
+16. B tick then save
+17. A tick then save
+18. B write [append to text block 1 +wB29r,wB30d,wB31q wiki/Harbour.html]
+19. B goes offline to mark and reply in book-a/c2 while A marks it
+20. B offline adds a mark mB32r to book-a/c2
+21. B offline replies rB33t to mark mB32r in book-a/c2
+22. A adds a mark mA34k to book-a/c2
+23. B comes back and sends its queue
+24. A tick then save
+25. A online, write then tick with a write while the first put is held before the server [remove list item 0 book-b/book.json] [held book-b/book.json] [append to p block 1 +wA35r,wA36j,wA37x book-b/chapters/c1.html]
+26. O pushes a change of book-a/chapters/c1.html to the remote [delete text block 0]
+27. B write [remove list item 0 book-b/book.json]
+28. A sends with its put held after the server while the file is written from outside NEO, after B sent a change of it [create +wB38n,wB39t library.json] [create +wA40q,wA41x library.json] [held library.json] [remove list item 0 library.json]
+29. settle
+30. A write [insert line block 3 +wA42r,wA43k notes.md]
+31. A write [create +wA44s,wA45h,wA46g,wA47m,wA48m,wA49k,wA50d book-a/chapters/c2.html]
+32. A saves its index
+33. B goes offline
+34. B offline replies rB51x to mark mB32r in book-a/c2
+35. server idle commit
+36. the server syncs with its remote [ok]
+37. same-block clash on book-a/chapters/c1.html [A: append to p block 0 +wA52f,wA53h,wA54c, B: delete p block 0]
+38. settle
+39. the server holds B's mark op on book-b/c1 between read and write while A sends that sidecar
+40. B adds a mark mB55c to book-b/c1 [A sent mark mA56m]
+41. B write [delete line block 1 notes.md]
+42. B adds a mark mB57f to book-a/c1
+43. A tick then save
+44. A write [delete key title book-b/book.json]
+45. B write [set key blurb +wB58p book-a/book.json]
+46. A tick
+47. A tick fault=drop-before@2
+48. A fault=slow adds a mark mA59z to book-a/c2
+49. the server syncs with its remote [ok]
+50. A write [delete p block 0 book-a/chapters/c1.html]
+51. settle
+52. server restarts
+53. A write [delete line block 1 notes.md]
+54. B saves its index
+55. B crashes between a file write and its journal line, and restarts [delete div block 1 book-a/chapters/c2.html]
+56. A replies rA60v to mark mA59z in book-a/c2
+57. A crashes between a file write and its journal line, and restarts [insert blank paragraph 0 book-a/chapters/c2.html]
+58. server restarts
+59. A write [insert p block 2 +wA61h,wA62s wiki/Harbour.html]
+60. B write [append to line block 0 +wB63t,wB64s notes.md]
+61. A goes offline
+62. A saves its index
+63. settle
+
+seed 237: FAILED in 6.5 s
+violation: Lost-Words step 12: wB20f, written to wiki/Harbour.html
+violation: Lost-Words step 12: wB21h, written to wiki/Harbour.html
+violation: Doubled-Marks step 12: mB22v stands more than once, first in .neo/book-a/chapters/c1.json
+violation: Reply-On-Wrong-Mark step 29: rB33t, written for mB32r, sits on another mark in .neo/book-a/chapters/c2.json
+violation: Lost-Marks step 51: mA56m, made in .neo/book-b/chapters/c1.json
+violation: Doubled-Marks step 51: mA59z stands more than once, first in .neo/book-a/chapters/c2.json
+counts {"written":54,"removed":16,"onPage":35,"keptOnServer":0,"keptOnDeviceOnly":1,"lost":2,"keptInOrigin":0,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":2,"stale":2,"mergeRefused":0,"clashRecords":2,"lostRequests":0,"lostReplies":1,"slowAnswers":1,"refusedStuck":0,"crashes":3,"restarts":2,"idles":1,"interleaved":1,"clashSteps":1,"outsideWrites":1,"marksAdded":6,"replies":3,"opsRefused":0,"opRaces":1,"syncs":2,"originCommits":2,"stuck":0,"stuckWrites":0}

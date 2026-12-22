@@ -1,0 +1,82 @@
+1. A write [create +wA1b,wA2z,wA3r book-b/chapters/c1.html]
+2. A write [create +wA4f,wA5h,wA6p,wA7h,wA8h,wA9g,wA10g,wA11j,wA12b,wA13f book-a/chapters/c2.html]
+3. A write [create +wA14p,wA15n library.json]
+4. settle
+5. B sends with its put held after the server while the file is written from outside NEO, after A sent a change of it [delete p block 3 book-a/chapters/c2.html] [insert div block 1 +wB16c,wB17n book-a/chapters/c2.html] [held book-a/chapters/c2.html] [append to p block 2 +wB18f,wB19m book-a/chapters/c2.html]
+6. settle
+7. A crashes without saving its index, and restarts
+8. A write [create +wA20b,wA21r,wA22d,wA23f,wA24x,wA25c wiki/Harbour.html]
+9. A tick fault=drop-after@4 then save
+10. A crashes without saving its index, and restarts
+11. A write [add list item 1 +wA26n library.json]
+12. O pushes a change of book-b/chapters/c1.html to the remote [insert p block 2 +wO27f,wO28x]
+13. B saves its index
+14. A fault=slow adds a mark mA29v to book-a/c1
+15. B write [set key title +wB30m,wB31r library.json]
+16. server idle commit
+17. server idle commit
+18. A tick fault=drop-after@5 then save
+19. B goes offline
+20. the server syncs with its remote [ok]
+21. B write [create +wB32q,wB33d book-b/book.json]
+22. A tick
+23. A tick fault=drop-after@1 then save
+24. B goes online
+25. A write [create +wA34h,wA35q,wA36z book-a/book.json]
+26. A sends with its put held before the server while the file is written from outside NEO, after B sent a change of it [add list item 1 +wB37p library.json] [set key blurb +wA38c library.json] [held library.json] [add list item 1 +wA39c library.json]
+27. settle
+28. A write [set key title +wA40f,wA41k,wA42p library.json]
+29. same-block clash on library.json [A: append to key title +wA43g,wA44j,wA45k, B: append to key title +wB46h,wB47s,wB48k]
+30. settle
+31. A goes offline to mark and reply in book-a/c2 while B marks it
+32. A offline adds a mark mA49q to book-a/c2
+33. A offline replies rA50g to mark mA49q in book-a/c2
+34. B adds a mark mB51f to book-a/c2
+35. A comes back and sends its queue
+36. B write [create +wB52z,wB53t,wB54b,wB55b,wB56j,wB57v,wB58b,wB59f,wB60c notes.md]
+37. B online, write then tick with a write while the first put is held before the server fault=drop-after@2 then save [insert blank paragraph 2 book-a/chapters/c2.html] [held notes.md] [delete file library.json]
+38. B tick then save
+39. B write [delete p block 0 book-b/chapters/c1.html]
+40. B write [add list item 0 +wB61p book-b/book.json]
+41. A write [delete file book-b/book.json]
+42. A write [append to p block 3 +wA62q,wA63g,wA64s book-a/chapters/c2.html]
+43. A online, write then tick with a write while the first put is held before the server [insert p block 2 +wA65g,wA66h wiki/Harbour.html] [held book-a/chapters/c2.html] [delete div block 1 book-a/chapters/c2.html]
+44. A write [delete h2 block 3 wiki/Harbour.html]
+45. B write [create +wB67j,wB68s,wB69d book-a/chapters/c1.html]
+46. A write [delete div block 1 book-a/chapters/c2.html]
+47. B adds a mark mB70j to book-a/c1
+48. the server syncs with its remote [ok]
+49. A replies rA71z to mark mB51f in book-a/c2
+50. the server syncs with its remote [ok]
+51. B tick fault=drop-after@4
+52. B replies rB72q to mark mA29v in book-a/c1
+53. server restarts
+54. A tick fault=drop-before@2 then save
+55. A tick then save
+56. A tick fault=crash-after@3 then save
+57. same-block clash on book-a/chapters/c1.html [A: append to text block 1 +wA73f,wA74c,wA75r, B: delete text block 1]
+58. settle
+59. A write [append to p block 2 +wA76f book-a/chapters/c2.html]
+60. B write [append to line block 1 +wB77k,wB78c,wB79f notes.md]
+61. the server syncs with its remote [ok]
+62. A adds a mark mA80t to book-b/c1
+63. B fault=drop-before replies rB81f to mark mB70j in book-a/c1
+64. B tick fault=drop-after@0 then save
+65. B online, write then tick with a write while the first put is held before the server fault=drop-before@0 [append to p block 2 +wB82f,wB83z book-a/chapters/c2.html] [no put]
+66. B write [add list item 1 +wB84n book-a/book.json]
+67. B write [add list item 0 +wB85v book-a/book.json]
+68. A write [delete p block 3 book-a/chapters/c2.html]
+69. B tick fault=drop-after@5 then save
+70. A write [insert p block 1 +wA86x book-a/chapters/c2.html]
+71. B tick then save
+72. settle
+
+seed 414: FAILED in 8.3 s
+violation: Lost-Words step 6: wB18f, written to book-a/chapters/c2.html
+violation: Lost-Words step 6: wB19m, written to book-a/chapters/c2.html
+violation: Lost-Words step 27: wA39c, written to library.json
+violation: Doubled-Marks step 27: mA29v stands more than once, first in .neo/book-a/chapters/c1.json
+violation: Reply-On-Wrong-Mark step 58: rA50g, written for mA49q, sits on another mark in .neo/book-a/chapters/c2.json
+violation: Doubled-Marks step 72: rB81f stands more than once, first in .neo/book-a/chapters/c1.json
+counts {"written":77,"removed":29,"onPage":40,"keptOnServer":5,"keptOnDeviceOnly":0,"lost":3,"keptInOrigin":0,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":8,"stale":1,"mergeRefused":0,"clashRecords":0,"lostRequests":3,"lostReplies":4,"slowAnswers":1,"refusedStuck":0,"crashes":2,"restarts":1,"idles":2,"interleaved":2,"clashSteps":2,"outsideWrites":2,"marksAdded":5,"replies":4,"opsRefused":0,"opRaces":0,"syncs":4,"originCommits":1,"stuck":0,"stuckWrites":0}

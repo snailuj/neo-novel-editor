@@ -1,0 +1,39 @@
+1. A write [create +wA1f,wA2q,wA3v,wA4p book-a/book.json]
+2. A write [create +wA5f,wA6s,wA7t notes.md]
+3. A write [create +wA8z,wA9f,wA10r,wA11g,wA12d wiki/Harbour.html]
+4. A write [create +wA13d,wA14n,wA15s book-b/chapters/c1.html]
+5. settle
+6. B tick fault=crash-after@0 then save [B crashed]
+7. A goes offline to mark and reply in book-a/c1 while B marks it
+8. A offline adds a mark mA16f to book-a/c1
+9. A offline replies rA17r to mark mA16f in book-a/c1
+10. B adds a mark mB18f to book-a/c1
+11. A comes back and sends its queue
+12. settle
+13. B crashes without saving its index, and restarts
+14. B write [create +wB19v,wB20f,wB21q book-b/book.json]
+15. B write [create +wB22h,wB23s,wB24x,wB25x,wB26p,wB27d,wB28s book-a/chapters/c1.html]
+16. B tick
+17. B tick fault=drop-after@1
+18. A write [create +wA29q,wA30h,wA31z library.json]
+19. settle
+20. B goes offline
+21. B tick then save
+22. A write [create +wA32c,wA33t,wA34k,wA35h book-a/chapters/c2.html]
+23. B online, write then tick with a write while the first put is held before the server then save [remove list item 0 book-a/book.json] [held book-a/book.json] [set key blurb +wB36d,wB37g,wB38r book-a/book.json]
+24. A tick then save
+25. A tick then save
+26. B write [remove list item 0 library.json]
+27. A write [set key blurb +wA39d book-a/book.json]
+28. the server syncs with its remote [ok]
+29. B sends with its put held after the server while the file is written from outside NEO, after A sent a change of it [add list item 0 +wA40k book-a/book.json] [set key blurb +wB41n,wB42x book-a/book.json] [held book-a/book.json] [set key blurb +wB43d,wB44r,wB45d book-a/book.json]
+30. settle
+31. settle
+
+seed 35: FAILED in 5.2 s
+violation: Reply-On-Wrong-Mark step 12: rA17r, written for mA16f, sits on another mark in .neo/book-a/chapters/c1.json
+violation: Lost-Words step 30: wB43d, written to book-a/book.json
+violation: Lost-Words step 30: wB44r, written to book-a/book.json
+violation: Lost-Words step 30: wB45d, written to book-a/book.json
+counts {"written":42,"removed":8,"onPage":31,"keptOnServer":0,"keptOnDeviceOnly":0,"lost":3,"keptInOrigin":0,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":1,"stale":0,"mergeRefused":0,"clashRecords":0,"lostRequests":0,"lostReplies":0,"slowAnswers":0,"refusedStuck":0,"crashes":2,"restarts":0,"idles":0,"interleaved":1,"clashSteps":0,"outsideWrites":1,"marksAdded":2,"replies":1,"opsRefused":0,"opRaces":0,"syncs":1,"originCommits":0,"stuck":0,"stuckWrites":0}

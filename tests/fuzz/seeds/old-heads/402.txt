@@ -1,0 +1,60 @@
+1. A write [create +wA1t,wA2c,wA3v,wA4g,wA5h,wA6t book-b/chapters/c1.html]
+2. A write [create +wA7h,wA8p,wA9n,wA10d,wA11g,wA12t notes.md]
+3. A write [create +wA13p,wA14s,wA15v,wA16t,wA17k book-a/chapters/c2.html]
+4. A write [create +wA18d,wA19r,wA20b book-b/book.json]
+5. A write [create +wA21x,wA22d,wA23g,wA24c,wA25r,wA26n wiki/Harbour.html]
+6. settle
+7. A write [delete h2 block 1 book-b/chapters/c1.html]
+8. B fault=slow adds a mark mB27m to book-a/c2
+9. A write [create +wA28h,wA29s,wA30b,wA31k library.json]
+10. settle
+11. the server syncs with its remote [ok]
+12. A adds a mark mA32k to book-b/c1
+13. A tick fault=crash-after@3 then save
+14. B goes offline
+15. B goes offline to mark and reply in book-a/c1 while A marks it
+16. B offline adds a mark mB33g to book-a/c1
+17. B offline replies rB34j to mark mB33g in book-a/c1
+18. A adds a mark mA35x to book-a/c1
+19. B comes back and sends its queue
+20. B fault=slow adds a mark mB36j to book-a/c1
+21. B write [set key blurb +wB37t,wB38q,wB39c library.json]
+22. B tick fault=drop-after@0 then save
+23. B write [delete key title book-b/book.json]
+24. A tick then save
+25. B adds a mark mB40s to book-b/c1
+26. A tick fault=crash-after@2 then save
+27. A write [set key note +wA41z book-b/book.json]
+28. A write [add list item 0 +wA42r book-b/book.json]
+29. A write [set key blurb +wA43n,wA44x,wA45d book-b/book.json]
+30. A write [set key title +wA46n,wA47j,wA48c library.json]
+31. B tick fault=slow@0 then save
+32. settle
+33. B crashes between a file write and its journal line, and restarts [insert p block 1 +wB49k book-a/chapters/c2.html]
+34. the server syncs with its remote [ok]
+35. A tick
+36. A write [add list item 0 +wA50j book-b/book.json]
+37. server idle commit
+38. server restarts
+39. settle
+40. B goes offline
+41. A goes offline
+42. A offline replies rA51m to mark mB33g in book-a/c1
+43. A sends with its put held after the server while the file is written from outside NEO, after B sent a change of it [remove list item 0 library.json] [add list item 0 +wA52s library.json] [held library.json] [add list item 2 +wA53z library.json]
+44. settle
+45. A goes offline to mark and reply in book-a/c1 while B marks it
+46. A offline adds a mark mA54b to book-a/c1
+47. A offline replies rA55f to mark mA54b in book-a/c1
+48. B adds a mark mB56x to book-a/c1
+49. A comes back and sends its queue
+50. A tick then save
+51. settle
+
+seed 402: FAILED in 6.3 s
+violation: Doubled-Marks step 10: mB27m stands more than once, first in .neo/book-a/chapters/c2.json
+violation: Doubled-Marks step 32: mB36j stands more than once, first in .neo/book-a/chapters/c1.json
+violation: Reply-On-Wrong-Mark step 32: rB34j, written for mB33g, sits on another mark in .neo/book-a/chapters/c1.json
+violation: Lost-Words step 44: wA53z, written to library.json
+violation: Reply-On-Wrong-Mark step 51: rA55f, written for mA54b, sits on another mark in .neo/book-a/chapters/c1.json
+counts {"written":45,"removed":9,"onPage":35,"keptOnServer":0,"keptOnDeviceOnly":0,"lost":1,"keptInOrigin":0,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":2,"stale":0,"mergeRefused":0,"clashRecords":0,"lostRequests":0,"lostReplies":1,"slowAnswers":3,"refusedStuck":0,"crashes":1,"restarts":1,"idles":1,"interleaved":0,"clashSteps":0,"outsideWrites":1,"marksAdded":8,"replies":3,"opsRefused":0,"opRaces":0,"syncs":2,"originCommits":0,"stuck":0,"stuckWrites":0}

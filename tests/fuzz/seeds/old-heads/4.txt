@@ -1,0 +1,93 @@
+1. A write [create +wA1s,wA2j,wA3s,wA4k,wA5m,wA6s,wA7z,wA8m,wA9j,wA10s,wA11m,wA12b book-a/chapters/c2.html]
+2. A write [create +wA13c,wA14t,wA15k,wA16c,wA17q,wA18d,wA19z book-a/chapters/c1.html]
+3. A write [create +wA20x,wA21j,wA22f,wA23q library.json]
+4. settle
+5. the server holds B's mark op on book-a/c2 between read and write while A sends that sidecar
+6. B adds a mark mB24z to book-a/c2 [A sent mark mA25h]
+7. same-block clash on book-b/chapters/c1.html [create +wA26n,wA27c,wA28m,wA29q,wA30h,wA31r,wA32z book-b/chapters/c1.html] [A: append to div block 3 +wA33z, B: append to div block 3 +wB34z,wB35x]
+8. settle
+9. A write [create +wA36x,wA37x book-a/book.json]
+10. A crashes between a file write and its journal line, and restarts [create +wA38s,wA39p,wA40c,wA41q,wA42v,wA43h,wA44j,wA45z,wA46x,wA47k,wA48x,wA49n,wA50b,wA51x,wA52q wiki/Harbour.html]
+11. A online, write then tick with a write while the first put is held before the server then save [create +wA53s,wA54c book-b/book.json] [held book-a/book.json] [set key note +wA55d,wA56v book-a/book.json]
+12. B tick
+13. the server holds A's mark op on book-a/c2 between read and write while B sends that sidecar
+14. A adds a mark mA57n to book-a/c2 [B sent mark mB58p]
+15. A tick then save
+16. B crashes without saving its index, and restarts
+17. B write [create +wB59j,wB60k,wB61j,wB62n,wB63m,wB64q,wB65k notes.md]
+18. A adds a mark mA66c to book-a/c2
+19. A write [append to li 0 of ol block 1 +wA67d,wA68s,wA69q book-a/chapters/c2.html]
+20. A write [delete key title library.json]
+21. B write [add list item 1 +wB70q book-a/book.json]
+22. server idle commit
+23. B sends with its put held after the server while the file is written from outside NEO [append to p block 1 +wB71f,wB72r,wB73t book-a/chapters/c1.html] [held book-a/chapters/c1.html] [insert p block 3 +wB74g,wB75j book-a/chapters/c1.html]
+24. settle
+25. A tick fault=crash-after@3 then save
+26. B replies rB76t to mark mA66c in book-a/c2
+27. same-block clash on book-a/chapters/c1.html [A: delete p block 2, B: append to p block 2 +wB77m]
+28. settle
+29. A tick
+30. B write [insert p block 1 +wB78z,wB79c,wB80s wiki/Harbour.html]
+31. same-block clash on book-b/chapters/c1.html [A: append to div block 1 +wA81r,wA82v, B: append to div block 1 +wB83m]
+32. settle
+33. a rebase sticks (by-hand) on library.json [B: append to key tags +wB84v, O: append to key tags +wO85r]
+34. B writes and ticks while the server is stuck [delete file library.json]
+35. A writes and ticks while the server is stuck [insert blank paragraph 2 wiki/Harbour.html]
+36. A writes and ticks while the server is stuck [insert p block 4 +wA86p,wA87r book-b/chapters/c1.html]
+37. B write [create +wB88h,wB89x,wB90m,wB91p library.json]
+38. the server syncs with its remote [rebase_in_progress]
+39. a person aborts the stuck rebase, restarts the server and the server syncs [it said: a rebase is in progress in the clone]
+40. same-block clash on library.json [A: append to key tags +wA92g, B: append to key tags +wB93q]
+41. settle
+42. A write [insert line block 3 +wA94k notes.md]
+43. B write [set key note +wB95z book-b/book.json]
+44. A write [insert p block 2 +wA96j book-b/chapters/c1.html]
+45. A tick
+46. B fault=drop-before adds a mark mB97s to book-b/c1
+47. B online, write then tick with a write while the first put is held after the server fault=crash-after@2 [insert li 0 in ol block 1 +wB98j book-a/chapters/c2.html] [held book-b/book.json] [set key note +wB99t,wB100c,wB101s book-b/book.json] [B crashed]
+48. A crashes between a file write and its journal line, and restarts [append to line block 0 +wA102m,wA103z,wA104g notes.md]
+49. A saves its index
+50. B crashes between a file write and its journal line, and restarts [add list item 1 +wB105f book-a/book.json]
+51. B tick fault=crash-after@5 then save [B crashed]
+52. the server syncs with its remote [conflict]
+53. B tick fault=slow@0
+54. A sends with its put held before the server while the file is written from outside NEO, after B sent a change of it [set key note +wB106t library.json] [add list item 2 +wA107s library.json] [held library.json] [set key blurb +wA108r,wA109g,wA110m library.json]
+55. settle
+56. server idle commit
+57. B write [add list item 2 +wB111b book-a/book.json]
+58. A write [append to p block 0 +wA112z,wA113t,wA114h book-a/chapters/c1.html]
+59. A crashes without saving its index, and restarts
+60. B write [insert p block 3 +wB115g,wB116d,wB117b book-a/chapters/c1.html]
+61. B write [delete p block 0 book-a/chapters/c1.html]
+62. A tick
+63. A fault=crash-after replies rA118f to mark mA66c in book-a/c2 [A crashed]
+64. A crashes without saving its index, and restarts
+65. A tick then save
+66. server restarts
+67. B write [set key title +wB119j,wB120b book-a/book.json]
+68. the server holds A's mark op on book-a/c1 between read and write while B sends that sidecar
+69. A adds a mark mA121k to book-a/c1 [B sent mark mB122v]
+70. A goes offline
+71. A crashes between a file write and its journal line, and restarts [append to line block 2 +wA123f,wA124q,wA125s notes.md]
+72. settle
+73. B goes offline
+74. B write [add list item 0 +wB126q book-a/book.json]
+75. A crashes between a file write and its journal line, and restarts [add list item 0 +wA127b book-b/book.json]
+76. O pushes a change of notes.md to the remote [append to line block 2 +wO128n,wO129h]
+77. settle
+
+seed 4: FAILED in 10.8 s
+violation: Lost-Words step 8: wB34z, written to book-b/chapters/c1.html
+violation: Lost-Words step 8: wB35x, written to book-b/chapters/c1.html
+violation: Lost-Marks step 8: mA25h, made in .neo/book-a/chapters/c2.json
+violation: Lost-Words step 32: wA81r, written to book-b/chapters/c1.html
+violation: Lost-Words step 32: wA82v, written to book-b/chapters/c1.html
+violation: Lost-Words step 41: wA86p, written to book-b/chapters/c1.html
+violation: Lost-Words step 41: wA87r, written to book-b/chapters/c1.html
+violation: Lost-Words step 55: wA108r, written to library.json
+violation: Lost-Words step 55: wA109g, written to library.json
+violation: Lost-Words step 55: wA110m, written to library.json
+violation: Doubled-Marks step 55: mB97s stands more than once, first in .neo/book-b/chapters/c1.json
+violation: Lost-Marks step 72: mB122v, made in .neo/book-a/chapters/c1.json
+counts {"written":119,"removed":12,"onPage":83,"keptOnServer":4,"keptOnDeviceOnly":8,"lost":9,"keptInOrigin":3,"anchorOnly":0,"duplicatedOnPage":0}
+events {"merged":8,"stale":4,"mergeRefused":0,"clashRecords":4,"lostRequests":1,"lostReplies":0,"slowAnswers":1,"refusedStuck":0,"crashes":11,"restarts":1,"idles":2,"interleaved":2,"clashSteps":4,"outsideWrites":2,"marksAdded":5,"replies":2,"opsRefused":0,"opRaces":3,"syncs":2,"originCommits":2,"stuck":1,"stuckWrites":3}
