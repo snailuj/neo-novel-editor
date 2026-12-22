@@ -32,9 +32,10 @@ interface Host { library: OpenLibrary; ops: Ops; server: Server; client: Client;
 
 /**
  * What an ops queue says in the ordinary course: an op that could not be held goes up as
- * files, and a queued op the server refused has its local copy kept aside.
+ * files, a queued op the server refused has its local copy kept aside, and one whose answer
+ * was lost waits. An op that waits for good shows up as Unsettled.
  */
-const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ was refused by the server)/;
+const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ (?:was refused by the server|waits, with))/;
 
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
@@ -64,7 +65,7 @@ async function openHost(hoard: Hoard, log: Log, gate: OpGate): Promise<Host> {
     await wait?.();
     return library.history.head();
   };
-  const ops = await openOps({ ...library, history: { ...library.history, head } }, { log });
+  const ops = await openOps({ ...library, history: { ...library.history, head } }, { log, state: hoard.state });
   const server = createServer(library.tree, { log, ops });
   // Longer than a step may take, so an idle socket never closes under a device and passes for a fault.
   server.keepAliveTimeout = 10 * 60_000;
@@ -76,6 +77,7 @@ async function closeHost(host: Host): Promise<void> {
   host.server.closeAllConnections();
   await new Promise((resolve) => host.server.close(resolve));
   await host.ops.settled();
+  await host.ops.close();
   await host.library.close();
 }
 
@@ -143,7 +145,7 @@ export async function openWorld(): Promise<World> {
   };
   const gate: OpGate = { next: null };
   let host = await openHost(hoard, serverLog, gate);
-  const engines: Sync[] = [];
+  const engines: { sync: Sync; isDead(): boolean }[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
     const real = () => createRemote({ url: `http://127.0.0.1:${(host.server.address() as { port: number }).port}`, device: name, timeoutMs: 60_000 });
@@ -151,8 +153,9 @@ export async function openWorld(): Promise<World> {
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const sync = createSync({ root, log, remote: faultyRemote(real, link, tally), saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
-    engines.push(sync);
+    const remote = faultyRemote(real, link, tally);
+    const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
+    engines.push({ sync, isDead: remote.isDead });
     return { sync, ops: librarianOps(root, sync, log) };
   }
   function device(name: Name): Device {
@@ -240,7 +243,11 @@ export async function openWorld(): Promise<World> {
     },
     async close() {
       // Stopping saves each index and clears its timers; the folders go next.
-      for (const sync of engines) await sync.stop();
+      // A crashed engine may wait on a call that never answers, so nothing waits for it.
+      for (const { sync, isDead } of engines) {
+        const stopped = sync.stop();
+        if (isDead()) stopped.catch(() => undefined); else await stopped;
+      }
       await closeHost(host);
       for (const fn of cleanups.reverse()) fn();
     },

@@ -17,6 +17,16 @@ export interface Link {
   fault: { kind: FaultKind; after: number; on?: 'op' } | null;
   /** Holds the next put, before the call is made or after the server has answered it. */
   pause: { phase: 'before' | 'after'; hit(path: string): Promise<void> } | null;
+  /** Told of a crash; while nobody listens the crash is thrown at the engine instead. */
+  died: ((crash: DeviceCrash) => void) | null;
+}
+
+/** `work`, ended by the device's crash if one strikes: a dead engine never settles its own promise. */
+export function orCrash<T>(link: Link, work: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    link.died = reject;
+    work().then(resolve, reject);
+  }).finally(() => { link.died = null; });
 }
 
 export interface Tally {
@@ -31,7 +41,7 @@ export interface Tally {
 /** A pause taken up by one put. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
-export const newLink = (): Link => ({ online: true, fault: null, pause: null });
+export const newLink = (): Link => ({ online: true, fault: null, pause: null, died: null });
 export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, realOffline: [], holding: false, refusedStuck: 0 });
 
 /** The fault that strikes this call, if any. */
@@ -49,12 +59,24 @@ function observe(tally: Tally, out: unknown): void {
   if (reply?.ok === false && reply.code === 'stale') tally.stale += 1;
 }
 
-export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remote {
+/** `isDead` turns true once a crash struck it: from then on no call answers, so the engine can do nothing more. */
+export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remote & { isDead(): boolean } {
+  let dead = false;
+  const never = () => new Promise<never>(() => {});
+  function crash(refused: boolean): Promise<never> {
+    tally.crashAfter += 1;
+    const err = new DeviceCrash(refused);
+    if (!link.died) throw err;
+    dead = true;
+    link.died(err);
+    return never();
+  }
   /** What becomes of an answer the server gave, under the fault that struck its call. */
-  function lose(fault: FaultKind | null, out: unknown): void {
+  function lose(fault: FaultKind | null, out: unknown): void | Promise<never> {
     if (fault === 'drop-after') { tally.dropAfter += 1; throw new SyncOffline('harness: the reply was lost'); }
     if (fault === 'slow') { tally.slow += 1; throw new SyncOffline('harness: the server answered after the client gave up'); }
-    if (fault === 'crash-after') { tally.crashAfter += 1; throw new DeviceCrash((out as { ok?: boolean } | null)?.ok === false); }
+    if (fault === 'crash-after') return crash((out as { ok?: boolean } | null)?.ok === false);
+    return undefined;
   }
   /** A failure no fault asked for; a stuck server's own refusal is one it owes. */
   function unasked(message: string): void {
@@ -62,6 +84,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     else tally.realOffline.push(message);
   }
   async function call<T>(run: (r: Remote) => Promise<T>, pause: Held | null = null, isOp = false): Promise<T> {
+    if (dead) return never();
     if (!link.online) throw new SyncOffline('harness: offline');
     const fault = strike(link, isOp);
     if (fault === 'drop-before') { tally.dropBefore += 1; throw new SyncOffline('harness: the request was lost'); }
@@ -75,7 +98,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     }
     observe(tally, out);
     if (pause?.phase === 'after') await pause.hit();
-    lose(fault, out);
+    await lose(fault, out);
     return out;
   }
   const takePause = (path: string): Held | null => {
@@ -84,6 +107,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     return pause && { phase: pause.phase, hit: () => pause.hit(path) };
   };
   return {
+    isDead: () => dead,
     get url() { return real().url; },
     state: () => call((r) => r.state()),
     changes: (since, limit) => call((r) => r.changes(since, limit)),

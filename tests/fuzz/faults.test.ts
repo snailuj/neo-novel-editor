@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SyncOffline, type Remote } from '../../src/store/sync/remote.ts';
-import { DeviceCrash, faultyRemote, newLink, newTally } from './lib/faults.ts';
+import { DeviceCrash, faultyRemote, newLink, newTally, orCrash } from './lib/faults.ts';
 
 function fake(reply: unknown = { ok: true, version: 'v2', seq: 7 }) {
   const calls: string[] = [];
@@ -113,4 +113,19 @@ test('an op is passed on with every argument it was given', async () => {
   const op = faultyRemote(() => real, newLink(), newTally()).op as (...args: unknown[]) => Promise<unknown>;
   await op('marks.add', { a: 2 }, 'key-7');
   assert.deepEqual(seen, [['marks.add', { a: 2 }, 'key-7']]);
+});
+
+// Rule: a crashed device does nothing more, however its engine treats a call that throws.
+test('after a crash the engine hears no answer, on that call or any later one', async () => {
+  const link = newLink();
+  let calls = 0;
+  const server = { get: async () => { calls += 1; return null; } } as unknown as Remote;
+  const remote = faultyRemote(() => server, link, newTally());
+  link.fault = { kind: 'crash-after', after: 0 };
+  let went = 0;
+  const swallowing = async () => { try { await remote.get('a'); } catch { /* as an engine that logs and goes on */ } went += 1; };
+  await assert.rejects(orCrash(link, swallowing), DeviceCrash);
+  assert.equal(remote.isDead(), true);
+  const later = await Promise.race([remote.get('b').then(() => 'answered'), new Promise((r) => { setTimeout(() => r('silent'), 20); })]);
+  assert.deepEqual([went, later, calls], [0, 'silent', 1]);
 });

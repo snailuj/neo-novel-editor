@@ -2,7 +2,7 @@
 // one, under the faults an op can meet.
 import path from 'node:path';
 import { OpRefused } from '../../../src/store/sync/ops.ts';
-import { DeviceCrash, type Link } from './faults.ts';
+import { DeviceCrash, orCrash, type Link } from './faults.ts';
 import { anyDevice, crash, detail, fileOf, readText, say, writeText, type Run } from './run.ts';
 import { rest } from './settle.ts';
 import { endStuck } from './steps-git.ts';
@@ -27,7 +27,7 @@ const token = (run: Run, kind: 'm' | 'r', d: Device) => `${kind}${d.name}${++run
 async function callOp(run: Run, d: Device, channel: string, payload: unknown, fault: Link['fault']): Promise<boolean> {
   d.link.fault = fault;
   try {
-    await d.ops.call(channel, payload);
+    await orCrash(d.link, () => d.ops.call(channel, payload));
   } catch (err) {
     if (err instanceof DeviceCrash) {
       detail(run, `${d.name} crashed${err.refused ? ' before hearing it was refused' : ''}`);

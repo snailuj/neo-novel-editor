@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { edit, type Edit, type Mint } from './content.ts';
-import { DeviceCrash, type FaultKind, type Link } from './faults.ts';
+import { DeviceCrash, orCrash, type FaultKind, type Link } from './faults.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
@@ -107,7 +107,7 @@ export const faultName = (fault: Link['fault']) => (fault ? ` fault=${fault.kind
 /** One tick. A crash fault ends the engine there; otherwise its index is saved if `save`, as its timer would. */
 export async function runTick(run: Run, d: Device, save: boolean): Promise<void> {
   try {
-    await d.sync.tick();
+    await orCrash(d.link, () => d.sync.tick());
   } catch (err) {
     if (!(err instanceof DeviceCrash)) throw err;
     detail(run, `${d.name} crashed`);

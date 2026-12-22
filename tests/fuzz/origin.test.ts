@@ -79,7 +79,7 @@ test('a settle ends a stuck rebase first', async () => {
   });
 });
 
-test('a write made while stuck that the abort would overwrite is moved aside by the person', async () => {
+test('a write made while stuck waits on the device, and arrives once the person has aborted', async () => {
   await withRun(4, async (run) => {
     const { A } = run.world.devices;
     await createFile(run, A, 'notes.md');
@@ -98,10 +98,13 @@ test('a write made while stuck that the abort would overwrite is moved aside by 
     assert.equal(run.world.stuck, 'abort-fails');
     await A.sync.write([''], () => fs.writeFileSync(path.join(A.root, 'library.json'), '{\n  "title": "wA903d"\n}\n'));
     await A.sync.tick();
+    assert.deepEqual(A.sync.pending(), ['library.json']);
     await endStuck(run);
     assert.equal(run.world.stuck, null);
-    assert.match(run.steps.at(-1)!, /moved aside library\/library\.json/);
-    assert.ok((await run.world.serverFiles()).has('library.json'), 'the abort put the committed copy back');
+    assert.doesNotMatch(run.steps.at(-1)!, /moved aside/, 'the server took nothing the abort could meet');
+    await settle(run);
+    assert.match((await run.world.serverFiles()).get('library.json')!.toString('utf8'), /wA903d/);
+    assert.deepEqual(run.found.violations, []);
   });
 });
 
