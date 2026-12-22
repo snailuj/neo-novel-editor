@@ -26,9 +26,12 @@ export function marksPathFor(p: string): string | null {
 
 export interface SuggestionContext { offlineVersion: string; head: string | null; at: Date; device: string | null }
 
-/** An id that is the same each time the same offline version clashes the same way, so a retry adds nothing. */
-function markId(s: Suggestion, offlineVersion: string): string {
-  const h = createHash('sha256').update(JSON.stringify([offlineVersion, s.kind, s.pIdx, s.anchor.exact, s.anchor.prefix, s.anchor.suffix, s.proposed ?? null]));
+/**
+ * An id that is the same each time the same offline version clashes the same way, so a retry
+ * adds nothing. `nth` counts identical suggestions in one merge, so each still gets its own mark.
+ */
+function markId(s: Suggestion, offlineVersion: string, nth: number): string {
+  const h = createHash('sha256').update(JSON.stringify([offlineVersion, s.kind, s.pIdx, s.anchor.exact, s.anchor.prefix, s.anchor.suffix, s.proposed ?? null, nth]));
   return `m-merge-${h.digest('hex').slice(0, 24)}`;
 }
 
@@ -52,8 +55,12 @@ export function addSuggestions(sidecar: Buffer | null, suggestions: Suggestion[]
   const body = `Kept from an offline edit${device} that clashed with a newer copy.`;
   const added: Mark[] = [];
   const ids: string[] = [];
+  const seen = new Map<string, number>();
   for (const s of suggestions) {
-    const id = markId(s, ctx.offlineVersion);
+    const same = JSON.stringify([s.kind, s.pIdx, s.anchor, s.proposed ?? null]);
+    const nth = seen.get(same) ?? 0;
+    seen.set(same, nth + 1);
+    const id = markId(s, ctx.offlineVersion, nth);
     ids.push(id);
     if (have.has(id)) continue;
     have.add(id);
@@ -66,20 +73,35 @@ export function addSuggestions(sidecar: Buffer | null, suggestions: Suggestion[]
   return { bytes: Buffer.from(`${JSON.stringify(out, null, 2)}\n`), ids };
 }
 
-/** The sync report with `entry` added last and only the newest REPORT_CAP entries kept. A report that does not parse starts again; git keeps the old one. An entry that repeats one already there, path and kept alike, is not added. */
-export function appendReport(report: Buffer | null, entry: ReportEntry, restarted: () => void = () => {}): Buffer {
+export interface ReportEvents {
+  /** The report there did not parse and starts again; git keeps the old one. */
+  restarted?: () => void;
+  /** This many of the oldest entries went to keep the report at REPORT_CAP. */
+  dropped?: (count: number) => void;
+}
+
+/**
+ * The sync report with `entry` added last and only the newest REPORT_CAP entries kept. An
+ * entry that repeats one already there, path and kept alike, is not added.
+ */
+export function appendReport(report: Buffer | null, entry: ReportEntry, events: ReportEvents = {}): Buffer {
   let entries: ReportEntry[] = [];
   if (report !== null) {
     try {
       const data = JSON.parse(report.toString('utf8'));
-      if (Array.isArray(data?.entries)) entries = data.entries; else restarted();
+      if (Array.isArray(data?.entries)) entries = data.entries; else events.restarted?.();
     } catch {
-      restarted();
+      events.restarted?.();
     }
   }
   // A retried merge keeps the same things again: one entry says it.
   const same = JSON.stringify([entry.path, entry.kept]);
   if (report !== null && entries.some((e) => JSON.stringify([e.path, e.kept]) === same)) return report;
-  entries = [...entries, entry].slice(-REPORT_CAP);
+  entries.push(entry);
+  const over = entries.length - REPORT_CAP;
+  if (over > 0) {
+    entries = entries.slice(over);
+    events.dropped?.(over);
+  }
   return Buffer.from(`${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
 }

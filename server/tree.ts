@@ -10,7 +10,7 @@ import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText } from './merge/json.ts';
-import { addSuggestions, appendReport, marksPathFor, REPORT_PATH, type Kept } from './merge/marks.ts';
+import { addSuggestions, appendReport, marksPathFor, REPORT_CAP, REPORT_PATH, type Kept } from './merge/marks.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
 
@@ -272,8 +272,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
 
     if (sidecar !== null && marksPath !== null) await writeSide(marksPath, sidecar, 'merge.marks');
     if (kept.length > 0) {
-      const report = appendReport(await readLocked(REPORT_PATH), { at: new Date().toISOString(), path: p, device, kept }, () => {
-        log('warn', 'merge.report_restarted', { path: REPORT_PATH, note: 'the old report did not parse; git history keeps it' });
+      const report = appendReport(await readLocked(REPORT_PATH), { at: new Date().toISOString(), path: p, device, kept }, {
+        restarted: () => log('warn', 'merge.report_restarted', { path: REPORT_PATH, note: 'the old report did not parse; git history keeps it' }),
+        dropped: (count) => log('info', 'merge.report_trimmed', { path: REPORT_PATH, dropped: count, cap: REPORT_CAP, note: 'git history keeps the dropped entries' }),
       });
       await writeSide(REPORT_PATH, report, 'merge.report');
     }
