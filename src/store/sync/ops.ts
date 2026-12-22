@@ -42,11 +42,18 @@ const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknow
 const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header', 'case_clash', 'path_conflict', 'exists']);
 
 /**
- * Any other answered failure puts the op off (busy, stale, every 5xx, and a `{ ok: false }` answer
- * whose reason is stale or held). The op did not run, so the next send after a 4xx takes a new key. Once an op has been put off
- * this many times over at least this long, it is refused like a permanent refusal: kept aside,
- * recorded, and the queue moves on. No answer at all (offline) never counts.
+ * Every other failure leaves the op at the head of the queue to send again, always under the same
+ * key: once a send may have reached the server, a new key could run the op twice, and #39 keeps
+ * nothing for the answers below, so the same key runs it afresh. Pulls and file sends go on.
+ * - The library server's own verdict that the op cannot run yet (`PUT_OFF_CODES`, and a
+ *   `{ ok: false }` answer whose reason is in `RESULT_PUT_OFF`) counts as a put-off. After
+ *   `PUT_OFF_TRIES` put-offs over at least `PUT_OFF_MS`, the op is refused like a permanent
+ *   refusal: kept aside, recorded, and the queue moves on, so a stale op never blocks it for good.
+ * - Anything else is waited out for as long as it lasts and never uses up a try: no answer, a
+ *   5xx (rebase_in_progress included; remote.ts reports every 5xx as offline), and a 4xx that is
+ *   not the server's verdict on this op (a proxy's 401, 403, 408 or 429).
  */
+const PUT_OFF_CODES = new Set(['busy', 'stale']);
 const PUT_OFF_TRIES = 20;
 /** `{ ok: false }` answers whose reason can change on a later send (#39 does not keep them under the key); any other reason is final. */
 const RESULT_PUT_OFF = new Set(['stale', 'held']);
@@ -63,7 +70,7 @@ const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
 type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
-  | { putOff: number; at: number; key: string };
+  | { putOff: number; at: number };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
 export class OpRefused extends Error {
@@ -143,17 +150,16 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
-      else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at, line.key); }
+      else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at); }
       else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
     return queue;
   }
 
-  function putOff(op: Queued, at: number, key: string): void {
+  function putOff(op: Queued, at: number): void {
     op.putOffs = (op.putOffs ?? 0) + 1;
     op.firstPutOff ??= at;
-    op.key = key;
   }
 
   function compact(): void {
@@ -177,11 +183,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // an answer of { ok: false } did nothing on the server: a refusal by another name
       const failed = out.ok ? failedResult(out.result) : null;
       const why = !out.ok ? `${out.status} ${out.code}` : failed;
-      if ((!out.ok && !PERMANENT.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
+      if (!out.ok && !PERMANENT.has(out.code) && !PUT_OFF_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
+      if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
         const at = now();
-        const key = !out.ok && out.status < 500 ? randomUUID() : op.key;
-        putOff(op, at, key);
-        append({ putOff: op.id, at, key });
+        putOff(op, at);
+        append({ putOff: op.id, at });
         if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
         log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
       }
@@ -208,7 +214,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const q = load();
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key
-      let key = randomUUID();
+      const key = randomUUID();
       if (r && q.length === 0) {
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
@@ -219,8 +225,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           // run here, and its files go up as files
           if (notServed(out)) return local(payload);
           if (PERMANENT.has(out.code)) throw new OpRefused(channel, out);
-          // any other refusal: as if offline, under a new key, since the server keeps a 4xx under this one
-          if (out.status < 500) key = randomUUID();
+          // any other refusal: queued as if offline, under the same key, since the send may have reached the server
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
         }

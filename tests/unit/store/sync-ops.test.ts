@@ -25,7 +25,9 @@ async function opsServer(t: Cleanup) {
   const calls: string[] = [];
   const keys: string[] = [];
   const answered = new Map<string, [number, unknown]>();
-  const control = { slow: 0 };
+  // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
+  // `down`: the server answers 503 rebase_in_progress
+  const control = { slow: 0, between: 0, down: false };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -43,10 +45,14 @@ async function opsServer(t: Cleanup) {
     calls.push(`${channel} ${JSON.stringify(payload)}`);
     const key = req.headers['idempotency-key'];
     if (typeof key === 'string') keys.push(key);
+    if (control.between > 0) { control.between -= 1; res.writeHead(429, { 'Content-Type': 'text/plain' }); res.end('slow down'); return; }
+    if (control.down) return reply(res, 503, { code: 'rebase_in_progress', message: 'a rebase is stuck' });
     const seen = typeof key === 'string' ? answered.get(key) : undefined;
     if (seen) return reply(res, seen[0], seen[1]);
     const [status, json] = await runOp(channel, payload);
-    if (typeof key === 'string' && status < 500) answered.set(key, [status, json]);
+    // as #39 does (isFinal): busy, stale and an { ok: false } stale or held answer are not kept under the key
+    const notFinal = (json as { code?: string }).code === 'busy' || ['stale', 'held'].includes(((json as { result?: { reason?: string } }).result ?? {}).reason ?? '');
+    if (typeof key === 'string' && status < 500 && !notFinal) answered.set(key, [status, json]);
     const wait = control.slow;
     control.slow = 0;
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -388,7 +394,7 @@ test('an op put off for over an hour and twenty tries is refused, kept aside and
   online.on = true;
   for (let i = 0; i < 25 && ops.pending() === 2; i += 1) { await d.sync.tick(); now += 5 * 60_000; }
   assert.equal(ops.pending(), 0);
-  assert.ok(new Set(s.keys.slice(0, 3)).size === 3, 'a refused send goes again under a new key, since the refusal is what its key would replay');
+  assert.equal(new Set(s.keys.filter((_, i) => s.calls[i]?.includes('server-busy'))).size, 1, 'every send of the op used one key');
   const [clash] = d.sync.clashes();
   assert.equal(clash.kind, 'refused');
   assert.match(clash.code ?? '', /409 busy/);
@@ -437,3 +443,45 @@ test('an op answered { ok: false, reason: stale } is put off, then refused on th
   assert.deepEqual([clash.kind, clash.code], ['refused', 'stale']);
   assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-stale/);
 });
+
+// Rule: once a send under a key may have reached the server, every later send of that op uses the same key.
+test('a retry that a proxy refuses after a lost answer keeps the key, so the op runs once', async (t) => {
+  const s = await opsServer(t);
+  const { d, ops, call } = opsDevice(t, s.url, { on: true }, { timeoutMs: 300 });
+  s.control.slow = 1000;
+  await call('notes.add', { page: 'p', text: 'once' });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  s.control.between = 1;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 1, 'the proxy put it off');
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.equal(new Set(s.keys).size, 1, `one key for every send: ${s.keys.join(' ')}`);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
+});
+
+// Rule: only the library server's own verdict on an op uses up its tries; a server that is down or a proxy that refuses makes it wait, as long as that lasts, without stopping the pull.
+for (const [name, set] of [
+  ['a 503 rebase_in_progress', (c: { down: boolean; between: number }) => { c.down = true; }],
+  ['a proxy\'s 429', (c: { down: boolean; between: number }) => { c.between = 1000; }],
+] as const) {
+  test(`${name} lasting hours keeps the op waiting, never refused, and the pull goes on`, async (t) => {
+    const s = await opsServer(t);
+    const online = { on: false };
+    let now = Date.UTC(2026, 0, 1);
+    const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+    await call('notes.add', { page: 'p', text: 'valid' });
+    set(s.control);
+    online.on = true;
+    for (let i = 0; i < 30; i += 1) { now += 10 * 60_000; await d.sync.tick(); }
+    assert.equal(ops.pending(), 1);
+    assert.deepEqual(d.sync.clashes(), []);
+    await s.tree.put('other.html', Buffer.from('<p>from another device</p>'), { ifNoneMatch: '*' });
+    await d.sync.tick();
+    assert.equal(d.read('other.html'), '<p>from another device</p>', 'the pull ran');
+    s.control.down = false; s.control.between = 0;
+    await d.sync.tick();
+    assert.equal(ops.pending(), 0);
+    assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['valid']);
+  });
+}
