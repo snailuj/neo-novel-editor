@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
-import { SYNC_DIR, type Sync, type Touched } from './engine.ts';
+import { SYNC_DIR, type Fetched, type Sync, type Touched } from './engine.ts';
 import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 
 // The librarian's write channels (marks, page edits, verdicts) as ops on the server
@@ -202,8 +202,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         }
       } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
     }
-    const server = new Map<string, { bytes: Uint8Array; version: string } | null>();
-    for (const { path: p } of op.touched) server.set(p, await r.get(p));
+    const server = new Map<string, Fetched | null>();
+    for (const { path: p } of op.touched) {
+      const got = await r.get(p);
+      server.set(p, got && { ...got, seq: (await r.state()).seq });
+    }
     await sync.release(op.touched, server, op.sent.refused ?? null);
     append({ done: op.id });
   }

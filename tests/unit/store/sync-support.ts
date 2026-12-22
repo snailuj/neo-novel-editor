@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 
 interface Cleanup { after(fn: () => void | Promise<void>): void }
 
@@ -45,4 +45,42 @@ export function device(t: Cleanup, url: string | null, options: { root?: string;
       return out;
     },
   };
+}
+
+/** `lost`: the call lands and its answer does not come back; `drop`: it never lands; `during`: `run` goes on while the answer is on its way. */
+export interface Fault { kind: 'lost' | 'drop' | 'during'; run?: () => Promise<void>; call: 'put' | 'remove' | 'get' | 'changes'; path?: string; times?: number }
+export interface Faulty extends Device {
+  faults: Fault[];
+  /** A new process on the same folder; what the last one had not saved of its index is gone, unless it was told to save it. */
+  crash(): void;
+  clashes(): [string, string, string | null][];
+}
+
+/** A device whose calls fail on command, whose index is saved only when told, and whose clock the test moves. */
+export function faulty(t: Cleanup, url: string, { now, remote }: { now?: () => number; remote?: Remote } = {}): Faulty {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
+  const real = remote ?? createRemote({ url, device: path.basename(root), timeoutMs: 5000 });
+  const faults: Fault[] = [];
+  const strike = <A extends unknown[], R>(call: Fault['call'], fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+    const i = faults.findIndex((f) => f.call === call && (f.path === undefined || f.path === a[0]));
+    const f = i < 0 ? null : faults[i];
+    if (f && (f.times = (f.times ?? 1) - 1) <= 0) faults.splice(i, 1);
+    if (f?.kind === 'drop') throw new SyncOffline(`${call} ${a[0]} never left`);
+    const out = await fn(...a);
+    if (f?.kind === 'during') { await f.run!(); return out; }
+    if (f) throw new SyncOffline(`${call} ${a[0]}: the answer was lost`);
+    return out;
+  };
+  const failing: Remote = { ...real, put: strike('put', real.put), remove: strike('remove', real.remove), get: strike('get', real.get), changes: strike('changes', real.changes) };
+  const base = device(t, url, { root, remote: failing });
+  const open = () => { const s = createSync({ root, log: (w, d) => base.logs.push(`${w}: ${d instanceof Error ? d.message : String(d)}`), remote: failing, saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000, ...(now ? { now } : {}) }); t.after(() => s.stop()); return s; };
+  const at = (p: string) => path.join(root, ...p.split('/'));
+  const d: Faulty = {
+    ...base, faults, sync: open(),
+    write: (p, text) => d.sync.write([''], () => { fs.mkdirSync(path.dirname(at(p)), { recursive: true }); fs.writeFileSync(at(p), text); }),
+    remove: (p) => d.sync.write([''], () => { fs.rmSync(at(p)); }),
+    crash() { d.sync = open(); },
+    clashes: () => d.sync.clashes().map((c) => [c.kind, c.path, c.kept ? fs.readFileSync(path.join(root, ...c.kept.split('/')), 'utf8') : null]),
+  };
+  return d;
 }
