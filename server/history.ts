@@ -76,6 +76,12 @@ export interface History {
    * wrote committed, and `wrote` returning false means no second commit.
    */
   around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
+  /**
+   * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
+   * commit without an edit until the returned release is called: for a job like an import,
+   * which learns its paths as it writes them and commits them itself.
+   */
+  keepOut(writes: ReadonlyMap<string, unknown>): () => void;
   /** HEAD of the clone, or null before the first commit. */
   head(): Promise<string | null>;
   /** Who wrote each line of a chapter or a page, as the plugin's blame. */
@@ -195,6 +201,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
   const editing = new Map<string, number>();
+  /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
+  const keptOut = new Set<ReadonlyMap<string, unknown>>();
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
@@ -206,7 +214,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       const made = await commitAll(git, repo, {
         who: edit?.who ?? whoFor(reason), reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
-        exclude: edit ? undefined : [...editing.keys()],
+        exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
       lastFailure = '';
@@ -304,6 +312,14 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   return {
     repo, git, author: options.author, pullMarker, gate, around,
+    keepOut(writes) {
+      keptOut.add(writes);
+      return () => {
+        if (!keptOut.delete(writes)) return;
+        // A device write held out while the job ran is the author's: let the idle commit take it.
+        if (pending.size) checkpoints.wrote();
+      };
+    },
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();

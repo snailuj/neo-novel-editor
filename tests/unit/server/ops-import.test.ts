@@ -9,7 +9,7 @@
 // - Ripple-Watches-Before-Import: an import into a library Ripple has never run on sets
 //   Ripple's cursor first, so the next run makes jobs for the imported pages.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -154,4 +154,67 @@ test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the 
   assert.ok(!files(librarian![0]!).includes('library/book-1/chapters/c1.html'), `the librarian's commit holds only the import's files: ${files(librarian![0]!).join(', ')}`);
   assert.ok(!files(author![0]!).includes('library/book-1/chapters/c1.html'), 'and so does the author\'s');
   assert.match(git(h.repo, 'status', '--porcelain'), /library\/book-1\//, 'the PUT waits for the next commit');
+});
+
+// An importer with `announce` in place of the page store's, for tests that act between the
+// import's writes.
+async function importerFor(t: Parameters<typeof tempHoard>[0], announce: (change: { page: string }, s: Awaited<ReturnType<typeof started>>) => Promise<void>) {
+  const { serverImport } = await import('../../../server/import.ts');
+  const { treeWriter } = await import('../../../server/writer.ts');
+  const { asDevice } = await import('../../../server/device.ts');
+  const s = await started(t);
+  const importer = serverImport({
+    sources: { hoard: s.h.repo }, library: s.lib, writer: treeWriter(s.lib, s.library.tree), history: s.library.history, tree: s.library.tree,
+    pages: { announce: (change) => announce(change, s), list: async () => [] },
+    marks: { list: async () => [], addAll: async () => {} },
+    ripple: { watch: async () => false },
+    log: () => {},
+  });
+  const run = (text: string) => asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text }, from: 'hoard', apply: true }));
+  return { ...s, run };
+}
+const BOTH = 'to: wiki\nlore/Harbour.md\nwriting/notes/Field Notes.md';
+const tabletPut = (s: Awaited<ReturnType<typeof started>>, p: string, text: string) => {
+  const version = s.library.tree.version(p);
+  return s.library.tree.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device: 'tablet' } : { ifMatch: version, device: 'tablet' });
+};
+
+// Rule Import-Commits-Only-What-Stands: the librarian's commit takes an imported file only
+// while the tree still holds what the import wrote; a device's later write waits for the
+// author's next commit.
+test('Import-Commits-Only-What-Stands: a page a device writes after the import wrote it stays out of the librarian\'s commit', async (t) => {
+  const seen: string[] = [];
+  const s = await importerFor(t, async (change, s) => {
+    seen.push(change.page);
+    if (seen.length === 2) await tabletPut(s, 'wiki/Field Notes.html', '<p>The tablet\'s notes.</p>');
+  });
+  const done = await s.run(BOTH);
+  assert.equal((done as { applied: boolean }).applied, true);
+  assert.equal(seen.length, 2, 'the device wrote mid-import');
+  const [librarian] = git(s.h.repo, 'log', '-1', '--format=%H %an').trim().split(' ');
+  assert.equal(git(s.h.repo, 'log', '-1', '--format=%an').trim(), 'Librarian');
+  const files = git(s.h.repo, 'show', '--name-only', '--format=', librarian!).trim().split('\n');
+  assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
+  assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the device\'s page is not committed as the librarian\'s');
+  assert.match(git(s.h.repo, 'status', '--porcelain'), /wiki\/Field Notes\.html/, 'it waits for the next commit');
+});
+
+// Rule Idle-Commits-Leave-An-Import-Out: while an import runs, a commit of the devices'
+// writing holds none of the files the import wrote, so none is credited to the author.
+test('Idle-Commits-Leave-An-Import-Out: an idle commit mid-import takes the device\'s writing and none of the import\'s', async (t) => {
+  let idle: string | null = null;
+  let dirty = '';
+  const s = await importerFor(t, async (change, s) => {
+    // Harbour is announced once its full text, the librarian's too, is written
+    if (change.page !== 'wiki/Harbour.html') return;
+    await tabletPut(s, 'book-1/chapters/c1.html', '<p>Typed meanwhile.</p>');
+    dirty = git(s.h.repo, 'status', '--porcelain');
+    idle = (await s.library.history.commit('idle')) ?? '';
+  });
+  await s.run(BOTH);
+  assert.ok(idle, 'the idle commit was made');
+  assert.match(dirty, /library\/wiki\/Harbour\.html/, 'the baseline: the import\'s page was uncommitted when the idle commit ran');
+  const files = git(s.h.repo, 'show', '--name-only', '--format=', idle!).trim().split('\n');
+  assert.ok(files.includes('library/book-1/chapters/c1.html'), `the baseline: the idle commit holds the device's chapter: ${files.join(', ')}`);
+  assert.deepEqual(files.filter((f) => f.startsWith('library/wiki/') || f.startsWith('library/.neo/')), [], 'and none of the import\'s files');
 });

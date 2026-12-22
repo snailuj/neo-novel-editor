@@ -72,7 +72,7 @@ export function serverImport(o: {
   sources: ImportSources;
   library: string;
   writer: LibraryWriter;
-  history: Pick<History, 'head' | 'commit'>;
+  history: Pick<History, 'head' | 'commit' | 'keepOut'>;
   tree: Pick<Tree, 'exclusive' | 'version'>;
   pages: Pick<PageStore, 'announce' | 'list'>;
   marks: PageMarks;
@@ -133,8 +133,9 @@ export function serverImport(o: {
       if (!apply || plan.count === 0) return { count: plan.count, message: plan.message, detail: plan.detail, left: list.left, applied: false };
       const paths = { pages: new Map<string, string | null>(), ripple: new Map<string, string | null>() };
       wrote = paths;
-      const watching = await recordingWrites(paths.ripple, () => o.ripple.watch());
+      const release = [o.history.keepOut(paths.pages), o.history.keepOut(paths.ripple)];
       try {
+        const watching = await recordingWrites(paths.ripple, () => o.ripple.watch());
         const said = await recordingWrites(paths.pages, () => runPlan(plan, o.log));
         return { ...said, left: list.left, applied: true, ripple: watching ? 'watching' : 'already watching' };
       } catch (err) {
@@ -145,6 +146,7 @@ export function serverImport(o: {
         throw err;
       } finally {
         wrote = null;
+        for (const r of release) r();
       }
     },
   };
