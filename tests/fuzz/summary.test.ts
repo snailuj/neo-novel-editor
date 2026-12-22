@@ -48,6 +48,14 @@ test('a finished file prints its words, by cause, and runs nothing', (t) => {
   assert.equal(status, 1, 'a seed failed');
 });
 
+test('the histories that hit a known limit are counted by class, one with both once', (t) => {
+  const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'];
+  const hit = (split: string[], merge: string[]) => ({ limits: { count: split.length + merge.length, words: { [SPLIT]: split, [MERGE]: merge } } });
+  const { output } = summed(t, [history(1, hit(['wA1b', 'wA2c'], [])), history(2, hit(['wA3d'], ['wA4f'])), history(3, hit([], []))]);
+  assert.match(output, new RegExp(`^histories that hit a known limit: 2 \\(${SPLIT} 2, ${MERGE} 1\\)$`, 'm'));
+  assert.match(summed(t, [history(1)]).output, /^histories that hit a known limit: 0$/m);
+});
+
 test('words under a known limit fail nothing', (t) => {
   const { status, output } = summed(t, [history(1, { limits: { count: 1, words: { 'Merge-Of-A-Changed-Chapter-Doubles': ['wA1b'] } } })]);
   assert.match(output, /^failed seeds: none$/m);

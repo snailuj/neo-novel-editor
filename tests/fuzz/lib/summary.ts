@@ -31,6 +31,13 @@ function limitTotals(results: Filed[]): Totals {
   return total;
 }
 
+/** The histories in which a word stood twice under each limit; one can be in two. */
+function limitHistories(results: Filed[]): Totals {
+  const total: Totals = {};
+  for (const r of results) for (const [name, words] of Object.entries(r.limits?.words ?? {})) total[name] = (total[name] ?? 0) + (words.length ? 1 : 0);
+  return total;
+}
+
 const stepTotals = (results: Filed[]) => addUp(results, 'drawn', STEP_KINDS);
 const eventTotals = (results: Filed[]) => addUp(results, 'events', EVENT_KINDS);
 
@@ -50,7 +57,8 @@ function timing(times: number[]): string {
   return `per history: mean ${ms(sorted.reduce((a, b) => a + b, 0) / (sorted.length || 1))}, median ${ms(median)}, max ${ms(sorted.at(-1) ?? 0)}`;
 }
 
-const split = (totals: Totals) => `${sum(totals)}${sum(totals) ? ` (${Object.entries(totals).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''}`;
+const named = (totals: Totals) => (sum(totals) ? ` (${Object.entries(totals).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ')})` : '');
+const split = (totals: Totals) => `${sum(totals)}${named(totals)}`;
 
 /** The batch's lines. Words lost and doubled are counted at every settle, so one that comes right later is still in. */
 export function summary(results: Filed[], wanted: number): string[] {
@@ -66,6 +74,7 @@ export function summary(results: Filed[], wanted: number): string[] {
     `words doubled: ${said((k) => k.startsWith('Doubled-'))}`,
     `words kept only on a device: ${split(addUp(results, 'kept', Object.keys(noSplit())))}`,
     `words under known limits: ${split(limitTotals(results))}`,
+    `histories that hit a known limit: ${results.filter((r) => r.limits?.count).length}${named(limitHistories(results))}`,
     `steps ${JSON.stringify(stepTotals(results))}`,
     `events ${JSON.stringify(eventTotals(results))}`,
     `struck ${JSON.stringify(addUp(results, 'struck'))}`,
