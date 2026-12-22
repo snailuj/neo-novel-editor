@@ -585,7 +585,7 @@ ipcMain.handle('chapter:write', async (_e, bookId, chapterId, html, expected) =>
   }
   return out;
 });
-ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => libraryStore().deleteChapter(bookId, chapterId));
+ipcMain.handle('chapter:delete', (_e, bookId, chapterId, seen) => libraryStore().deleteChapter(bookId, chapterId, seen));
 // Words the window could not confirm as saved, as it closes or goes back to the shelf.
 // Synchronous, because a closing window does not wait for a promise. The answer says where
 // they went: { where: 'library' | 'app', file }, { saved: true } when the chapter file

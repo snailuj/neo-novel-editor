@@ -2,7 +2,7 @@ import { libName } from './names.ts';
 import type { Sync } from './sync/engine.ts';
 import { mergeBook } from './sync/lists.ts';
 import { mergeJson } from './sync/merge-json.ts';
-import type { BookMeta, Json, LibraryStore, TakenMeta } from './types.ts';
+import { StoreError, type BookMeta, type Json, type LibraryStore, type TakenMeta } from './types.ts';
 
 // The store the app uses once a server is set: the folder store over the local copy, with every
 // write run through the sync so what it changed is journalled before the write resolves.
@@ -69,6 +69,16 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     seen.set(key, text);
     return stamp;
   }
+  /** A pull can bring words into a chapter that the window has not looked at since; the delete is of the chapter it saw. */
+  async function keepUnseen(bookId: string, chapterId: string, seen: string[]): Promise<void> {
+    let text: string;
+    try { text = await local.readChapter(bookId, chapterId); } catch (err) {
+      if (err instanceof StoreError && err.code === 'not_found') return;
+      throw err; // not readable now, so nobody knows what the delete would take away
+    }
+    if (seen.includes(text) || !text.replace(/<[^>]*>|&nbsp;/g, ' ').trim()) return;
+    sync.keepAside(`${libName(bookId)}/chapters/${libName(chapterId)}.html`, 'deleted here before the window had seen these words');
+  }
   const sidecarKey = (bookId: string, name: string) => `${libName(bookId)}/${libName(name)}.json`;
 
   return {
@@ -96,7 +106,10 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     writeChapter: (bookId, chapterId, html, expected) => sync.write(book(bookId), () => local.writeChapter(bookId, chapterId, html, expected), { folder: 'Unsaved', heldBy: `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC') }),
     // words a refused save left only in the window: they go up too, so they outlast this device
     keepUnsaved: (bookId, chapterId, html) => sync.write(['Unsaved'], () => local.keepUnsaved(bookId, chapterId, html)),
-    deleteChapter: (bookId, chapterId) => onBook(bookId, () => local.deleteChapter(bookId, chapterId)),
+    deleteChapter: (bookId, chapterId, seen) => onBook(bookId, async () => {
+      if (seen) await keepUnseen(bookId, chapterId, seen);
+      return local.deleteChapter(bookId, chapterId);
+    }),
 
     readAux: (bookId, name) => local.readAux(bookId, name),
     writeAux: (bookId, name, html, expected) => onBook(bookId, () => local.writeAux(bookId, name, html, expected)),

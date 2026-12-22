@@ -154,3 +154,21 @@ test('delete in one window just after the other added a chapter: the one goes, t
   await ACTIONS.delete.by(b);
   await stays(id, [...ACTIONS.delete.gives, 'Echo line.']);
 });
+
+// The words are on this device's disk and its window has not looked yet. The delete stands, but it
+// may not take away words nobody here has seen.
+for (const name of ['delete', 'merge']) {
+  test(`${name} of a chapter the other window has just written in: the words it never saw are kept aside`, async () => {
+    const id = await openInBoth();
+    await b.page.evaluate(() => { refreshing = true; }); // b's window takes nothing in for now
+    await paragraph(a, 'Charlie line').click(); await a.page.keyboard.press('End'); await a.page.keyboard.insertText(' Unseen words.');
+    await a.page.evaluate(() => flushAllSaves());
+    await expect.poll(() => onDisk(b.library, id)).toContain('Charlie line. Unseen words.');
+    await ACTIONS[name].by(b);
+    await b.page.evaluate(() => { refreshing = false; });
+    await stays(id, ACTIONS[name].gives);
+    const clashes = (await readFile(path.join(b.library, '.neo-sync', 'clashes.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    const kept = await Promise.all(clashes.filter((c) => c.path === `${id}/chapters/ch-two.html`).map((c) => readFile(path.join(b.library, ...c.kept.split('/')), 'utf8').then(text)));
+    expect(kept).toEqual(['Charlie line. Unseen words.']);
+  });
+}
