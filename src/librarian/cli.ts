@@ -1,6 +1,6 @@
 // The librarian's command line: deterministic checks over a vault on disk. Ported from
-// hoard's cli.py, for the commands this port carries: lint, dangling, quotes, relink
-// (report only), verify, duplicates, check, and those of COMMANDS.
+// hoard's cli.py, for the commands this port carries: lint, dangling, quotes, verify,
+// duplicates, check, and those of COMMANDS.
 //
 //   npm run librarian -- <command> [--vault DIR] [--scheme FILE] [--layout hoard] ...
 //
@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { inboxCommands } from './cli-inbox.ts';
 import { loadManifest, manifestCommands } from './cli-manifest.ts';
 import { propertyCommands } from './cli-props.ts';
+import { relinkCommands } from './cli-relink.ts';
 import { tableCommands } from './cli-tables.ts';
 import { type Args, type Command, type Context, type Io, type Spec, UsageError, parseArgs } from './command.ts';
 import * as dangling from './dangling.ts';
@@ -23,7 +24,6 @@ import * as lint from './lint.ts';
 import { type LogRecord, getLogger, setLogSink } from './log.ts';
 import * as mf from './manifest.ts';
 import * as quotes from './quotes.ts';
-import * as relink from './relink.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Scheme, schemeFrom } from './scheme.ts';
 import { readText, readVault } from './vault-fs.ts';
 
@@ -50,17 +50,12 @@ const SPECS: Record<string, Spec> = {
   verify: {},
   duplicates: {},
   check: { values: ['--src', '--src-file'], required: ['--src'] },
-  relink: {
-    values: ['--scope', '--map-file'],
-    repeated: ['--map', '--map-pipe'],
-    flags: ['--check', '--map-only'],
-    choices: { '--scope': Object.keys(relink.SCOPES) },
-    refused: { '--apply': 'relink reports only here and never writes a note' },
-  },
 };
 
-/** The commands that came after the first eight, by name; one with two words is two arguments. */
-const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands, ...manifestCommands, ...inboxCommands };
+/** The commands that have a file of their own, by name; one with two words is two arguments. */
+const COMMANDS: Record<string, Command> = {
+  ...propertyCommands, ...tableCommands, ...manifestCommands, ...inboxCommands, ...relinkCommands,
+};
 
 const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;
 
@@ -202,20 +197,6 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
       }
       print('not ingested');
       return 1;
-    }
-    case 'relink': {
-      const mapFile = args.values.get('--map-file');
-      const mapping = relink.parseMap(args.repeated.get('--map') ?? null, args.repeated.get('--map-pipe') ?? null,
-        mapFile === undefined ? null : readText(path.resolve(io.cwd, mapFile)));
-      const scope = (args.values.get('--scope') ?? 'all') as relink.Scope;
-      const report = timed('relink', () => {
-        const { notes, attachments } = readVault(root, layout);
-        return relink.plan(notes, mapping, scope, args.flags.has('--map-only'), { attachments, layout });
-      });
-      const verb = args.flags.has('--check') ? 'librarian relink --check' : 'librarian relink';
-      relink.reportLines(report.rewrites, report.notes, 'pending').forEach(print);
-      if (!report.rewrites.length) print(`${verb}: nothing to rewrite`);
-      return report.rewrites.length ? 1 : 0;
     }
     default:
       throw new Error(`unhandled command ${args.cmd}`);

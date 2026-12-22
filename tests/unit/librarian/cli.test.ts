@@ -146,13 +146,71 @@ test('relink reads a map file', () => {
   assert.ok(got.out.includes('lore/X.md:4: [[The Lantern]] -> [[The-Lantern]]  [librarian]'));
 });
 
-// Relink-Reports-Only: hoard applies rewrites; the port never writes a note.
-test('relink --apply is refused as a usage error, and nothing is written', () => {
-  const root = vault({ "lore/Mirel'o.md": MIRELO, 'lore/X.md': `${HEAD}See [[mirelo]].\n` });
+// --- relink --apply: HTML notes are written, Markdown notes are only reported -------------
+
+const html = (words: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n<title>T</title>\n${head}<body>\n${words}\n</body>\n`;
+const read = (root: string, rel: string) => readFileSync(path.join(root, rel), 'utf8');
+
+test('relink --apply writes the HTML notes in scope, and a second run finds nothing to do', () => {
+  const root = vault({
+    'lore/Storm Gate.html': html('<p>x</p>'),
+    'INDEX.html': html('<p>[[Storm Gate]]</p>'),
+    'inbox/i.html': html('<p>[[Storm Gate]]</p>'),
+    'lore/X.html': '<!doctype html>\r\n<meta name="topics" content="[[Storm Gate]]">\r\n<body>\r\n<p><a href="old/Storm%20Gate.html">gate</a></p>\r\n',
+  });
+  const report = run(['relink', '--vault', root, '--check']);
+  assert.equal(report.code, 1);
+  assert.ok(report.out.includes('INDEX.html:5: [[Storm Gate]] -> <a href="lore/Storm%20Gate.html">Storm Gate</a>  [librarian]'), report.out);
+  assert.ok(report.out.includes('3 rewrite(s) pending in 2 file(s): 3 librarian'), report.out);
+  assert.equal(read(root, 'INDEX.html'), html('<p>[[Storm Gate]]</p>'));
   const got = run(['relink', '--vault', root, '--apply']);
-  assert.equal(got.code, 2);
-  assert.ok(got.err.includes('--apply'));
-  assert.equal(readFileSync(path.join(root, 'lore/X.md'), 'utf8'), `${HEAD}See [[mirelo]].\n`);
+  assert.equal(got.code, 0, got.out + got.err);
+  assert.ok(got.out.includes('3 rewrite(s) applied in 2 file(s): 3 librarian'), got.out);
+  assert.equal(read(root, 'INDEX.html'), html('<p><a href="lore/Storm%20Gate.html">Storm Gate</a></p>'));
+  assert.equal(read(root, 'lore/X.html'), '<!doctype html>\r\n<link rel="topic" href="Storm%20Gate.html">\r\n<body>\r\n<p><a href="Storm%20Gate.html">gate</a></p>\r\n');
+  assert.equal(read(root, 'inbox/i.html'), html('<p>[[Storm Gate]]</p>'));
+  const again = run(['relink', '--vault', root, '--apply']);
+  assert.deepEqual([again.code, again.out], [0, 'librarian relink: nothing to rewrite\n']);
+});
+
+test('relink --apply reports what waits in Markdown notes, leaves it, and exits 1', () => {
+  const root = vault({ "lore/Mirel'o.md": MIRELO, 'lore/X.md': `${HEAD}See [[mirelo]].\n`, 'lore/Y.html': html('<p>[[mirelo]]</p>') });
+  const got = run(['relink', '--vault', root, '--apply']);
+  assert.equal(got.code, 1, got.out + got.err);
+  assert.ok(got.out.includes("1 rewrite(s) applied in 1 file(s): 1 librarian"), got.out);
+  assert.ok(got.out.includes("lore/X.md:4: [[mirelo]] -> [[Mirel'o|mirelo]]  [librarian]\n1 rewrite(s) pending in 1 file(s): 1 librarian"), got.out);
+  assert.equal(read(root, 'lore/X.md'), `${HEAD}See [[mirelo]].\n`);
+  assert.equal(read(root, 'lore/Y.html'), html('<p><a href="Mirel\'o.md">mirelo</a></p>'));
+});
+
+test('relink --apply swaps a renamed page, within its scope', () => {
+  const root = vault({
+    'lore/Sea Door.html': html('<p>x</p>'),
+    'lore/X.html': html('<p><a href="Gate.html">Gate</a> [[Sea Door]]</p>'),
+    'writing/w.html': html('<p>[[Gate|the gate]]</p>'),
+    'map.txt': 'Gate -> Sea Door | the Door\n',
+  });
+  const mine = run(['relink', '--vault', root, '--apply', '--map-only', '--map-file', 'map.txt', '--scope', 'librarian'], root);
+  assert.equal(mine.code, 0, mine.out + mine.err);
+  assert.equal(read(root, 'lore/X.html'), html('<p><a href="Sea%20Door.html">the Door</a> [[Sea Door]]</p>'));
+  assert.equal(read(root, 'writing/w.html'), html('<p>[[Gate|the gate]]</p>'));
+  const his = run(['relink', '--vault', root, '--apply', '--map-only', '--map', 'Gate=Sea Door', '--scope', 'author'], root);
+  assert.ok(his.out.includes('[author-body]'), his.out);
+  assert.equal(read(root, 'writing/w.html'), html('<p><a href="../lore/Sea%20Door.html">the gate</a></p>'));
+});
+
+test('relink --apply with --check is an error, and nothing is written', () => {
+  const root = vault({ 'lore/A.html': html('<p>[[A]]</p>') });
+  const got = run(['relink', '--vault', root, '--apply', '--check']);
+  assert.equal(got.code, 3);
+  assert.ok(got.err.includes('exclusive'), got.err);
+  assert.equal(read(root, 'lore/A.html'), html('<p>[[A]]</p>'));
+});
+
+test('relink is timed on request', () => {
+  const root = vault({ 'lore/A.html': html('<p>x</p>') });
+  assert.match(run(['relink', '--vault', root], root, { HOARD_TIMING: '1' }).err, /^relink: \d+ms$/m);
+  assert.doesNotMatch(run(['relink', '--vault', root], root).err, /relink: \d+ms/);
 });
 
 // --- the manifest commands ----------------------------------------------------------------
