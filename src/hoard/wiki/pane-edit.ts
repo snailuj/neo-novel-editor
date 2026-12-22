@@ -18,6 +18,7 @@
 // The ids are set as attributes after the browser's edit, which the undo stack does not
 // record, so after an undo or redo they are worked out again from the lines as they are.
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
+import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -175,7 +176,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.before(mode);
 
   const lines = () => [...body.querySelectorAll<HTMLElement>(':scope > p')];
-  const editable = () => !!o.page() && !o.cannotWrite();
+  // an ordinary HTML note holds headings, lists and tables the pane cannot type in yet
+  const isNote = () => isHtmlNote(o.page()?.html ?? '');
+  const editable = () => !!o.page() && !o.cannotWrite() && !isNote();
   const suggesting = () => {
     const page = o.page();
     return !!page && o.isLibrarians(page.id) && !direct.has(page.id);
@@ -193,8 +196,14 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     body.contentEditable = on ? 'true' : 'false';
     body.setAttribute('aria-label', on ? 'Page text, editable' : 'Page text');
     if (!on && body.contains(document.activeElement)) pane.wide(false);
-    mode.hidden = !on || !page || !o.isLibrarians(page.id);
+    const note = !!page && isNote();
+    directButton.hidden = note;
+    mode.hidden = !note && (!on || !page || !o.isLibrarians(page.id));
     if (mode.hidden || !page) return;
+    if (note) {
+      modeText.textContent = 'This note can be read and commented on here. Its text is edited outside NEO for now.';
+      return;
+    }
     const isDirect = direct.has(page.id);
     modeText.textContent = isDirect
       ? 'The librarian\'s page, edited directly: your edits are yours, and the history says so.'

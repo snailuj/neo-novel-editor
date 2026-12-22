@@ -4,7 +4,8 @@
 // counts them: every <p> in the page, and each one's textContent. Only the changed
 // paragraph's bytes change; the rest of the file is kept as it was, so a page that came
 // in from an import keeps its own bytes but for the one paragraph.
-import { paragraphHtml } from '../html.ts';
+import { isHtmlNote } from '../../librarian/html-note.ts';
+import { paragraphHtml, replaceInner } from '../html.ts';
 
 export interface Spot { pIdx: number; off: number; len: number }
 
@@ -34,32 +35,49 @@ function rangeIn(p: Element, off: number, len: number): Range | null {
  * cannot be told apart in its bytes.
  */
 export function editPage(html: string, at: Spot, expected: string, text: string): string | null {
-  const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}`, 'text/html');
+  const note = isHtmlNote(html);
+  const inner = paragraphHtml(html);
+  const words = inner[at.pIdx];
+  if (words === undefined) return null;
+  // a note's block is read on its own; NEO's page whole
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${note ? `<p>${words}</p>` : html}`, 'text/html');
   const ps = doc.body.querySelectorAll('p');
-  const p = ps[at.pIdx];
+  const p = ps[note ? 0 : at.pIdx];
   // the bytes' paragraphs must be the parsed ones, one for one, to splice one back in
-  if (!p || ps.length !== paragraphHtml(html).length) return null;
-  const was = p.textContent ?? '';
-  // NEO's empty paragraph is a lone <br>, which typing into it takes away
-  const placeholder = was === '' && p.childNodes.length === 1 && p.firstChild?.nodeName === 'BR';
-  if (was.slice(at.off, at.off + at.len) !== expected) return null;
-  const want = was.slice(0, at.off) + text + was.slice(at.off + at.len);
-  const range = rangeIn(p, at.off, at.len);
-  if (!range) return null;
+  if (!p || ps.length !== (note ? 1 : inner.length)) return null;
+  if (!changeWords(p, at, expected, text)) return null;
+  if (note) return replaceInner(html, at.pIdx, p.innerHTML);
+  let n = -1;
+  return html.replace(P, (whole) => (++n === at.pIdx ? p.outerHTML : whole));
+}
+
+// The range's words made to read text; an element the change empties goes.
+function putWords(p: Element, range: Range, text: string): void {
   // the elements that held words before, so only those the change empties go
   const held = new Set([...p.querySelectorAll('*')].filter((e) => e.textContent));
   range.deleteContents();
-  if (text) range.insertNode(doc.createTextNode(text));
+  if (text) range.insertNode(p.ownerDocument.createTextNode(text));
   for (const e of [...p.querySelectorAll('*')].reverse()) {
     if (held.has(e) && !e.textContent && !e.querySelector('br, img')) e.remove();
   }
+}
+
+// The len units at off in a parsed paragraph made to read text; false when they do not read expected.
+function changeWords(p: Element, at: Spot, expected: string, text: string): boolean {
+  const doc = p.ownerDocument;
+  const was = p.textContent ?? '';
+  // NEO's empty paragraph is a lone <br>, which typing into it takes away
+  const placeholder = was === '' && p.childNodes.length === 1 && p.firstChild?.nodeName === 'BR';
+  if (was.slice(at.off, at.off + at.len) !== expected) return false;
+  const want = was.slice(0, at.off) + text + was.slice(at.off + at.len);
+  const range = rangeIn(p, at.off, at.len);
+  if (!range) return false;
+  putWords(p, range, text);
   if (placeholder && text) p.querySelector('br')?.remove();
   p.normalize();
   // NEO's empty paragraph holds a <br>, so it keeps its height
   if (!p.textContent && !p.querySelector('br')) p.append(doc.createElement('br'));
-  if ((p.textContent ?? '') !== want) return null;
-  let n = -1;
-  return html.replace(P, (whole) => (++n === at.pIdx ? p.outerHTML : whole));
+  return (p.textContent ?? '') === want;
 }
 
 // ---- block patches ---------------------------------------------------------------------

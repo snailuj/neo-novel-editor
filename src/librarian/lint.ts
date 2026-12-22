@@ -8,7 +8,7 @@
 // from `> [!human]` markers where the caller proves none.
 import { BLOCK_CITE, BLOCK_CITE_NO_SPEAKER, FOOTER_CITE, INLINE_CITE, QUOTE_ATTRIBUTION } from './citations.ts';
 import { type Frontmatter, FrontmatterError, bodyOffset, isMapping, split } from './frontmatter.ts';
-import { isFence, linksIn, maskCodeSpans, occurrences } from './links.ts';
+import { isFence, linksIn, maskCodeSpans, occurrences, pageName } from './links.ts';
 import { getLogger } from './log.ts';
 import { MODES, findMarks, librarianMask, malformed, mask, resolve } from './marks.ts';
 import { PageIndex } from './page-index.ts';
@@ -73,10 +73,6 @@ function truthy(value: unknown): boolean {
 
 const has = (fm: Frontmatter, k: string) => Object.hasOwn(fm, k);
 const get = (fm: Frontmatter, k: string) => (has(fm, k) ? fm[k] : undefined);
-const stemOf = (relpath: string) => {
-  const name = relpath.slice(relpath.lastIndexOf('/') + 1);
-  return name.endsWith('.md') ? name.slice(0, -3) : name;
-};
 
 interface Entry {
   lineno: number;
@@ -495,7 +491,7 @@ export function checkAliasLinks(relpath: string, text: string, index: PageIndex,
     const page = index.resolveAlias(o.target);
     if (!page) continue;
     const tag = o.where === 'body' && (authorBody || human.has(o.lineno)) ? ' (author bytes)' : '';
-    findings.push(`${relpath}:${o.lineno}: LK1 alias-only link [[${o.target}]] -> ${stemOf(page.relpath)}${tag}`);
+    findings.push(`${relpath}:${o.lineno}: LK1 alias-only link [[${o.target}]] -> ${pageName(page.relpath)}${tag}`);
   }
   return findings;
 }
@@ -560,7 +556,7 @@ export function checkSpeakerLadder(notes: readonly Note[], logText: string,
     const unattributed = values.some((v) => typeof v === 'string'
       && v.split(',').map((p) => pyStrip(p)).includes(scheme.unattributed));
     if (!unattributed) continue;
-    const stem = casefold(stemOf(relpath));
+    const stem = casefold(pageName(relpath));
     if (![...stems].some((word) => word.includes(stem))) {
       flagged.push(`${relpath}: CS2 provenance.author ${scheme.unattributed} with no ${layout.logPath} line recording the ladder check`);
     }

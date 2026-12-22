@@ -2,6 +2,7 @@
 // check is pure over what this returns; nothing else under src/librarian/ touches a file.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { noteMarkdown } from './html-note.ts';
 import { type Layout } from './scheme.ts';
 import { type Note, byPathParts, includeAttachment, includeNote } from './vault.ts';
 
@@ -11,6 +12,12 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /** Bytes as Python's read_text() returns them: UTF-8, through universal newlines. */
 export function decodeText(bytes: Uint8Array): string {
   return UTF8.decode(bytes).replace(/\r\n?/g, '\n');
+}
+
+/** A note as the checks read it: Markdown as it is, an HTML note as the Markdown it stands for. */
+function readNote(file: string): string {
+  const text = readText(file);
+  return file.endsWith('.html') ? noteMarkdown(text) : text;
 }
 
 export function readText(file: string): string {
@@ -43,7 +50,7 @@ function isFile(file: string): boolean {
 export function readVault(root: string, layout: Layout): { notes: Note[]; attachments: string[] } {
   const files = walk(root).sort(byPathParts);
   return {
-    notes: files.filter((rel) => includeNote(rel, layout)).map((rel) => [rel, readText(path.join(root, rel))] as const),
+    notes: files.filter((rel) => includeNote(rel, layout)).map((rel) => [rel, readNote(path.join(root, rel))] as const),
     attachments: files.filter((rel) => includeAttachment(rel, layout)),
   };
 }

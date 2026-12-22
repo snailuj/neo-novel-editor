@@ -16,6 +16,7 @@
 // another page, or this one again, it waits for what was typed to be saved (beforeLeave).
 // It never takes the focus from the manuscript: only a click or a key inside the pane moves
 // the focus, and then it stays in the pane.
+import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { PageHistory } from './history.ts';
 import { linksIn } from './links.ts';
@@ -25,7 +26,11 @@ import type { Listed } from './tree.ts';
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the pane's editing and marks see it. */
 export interface ShownPage { id: string; title: string; html: string }
-interface Resolver { get(target: string): string | undefined }
+interface Resolver {
+  /** The page being drawn, which an ordinary HTML note's links are relative to. */
+  from: string;
+  get(target: string): string | undefined;
+}
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -53,7 +58,19 @@ export const CHIP_SOURCE = 'data-hoard-source';
 // the CSS highlight on words a search found on the page shown
 const FOUND = 'hoard-wiki-found';
 
-function pageBlocks(html: string): HTMLTemplateElement {
+const NOTE_CLASS: Partial<Record<NoteBlock['kind'], string>> = { li: 'wiki-li', quote: 'wiki-quote', code: 'wiki-code', cell: 'wiki-table' };
+
+// An ordinary HTML note's block as the paragraph the pane draws, with NEO's own classes.
+function noteLine(b: NoteBlock, i: number, all: readonly NoteBlock[]): string {
+  const callout = b.callout && all[i - 1]?.callout !== b.callout ? ` data-callout="${b.callout.replace(/[^\w-]/g, '')}"` : '';
+  const cls = callout ? 'wiki-callout' : NOTE_CLASS[b.kind] ?? (b.kind === 'p' ? '' : `wiki-${b.kind}`);
+  const list = b.kind === 'li' ? ` data-depth="${b.depth - 1}"${b.number === null ? '' : ` data-n="${b.number}"`}` : '';
+  return `<p class="${cls}"${callout}${list}>${b.inner}</p>`;
+}
+
+/** The page's paragraphs, one for each the main side counts (html.ts). */
+function pageBlocks(page: string): HTMLTemplateElement {
+  const html = isHtmlNote(page) ? noteBlocks(page).map(noteLine).join('') : page;
   // read inertly: nothing in it runs or loads
   const inert = document.createElement('template');
   inert.innerHTML = html;
@@ -122,31 +139,34 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     empty.hidden = !!history.current;
   };
 
+  // Words that lead to a page: a button, or marked missing when no page is called that.
+  const linkNode = (target: string, words: string, pages: Resolver): HTMLElement => {
+    if (!pages.get(target)) {
+      const gone = el('span', 'hoard-wiki-missing', words);
+      gone.contentEditable = 'false';
+      gone.title = `No page is called “${target}”.`;
+      return gone;
+    }
+    const go = button('hoard-wiki-link', words);
+    // one piece while the page is edited: the link's words are typed around
+    go.contentEditable = 'false';
+    go.addEventListener('click', () => {
+      follow(target).then((got) => {
+        if (got === 'missing') status.textContent = `No page is called “${target}” now. It may have been renamed or removed outside NEO.`;
+      }, (err: unknown) => {
+        status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
+      });
+    });
+    return go;
+  };
+
   // Text with its [[links]] as buttons to their pages, or marked missing.
   const linked = (text: string, pages: Resolver): Node[] => {
     const out: Node[] = [];
     let at = 0;
     for (const link of linksIn([text])) {
       out.push(document.createTextNode(text.slice(at, link.off)));
-      const words = text.slice(link.off, link.off + link.len);
-      if (pages.get(link.target)) {
-        const go = button('hoard-wiki-link', words);
-        // one piece while the page is edited: the link's words are typed around
-        go.contentEditable = 'false';
-        go.addEventListener('click', () => {
-          follow(link.target).then((got) => {
-            if (got === 'missing') status.textContent = `No page is called “${link.target}” now. It may have been renamed or removed outside NEO.`;
-          }, (err: unknown) => {
-            status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
-          });
-        });
-        out.push(go);
-      } else {
-        const gone = el('span', 'hoard-wiki-missing', words);
-        gone.contentEditable = 'false';
-        gone.title = `No page is called “${link.target}”.`;
-        out.push(gone);
-      }
+      out.push(linkNode(link.target, text.slice(link.off, link.off + link.len), pages));
       at = link.off + link.len;
     }
     out.push(document.createTextNode(text.slice(at)));
@@ -181,7 +201,10 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
         if (inCode) to.appendChild(document.createTextNode(text));
         else for (const node of linked(text, pages)) to.appendChild(node);
       } else if (child instanceof Element) {
-        if (child.tagName === 'A' || child.tagName === 'IMG') {
+        const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
+        if (note) {
+          to.appendChild(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages));
+        } else if (child.tagName === 'A' || child.tagName === 'IMG') {
           to.appendChild(chipOf(child));
         } else if (INLINE.has(child.tagName)) {
           const kept = document.createElement(child.tagName.toLowerCase());
@@ -219,10 +242,11 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
   };
 
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
-  // A page's links: a stored page by title, wiki first.
-  const resolverOf = (library: readonly Listed[]): Resolver => {
+  // A page's links: a stored page by its address, as an ordinary HTML note links, or by title, wiki first.
+  const resolverOf = (library: readonly Listed[], from = ''): Resolver => {
     const index = titleIndex(library);
-    return { get: (target) => index.resolve(target)?.id };
+    const ids = new Set(library.map((page) => page.id));
+    return { from, get: (target) => (ids.has(target) ? target : index.resolve(target)?.id) };
   };
 
   // A link found when it is followed, against the list read again, so a page made, moved or
@@ -295,7 +319,7 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
       status.textContent = 'That page is no longer there. It may have been moved or removed outside NEO.';
     } else {
       status.textContent = '';
-      render(page, resolverOf(library));
+      render(page, resolverOf(library, id));
       if (at) markAt(at);
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);

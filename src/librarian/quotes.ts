@@ -19,7 +19,7 @@
 // elision.
 import { BLOCK_CITE, BLOCK_CITE_NO_SPEAKER, FOOTER_CITE, INLINE_CITE, searchFrom } from './citations.ts';
 import { FrontmatterError, bodyOffset, split } from './frontmatter.ts';
-import { WIKILINK, isFence } from './links.ts';
+import { WIKILINK, isFence, pageName } from './links.ts';
 import { getLogger } from './log.ts';
 import { MODES, findMarks, maskChrome, resolve, stripMarks } from './marks.ts';
 import { PageIndex } from './page-index.ts';
@@ -364,7 +364,7 @@ export function checkVault(notes: readonly Note[],
       const where = `${relpath}:${claim.lineno + offset}`;
       // len() and slicing count code points, as Python's do.
       const excerpt = pyLen(claim.text) <= 70 ? claim.text : `${pySlice(claim.text, 0, 67)}...`;
-      const named = pages.map((p) => `[[${p.relpath.slice(p.relpath.lastIndexOf('/') + 1).slice(0, -3)}]]`).join(' or ');
+      const named = pages.map((p) => `[[${pageName(p.relpath)}]]`).join(' or ');
       if (perPage.flat().some((h) => contains(casefold(h), casefold(needle)))) {
         findings.push(`${where}: QV2 quotation of ${named} differs in case: "${excerpt}"`);
       } else {
