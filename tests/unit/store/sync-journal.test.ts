@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { openJournal } from '../../../src/store/sync/journal.ts';
+
+const tmp = () => path.join(fs.mkdtempSync(path.join(tmpdir(), 'neo-journal-')), 'journal.jsonl');
+const noLog = () => {};
+
+// Rule: an entry is pending from the moment append returns until an ack covers it, across reopening.
+test('appended entries stay pending across a reopen until acked', () => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  const a = j.append('put', 'book-a/chapters/c1.html');
+  j.append('delete', 'book-a/notes.html');
+  const again = openJournal(file, noLog);
+  assert.deepEqual([...again.pending().keys()].sort(), ['book-a/chapters/c1.html', 'book-a/notes.html']);
+  assert.equal(again.latest('book-a/notes.html')?.op, 'delete');
+  again.ack('book-a/chapters/c1.html', a.id);
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['book-a/notes.html']);
+});
+
+test('an ack covers only entries up to its id, so a later write of the same path stays pending', () => {
+  const j = openJournal(tmp(), noLog);
+  const first = j.append('put', 'library.json');
+  const second = j.append('put', 'library.json');
+  j.ack('library.json', first.id);
+  assert.equal(j.latest('library.json')?.id, second.id);
+  j.ack('library.json', second.id);
+  assert.equal(j.latest('library.json'), undefined);
+});
+
+test('ids keep rising across a reopen, so an old ack never covers a new entry', () => {
+  const file = tmp();
+  const first = openJournal(file, noLog).append('put', 'a.html');
+  const second = openJournal(file, noLog).append('put', 'a.html');
+  assert.ok(second.id > first.id);
+});
+
+// Rule: a crash mid-append loses at most that one line, never the entries before it.
+test('a torn last line is dropped and logged, and the entries before it survive', () => {
+  const file = tmp();
+  openJournal(file, noLog).append('put', 'a.html');
+  fs.appendFileSync(file, '{"id":2,"op":"pu');
+  const logs: string[] = [];
+  const j = openJournal(file, (s) => logs.push(s));
+  assert.deepEqual([...j.pending().keys()], ['a.html']);
+  assert.ok(logs.some((s) => s.includes('journal')));
+  j.append('put', 'b.html');
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()].sort(), ['a.html', 'b.html']);
+});
+
+test('a compacted file keeps only what is pending, and ids keep rising after it', () => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  const e = j.append('put', 'a.html');
+  j.ack('a.html', e.id);
+  j.compact();
+  assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, 1);
+  assert.equal(openJournal(file, noLog).pending().size, 0);
+  assert.ok(openJournal(file, noLog).append('put', 'a.html').id > e.id);
+});
+
+// Rule: a long time offline costs a journal the size of what is pending, not of every save.
+test('many saves of one path while nothing is acked keep the file small', () => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  for (let i = 0; i < 5000; i++) j.append('put', 'c.html');
+  assert.ok(fs.readFileSync(file, 'utf8').split('\n').length < 2100, 'compacted while entries were pending');
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['c.html']);
+  assert.equal(openJournal(file, noLog).latest('c.html')?.id, 5000);
+});

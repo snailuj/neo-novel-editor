@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('neo', {
   lookUpText: () => ipcRenderer.invoke('app:lookUp'),
 
   readLibrary: () => ipcRenderer.invoke('library:read'),
+  // the hoard server the library syncs with: { server, pending, clashes, online, lastSync }, and setting its address
+  syncStatus: () => ipcRenderer.invoke('sync:status'),
+  syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),
