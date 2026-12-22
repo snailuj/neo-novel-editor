@@ -141,8 +141,14 @@ export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
           answer = { refusal: { code: err.code, status: err.status, message: err.message, extra: err.extra } };
         }
         const r: Record_ = { key, fp: fingerprint, at: now(), answer };
-        await append(r);
+        // Kept before the append, so a compaction the append sets off writes this answer too.
         remember(r);
+        try {
+          await append(r);
+        } catch (err) {
+          kept.delete(key);
+          throw err;
+        }
         if (refusal) throw refusal;
         return value as T;
       })();

@@ -8,7 +8,7 @@
 // - Ops-Retry-Applies-Once: an op sent again with the same Idempotency-Key, even after the
 //   server restarts, is not applied again and answers what it answered first.
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -17,6 +17,7 @@ import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { commits, git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
+import { tempDir } from './history/git-support.ts';
 import { clientFor } from './support.ts';
 
 const OURS = 'wiki/Harbour.html';
@@ -204,4 +205,35 @@ test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together
   const answers = await deadline(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
   assert.deepEqual(answers.map((a) => a.status), [200, 200, 200, 200, 200, 200]);
   await deadline(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
+});
+
+test('Ops-Retry-Applies-Once: a read sent with a key is answered fresh each time and its answer is not kept', async (t) => {
+  const { op, h } = await started(t);
+  assert.deepEqual((await op('marks.list', { page: OURS }, 'read-1')).json.result, []);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  await op('marks.add', { page: OURS, kind: 'comment', anchor, body: 'Which quay?' }, 'add-1');
+  const again = await op('marks.list', { page: OURS }, 'read-1');
+  assert.equal(again.json.replayed, undefined);
+  assert.equal(again.json.result.length, 1);
+  const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
+  assert.ok(!kept.includes('read-1') && kept.includes('add-1'), kept);
+});
+
+test('Ops-Retry-Applies-Once: an add and a reply run again under their key, with the key\'s record lost, make no second mark or reply', async (t) => {
+  const { library, h } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const add = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const first = await openOps(library, { log: () => {}, state: tempDir(t, 'neo-keys-a-') });
+  const made = await first.run('marks.add', add, 'tablet', 'add-k') as { result: { id: string } };
+  await first.run('marks.reply', { page: OURS, markId: made.result.id, body: 'The old one.' }, 'tablet', 'reply-k');
+  // The server stopped after writing and before keeping the keys: a second life has none of them.
+  const second = await openOps(library, { log: () => {}, state: tempDir(t, 'neo-keys-b-') });
+  const again = await second.run('marks.add', add, 'tablet', 'add-k') as { result: { id: string; marks: { thread: unknown[] }[] } };
+  assert.equal(again.result.id, made.result.id);
+  await second.run('marks.reply', { page: OURS, markId: made.result.id, body: 'The old one.' }, 'tablet', 'reply-k');
+  const listed = await second.run('marks.list', { page: OURS }) as { result: { thread: unknown[] }[] };
+  assert.equal(listed.result.length, 1, 'one mark');
+  assert.equal(listed.result[0].thread.length, 2, 'the comment and one reply');
+  await Promise.all([first.close(), second.close()]);
+  assert.ok(h);
 });

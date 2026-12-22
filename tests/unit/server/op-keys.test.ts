@@ -104,3 +104,14 @@ test('Keys-Expire: only the most recent maxEntries keys are kept, and the file i
   assert.ok(lines.length <= 6, `the file stays within twice maxEntries: ${lines.length} lines`);
   await keys.close();
 });
+
+test('Keys-Expire: compaction keeps the key whose answer set it off, so its retry after a restart replays', async (t) => {
+  const { open } = setup(t, { maxEntries: 3 });
+  const keys = await open();
+  for (const k of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) await keys.once(k, 'fp', async () => k);
+  await keys.close();
+  const reopened = await open();
+  for (const k of ['e', 'f', 'g']) {
+    assert.deepEqual(await reopened.once(k, 'fp', async () => assert.fail(`${k} ran again`)), { value: k, replayed: true });
+  }
+});
