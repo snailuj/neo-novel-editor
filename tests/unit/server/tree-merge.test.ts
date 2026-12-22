@@ -292,3 +292,20 @@ test('merges into other files neither evict a file\'s record nor ride on every w
   assert.deepEqual(writes, ['place.txt', 'state.json'], 'an ordinary write writes the file and the index only');
   await tree.close();
 });
+
+// Rule: a file never comes back to a base a device still holds with the server's words left
+// out of it, so no retry or later save on that base erases them as an up-to-date write.
+test('changes that cancel out are refused, and neither a retry nor a newer save erases the server\'s words', async (t) => {
+  const h = tempHoard(t);
+  const server = '<p>She left.</p><p>He waited.</p><p>He waited.</p>';
+  const { tree, v0 } = await twoSides(h, CH, '<p>She left.</p><p>He waited.</p>', server);
+  for (const offline of ['<p>She left.</p>', '<p>She left.</p>']) {
+    await refused(tree.put(CH, Buffer.from(offline), { ifMatch: v0 }), 'stale', 412);
+    assert.equal(onDisk(h, CH), server);
+  }
+  // The device wrote on before it heard back, so its newer save still names the old base.
+  const newer = await tree.put(CH, Buffer.from('<p>She left.</p><p>Rain.</p>'), { ifMatch: v0 });
+  assert.equal(newer.merged, true);
+  assert.equal(onDisk(h, CH), '<p>She left.</p><p>Rain.</p><p>He waited.</p>', 'the paragraph the server added stands');
+  await tree.close();
+});

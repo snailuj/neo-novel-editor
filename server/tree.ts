@@ -281,6 +281,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       bytes = Buffer.from(r.text, 'utf8');
     }
 
+    const version = await git.hashBytes(bytes);
+    // The two sides' changes cancelled out. Written, the file would match the base again, and
+    // the device's next save on that base would pass as up to date and erase the server's side.
+    if (version === baseVersion) throw refuse('the merge gives the base back');
+
     if (sidecar !== null && marksPath !== null) await writeSide(marksPath, sidecar, 'merge.marks');
     if (kept.length > 0) {
       const report = appendReport(await readLocked(REPORT_PATH), { at: new Date().toISOString(), path: p, device, kept }, {
@@ -289,7 +294,6 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       });
       await writeSide(REPORT_PATH, report, 'merge.report');
     }
-    const version = await git.hashBytes(bytes);
     const record = { base: baseVersion, offline: offlineVersion, merged: version, kept };
     if (version === current) {
       await merges.add(p, record);
@@ -371,15 +375,24 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if (current !== null) {
           if (ifNoneMatch === '*') throw stale(current);
           if (ifMatch === undefined) throw needsPrecondition();
-          if (ifMatch !== current) {
-            if (kind === null) throw stale(current);
+          // Looked up before the plain save too: later writes can bring the file back to the
+          // very bytes this write was based on.
+          const done = kind === null ? null : await merges.find(p, ifMatch, version);
+          if (done !== null) {
+            if (ifMatch === current) {
+              // A retry, or the same edit made afresh on the restored text: nothing tells them
+              // apart. Saving a retry could undo the later writes, and calling a fresh edit
+              // saved could lose it, so it is refused and the device keeps it.
+              log('warn', 'merge.repeat_on_base', { path: p, base: ifMatch, offline: version, seq });
+              throw stale(current);
+            }
             // A retry of a write already merged: its changes are in the file, or were changed
             // since by later writes, so merging it again would apply them twice.
-            const done = await merges.find(p, ifMatch, version);
-            if (done !== null) {
-              log('info', 'merge.repeat', { path: p, base: ifMatch, offline: version, current, seq });
-              return { version: current, seq, merged: true, kept: done.kept as Kept[] };
-            }
+            log('info', 'merge.repeat', { path: p, base: ifMatch, offline: version, current, seq });
+            return { version: current, seq, merged: true, kept: done.kept as Kept[] };
+          }
+          if (ifMatch !== current) {
+            if (kind === null) throw stale(current);
             return merge(p, kind, marksPath, ifMatch, current, bytes, version, device ?? null);
           }
         } else {
