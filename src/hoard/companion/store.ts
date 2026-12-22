@@ -19,7 +19,7 @@ import { validateHoardCompanionV1, validateHoardPageV1 } from '../../generated/v
 import { isMapping } from '../../librarian/frontmatter.ts';
 import { key } from '../../librarian/links.ts';
 import { oneName } from '../files.ts';
-import { diskWriter, type LibraryWriter } from '../writer.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { paragraphTexts } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
@@ -181,18 +181,26 @@ export class Companion {
   /** Stop Flagging This Page, or Flag This Page Again; answers the quiet pages' ids. */
   async quiet(page: string, quiet: boolean): Promise<{ quiet: string[] }> {
     if (typeof page !== 'string' || page === '') throw new TypeError(`page must be a page id: ${JSON.stringify(page)}`);
-    const data = this.#quiet();
-    if (quiet) {
-      const title = this.#titleOf(page);
-      data.quiet[page] = { title, at: (this.#o.now?.() ?? new Date()).toISOString() };
-    } else {
-      delete data.quiet[page];
+    for (let attempt = 1; ; attempt += 1) {
+      const { data, raw } = this.#loadQuiet();
+      if (quiet) {
+        const title = this.#titleOf(page);
+        data.quiet[page] = { title, at: (this.#o.now?.() ?? new Date()).toISOString() };
+      } else {
+        delete data.quiet[page];
+      }
+      if (!validateHoardCompanionV1(data)) throw new TypeError(`companion: refusing to write ${JSON.stringify(validateHoardCompanionV1.errors)}`);
+      try {
+        await (this.#o.writer ?? diskWriter).write(this.#file, `${JSON.stringify(data, null, 2)}\n`, raw);
+      } catch (err) {
+        // another device changed the quiet pages between the read and the write: read them again
+        if (err instanceof StaleWrite && attempt < 5) continue;
+        throw err;
+      }
+      this.#o.wrote?.('.neo');
+      this.#o.log('info', 'companion.quiet', { page, quiet });
+      return { quiet: Object.keys(data.quiet) };
     }
-    if (!validateHoardCompanionV1(data)) throw new TypeError(`companion: refusing to write ${JSON.stringify(validateHoardCompanionV1.errors)}`);
-    await (this.#o.writer ?? diskWriter).write(this.#file, `${JSON.stringify(data, null, 2)}\n`);
-    this.#o.wrote?.('.neo');
-    this.#o.log('info', 'companion.quiet', { page, quiet });
-    return { quiet: Object.keys(data.quiet) };
   }
 
   /** The quiet pages' ids. */
@@ -215,18 +223,25 @@ export class Companion {
   }
 
   #quiet(): HoardCompanionV1 {
+    return this.#loadQuiet().data;
+  }
+
+  /** The quiet pages, and the text they were read from (null: no file), for the write's base. */
+  #loadQuiet(): { data: HoardCompanionV1; raw: string | null } {
     const file = this.#file;
-    if (!existsSync(file)) return { version: 1, quiet: {} };
+    if (!existsSync(file)) return { data: { version: 1, quiet: {} }, raw: null };
     let data: unknown;
+    let raw: string;
     try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
+      raw = readFileSync(file, 'utf8');
+      data = JSON.parse(raw);
     } catch (err) {
       throw this.#unreadable(file, err instanceof Error ? err.message : String(err));
     }
     if (!validateHoardCompanionV1(data)) {
       throw this.#unreadable(file, (validateHoardCompanionV1.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`).join('; '));
     }
-    return data;
+    return { data, raw };
   }
 
   #unreadable(file: string, why: string): CompanionFileError {

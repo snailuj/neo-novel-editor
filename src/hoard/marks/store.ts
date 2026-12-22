@@ -15,7 +15,7 @@ import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } fro
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import { folderLinkProblem, folderLinkText, oneName } from '../files.ts';
 import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
-import { diskWriter, type LibraryWriter } from '../writer.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { isSuggestion, newMark, reply, transition } from './model.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -135,8 +135,8 @@ export class MarkStore {
 
   async add(req: AddRequest, who: MarkWho): Promise<{ id: string; marks: Mark[] }> {
     const file = fileOf(this.#o.library(), req);
-    return this.#queued(file, async () => {
-      const data = this.#read(file);
+    return this.#queued(file, () => this.#retrying(file, async () => {
+      const { data, raw } = this.#load(file);
       const commit = this.#o.head ? await this.#o.head() : null;
       const id = this.#id('m');
       const mark = newMark({
@@ -144,9 +144,9 @@ export class MarkStore {
       });
       const marks = [...data.marks, mark];
       if (isPage(req)) this.#pageStillThere(req.page);
-      await this.#write(file, marks, { action: 'add', id, kind: req.kind });
+      await this.#write(file, marks, { action: 'add', id, kind: req.kind }, raw);
       return { id, marks };
-    });
+    }));
   }
 
   /** Marks made elsewhere (an import), added after the chapter's or the page's own. */
@@ -155,12 +155,12 @@ export class MarkStore {
   async addAll(first: string, second: string | Mark[], third?: Mark[]): Promise<void> {
     const [target, made] = typeof second === 'string' ? [{ bookId: first, chId: second }, third ?? []] : [{ page: first }, second];
     const file = fileOf(this.#o.library(), target);
-    await this.#queued(file, async () => {
+    await this.#queued(file, () => this.#retrying(file, async () => {
       if (made.length === 0) return;
-      const data = this.#read(file);
+      const { data, raw } = this.#load(file);
       if (isPage(target)) this.#pageStillThere(first);
-      await this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length });
-    });
+      await this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length }, raw);
+    }));
   }
 
   async reply(req: ReplyRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
@@ -186,15 +186,15 @@ export class MarkStore {
 
   async #change(req: MarkTarget & { markId: string }, change: (mark: Mark) => Mark, action: string): Promise<{ marks: Mark[] }> {
     const file = fileOf(this.#o.library(), req);
-    return this.#queued(file, async () => {
-      const data = this.#read(file);
+    return this.#queued(file, () => this.#retrying(file, async () => {
+      const { data, raw } = this.#load(file);
       const i = data.marks.findIndex((m) => m.id === req.markId);
       if (i === -1) throw new RangeError(`no mark ${req.markId} in ${labelOf(req)}`);
       const marks = data.marks.slice();
       marks[i] = change(marks[i]);
-      await this.#write(file, marks, { action, id: req.markId });
+      await this.#write(file, marks, { action, id: req.markId }, raw);
       return { marks };
-    });
+    }));
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {
@@ -229,12 +229,32 @@ export class MarkStore {
     throw new PageRefused('missing', `${page} is not a page, so no mark is added to it`);
   }
 
+  // A change reads, changes and writes; a device's write that lands between the read and the
+  // write makes the write stale, so the change starts again on what is there now.
+  async #retrying<T>(file: string, run: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await run();
+      } catch (err) {
+        if (!(err instanceof StaleWrite) || attempt >= 5) throw err;
+        this.#o.log('info', 'marks.stale: the file changed between the read and the write, so the change is made again', { file, attempt });
+      }
+    }
+  }
+
   #read(file: string): HoardMarksV1 {
+    return this.#load(file).data;
+  }
+
+  /** The marks, and the text they were read from (null: no file), for the write's base. */
+  #load(file: string): { data: HoardMarksV1; raw: string | null } {
     this.#contained(file);
-    if (!existsSync(file)) return { version: 1, marks: [] };
+    if (!existsSync(file)) return { data: { version: 1, marks: [] }, raw: null };
     let data: unknown;
+    let raw: string;
     try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
+      raw = readFileSync(file, 'utf8');
+      data = JSON.parse(raw);
     } catch (err) {
       throw this.#unreadable(file, err instanceof Error ? err.message : String(err));
     }
@@ -242,7 +262,7 @@ export class MarkStore {
       const why = (validateHoardMarksV1.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`).join('; ');
       throw this.#unreadable(file, why);
     }
-    return data;
+    return { data, raw };
   }
 
   #unreadable(file: string, why: string): MarkFileError {
@@ -251,11 +271,11 @@ export class MarkStore {
     return err;
   }
 
-  async #write(file: string, marks: Mark[], trace: Record<string, unknown>): Promise<void> {
+  async #write(file: string, marks: Mark[], trace: Record<string, unknown>, base: string | null): Promise<void> {
     this.#contained(file);
     const data: HoardMarksV1 = { version: 1, marks };
     if (!validateHoardMarksV1(data)) throw new TypeError(`marks: refusing to write ${file}: ${JSON.stringify(validateHoardMarksV1.errors)}`);
-    await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`);
+    await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`, base);
     this.#o.log('debug', 'marks.write', { file, marks: marks.length, ...trace });
     this.#o.wrote?.('.neo');
   }

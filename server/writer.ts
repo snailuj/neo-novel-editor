@@ -1,9 +1,11 @@
 // The stores' LibraryWriter on the server: every change goes through the tree, which raises
-// the seq, so the librarian code never writes a library file around it. The writer sends the
-// version the tree holds as its precondition; the stores have just read the file, and a
-// client write that lands in between is refused as stale rather than lost.
+// the seq, so the librarian code never writes a library file around it. A store that names
+// the bytes it read gets their version as the precondition, so a device's write that lands
+// between the store's read and its write is refused as StaleWrite rather than overwritten.
+// A write with no base (the stores' own bookkeeping) takes the version the tree holds.
 import path from 'node:path';
-import type { LibraryWriter } from '../src/hoard/writer.ts';
+import { StaleWrite, type LibraryWriter } from '../src/hoard/writer.ts';
+import { ApiError } from './errors.ts';
 import { currentDevice, noteWrite } from './device.ts';
 import type { Tree } from './tree.ts';
 
@@ -18,11 +20,17 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
   };
   const who = currentDevice;
   return {
-    async write(file, bytes) {
+    async write(file, bytes, base) {
       const p = rel(file);
-      const current = tree.version(p);
-      const { version } = await tree.put(p, Buffer.from(bytes), current === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: current, device: who() });
-      noteWrite(p, version);
+      const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
+      const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
+      try {
+        const { version } = await tree.put(p, Buffer.from(bytes), pre);
+        noteWrite(p, version);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
+        throw err;
+      }
     },
     async remove(file) {
       const p = rel(file);
