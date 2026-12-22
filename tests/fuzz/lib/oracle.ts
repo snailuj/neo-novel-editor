@@ -55,16 +55,36 @@ function noteTaken(ledger: Ledger, had: Map<string, number>, has: Map<string, nu
   }
 }
 
-/** One local write of `p` by `who`, from the device's text before it to its text after it (null: no file). */
-export function note(ledger: Ledger, p: string, before: string | null, after: string | null, who = ''): void {
+/** A word that was taken out, now written where the writer had none, undoes as many removals. */
+function notePutBack(ledger: Ledger, had: Map<string, number>, has: Map<string, number>): void {
+  for (const [word, n] of has) {
+    const out = ledger.removals.get(word) ?? 0;
+    if (out > 0 && !had.has(word)) ledger.removals.set(word, Math.max(0, out - n));
+  }
+}
+
+/**
+ * One local write of `p` by `who`, from the device's text before it to its text after it (null: no file).
+ * `back`: the writer put the file back, so every word in it is, whether or not the old file was still there.
+ */
+export function note(ledger: Ledger, p: string, before: string | null, after: string | null, who = '', back = false): void {
   const had = counted(before);
   const has = counted(after);
   noteAdded(ledger, p, had, has);
+  notePutBack(ledger, back ? new Map() : had, has);
   noteTaken(ledger, had, has, who);
   for (const word of new Set([...had.keys(), ...has.keys()])) {
     if ((ledger.removals.get(word) ?? 0) > (ledger.copies.get(word) ?? 0)) ledger.removed.add(word);
     else ledger.removed.delete(word);
   }
+}
+
+/**
+ * Every device has seen every removal: a word that was taken out more than once is out as if
+ * once, so putting it back once owes it again.
+ */
+export function settleLedger(ledger: Ledger): void {
+  for (const word of ledger.removed) ledger.removals.set(word, (ledger.copies.get(word) ?? 0) + 1);
 }
 
 export interface Counts {
@@ -161,3 +181,41 @@ export function divergences(server: Files, devices: Record<string, Files>): stri
   }
   return out;
 }
+
+export type ListFaultName = 'Unlisted-Chapter' | 'Missing-Chapter' | 'Chapter-Listed-Twice' | 'Unreadable-Book';
+/** `chapter` is '' for a book whose list cannot be read. */
+export interface ListFault { name: ListFaultName; book: string; chapter: string }
+
+const IN_BOOK = /^([^./][^/]*)\/(?:book\.json|chapters\/([^/]+)\.html)$/;
+
+/** Each book's chapter files; a folder is a book once it holds a book.json or a chapter. */
+function booksIn(server: Files): Map<string, string[]> {
+  const books = new Map<string, string[]>();
+  for (const p of server.keys()) {
+    const [, book, chapter] = IN_BOOK.exec(p) ?? [];
+    if (book) books.set(book, [...(books.get(book) ?? []), ...(chapter ? [chapter] : [])]);
+  }
+  return books;
+}
+
+/** The chapterOrder of a book.json; null when there is none to read. */
+function orderIn(bytes: Buffer | undefined): string[] | null {
+  try {
+    const order = (JSON.parse(bytes!.toString('utf8')) as { chapterOrder?: unknown }).chapterOrder;
+    return Array.isArray(order) && order.every((id) => typeof id === 'string') ? order : null;
+  } catch { return null; }
+}
+
+function faultsOf(book: string, chapters: string[], order: string[] | null): ListFault[] {
+  if (order === null) return [{ name: 'Unreadable-Book', book, chapter: '' }];
+  const fault = (name: ListFaultName) => (chapter: string): ListFault => ({ name, book, chapter });
+  return [
+    ...chapters.filter((id) => !order.includes(id)).map(fault('Unlisted-Chapter')),
+    ...[...new Set(order)].filter((id) => !chapters.includes(id)).map(fault('Missing-Chapter')),
+    ...[...new Set(order.filter((id, i) => order.indexOf(id) !== i))].map(fault('Chapter-Listed-Twice')),
+  ];
+}
+
+/** Where a book's chapter files and its chapterOrder disagree. */
+export const listFaults = (server: Files): ListFault[] =>
+  [...booksIn(server)].flatMap(([book, chapters]) => faultsOf(book, chapters, orderIn(server.get(`${book}/book.json`))));

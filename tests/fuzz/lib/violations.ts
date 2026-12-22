@@ -1,6 +1,6 @@
 // The classes a history can fail under. Each violation starts with its class, so histories
 // can be counted by class.
-import { wordsIn, type Files, type Verdict } from './oracle.ts';
+import { wordsIn, type Files, type ListFault, type ListFaultName, type Verdict } from './oracle.ts';
 
 /** What has been reported in one history, so each word is reported once. */
 export interface Seen { violations: string[]; lost: Set<string>; duplicated: Set<string> }
@@ -30,6 +30,20 @@ export function wordViolations(seen: Seen, step: number, verdict: Verdict, offer
     const name = offered.has(token) ? 'Doubled-With-Deletion-Proposed' : 'Doubled-Words';
     seen.violations.push(`${name} step ${step}: ${token} stands twice on ${path}`);
   }
+}
+
+const LIST_SAID: Record<ListFaultName, (f: ListFault) => string> = {
+  'Unlisted-Chapter': (f) => `${f.chapter} of ${f.book} has a file and is in no list`,
+  'Missing-Chapter': (f) => `${f.chapter} of ${f.book} is listed and has no file`,
+  'Chapter-Listed-Twice': (f) => `${f.chapter} is in the list of ${f.book} more than once`,
+  'Unreadable-Book': (f) => `${f.book} has no book.json that lists its chapters`,
+};
+
+/** Adds each list fault that was not there at the last settle; `seen.lists` holds the ones that are. */
+export function listViolations(seen: { violations: string[]; lists: Set<string> }, step: number, faults: ListFault[]): void {
+  const now = new Map(faults.map((f) => [`${f.name} ${f.book}/${f.chapter}`, f]));
+  for (const [key, f] of now) if (!seen.lists.has(key)) seen.violations.push(`${f.name} step ${step}: ${LIST_SAID[f.name](f)}`);
+  seen.lists = new Set(now.keys());
 }
 
 export const classOf = (violation: string): string => violation.split(/[ :]/)[0];
