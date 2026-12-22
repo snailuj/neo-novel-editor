@@ -428,3 +428,64 @@ test('a notes page the book has never had reads as no text, and is saved against
   assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'notes-a.html.bak'), 'utf8'), '<p>from the other device</p>');
   assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'notes-a.html'), 'utf8'), '<p>mine</p>');
 });
+
+// Rule: words typed into a chapter whose saves are being refused are on disk once the writer
+// leaves the book, by quitting or by going back to the shelf, and the writer is told, once,
+// what is happening and where the words will be kept.
+const filesHolding = (dir: string, words: string): string[] => fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile() && fs.readFileSync(path.join(e.parentPath, e.name), 'utf8').includes(words))
+  .map((e) => path.relative(dir, path.join(e.parentPath, e.name)));
+for (const leave of ['quit', 'shelf']) {
+  test(`words whose saves are refused are kept on disk when the writer leaves (${leave}), and the writer is told once`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>' });
+    const w = windowFor(h.store, book.id);
+    const unload: (() => void)[] = [];
+    (w.context as Anything).window.addEventListener = (type: string, fn: () => void) => { if (type === 'beforeunload') unload.push(fn); };
+    w.run('var flushAllSaves = () => {}, reading = false, tabPlaces = {}, sideCardsKey = "";');
+    w.run(slice(saving, "window.addEventListener('beforeunload'", '// flush whenever focus'));
+    w.run(slice(saving, 'async function backToShelf(', '  showWindowTitle();') + '}');
+    w.neo.keepUnsaved = (b: string, c: string, html: string) => h.store.keepUnsaved(b, c, html);
+    await w.open({ a: '<p>one</p>' });
+    w.neo.writeChapter = async () => { throw new Error("Error invoking remote method 'chapter:write': StoreError: [store:unreadable] locked by another program"); };
+    w.run('chapterHTML.a = "<p>one, and the words typed while saves fail</p>"');
+    await assert.rejects(w.run('persistChapter("a")'));
+    await assert.rejects(w.run('persistChapter("a")'));
+    assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be saved')).length, 1, 'the writer is told once, naming the chapter');
+    assert.deepEqual(filesHolding(h.dir, 'words typed while saves fail'), [], 'baseline: the words are on the page only');
+    if (leave === 'quit') unload.forEach((fn) => fn());
+    else await w.run('backToShelf()');
+    await new Promise((r) => setImmediate(r));
+    const kept = filesHolding(h.dir, 'words typed while saves fail');
+    assert.equal(kept.length, 1, 'the words are kept in one file');
+    assert.match(kept[0], /^Unsaved[\\/]/, 'in the library\'s Unsaved folder');
+  });
+}
+
+for (const before of ['never refused', 'refused, then landed']) {
+  test(`a chapter whose last save landed is not copied to Unsaved when the writer leaves (${before})`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>' });
+    const w = windowFor(h.store, book.id);
+    const unload: (() => void)[] = [];
+    (w.context as Anything).window.addEventListener = (type: string, fn: () => void) => { if (type === 'beforeunload') unload.push(fn); };
+    w.run('var flushAllSaves = () => {};');
+    w.run(slice(saving, "window.addEventListener('beforeunload'", '// flush whenever focus'));
+    w.neo.keepUnsaved = (b: string, c: string, html: string) => h.store.keepUnsaved(b, c, html);
+    await w.open({ a: '<p>one</p>' });
+    if (before !== 'never refused') {
+      const write = w.neo.writeChapter;
+      w.neo.writeChapter = async () => { throw new Error('[store:unreadable] locked by another program'); };
+      w.run('chapterHTML.a = "<p>one, refused</p>"');
+      await assert.rejects(w.run('persistChapter("a")'));
+      assert.equal(w.toasts.filter((m) => m.includes('could not be saved')).length, 1, 'the refusal really happened');
+      w.neo.writeChapter = write;
+    }
+    w.run('chapterHTML.a = "<p>one, saved fine</p>"');
+    await w.run('persistChapter("a")');
+    assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'chapters', 'a.html'), 'utf8'), '<p>one, saved fine</p>', 'the save landed');
+    unload.forEach((fn) => fn());
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fs.existsSync(path.join(h.dir, 'Unsaved')), false, 'nothing goes to Unsaved');
+  });
+}
