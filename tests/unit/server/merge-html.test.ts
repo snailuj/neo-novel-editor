@@ -1,0 +1,71 @@
+// Rule: an HTML merge keeps every server block and every offline change that does not
+// clash; an offline paragraph that clashes comes back as a suggestion whose anchor finds
+// the server's words in the merged file.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { paragraphTexts } from '../../../src/hoard/html.ts';
+import { anchorAt, anchorPoint } from '../../../src/hoard/marks/anchor.ts';
+import { blocks, mergeHtml } from '../../../server/merge/html.ts';
+
+const B = (s: string) => Buffer.from(s, 'utf8');
+const merge = (b: string, s: string, o: string) => mergeHtml(B(b), B(s), B(o));
+const base = '<p>One.</p><p>Two.</p><p>Three.</p><p>Four.</p>';
+
+test('blocks split at top-level paragraphs and headings and join back to the same text', () => {
+  const html = '<h2>Title</h2><p>A <i>b</i></p><blockquote><p>q1</p><p>q2</p></blockquote><p>c</p><ul><li>x</li></ul>';
+  const parts = blocks(html);
+  assert.deepEqual(parts, ['<h2>Title</h2>', '<p>A <i>b</i></p>', '<blockquote><p>q1</p><p>q2</p></blockquote>', '<p>c</p><ul><li>x</li></ul>']);
+  assert.equal(parts.join(''), html);
+  assert.equal(blocks('<p>a</p>\n<p>b</p>\n').join(''), '<p>a</p>\n<p>b</p>\n');
+});
+
+test('edits to different paragraphs, adjacent ones included, both land with no suggestion', () => {
+  const r = merge(base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>', '<p>One.</p><p>Two.</p><p>Three, offline.</p><p>Four.</p>');
+  assert.equal(r.bytes.toString(), '<p>One.</p><p>Two, server.</p><p>Three, offline.</p><p>Four.</p>');
+  assert.deepEqual(r.suggestions, []);
+  assert.equal(r.unanchored, 0);
+});
+
+test('the same paragraph edited on both sides keeps the server words and suggests the offline ones', () => {
+  const server = '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>';
+  const r = merge(base, server, '<p>One.</p><p>Two, <b>offline</b>.</p><p>Three.</p><p>Four, offline.</p>');
+  const merged = '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four, offline.</p>';
+  assert.equal(r.bytes.toString(), merged);
+  const paragraphs = paragraphTexts(merged);
+  assert.deepEqual(r.suggestions, [{ kind: 'substitution', pIdx: 1, anchor: anchorAt(paragraphs, { pIdx: 1, off: 0, len: 0 }), proposed: 'Two, offline.' }]);
+});
+
+test('an offline delete of a paragraph the server edited suggests deleting it', () => {
+  const r = merge(base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>', '<p>One.</p><p>Three.</p><p>Four.</p>');
+  assert.equal(r.bytes.toString(), '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>');
+  assert.deepEqual(r.suggestions.map((s) => [s.kind, s.pIdx, s.anchor.exact]), [['deletion', 1, 'Two, server.']]);
+});
+
+test('an offline edit of a paragraph the server deleted is suggested as an insertion after the paragraph before', () => {
+  const r = merge(base, '<p>One.</p><p>Three.</p><p>Four.</p>', '<p>One.</p><p>Two, offline.</p><p>Three.</p><p>Four.</p>');
+  const merged = '<p>One.</p><p>Three.</p><p>Four.</p>';
+  assert.equal(r.bytes.toString(), merged);
+  assert.deepEqual(r.suggestions, [{ kind: 'insertion', pIdx: 0, anchor: anchorPoint(paragraphTexts(merged), { pIdx: 0, off: 4 }), proposed: 'Two, offline.' }]);
+});
+
+test('an offline edit that splits a paragraph the server also edited gives one suggestion per offline paragraph', () => {
+  const r = merge(base, '<p>One.</p><p>Two, server.</p><p>Three.</p><p>Four.</p>', '<p>One.</p><p>Two a.</p><p>Two b.</p><p>Three.</p><p>Four.</p>');
+  assert.deepEqual(r.suggestions.map((s) => [s.kind, s.pIdx, s.anchor.exact, s.proposed]), [
+    ['substitution', 1, 'Two, server.', 'Two a.'],
+    ['insertion', 1, '', 'Two b.'],
+  ]);
+});
+
+test('a clash with no paragraph anywhere to hang a suggestion on is counted, not dropped', () => {
+  const r = merge('<p>Only.</p>', '', '<p>Only, offline.</p>');
+  assert.deepEqual(r.suggestions, []);
+  assert.equal(r.unanchored, 1);
+});
+
+test('bytes of untouched paragraphs survive whole, and suggestions read the offline words as UTF-8', () => {
+  const b = '<p>Café ☕ 😀.</p><p>Two.</p>';
+  const r = merge(b, '<p>Café ☕ 😀.</p><p>Two, server.</p>', '<p>Café ☕ 😀.</p><p>Two, naïve 😀.</p>');
+  assert.equal(r.bytes.toString('utf8'), '<p>Café ☕ 😀.</p><p>Two, server.</p>');
+  assert.equal(r.suggestions[0].proposed, 'Two, naïve 😀.');
+  assert.equal(r.suggestions[0].anchor.prefix, 'Café ☕ 😀.\n');
+});
