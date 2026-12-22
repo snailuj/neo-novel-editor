@@ -2,6 +2,7 @@
 // engines.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { needsMerges } from './lib/asks.ts';
 import { newRun, type Run } from './lib/run.ts';
 import { stepMove, stepReorder } from './lib/steps-move.ts';
 import type { MoveCase } from './lib/moves.ts';
@@ -18,7 +19,7 @@ const appended = (step: string) => /\[[AB]: append to [^\]]*?\+(w[AB]\d+[a-z])/.
 /** The words of the blocks moved, in the order `page` has them. */
 const orderOf = (page: string, judged: MoveCase) => judged.moved.map((block) => block[0]).sort((a, b) => page.indexOf(a) - page.indexOf(b));
 
-test('a shifted block is merged while the other device changes a block apart from it', async () => {
+test('a shifted block is merged while the other device changes a block apart from it', needsMerges, async () => {
   for (const how of ['move', 'swap'] as const) {
     await withRun(2, async (run) => {
       const judged = await stepMove(run, { path: PAGE, hows: [how], theirs: [{ at: 'apart', how: 'append' }] });
@@ -35,7 +36,7 @@ test('a shifted block is merged while the other device changes a block apart fro
   }
 });
 
-test('a shifted block the other device changes is refused, and the offline page kept aside', async () => {
+test('a shifted block the other device changes is refused, and the offline page kept aside', needsMerges, async () => {
   for (const how of ['move', 'swap'] as const) {
     await withRun(2, async (run) => {
       const judged = await stepMove(run, { path: PAGE, hows: [how], theirs: [{ at: 'moved', how: 'append' }] });
@@ -47,7 +48,7 @@ test('a shifted block the other device changes is refused, and the offline page 
   }
 });
 
-test('a copy is refused even apart from the other change, the copied block standing twice', async () => {
+test('a copy is refused even apart from the other change, the copied block standing twice', needsMerges, async () => {
   await withRun(2, async (run) => {
     const judged = await stepMove(run, { path: PAGE, hows: ['copy'], theirs: [{ at: 'apart', how: 'append' }] });
     assert.deepEqual(run.found.violations, []);
@@ -63,7 +64,7 @@ const clear = [{ at: 'apart', how: 'append' }, { at: 'apart', how: 'append' }] a
 
 // The rule has to be given what really happened: the blocks moved and the page the offline
 // device's send was merged into.
-test('the rule is given the moved blocks of a send that merged', async () => {
+test('the rule is given the moved blocks of a send that merged', needsMerges, async () => {
   await withRun(1, async (run) => {
     const judged = await stepMove(run, { path: PAGE, hows: ['swap'], theirs: [...clear] });
     assert.deepEqual(run.found.violations, []);
@@ -76,7 +77,7 @@ test('the rule is given the moved blocks of a send that merged', async () => {
   });
 });
 
-test('chapters moved apart on two devices both move', async () => {
+test('chapters moved apart on two devices both move', needsMerges, async () => {
   for (const book of ['book-a', 'book-b']) {
     await withRun(3, async (run) => {
       await stepReorder(run, { book, meet: 'apart' });
@@ -88,7 +89,7 @@ test('chapters moved apart on two devices both move', async () => {
   }
 });
 
-test('moves of chapters that touch leave the first order standing and the second in the sync report', async () => {
+test('moves of chapters that touch leave the first order standing and the second in the sync report', needsMerges, async () => {
   await withRun(3, async (run) => {
     await stepReorder(run, { book: 'book-a', meet: 'same' });
     assert.deepEqual(run.found.violations, [], run.steps.join('\n'));

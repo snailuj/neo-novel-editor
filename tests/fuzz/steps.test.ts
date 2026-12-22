@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { needsMerges } from './lib/asks.ts';
 import { createFile, newRun, say, viaStore } from './lib/run.ts';
 import { stepInterleave } from './lib/actions.ts';
 import { stepClash, stepMarkClash, stepOutside } from './lib/steps-sync.ts';
@@ -19,7 +20,7 @@ async function withRun(seed: number, body: (run: Awaited<ReturnType<typeof newRu
 const stale = (run: Awaited<ReturnType<typeof newRun>>) => run.world.tally.merged + run.world.tally.stale;
 const wroteBy = (run: Awaited<ReturnType<typeof newRun>>, device: 'A' | 'B') => [...run.ledger.written.keys()].filter((w) => w.startsWith(`w${device}`)).length;
 
-test('a clash step has both devices change one unit offline, so one send reaches the server stale and is refused', async () => {
+test('a clash step has both devices change one unit offline, so one send reaches the server stale and is refused', needsMerges, async () => {
   for (const path of ['wiki/Harbour.html', 'notes.md', 'library.json']) {
     await withRun(3, async (run) => {
       await createFile(run, run.world.devices.A, path);
@@ -46,7 +47,7 @@ const serverText = async (run: Run, file: string) => (await run.world.serverFile
 /** The words each device's change added, as a clash step's line names them. */
 const changed = (line: string) => [...line.matchAll(/[AB]: (?:append to|insert)[^\]]*?\+(w[AB]\d+[a-z])/g)].map((m) => m[1]);
 
-test('a clash step with neighbouring units is refused too, and the loser keeps its page aside', async () => {
+test('a clash step with neighbouring units is refused too, and the loser keeps its page aside', needsMerges, async () => {
   await withRun(3, async (run) => {
     await stepClash(run, 'wiki/Harbour.html', ['append', 'append'], 'beside');
     const line = run.steps.find((s) => s.includes('neighbouring-block clash'))!;
@@ -61,7 +62,7 @@ test('a clash step with neighbouring units is refused too, and the loser keeps i
   });
 });
 
-test('a clash step with units apart is merged, both sides\' words on the server', async () => {
+test('a clash step with units apart is merged, both sides\' words on the server', needsMerges, async () => {
   for (const path of ['wiki/Harbour.html', 'library.json']) {
     await withRun(3, async (run) => {
       await stepClash(run, path, ['append', 'append'], 'apart');
@@ -75,7 +76,7 @@ test('a clash step with units apart is merged, both sides\' words on the server'
   }
 });
 
-test('two marks put into one sidecar by file are refused, and the second is kept aside', async () => {
+test('two marks put into one sidecar by file are refused, and the second is kept aside', needsMerges, async () => {
   await withRun(3, async (run) => {
     await stepMarkClash(run);
     assert.deepEqual([run.world.tally.merged, run.world.tally.mergeRefused], [0, 1], run.steps.join('\n'));
@@ -160,7 +161,7 @@ test('a write meanwhile leaves a marks sidecar to the marks store', async () => 
   });
 });
 
-test('a held send whose change stands apart from the one sent first is merged, one that touches it refused', async () => {
+test('a held send whose change stands apart from the one sent first is merged, one that touches it refused', needsMerges, async () => {
   for (const [meet, merged, refusals] of [['apart', 1, 0], ['same', 0, 1]] as const) {
     await withRun(5, async (run) => {
       await stepOutside(run, { path: 'wiki/Harbour.html', phase: 'after', otherFirst: true, meet });

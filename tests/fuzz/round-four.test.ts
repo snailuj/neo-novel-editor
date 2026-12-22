@@ -4,6 +4,7 @@
 // same history without the fault's cause, and has to end clean today.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { needsIds } from './lib/asks.ts';
 import { clean, fails, type Script } from './lib/play.ts';
 import { floodOf, stepFailing, type StuckStep } from './lib/steps-stuck.ts';
 import { stepRepeat, type RepeatStep } from './lib/steps-repeat.ts';
@@ -59,11 +60,11 @@ test('item 8, twin: nothing between', limit, () => clean(failing({ kind: 'proxyP
 test('item 9, Repeated-Delete-Removes-A-Put-Back', limit, () => fails(['Lost-Words'], repeat({ kind: 'deleteAgain' }), 'deletesAgain'));
 test('item 9, twin: the delete was answered', limit, () => clean(repeat({ kind: 'deleteAgain', fails: false }), 'deletesAgain'));
 
-test('item 10, Server-Forgets-Ids', limit, () => fails(['Lost-Words', 'Put-Back-Dropped'], repeat({ kind: 'idsForgotten' }), 'idsForgotten'));
+test('item 10, Server-Forgets-Ids', { ...limit, ...needsIds }, () => fails(['Lost-Words', 'Put-Back-Dropped'], repeat({ kind: 'idsForgotten' }), 'idsForgotten'));
 test('item 10, twin: the server still knows them', limit, () => clean(repeat({ kind: 'idsForgotten', fails: false }), 'idsForgotten'));
 
 test('item 11, Upgraded-Save-Called-A-Clash', limit, () => fails(['False-Clash'], repeat({ kind: 'upgradedSave' }), 'upgradedSaves'));
 test('item 11, twin: the journal line names its seq', limit, () => clean(repeat({ kind: 'upgradedSave', fails: false }), 'upgradedSaves'));
 
-test('item 12, Restored-Chapter-Loses-Its-File', limit, () => fails(['Missing-Chapter'], repeat({ kind: 'restoredTwice', closes: true }), 'restoredTwice'));
+test('item 12, Restored-Chapter-Loses-Its-File', { ...limit, ...needsIds }, () => fails(['Missing-Chapter'], repeat({ kind: 'restoredTwice', closes: true }), 'restoredTwice'));
 test('item 12, twin: the restore was answered', limit, () => clean(repeat({ kind: 'restoredTwice', closes: true, fails: false }), 'restoredTwice'));

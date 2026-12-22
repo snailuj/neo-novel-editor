@@ -2,6 +2,7 @@
 // and reaches the states the oracle is there for. Whether they lose words is the runner's to say.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { server } from './lib/asks.ts';
 import { EVENT_KINDS, runHistory, type Result } from './sync-history.ts';
 
 const results: Result[] = [];
@@ -20,7 +21,7 @@ test('seeds 1 to 5 run to their final settle, and between them reach clashes and
     assert.ok(Object.values(r.drawn).reduce((a, b) => a + b, 0) > 0, 'the steps drawn are counted');
   }
   const total = (key: keyof Result['events']) => results.reduce((n, r) => n + r.events[key], 0);
-  assert.ok(total('merged') > 0, 'no stale send was merged by the server');
+  assert.equal(total('merged') > 0, server.merges, 'stale sends are merged by a server that merges, and only by one');
   assert.ok(total('stale') > 0, 'no stale send was refused');
   assert.ok(total('crashes') > 0, 'no history crashed a device');
   assert.ok(total('chapterAdds') > 0 && total('chapterDeletes') > 0, 'no device changed a book\'s chapters');

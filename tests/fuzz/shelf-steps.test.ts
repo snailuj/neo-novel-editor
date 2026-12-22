@@ -2,6 +2,7 @@
 // it read earlier, after another device's change of that file.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { needsMerges } from './lib/asks.ts';
 import { fileOf, newRun, readText, type Run } from './lib/run.ts';
 import { lostOnShelf, stepShelve } from './lib/steps-shelf.ts';
 
@@ -19,7 +20,7 @@ const name = (run: Run) => said(run, /renames it (wA\d+[a-z])/);
 const same = (run: Run) => readText(fileOf(run.world.devices.A, 'library.json')) === readText(fileOf(run.world.devices.B, 'library.json'));
 const tallies = (run: Run) => { const { merged, stale, mergeRefused, serverMerged } = run.world.tally; return { merged, stale, mergeRefused, serverMerged }; };
 
-test('a book another device shelved stays through a stale window renaming the shelf', limit, async () => {
+test('a book another device shelved stays through a stale window renaming the shelf', { ...limit, ...needsMerges }, async () => {
   // unpulled, the two changes touch (`shelves` is one value): the server refuses and the device merges its own list
   for (const [pulled, met] of [[true, { merged: 0, stale: 0, mergeRefused: 0, serverMerged: 0 }], [false, { merged: 0, stale: 1, mergeRefused: 1, serverMerged: 0 }]] as const) {
     await withRun(5, async (run) => {
@@ -37,7 +38,7 @@ test('a book another device shelved stays through a stale window renaming the sh
   }
 });
 
-test('a rename saved over a change outside the shelves is merged by the server, and both are kept', limit, async () => {
+test('a rename saved over a change outside the shelves is merged by the server, and both are kept', { ...limit, ...needsMerges }, async () => {
   await withRun(5, async (run) => {
     await stepShelve(run, { d: run.world.devices.A, theirs: 'note', pulled: false });
     const what = run.steps.join('\n');
@@ -59,7 +60,7 @@ test('two renames of one shelf leave the later one on it, the other kept aside a
   });
 });
 
-test('a rename of a shelf renamed unseen is refused and kept aside on the device', limit, async () => {
+test('a rename of a shelf renamed unseen is refused and kept aside on the device', { ...limit, ...needsMerges }, async () => {
   await withRun(5, async (run) => {
     const { A } = run.world.devices;
     await stepShelve(run, { d: A, theirs: 'rename', pulled: false });

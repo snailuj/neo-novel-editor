@@ -161,6 +161,8 @@ export interface World {
   origin: Origin;
   /** The server's clone. */
   repo: string;
+  /** Where the running server answers. */
+  url(): string;
   /** Paths the last `serverFiles` was listed but refused as not there. */
   unservable: string[];
   /** Set while a rebase sits in the server's clone. */
@@ -262,7 +264,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     const bases = newBases();
     // the files the op now being given up holds, so their copies are told from a refused file's
     const byOp = new Set<string>();
-    const real = () => watched(createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 }), bases, (p, bytes) => written.sent(name, p, bytes));
+    const real = () => watched(createRemote({ url: world.url(), device: name, timeoutMs: 60_000 }), bases, (p, bytes) => written.sent(name, p, bytes));
     const log = (source: string, detail: unknown) => {
       if (source === 'sync clash') {
         const copy = lastKept(root, name, bases, written, byOp, (p) => putWall(link, p));
@@ -296,6 +298,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     devices: { A: device('A'), B: device('B') },
     origin,
     repo: hoard.repo,
+    url: () => `http://127.0.0.1:${host.port}`,
     unservable: [],
     stuck: null,
     sync,

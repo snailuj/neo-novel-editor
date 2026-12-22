@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { needsIds } from './lib/asks.ts';
 import { newRun, type Run } from './lib/run.ts';
 import { stepStateDisk, type StateStep } from './lib/steps-state.ts';
 
@@ -36,7 +37,7 @@ async function withRun(seed: number, body: (run: Run) => Promise<void>) {
 }
 
 for (const { struck, commitFails, ...fault } of CASES) {
-  test(`the server still answers after ${fault.code} at ${fault.op} under ${fault.under}, call ${fault.after}, and an idle commit`, limit, async () => {
+  test(`the server still answers after ${fault.code} at ${fault.op} under ${fault.under}, call ${fault.after}, and an idle commit`, { ...limit, ...needsIds }, async () => {
     await withRun(5, async (run) => {
       await stepStateDisk(run, fault);
       const what = `${run.steps.join('\n')} ${JSON.stringify(run.world.tally)}`;

@@ -2,13 +2,16 @@
 // merges on the bytes alone: the harness code under test only makes the changes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOOK_RULES } from '../../server/merge/book.ts';
-import { mergeHtml } from '../../server/merge/html.ts';
-import { mergeJsonText } from '../../server/merge/json.ts';
+import { needsMerges, server } from './lib/asks.ts';
 import type { ClashHow } from './lib/content.ts';
 import { changeAt, makeRoom, tailOf, twoChanges, type Meet } from './lib/meet.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { rng } from './lib/rng.ts';
+
+// not there to import in a server that merges nothing
+const { BOOK_RULES, mergeHtml, mergeJsonText } = server.merges
+  ? { ...await import('../../server/merge/book.ts'), ...await import('../../server/merge/html.ts'), ...await import('../../server/merge/json.ts') }
+  : {} as never;
 
 let words = 0;
 const mint = () => `wA${++words}b`;
@@ -28,7 +31,7 @@ const HOWS: [ClashHow, ClashHow][] = [['append', 'append'], ['append', 'delete']
 const added = (base: string, after: string) => wordsIn(after).filter((w) => !wordsIn(base).includes(w));
 
 for (const [p, start] of [[PAGE, pageBase()], ['library.json', jsonBase()]] as const) {
-  test(`changes made apart merge, with both sides' words, in ${p}`, () => {
+  test(`changes made apart merge, with both sides' words, in ${p}`, needsMerges, () => {
     const base = makeRoom(p, start, mint).after!;
     for (let seed = 1; seed <= 200; seed += 1) {
       const changes = twoChanges(rng(seed), p, base, 'apart');
@@ -41,7 +44,7 @@ for (const [p, start] of [[PAGE, pageBase()], ['library.json', jsonBase()]] as c
     }
   });
 
-  test(`changes that touch are refused, in ${p}`, () => {
+  test(`changes that touch are refused, in ${p}`, needsMerges, () => {
     const base = makeRoom(p, start, mint).after!;
     for (const meet of ['same', 'beside'] as Meet[]) {
       for (let seed = 1; seed <= 200; seed += 1) {

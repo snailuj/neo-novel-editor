@@ -1,6 +1,7 @@
 // The composite step about a reply lost between two inserts that sit side by side.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { needsMerges } from './lib/asks.ts';
 import { newRun, type Run } from './lib/run.ts';
 import { stepInsert, type InsertStep } from './lib/steps-insert.ts';
 
@@ -43,14 +44,14 @@ const edgeWord = (said: string) => /\[[AB]: append to [^\]]*?\+(w[AB]\d+[a-z])[^
 /** The first device's insert, and the other's. */
 const inserts = (added: { who: string; word: string }[]) => added.slice(-2).map((a) => a.word);
 
-test('with the other device\'s change apart from it, the send whose reply is lost is a merged one', async () => {
+test('with the other device\'s change apart from it, the send whose reply is lost is a merged one', needsMerges, async () => {
   const out = await inserted(4, { path: PAGE, lose: 'drop-after', edge: 'apart', blind: false, again: false });
   assert.deepEqual([out.tally.dropAfter, out.tally.lostMerged, out.tally.mergeRefused], [1, 1, 0], out.said);
   assert.ok(out.tally.serverMerged >= 1, out.said);
   for (const word of [edgeWord(out.said), ...inserts(out.added)]) assert.equal(times(out.server, word), 1, `${word}: ${out.server}`);
 });
 
-test('with the other device\'s change touching it, the send is refused and the insert kept aside', async () => {
+test('with the other device\'s change touching it, the send is refused and the insert kept aside', needsMerges, async () => {
   const out = await inserted(4, { path: PAGE, lose: 'drop-after', edge: 'touching', blind: false, again: false });
   assert.deepEqual([out.tally.dropAfter, out.tally.lostMerged, out.tally.serverMerged], [1, 0, 0], out.said);
   assert.ok(out.tally.mergeRefused >= 1, out.said);
@@ -59,7 +60,7 @@ test('with the other device\'s change touching it, the send is refused and the i
   assert.equal(times(out.kept, mine), 1, out.kept);
 });
 
-test('the other device can insert, apart, without having seen the first insert: both merge', async () => {
+test('the other device can insert, apart, without having seen the first insert: both merge', needsMerges, async () => {
   const out = await inserted(4, { path: PAGE, lose: 'drop-after', edge: 'none', blind: true, gap: 'apart', again: false });
   assert.match(out.said, /without seeing it/);
   assert.match(out.said, /\[[AB] has not seen w[AB]\d+[a-z]\]/);
@@ -67,7 +68,7 @@ test('the other device can insert, apart, without having seen the first insert: 
   for (const word of inserts(out.added)) assert.equal(times(out.server, word), 1, out.server);
 });
 
-test('an unseen insert into the same gap is refused, and kept aside', async () => {
+test('an unseen insert into the same gap is refused, and kept aside', needsMerges, async () => {
   const out = await inserted(4, { path: PAGE, lose: 'drop-after', edge: 'none', blind: true, gap: 'same', again: false });
   assert.deepEqual([out.tally.serverMerged, out.tally.mergeRefused], [0, 1], out.said);
   const [mine, theirs] = inserts(out.added);
