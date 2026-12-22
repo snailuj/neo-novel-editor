@@ -23,12 +23,18 @@ export function loadManifest(root: string, layout: Layout): mf.ManifestRecordV1[
   return existsSync(file) ? mf.parseManifest(readText(file)) : [];
 }
 
-/** Appends a record unless it is there already, on a line of its own; returns whether it wrote. */
-export function addRecord(root: string, layout: Layout, record: mf.ManifestRecordV1, dedupe = true): boolean {
+/** Appends records, each on a line of its own, in one write: all of them or none. */
+function appendLines(root: string, layout: Layout, records: readonly mf.ManifestRecordV1[]): void {
+  if (!records.length) return;
   const file = path.join(root, layout.manifestPath);
   const before = existsSync(file) ? readText(file) : '';
-  if (!mf.appendRecord(before ? mf.parseManifest(before) : [], record, { dedupe }).added) return false;
-  appendVault(root, layout.manifestPath, `${before && !before.endsWith('\n') ? '\n' : ''}${mf.serialiseRecord(record)}`);
+  appendVault(root, layout.manifestPath, `${before && !before.endsWith('\n') ? '\n' : ''}${records.map(mf.serialiseRecord).join('')}`);
+}
+
+/** Appends a record unless it is there already; returns whether it wrote. */
+export function addRecord(root: string, layout: Layout, record: mf.ManifestRecordV1): boolean {
+  if (!mf.appendRecord(loadManifest(root, layout), record).added) return false;
+  appendLines(root, layout, [record]);
   return true;
 }
 
@@ -76,12 +82,12 @@ function move({ args, root, layout, print }: Context): number {
     log.error(`move: ${to} not found -- the file must already sit there`);
     return 3;
   }
-  const records = mf.moveRecords(loadManifest(root, layout), from, to, {
+  const held = loadManifest(root, layout);
+  const records = mf.moveRecords(held, from, to, {
     successor: args.values.get('--successor') ?? null, reason: args.values.get('--reason')!, now: recordTime(new Date()),
   });
-  for (const line of records) addRecord(root, layout, line);
-  const rewrites = mf.successorRewrites(loadManifest(root, layout), from, to);
-  for (const line of rewrites) addRecord(root, layout, line, false);
+  const rewrites = mf.successorRewrites([...held, ...records], from, to);
+  appendLines(root, layout, [...records, ...rewrites]);
   print(`moved ${from} -> ${to} (${records.length} record(s), ${rewrites.length} successor(s) repointed)`);
   return 0;
 }

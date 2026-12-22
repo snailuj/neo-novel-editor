@@ -3,7 +3,8 @@
 // rewrites it, and only the absolute dests of this checkout.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -118,4 +119,72 @@ test('repair rewrites this checkout\'s absolute dests with --apply, and only the
   write('_meta/MANIFEST.jsonl', line('lore/Tides.html'));
   assert.equal(run('repair', '--apply').code, 0);
   assert.equal(records().length, 1);
+});
+
+/** Renames a page on the disk and records the move, with the manifest verified after it. */
+function mover(v: ReturnType<typeof vault>) {
+  return (from: string, to: string, reason = 'renamed') => {
+    renameSync(path.join(v.root, from), path.join(v.root, to));
+    const got = v.run('move', '--from', from, '--to', to, '--reason', reason);
+    assert.equal(got.code, 0, got.err);
+    assert.equal(v.run('verify').out, '', `after ${from} -> ${to}: ${v.manifest()}`);
+    return got.out;
+  };
+}
+
+test('however often a page is moved, and back, the manifest verifies and every move is said', (t) => {
+  const places = ['lore/Tides.html', 'lore/Flood.html', 'lore/Neap.html'] as const;
+  for (const filed of [true, false]) {
+    for (const route of [[0, 1, 2], [0, 1, 0], [0, 1, 0, 1], [0, 1, 2, 0]]) {
+      const v = vault(t);
+      if (filed) v.run('record', '--src', 'origin.txt', '--dest', places[0], '--method', 'verbatim');
+      else v.write('_meta/MANIFEST.jsonl', '');
+      const move = mover(v);
+      for (let i = 1; i < route.length; i++) {
+        const before = v.records().length;
+        const said = move(places[route[i - 1]!]!, places[route[i]!]!);
+        const wrote = v.records().length - before;
+        assert.equal(wrote, filed || i > 1 ? 2 : 1, `${filed} ${route.join()} step ${i}`);
+        assert.match(said, new RegExp(`\\(${wrote} record\\(s\\)`));
+      }
+      const last = v.records().at(-1)!;
+      assert.deepEqual([last['dest'], last['file_sha256']], [places[route.at(-1)!], filed ? sha(PAGE) : undefined]);
+    }
+  }
+});
+
+test('a move run again adds nothing, and one that wrote only its first line is finished', (t) => {
+  for (const filed of [true, false]) {
+    const v = vault(t);
+    v.run('record', '--src', 'origin.txt', '--dest', filed ? 'lore/Tides.html' : 'sources/dusk.md', '--method', 'split');
+    v.run('retire', '--dest', 'lore/Ebb.html', '--successor', 'lore/Tides.html', '--reason', 'merged');
+    const move = mover(v);
+    move('lore/Tides.html', 'lore/Flood.html');
+    const whole = v.records();
+    const again = () => v.run('move', '--from', 'lore/Tides.html', '--to', 'lore/Flood.html', '--reason', 'renamed');
+    assert.equal(again().out, 'moved lore/Tides.html -> lore/Flood.html (0 record(s), 0 successor(s) repointed)\n');
+    assert.deepEqual(v.records(), whole);
+    if (!filed) continue;
+    const lines = v.manifest().split('\n');
+    v.write('_meta/MANIFEST.jsonl', `${lines.slice(0, 3).join('\n')}\n`);
+    assert.equal(v.run('move', '--from', 'lore/Tides.html', '--to', 'lore/Flood.html', '--reason', 'another').code, 3, 'not the move that was cut short');
+    assert.equal(again().code, 0);
+    assert.deepEqual(v.records(), whole);
+  }
+});
+
+test('a move writes all its lines at once', (t) => {
+  const v = vault(t);
+  v.run('record', '--src', 'origin.txt', '--dest', 'lore/Tides.html', '--method', 'verbatim');
+  v.run('retire', '--dest', 'lore/Ebb.html', '--successor', 'lore/Tides.html', '--reason', 'merged');
+  renameSync(path.join(v.root, 'lore/Tides.html'), path.join(v.root, 'lore/Flood.html'));
+  const appends = t.mock.method(fs, 'appendFileSync');
+  syncBuiltinESMExports();
+  t.after(() => {
+    appends.mock.restore();
+    syncBuiltinESMExports();
+  });
+  v.run('move', '--from', 'lore/Tides.html', '--to', 'lore/Flood.html', '--reason', 'renamed');
+  assert.equal(appends.mock.callCount(), 1);
+  assert.equal(v.records().length, 5);
 });
