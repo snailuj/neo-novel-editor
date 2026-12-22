@@ -476,6 +476,20 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       return true;
     },
 
+    // Words the window could not save (the chapter file is locked, or still in iCloud), kept
+    // when the writer leaves so they outlast the window. Outside the book's folder, because
+    // that is where the save failed, and a new file each time, so no keep replaces another.
+    async keepUnsaved(bookId, chapterId, html) {
+      const name = `${libName(bookId)}-${libName(chapterId)}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      const dir = path.join(root, 'Unsaved');
+      fs.mkdirSync(dir, { recursive: true });
+      let file = path.join(dir, name + '.html');
+      for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${name}-${n}.html`);
+      writeFileDurable(file, html);
+      log('kept unsaved', `${bookId}/${chapterId} -> ${path.basename(file)}`);
+      return 'Unsaved/' + path.basename(file);
+    },
+
     async deleteChapter(bookId, chapterId) {
       const file = chapterFile(bookId, chapterId);
       if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -642,7 +656,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
         for (const e of ents) {
           const full = path.join(dir, e.name);
-          if (e.isDirectory()) { if (e.name !== 'Backups' && e.name !== 'Exports') await walk(full); continue; }
+          if (e.isDirectory()) { if (!['Backups', 'Exports', 'Unsaved'].includes(e.name)) await walk(full); continue; }
           try { const st = await fsp.stat(full); if (st.size > 0 && st.blocks === 0) found.push(full); } catch { /* gone */ }
         }
       };

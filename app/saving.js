@@ -261,6 +261,34 @@ const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
+// Chapters whose last save was refused (the file locked, the disk gone), by bookId/chId.
+// Their words are only in this window, so leaving the book keeps them in Unsaved/.
+const refusedSaves = {};
+const refusedTold = {};
+function saveRefused(bookId, chId, err) {
+  const key = bookId + '/' + chId;
+  refusedSaves[key] = true;
+  console.error('save: refused', key, err);
+  if (refusedTold[key]) return;
+  refusedTold[key] = true;
+  window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
+  toast(t('“{name}” could not be saved. NEO keeps trying, and if you close the book or quit first, its words are kept in the Unsaved folder of your library.', { name: chapterName(chId) }), 10000);
+}
+// Called as the writer leaves the book, while it is still open: the store's keep is
+// synchronous, because a closing window does not wait for a promise.
+function keepRefusedWords() {
+  if (!book) return;
+  for (const chId of book.chapterOrder) {
+    const key = book.id + '/' + chId;
+    if (!refusedSaves[key]) continue;
+    try {
+      if (!window.neo.keepUnsaved) throw new Error('this device has no Unsaved folder');
+      const where = window.neo.keepUnsaved(book.id, chId, chapterHTML[chId] || '');
+      console.error('save: kept the refused words of', key, 'in', where);
+      delete refusedSaves[key];
+    } catch (err) { console.error('save: could not keep the refused words of', key, err); }
+  }
+}
 function persistChapter(chId, html) {
   if (!book) return Promise.resolve(false);
   // a chapter not loaded here has no body to save (see loadChapter): the save
@@ -284,6 +312,7 @@ function persistChapter(chId, html) {
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
     const previous = key in diskKnown ? diskKnown[key] : null;
     knowDisk(bookId, chId, html);
+    delete refusedSaves[key];
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
@@ -294,6 +323,7 @@ function persistChapter(chId, html) {
     // holds), so the next flush tries once more, and so a look at the disk
     // can't take the old file for news and put it back on the page.
     if (book && book.id === bookId && savedHTML[chId] === html) savedHTML[chId] = diskKnown[key];
+    saveRefused(bookId, chId, err);
     throw err;
   }).finally(() => {
     writing[chId]--;
@@ -367,7 +397,7 @@ function scheduleChapterSave(chId) {
     // waited; a write still on its way may yet fail, so this one queues behind it
     if (!writing[chId] && chapterHTML[chId] === savedHTML[chId]) return;
     if (chapterUnloaded(bookId, chId)) return; // no body to save (see loadChapter)
-    persistChapter(chId);
+    persistChapter(chId).catch(() => {}); // told and logged by saveRefused
   }, 800);
 }
 
@@ -457,7 +487,7 @@ function flushAllSaves(e) {
   }
   for (const chId of book.chapterOrder) {
     if (chapterHTML[chId] !== undefined && chapterHTML[chId] !== savedHTML[chId] && !chapterUnloaded(book.id, chId)) {
-      persistChapter(chId);
+      persistChapter(chId).catch(() => {}); // told and logged by saveRefused
     }
   }
   flushAux();
@@ -730,9 +760,9 @@ const snapWaitTold = {};
 function dailySnapshotWaits() {
   const today = new Date().toDateString();
   delete snapDay[book.id];
-  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
-  if (snapWaitTold[book.id] === today) return;
+  if (snapWaitTold[book.id] === today) return; // every change comes here: log and tell once a day
   snapWaitTold[book.id] = today;
+  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
   const stuck = book.chapterOrder.filter((c) => chapterUnloaded(book.id, c));
   toast(t('Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.', { name: stuck.map((c) => chapterName(c)).join('”, “') }), 10000);
 }
@@ -1477,7 +1507,7 @@ document.addEventListener('visibilitychange', () => {
   else if (book) flushAllSaves(); // iOS may end a backgrounded app without warning
 });
 
-window.addEventListener('beforeunload', flushAllSaves);
+window.addEventListener('beforeunload', () => { flushAllSaves(); keepRefusedWords(); });
 // flush whenever focus leaves NEO, and every 20 seconds
 window.addEventListener('blur', () => { if (book) flushAllSaves(); });
 setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
@@ -1485,6 +1515,7 @@ setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
 async function backToShelf() {
   if (reading) stopReadAloud(false);
   flushAllSaves();
+  keepRefusedWords();
   if (window.NeoPlugins && book) NeoPlugins.emit('book-close', { bookId: book.id });
   tabPlaces = {};
   book = null;

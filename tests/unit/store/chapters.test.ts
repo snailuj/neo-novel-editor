@@ -176,3 +176,20 @@ test('a save over a chapter file that cannot be read is refused, and the file st
   }
   assert.equal(fs.readFileSync(file, 'utf8'), '<p>words another device wrote</p>', 'nothing was written over it');
 });
+
+// Rule: words kept because their save was refused land whole in the library's Unsaved folder,
+// in a new file each time, so a later keep never replaces an earlier one.
+test('keepUnsaved writes the words to a new file in Unsaved each time', async (t) => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  // two keeps in the same millisecond, as a window closing with two refused chapters makes
+  t.mock.method(Date.prototype, 'toISOString', () => '2026-01-01T00:00:00.000Z');
+  const first = await h.store.keepUnsaved(book.id, 'c1', '<p>first try</p>');
+  const second = await h.store.keepUnsaved(book.id, 'c1', '<p>second try</p>');
+  assert.notEqual(first, second);
+  for (const [file, html] of [[first, '<p>first try</p>'], [second, '<p>second try</p>']]) {
+    assert.ok(file.startsWith('Unsaved/'), file);
+    assert.equal(fs.readFileSync(h.at(...file.split('/')), 'utf8'), html);
+  }
+  await assert.rejects(h.store.keepUnsaved('../out', 'c1', 'x'), (err: { code?: string }) => err.code === 'bad_name');
+});
