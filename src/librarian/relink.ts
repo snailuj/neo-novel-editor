@@ -388,7 +388,7 @@ export interface PlanOptions extends RewriteOptions {
   /** Non-Markdown files, which are link keys too. */
   attachments?: Iterable<string>;
   /** The rewriter of an HTML note (relink-html.ts), which works on the file and not on `notes`' Markdown form. */
-  html?: (relpath: string, index: PageIndex) => Rewritten;
+  html?: (relpath: string) => Rewritten;
 }
 
 /**
@@ -409,7 +409,7 @@ export function plan(notes: readonly Note[], mapping: LinkMap, scope: Scope, map
   const rewrite = (relpath: string, text: string): Rewritten | null => {
     if (!relpath.endsWith('.html')) return rewriteText(relpath, text, index, mapping, owners, mapOnly, { layout, protectedLines });
     if (!html) log.info(`relink: ${relpath} is an HTML note and no HTML rewriter was given; left out`);
-    return html?.(relpath, index) ?? null;
+    return html?.(relpath) ?? null;
   };
   for (const [relpath, text] of notes) {
     const result = inScope(relpath, layout) ? rewrite(relpath, text) : null;

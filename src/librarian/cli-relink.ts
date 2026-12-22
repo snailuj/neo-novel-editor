@@ -5,8 +5,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
-import { PageIndex } from './page-index.ts';
-import { type Find, applyRewrites, pageFinder, rewriteHtml } from './relink-html.ts';
+import { applyRewrites, pageFinder, rewriteHtml } from './relink-html.ts';
 import * as relink from './relink.ts';
 import { readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
 
@@ -36,17 +35,13 @@ function asked({ args, io }: Context) {
 /** One reading of the library: what is pending, and the rewriter of one HTML note as that reading found the pages. */
 function pass({ root, layout }: Context, { mapping, scope, mapOnly }: ReturnType<typeof asked>) {
   const { notes, attachments } = readVault(root, layout);
+  const find = pageFinder(notes, attachments, layout);
   const read = (rel: string) => readExact(path.join(root, rel));
-  let find: Find | null = null;
-  const rewrite = (rel: string, html: string, index: PageIndex) => {
-    find ??= pageFinder(notes, attachments, index, layout);
-    return rewriteHtml(rel, html, {
-      mapping, mapOnly, find, layout, owners: relink.SCOPES[scope], exists: (to) => existsSync(path.join(root, to)),
-    });
-  };
-  const report = relink.plan(notes, mapping, scope, mapOnly, { attachments, layout, html: (rel, index) => rewrite(rel, read(rel), index) });
-  const index = PageIndex.fromNotes(notes, attachments);
-  return { report, read, rewrite: (rel: string, html: string) => rewrite(rel, html, index) };
+  const rewrite = (rel: string, html: string) => rewriteHtml(rel, html, {
+    mapping, mapOnly, find, layout, owners: relink.SCOPES[scope], exists: (to) => existsSync(path.join(root, to)),
+  });
+  const report = relink.plan(notes, mapping, scope, mapOnly, { attachments, layout, html: (rel) => rewrite(rel, read(rel)) });
+  return { report, read, rewrite };
 }
 
 const isHtml = (r: relink.Rewrite) => r.relpath.endsWith('.html');

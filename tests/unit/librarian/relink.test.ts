@@ -309,9 +309,8 @@ test('plan takes a converted index page, and hands HTML notes to the HTML rewrit
   const seen: string[] = [];
   const found = { relpath: 'lore/X.html', lineno: 9, where: 'body', owner: 'librarian', old: 'a', new: 'b' } as const;
   const report = plan(notes, NONE, 'all', false, {
-    html: (relpath, idx) => {
+    html: (relpath) => {
       seen.push(relpath);
-      assert.equal(idx.resolveAlias('mirelo')!.relpath, "lore/Mirel'o.md");
       return relpath === 'lore/X.html' ? { text: 'new text', rewrites: [found], notes: ['a note'] } : { text: '', rewrites: [], notes: [] };
     },
   });

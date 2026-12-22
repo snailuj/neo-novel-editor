@@ -7,7 +7,7 @@ import { decode, escapeAttr, escapeHtml, hrefTo, noteBlocks, noteHref, pathFrom,
 import { WIKILINK, fileKey, key, pageName, withoutExtension } from './links.ts';
 import { getLogger } from './log.ts';
 import { propertyTag } from './note-props.ts';
-import type { PageIndex } from './page-index.ts';
+import { PageIndex } from './page-index.ts';
 import { type LinkMap, type Owner, type Rewrite, type Rewritten, type Target, splice } from './relink.ts';
 import { HOARD_LAYOUT, type Layout, startsWithAny } from './scheme.ts';
 import { type Note, zoneOf } from './vault.ts';
@@ -39,8 +39,8 @@ function atPath(rel: string, name: string): boolean {
  * Unlike PageIndex.resolve it says when two pages answer, since a link written for the
  * wrong one would look right.
  */
-export function pageFinder(notes: readonly Note[], attachments: Iterable<string>, index: PageIndex,
-  layout: Layout = HOARD_LAYOUT): Find {
+export function pageFinder(notes: readonly Note[], attachments: readonly string[], layout: Layout = HOARD_LAYOUT): Find {
+  const index = PageIndex.fromNotes(notes, attachments);
   const named = new Map<string, string[]>();
   const add = (k: string, rel: string) => named.set(k, [...(named.get(k) ?? []), rel]);
   for (const [rel] of notes) add(key(rel), rel);
@@ -311,9 +311,7 @@ function typedMapped(work: Work, t: Typed, target: Target): void {
   const found = work.find(target.name);
   const raw = work.html.slice(t.at, t.end);
   if (found.why === 'ghost') return leave(work, t.at, raw, REFUSALS.ghost);
-  const renaming = !t.piped && !target.pipe;
-  const name = t.anchor ? target.name + t.anchor : target.display ?? target.name;
-  const words = renaming ? reword(t.words, name) ?? escapeHtml(name) : newWords(work, t.words, t.target, t.anchor, target, t.at);
+  const words = newWords(work, t.words, t.target, t.anchor, target, t.at);
   let next: string;
   if (found.page !== undefined && !t.embed) next = anchorTag(work, found.page, t.anchor, words);
   else {
@@ -368,18 +366,18 @@ function ledTo(work: Work, tag: string, attrsFrom: number, { href }: Missing, pa
   return tag.slice(0, attrsFrom + href.at) + value + tag.slice(attrsFrom + href.end);
 }
 
-/** Whether a link's words can stand in a typed link and read the same. */
-function typable(words: string, inCode: boolean): boolean {
-  const text = textOf(words);
-  return !inCode && !!text.trim() && !/[\]\n]|\[\[/.test(words) && !/<a[\s>]/i.test(words);
+/** Whether a link's words can stand in a typed link and read the same, where the link is one that may hold brackets. */
+function typable(words: string, barred: boolean): boolean {
+  return !barred && !!textOf(words).trim() && !/[\]\n]|\[\[/.test(words) && !/<a[\s>]/i.test(words);
 }
 
 /** An <a> to a page a map names but nobody has made: the typed link it becomes, or null. */
 function backToTyped(work: Work, a: Element, link: Missing, target: Target, words: string): Pending | null {
   const inCode = elements(work.html, new Set(['code', 'pre'])).some((e) => a.at >= e.inner && a.at < e.close);
+  const inBrackets = typedLinks(work.html).some((t) => a.at > t.at && a.at < t.end);
   const next = newWords(work, words, link.name, link.anchor, target, a.at);
   const name = target.name + link.anchor;
-  if (!typable(next, inCode)) return null;
+  if (!typable(next, inCode || inBrackets)) return null;
   return { at: a.at, end: a.end, next: typedForm('', name, next, true), seen: textOf(next), where: 'body' };
 }
 

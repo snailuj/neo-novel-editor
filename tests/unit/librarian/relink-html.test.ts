@@ -2,7 +2,6 @@
 // where hoard had the rule. Every note is made up, and every expected file is written by hand.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PageIndex } from '../../../src/librarian/page-index.ts';
 import {
   type HtmlOptions, applyRewrites, assertSameWords, pageFinder, rewriteHtml,
 } from '../../../src/librarian/relink-html.ts';
@@ -27,7 +26,7 @@ const NOTES: Note[] = [
 const ATTACHMENTS = ['sources/chart.png'];
 const FILES = new Set([...NOTES.map(([rel]) => rel), ...ATTACHMENTS]);
 
-const FIND = pageFinder(NOTES, ATTACHMENTS, PageIndex.fromNotes(NOTES, ATTACHMENTS));
+const FIND = pageFinder(NOTES, ATTACHMENTS);
 
 const run = (relpath: string, html: string, more: Partial<HtmlOptions> = {}) =>
   rewriteHtml(relpath, html, { mapping: new Map(), find: FIND, exists: (rel) => FILES.has(rel), ...more });
@@ -237,6 +236,9 @@ test('a rename to a name with no page leaves a typed link, and turns a link by a
   assert.equal(stuck.text, '<p><a href="Gate.html">[x]</a> <code><a href="Gate.html">y</a></code></p>');
   assert.deepEqual(stuck.notes, ['<a href="Gate.html">', '<a href="Gate.html">'].map((open) =>
     `lore/X.html:5: not rewritten: ${open} cannot be written as a typed link; edit it by hand`));
+  const nested = body('<p>[[Harbour|<a href="Gate.html">y</a>]]</p>', rename);
+  assert.equal(nested.text, '<p>[[Harbour|<a href="Gate.html">y</a>]]</p>');
+  assert.deepEqual(nested.rewrites, []);
 });
 
 test('a rename reaches the topics, as a link or as a name', () => {
