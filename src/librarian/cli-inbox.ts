@@ -131,7 +131,7 @@ function statusRows(root: string, quietHours: number, now: Date): clock.Row[] {
 
 function viewInput({ root, layout, scheme }: Context): facts.ViewInput {
   const { notes, attachments } = readVault(root, layout);
-  return { notes, attachments, files: filesUnder(root), records: loadManifest(root, layout), scheme, layout };
+  return { notes, attachments, files: filesUnder(root), records: loadManifest(root, layout), scheme, layout, raw: (rel) => readExact(path.join(root, rel)) };
 }
 
 /** Fact sheets over one reading of the vault, made when the first is asked for. */

@@ -91,6 +91,10 @@ test('facts reads the history, the vault and the manifest', (t) => {
   assert.equal(got.code, 0);
   const sheet = (JSON.parse(got.out) as Record<string, any>)['inbox/a.html'];
   assert.deepEqual([sheet.commit_authors, sheet.manifest, sheet.sha256, sheet.links.dangling], [['Keeper', 'Ann'], 'not ingested', sha(v.read('inbox/a.html')), ['Nobody']]);
+  v.write('inbox/pic.jpg', 'jpeg');
+  v.write('writing/shows.html', html('<p><img src="../inbox/pic.jpg"></p>'));
+  const picture = JSON.parse(v.run('inbox', 'facts', '--path', 'inbox/pic.jpg').out) as Record<string, any>;
+  assert.deepEqual(picture['inbox/pic.jpg'].linked_from, ['writing/shows.html']);
   assert.equal(v.run('inbox', 'facts').code, 2);
   assert.equal(v.run('inbox', 'facts', '--path', 'inbox/gone.md').code, 3);
 });

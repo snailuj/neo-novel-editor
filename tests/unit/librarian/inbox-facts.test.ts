@@ -99,13 +99,25 @@ function view(extra: Record<string, string> = {}) {
   return buildView({
     notes: Object.entries(notes).map(([rel, text]) => [rel, rel.endsWith('.html') ? noteMarkdown(text) : text] as const),
     attachments: ['inbox/photo.jpg'],
-    files: [...Object.keys(notes), 'inbox/photo.jpg', 'seen.jpg', '_tasks/drop.png'],
+    files: [...Object.keys(notes), 'inbox/photo.jpg', 'seen.jpg', '_tasks/drop.png', 'a chart.png'],
     records: [{ src: 'inbox/Copy.html', dest: 'writing/x.html', method: 'verbatim', src_sha256: 'other' }],
     scheme: DEFAULT_SCHEME, layout: HOARD_LAYOUT,
+    raw: (rel) => (notes as Record<string, string>)[rel]!,
   });
 }
 
 const sheet = (rel: string, text: string) => dossier(view(), rel, { bytes: 7, sha256: 'sha', authors: ['Ann'], text }) as Record<string, any>;
+
+test('a page that shows or links a file by its address is linking it', () => {
+  const shows = html('<p><a href="../../seen.jpg">seen</a> <img src="photo%2Ejpg"> <img src="../../gone.jpg"> <img src="../../a%20chart.png?v=2"></p>');
+  const built = view({ 'writing/quay/Shows.html': shows });
+  const linking = (rel: string) => dossier(built, rel, { bytes: 7, sha256: 'sha', authors: [], text: null })['linked_from'];
+  assert.deepEqual(linking('seen.jpg'), ['inbox/My-Note.html', 'writing/quay/Shows.html']);
+  // the same address from a deeper folder is another file
+  assert.deepEqual(linking('inbox/photo.jpg'), ['inbox/My-Note.html']);
+  assert.deepEqual(linking('gone.jpg'), []);
+  assert.deepEqual(linking('a chart.png'), ['writing/quay/Shows.html']);
+});
 
 test('an HTML note gets the whole fact sheet', () => {
   const got = sheet('inbox/My-Note.html', NOTE);

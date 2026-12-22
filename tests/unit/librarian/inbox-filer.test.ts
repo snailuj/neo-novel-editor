@@ -45,7 +45,7 @@ function plan({ note = html(PROSE, META), rel = 'inbox/old-name.html', files = {
     vault: () => ({
       notes: Object.entries(all).filter(([p]) => /\.(md|html)$/.test(p)).map(([p, t]) => [p, p.endsWith('.html') ? noteMarkdown(t) : t] as const),
       attachments: [], files: Object.keys(all), records: records as never,
-      scheme: { ...DEFAULT_SCHEME, ...scheme }, layout: HOARD_LAYOUT,
+      scheme: { ...DEFAULT_SCHEME, ...scheme }, layout: HOARD_LAYOUT, raw: (p) => all[p]!,
     }),
   };
   return planFiling(probe, { path: rel, dest, fields, now: NOW });

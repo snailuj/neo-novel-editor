@@ -160,6 +160,8 @@ export interface ViewInput {
   records: readonly ManifestRecordV1[];
   scheme: Scheme;
   layout: Layout;
+  /** A note's text as its file has it: the rendering in `notes` drops pictures and links to files. */
+  raw(rel: string): string;
 }
 
 export interface View extends ViewInput {
@@ -171,6 +173,8 @@ export interface View extends ViewInput {
   bodies: Map<string, string[]>;
   /** Link key of a target to the notes linking it. */
   inbound: Map<string, string[]>;
+  /** A file's path to the HTML notes that show or link it by address. */
+  addressed: Map<string, string[]>;
   /** Unresolved targets by name, styling ignored. */
   waiting: Map<string, { targets: string[]; linked_from: string[] }>;
 }
@@ -202,39 +206,6 @@ const wordsHash = (body: string) => {
   return words ? sha256(words) : null;
 };
 
-/** What a fact sheet compares a note against, read once for all of them. */
-export function buildView(input: ViewInput): View {
-  const { notes, attachments, files, layout } = input;
-  const index = PageIndex.fromNotes(notes, attachments);
-  const names = new Map<string, string[]>();
-  const isNote = new Set(notes.map(([rel]) => rel));
-  for (const rel of new Set([...isNote, ...files])) {
-    push(names, isNote.has(rel) || rel.endsWith('.md') ? key(rel) : fileKey(rel), rel);
-  }
-  const bodies = new Map<string, string[]>();
-  const inbound = new Map<string, string[]>();
-  for (const [rel, text] of notes) {
-    const hash = wordsHash(bodyOf(text));
-    if (hash) push(bodies, hash, rel);
-    for (const target of linksIn(text)) push(inbound, key(target), rel);
-  }
-  const waiting: View['waiting'] = new Map();
-  for (const { target, sources } of dangling.collect(notes, attachments, layout)) {
-    const entry = waiting.get(loose(target)) ?? { targets: [], linked_from: [] };
-    entry.targets.push(target);
-    entry.linked_from.push(...sources.filter((s) => !entry.linked_from.includes(s)));
-    waiting.set(loose(target), entry);
-  }
-  return { ...input, index, names, present: new Set(files), bodies, inbound, waiting };
-}
-
-/** `librarian check`'s three answers for a src, by the same rule. */
-export function manifestState(records: readonly ManifestRecordV1[], src: string, srcSha: string): string {
-  const same = records.filter((r) => r.src === src);
-  if (same.some((r) => r.src_sha256 === srcSha)) return 'ingested';
-  return same.length ? 'changed' : 'not ingested';
-}
-
 /** Every file a note's embeds and links to non-notes name, as written. */
 function addresses(html: string): string[] {
   const found: string[] = [];
@@ -245,6 +216,72 @@ function addresses(html: string): string[] {
     }
   }
   return found;
+}
+
+/** The file a note at `rel` means by an address, whether or not it is there. */
+function fileAt(rel: string, address: string): string {
+  let file = address.replace(/[?#].*$/, '');
+  try {
+    file = decodeURIComponent(file);
+  } catch {
+    log.warning(`${rel}: a stray % in ${address} is taken as part of the name`);
+  }
+  return pathFrom(rel, file);
+}
+
+function addressedFiles({ notes, raw }: ViewInput, present: ReadonlySet<string>): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const [rel] of notes) {
+    if (!rel.endsWith('.html')) continue;
+    let text: string;
+    try {
+      text = raw(rel);
+    } catch (err) {
+      // one page that will not read must not cost every sheet
+      log.warning(`${rel}: its pictures and file links are not counted: ${(err as Error).message}`);
+      continue;
+    }
+    for (const address of addresses(text)) {
+      const at = fileAt(rel, address);
+      if (present.has(at)) push(found, at, rel);
+    }
+  }
+  return found;
+}
+
+/** What a fact sheet compares a note against, read once for all of them. */
+export function buildView(input: ViewInput): View {
+  const { notes, attachments, files, layout } = input;
+  const index = PageIndex.fromNotes(notes, attachments);
+  const names = new Map<string, string[]>();
+  const isNote = new Set(notes.map(([rel]) => rel));
+  for (const rel of new Set([...isNote, ...files])) {
+    push(names, isNote.has(rel) || rel.endsWith('.md') ? key(rel) : fileKey(rel), rel);
+  }
+  const present = new Set(files);
+  const bodies = new Map<string, string[]>();
+  const inbound = new Map<string, string[]>();
+  for (const [rel, text] of notes) {
+    const hash = wordsHash(bodyOf(text));
+    if (hash) push(bodies, hash, rel);
+    for (const target of linksIn(text)) push(inbound, key(target), rel);
+  }
+  const waiting: View['waiting'] = new Map();
+  const addressed = addressedFiles(input, present);
+  for (const { target, sources } of dangling.collect(notes, attachments, layout)) {
+    const entry = waiting.get(loose(target)) ?? { targets: [], linked_from: [] };
+    entry.targets.push(target);
+    entry.linked_from.push(...sources.filter((s) => !entry.linked_from.includes(s)));
+    waiting.set(loose(target), entry);
+  }
+  return { ...input, index, names, present, bodies, inbound, addressed, waiting };
+}
+
+/** `librarian check`'s three answers for a src, by the same rule. */
+export function manifestState(records: readonly ManifestRecordV1[], src: string, srcSha: string): string {
+  const same = records.filter((r) => r.src === src);
+  if (same.some((r) => r.src_sha256 === srcSha)) return 'ingested';
+  return same.length ? 'changed' : 'not ingested';
 }
 
 interface Links {
@@ -273,13 +310,7 @@ function addWikilink(view: View, got: Links, target: string, embed: boolean): vo
 
 /** An address the note at `rel` gives for a file: filed where the librarian keeps files, elsewhere, or missing. */
 function addAddress(view: View, got: Links, rel: string, address: string): void {
-  let file = address.replace(/[?#].*$/, '');
-  try {
-    file = decodeURIComponent(file);
-  } catch {
-    log.warning(`${rel}: a stray % in ${address} is taken as part of the name`);
-  }
-  const at = pathFrom(rel, file);
+  const at = fileAt(rel, address);
   if (!view.present.has(at)) once(got.embeds.missing, address);
   else if (includeAttachment(at, view.layout)) got.links.resolved[address] = at;
   else got.embeds.unfiled[address] = [at];
@@ -353,8 +384,8 @@ export function dossier(view: View, rel: string, file: FileFacts): Record<string
     commit_authors: file.authors,
     manifest: manifestState(view.records, rel, file.sha256),
     basename_taken_by: others(view.names.get(own)),
-    // every note linking this file by its name now; renamed, they need relink
-    linked_from: others(view.inbound.get(own)),
+    // every note linking this file by its name or address now; renamed or moved, they need correcting
+    linked_from: others([...new Set([...view.inbound.get(own) ?? [], ...view.addressed.get(rel) ?? []])]),
   };
   if (!isNotePath(rel) || file.text === null) return { ...facts, kind: 'attachment' };
   if (rel.startsWith(MEDIA_MARKER_PREFIX)) return { ...facts, kind: 'media-marker', media: parseMarker(asMarkdown(rel, file.text)) };
