@@ -318,3 +318,54 @@ test('a tracked library file the history ignores stops the pull with its own err
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.equal(readFileSync(lib(h, 'wiki/old.bak'), 'utf8'), 'v2', 'the file itself is left alone');
 });
+
+test('while a stuck rebase holds the library, put, delete and move answer 503 rebase_in_progress, even one queued behind the cycle, and change neither disk nor index; once it is gone they are accepted', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const shared = await l.tree.read('wiki/shared.html');
+  const { version } = await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
+  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
+  const run = l.history.git.run.bind(l.history.git);
+  // A write that arrives while the cycle holds the tree waits in the queue, then meets the stuck rebase.
+  let queued: Promise<unknown> | null = null;
+  l.history.git.run = (cwd, args, options) => {
+    if (args[0] === 'pull') queued = l.tree.put('wiki/queued.html', Buffer.from('queued'), NEW);
+    if (args[0] === 'rebase' && args[1] === '--abort') return Promise.reject(new Error('index.lock exists'));
+    return run(cwd, args, options);
+  };
+  const seq = (await l.tree.state()).seq;
+
+  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress');
+  const onDisk = readFileSync(lib(h, 'wiki/shared.html'), 'utf8');
+  assert.match(onDisk, /^<<<<<<< /m, 'the baseline: markers are on disk');
+  assert.ok(queued, 'the baseline: a put was queued while the cycle held the tree');
+  await refused(queued!, 'rebase_in_progress', 503);
+  await refused(l.tree.put('wiki/new.html', Buffer.from('new'), NEW), 'rebase_in_progress', 503);
+  await refused(l.tree.put('wiki/shared.html', Buffer.from('over'), { ifMatch: version }), 'rebase_in_progress', 503);
+  await refused(l.tree.remove('wiki/shared.html', version), 'rebase_in_progress', 503);
+  await refused(l.tree.move('wiki/shared.html', 'wiki/moved.html', version), 'rebase_in_progress', 503);
+
+  const server = createServer(l.tree, { log: () => {} });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
+  const client = clientFor(server);
+  for (const reply of [
+    await client.put('wiki/new.html', 'new', { 'If-None-Match': '*' }),
+    await client.del('wiki/shared.html', version),
+    await client.move('wiki/shared.html', 'wiki/moved.html', version),
+  ]) assert.deepEqual([reply.status, reply.json.code], [503, 'rebase_in_progress']);
+
+  assert.equal(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), onDisk, 'the file on disk is untouched');
+  for (const rel of ['wiki/queued.html', 'wiki/new.html', 'wiki/moved.html']) assert.equal(existsSync(lib(h, rel)), false, rel);
+  assert.equal((await l.tree.state()).seq, seq);
+  assert.deepEqual(l.tree.changes(seq, 500).changes, [], 'the index is unchanged');
+
+  l.history.git.run = run;
+  git(h.repo, 'rebase', '--abort');
+  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  const moved = await l.tree.move('wiki/shared.html', 'wiki/moved.html', version);
+  await l.tree.remove('wiki/moved.html', moved.version);
+  const put = await client.put('wiki/new.html', 'new', { 'If-None-Match': '*' });
+  assert.equal(put.status, 200, JSON.stringify(put.json));
+  assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
+});

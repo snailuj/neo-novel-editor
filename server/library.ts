@@ -39,7 +39,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     repo: options.repo, library: options.library, state: options.state, log,
     onChange: (device) => history.wrote(device),
     // A rebase in the clone may have put conflict markers in the library.
-    readsHeld: () => {
+    hold: () => {
       const sync = late.sync?.status();
       return sync?.state === 'rebase_in_progress' ? new ApiError('rebase_in_progress', 503, sync.message) : null;
     },
