@@ -30,6 +30,9 @@ export interface DiskStep {
 /** How many calls each action makes, so a fault can land on any of them. */
 const CALLS: Record<Action, { rename: number; any: number }> = { merge: { rename: 6, any: 21 }, put: { rename: 4, any: 15 }, op: { rename: 2, any: 10 } };
 
+/** The swap of the page itself in a merged write: the next after the one of the save's marker. */
+const PAGE_SWAP: DiskFault = { mode: 'fail', after: 1, code: 'ENOSPC', times: 1 };
+
 function chooseDiskFault(run: Run, action: Action): DiskFault {
   if (run.rng.chance(0.55)) return { mode: 'die', after: run.rng.int(CALLS[action].any) };
   const code = run.rng.pick(['ENOSPC', 'EPERM'] as const);
@@ -111,13 +114,21 @@ function choosePath(run: Run, action: Action, overlap: Overlap): string {
   return overlap === 'order' ? run.rng.pick(['book-a/book.json', 'book-b/book.json']) : run.rng.pick(MERGED);
 }
 
+/** What fails, and of what: what the caller has said, or what comes up. */
+function choose(run: Run, o: DiskStep): { action: Action; fault: DiskFault; overlap: Overlap; path: string } {
+  const action = o.action ?? run.rng.weighted({ merge: 70, put: 15, op: 15 });
+  if (action === 'merge' && !o.fault && !o.overlap && !o.path && run.rng.chance(0.45)) {
+    return { action, fault: { ...PAGE_SWAP }, overlap: 'apart', path: run.rng.pick(MERGED.filter((p) => p.endsWith('.html'))) };
+  }
+  const fault = o.fault ?? chooseDiskFault(run, action);
+  const overlap = o.overlap ?? chooseOverlap(run);
+  return { action, fault, overlap, path: o.path ?? choosePath(run, action, overlap) };
+}
+
 export async function stepDisk(run: Run, o: DiskStep = {}): Promise<void> {
   const { A, B } = run.world.devices;
   const [first, second] = run.rng.chance(0.5) ? [A, B] : [B, A];
-  const action = o.action ?? run.rng.weighted({ merge: 70, put: 15, op: 15 });
-  const fault = o.fault ?? chooseDiskFault(run, action);
-  const overlap = o.overlap ?? chooseOverlap(run);
-  const path = o.path ?? choosePath(run, action, overlap);
+  const { action, fault, overlap, path } = choose(run, o);
   const what = fault.mode === 'die' ? 'dies at call' : `fails (${fault.code} x${fault.times ?? 1}) at rename`;
   await endStuck(run);
   say(run, `the server ${what} ${fault.after} of ${second.name}'s ${action}${action === 'op' ? '' : ` of ${path}`}`);

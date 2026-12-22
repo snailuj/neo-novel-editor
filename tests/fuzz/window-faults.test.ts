@@ -92,34 +92,6 @@ for (const [name, does] of acts) {
     } }), null));
 }
 
-/** A deletes a chapter; B writes in another; A's window looks, and then the delete is taken back. */
-const undoAfterALook = (typed: boolean): Script => async (run) => {
-  const { A, B } = run.world.devices;
-  run.steps.push('1. A has a book open that B has too');
-  const [first, second] = await sharedBook(run, A, 'book-a', 2);
-  await settle(run);
-  const w = reopen(run, A, 'book-a')!;
-  await deleteChapter(w, chaptersIn(w)[1]);
-  detail(run, `A deletes ${second}`);
-  if (typed) { const id = chaptersIn(w)[0]; await typeIn(w, id, `${w.pages.get(id)!}<p>${mintFor(run, 'A')()}</p>`); detail(run, 'A types'); }
-  await tick(run, A);
-  await tick(run, B);
-  await adds(run, B, first);
-  await tick(run, B);
-  await tick(run, A);
-  await look(w);
-  assert.match(w.pages.get(chaptersIn(w)[0])!, /wB/, 'the look took B\'s words in');
-  assert.equal(w.undo.length, 1);
-  await undo(w);
-  detail(run, 'A looks, and takes its delete back');
-  await settle(run);
-};
-
-// app/undo.js:178: with nothing typed since, the undo takes what the look brought in (app/saving.js:1442) for the action's own doing, and puts the old page over it
-test('Undo-Drops-Adopted-Words: a window takes in the other device\'s words, and an undo of something else takes them out', limit, () =>
-  fails(['Lost-Words'], undoAfterALook(false), null));
-test('twin: something typed after the action, the undo leaves the other device\'s words alone', limit, () => clean(undoAfterALook(true), null));
-
 test('Split-Of-A-Changed-Chapter-Doubles, a known limit: the other device has written in the chapter that is split, heard of or not', limit, async () => {
   for (const pulled of [true, false]) await limited(SPLIT, story({ theirs: typesIn(-1), pulled, mine: splits }));
 });
@@ -200,7 +172,7 @@ test('an undone split stays undone, and one that comes back fails though the cha
       await undo(w);
       if (comesBack) await relists(w.run, made);
     } }), null);
-    // after a settle the undo may also meet Undo-Drops-Adopted-Words, which is not what is asked here
+    // after a settle the undo may also meet Undo-Reverts-The-Other-Device (round-five.test.ts), which is not what is asked here
     assert.deepEqual(out.classes.filter((c) => c !== 'Lost-Words'), comesBack ? ['Doubled-Words', 'Undone-Chapter-Listed'] : [], out.said);
     assert.deepEqual(out.limits, settles ? [SPLIT] : [], out.said);
   }

@@ -18,6 +18,12 @@ const KINDS = [
   'bigSaves', 'lockedPages', 'refusedFetches', 'tornJournals', 'proxyPages',
   // a call sent again after its answer was lost
   'deletesAgain', 'idsForgotten', 'upgradedSaves', 'restoredTwice',
+  // an undo, a delete or a merge over what the other device wrote
+  'undoesOverWords', 'undoesOverChapter', 'undoesUnderTheirList', 'undoesDuringDelete', 'unseenGone', 'unseenDeleted', 'unseenMerged',
+  // a thing that fails and is tried again
+  'listsRefused', 'refusedDarlings', 'refusedStickies', 'refusedLibrary',
+  'savesGivenUp', 'givenUpThenDelete', 'givenUpThenMerge', 'givenUpThenRestore',
+  'firstFetchFails', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge', 'emptyThenLeave',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;
