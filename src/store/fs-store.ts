@@ -656,7 +656,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
         for (const e of ents) {
           const full = path.join(dir, e.name);
-          if (e.isDirectory()) { if (e.name !== 'Backups' && e.name !== 'Exports') await walk(full); continue; }
+          if (e.isDirectory()) { if (!['Backups', 'Exports', 'Unsaved'].includes(e.name)) await walk(full); continue; }
           try { const st = await fsp.stat(full); if (st.size > 0 && st.blocks === 0) found.push(full); } catch { /* gone */ }
         }
       };
