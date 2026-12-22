@@ -529,6 +529,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
    */
   function listChapters(): void {
     const before = state.unlisted ?? {};
+    // a list another program changed since the scan counts as it is now, or it would end a mark too early
+    for (const list of new Set(Object.keys(before).map((p) => listedIn(p)!.list))) checkOne(list);
     const unlisted: Record<string, number> = {};
     const add = new Map<string, string[]>();
     for (const p of Object.keys(files)) {
@@ -858,6 +860,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           }
           if (isList(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
           // deleted here since, while the other device wrote in it: it stays, and its list must name it
+          localFirst(p); // or taken out by another program
           if (journal.latest(p)?.op === 'delete') outlived(p);
           serverWins(p, got, 'stale');
           return false;

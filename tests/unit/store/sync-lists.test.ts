@@ -350,3 +350,20 @@ test('words sent over a delete elsewhere bring the chapter back, though this lis
   agreed(a, b);
   assert.deepEqual(order(b), ['c1', 'c2']);
 });
+
+test('a chapter taken out while its own save is on the way is in the list again if the other device had written in it', async (t) => {
+  for (const by of ['the app', 'another program'] as const) {
+    const { a, b } = await pair(t, ['c1', 'c2']);
+    await b.write(chapter('c2'), '<p>c2 and more of b</p>'); await b.sync.tick();
+    await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+    a.faults.push({ kind: 'during', call: 'put', path: chapter('c2'), run: async () => {
+      if (by === 'the app') { await drop(a, ['c1'], 'c2'); return; }
+      fs.writeFileSync(path.join(a.root, BOOK), book(['c1'], { removedChapters: ['c2'] }));
+      fs.rmSync(path.join(a.root, chapter('c2')));
+    } });
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2'], by);
+    assert.match(b.read(chapter('c2'))!, /more of b/);
+  }
+});
