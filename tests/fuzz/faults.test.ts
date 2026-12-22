@@ -64,6 +64,21 @@ test('a merged reply and a stale reply are counted, even when the reply is then 
   assert.deepEqual([stale.tally.merged, stale.tally.stale], [0, 2]);
 });
 
+test('a merged reply the device never hears is counted apart, however it was lost', async () => {
+  for (const kind of ['drop-after', 'slow', 'crash-after'] as const) {
+    const merged = wrapped({ ok: true, version: 'v3', seq: 8, merged: true });
+    await put(merged.remote);
+    assert.equal(merged.tally.lostMerged, 0, 'one that arrives');
+    merged.link.fault = { kind, after: 0 };
+    await assert.rejects(put(merged.remote));
+    assert.equal(merged.tally.lostMerged, 1, kind);
+    const plain = wrapped();
+    plain.link.fault = { kind, after: 0 };
+    await assert.rejects(put(plain.remote));
+    assert.equal(plain.tally.lostMerged, 0, `${kind}: a reply that was not merged`);
+  }
+});
+
 test('a real network failure is noted apart from an injected one', async () => {
   const { link, tally } = wrapped();
   const down: Remote = { ...fake().real, state: async () => { throw new SyncOffline('GET /v1/state: 500'); } };

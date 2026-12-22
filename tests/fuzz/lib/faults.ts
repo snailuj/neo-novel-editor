@@ -42,7 +42,10 @@ export function orCrash<T>(link: Link, work: () => Promise<T>): Promise<T> {
 }
 
 export interface Tally {
-  merged: number; stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number; proxied: number;
+  merged: number;
+  /** Of `merged`: the replies the device never heard. */
+  lostMerged: number;
+  stale: number; dropBefore: number; dropAfter: number; slow: number; crashAfter: number; proxied: number;
   /** Failures the server or network caused without being asked to. */
   realOffline: string[];
   /** Set while the server is meant to refuse with rebase_in_progress; such refusals are counted apart. */
@@ -58,7 +61,7 @@ export interface Tally {
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null, died: null });
-export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false });
+export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false });
 
 /** The fault that strikes this call, if any. */
 function strike(link: Link, name: CallName): NonNullable<Link['fault']> | null {
@@ -93,6 +96,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
   }
   /** What becomes of an answer the server gave, under the fault that struck its call. */
   function lose(fault: FaultKind | null, out: unknown): void | Promise<never> {
+    if (fault && (out as { merged?: boolean } | null)?.merged) tally.lostMerged += 1;
     if (fault === 'drop-after') { tally.dropAfter += 1; throw new SyncOffline('harness: the reply was lost'); }
     if (fault === 'slow') { tally.slow += 1; throw new SyncOffline('harness: the server answered after the client gave up'); }
     if (fault === 'crash-after') return crash((out as { ok?: boolean } | null)?.ok === false);
