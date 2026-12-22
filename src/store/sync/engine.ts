@@ -90,10 +90,10 @@ export interface Sync {
   /**
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
-   * refused one the local bytes are kept aside first (`keep`). A path written again since
+   * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
    * keeps that newer edit, which is sent as usual.
    */
-  release(touched: Touched[], server: Map<string, { bytes: Uint8Array; version: string } | null>, keep: boolean): Promise<void>;
+  release(touched: Touched[], server: Map<string, { bytes: Uint8Array; version: string } | null>, refused: string | null): Promise<void>;
   /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
   setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
   pending(): string[];
@@ -631,7 +631,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     },
     hold(touched) { for (const t of touched) held.set(t.path, Math.max(held.get(t.path) ?? 0, t.upTo)); },
     unhold(touched) { for (const t of touched) if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); },
-    release: (touched, server, keep) => lock(() => {
+    release: (touched, server, refused) => lock(() => {
       open();
       const at = new Date().toISOString();
       for (const { path: p, upTo } of touched) {
@@ -639,12 +639,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
         const latest = journal.latest(p);
         if (latest && latest.id > upTo) continue;
-        const kept = keep ? keepLocal(p, at) : undefined;
+        const kept = refused !== null ? keepLocal(p, at) : undefined;
         const got = server.get(p) ?? null;
         if (got) writeServerCopy(p, got);
         else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
         if (latest) journal.ack(p, upTo);
-        if (kept) trace('sync ops', `kept the local ${p} at ${kept}`);
+        if (refused !== null) record({ at, path: p, kind: 'refused', code: refused, ...(kept ? { kept } : {}) });
       }
       dirty();
     }),

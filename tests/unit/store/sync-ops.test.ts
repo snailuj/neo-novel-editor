@@ -374,3 +374,33 @@ test('an edit made outside the store while a held op is on its way outlives the 
   const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
   assert.ok([here, ...kept].some((x) => x.includes('typed outside')), `the outside words survive: ${here} | ${kept.join(' | ')}`);
 });
+
+// Rule: no refusal holds the queue for good: an op put off for long enough is refused on the record, its local words kept aside, and the ops behind it go.
+test('an op put off for over an hour and twenty tries is refused, kept aside and recorded, and the queue moves on', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'q', text: 'server-busy' });
+  await call('notes.add', { page: 'p', text: 'behind it' });
+  online.on = true;
+  for (let i = 0; i < 25 && ops.pending() === 2; i += 1) { await d.sync.tick(); now += 5 * 60_000; }
+  assert.equal(ops.pending(), 0);
+  assert.ok(new Set(s.keys.slice(0, 3)).size === 3, 'a refused send goes again under a new key, since the refusal is what its key would replay');
+  const [clash] = d.sync.clashes();
+  assert.equal(clash.kind, 'refused');
+  assert.match(clash.code ?? '', /409 busy/);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-busy/);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['behind it']);
+});
+
+test('a queued op the server refuses for good leaves a clash record', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'q', text: 'server-refuses' });
+  online.on = true;
+  await d.sync.tick();
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.path, clash.code], ['refused', 'notes/q.json', '400 bad_payload']);
+});

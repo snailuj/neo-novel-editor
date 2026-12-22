@@ -39,14 +39,25 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
 
 /** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
-const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header']);
+const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header', 'case_clash', 'path_conflict', 'exists']);
+
+/**
+ * Any other answered failure puts the op off. A 4xx means the op did not run, and the server
+ * keeps that answer under the key, so the next send takes a new key. Once an op has been put off
+ * this many times over at least this long, it is refused like a permanent refusal: kept aside,
+ * recorded, and the queue moves on. No answer at all (offline) never counts.
+ */
+const PUT_OFF_TRIES = 20;
+const PUT_OFF_MS = 60 * 60_000;
 
 /** How long a learned id is kept: past this, no window still holds the local id. */
 const IDS_KEPT_MS = 7 * 24 * 60 * 60_000;
 const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
-type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number };
+type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
+  | { putOff: number; at: number; key: string };
+type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
 export class OpRefused extends Error {
   readonly code: string;
@@ -100,7 +111,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   const trace = (line: string) => {
     try { fs.appendFileSync(path.join(root, SYNC_DIR, 'sync.log'), `${new Date().toISOString()} sync ops: ${line}\n`); } catch (err) { log('sync ops', err); }
   };
-  let queue: (QueuedOp & { sent?: { result: unknown; refused?: string } })[] | null = null;
+  let queue: Queued[] | null = null;
   // local id -> server id, and when it was learned; insertion order is age order
   const ids = new Map<string, { to: string; at: number }>();
   let next = 1;
@@ -125,21 +136,28 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
+      else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at, line.key); }
       else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
     return queue;
   }
 
+  function putOff(op: Queued, at: number, key: string): void {
+    op.putOffs = (op.putOffs ?? 0) + 1;
+    op.firstPutOff ??= at;
+    op.key = key;
+  }
+
   function compact(): void {
     const q = load();
     for (const [k, v] of ids) if (now() - v.at > IDS_KEPT_MS || ids.size > IDS_MAX) ids.delete(k);
     const kept = [...ids].map(([k, v]) => ({ ids: { [k]: v.to }, at: v.at }));
-    const body = [...kept, ...q.flatMap((op) => [{ ...op, sent: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
+    const body = [...kept, ...q.flatMap((op) => [{ ...op, sent: undefined, putOffs: undefined, firstPutOff: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
 
-  async function sendOne(r: Remote, op: QueuedOp & { sent?: { result: unknown; refused?: string } }): Promise<void> {
+  async function sendOne(r: Remote, op: Queued): Promise<void> {
     if (!op.sent) {
       const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       if (!out.ok && notServed(out)) {
@@ -149,7 +167,14 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         append({ done: op.id });
         return;
       }
-      if (!out.ok && !PERMANENT.has(out.code)) throw new SyncOffline(`${op.channel}: ${out.status} ${out.code}, sending again later`);
+      if (!out.ok && !PERMANENT.has(out.code)) {
+        const at = now();
+        const key = out.status < 500 ? randomUUID() : op.key;
+        putOff(op, at, key);
+        append({ putOff: op.id, at, key });
+        if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${out.status} ${out.code}, sending again later`);
+        log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
+      }
       op.sent = out.ok ? { result: out.result } : { result: null, refused: `${out.status} ${out.code}` };
       append({ sent: op.id, ...op.sent });
       if (out.ok) {
@@ -163,7 +188,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     }
     const server = new Map<string, { bytes: Uint8Array; version: string } | null>();
     for (const { path: p } of op.touched) server.set(p, await r.get(p));
-    await sync.release(op.touched, server, op.sent.refused !== undefined);
+    await sync.release(op.touched, server, op.sent.refused ?? null);
     append({ done: op.id });
   }
 
@@ -173,7 +198,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const q = load();
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key
-      const key = randomUUID();
+      let key = randomUUID();
       if (r && q.length === 0) {
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
@@ -184,7 +209,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           // run here, and its files go up as files
           if (notServed(out)) return local(payload);
           if (PERMANENT.has(out.code)) throw new OpRefused(channel, out);
-          // any other refusal: as if offline
+          // any other refusal: as if offline, under a new key, since the server keeps a 4xx under this one
+          if (out.status < 500) key = randomUUID();
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
         }
