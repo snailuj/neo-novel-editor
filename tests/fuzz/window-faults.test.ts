@@ -6,13 +6,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
+import { failOnce } from './lib/device-disk.ts';
 import { wrote } from './lib/gone.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, fails, limited, played, type Script } from './lib/play.ts';
 import { changeOn, detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
 import { rest, settle } from './lib/settle.ts';
-import { addChapter, sharedBook, tick } from './lib/steps-list.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, reopen, split, typeIn, undo, type Win } from './lib/window.ts';
+import { addChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
+import { typesAhead } from './lib/steps-trouble.ts';
+import { closes } from './lib/window-leave.ts';
+import { chaptersIn, deleteChapter, look, mergeUp, reopen, savePlace, shown, split, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
@@ -52,12 +55,13 @@ const story = ({ theirs, pulled, reopens, mine }: Story): Script => async (run) 
 
 const last = (w: Win) => chaptersIn(w).at(-1)!;
 /** The last paragraph goes to a chapter of its own. */
-async function splits(w: Win): Promise<void> {
-  const id = last(w);
+async function splitAt(w: Win, id: string): Promise<void> {
   const at = w.pages.get(id)!.lastIndexOf('<p>');
   assert.ok(at > 0);
   await split(w, id, [w.pages.get(id)!.slice(0, at), w.pages.get(id)!.slice(at)]);
 }
+const splits = (w: Win) => splitAt(w, last(w));
+const splits0 = (w: Win) => splitAt(w, chaptersIn(w)[0]);
 const deletes = (w: Win) => deleteChapter(w, last(w));
 const merges = (w: Win) => mergeUp(w, last(w));
 const typesIn = (which: number) => (run: Run, w: Win) => adds(run, run.world.devices.B, pages(w).at(which)!);
@@ -334,3 +338,84 @@ test('a word lost under a known limit fails, though the limit covers it', limit,
     assert.match(out.said, new RegExp(`Lost-Words step \\d+: ${word},`));
   }
 });
+
+/** A deletes a chapter B writes in unheard, so it goes back on the list. A hears of that by the answer to a list of its own, and the line may go before the chapter's file comes. */
+const putBackBeforeItCame = ({ typed, cut }: { typed: boolean; cut: boolean }): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  await sharedBook(run, A, 'book-a', 3);
+  const w = reopen(run, A, 'book-a')!;
+  const id = last(w);
+  if (typed) await typesIn(-1)(run, w);
+  await deletes(w);
+  detail(run, `A deletes ${id}`);
+  for (const d of [A, B, B]) await tick(run, d);
+  await adds(run, A, pages(w)[0]);
+  await look(w);
+  await splits0(w);
+  if (cut) assert.equal(await tickLosing(run, A, 'drop-after', 'put', chapterPath('book-a', chaptersIn(w)[1]), false), true, 'the line went');
+  else await tick(run, A);
+  await savePlace(w);
+  await look(w);
+  assert.equal(w.meta.chapterOrder.includes(id), typed && !cut, 'whether the window has the chapter again');
+  await settle(run);
+};
+// app/saving.js:1332 (refreshFromDisk) leaves out a chapter taken out here whose file is empty or not there, and the next save says so to every device
+test('Put-Back-Chapter-Dropped-Before-It-Came: a deleted chapter the other device wrote in is listed again, and this window looks before its file is there', limit, () =>
+  fails(['Hidden-Words', 'Unlisted-Chapter'], putBackBeforeItCame({ typed: true, cut: true }), null));
+test('twin: the file came with the list, or nothing was written in the chapter', limit, async () => {
+  await clean(putBackBeforeItCame({ typed: true, cut: false }), null);
+  await clean(putBackBeforeItCame({ typed: false, cut: true }), null);
+});
+
+/** An action, and its undo while the disk refuses the save of the first chapter once; then the writer types on, or closes the book. */
+const undoRefused = ({ does, refused = true, then }: { does: (w: Win) => Promise<unknown>; refused?: boolean; then(w: Win): Promise<unknown> }): Script => async (run) => {
+  const { A } = run.world.devices;
+  run.steps.push('1. A has a book open');
+  for (const p of await sharedBook(run, A, 'book-a', 2)) await adds(run, A, p);
+  await rest(run);
+  const w = reopen(run, A, 'book-a')!;
+  await does(w);
+  const lock = refused ? failOnce(fileOf(A, pages(w)[0]), 'rename', 'EBUSY') : null;
+  detail(run, 'A undoes it');
+  await undo(w);
+  if (lock) assert.equal(lock.stopped(), 1, 'the disk refused a save of the undo');
+  lock?.release();
+  assert.equal(w.screen !== null, refused, 'whether the page stayed as it was');
+  await then(w);
+  await settle(run);
+};
+const typesOn = (which: number) => async (w: Win) => { typesAhead(w, [...shown(w).order].at(which)!); await savePlace(w); };
+const typesAndUndoesClosed = async (w: Win) => { await splits(w); typesAhead(w, last(w)); };
+const refusals = [
+  { why: 'a split, and the second half is in no list once the first is typed in', does: splits, then: typesOn(-2), gives: ['Hidden-Words'] },
+  { why: 'a merge, and the chapter that came back stands in the one above too', does: merges, then: typesOn(-1), gives: ['Doubled-Words'] },
+  { why: 'a split, and what is typed in the chapter the page still shows is saved nowhere', does: splits, then: typesOn(-1), gives: ['Lost-Words', 'Unlisted-Chapter'] },
+  { why: 'a split written in since, and the words that go to Darlings are never saved there', does: typesAndUndoesClosed, then: closes, gives: ['Lost-Words'] },
+];
+// app/undo.js:235 awaits each save with no catch, so one refused ends the undo with the book changed and the page not drawn, Darlings not written, and no redo
+for (const { why, does, then, gives } of refusals) {
+  test(`Refused-Save-Stops-An-Undo-Half-Way: ${why}`, limit, () => fails(gives, undoRefused({ does, then }), null));
+  test(`twin: ${why.split(',')[0]} is undone with no save refused`, limit, () => clean(undoRefused({ does, then, refused: false }), null));
+}
+
+/** B writes at the end of a chapter and A at its start; A saves over B's words, which become a chapter of their own, and B writes on or not. */
+const writesOnAfterTwin = (on: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  await sharedBook(run, A, 'book-a', 2);
+  const w = reopen(run, A, 'book-a')!;
+  await typesIn(-1)(run, w);
+  await tick(run, B);
+  await tick(run, A);
+  typeAhead(w, last(w), `<p>${mintFor(run, 'A')()}</p>${w.pages.get(last(w))!}`);
+  // on after the words that A's save takes out of the chapter
+  if (on) await typesIn(-1)(run, w);
+  await savePlace(w);
+  assert.equal(run.events.windowTwins, 1, 'their version became a chapter');
+  await tick(run, B);
+  await settle(run);
+};
+test('Twin-Chapter-Doubles-What-Is-Written-On: the other device writes on in a chapter whose version was just kept as a chapter of its own', limit, () =>
+  fails(['Doubled-Words'], writesOnAfterTwin(true), null));
+test('twin: it wrote no more', limit, () => clean(writesOnAfterTwin(false), null));
