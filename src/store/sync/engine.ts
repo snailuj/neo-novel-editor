@@ -156,7 +156,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const known = files[p];
     if (!st || !st.isFile()) {
       if (known && known.hash !== null) {
-        journal.append('delete', p);
+        journal.append('delete', p, known.version);
         known.hash = null;
         known.stamp = '';
         trace('sync journal', `delete ${p}`);
@@ -324,14 +324,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (tried.has(p)) continue;
       const known = files[p];
       if (entry.op === 'delete' || !known || known.hash === null) {
-        if (!known || known.version === null) {
+        // the delete's own base outlives a crash that lost the index, which may be older
+        const base = (entry.op === 'delete' ? entry.base : null) ?? known?.version ?? null;
+        if (base === null) {
           // never reached the server: nothing to send
           journal.ack(p, entry.id);
           if (known?.hash == null) delete files[p];
           dirty();
           continue;
         }
-        return { op: 'delete', path: p, upTo: entry.id, base: known.version };
+        return { op: 'delete', path: p, upTo: entry.id, base };
       }
       let bytes: Buffer;
       try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) {
@@ -391,7 +393,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         });
         trace('sync push', `sent ${p}; the server merged it with its copy`);
       } else if (out.ok) {
-        await lock(() => { if (files[p]) files[p].version = out.version; journal.ack(p, job.upTo); dirty(); });
+        await lock(() => {
+          if (files[p]) files[p].version = out.version;
+          journal.ack(p, job.upTo);
+          // deleted while this send was on its way: its entry named no base, so it gets one
+          const later = journal.latest(p);
+          if (later?.op === 'delete' && later.base == null) journal.append('delete', p, out.version);
+          dirty();
+        });
         trace('sync push', `sent ${p}`);
       } else if (out.code === 'stale' && out.version) {
         const got = await r.get(p);

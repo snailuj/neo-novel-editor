@@ -465,3 +465,69 @@ test('a pull leaves a changed file it cannot read alone, and keeps its words onc
   const [clash] = b.sync.clashes();
   assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'from b, outside the store');
 });
+
+// Rule: a delete reaches the server even when the index that knew the file's version was never saved (a crash).
+test('a file sent then deleted reaches the server as a delete after a crash that lost the index', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+  const logs: string[] = [];
+  const make = () => createSync({ root, log: (s, d) => logs.push(`${s}: ${String(d)}`), remote: createRemote({ url: client.url, device: 'a' }), saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000 });
+  const first = make();
+  const file = path.join(root, 'c.html');
+  await first.write([''], () => fs.writeFileSync(file, 'words'));
+  await first.tick();
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'words' }, 'sent');
+  await first.write([''], () => fs.rmSync(file));
+  assert.deepEqual(first.pending(), ['c.html']);
+  // the crash: the index save was still waiting, so state.json never heard of the send
+  const again = make();
+  t.after(() => again.stop());
+  await again.tick();
+  assert.deepEqual(await serverFiles(client), {}, 'the delete reached the server');
+  assert.equal(fs.existsSync(file), false, 'the file did not come back');
+  assert.deepEqual(again.pending(), []);
+});
+
+test('a file pulled then deleted reaches the server as a delete after a crash that lost the index', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const a = device(t, client.url);
+  await a.write('c.html', 'from a');
+  await a.sync.tick();
+  const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+  const make = () => createSync({ root, log: () => {}, remote: createRemote({ url: client.url, device: 'b' }), saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000 });
+  const first = make();
+  await first.tick();
+  const file = path.join(root, 'c.html');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'from a');
+  await first.write([''], () => fs.rmSync(file));
+  const again = make();
+  t.after(() => again.stop());
+  await again.tick();
+  assert.deepEqual(await serverFiles(client), {});
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('a file deleted while its first send is on the way reaches the server as a delete after a crash', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+  const file = path.join(root, 'c.html');
+  const box: { s?: ReturnType<typeof createSync> } = {};
+  const deleting = wrapped(real, { put: async (p, b, v) => { await box.s!.write([''], () => fs.rmSync(file)); return real.put(p, b, v); } });
+  const make = (remote: Remote) => createSync({ root, log: () => {}, remote, saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000 });
+  box.s = make(deleting);
+  await box.s.write([''], () => fs.writeFileSync(file, 'words'));
+  await box.s.push();
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'words' }, 'the send landed');
+  const again = make(real);
+  t.after(() => again.stop());
+  await again.tick();
+  assert.deepEqual(await serverFiles(client), {});
+  assert.equal(fs.existsSync(file), false);
+});
