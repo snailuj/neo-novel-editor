@@ -162,7 +162,7 @@ const undoMerge = (run: Run, m: Meeting) => undone(run, m, 'merge');
 const undoDelete = (run: Run, m: Meeting) => undone(run, m, 'delete');
 
 const KINDS = { staleAfterDelete, staleAfterAdd, staleAfterEdit, undoSplit, undoMerge, undoDelete };
-const WEIGHTS: Record<keyof typeof KINDS, number> = { staleAfterDelete: 18, staleAfterAdd: 18, staleAfterEdit: 10, undoSplit: 20, undoMerge: 18, undoDelete: 16 };
+const WEIGHTS: Record<keyof typeof KINDS, number> = { staleAfterDelete: 18, staleAfterAdd: 18, staleAfterEdit: 22, undoSplit: 20, undoMerge: 18, undoDelete: 16 };
 const REACHED: Record<keyof typeof KINDS, keyof ListTallies> = {
   staleAfterDelete: 'stalesAfterDelete', staleAfterAdd: 'stalesAfterAdd', staleAfterEdit: 'stalesAfterEdit', undoSplit: 'undoneSplits', undoMerge: 'undoneMerges', undoDelete: 'undoneDeletes',
 };

@@ -105,6 +105,7 @@ async function stepIdle(run: Run): Promise<void> {
 }
 
 const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5, reorder: 2, state: 3, window: 12, stale: 3, time: 4, failing: 3, repeat: 3 };
+export const STEP_KINDS = Object.keys(WEIGHTS);
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
@@ -115,5 +116,7 @@ const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = 
 };
 
 export async function randomStep(run: Run): Promise<void> {
-  await STEPS[run.rng.weighted(WEIGHTS)](run);
+  const kind = run.rng.weighted(WEIGHTS);
+  run.drawn[kind] = (run.drawn[kind] ?? 0) + 1;
+  await STEPS[kind](run);
 }

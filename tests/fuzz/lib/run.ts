@@ -23,6 +23,8 @@ export interface Tallies extends ListTallies {
   moveSteps: number; refusedRetries: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number; shelfSteps: number; reorderSteps: number; stateFaults: number;
 }
 
+export const newTallies = (): Tallies => ({ crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0, ...newListTallies() });
+
 export interface Findings extends Seen {
   counts: Counts | null;
   /** The chapter lists' faults at the last settle. */
@@ -39,6 +41,8 @@ export interface Run {
   /** Words minted so far. */
   words: number;
   events: Tallies;
+  /** How often each kind of random step came up. */
+  drawn: Record<string, number>;
   found: Findings;
   marks: MarkLedger;
   /** The text each deleted chapter had when it was last deleted. */
@@ -60,7 +64,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   for (const d of Object.values(world.devices)) await d.sync.tick();
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0, ...newListTallies() },
+    events: newTallies(), drawn: {},
     marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };

@@ -2,7 +2,7 @@
 // and reaches the states the oracle is there for. Whether they lose words is the runner's to say.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runHistory, type Result } from './sync-history.ts';
+import { EVENT_KINDS, runHistory, type Result } from './sync-history.ts';
 
 const results: Result[] = [];
 
@@ -16,6 +16,8 @@ test('seeds 1 to 5 run to their final settle, and between them reach clashes and
     assert.match(r.steps.at(-1)!, / settle$/, `seed ${r.seed}: ${r.violations.join('; ')}`);
     assert.ok(r.counts.written > 0 && r.counts.onPage > 0, `seed ${r.seed} wrote nothing that stayed`);
     assert.equal(r.ok, r.violations.length === 0);
+    assert.deepEqual(Object.keys(r.events).sort(), [...EVENT_KINDS].sort(), 'the summary knows every event');
+    assert.ok(Object.values(r.drawn).reduce((a, b) => a + b, 0) > 0, 'the steps drawn are counted');
   }
   const total = (key: keyof Result['events']) => results.reduce((n, r) => n + r.events[key], 0);
   assert.ok(total('merged') > 0, 'no stale send was merged by the server');

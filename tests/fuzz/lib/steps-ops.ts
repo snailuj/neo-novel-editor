@@ -18,7 +18,8 @@ const sidecarOf = ([bookId, chId]: Chapter) => `.neo/${bookId}/chapters/${chId}.
  */
 export function opFault(run: Run, p: number): Link['fault'] {
   if (!run.rng.chance(p)) return null;
-  const kind = run.rng.pick(['slow', 'slow', 'drop-after', 'crash-after', 'drop-before', 'proxy'] as const);
+  // a stuck server refuses, and the device can die before it hears that
+  const kind = run.world.stuck && run.rng.chance(0.5) ? 'crash-after' : run.rng.pick(['slow', 'slow', 'drop-after', 'crash-after', 'drop-before', 'proxy'] as const);
   return { kind, after: 0, on: 'op', ...(kind === 'proxy' ? { answer: chooseAnswer(run) } : {}) };
 }
 

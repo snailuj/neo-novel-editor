@@ -6,7 +6,7 @@ import { PATHS } from './lib/content.ts';
 import { limitReport, type LimitReport } from './lib/limits.ts';
 import type { ListTallies } from './lib/list-tallies.ts';
 import type { Counts } from './lib/oracle.ts';
-import { createFile, newRun, type Run } from './lib/run.ts';
+import { createFile, newRun, newTallies, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import type { World } from './lib/world.ts';
 
@@ -35,11 +35,19 @@ export interface Result {
   counts: Counts;
   /** counts.keptOnDeviceOnly, split by why each word is only there. */
   kept: KeptSplit;
+  /** How often each kind of random step came up. */
+  drawn: Record<string, number>;
   events: Events;
   /** Disk faults that struck, by mode, call and kind of file. */
   struck: Record<string, number>;
   ms: number;
 }
+
+/** Every event a history counts, whether it came up or not. */
+export const EVENT_KINDS: readonly string[] = [
+  'merged', 'stale', 'mergeRefused', 'serverMerged', 'lostMerged', 'diskInMerge', 'clashRecords', 'walled',
+  'lostRequests', 'lostReplies', 'slowAnswers', 'proxied', 'refusedStuck', ...Object.keys(newTallies()),
+];
 
 export interface Options { stepTimeoutMs?: number }
 
@@ -101,6 +109,6 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
   }
   return {
     seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations, limits: limitReport(run.limits),
-    counts: found.counts ?? NO_COUNTS, kept: found.kept, events, struck, ms: Math.round(performance.now() - started),
+    counts: found.counts ?? NO_COUNTS, kept: found.kept, drawn: run.drawn, events, struck, ms: Math.round(performance.now() - started),
   };
 }
