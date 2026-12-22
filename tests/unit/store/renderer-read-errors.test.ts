@@ -455,7 +455,7 @@ for (const leave of ['quit', 'shelf']) {
     assert.deepEqual(filesHolding(h.dir, 'words typed while saves fail'), [], 'baseline: the words are on the page only');
     if (leave === 'quit') unload.forEach((fn) => fn());
     else await w.run('backToShelf()');
-    await new Promise((r) => setImmediate(r));
+    await new Promise((resolve) => setImmediate(resolve));
     const kept = filesHolding(h.dir, 'words typed while saves fail');
     assert.equal(kept.length, 1, 'the words are kept in one file');
     assert.match(kept[0], /^Unsaved[\\/]/, 'in the library\'s Unsaved folder');
@@ -485,7 +485,7 @@ for (const before of ['never refused', 'refused, then landed']) {
     await w.run('persistChapter("a")');
     assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'chapters', 'a.html'), 'utf8'), '<p>one, saved fine</p>', 'the save landed');
     unload.forEach((fn) => fn());
-    await new Promise((r) => setImmediate(r));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fs.existsSync(path.join(h.dir, 'Unsaved')), false, 'nothing goes to Unsaved');
   });
 }
