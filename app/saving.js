@@ -1328,6 +1328,8 @@ async function refreshFromDisk() {
       other.forEach((chId, i) => {
         if (order.includes(chId)) return;
         if (mine) {
+          // taken out here since the last save, which their list is older than: it stays out
+          if (savedOrder.includes(chId) && myRemoved.has(chId)) return;
           if (!hasWords(incoming[chId]) && !chapterUnloaded(bookId, chId)) return;
         } else if (chapterHTML[chId] === savedHTML[chId]) {
           // Saved here, and not in their list. They took it out (they say

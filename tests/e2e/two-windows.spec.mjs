@@ -141,3 +141,16 @@ for (const [name, { by, gives, undone = BEFORE }] of Object.entries(ACTIONS)) {
     await stays(id, gives.map((c) => (c.includes('Delta') ? `${c}${' x'.repeat(8)}` : c)));
   });
 }
+
+// A save is held back while the file lists a chapter this window has never seen: it looks, and
+// saves again. What the writer did in between counts as much as what came in.
+test('delete in one window just after the other added a chapter: the one goes, the other comes', async () => {
+  const id = await openInBoth();
+  await b.page.evaluate(() => { refreshing = true; }); // as if a look were under way: b's window takes nothing in
+  await a.page.evaluate(() => { const c = createChapterAt(3); chapterHTML[c] = '<p>Echo line.</p>'; return persistChapter(c).then(() => saveMeta()); });
+  await expect.poll(() => onDisk(b.library, id)).toEqual([...BEFORE, 'Echo line.']);
+  expect(await onPage(b)).toEqual(BEFORE); // b's window has not looked
+  await b.page.evaluate(() => { refreshing = false; });
+  await ACTIONS.delete.by(b);
+  await stays(id, [...ACTIONS.delete.gives, 'Echo line.']);
+});
