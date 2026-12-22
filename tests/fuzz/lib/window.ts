@@ -13,7 +13,7 @@ import { wrote } from './gone.ts';
 import { acted, bar, changedByOther, readNow, takenBack, undoneSplit, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
-import { alreadyAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoLists, writeSide, flushSides, type Lists, type SideName, type Sides } from './window-sides.ts';
+import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoLists, writeSide, flushSides, type Lists, type SideName, type Sides } from './window-sides.ts';
 import type { Device } from './world.ts';
 
 type Pages = Map<string, string>;
@@ -214,6 +214,7 @@ function addTwin(w: Win, id: string, disk: string, mine: string): string {
   moveWords(w.run.ledger, wordsIn(disk).filter((x) => !both.has(x)), pathOf(w, twin));
   copyWords(w.run.ledger, new Set(wordsIn(disk).filter((x) => both.has(x))));
   wrote(w.run.gone, pathOf(w, twin), w.d.name, 'edit');
+  for (const x of wordsIn(disk)) w.run.twins.set(x, `${twin} was made of another version of ${pathOf(w, id)} that holds it, at step ${w.run.steps.length}`);
   w.pages.set(twin, disk);
   w.unsaved.add(twin);
   w.run.events.windowTwins += 1;
@@ -543,7 +544,7 @@ export async function deleteToDarlings(w: Win, id: string): Promise<boolean> {
   snapshot(w, 'delete');
   const text = w.pages.get(id)!;
   if (wordsIn(text).length) {
-    copyWords(w.run.ledger, alreadyAside(w, wordsIn(text)));
+    copyWords(w.run.ledger, setAside(w, wordsIn(text)));
     w.sides.darlings.now.push({ id: `d-${w.run.chapters += 1}`, html: text });
     if (!await writeSide(w, 'darlings')) { copyWords(w.run.ledger, wordsIn(text)); return false; }
     moveWords(w.run.ledger, wordsIn(text), sidePath(w.book, 'darlings'));

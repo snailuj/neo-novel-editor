@@ -89,15 +89,21 @@ export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> 
   }
 }
 
-/** Of these words, the ones in Darlings already: in this window's, or put there by the other device. */
-export function alreadyAside(w: Win, words: string[]): string[] {
+/** These words go to Darlings from this window; returns the ones that stand there twice by it, as they are in its list or the other device put them there too. */
+export function setAside(w: Win, words: string[]): string[] {
   const there = new Set(wordsIn(JSON.stringify(w.sides.darlings.now)));
-  return words.filter((x) => there.has(x) || w.run.ledger.written.get(x) === sidePath(w.book, 'darlings'));
+  return words.filter((x) => {
+    const by = w.run.aside.get(x) ?? new Set();
+    w.run.aside.set(x, by);
+    const twice = there.has(x) || [...by].some((who) => who !== w.d.name);
+    by.add(w.d.name);
+    return twice;
+  });
 }
 
 /** Entries that hold these pages go on top of Darlings, unwritten. A word there already now stands there once more. */
 export function toDarlings(w: Win, pages: string[]): void {
-  copyWords(w.run.ledger, alreadyAside(w, pages.flatMap(wordsIn)));
+  copyWords(w.run.ledger, setAside(w, pages.flatMap(wordsIn)));
   const entries = pages.map((html) => {
     w.run.chapters += 1;
     return { id: `d-${w.run.chapters}`, html };
@@ -130,6 +136,10 @@ export function undoLists(w: Win, after: Lists, was: Lists): void {
     const [had, has] = [new Set(wordsIn(before)), new Set(wordsIn(JSON.stringify(side.now)))];
     const back = [...has].filter((x) => !had.has(x));
     if (back.length && name === 'stickies') note(w.run.ledger, sidePath(w.book, name), null, back.join(' '), w.d.name, true);
-    for (const x of had) if (!has.has(x)) w.run.unseen.set(x, `an undo in ${w.d.name}'s window took it out of ${name} at step ${w.run.steps.length}`);
+    const off = [...had].filter((x) => !has.has(x));
+    for (const x of off) {
+      if (name === 'darlings') w.run.aside.get(x)?.delete(w.d.name);
+      w.run.unseen.set(x, `an undo in ${w.d.name}'s window took it out of ${name} at step ${w.run.steps.length}`);
+    }
   }
 }

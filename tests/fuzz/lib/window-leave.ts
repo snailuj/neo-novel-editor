@@ -7,15 +7,18 @@ import { closeWindow, pathOf, savePlace, sigOf, type Win } from './window.ts';
 import { parseBook } from './books.ts';
 import { SIDES, sidePath } from './window-sides.ts';
 
+function forget(w: Win, id: string): void {
+  w.run.gone.deleted.delete(pathOf(w, id));
+  w.run.gone.undone.delete(pathOf(w, id));
+}
+
 /** What was only in the window goes with it: chapters taken out in a list no save took are in the book still, and nobody took them out. */
 function goes(w: Win, how: string): void {
   const { run, d, book } = w;
   if (sigOf(w.meta) !== w.savedSig) {
-    for (const id of parseBook(readText(fileOf(d, `${book}/book.json`)))?.chapterOrder ?? []) {
-      if (w.meta.chapterOrder.includes(id)) continue;
-      run.gone.deleted.delete(pathOf(w, id));
-      run.gone.undone.delete(pathOf(w, id));
-    }
+    const named = parseBook(readText(fileOf(d, `${book}/book.json`)))?.removedChapters ?? [];
+    for (const id of w.meta.removedChapters ?? []) if (!named.includes(id)) forget(w, id);
+    for (const id of parseBook(readText(fileOf(d, `${book}/book.json`)))?.chapterOrder ?? []) if (!w.meta.chapterOrder.includes(id)) forget(w, id);
   }
   for (const name of SIDES) {
     const onDisk = new Set(wordsIn(readText(fileOf(d, sidePath(book, name))) ?? ''));

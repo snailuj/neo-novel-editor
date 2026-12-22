@@ -56,7 +56,7 @@ async function check(run: Run): Promise<void> {
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
   settleLedger(run.ledger, server);
-  Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) });
+  Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) ?? run.twins.get(word) ?? null });
   wordViolations(found, step, verdict, proposedDeletions(server));
   hiddenViolations(found, step, hiddenWords(run.ledger, server, [clashesOf(A), clashesOf(B)]));
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));

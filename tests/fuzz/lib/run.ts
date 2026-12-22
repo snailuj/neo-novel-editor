@@ -59,6 +59,10 @@ export interface Run {
   limits: Limits;
   /** Words a stale window took off the disk, and how. */
   unseen: Map<string, string>;
+  /** For each word a twin chapter was made with, which one: a hint for whoever traces a word doubled. */
+  twins: Map<string, string>;
+  /** The devices that put each word in Darlings. */
+  aside: Map<string, Set<string>>;
 }
 
 export async function newRun(seed: number, options?: WorldOptions): Promise<Run> {
@@ -68,7 +72,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(),
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { if (who === 'A' || who === 'B') writtenIn(run.limits, p, who, copyOn(world.devices[who], chapterIn(p)!.book)); };
