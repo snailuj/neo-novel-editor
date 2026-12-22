@@ -29,13 +29,17 @@ export interface DriftInput {
   read(rel: string): string;
 }
 
-/** The line and the inside of each list item that opens with a link, outside the footer sections. */
+/** The link a list item opens with, by its address or typed. */
+const OPENING = /^(?:<a\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/a\s*>|\[\[[^\]]*\]\])/i;
+
+/** The line and the opening link of each list item that has one, outside the footer sections: a link further along is no entry. */
 function* entries(html: string): Generator<{ line: number; inner: string }> {
   let footer = false;
   for (const block of noteBlocks(html)) {
     if (block.kind === 'h1' || block.kind === 'h2') footer = FOOTERS.has(block.text.trim().toLowerCase());
-    else if (!footer && !block.quoted && block.kind === 'li' && /^(?:<a\b|\[\[)/i.test(block.inner)) {
-      yield { line: html.slice(0, block.start).split('\n').length, inner: block.inner };
+    else if (!footer && !block.quoted && block.kind === 'li') {
+      const link = OPENING.exec(block.inner)?.[0];
+      if (link !== undefined) yield { line: html.slice(0, block.start).split('\n').length, inner: link };
     }
   }
 }
