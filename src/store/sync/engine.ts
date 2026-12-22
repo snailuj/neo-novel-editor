@@ -35,7 +35,8 @@ interface FileState {
   stamp: string;
 }
 
-interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState> }
+/** `journalAt`: the journal's next id when the index was saved; version lines from there on are newer. */
+interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number }
 
 export interface Clash {
   at: string;
@@ -146,7 +147,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
     files = state.files;
     clashCount = readClashes().length;
-    journal = openJournal(path.join(dir, 'journal.jsonl'), log);
+    journal = openJournal(path.join(dir, 'journal.jsonl'), log, { beforeCompact: () => saveNow() });
+    // versions learned after the index was last saved (a crash lost them from it)
+    for (const [p, { version, id }] of journal.versions()) {
+      if (id < (state.journalAt ?? 0)) continue;
+      if (files[p]) { files[p].version = version; files[p].hash = version; files[p].stamp = ''; } else files[p] = { version, hash: version, stamp: '' };
+    }
   }
 
   /** Routine lines (what was journalled, sent, pulled) go to .neo-sync/sync.log; problems go to `log`. */
@@ -169,7 +175,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let saveTimer: NodeJS.Timeout | null = null;
   function saveNow(): void {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-    if (state) writeFileDurable(stateFile, JSON.stringify(state), platform);
+    if (!state) return;
+    if (journal) state.journalAt = journal.nextId();
+    writeFileDurable(stateFile, JSON.stringify(state), platform);
   }
   function dirty(): void {
     if (saveDelayMs === 0) { saveNow(); return; }
@@ -272,7 +280,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return;
     }
     const known = files[p];
-    if (known?.hash === got.version) { known.version = got.version; dirty(); return; }
+    if (known?.hash === got.version) { known.version = got.version; journal.seen(p, got.version); dirty(); return; }
     writeServerCopy(p, got);
   }
 
@@ -281,6 +289,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeFileDurable(file, Buffer.from(got.bytes), platform);
     files[p] = { version: got.version, hash: got.version, stamp: stampOf(fs.statSync(file, { bigint: true })) };
+    journal.seen(p, got.version);
     trace('sync pull', `wrote ${p}`);
     dirty();
   }
@@ -423,7 +432,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         trace('sync push', `sent ${p}; the server merged it with its copy`);
       } else if (out.ok) {
         await lock(() => {
-          if (files[p]) files[p].version = out.version;
+          if (files[p]) { files[p].version = out.version; journal.seen(p, out.version); }
           journal.ack(p, job.upTo);
           // deleted while this send was on its way: its entry named no base, so it gets one
           const later = journal.latest(p);

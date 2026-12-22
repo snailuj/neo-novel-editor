@@ -531,3 +531,29 @@ test('a file deleted while its first send is on the way reaches the server as a 
   assert.deepEqual(await serverFiles(client), {});
   assert.equal(fs.existsSync(file), false);
 });
+
+// Rule: a crash that loses the index never turns this device's own last send, or the last pull, into a clash.
+for (const how of ['sent', 'pulled'] as const) {
+  test(`an edit after a crash that lost the index of a ${how} file goes up with no clash`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const { createSync } = await import('../../../src/store/sync/engine.ts');
+    const { createRemote } = await import('../../../src/store/sync/remote.ts');
+    const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+    const file = path.join(root, 'c.html');
+    const make = () => createSync({ root, log: () => {}, remote: createRemote({ url: client.url, device: 'b' }), saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000 });
+    const other = device(t, client.url);
+    await other.write('c.html', 'one');
+    await other.sync.tick();
+    const first = make();
+    await first.tick();
+    await first.saveIndex();
+    // what the index never heard of before the crash
+    if (how === 'sent') { await first.write([''], () => fs.writeFileSync(file, 'two, sent from here')); await first.tick(); } else { await other.write('c.html', 'two, pulled'); await other.sync.tick(); await first.tick(); }
+    const again = make();
+    t.after(() => again.stop());
+    await again.write([''], () => fs.writeFileSync(file, 'three'));
+    await again.tick();
+    assert.deepEqual(again.clashes(), []);
+    assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+  });
+}
