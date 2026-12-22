@@ -83,3 +83,37 @@ test('acks and version lines while one path stays pending keep the file small to
   assert.ok(saved > 0, 'the index was saved before each compaction');
   assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['stuck.html']);
 });
+
+// Rule: whatever a full disk leaves of one line, no other line is lost with it.
+test('a line the disk took only part of does not take the next one with it', (t) => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  j.append('put', 'a.html');
+  const real = fs.writeSync;
+  let calls = 0;
+  const full = t.mock.method(fs, 'writeSync', ((fd: number, data: string | Buffer) => {
+    calls += 1;
+    if (calls > 1) throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    return real(fd, Buffer.from(data as string).subarray(0, 20));
+  }) as typeof fs.writeSync);
+  assert.throws(() => j.append('put', 'b.html'), /no space/);
+  full.mock.restore();
+  j.append('put', 'c.html');
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['a.html', 'c.html']);
+});
+
+test('a line written in pieces is whole', (t) => {
+  const file = tmp();
+  const j = openJournal(file, noLog);
+  const real = fs.writeSync;
+  const pieces = t.mock.method(fs, 'writeSync', ((fd: number, data: string | Buffer, off = 0) => real(fd, Buffer.from(data as string).subarray(off as number, (off as number) + 7))) as typeof fs.writeSync);
+  j.append('put', 'a.html');
+  pieces.mock.restore();
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['a.html']);
+});
+
+test('a save on its way written before its seq was kept has none that is known', () => {
+  const file = tmp();
+  fs.writeFileSync(file, `${JSON.stringify({ id: 1, op: 'put', path: 'a.html', at: '' })}\n${JSON.stringify({ sending: 'a.html', key: 'k', version: 'v', base: 'b', upTo: 1, id: 2 })}\n`);
+  assert.equal(openJournal(file, noLog).openSave('a.html')?.seq, null);
+});

@@ -259,6 +259,11 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
+// A chapter's file goes. The store is told what this window knows the file to hold (what it last
+// read or wrote there, and what it is writing now), so words another device put there since are
+// kept aside first.
+const deleteChapterFile = (bookId, chId) =>
+  window.neo.deleteChapter(bookId, chId, [diskKnown[bookId + '/' + chId], book && book.id === bookId ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
 // A refused save (the file locked, the disk gone) is told once per chapter. The words stay
@@ -457,6 +462,8 @@ async function saveMeta(again) {
   for (const c of book.chapterOrder) knownChapters.add(c);
   const sig = metaSig(book);
   const order = [...book.chapterOrder];
+  // on its way to disk already: one taken out before the answer comes is named as well
+  savedOrder = [...new Set([...savedOrder, ...order])];
   const stamp = await writeBookMeta(bookId, book, [...knownChapters]);
   // the answer belongs to the book that was saved; another one may be open now
   if (!book || book.id !== bookId) return;
@@ -1156,7 +1163,7 @@ async function restoreSnapshot(chId) {
     // (refused above already; and a chapter not loaded here is never deleted)
     if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
     delete chapterHTML[c];
-    await window.neo.deleteChapter(book.id, c);
+    await deleteChapterFile(book.id, c);
   }
   showDarlingsAgain();
   switchTab('manuscript');
@@ -1326,6 +1333,8 @@ async function refreshFromDisk() {
       other.forEach((chId, i) => {
         if (order.includes(chId)) return;
         if (mine) {
+          // taken out here since the last save, which their list is older than: it stays out
+          if (savedOrder.includes(chId) && myRemoved.has(chId)) return;
           if (!hasWords(incoming[chId]) && !chapterUnloaded(bookId, chId)) return;
         } else if (chapterHTML[chId] === savedHTML[chId]) {
           // Saved here, and not in their list. They took it out (they say
@@ -1366,6 +1375,7 @@ async function refreshFromDisk() {
             book.removedChapters = book.removedChapters.filter((c) => !order.includes(c));
             if (!book.removedChapters.length) delete book.removedChapters;
           }
+          tookMeta(meta);
           savedMetaSig = metaSig(meta);
           savedOrder = [...meta.chapterOrder];
         }

@@ -187,7 +187,8 @@ async function shelfMeta(bookId) {
 // read-only, so the assignment threw and app.js stopped loading.
 function writeBookMeta(bookId, meta, known) {
   bookMetaCache.delete(bookId);
-  return window.neo.writeBookMeta(bookId, meta, known);
+  const taken = meta === book && takenMeta && takenMeta.bookId === bookId ? takenMeta : undefined;
+  return window.neo.writeBookMeta(bookId, meta, known, taken);
 }
 
 async function renderShelves() {

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileDurable } from '../durable.ts';
+import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
-import { SYNC_DIR, type Fetched, type Sync, type Touched } from './engine.ts';
+import { STOP_AFTER, SYNC_DIR, type Fetched, type Sync, type Touched } from './engine.ts';
 import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 
 // The librarian's write channels (marks, page edits, verdicts) as ops on the server
@@ -27,7 +27,8 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 //
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
-// pull and the file sends go on.
+// pull and the file sends go on. An op that is done on the server and whose files cannot be
+// brought down yet (a locked page, a refused fetch) keeps only those files held: the ops behind it go up.
 
 export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'marks.add', 'marks.reply', 'marks.state',
@@ -70,7 +71,7 @@ const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
 type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
-  | { putOff: number; at: number };
+  | { putOff: number; at: number } | { left: number; touched: Touched[] };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
 export class OpRefused extends Error {
@@ -87,7 +88,7 @@ export class OpRefused extends Error {
 export interface OpsQueue {
   /** Answers one channel call: through the server, or here and queued. `local` is the channel's own handler on the local copy. */
   call(channel: string, payload: unknown, local: (payload: unknown) => unknown): Promise<unknown>;
-  /** Sends the queued ops in order, stopping at one the server puts off or does not answer. */
+  /** Sends the queued ops in order, stopping at one the server puts off or does not answer, and brings down the files of those that are done. */
   flush(r: Remote): Promise<void>;
   pending(): number;
 }
@@ -129,13 +130,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   // local id -> server id, and when it was learned; insertion order is age order
   const ids = new Map<string, { to: string; at: number }>();
   let next = 1;
-  // the head op the server is putting off, and why: logged once, traced after that
+  // the op the server is putting off, and why: logged once, traced after that
   let stuck: { id: number; why: string } | null = null;
 
   function append(line: Line): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const fd = fs.openSync(file, 'a');
-    try { fs.writeSync(fd, JSON.stringify(line) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    appendLineDurable(file, JSON.stringify(line));
   }
 
   function load(): NonNullable<typeof queue> {
@@ -151,6 +151,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
       else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at); }
+      else if ('left' in line) { const op = queue.find((o) => o.id === line.left); if (op) op.touched = line.touched; }
       else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
@@ -170,7 +171,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
 
-  async function sendOne(r: Remote, op: Queued): Promise<void> {
+  /** Sends the op if it is not done on the server yet; false when the server does not serve it, so there is nothing to bring down. */
+  async function send(r: Remote, op: Queued): Promise<boolean> {
     if (!op.sent) {
       const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       if (!out.ok && notServed(out)) {
@@ -178,7 +180,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         trace(`${op.channel} is not served by the server; what it wrote here goes up as files`);
         sync.unhold(op.touched);
         append({ done: op.id });
-        return;
+        return false;
       }
       // an answer of { ok: false } did nothing on the server: a refusal by another name
       const failed = out.ok ? failedResult(out.result) : null;
@@ -202,13 +204,32 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         }
       } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
     }
+    return true;
+  }
+
+  /** Brings the server's copy of the op's files down. False when some must wait; throws SyncOffline when asking on is no use. */
+  async function bringDown(r: Remote, op: Queued, refusals: { inARow: number }): Promise<boolean> {
+    const before = JSON.stringify(op.touched);
     const server = new Map<string, Fetched | null>();
+    let stop: SyncOffline | null = null;
     for (const { path: p } of op.touched) {
-      const got = await r.get(p);
-      server.set(p, got && { ...got, seq: (await r.state()).seq });
+      try {
+        const got = await r.get(p);
+        server.set(p, got && { ...got, seq: (await r.state()).seq });
+        refusals.inARow = 0;
+      } catch (err) {
+        if (!(err instanceof SyncOffline)) throw err;
+        refusals.inARow += 1;
+        const answers = !err.whole && refusals.inARow < STOP_AFTER && await r.state().then(() => true, () => false);
+        if (!answers) { stop = err; break; }
+        trace(`${p}: ${err.message}`);
+      }
     }
-    await sync.release(op.touched, server, op.sent.refused ?? null);
-    append({ done: op.id });
+    op.touched = await sync.release(op.touched, server, op.sent!.refused ?? null);
+    if (!op.touched.length) { append({ done: op.id }); return true; }
+    if (JSON.stringify(op.touched) !== before) append({ left: op.id, touched: op.touched });
+    if (stop) throw stop;
+    return false;
   }
 
   const ops: OpsQueue = {
@@ -250,21 +271,24 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     async flush(r) {
       const q = load();
       if (!q.length) return;
-      while (q.length) {
+      const refusals = { inARow: 0 };
+      let finished = false;
+      for (const op of [...q]) {
         try {
-          await sendOne(r, q[0]);
+          if (await send(r, op) && !(await bringDown(r, op, refusals))) continue;
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
           const why = err.message;
-          if (stuck?.id === q[0].id && stuck.why === why) trace(`${q[0].channel} queued at ${q[0].at} still waits: ${why}`);
-          else log('sync ops', `${q[0].channel} queued at ${q[0].at} waits, with ${q.length - 1} op(s) behind it: ${why}`);
-          stuck = { id: q[0].id, why };
+          if (stuck?.id === op.id && stuck.why === why) trace(`${op.channel} queued at ${op.at} still waits: ${why}`);
+          else log('sync ops', `${op.channel} queued at ${op.at} waits, with ${q.length - 1 - q.indexOf(op)} op(s) behind it: ${why}`);
+          stuck = { id: op.id, why };
           return;
         }
         stuck = null;
-        q.shift();
+        q.splice(q.indexOf(op), 1);
+        finished = true;
       }
-      compact();
+      if (finished) compact();
     },
     pending: () => load().length,
   };

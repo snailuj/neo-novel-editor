@@ -34,6 +34,7 @@ async function openBook(bookId) {
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
   if (window.NeoPlugins && book && !shelfExport) NeoPlugins.emit('book-close', { bookId: book.id });
   book = meta;
+  tookMeta(meta);
   showWindowTitle();
   forgetSnapshots();
   forgetSpelling();
