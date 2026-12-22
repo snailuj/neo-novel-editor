@@ -32,8 +32,11 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     if (base === undefined) return data;
     const now = await disk();
     if (now === null || now === undefined || JSON.stringify(now) === base) return data;
+    const { value, conflicts } = mergeJson(JSON.parse(base), data, now);
     sync.trace('sync merge', `${key} changed since the window read it: kept both sides' changes`);
-    return mergeJson(JSON.parse(base), data, now);
+    // where both sides changed one value the window's wins, so the disk copy is kept aside first
+    if (conflicts.length) sync.keepAside(key, `both changed ${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ` and ${conflicts.length - 5} more` : ''}`);
+    return value;
   }
   const sidecarKey = (bookId: string, name: string) => `${libName(bookId)}/${libName(name)}.json`;
 
@@ -58,6 +61,8 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     chapterStamps: (bookId) => local.chapterStamps(bookId),
     readChapter: (bookId, chapterId) => local.readChapter(bookId, chapterId),
     writeChapter: (bookId, chapterId, html, expected) => onBook(bookId, () => local.writeChapter(bookId, chapterId, html, expected)),
+    // words a refused save left only in the window: they go up too, so they outlast this device
+    keepUnsaved: (bookId, chapterId, html) => sync.write(['Unsaved'], () => local.keepUnsaved(bookId, chapterId, html)),
     deleteChapter: (bookId, chapterId) => onBook(bookId, () => local.deleteChapter(bookId, chapterId)),
 
     readAux: (bookId, name) => local.readAux(bookId, name),

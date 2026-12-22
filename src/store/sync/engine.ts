@@ -36,7 +36,7 @@ interface FileState {
 }
 
 /** `journalAt`: the journal's next id when the index was saved; version lines from there on are newer. */
-interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number }
+interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number; retry?: string[] }
 
 export interface Clash {
   at: string;
@@ -101,6 +101,8 @@ export interface Sync {
   status(): SyncStatus;
   /** A routine line for .neo-sync/sync.log. */
   trace(source: string, line: string): void;
+  /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
+  keepAside(p: string, why: string): void;
 }
 
 export interface SyncOptions {
@@ -149,10 +151,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     clashCount = readClashes().length;
     journal = openJournal(path.join(dir, 'journal.jsonl'), log, { beforeCompact: () => saveNow() });
     // versions learned after the index was last saved (a crash lost them from it)
-    for (const [p, { version, id }] of journal.versions()) {
+    for (const [p, { version, id, by }] of journal.versions()) {
       if (id < (state.journalAt ?? 0)) continue;
+      // a pull's line goes down before its file: it counts once the file has the bytes, or a later
+      // write was journalled (writes are journalled after the pull, under the same lock)
+      if (by === 'pull' && !((journal.latest(p)?.id ?? 0) > id) && !holds(p, version)) continue;
       if (files[p]) { files[p].version = version; files[p].hash = version; files[p].stamp = ''; } else files[p] = { version, hash: version, stamp: '' };
     }
+  }
+
+  function holds(p: string, version: string): boolean {
+    try { return blobId(fs.readFileSync(localPath(root, p))) === version; } catch { return false; }
   }
 
   /** Routine lines (what was journalled, sent, pulled) go to .neo-sync/sync.log; problems go to `log`. */
@@ -280,16 +289,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return;
     }
     const known = files[p];
-    if (known?.hash === got.version) { known.version = got.version; journal.seen(p, got.version); dirty(); return; }
+    if (known?.hash === got.version) { known.version = got.version; journal.seen(p, got.version, 'pull'); dirty(); return; }
     writeServerCopy(p, got);
   }
 
   function writeServerCopy(p: string, got: { bytes: Uint8Array; version: string }): void {
     const file = localPath(root, p);
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    // the line first: a crash between the file and the index still leaves the version behind
+    journal.seen(p, got.version, 'pull');
     writeFileDurable(file, Buffer.from(got.bytes), platform);
     files[p] = { version: got.version, hash: got.version, stamp: stampOf(fs.statSync(file, { bigint: true })) };
-    journal.seen(p, got.version);
     trace('sync pull', `wrote ${p}`);
     dirty();
   }
@@ -342,7 +352,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   function settle(): void {
-    if (journal.pending().size === 0) journal.compact();
+    if (journal.pending().size === 0 || journal.due()) journal.compact();
   }
 
   // --- sending
@@ -381,6 +391,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         tried.add(p);
         continue;
       }
+      journal.sending(p, blobId(bytes));
       return { op: 'put', path: p, upTo: entry.id, base: known.version, bytes };
     }
     return null;
@@ -432,7 +443,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         trace('sync push', `sent ${p}; the server merged it with its copy`);
       } else if (out.ok) {
         await lock(() => {
-          if (files[p]) { files[p].version = out.version; journal.seen(p, out.version); }
+          if (files[p]) { files[p].version = out.version; journal.seen(p, out.version, 'send'); }
           journal.ack(p, job.upTo);
           // deleted while this send was on its way: its entry named no base, so it gets one
           const later = journal.latest(p);
@@ -440,6 +451,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           dirty();
         });
         trace('sync push', `sent ${p}`);
+      } else if (out.code === 'stale' && out.version && journal.sent(p, out.version) && !retried.has(p)) {
+        // the server holds a send of this device's whose reply was lost: not a clash, so send again on it
+        await lock(() => { if (files[p]) { files[p].version = out.version!; journal.seen(p, out.version!, 'send'); dirty(); } });
+        trace('sync push', `${p}: the server has this device's own earlier send; sending again on it`);
+        retried.add(p); tried.delete(p);
       } else if (out.code === 'stale' && out.version) {
         const got = await r.get(p);
         await lock(() => {
@@ -482,7 +498,29 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     await lock(() => applyRemote(c.path, got));
   }
 
+  // A path whose server copy could not be put here (a folder that cannot be made, say) waits:
+  // it is kept in the index's `retry` and fetched again at the start of each pull, and the rest
+  // of the pull goes on. Logged once per path and reason, traced after that.
+  const pullStuck = new Map<string, string>();
+  async function pullOne(p: string, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+      if (state.retry?.includes(p)) { state.retry = state.retry.filter((x) => x !== p); await lock(dirty); }
+      pullStuck.delete(p);
+    } catch (err) {
+      if (err instanceof SyncOffline) throw err;
+      const why = (err as Error)?.message ?? String(err);
+      if (pullStuck.get(p) === why) trace('sync pull', `${p} still waits: ${why}`);
+      else log('sync pull', `${p} could not be taken in here, so it waits for the next pull: ${why}`);
+      pullStuck.set(p, why);
+      if (!state.retry?.includes(p)) { state.retry = [...(state.retry ?? []), p]; await lock(dirty); }
+    }
+  }
+
   async function pullNow(r: Remote): Promise<void> {
+    for (const p of [...(state.retry ?? [])]) {
+      await pullOne(p, async () => { if (journal.latest(p)) return; const got = await r.get(p); await lock(() => applyRemote(p, got)); });
+    }
     let full = state.epoch === null;
     let since = full ? 0 : state.seq;
     let epoch = state.epoch;
@@ -501,8 +539,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       for (const c of page.changes) {
         if (!isSynced(c.path)) { trace('sync pull', `skipped ${JSON.stringify(c.path)}: not a path this device syncs`); continue; }
         if (c.version === null) live.delete(c.path); else live.add(c.path);
-        await applyChange(r, c);
+        await pullOne(c.path, () => applyChange(r, c));
       }
+      await lock(() => { if (journal.due()) journal.compact(); });
       epoch = page.epoch;
       since = page.seq;
       if (!full) { state.seq = page.seq; state.epoch = page.epoch; await lock(dirty); }
@@ -653,6 +692,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
     trace: (source, line) => { open(); trace(source, line); },
+    keepAside(p, why) {
+      open();
+      const at = new Date().toISOString();
+      const kept = keepLocal(p, at);
+      record({ at, path: p, kind: 'stale', code: why, ...(kept ? { kept } : {}) });
+    },
   };
   return sync;
 }

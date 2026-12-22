@@ -5,6 +5,7 @@
   },
   "“{name}” · one book": "",
   "“{name}” could not be read on this device yet. It is left as it is on disk, and opens for writing once it can be read.": "",
+  "“{name}” could not be saved. NEO keeps trying, and if you close the book or quit first, its words are kept in the Unsaved folder of your library.": "",
   "“{name}” is bound into one book": "",
   "“{title}”": "",
   "“{title}” is back on the shelf": "",

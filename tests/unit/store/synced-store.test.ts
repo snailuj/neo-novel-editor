@@ -31,6 +31,7 @@ test('each write method journals everything it changed before it resolves', asyn
   steps.push(['removeSnapshot', () => store.removeSnapshot(id, 'snap-1')]);
   steps.push(['writeJSON', () => store.writeJSON(id, 'sidecar.json', { a: 1 })]);
   steps.push(['writePainting', () => store.writePainting(id, { buffer: new Uint8Array([1, 2, 3]), ext: 'png', art: {} })]);
+  steps.push(['keepUnsaved', () => store.keepUnsaved(id, 'ch-a', '<p>refused words</p>')]);
   steps.push(['deleteChapter', () => store.deleteChapter(id, 'ch-a')]);
   steps.push(['duplicateBook', () => store.duplicateBook(id, 'Copy')]);
   steps.push(['writeLibrary', async () => store.writeLibrary({ ...(await store.readLibrary()), firstRunDone: true })]);
@@ -81,12 +82,15 @@ test('a library.json write keeps the keys another device changed since the windo
   await store.writeLibrary({ ...seen, firstRunDone: true, uiZoom: 2 });
   now = JSON.parse(h.read('library.json'));
   assert.deepEqual([now.fromOther, now.spellLanguage, now.uiZoom], [1, 'de', 2]);
-  // a key both sides changed takes this window's value, and a key removed here goes
-  h.write(['library.json'], JSON.stringify({ ...now, uiZoom: 3, extra: true }));
+  // a key removed here goes, unless the other device changed it meanwhile
+  h.write(['library.json'], JSON.stringify({ ...now, extra: true }));
   const { uiZoom: _, ...withoutZoom } = { ...seen, firstRunDone: true, uiZoom: 2 };
   await store.writeLibrary({ ...withoutZoom, firstRunDone: false });
   now = JSON.parse(h.read('library.json'));
   assert.deepEqual([now.firstRunDone, 'uiZoom' in now, now.extra], [false, false, true]);
+  h.write(['library.json'], JSON.stringify({ ...now, uiZoom: 3 }));
+  await store.writeLibrary({ ...withoutZoom, firstRunDone: false, extra: true });
+  assert.equal(JSON.parse(h.read('library.json')).uiZoom, 3);
 });
 
 test('a sidecar list write keeps the entries another device added since the window read it', async () => {
@@ -130,4 +134,28 @@ test('a chapter that is there but cannot be read refuses its save, and the rest 
   await sync.scan();
   const lines = fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8');
   assert.equal(lines.split('\n').filter((l) => l.includes('chapters/c1.html')).length, 2, 'once readable again, the scan journals it');
+});
+
+test('where the window and another device changed one library value, the window wins and the other copy is kept aside', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const seen = await store.readLibrary();
+  h.write(['library.json'], JSON.stringify({ ...JSON.parse(h.read('library.json')), spellLanguage: 'de' }));
+  await store.writeLibrary({ ...seen, spellLanguage: 'fr' });
+  assert.equal(JSON.parse(h.read('library.json')).spellLanguage, 'fr');
+  const [clash] = sync.clashes();
+  assert.equal(clash.path, 'library.json');
+  assert.match(clash.code ?? '', /spellLanguage/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, ...clash.kept!.split('/')), 'utf8')).spellLanguage, 'de');
+});
+
+// Rule: words kept after a refused save travel to the server like any file, outside every book and page tree.
+test('words kept in Unsaved/ are journalled to go up, and are no chapter of any book', async () => {
+  const { sync, store } = synced();
+  await store.open();
+  const book = await store.createBook({ title: 'Kept' });
+  const where = await store.keepUnsaved(book.id, 'c1', '<p>refused words</p>');
+  assert.match(where, /^Unsaved\//);
+  assert.ok(sync.pending().includes(where));
+  assert.deepEqual((await store.readBookMeta(book.id))!.chapterOrder ?? [], []);
 });
