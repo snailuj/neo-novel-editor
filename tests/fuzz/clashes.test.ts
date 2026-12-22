@@ -53,11 +53,12 @@ test('a kept copy is classed by what refused it and who wrote the winner', () =>
 
 test('the base of a send is the one it named, or the one it left once taken whole', async () => {
   const replies = [{ ok: false, status: 409, code: 'stale' }, { ok: true, version: 'v5' }, { ok: true, version: 'v7', merged: true }];
+  const pulls = ['v5', 'v8', 'v8', null];
   const bases = newBases();
   const remote = watched({
     put: async () => replies.shift(),
     remove: async () => ({ ok: true }),
-    get: async (p: string) => (p === 'gone.md' ? null : { bytes: new Uint8Array(), version: 'v9' }),
+    get: async () => { const version = pulls.shift(); return version ? { bytes: new Uint8Array(), version } : null; },
   } as unknown as Remote, bases);
   const bytes = new Uint8Array();
   await remote.put('a.md', bytes, 'v1');
@@ -67,9 +68,14 @@ test('the base of a send is the one it named, or the one it left once taken whol
   await remote.put('a.md', bytes, 'v6');
   assert.equal(bases.sent.get('a.md'), 'v6');
   await remote.remove('b.md', 'v3');
+  assert.deepEqual([...bases.sent], [['a.md', 'v6'], ['b.md', 'v3']]);
+  // a pull of what is known changes nothing; a newer one keeps what was known before it
   await remote.get('a.md');
-  await remote.get('gone.md');
-  assert.deepEqual([[...bases.sent], [...bases.got]], [[['a.md', 'v6'], ['b.md', 'v3']], [['a.md', 'v9']]]);
+  assert.deepEqual([bases.known.get('a.md'), bases.before.get('a.md')], ['v5', undefined]);
+  await remote.get('a.md');
+  await remote.get('a.md');
+  await remote.get('a.md');
+  assert.deepEqual([bases.known.get('a.md'), bases.before.get('a.md')], ['v8', 'v5']);
 });
 
 test('a clash over a send is judged from what that send named, a copy kept without one from the last pull', (t) => {
@@ -79,7 +85,7 @@ test('a clash over a send is judged from what that send named, a copy kept witho
   for (const [version, device] of [['v0', 'A'], ['v1', 'B'], ['v2', 'A']]) { record.logged('put', { path: 'a.md', version }); record.by(device); }
   const bases = newBases();
   bases.sent.set('a.md', 'v1');
-  bases.got.set('a.md', 'v0');
+  bases.before.set('a.md', 'v0');
   fs.mkdirSync(path.join(root, '.neo-sync'));
   fs.writeFileSync(path.join(root, 'copy.md'), 'wA1b');
   const line = (o: object) => fs.appendFileSync(path.join(root, '.neo-sync', 'clashes.jsonl'), `${JSON.stringify({ at: 't', path: 'a.md', kind: 'stale', ...o })}\n`);

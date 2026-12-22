@@ -53,9 +53,13 @@ export function splitKept(words: string[], copies: KeptCopy[]): KeptSplit {
   return out;
 }
 
-/** The versions one device's sends and pulls name, for the clashes that follow them. */
-export interface Bases { sent: Map<string, string | null>; got: Map<string, string> }
-export const newBases = (): Bases => ({ sent: new Map(), got: new Map() });
+/**
+ * The versions one device's sends and pulls name, for the clashes that follow them: what each
+ * send was made on, the last version known of each file, and the one known before the pull
+ * that changed it.
+ */
+export interface Bases { sent: Map<string, string | null>; known: Map<string, string>; before: Map<string, string | null> }
+export const newBases = (): Bases => ({ sent: new Map(), known: new Map(), before: new Map() });
 
 /** `remote`, noting in `bases` what the device believes the server holds. */
 export function watched(remote: Remote, bases: Bases): Remote {
@@ -63,13 +67,19 @@ export function watched(remote: Remote, bases: Bases): Remote {
     ...remote,
     async get(p) {
       const got = await remote.get(p);
-      if (got) bases.got.set(p, got.version);
+      if (got && got.version !== bases.known.get(p)) {
+        bases.before.set(p, bases.known.get(p) ?? null);
+        bases.known.set(p, got.version);
+      }
       return got;
     },
     async put(p, bytes, base) {
       bases.sent.set(p, base);
       const out = await remote.put(p, bytes, base);
-      if (out.ok && !out.merged) bases.sent.set(p, out.version);
+      if (out.ok && !out.merged) {
+        bases.sent.set(p, out.version);
+        bases.known.set(p, out.version);
+      }
       return out;
     },
     remove(p, base) {
@@ -86,8 +96,9 @@ export function lastKept(root: string, device: string, bases: Bases, record: Wri
   const lines = fs.readFileSync(path.join(root, '.neo-sync', 'clashes.jsonl'), 'utf8').trim().split('\n');
   const line = JSON.parse(lines.at(-1)!) as Line;
   if (!line.kept) return null;
-  // a clash over a send names the winner's version; a store that kept its own copy aside sent nothing
-  const base = (line.version === undefined ? bases.got : bases.sent).get(line.path) ?? null;
+  // A clash over a send names the winner's version. A store that keeps the disk copy aside sent
+  // nothing: what it keeps is what the last pull brought, unseen by the window.
+  const base = (line.version === undefined ? bases.before : bases.sent).get(line.path) ?? null;
   return {
     at: line.at,
     text: fs.readFileSync(path.join(root, ...line.kept.split('/')), 'utf8'),
