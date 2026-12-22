@@ -29,6 +29,8 @@ export interface Findings extends Seen {
   counts: Counts | null;
   /** The chapter lists' faults at the last settle. */
   lists: Set<string>;
+  /** Words found only in chapters no list names. */
+  hidden: Set<string>;
   /** counts.keptOnDeviceOnly, split by why each word is only there. */
   kept: KeptSplit;
 }
@@ -66,7 +68,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
     marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(),
-    found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
+    found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { if (who === 'A' || who === 'B') writtenIn(run.limits, p, who, copyOn(world.devices[who], chapterIn(p)!.book)); };
   for (const d of Object.values(world.devices)) for (const book of BOOKS) reopenWindow(run, d, book);

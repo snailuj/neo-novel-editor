@@ -57,8 +57,8 @@ export function remoteMerged(gone: Gone): void {
 export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): ListFault[] => faults.filter((f) =>
   !(f.name === 'Unlisted-Chapter' && gone.undone.has(`${f.book}/chapters/${f.chapter}.html`) && removedIn(server, f.book).includes(f.chapter)));
 
-/** The chapters that came back into a list by themselves; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
-export function cameBack(gone: Gone, step: number, server: Files): string[] {
+/** The chapters that came back into a list by themselves, but for the ones a known limit lets return; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
+export function cameBack(gone: Gone, step: number, server: Files, mayReturn: ReadonlySet<string> = new Set()): string[] {
   const back = [
     ...[...gone.deleted].filter(([, who]) => who !== 'O').map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
     ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was left by a split that was undone' })),
@@ -67,6 +67,7 @@ export function cameBack(gone: Gone, step: number, server: Files): string[] {
     const { book, id } = chapterIn(p)!;
     if (gone.told.has(p) || !isListed(server, book, id)) return [];
     gone.told.add(p);
+    if (mayReturn.has(p)) return [];
     return [`${name} step ${step}: ${p} ${why}, nobody has touched it since, and the list names it`];
   });
 }

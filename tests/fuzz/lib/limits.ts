@@ -5,11 +5,16 @@
 // acts, and the write the second; the oracle excuses the words the chapter had when it was split
 // or merged, up to the next settle, and no others. A settle does not make every window look, so
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
+// The third needs no other device: a chapter a split made is run back, that is undone while the
+// delete it sent is on its way, and then the split is undone too. The chapter may then come back
+// into the list, and what stood on its page at that moment is what it may double.
 import { readText } from './books.ts';
 import type { Gone } from './gone.ts';
 import { wordsIn, type Ledger } from './oracle.ts';
 
-export type LimitName = 'Split-Of-A-Changed-Chapter-Doubles' | 'Merge-Of-A-Changed-Chapter-Doubles';
+const LIMITS = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles', 'Undone-Merge-And-Split-Doubles'] as const;
+export type LimitName = (typeof LIMITS)[number];
+const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
 
 /** One action of a window that the limit covers. */
 export interface Limited { name: LimitName; words: string[]; was: Map<string, Limited | undefined> }
@@ -23,6 +28,10 @@ export interface Limits {
   held: Map<string, { action: Limited; excess: number }>;
   /** Every word that was ever found so. */
   found: Record<LimitName, Set<string>>;
+  /** Chapters whose merge was undone while the delete it sent was on its way, since the last settle. */
+  crossed: Set<string>;
+  /** Of those, the ones whose split was undone after that: such a chapter may be listed again. */
+  mayReturn: Set<string>;
 }
 
 /** A book as someone has it before them: its list, and the text of each chapter. */
@@ -45,7 +54,7 @@ export interface Act {
 
 export const newLimits = (): Limits => ({
   marks: new Map(), acts: [], held: new Map(),
-  found: { 'Split-Of-A-Changed-Chapter-Doubles': new Set(), 'Merge-Of-A-Changed-Chapter-Doubles': new Set() },
+  found: byName(() => new Set<string>()), crossed: new Set(), mayReturn: new Set(),
 });
 
 /** When a window read a page: how many chapters had been written, and who had written in this one with not every copy the same since. */
@@ -104,6 +113,13 @@ export function bar(limits: Limits, act: Act): void {
   for (const action of act.covers.splice(0)) uncover(limits, action);
 }
 
+/** A split is undone, which takes the chapter `p` it made out of the list with `page` on it. */
+export function undoneSplit(limits: Limits, p: string, page: string): void {
+  if (!limits.crossed.has(p)) return;
+  limits.mayReturn.add(p);
+  cover(limits, 'Undone-Merge-And-Split-Doubles', page);
+}
+
 /** The split or the merge was taken back. */
 export function takenBack(limits: Limits, act: Act): void {
   limits.acts = limits.acts.filter((a) => a !== act);
@@ -138,6 +154,8 @@ export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string
 /** A settle is over: every copy has met, so what no window writes from an older page is doubled by none of the actions before it. `doubled` are the words that still stand twice. */
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
+  limits.crossed.clear();
+  limits.mayReturn.clear();
   for (const act of limits.acts) { act.met = true; act.covered = false; }
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }
@@ -145,5 +163,5 @@ export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
 export interface LimitReport { count: number; words: Record<LimitName, string[]> }
 export const limitReport = ({ found }: Limits): LimitReport => ({
   count: new Set(Object.values(found).flatMap((words) => [...words])).size,
-  words: { 'Split-Of-A-Changed-Chapter-Doubles': [...found['Split-Of-A-Changed-Chapter-Doubles']], 'Merge-Of-A-Changed-Chapter-Doubles': [...found['Merge-Of-A-Changed-Chapter-Doubles']] },
+  words: byName((name) => [...found[name]]),
 });

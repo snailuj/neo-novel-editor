@@ -2,7 +2,7 @@
 // planted beside a clean twin.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classify, listFaults, newLedger, note, settleLedger, type Files } from './lib/oracle.ts';
+import { classify, hiddenWords, listFaults, newLedger, note, settleLedger, type Files } from './lib/oracle.ts';
 import { classOf, listViolations } from './lib/violations.ts';
 
 const files = (of: Record<string, string>): Files => new Map(Object.entries(of).map(([p, text]) => [p, Buffer.from(text)]));
@@ -100,4 +100,20 @@ test('a chapter put back while its file is still there owes its words', () => {
   assert.deepEqual(owed(), [], 'the same bytes written again put nothing back');
   note(ledger, p, '<p>wA1q</p>', '<p>wA1q</p>', 'A', true);
   assert.deepEqual(owed(), ['wA1q']);
+});
+
+test('words owed that stand only in a chapter no list names are hidden: Darlings, a clash folder or another page keeps them, a removal ends it', () => {
+  const ledger = newLedger();
+  const p = 'book-a/chapters/c2.html';
+  note(ledger, p, null, '<p>wA1q</p><p>wB2q</p>', 'A');
+  const hidden = (over: Record<string, string> = {}, kept: Files[] = []) =>
+    hiddenWords(ledger, files({ ...CLEAN, [p]: '<p>wA1q</p><p>wB2q</p>', 'book-a/book.json': book(['c1']), ...over }), kept).map((o) => `${o.token} ${o.path}`);
+  assert.deepEqual(hidden(), [`wA1q ${p}`, `wB2q ${p}`]);
+  assert.deepEqual(hidden({ 'book-a/book.json': book(['c1', 'c2']) }), [], 'clean twin: the list names it');
+  assert.deepEqual(hidden({ 'book-a/darlings.json': '[{"html":"wA1q"}]' }), [`wB2q ${p}`]);
+  assert.deepEqual(hidden({}, [files({ 'x/book-a/chapters/c2.html': 'wB2q' })]), [`wA1q ${p}`]);
+  assert.deepEqual(hidden({ '.neo/book-a/chapters/c2.json': '{"marks":[{"anchor":{"prefix":"wA1q","exact":"wB2q"}}]}' }), [`wA1q ${p}`], 'the text around a mark keeps nothing');
+  assert.deepEqual(hidden({ 'book-a/book.json': '{"id":' }), [], 'a list that cannot be read is a fault of its own');
+  note(ledger, p, '<p>wA1q</p><p>wB2q</p>', '<p>wB2q</p>', 'B');
+  assert.deepEqual(hidden(), [`wB2q ${p}`]);
 });

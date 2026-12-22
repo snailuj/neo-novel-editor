@@ -9,15 +9,16 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { wrote } from './gone.ts';
-import { acted, bar, changedByOther, readNow, takenBack, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
+import { acted, bar, changedByOther, readNow, takenBack, undoneSplit, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import type { Run } from './run.ts';
+import { listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoLists, writeSide, flushSides, type Lists, type SideName, type Sides } from './window-sides.ts';
 import type { Device } from './world.ts';
 
 type Pages = Map<string, string>;
 
 /** What ⌘Z puts back (app/undo.js captureStructure, :145). `after` is the state the action itself left, until something is typed. */
-export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; after: Pages | null; act: Act | null }
+export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null }
 
 export interface Win {
   run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
@@ -36,6 +37,8 @@ export interface Win {
   /** The book.json it last took from the disk, which goes with each write of it (app/core.js tookMeta). */
   taken: { key: string; text: string };
   undo: Snap[];
+  /** Darlings and the sticky notes. */
+  sides: Sides;
 }
 
 let takings = 0;
@@ -46,9 +49,9 @@ const BLANK = '<p><br></p>';
 const STORE_SAYS = new Set(['conflict', 'book.json']);
 /** A save reads library.json for its catalog. One that an edit here or on the other device deleted comes back from its spare, as the app means it to; one that is there and unreadable is a problem. */
 const isDeletedLibrary = (d: Device, source: string, said: string) =>
-  source === 'recovered' && said.includes('/library.json was unreadable') && !fs.existsSync(path.join(d.root, 'library.json'));
+  source === 'recovered' && /library\.json was (?:unreadable|lost)/.test(said) && !fs.existsSync(path.join(d.root, 'library.json'));
 /** The device's store as the window opened it: what it reads of the book first is the book as it was then, whatever the disk holds by now. */
-function storeOf(run: Run, d: Device, opened: Book): SyncedStore {
+function storeOf(run: Run, d: Device, opened: Book, sides: Sides): SyncedStore {
   const local = createFsStore({
     root: d.root,
     log: (source, said) => { if (!STORE_SAYS.has(source) && !isDeletedLibrary(d, source, String(said))) run.world.problems.push(`device ${d.name} store logged ${source}: ${String(said)}`); },
@@ -60,13 +63,21 @@ function storeOf(run: Run, d: Device, opened: Book): SyncedStore {
     first = null;
     return was as never;
   };
-  return createSyncedStore({ ...local, readBookMeta }, d.sync);
+  const lists = new Map<string, string>(Object.entries(sides).map(([name, { base }]) => [name, base]));
+  const readJSON: typeof local.readJSON = async (book, name, fallback) => {
+    const was = lists.get(name);
+    if (was === undefined) return local.readJSON(book, name, fallback);
+    lists.delete(name);
+    return JSON.parse(was) as never;
+  };
+  return createSyncedStore({ ...local, readBookMeta, readJSON }, d.sync);
 }
 /** The store hears what the window read when it opened, which happened outside a step. */
-async function introduce(w: Win): Promise<void> {
+export async function introduce(w: Win): Promise<void> {
   if (w.introduced) return;
   w.introduced = true;
   await w.store.readBookMeta(w.book);
+  for (const name of Object.keys(w.sides) as SideName[]) await w.store.readJSON(w.book, name, []);
 }
 
 const pathOf = (w: Win, id: string) => chapterPath(w.book, id);
@@ -83,7 +94,8 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   if (!meta) return null;
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, diskText(d, chapterPath(book, id)) ?? '']));
   const disk: Pages = new Map([...pages].filter(([id]) => diskText(d, chapterPath(book, id)) !== null));
-  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, readNow(run.gone, chapterPath(book, id))])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), taken: took(meta), undo: [] };
+  const sides = openSides(d, book);
+  return { run, d, book, sides, store: storeOf(run, d, meta, sides), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, readNow(run.gone, chapterPath(book, id))])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), taken: took(meta), undo: [] };
 }
 
 export type Windows = Map<string, Win>;
@@ -139,7 +151,7 @@ export async function saveMeta(w: Win, again = false): Promise<boolean> {
 }
 
 /** Whether `a` holds a word more often than `b` does. */
-function wordsBeyond(a: string, b: string): boolean {
+export function wordsBeyond(a: string, b: string): boolean {
   const there = wordsIn(b);
   return wordsIn(a).some((word) => { const at = there.indexOf(word); if (at >= 0) there.splice(at, 1); return at < 0; });
 }
@@ -216,6 +228,20 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
   w.undo = [];
 }
 
+/** The pages the window has not changed since their last save are what the disk holds, and one that loses words by that goes to Darlings (app/saving.js, :1441). */
+async function takeInPages(w: Win): Promise<void> {
+  const replaced: string[] = [];
+  for (const id of w.meta.chapterOrder.filter((c) => !w.unsaved.has(c))) {
+    const disk = await readChapter(w, id);
+    const page = w.pages.get(id) ?? '';
+    if (disk === null || (disk === '' && page)) continue;
+    // it may be an older copy coming back
+    if (wordsBeyond(page, disk) && !wordsBeyond(disk, page)) replaced.push(page);
+    takeIn(w, id, disk);
+  }
+  if (replaced.length) { toDarlings(w, replaced); await writeSide(w, 'darlings'); }
+}
+
 /** The window looks at the disk: app/saving.js refreshFromDisk, :1222. */
 export async function look(w: Win): Promise<void> {
   await introduce(w);
@@ -223,12 +249,11 @@ export async function look(w: Win): Promise<void> {
   if (!read || !Array.isArray(read.chapterOrder)) return;
   const incoming: Pages = new Map();
   for (const id of read.chapterOrder) if (!w.pages.has(id)) incoming.set(id, await readChapter(w, id) ?? '');
+  const lists = await readSides(w);
   if (sigOf(read) !== w.savedSig) restructure(w, read, incoming, new Set(Object.keys(await w.store.chapterStamps(w.book))));
   for (const id of read.chapterOrder) w.known.add(id);
-  for (const id of w.meta.chapterOrder.filter((c) => !w.unsaved.has(c))) {
-    const disk = await readChapter(w, id);
-    if (disk !== null && !(disk === '' && w.pages.get(id))) takeIn(w, id, disk);
-  }
+  await takeInSides(w, lists);
+  await takeInPages(w);
   // app/saving.js:1372: what the look made of the two lists is saved a moment later
   if (sigOf(w.meta) !== w.savedSig) await saveMeta(w, true);
 }
@@ -236,14 +261,14 @@ export async function look(w: Win): Promise<void> {
 /** app/undo.js snapshotStructure, :164. */
 function snapshot(w: Win, label: Snap['label']): Snap {
   seal(w);
-  const snap: Snap = { label, order: [...w.meta.chapterOrder], pages: new Map(w.pages), after: null, act: null };
+  const snap: Snap = { label, order: [...w.meta.chapterOrder], pages: new Map(w.pages), lists: listsOf(w), after: null, act: null };
   w.undo.push(snap);
   return snap;
 }
 /** app/undo.js sealUndo, :133: what stands now is the last action's own doing. */
 function seal(w: Win): void {
   const top = w.undo.at(-1);
-  if (top) top.after ??= new Map(w.pages);
+  if (top) top.after ??= { pages: new Map(w.pages), lists: listsOf(w) };
 }
 
 /** The book as the device's disk has it, and as a window has it, which may not have looked since. */
@@ -268,6 +293,23 @@ export async function typeIn(w: Win, id: string, html: string): Promise<void> {
   writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
   wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
   await persist(w, id, html);
+}
+
+/** A footnote's mark is deleted, so its words go to Darlings (app/footnotes.js footnoteToDarlings, :217), and the page is saved without it. False when the disk refused Darlings. */
+export async function footnoteOut(w: Win, id: string, [stays, goes]: [string, string]): Promise<boolean> {
+  seal(w);
+  moveWords(w.run.ledger, wordsIn(goes), sidePath(w.book, 'darlings'));
+  toDarlings(w, [goes]);
+  const saved = await writeSide(w, 'darlings');
+  wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
+  await persist(w, id, stays);
+  return saved;
+}
+
+/** The writer adds a sticky note to a chapter (app/footnotes.js insertPlaceholder, :265). False when the disk refused it. */
+export async function stick(w: Win, id: string, text: string): Promise<boolean> {
+  seal(w);
+  return setStickies(w, [...w.sides.stickies.now, { id: `s-${w.run.chapters += 1}`, chapterId: id, text }]);
 }
 
 /**
@@ -314,6 +356,7 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, above));
   wrote(w.run.gone, pathOf(w, above), w.d.name, 'edit');
   const joined = `${w.pages.get(above)}${goes}`;
+  await repoint(w, id, above);
   dropChapter(w, id);
   // its words are in the chapter above, so nobody puts it back as a deleted one
   w.run.removed.delete(pathOf(w, id));
@@ -331,6 +374,7 @@ export async function deleteChapter(w: Win, id: string): Promise<void> {
   note(w.run.ledger, pathOf(w, id), text, null, w.d.name);
   w.run.removed.set(pathOf(w, id), text);
   dropChapter(w, id);
+  await setStickies(w, w.sides.stickies.now.filter((s) => s.chapterId !== id));
   await saveMeta(w);
   await deleteFile(w, id);
 }
@@ -340,7 +384,7 @@ function putBack(w: Win, snap: Snap): { pages: Pages; displaced: string[] } {
   const pages = new Map(snap.pages);
   const displaced: string[] = [];
   for (const [id, now] of w.pages) {
-    const was = snap.after!.get(id);
+    const was = snap.after!.pages.get(id);
     if (now === was) continue;
     if (snap.pages.has(id) && snap.pages.get(id) === was) pages.set(id, now);
     else if (wordsBeyond(now, pages.get(id) ?? '')) displaced.push(now);
@@ -372,17 +416,19 @@ export async function undo(w: Win): Promise<Snap['label']> {
   seal(w);
   const snap = w.undo.pop()!;
   if (snap.act) takenBack(w.run.limits, snap.act);
+  if (snap.label === 'merge') for (const id of snap.order) if (!w.pages.has(id) && w.d.link.removing === pathOf(w, id)) w.run.limits.crossed.add(pathOf(w, id));
+  if (snap.label === 'split') for (const id of w.meta.chapterOrder) if (!snap.order.includes(id)) undoneSplit(w.run.limits, pathOf(w, id), w.pages.get(id)!);
   const { pages, displaced } = putBack(w, snap);
   accountForUndo(w, snap.order, pages, displaced);
+  toDarlings(w, displaced);
+  undoLists(w, snap.after!.lists, snap.lists);
   // a file the undo does not list again stays where it is
   w.meta.chapterOrder = [...snap.order];
   w.pages = new Map([...pages].filter(([id]) => snap.order.includes(id)));
   for (const id of snap.order) w.unsaved.add(id);
   for (const id of snap.order) await persist(w, id, pages.get(id) || BLANK);
-  if (displaced.length) {
-    const held = await w.store.readJSON(w.book, 'darlings', []) as unknown[];
-    await w.store.writeJSON(w.book, 'darlings', [...displaced.map((html) => ({ id: `d-${newChapterId(w)}`, html })), ...held] as never);
-  }
+  // a list the disk refuses stays owed (:237)
+  for (const name of ['darlings', 'stickies'] as const) await writeSide(w, name);
   await saveMeta(w);
   return snap.label;
 }
@@ -390,6 +436,8 @@ export async function undo(w: Win): Promise<Snap['label']> {
 /** The caret moved, so the book is saved with nothing else new (app/saving.js flushAllSaves, :476). */
 export async function savePlace(w: Win): Promise<boolean> {
   w.meta.lastPosition = { chapterId: w.meta.chapterOrder[0] ?? null, pIdx: w.run.rng.int(5), off: w.run.rng.int(40) };
+  await introduce(w);
+  await flushSides(w);
   return saveMeta(w);
 }
 

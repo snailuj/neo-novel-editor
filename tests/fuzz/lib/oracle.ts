@@ -218,6 +218,23 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   return { counts, lost, duplicated, deviceOnly };
 }
 
+/**
+ * Words still owed that the server holds only in chapters their book does not list, and no device
+ * keeps aside: they left the book though their file stays. `path` is that chapter.
+ */
+export function hiddenWords(ledger: Ledger, server: Files, kept: Files[]): Owed[] {
+  const inHidden = new Map<string, string>();
+  const elsewhere = union(kept);
+  for (const [p, bytes] of server) {
+    const [, book, chapter] = IN_BOOK.exec(p) ?? [];
+    const order = chapter ? orderIn(server.get(`${book}/book.json`)) : null;
+    const words = wordsIn(without(p, bytes.toString('utf8'), ['prefix', 'suffix']));
+    if (order && !order.includes(chapter)) for (const word of words) inHidden.set(word, p);
+    else for (const word of words) elsewhere.add(word);
+  }
+  return [...inHidden].filter(([word]) => ledger.written.has(word) && !ledger.removed.has(word) && !elsewhere.has(word)).map(([token, path]) => ({ token, path }));
+}
+
 /** Where each device's copy differs from the server's: paths first as the server has them, then extras. */
 export function divergences(server: Files, devices: Record<string, Files>): string[] {
   const out: string[] = [];

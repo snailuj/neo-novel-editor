@@ -5,11 +5,11 @@ import { splitKept } from './clashes.ts';
 import { allAlike, cameBack, owedFaults, remoteMerged } from './gone.ts';
 import { settled, writtenAfter } from './limits.ts';
 import { classifyMarks, markViolations } from './marks.ts';
-import { classify, divergences, listFaults, settleLedger, type Files } from './oracle.ts';
+import { classify, divergences, hiddenWords, listFaults, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
 import { look } from './window.ts';
-import { listViolations, proposedDeletions, wordViolations } from './violations.ts';
+import { hiddenViolations, listViolations, proposedDeletions, wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
@@ -58,10 +58,11 @@ async function check(run: Run): Promise<void> {
   settleLedger(run.ledger, server);
   Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) });
   wordViolations(found, step, verdict, proposedDeletions(server));
-  settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
+  hiddenViolations(found, step, hiddenWords(run.ledger, server, [clashesOf(A), clashesOf(B)]));
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
   if (run.world.syncStatus().state === 'ok') remoteMerged(run.gone);
-  found.violations.push(...cameBack(run.gone, step, server));
+  found.violations.push(...cameBack(run.gone, step, server, run.limits.mayReturn));
+  settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
   allAlike(run.gone, { origin: true });
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;

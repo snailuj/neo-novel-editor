@@ -14,7 +14,7 @@ export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after' | 
 export type CallName = 'state' | 'changes' | 'get' | 'put' | 'remove' | 'op';
 
 /** An answer made between device and server: a proxy's own, so its body is not the API's. A 200 is a page of its own. */
-export interface Answer { status: 200 | 401 | 403 | 408 | 412 | 413 | 429; body: string }
+export interface Answer { status: 200 | 401 | 403 | 408 | 412 | 413 | 429 | 500 | 502 | 503; body: string }
 
 export const STATUSES = [401, 403, 408, 429] as const;
 /** Bodies a proxy, a captive portal or a tunnel sends: a page, its own JSON, or nothing. */
@@ -37,6 +37,8 @@ export interface Link {
    * answered it. `hit` hears the path, or an op's channel.
    */
   pause: { on?: CallName; phase: 'before' | 'after'; hit(what: string): Promise<void> } | null;
+  /** The file a delete is on its way for: sent, and its answer not here. */
+  removing: string | null;
   /** Told of a crash; while nobody listens the crash is thrown at the engine instead. */
   died: ((crash: DeviceCrash) => void) | null;
 }
@@ -72,7 +74,7 @@ export interface Tally {
 /** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
-export const newLink = (): Link => ({ online: true, cut: false, fault: null, wall: null, pause: null, died: null });
+export const newLink = (): Link => ({ online: true, cut: false, fault: null, wall: null, pause: null, removing: null, died: null });
 export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0, requests: 0 });
 
 /** The fault that strikes this call, if any. */
@@ -168,7 +170,10 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     // the rest too: a save carries its id
     put: (p, bytes, base, ...rest) => atWall('put', p, base, bytes)?.put(p, bytes, base, ...rest)
       ?? call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p),
-    remove: (p, base) => call('remove', (r) => r.remove(p, base), null, p),
+    remove: (p, base) => {
+      link.removing = p;
+      return call('remove', (r) => r.remove(p, base), takePause('remove', p), p).finally(() => { link.removing = null; });
+    },
     // whatever else a client comes to send with an op is passed on
     op: (...args) => call('op', (r) => r.op(...args), takePause('op', args[0])),
   };

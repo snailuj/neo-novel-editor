@@ -1,7 +1,7 @@
 // The classes a history can fail under. Each violation starts with its class, so histories
 // can be counted by class.
 import { accounts, type Limits } from './limits.ts';
-import { wordsIn, type Files, type ListFault, type ListFaultName, type Verdict } from './oracle.ts';
+import { wordsIn, type Files, type ListFault, type ListFaultName, type Owed, type Verdict } from './oracle.ts';
 
 /** What has been reported in one history, so each word is reported once. `why`: how a word came to be taken off a disk, where a step knows. `limits`: the doublings that fail nothing. `hint`: what a step can say of one that does. */
 export interface Seen { violations: string[]; why?: ReadonlyMap<string, string>; limits?: Limits; hint?(word: string): string | null; lost: Set<string>; duplicated: Set<string> }
@@ -32,6 +32,16 @@ export function wordViolations(seen: Seen, step: number, verdict: Verdict, offer
     const hint = seen.hint?.(token);
     const name = offered.has(token) ? 'Doubled-With-Deletion-Proposed' : 'Doubled-Words';
     seen.violations.push(`${name} step ${step}: ${token} stands twice ${over ? `over the chapters of ${path.split('/')[0]}, last moved to ${path}` : `on ${path}`}${hint ? ` (${hint})` : ''}`);
+  }
+}
+
+/** Adds each word not yet reported that left the book with its chapter's file still there. */
+export function hiddenViolations(seen: { violations: string[]; hidden: Set<string>; why?: ReadonlyMap<string, string> }, step: number, owed: Owed[]): void {
+  for (const { token, path } of owed) {
+    if (seen.hidden.has(token)) continue;
+    seen.hidden.add(token);
+    const why = seen.why?.get(token);
+    seen.violations.push(`Hidden-Words step ${step}: ${token} is only in ${path}, which no list names${why ? ` (${why})` : ''}`);
   }
 }
 

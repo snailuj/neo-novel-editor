@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classify, newLedger, note } from './lib/oracle.ts';
-import { classCounts, classOf, proposedDeletions, wordViolations } from './lib/violations.ts';
+import { classCounts, classOf, hiddenViolations, proposedDeletions, wordViolations } from './lib/violations.ts';
 
 const newSeen = () => ({ violations: [] as string[], lost: new Set<string>(), duplicated: new Set<string>() });
 const page = (text: string) => new Map([['notes.md', Buffer.from(text)]]);
@@ -53,4 +53,13 @@ test('a word doubled where the merge only proposes deleting one copy has a class
   const server = new Map([['.neo/marks/wiki/H.html.json', Buffer.from(JSON.stringify(marks))], ['.neo/sync-report.json', Buffer.from('{}')]]);
   wordViolations(seen, 4, verdict, proposedDeletions(server));
   assert.deepEqual(seen.violations.map(classOf), ['Doubled-With-Deletion-Proposed', 'Doubled-Words']);
+});
+
+test('a hidden word is told of once, with the chapter that holds it', () => {
+  const found = { violations: [] as string[], hidden: new Set<string>() };
+  const owed = [{ token: 'wA1q', path: 'book-a/chapters/c2.html' }];
+  hiddenViolations(found, 3, owed);
+  hiddenViolations(found, 5, owed);
+  assert.deepEqual(found.violations, ['Hidden-Words step 3: wA1q is only in book-a/chapters/c2.html, which no list names']);
+  hiddenViolations({ violations: [], hidden: new Set() }, 3, []);
 });

@@ -1,6 +1,7 @@
 // A device's own disk under a fault: it is full, or while a file is locked, no write can be swapped in over it,
 // as when a scanner or a backup has it open. The store and the sync swap files in with
-// `fs.renameSync`, always through the `fs` object, so one wrapper reaches them both.
+// `fs.renameSync`, always through the `fs` object, so one wrapper reaches them both. Or it refuses
+// one write of one file, once, as it opens the spare it writes to or as it swaps that in.
 import fs from 'node:fs';
 
 export type LockCode = 'EPERM' | 'EBUSY';
@@ -12,8 +13,24 @@ export interface Lock {
 
 const locked = new Map<string, { code: LockCode; stopped: number }>();
 
+export type OnceCode = LockCode | 'ENOSPC';
+export type OnceAt = 'open' | 'rename';
+let once: { file: string; at: OnceAt; code: OnceCode; stopped: number } | null = null;
+function strikeOnce(at: OnceAt, file: string): void {
+  if (!once || once.stopped || once.at !== at || once.file !== file) return;
+  once.stopped += 1;
+  throw Object.assign(new Error(`${once.code}: harness: injected, ${at} '${file}'`), { code: once.code });
+}
+/** The next write of `file` fails at `at`, and none after it. */
+export function failOnce(file: string, at: OnceAt, code: OnceCode): Lock {
+  const mine = { file, at, code, stopped: 0 };
+  once = mine;
+  return { stopped: () => mine.stopped, release: () => { if (once === mine) once = null; } };
+}
+
 const real = fs.renameSync;
 fs.renameSync = (from, to) => {
+  strikeOnce('rename', String(to));
   const lock = locked.get(String(to));
   if (!lock) { real(from, to); return; }
   lock.stopped += 1;
@@ -32,6 +49,7 @@ let full: { file: string; left: number; stopped: number } | null = null;
 const opened = new Map<number, string>();
 const realOpen = fs.openSync;
 fs.openSync = (file, ...rest) => {
+  if (once && String(file) === `${once.file}.tmp`) strikeOnce('open', once.file);
   const fd = realOpen(file, ...rest);
   opened.set(fd, String(file));
   return fd;
