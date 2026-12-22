@@ -17,6 +17,7 @@ import { DEFAULT_BRIEF, Ripple } from '../../src/hoard/ripple/engine.ts';
 import { ownerOf } from '../../src/hoard/review/owner.ts';
 import { sha256 } from '../../src/hoard/ripple/rulings.ts';
 import { makeRipple } from '../../src/hoard/ripple/wire.ts';
+import { diskWriter, type LibraryWriter } from '../../src/hoard/writer.ts';
 import { isolateGitConfig, tempDir, tempLibrary } from './server/history/git-support.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -251,4 +252,34 @@ test('a page the author took over between the plan and the write is not written'
   assert.equal(await librarianCommits(), commits, 'no librarian commit');
   assert.ok(warnings.some((w) => w.message === 'ripple.owner.changed' && (w.data as { page: string }).page === 'wiki/Quay.html'));
   assert.equal(ripple.overview().proposals[0]!.status, 'proposed');
+});
+
+// Rule Restore-Never-Writes-Over-A-Change: putting a refused change back names the bytes
+// Ripple wrote, so words typed between the check and the write are kept, never written over.
+test('a restore whose page changes at the moment of writing leaves the newer words and keeps the paths held', async (t) => {
+  const { lib, layer, gate, store, marks, log } = await setup(t);
+  const typed = '<p data-block="n1">Typed at the last moment.</p>';
+  const original = readFileSync(path.join(lib.library, 'wiki', 'Harbour.html'), 'utf8');
+  let intruded = false;
+  const writer: LibraryWriter = {
+    ...diskWriter,
+    async write(file, bytes, base) {
+      // the writer types just as ripple puts the page back
+      if (!intruded && file.endsWith(path.join('wiki', 'Harbour.html')) && String(bytes) === original) {
+        intruded = true;
+        writeFileSync(file, `${readFileSync(file, 'utf8')}${typed}`);
+      }
+      return diskWriter.write(file, bytes, base);
+    },
+  };
+  const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
+  const asked = await ripple.ask({ page: 'wiki/Storm.html' });
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
+  await ripple.run();
+  await layer.commitNow('import-author');
+  await assert.rejects(ripple.decide(ripple.overview().proposals[0]!.id, 'apply'), /could not put back wiki\/Harbour\.html/);
+  assert.ok(intruded, 'the baseline: the page changed as the restore wrote it');
+  assert.ok(readFileSync(path.join(lib.library, 'wiki', 'Harbour.html'), 'utf8').includes('Typed at the last moment.'), 'the newer words survive');
+  assert.ok(gate.held().includes('wiki/Harbour.html'), 'and the page stays held');
 });

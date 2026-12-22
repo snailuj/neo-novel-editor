@@ -168,12 +168,13 @@ export class Rulings {
     for (const r of records) {
       if (!validateRippleRulingV1(r)) throw new TypeError(`ripple: refusing to log ${JSON.stringify(r)}: ${JSON.stringify(validateRippleRulingV1.errors)}`);
     }
-    const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const read = existsSync(file) ? readFileSync(file, 'utf8') : null;
+    const before = read ?? '';
     fold(before, file); // a file that does not read is never written over
     if (!records.length) return fold(before, file);
     const lead = before && !before.endsWith('\n') ? `${before}\n` : before;
     const text = lead + records.map((r) => `${JSON.stringify(r)}\n`).join('');
-    await this.#writer.write(file, text);
+    await this.#writer.write(file, text, read);
     return fold(text, file);
   }
 }

@@ -474,7 +474,8 @@ export class Ripple {
           frontmatter: { type: 'lore', tags: ['needs-gathering'], ripple: { from: p.source.title, proposal: p.id } }, imported: at,
         };
         if (!validateHoardPageV1(sidecar)) throw new TypeError(`ripple: refusing to write a page sidecar: ${JSON.stringify(validateHoardPageV1.errors)}`);
-        await this.#writer.write(path.join(this.#lib, ...sidecarRel(id).split('/')), `${JSON.stringify(sidecar, null, 2)}\n`);
+        // a new page has no sidecar, so one that came meanwhile is not written over
+        await this.#writer.write(path.join(this.#lib, ...sidecarRel(id).split('/')), `${JSON.stringify(sidecar, null, 2)}\n`, null);
         const job = next(this.#rulings.read(), { page: id, title: made.title }, html, await this.#o.layer.head());
         await this.#rulings.append([proposal, ...(job ? [job] : [])]);
         if (job) this.#o.log('info', 'ripple.job', { id: job.id, page: id, origin: job.origin, hop: job.hop });
@@ -507,7 +508,8 @@ export class Ripple {
             changed.push(rel);
             this.#o.log('warn', 'ripple.restore.conflict', { page: subject.page ?? null, path: rel });
           } else if (text === null) await this.#writer.remove(file);
-          else await this.#writer.write(file, text);
+          // named base: words typed between the check above and this write are never written over
+          else await this.#writer.write(file, text, written.get(rel) ?? null);
         } catch (err) {
           failed.push(rel);
           this.#o.log('error', 'ripple: a refused change could not be put back', { path: rel, why: String(err) });
