@@ -16,29 +16,37 @@ type Fields = Record<string, unknown>;
 const phrase = (rng: Rng, mint: Mint): string => Array.from({ length: 1 + rng.int(3) }, mint).join(' ');
 const without = <T>(xs: readonly T[], i: number): T[] => xs.filter((_, at) => at !== i);
 
-/** How a file of blocks (HTML paragraphs or text lines) reads and writes. */
+/** NEO's blank paragraph, what an empty chapter or page holds. */
+const BLANK = '<br>';
+
+/** How a file of blocks (HTML paragraphs, compact as NEO writes them, or text lines) reads and writes. */
 function blockCodec(p: string): { read(text: string): string[]; write(blocks: string[]): string } {
   if (p.endsWith('.html')) {
     return {
       read: (text) => [...text.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => m[1]),
-      write: (blocks) => blocks.map((b) => `<p>${b}</p>\n`).join(''),
+      write: (blocks) => (blocks.length ? blocks : [BLANK]).map((b) => `<p>${b}</p>`).join(''),
     };
   }
   return { read: (text) => text.split('\n').filter(Boolean), write: (blocks) => blocks.map((b) => `${b}\n`).join('') };
 }
 
+function insert(rng: Rng, blocks: string[], block: string): number {
+  const at = rng.int(blocks.length + 1);
+  blocks.splice(at, 0, block);
+  return at;
+}
+
+/** A page can gain a blank paragraph, as a press of Enter leaves one; a text file cannot. */
 function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
   const codec = blockCodec(p);
   const blocks = codec.read(before);
-  const kind = blocks.length === 0 ? 'insert' : rng.weighted({ insert: 35, append: 45, cut: 20 });
-  if (kind === 'insert') {
-    const at = rng.int(blocks.length + 1);
-    blocks.splice(at, 0, phrase(rng, mint));
-    return { name: `insert paragraph ${at}`, after: codec.write(blocks) };
-  }
+  const blank = p.endsWith('.html') ? 6 : 0;
+  const kind = blocks.length === 0 ? 'insert' : rng.weighted({ insert: 32, blank, append: 42, cut: 20 });
+  if (kind === 'insert') return { name: `insert paragraph ${insert(rng, blocks, phrase(rng, mint))}`, after: codec.write(blocks) };
+  if (kind === 'blank') return { name: `insert blank paragraph ${insert(rng, blocks, BLANK)}`, after: codec.write(blocks) };
   const at = rng.int(blocks.length);
   if (kind === 'cut') return { name: `delete paragraph ${at}`, after: codec.write(without(blocks, at)) };
-  blocks[at] = `${blocks[at]} ${phrase(rng, mint)}`;
+  blocks[at] = blocks[at] === BLANK ? phrase(rng, mint) : `${blocks[at]} ${phrase(rng, mint)}`;
   return { name: `append to paragraph ${at}`, after: codec.write(blocks) };
 }
 
