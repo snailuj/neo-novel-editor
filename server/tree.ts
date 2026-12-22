@@ -6,9 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
+import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir, type WriteDurable } from './durable.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
+import { mergeHtml } from './merge/html.ts';
+import { mergeJsonText } from './merge/json.ts';
+import { addSuggestions, appendReport, marksPathFor, REPORT_CAP, REPORT_PATH, type Kept } from './merge/marks.ts';
+import { openMerges } from './merges.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
 
@@ -26,13 +30,25 @@ export interface TreeOptions {
   hold?: () => ApiError | null;
   /** Fields added to the state reply; the history's last commit and sync result go here. */
   stateExtra?: () => Record<string, unknown>;
+  /** Every durable write the tree makes, library and state folder alike; a test fails or stops one. */
+  writeFile?: WriteDurable;
+  /** How many merged writes are remembered per file; a test makes it small. */
+  mergesPerFile?: number;
 }
 export interface Disk {
   stat(file: string): Promise<{ isFile(): boolean }>;
   /** The names in a folder, spelt as the disk stores them. */
   readdir(dir: string): Promise<string[]>;
 }
-export interface Preconditions { ifMatch?: string; ifNoneMatch?: string; device?: string }
+export interface Preconditions {
+  ifMatch?: string; ifNoneMatch?: string;
+  /** The writer's X-Neo-Device, named in what a merge keeps. */
+  device?: string;
+  /** false: a stale base is refused, never merged. The librarian's stores re-run an op on a stale refusal. */
+  merge?: false;
+}
+/** A write; `merged` when the base was stale and the server merged the bytes into its copy. */
+export interface PutResult { version: string; seq: number; merged?: true; kept?: Kept[] }
 
 /** What a job run by `exclusive` may do while it holds the tree. */
 export interface Held {
@@ -46,7 +62,7 @@ export interface Tree {
   currentSeq(): number;
   changes(since: number, limit: number): { epoch: string; seq: number; changes: Change[]; more: boolean };
   read(p: string): Promise<{ bytes: Buffer; version: string }>;
-  put(p: string, bytes: Buffer, pre: Preconditions): Promise<{ version: string; seq: number }>;
+  put(p: string, bytes: Buffer, pre: Preconditions): Promise<PutResult>;
   remove(p: string, ifMatch: string | undefined, device?: string): Promise<{ seq: number }>;
   move(from: string, to: string, ifMatch: string | undefined, device?: string): Promise<{ version: string; seq: number }>;
   /**
@@ -68,6 +84,9 @@ export interface Tree {
 
 const stale = (version: string | null) => new ApiError('stale', 412, 'the base version is not the current version', { version });
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
+
+/** Files a stale write is merged into rather than refused. */
+const mergeKind = (p: string): 'html' | 'json' | null => (/\.html$/i.test(p) ? 'html' : /\.json$/i.test(p) ? 'json' : null);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
 
 /** Every file under `root` whose relative path is acceptable; the rest are logged and skipped. */
@@ -104,15 +123,22 @@ async function walk(root: string, log: Log): Promise<string[]> {
   return found.sort();
 }
 
+/** How the tree reaches the disk: the real calls, or what a test put in their place. */
+function fileAccess({ syncDir, readFile: read, writeFile: write, disk, log }: TreeOptions) {
+  const sync = syncDir ?? makeSyncDir(log);
+  const readBytes = read ?? ((file: string) => readFile(file));
+  const writeBytes: WriteDurable = write ?? ((file, bytes) => writeFileDurable(file, bytes, sync));
+  const look: Disk = disk ?? { stat: (file) => stat(file), readdir: (dir) => readdir(dir) };
+  return { sync, readBytes, writeBytes, disk: look };
+}
+
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
   const libraryName = checkPath(options.library.replace(/\/+$/, ''));
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
-  const sync = options.syncDir ?? makeSyncDir(log);
-  const readBytes = options.readFile ?? ((file: string) => readFile(file));
+  const { sync, readBytes, writeBytes, disk } = fileAccess(options);
   const onDisk = (p: string) => path.join(libraryDir, ...p.split('/'));
-  const disk: Disk = options.disk ?? { stat: (file) => stat(file), readdir: (dir) => readdir(dir) };
 
   await assertOutsideRepo(stateDir, repo);
   try {
@@ -167,7 +193,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, sync);
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, writeBytes);
+  const merges = openMerges(stateDir, writeBytes, sync, log, options.mergesPerFile);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -193,6 +220,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     log('info', 'reconcile.done', { files: files.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }
+  // A merge the last run was writing when it stopped counts only if its file holds the result.
+  await merges.recover((p) => index.get(p)?.version ?? null);
 
   // One write at a time. `busy` lets a read of a path being written wait for the write.
   let tail: Promise<unknown> = Promise.resolve();
@@ -213,7 +242,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     // The job holding the tree is the only writer now; queueing behind itself would never run.
     if (insideHold()) return job();
     for (const p of paths) busy.set(p, (busy.get(p) ?? 0) + 1);
-    const result = tail.then(job);
+    // A merge whose record was not yet filed is filed (or dropped) before anything else is written.
+    const result = tail.then(async () => { await merges.settle(); return job(); });
     tail = result.then(() => {}, () => {});
     const release = () => { for (const p of paths) { const n = (busy.get(p) ?? 1) - 1; if (n === 0) busy.delete(p); else busy.set(p, n); } };
     result.then(release, release);
@@ -294,6 +324,114 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return changed;
   }
 
+  /**
+   * Writes `bytes` at `p` and records it; the caller holds the queue and has checked preconditions.
+   * Every library write passes here, merged ones and their side files included, so the history
+   * hears of each one and commits it.
+   */
+  async function writeLocked(p: string, bytes: Buffer, version: string, what: string, device: string | null | undefined): Promise<void> {
+    const file = onDisk(p);
+    await mkdirDurable(path.dirname(file));
+    await writeBytes(file, bytes);
+    const before = seq;
+    seq += 1;
+    setEntry(p, version, seq);
+    await persist();
+    log('info', what, { path: p, version, seqBefore: before, seqAfter: seq });
+    options.onChange?.(device ?? undefined);
+  }
+
+  /** The bytes at `p` if it is live, or null; the caller holds the queue. */
+  async function readLocked(p: string): Promise<Buffer | null> {
+    if ((index.get(p)?.version ?? null) === null) return null;
+    try {
+      return await readBytes(onDisk(p));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      return null;
+    }
+  }
+
+  /** Writes a side file a merge keeps things in, unless it already holds these bytes or cannot exist beside the tree. */
+  async function writeSide(p: string, bytes: Buffer, what: string, device: string | null | undefined): Promise<void> {
+    const version = await git.hashBytes(bytes);
+    const current = index.get(p)?.version ?? null;
+    if (current === version) return;
+    if (current === null) {
+      const clash = conflict(p);
+      if (clash) throw clash;
+    }
+    await writeLocked(p, bytes, version, what, device);
+  }
+
+  /**
+   * Merges an offline write whose base is stale into the server's copy. The server copy wins
+   * a clash and the offline side is kept as suggestions (HTML) or in the sync report (JSON).
+   * Anything that cannot be kept that way leaves the write refused as stale, so the writer's
+   * journal still holds it. The sidecar and report are written before the file: a crash between
+   * them leaves a retry to redo the same merge, and their ids and entries are the same again.
+   */
+  async function merge(p: string, kind: 'html' | 'json', marksPath: string | null, baseVersion: string, current: string, offline: Buffer, offlineVersion: string, device: string | null): Promise<PutResult> {
+    const started = performance.now();
+    const refuse = (reason: string, extra: Record<string, unknown> = {}) => {
+      log('warn', 'merge.refused', { path: p, reason, base: baseVersion, current, ...extra });
+      return stale(current);
+    };
+    const base = await git.readBlob(baseVersion);
+    if (base === null) throw refuse('base not in the object store');
+    const server = await readLocked(p);
+    if (server === null) throw refuse('server copy missing on disk');
+
+    let bytes: Buffer;
+    const kept: Kept[] = [];
+    let sidecar: Buffer | null = null;
+    if (kind === 'html') {
+      const r = mergeHtml(base, server, offline);
+      if (r.unanchored > 0) throw refuse('offline paragraphs with nowhere to hang a suggestion', { unanchored: r.unanchored });
+      if (r.suggestions.length > 0) {
+        if (marksPath === null) throw refuse('no marks sidecar for this file', { suggestions: r.suggestions.length });
+        const added = addSuggestions(await readLocked(marksPath), r.suggestions, { offlineVersion, head: await git.head(), at: new Date(), device });
+        if (added === null) throw refuse('marks sidecar does not read as the schema says', { marks: marksPath });
+        sidecar = added.bytes;
+        r.suggestions.forEach((s, i) => kept.push({ kind: 'suggestion', marks: marksPath, id: added.ids[i], pIdx: s.pIdx }));
+      }
+      bytes = r.bytes;
+    } else {
+      const r = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'));
+      if (r === null) throw refuse('a copy does not parse as JSON');
+      for (const c of r.clashes) kept.push({ kind: 'value', ...c });
+      bytes = Buffer.from(r.text, 'utf8');
+    }
+
+    if (sidecar !== null && marksPath !== null) await writeSide(marksPath, sidecar, 'merge.marks', device);
+    if (kept.length > 0) {
+      const report = appendReport(await readLocked(REPORT_PATH), { at: new Date().toISOString(), path: p, device, kept }, {
+        restarted: () => log('warn', 'merge.report_restarted', { path: REPORT_PATH, note: 'the old report did not parse; git history keeps it' }),
+        dropped: (count) => log('info', 'merge.report_trimmed', { path: REPORT_PATH, dropped: count, cap: REPORT_CAP, note: 'git history keeps the dropped entries' }),
+      });
+      await writeSide(REPORT_PATH, report, 'merge.report', device);
+    }
+    const version = await git.hashBytes(bytes);
+    const record = { base: baseVersion, offline: offlineVersion, merged: version, kept };
+    if (version === current) {
+      await merges.add(p, record);
+    } else {
+      // The record counts once the file holds the merge, and not before: a retry of a write
+      // that did not land is merged again rather than answered as saved.
+      await merges.begin(p, record);
+      try {
+        await writeLocked(p, bytes, version, 'merge.put', device);
+      } catch (e) {
+        if (index.get(p)?.version === version) merges.landed();
+        throw e;
+      }
+      merges.landed();
+      await merges.settle();
+    }
+    log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, kept: kept.length, seq, ms: Math.round(performance.now() - started) });
+    return { version, seq, merged: true, kept };
+  }
+
   return {
     async state() {
       return { epoch, seq, head: await git.head(), library: `${libraryName}/`, serverTime: new Date().toISOString(), ...options.stateExtra?.() };
@@ -344,32 +482,37 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       throw new Error(`reading ${p} kept overlapping writes`);
     },
 
-    async put(p, bytes, { ifMatch, ifNoneMatch, device }) {
+    async put(p, bytes, { ifMatch, ifNoneMatch, device, merge: mayMerge }) {
       checkPath(p);
       const version = await git.hashBytes(bytes);
-      return enqueue([p], async () => {
+      const kind = mergeKind(p);
+      const marksPath = kind === 'html' ? marksPathFor(p) : null;
+      const touched = kind === null ? [p] : [p, REPORT_PATH, ...(marksPath === null ? [] : [marksPath])];
+      return enqueue(touched, async () => {
         checkHold();
         const current = index.get(p)?.version ?? null;
         if (current === version) return { version, seq };
         if (current !== null) {
           if (ifNoneMatch === '*') throw stale(current);
           if (ifMatch === undefined) throw needsPrecondition();
-          if (ifMatch !== current) throw stale(current);
+          if (ifMatch !== current) {
+            if (kind === null || mayMerge === false) throw stale(current);
+            // A retry of a write already merged: its changes are in the file, or were changed
+            // since by later writes, so merging it again would apply them twice.
+            const done = await merges.find(p, ifMatch, version);
+            if (done !== null) {
+              log('info', 'merge.repeat', { path: p, base: ifMatch, offline: version, current, seq });
+              return { version: current, seq, merged: true, kept: done.kept as Kept[] };
+            }
+            return merge(p, kind, marksPath, ifMatch, current, bytes, version, device ?? null);
+          }
         } else {
           if (ifMatch !== undefined) throw stale(null);
           if (ifNoneMatch !== '*') throw needsPrecondition();
           const clash = conflict(p);
           if (clash) throw clash;
         }
-        const file = onDisk(p);
-        await mkdirDurable(path.dirname(file));
-        await writeFileDurable(file, bytes, sync);
-        const before = seq;
-        seq += 1;
-        setEntry(p, version, seq);
-        await persist();
-        log('info', 'put', { path: p, version, seqBefore: before, seqAfter: seq });
-        options.onChange?.(device);
+        await writeLocked(p, bytes, version, 'put', device);
         return { version, seq };
       });
     },
