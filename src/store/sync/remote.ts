@@ -19,7 +19,11 @@ export interface Remote {
   /** `base` null creates (If-None-Match: *). */
   put(p: string, bytes: Uint8Array, base: string | null): Promise<PutResult>;
   remove(p: string, base: string): Promise<RemoveResult>;
-  /** A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). */
+  /**
+   * A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). A refusal,
+   * a 5xx included, comes back as a value only in the library server's own form, `{ code, message }`
+   * (server/errors.ts); any other failed answer came from something in between and throws SyncOffline.
+   */
   /** `key` goes as the Idempotency-Key header: a server that answered it already answers the same again, and does not run the op twice. */
   op(channel: string, payload: unknown, key?: string): Promise<OpResult>;
 }
@@ -38,12 +42,15 @@ export interface RemoteOptions {
   fetch?: typeof fetch;
 }
 
+/** What a gateway says of the connection, the sign-in or the rate: the library server answers none of these. */
+const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
+
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
 export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
   const base = url.replace(/\/+$/, '');
 
-  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string> } = {}): Promise<Response> {
+  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string>; answers5xx?: boolean } = {}): Promise<Response> {
     let res: Response;
     try {
       res = await fetchFn(base + route, {
@@ -55,7 +62,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
     }
-    if (res.status >= 500) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
+    if (res.status >= 500 && !init.answers5xx) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
     return res;
   }
 
@@ -108,9 +115,15 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     async op(channel, payload, key) {
       const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {
         body: new TextEncoder().encode(JSON.stringify(payload ?? null)),
+        answers5xx: true,
         headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
       });
-      if (!ok(res)) return refused(res);
+      if (!ok(res)) {
+        const out = await refused(res);
+        const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
+        if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`);
+        return out;
+      }
       const body = await json(res);
       return { ok: true, result: body.result ?? null, seq: Number(body.seq) };
     },

@@ -4,6 +4,7 @@ import { writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal } from './journal.ts';
+import { lacksWords } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type Refused, type Remote } from './remote.ts';
 
@@ -51,8 +52,12 @@ export interface Clash {
   kept?: string;
 }
 
-/** A path a local op wrote, and the journal entry its write made. */
-export interface Touched { path: string; upTo: number }
+/**
+ * A path that changed while a local op ran, and the journal entry of that change. `moved`: the
+ * server's version of it came in between the op's first send and its run here, so it may hold
+ * the op's result already.
+ */
+export interface Touched { path: string; upTo: number; moved?: true }
 
 export interface SyncStatus { pending: number; clashes: number; online: boolean | null; lastSync: string | null }
 
@@ -84,9 +89,14 @@ export interface Sync {
    * Runs a local write made on behalf of a queued librarian op, and holds every path it
    * changed: a held path is not sent as a file, since the op will make it on the server.
    * When the op changed a file that already had an unsent edit, nothing is held and those
-   * paths come back as `mixed`: the file carries both, so it goes up as a file.
+   * paths come back as `mixed`: the file carries both, so it goes up as a file. The copy is
+   * scanned first, so an edit made outside the store counts as one of those. One made while
+   * `fn` runs cannot be told from the op's own writes here; `release` looks for it.
+   * `sentAt`: the server versions (`versions`) when the op was first sent.
    */
-  writeHeld<T>(fn: () => Promise<T> | T): Promise<{ out: T; touched: Touched[]; mixed: string[] }>;
+  writeHeld<T>(fn: () => Promise<T> | T, sentAt?: ReadonlyMap<string, string | null>): Promise<{ out: T; touched: Touched[]; mixed: string[] }>;
+  /** The server version each file of the copy is based on. */
+  versions(): Map<string, string | null>;
   /** Holds paths again, as the ops journal lists them after a restart. */
   hold(touched: Touched[]): void;
   /** Lets held paths go up as files after all: the server does not serve their op. */
@@ -95,7 +105,10 @@ export interface Sync {
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
    * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
-   * keeps that newer edit, which is sent as usual.
+   * keeps that newer edit, which is sent as usual. So does a path the accepted op did not change
+   * on the server, and a page with words the server's copy lacks: something else changed it
+   * while the op ran here. A JSON file with such words is kept aside instead, as sending it
+   * would add the op's own entry a second time under its local id.
    */
   release(touched: Touched[], server: Map<string, { bytes: Uint8Array; version: string } | null>, refused: string | null): Promise<void>;
   /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
@@ -671,9 +684,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     },
     saveIndex: () => saveNow(),
     refresh: () => run(pullRun),
-    async writeHeld(fn) {
+    versions: () => { open(); return new Map(Object.entries(files).map(([p, f]) => [p, f.version])); },
+    async writeHeld(fn, sentAt) {
       const out = await lock(async () => {
         open();
+        // an edit made outside the store since the last scan is journalled before the op, or it
+        // would count as the op's own and be replaced by the server's copy; if this fails, the op does not run
+        scanNow(['']);
         const before = new Map([...journal.pending()].map(([p, e]) => [p, e.id]));
         let value: Awaited<ReturnType<typeof fn>>;
         try { value = await fn(); } finally {
@@ -683,8 +700,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         const mixed: string[] = [];
         for (const [p, e] of journal.pending()) {
           if (before.get(p) === e.id) continue;
-          // a file with an unsent edit from before the op now holds both: it goes up as a file
-          if (before.has(p) && !held.has(p)) mixed.push(p); else touched.push({ path: p, upTo: e.id });
+          // a file with an unsent edit from before the op now holds both: it goes up as a file.
+          // An entry an earlier queued op made is no such edit; one newer than that op's is.
+          const moved = sentAt !== undefined && (sentAt.get(p) ?? null) !== (files[p]?.version ?? null);
+          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) mixed.push(p); else touched.push({ path: p, upTo: e.id, ...(moved ? { moved } : {}) });
         }
         if (!mixed.length) for (const t of touched) held.set(t.path, t.upTo);
         return { out: value, touched: mixed.length ? [] : touched, mixed };
@@ -696,18 +715,32 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     release: (touched, server, refused) => lock(() => {
       open();
       const at = new Date().toISOString();
-      for (const { path: p, upTo } of touched) {
+      for (const { path: p, upTo, moved } of touched) {
         if ((held.get(p) ?? 0) <= upTo) held.delete(p);
         localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
         const latest = journal.latest(p);
-        if (latest && latest.id > upTo) continue;
-        const kept = refused !== null ? keepLocal(p, at) : undefined;
-        if (refused !== null) keepCopies(p);
+        const newer = latest !== undefined && latest.id > upTo;
         const got = server.get(p) ?? null;
+        if (refused === null && !newer && latest) {
+          // the server's version is still the one this copy was based on: the op did not change it there
+          const base = files[p]?.version ?? latest.base ?? null;
+          if (!moved && (got?.version ?? null) === base) { trace('sync ops', `${p} changed while an op ran here, but not by it: it goes up as a file`); continue; }
+          if (latest.op === 'put' && lacksWords(p, fs.readFileSync(localPath(root, p)), got?.bytes ?? null)) {
+            if (!p.endsWith('.json')) { trace('sync ops', `${p} has words the server's copy lacks: it goes up as a file`); continue; }
+            const kept = keepLocal(p, at);
+            record({ at, path: p, kind: 'stale', ...(got ? { version: got.version } : {}), ...(kept ? { kept } : {}) });
+          }
+        }
+        if (refused !== null) {
+          // kept even when a later write of the file stands: what replaces that one would take these words too
+          const kept = keepLocal(p, at);
+          if (!newer) keepCopies(p);
+          record({ at, path: p, kind: 'refused', code: refused, ...(kept ? { kept } : {}) });
+        }
+        if (newer) continue;
         if (got) writeServerCopy(p, got);
         else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
         if (latest) journal.ack(p, upTo);
-        if (refused !== null) record({ at, path: p, kind: 'refused', code: refused, ...(kept ? { kept } : {}) });
       }
       dirty();
     }),
