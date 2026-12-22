@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
 import { validateHoardMarksV1 } from '../../../src/generated/validators.cjs';
 import { openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor, startServer } from './support.ts';
@@ -182,4 +183,82 @@ test('a retry after a restart still merges nothing twice, and a different offlin
   await reopened.put(CH, Buffer.from('<p>One.</p><p>Two.</p><p>W.</p>'), { ifMatch: v0 });
   assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p><p>W.</p>');
   await reopened.close();
+});
+
+// Rule: the server answers a retry as already merged only when the file is known to hold
+// the merged bytes, so a write that failed or never finished is merged again on retry.
+const plainWrite: WriteDurable = (file, bytes) => writeFileDurable(file, bytes, async () => {});
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test('a merged write whose file write failed is merged again on retry, never answered as saved', async (t) => {
+  const h = tempHoard(t);
+  let failing: string | null = null;
+  const writeFile: WriteDurable = async (file, bytes) => {
+    if (failing !== null && file.endsWith(failing)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    return plainWrite(file, bytes);
+  };
+  const { tree } = await openTestTree(h, undefined, { writeFile });
+  const v0 = (await tree.put(CH, Buffer.from('<p>One.</p><p>Two.</p>'), NEW)).version;
+  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Two.</p>'), { ifMatch: v0 });
+  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
+  failing = 'c1.html';
+  await assert.rejects(tree.put(CH, offline, { ifMatch: v0 }), /EPERM/);
+  failing = null;
+  assert.equal(count(onDisk(h, CH), '<p>Y.</p>'), 0, 'the failed write left the file without the offline words');
+  const again = await tree.put(CH, offline, { ifMatch: v0 });
+  assert.equal(again.merged, true);
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Two.</p>');
+  await tree.close();
+});
+
+// Rule: a crash at any step of a merged write, then another device's write, then the retry,
+// leaves the offline words in the file and in the marks exactly once, or the retry is refused
+// as stale and the device keeps them. The test stops the server before and after each durable
+// write the merge makes, in turn, until one run finishes with no stop.
+test('a crash at any step of a merged write never doubles or loses the offline words on retry', async (t) => {
+  const start = '<p>One.</p><p>Two.</p><p>Three.</p>';
+  const server = '<p>One.</p><p>X.</p><p>Two.</p><p>Three, server.</p>';
+  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p><p>Three, offline.</p>');
+  const seen = { landed: 0, notLanded: 0, refused: 0 };
+  let finished = false;
+  for (let stop = 1; !finished; stop += 1) {
+    for (const when of ['before', 'after'] as const) {
+      const h = tempHoard(t);
+      let writes = -1; // counting starts at the offline write
+      let dead = false;
+      const writeFile: WriteDurable = async (file, bytes) => {
+        if (dead) throw new Error('server stopped');
+        if (writes >= 0) writes += 1;
+        if (writes === stop && when === 'before') { dead = true; throw new Error('server stopped'); }
+        await plainWrite(file, bytes);
+        if (writes === stop) { dead = true; throw new Error('server stopped'); }
+      };
+      const { tree } = await openTestTree(h, undefined, { writeFile });
+      const v0 = (await tree.put(CH, Buffer.from(start), NEW)).version;
+      await tree.put(CH, Buffer.from(server), { ifMatch: v0 });
+      writes = 0;
+      const first = await tree.put(CH, offline, { ifMatch: v0 }).then(() => true, (e: Error) => { assert.equal(e.message, 'server stopped'); return false; });
+      if (first) { finished = true; assert.equal(dead, false); }
+      const { tree: reopened } = await openTestTree(h);
+      const now = onDisk(h, CH);
+      if (now.includes('<p>Y.</p>')) seen.landed += 1; else seen.notLanded += 1;
+      const current = (await reopened.read(CH)).version;
+      await reopened.put(CH, Buffer.from(now.replace('<p>Two.</p>', '<p>Z.</p><p>Two.</p>')), { ifMatch: current });
+      const label = `stopped ${when} write ${stop}`;
+      const retry = await reopened.put(CH, offline, { ifMatch: v0 }).then((r) => r, (e) => e);
+      const marksFile = path.join(h.repo, 'library/.neo/book-b1/chapters/c1.json');
+      const marks = (existsSync(marksFile) ? JSON.parse(readFileSync(marksFile, 'utf8')).marks : []).filter((m: any) => m.proposed === 'Three, offline.');
+      if (retry instanceof Error) {
+        assert.equal((retry as any).code, 'stale', label);
+        seen.refused += 1;
+      } else {
+        assert.equal(retry.merged, true, label);
+        assert.equal(count(onDisk(h, CH), '<p>Y.</p>'), 1, `${label}: the inserted paragraph once`);
+        assert.equal(marks.length, 1, `${label}: the clashing paragraph kept once as a suggestion`);
+      }
+      await reopened.close();
+      if (finished) break;
+    }
+  }
+  assert.ok(seen.landed > 0 && seen.notLanded > 0, `the stops fell both before and after the file landed: ${JSON.stringify(seen)}`);
 });

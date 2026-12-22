@@ -11,8 +11,9 @@ import type { Log } from './log.ts';
 import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText } from './merge/json.ts';
 import { addSuggestions, appendReport, marksPathFor, REPORT_CAP, REPORT_PATH, type Kept } from './merge/marks.ts';
+import { openMerges } from './merges.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
-import { assertOutsideRepo, loadState, saveState, type Entry, type MergeRecord } from './state.ts';
+import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
@@ -22,6 +23,8 @@ export interface TreeOptions {
   readFile?: (file: string) => Promise<Buffer>;
   /** Every durable write the tree makes, library and state folder alike; a test fails or stops one. */
   writeFile?: WriteDurable;
+  /** How many merged writes are remembered per file; a test makes it small. */
+  mergesPerFile?: number;
 }
 export interface Preconditions { ifMatch?: string; ifNoneMatch?: string; /** The writer's X-Neo-Device, named in what a merge keeps. */ device?: string }
 /** A write; `merged` when the base was stale and the server merged the bytes into its copy. */
@@ -42,9 +45,6 @@ export interface Tree {
 
 const stale = (version: string | null) => new ApiError('stale', 412, 'the base version is not the current version', { version });
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
-/** How many merged offline writes the server remembers, so a retry of one is answered without merging it again. */
-const MERGES_KEPT = 1000;
-const mergeKey = (p: string, base: string, offline: string) => JSON.stringify([p, base, offline]);
 
 /** Files a stale write is merged into rather than refused. */
 const mergeKind = (p: string): 'html' | 'json' | null => (/\.html$/i.test(p) ? 'html' : /\.json$/i.test(p) ? 'json' : null);
@@ -147,9 +147,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  /** The newest merged offline writes by path, base and offline version, oldest first; MERGES_KEPT at most. */
-  const merges = new Map<string, MergeRecord>((loaded?.merges ?? []).map((m) => [mergeKey(m.path, m.base, m.offline), m]));
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), merges: [...merges.values()] }, writeBytes);
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, writeBytes);
+  const merges = openMerges(stateDir, writeBytes, sync, log, options.mergesPerFile);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -174,13 +173,16 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (changed > 0 || loaded === null) await persist();
     log('info', 'reconcile.done', { files: files.length, changed, seq });
   }
+  // A merge the last run was writing when it stopped counts only if its file holds the result.
+  await merges.recover((p) => index.get(p)?.version ?? null);
 
   // One write at a time. `busy` lets a read of a path being written wait for the write.
   let tail: Promise<unknown> = Promise.resolve();
   const busy = new Map<string, number>();
   function enqueue<T>(paths: string[], job: () => Promise<T>): Promise<T> {
     for (const p of paths) busy.set(p, (busy.get(p) ?? 0) + 1);
-    const result = tail.then(job);
+    // A merge whose record was not yet filed is filed (or dropped) before anything else is written.
+    const result = tail.then(async () => { await merges.settle(); return job(); });
     tail = result.then(() => {}, () => {});
     const release = () => { for (const p of paths) { const n = (busy.get(p) ?? 1) - 1; if (n === 0) busy.delete(p); else busy.set(p, n); } };
     result.then(release, release);
@@ -288,15 +290,22 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       await writeSide(REPORT_PATH, report, 'merge.report');
     }
     const version = await git.hashBytes(bytes);
-    const key = mergeKey(p, baseVersion, offlineVersion);
-    merges.delete(key);
-    merges.set(key, { path: p, base: baseVersion, offline: offlineVersion, kept });
-    for (const oldest of merges.keys()) {
-      if (merges.size <= MERGES_KEPT) break;
-      merges.delete(oldest);
+    const record = { base: baseVersion, offline: offlineVersion, merged: version, kept };
+    if (version === current) {
+      await merges.add(p, record);
+    } else {
+      // The record counts once the file holds the merge, and not before: a retry of a write
+      // that did not land is merged again rather than answered as saved.
+      await merges.begin(p, record);
+      try {
+        await writeLocked(p, bytes, version, 'merge.put');
+      } catch (e) {
+        if (index.get(p)?.version === version) merges.landed();
+        throw e;
+      }
+      merges.landed();
+      await merges.settle();
     }
-    // The record is saved with the file's index entry; with nothing to write it is saved alone.
-    if (version !== current) await writeLocked(p, bytes, version, 'merge.put'); else await persist();
     log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, kept: kept.length, seq, ms: Math.round(performance.now() - started) });
     return { version, seq, merged: true, kept };
   }
@@ -366,8 +375,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
             if (kind === null) throw stale(current);
             // A retry of a write already merged: its changes are in the file, or were changed
             // since by later writes, so merging it again would apply them twice.
-            const done = merges.get(mergeKey(p, ifMatch, version));
-            if (done !== undefined) {
+            const done = await merges.find(p, ifMatch, version);
+            if (done !== null) {
               log('info', 'merge.repeat', { path: p, base: ifMatch, offline: version, current, seq });
               return { version: current, seq, merged: true, kept: done.kept as Kept[] };
             }

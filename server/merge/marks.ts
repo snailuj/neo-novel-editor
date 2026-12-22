@@ -27,11 +27,14 @@ export function marksPathFor(p: string): string | null {
 export interface SuggestionContext { offlineVersion: string; head: string | null; at: Date; device: string | null }
 
 /**
- * An id that is the same each time the same offline version clashes the same way, so a retry
- * adds nothing. `nth` counts identical suggestions in one merge, so each still gets its own mark.
+ * An id from what the offline version proposes, never from where it lands: a merge redone after
+ * a crash, or after another device moved the paragraphs, gives the same ids and adds nothing.
+ * A deletion proposes removing its paragraph's words, so those words name it. `nth` counts
+ * identical proposals in one merge, so each still gets its own mark.
  */
+const proposal = (s: Suggestion) => [s.kind, s.kind === 'deletion' ? s.anchor.exact : s.proposed ?? null];
 function markId(s: Suggestion, offlineVersion: string, nth: number): string {
-  const h = createHash('sha256').update(JSON.stringify([offlineVersion, s.kind, s.pIdx, s.anchor.exact, s.anchor.prefix, s.anchor.suffix, s.proposed ?? null, nth]));
+  const h = createHash('sha256').update(JSON.stringify([offlineVersion, ...proposal(s), nth]));
   return `m-merge-${h.digest('hex').slice(0, 24)}`;
 }
 
@@ -57,7 +60,7 @@ export function addSuggestions(sidecar: Buffer | null, suggestions: Suggestion[]
   const ids: string[] = [];
   const seen = new Map<string, number>();
   for (const s of suggestions) {
-    const same = JSON.stringify([s.kind, s.pIdx, s.anchor, s.proposed ?? null]);
+    const same = JSON.stringify(proposal(s));
     const nth = seen.get(same) ?? 0;
     seen.set(same, nth + 1);
     const id = markId(s, ctx.offlineVersion, nth);
@@ -94,9 +97,10 @@ export function appendReport(report: Buffer | null, entry: ReportEntry, events: 
       events.restarted?.();
     }
   }
-  // A retried merge keeps the same things again: one entry says it.
-  const same = JSON.stringify([entry.path, entry.kept]);
-  if (report !== null && entries.some((e) => JSON.stringify([e.path, e.kept]) === same)) return report;
+  // A redone merge keeps the same things again, perhaps at other paragraphs: one entry says it.
+  const what = (e: ReportEntry) => JSON.stringify([e?.path, Array.isArray(e?.kept) ? e.kept.map((k) => (k?.kind === 'suggestion' ? k.id : [k?.key, k?.offline])) : null]);
+  const same = what(entry);
+  if (report !== null && entries.some((e) => what(e) === same)) return report;
   entries.push(entry);
   const over = entries.length - REPORT_CAP;
   if (over > 0) {
