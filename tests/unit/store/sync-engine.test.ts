@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
 import type { Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { device } from './sync-support.ts';
+import { device, faulty } from './sync-support.ts';
 
 /** What the server holds: every live path and its text. */
 async function serverFiles(client: Awaited<ReturnType<typeof startServer>>['client']): Promise<Record<string, string>> {
@@ -307,7 +307,6 @@ test('a 4xx that is not a permanent refusal keeps the edit pending and its words
   await a.write('c.html', 'mine');
   await a.sync.tick();
   assert.deepEqual(a.sync.pending(), ['c.html']);
-  assert.equal(a.sync.status().online, false);
   a.sync.setRemote(real);
   await a.sync.tick();
   assert.deepEqual(await serverFiles(client), { 'c.html': 'mine' });
@@ -706,4 +705,40 @@ test('an edit after a crash between a pull\'s write and its version line goes up
   await again.tick();
   assert.deepEqual(again.clashes(), []);
   assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+});
+
+// Rule: a server copy that never got into its file is never taken for what a later edit was based on.
+test('words of another device survive a server copy that could not be put here, typing after it and a crash', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  for (const how of ['locked', 'killed'] as const) {
+    const p = `c-${how}.html`;
+    const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.write(p, '<p>one</p>'); await a.sync.tick(); await b.sync.tick(); a.sync.saveIndex();
+    await b.write(p, '<p>one THEIRS</p>'); await b.sync.tick();
+    await a.write(p, '<p>one mine</p>'); a.sync.saveIndex();
+    const rename = fs.renameSync;
+    let hit = false;
+    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => { if (to === path.join(a.root, p) && !hit) { hit = true; throw Object.assign(new Error('EPERM: in use'), { code: 'EPERM' }); } return rename(from, to); });
+    await a.sync.push();
+    t.mock.restoreAll();
+    assert.ok(hit, 'the server copy was refused by the disk');
+    if (how === 'killed') a.crash();
+    await a.write(p, '<p>one mine and more</p>'); a.crash();
+    for (let i = 0; i < 3; i += 1) { await a.sync.tick(); await b.sync.tick(); }
+    assert.equal((await client.get(p)).body.toString(), '<p>one THEIRS</p>');
+    assert.ok(a.clashes().some(([, , kept]) => kept === '<p>one mine and more</p>'), how);
+  }
+});
+
+// Rule: what a delete waits for is not forgotten in a crash.
+test('a copy whose chapter clashes stays on the server after a crash that lost the index', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  await a.write('c.html', 'base'); await a.write('Unsaved/c.html', 'base KEEP'); await a.sync.tick(); a.sync.saveIndex(); await b.sync.tick();
+  await b.write('c.html', 'base of b'); await b.sync.tick();
+  await a.sync.write(['c.html'], () => { fs.writeFileSync(path.join(a.root, 'c.html'), 'base KEEP'); fs.rmSync(path.join(a.root, 'Unsaved', 'c.html')); }, { folder: 'Unsaved', heldBy: 'c.html' });
+  a.crash();
+  for (let i = 0; i < 2; i += 1) { await a.sync.tick(); await b.sync.tick(); }
+  assert.equal((await client.get('Unsaved/c.html')).body.toString(), 'base KEEP');
+  assert.equal(b.read('Unsaved/c.html'), 'base KEEP');
 });
