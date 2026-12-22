@@ -3,7 +3,7 @@
 // small paragraph lists, where both sides edit, add, drop, move, copy and restyle paragraphs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blocks, mergeHtml } from '../../../server/merge/html.ts';
+import { mergeHtml } from '../../../server/merge/html.ts';
 import { merge3 } from '../../../server/merge/sequence.ts';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E'];
