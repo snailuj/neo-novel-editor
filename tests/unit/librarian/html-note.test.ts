@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  appendParagraph, isHtmlNote, linkedText, linkTo, noteBlocks, noteMarkdown, noteProperties, replaceBlock,
+  appendParagraph, hrefTo, isHtmlNote, linkedText, linkTo, noteBlocks, noteMarkdown, noteProperties, replaceBlock,
 } from '../../../src/librarian/html-note.ts';
+import { split } from '../../../src/librarian/frontmatter.ts';
 import { maskCodeSpans } from '../../../src/librarian/links.ts';
+import { movedNote } from '../../../src/librarian/note-address.ts';
 
 const NOTE = `<!doctype html>
 <meta charset="utf-8">
@@ -88,6 +90,13 @@ test('a note with no room for its lines still reads whole', () => {
   assert.equal(noteMarkdown('<!doctype html><meta name="type" content="lore"><h1>A</h1><p>b</p>'), '---\ntype: "lore"\n---\n# A\nb\n');
 });
 
+test('a note with no words yet keeps its properties', () => {
+  const head = '<!doctype html>\n<title>A</title>\n<meta name="type" content="lore">\n';
+  for (const html of [`${head}<body>\n</body>\n`, `${head}<body>`, head]) {
+    assert.equal(split(noteMarkdown(html)).fm?.['type'], 'lore', JSON.stringify(html));
+  }
+});
+
 test('a link to a note is a [[link]]; a link to the web is only its words', () => {
   assert.equal(linkedText('<a href="A%20B.html#Tides">x</a> <a href="https://example.com/c.html">c</a> <a href="#top">d</a>'), '[[A B#Tides|x]] c d');
 });
@@ -96,6 +105,12 @@ test('a link made from one page reaches the other from its folder', () => {
   assert.equal(linkTo('lore/Sea/Harbour.html', 'lore/Storm Gate.html', 'gate & all'), '<a href="../Storm%20Gate.html">gate &amp; all</a>');
   assert.equal(linkTo('lore/A.html', 'projects/B.html', 'B', '#C D'), '<a href="../projects/B.html#C%20D">B</a>');
   assert.equal(linkTo('lore/A.html', 'lore/B.html', 'B'), '<a href="B.html">B</a>');
+});
+
+test('a comma in an address stays a comma, as the converter writes it', () => {
+  assert.equal(hrefTo('lore/A.html', 'lore/Bread, Salt & Rope.html', '#One, two'), 'Bread,%20Salt%20%26%20Rope.html#One,%20two');
+  const moved = movedNote('<a href="B.html">b</a>', 'lore/A, or C/x.html', 'lore/y.html');
+  assert.equal(moved, '<a href="A,%20or%20C/B.html">b</a>');
 });
 
 test('replacing a block and adding a paragraph leave every other byte alone', () => {

@@ -3,7 +3,7 @@
 // so a page renamed or moved changes the addresses other notes have for it, and a note
 // moved to another folder changes its own. The words of a link are never changed: they are
 // the writer's. Works on text, as html-note.ts does. Pure.
-import { decode, escapeAttr, escapeHtml, openTags } from './html-note.ts';
+import { addressStep, decode, escapeAttr, escapeHtml, openTags } from './html-note.ts';
 
 const ATTRIBUTE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 const ADDRESSES = new Set(['href', 'src', 'poster']);
@@ -52,7 +52,7 @@ function parts(address: string): [file: string, tail: string] {
   return end === -1 ? [address, ''] : [address.slice(0, end), address.slice(end)];
 }
 
-const written = (id: string) => id.split('/').map(encodeURIComponent);
+const written = (id: string) => id.split('/').map(addressStep);
 
 /** Where an address in the note at `at` leads, as steps from the library, each as it is written; steps that leave the library stay in front as `..`. */
 function stepsTo(at: string, file: string): string[] {

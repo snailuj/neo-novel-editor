@@ -7,7 +7,7 @@
   "properties": {
     "src": { "type": ["string", "null"] },
     "dest": { "type": "string" },
-    "method": { "enum": ["verbatim", "converted", "snapshot", "split", "retire", "rename"] },
+    "method": { "enum": ["verbatim", "converted", "snapshot", "split", "html", "retire", "rename"] },
     "src_sha256": { "type": ["string", "null"] },
     "body_sha256": { "type": ["string", "null"] },
     "file_sha256": { "type": ["string", "null"] },

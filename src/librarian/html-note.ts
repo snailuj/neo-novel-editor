@@ -227,13 +227,16 @@ export function linksAsWiki(inner: string): string {
 /** A block's words with its links to notes written as [[links]]. */
 export const linkedText = (inner: string): string => textOf(linksAsWiki(inner));
 
+/** A file or folder name as an address writes it: escaped, but for the comma, which hoard's converter leaves as it is. */
+export const addressStep = (name: string): string => encodeURIComponent(name).replace(/%2C/g, ',');
+
 /** The address of one page in a link from another, both named by their paths in the library. */
 export function hrefTo(from: string, to: string, anchor = ''): string {
   const [a, b] = [from.split('/').slice(0, -1), to.split('/')];
   let same = 0;
   while (same < a.length && same < b.length - 1 && a[same] === b[same]) same++;
-  const steps = [...a.slice(same).map(() => '..'), ...b.slice(same).map(encodeURIComponent)];
-  const tail = anchor ? `#${encodeURIComponent(anchor.replace(/^#/, ''))}` : '';
+  const steps = [...a.slice(same).map(() => '..'), ...b.slice(same).map(addressStep)];
+  const tail = anchor ? `#${addressStep(anchor.replace(/^#/, ''))}` : '';
   return steps.join('/') + tail;
 }
 
@@ -360,6 +363,7 @@ export function noteMarkdown(html: string): string {
   if (front.length) {
     lines[0] = '---';
     lines[firstBody - 1] = '---';
+    if (!body.length) lines.push(''); // the closing --- is only read as one with a line after it
   }
   return lines.join('\n');
 }
