@@ -22,8 +22,8 @@ export interface TreeOptions {
   disk?: Disk;
   /** Called after every accepted put, delete and move, and once for the changes reconcile found, with the writing device. */
   onChange?: (device: string | undefined) => void;
-  /** An error every library read fails with while it returns one: the files may hold conflict markers. */
-  readsHeld?: () => ApiError | null;
+  /** An error every library read and write fails with while it returns one: the files may hold conflict markers, which a later abort would put back over any write. */
+  hold?: () => ApiError | null;
   /** Fields added to the state reply; the history's last commit and sync result go here. */
   stateExtra?: () => Record<string, unknown>;
 }
@@ -204,6 +204,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   /** Set while an exclusive job runs; work started from inside it sees `active` until the job ends. */
   const holder = new AsyncLocalStorage<{ active: boolean }>();
   const insideHold = () => holder.getStore()?.active === true;
+  /** Checked inside each queued write, since the hold can begin while the write waits. */
+  const checkHold = () => {
+    const held = options.hold?.();
+    if (held) throw held;
+  };
   function enqueue<T>(paths: string[], job: () => Promise<T>): Promise<T> {
     // The job holding the tree is the only writer now; queueing behind itself would never run.
     if (insideHold()) return job();
@@ -320,8 +325,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       // counts only if no write touched the path meanwhile; otherwise it starts again.
       for (let attempt = 0; attempt < 10; attempt += 1) {
         while (mustWait(p) && !insideHold()) await tail;
-        const held = options.readsHeld?.();
-        if (held) throw held;
+        checkHold();
         const entry = index.get(p);
         if (entry?.version == null) throw notFound(p);
         let bytes: Buffer | null = null;
@@ -344,6 +348,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(p);
       const version = await git.hashBytes(bytes);
       return enqueue([p], async () => {
+        checkHold();
         const current = index.get(p)?.version ?? null;
         if (current === version) return { version, seq };
         if (current !== null) {
@@ -372,6 +377,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     async remove(p, ifMatch, device) {
       checkPath(p);
       return enqueue([p], async () => {
+        checkHold();
         const entry = index.get(p);
         if (entry === undefined) throw notFound(p);
         if (entry.version === null) return { seq };
@@ -402,6 +408,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(to);
       if (from === to) throw new ApiError('bad_move', 400, 'from and to are the same path');
       return enqueue([from, to], async () => {
+        checkHold();
         const version = index.get(from)?.version ?? null;
         const target = index.get(to)?.version ?? null;
         if (version === null) {
