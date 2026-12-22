@@ -1,18 +1,19 @@
 // One history under way: its world, its ledger and its step list, and the moves the steps are
 // made of. Each step writes itself into the list, then acts, so the list names what failed.
-import fs from 'node:fs';
 import path from 'node:path';
+import { chapterIn, isBookJson, readText, rebuiltBook, writesFor } from './books.ts';
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
+import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
-import { openWorld, type Device, type Name, type World } from './world.ts';
+import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
-export interface Tallies {
+export interface Tallies extends ListTallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number;
@@ -21,6 +22,8 @@ export interface Tallies {
 
 export interface Findings extends Seen {
   counts: Counts | null;
+  /** The chapter lists' faults at the last settle. */
+  lists: Set<string>;
   /** counts.keptOnDeviceOnly, split by why each word is only there. */
   kept: KeptSplit;
 }
@@ -35,14 +38,21 @@ export interface Run {
   events: Tallies;
   found: Findings;
   marks: MarkLedger;
+  /** The text each deleted chapter had when it was last deleted. */
+  removed: Map<string, string>;
+  /** Chapters the devices added so far. */
+  chapters: number;
 }
 
-export async function newRun(seed: number): Promise<Run> {
+export async function newRun(seed: number, options?: WorldOptions): Promise<Run> {
+  const world = await openWorld(options);
+  // each device starts with the library's books
+  for (const d of Object.values(world.devices)) await d.sync.tick();
   return {
-    rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0 },
-    marks: newMarkLedger(),
-    found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null, kept: noSplit() },
+    rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0, ...newListTallies() },
+    marks: newMarkLedger(), removed: new Map(), chapters: 0,
+    found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };
 }
 
@@ -59,32 +69,40 @@ export const isSidecar = (p: string) => p.startsWith('.neo/');
 
 export const fileOf = (d: Device, p: string) => path.join(d.root, ...p.split('/'));
 
-export function readText(file: string): string | null {
-  try { return fs.readFileSync(file, 'utf8'); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw err;
-  }
-}
-
-/** Swaps the file in by rename, as the store writes; null deletes it. */
-export function writeText(file: string, text: string | null): void {
-  if (text === null) { fs.rmSync(file); return; }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, text);
-  fs.renameSync(`${file}.tmp`, file);
-}
+export { readText, writeText } from './books.ts';
 
 export const mintFor = (run: Run, who: string): Mint => () => `w${who}${++run.words}${run.rng.pick([...'bcdfghjkmnpqrstvxz'])}`;
 
-/** Plans one change of the file `p` under `root`, records its words and writes it; returns its name and the words it added. */
-export function change(run: Run, file: string, p: string, who: string, plan: (before: string | null, mint: Mint) => Edit): string {
-  const before = readText(file);
+export type Plan = (before: string | null, mint: Mint) => Edit;
+
+/** Plans one change of the file `p` at `file` and records its words; `said` is its name and the words it added. */
+function planned(run: Run, file: string, p: string, who: string, plan: Plan): { said: string; writes: (() => void)[] } {
+  const before = readText(file) ?? (isBookJson(p) ? rebuiltBook(file) : null);
   const made = plan(before, mintFor(run, who));
-  note(run.ledger, p, before, made.after, who);
-  writeText(file, made.after);
+  if (made.after === null && isBookJson(p)) throw new Error(`harness: no step deletes ${p}`);
+  note(run.ledger, p, before, made.after, who, made.back);
+  if (made.after === null && chapterIn(p)) run.removed.set(p, before!);
   const had = new Set(wordsIn(before ?? ''));
   const added = wordsIn(made.after ?? '').filter((w) => !had.has(w));
-  return added.length ? `${made.name} +${added.join(',')}` : made.name;
+  return { said: added.length ? `${made.name} +${added.join(',')}` : made.name, writes: writesFor(run.rng, file, p, made.after, made.back) };
+}
+
+/** One planned change straight to the disk; returns its name and the words it added. */
+export function change(run: Run, file: string, p: string, who: string, plan: Plan): string {
+  const { said, writes } = planned(run, file, p, who, plan);
+  for (const write of writes) write();
+  return said;
+}
+
+/** One planned change of the device's copy through its store: a chapter's page and its list are two writes, as the app makes them. */
+export async function changeOn(run: Run, d: Device, p: string, plan: Plan): Promise<string> {
+  let made!: ReturnType<typeof planned>;
+  await d.sync.write([''], () => {
+    made = planned(run, fileOf(d, p), p, d.name, plan);
+    made.writes[0]();
+  });
+  for (const write of made.writes.slice(1)) await d.sync.write([''], write);
+  return made.said;
 }
 
 /** One random edit of the device's copy of `p`, straight to the disk. */
@@ -92,7 +110,10 @@ export function applyEdit(run: Run, d: Device, p: string): void {
   detail(run, `${change(run, fileOf(d, p), p, d.name, (before, mint) => edit(run.rng, p, before, mint))} ${p}`);
 }
 
-export const viaStore = (run: Run, d: Device, p: string) => d.sync.write([''], () => applyEdit(run, d, p));
+export async function viaStore(run: Run, d: Device, p: string): Promise<void> {
+  const said = await changeOn(run, d, p, (before, mint) => edit(run.rng, p, before, mint));
+  detail(run, `${said} ${p}`);
+}
 
 export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Name>(['A', 'B'])];
 

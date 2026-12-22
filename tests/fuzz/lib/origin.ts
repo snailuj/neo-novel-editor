@@ -13,8 +13,8 @@ export const git = (cwd: string, ...args: string[]): string =>
 export interface Origin {
   /** The other writer's library folder, up to date with the remote. */
   pull(): string;
-  /** Commits one library file of the other writer's clone and pushes it; false when nothing changed. */
-  push(p: string): boolean;
+  /** Commits what the other writer changed in the library and pushes it; false when nothing changed. */
+  push(): boolean;
   /** The library's files at the remote's branch. */
   files(): Files;
   /** A person in the server's clone: a pull that stops on its conflicts, and the abort. */
@@ -62,14 +62,18 @@ exec '${real}' "$@"
   return dir;
 }
 
-/** Gives `repo`, which has no commit yet, a remote under `root` that shares its first commit. */
-export function setUpOrigin(repo: string, root: string, library: string): Origin {
+/** Gives `repo`, which has no commit yet, a remote under `root` that shares its first commit, with the library's `files` in it. */
+export function setUpOrigin(repo: string, root: string, library: string, files: Record<string, string>): Origin {
   const bare = path.join(root, 'origin.git');
   const other = path.join(root, 'other');
   git(root, 'init', '-q', '--bare', '-b', BRANCH, bare);
   git(repo, 'symbolic-ref', 'HEAD', `refs/heads/${BRANCH}`);
   writeFileSync(path.join(repo, 'README'), 'a hoard\n');
-  git(repo, 'add', 'README');
+  for (const [p, text] of Object.entries(files)) {
+    mkdirSync(path.join(repo, library, path.dirname(p)), { recursive: true });
+    writeFileSync(path.join(repo, library, p), text);
+  }
+  git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'start');
   git(repo, 'remote', 'add', 'origin', bare);
   git(repo, 'push', '-q', 'origin', BRANCH);
@@ -81,9 +85,9 @@ export function setUpOrigin(repo: string, root: string, library: string): Origin
       git(other, 'pull', '-q', '--rebase', 'origin', BRANCH);
       return path.join(other, library);
     },
-    push(p) {
-      const file = `${library}/${p}`;
-      git(other, 'add', '-A', '--', existsSync(path.join(other, file)) ? file : library);
+    push() {
+      // the whole library: a chapter that comes or goes changes its book.json too
+      git(other, 'add', '-A', '--', library);
       if (git(other, 'status', '--porcelain') === '') return false;
       git(other, 'commit', '-q', '-m', 'their change');
       git(other, 'push', '-q', 'origin', BRANCH);

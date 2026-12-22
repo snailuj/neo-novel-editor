@@ -1,0 +1,17 @@
+// How often each step about chapters, put-back words, walls and device crashes reached the state
+// it is there for. A step that did not get there is not counted.
+const KINDS = [
+  // one device, no settle
+  'chapterAdds', 'chapterDeletes', 'chapterRestores', 'chapterMoves',
+  // two devices and the list
+  'addsWhileMoved', 'deletesOfEdited', 'deletesAfterLostSave', 'lostListAnswers', 'restoresAfterLostList', 'undoneAdds', 'earlyRestores', 'deletesDuringSend',
+  // words that come back, or are typed while others move
+  'putBacksBeforeResend', 'putBacksAfterClash', 'retypes', 'typedAmongBreaks',
+  // one file the server never hears of
+  'blockedFiles', 'sameBaseRefusals',
+  // a device that stops before its index is saved
+  'crashesAfterOutlivedDelete', 'crashesWithLockedCopy', 'crashesWithUnsavedCopy',
+] as const;
+
+export type ListTallies = Record<(typeof KINDS)[number], number>;
+export const newListTallies = (): ListTallies => Object.fromEntries(KINDS.map((k) => [k, 0])) as ListTallies;

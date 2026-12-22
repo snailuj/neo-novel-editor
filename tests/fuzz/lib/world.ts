@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
-import { createRemote } from '../../../src/store/sync/remote.ts';
+import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
 import type { Log } from '../../../server/log.ts';
@@ -19,6 +19,7 @@ import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults
 import { rebaseStopped, setUpOrigin, type Origin } from './origin.ts';
 import type { Files } from './oracle.ts';
 import { lastKept, newBases, watched, writeRecord, type KeptCopy, type WriteRecord } from './clashes.ts';
+import { startingBooks } from './books.ts';
 import { newLife, within, type DiskFault, type Life } from './disk.ts';
 
 export type Name = 'A' | 'B';
@@ -48,6 +49,10 @@ const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ (?:was refused by
 
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
+
+/** A device's own line about a write the harness failed, or about the file it walled off. */
+const askedFor = (link: Link, message: string): boolean =>
+  message.includes('harness: injected') || (link.wall !== null && message.startsWith(`${link.wall.path} `));
 
 /** Each write the server tells its history of is the asking device's. */
 function creditWrites({ history }: OpenLibrary, written: WriteRecord): void {
@@ -188,11 +193,14 @@ export interface World {
   close(): Promise<void>;
 }
 
-export async function openWorld(): Promise<World> {
+/** `saveIds` false: the server is one from before the save ids, which hears none. */
+export interface WorldOptions { saveIds?: boolean }
+
+export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
   const cleanups: (() => void)[] = [];
   const t = { after: (fn: () => void) => { cleanups.push(fn); } };
   const hoard = tempHoard(t);
-  const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library);
+  const origin = setUpOrigin(hoard.repo, hoard.root, hoard.library, startingBooks());
   const problems: string[] = [];
   const tally = { ...newTally(), mergeRefused: 0, serverMerged: 0, commitFailed: 0 };
   // a rebase is only made to stick on purpose
@@ -238,9 +246,10 @@ export async function openWorld(): Promise<World> {
         if (copy) kept.push(copy);
       }
       const message = detail instanceof Error ? detail.message : String(detail);
-      if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);
+      if (!expected(source, message) && !askedFor(link, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const remote = faultyRemote(real, link, tally);
+    const heard = (): Remote => { const r = real(); return saveIds ? r : { ...r, put: (p, bytes, base) => r.put(p, bytes, base) }; };
+    const remote = faultyRemote(heard, link, tally);
     const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
     markRefusedOps(sync, byOp);
     engines.push({ sync, isDead: remote.isDead });
