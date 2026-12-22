@@ -4,16 +4,15 @@
 // account for them. Ported from hoard's tables/apply.py. Disk and git arrive as `io`.
 import { createHash } from 'node:crypto';
 import { FrontmatterError, type Frontmatter, split } from '../frontmatter.ts';
-import { noteHref, noteProperties, pathFrom, textOf } from '../html-note.ts';
-import { WIKILINK, isFence, pageName } from '../links.ts';
+import { noteProperties, textOf } from '../html-note.ts';
+import { isFence, pageName } from '../links.ts';
 import { getLogger } from '../log.ts';
 import { setProperty } from '../note-props.ts';
 import { PageIndex } from '../page-index.ts';
 import { type Layout, type Scheme, startsWithAny } from '../scheme.ts';
 import type { Note } from '../vault.ts';
-import { attr } from './html.ts';
 import { type Candidate, candidatesOf, select } from './query.ts';
-import { type Table, parseTable, readCell } from './read-table.ts';
+import { type Table, pageOf, parseTable, readCell } from './read-table.ts';
 import { type Grid, type SourceEdit, mergeEdits, reconcileRegion } from './reconcile.ts';
 import { type Linking, LIST_SEP, cellHtml, headerText, pageLink, parseCallout, renderCallout, renderTable, valueText } from './render.ts';
 import { type Region, type Spec, findRegions } from './spec.ts';
@@ -82,17 +81,6 @@ function fileOf(lib: Library, rel: string): string {
 const linking = (lib: Library, host: string): Linking => ({ path: host, find: (name) => lib.index.resolve(name)?.relpath ?? null });
 
 // ---- reading cells -----------------------------------------------------------------------
-
-/** The page a first cell leads to, by its link's address or else by the name it types. */
-function pageOf(lib: Library, host: string, inner: string): { page: string | null; typed: string } {
-  const words = readCell(inner);
-  const name: string | undefined = [...words.matchAll(WIKILINK)][0]?.groups?.['target'];
-  const link = /<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i.exec(inner);
-  const to = link ? noteHref(attr(link[1]!, 'href') ?? '') : null;
-  const path = to ? pathFrom(host, to.file) : null;
-  const page = path !== null && lib.paths.has(path) ? path : name === undefined ? null : lib.index.resolveAny(name)?.relpath ?? null;
-  return { page, typed: name ?? words };
-}
 
 /** A table as the reconciler reads it, its columns under the keys given. */
 function gridOf(lib: Library, host: string, table: Table, columns: string[], pageAt: number): Grid {

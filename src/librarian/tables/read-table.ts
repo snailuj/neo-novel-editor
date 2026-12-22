@@ -1,7 +1,10 @@
 // Reading a table back, by its tags and never its lines: the note editor may lay the same
 // table out otherwise. A block that is more than one whole table and its callout is not
 // read at all, so nothing typed beside it is ever written over. Pure.
-import { linkedText } from '../html-note.ts';
+import { linkedText, noteHref, pathFrom } from '../html-note.ts';
+import { WIKILINK } from '../links.ts';
+import type { PageIndex } from '../page-index.ts';
+import { attr } from './html.ts';
 import { CALLOUT_TITLE } from './render.ts';
 
 /** The cells of a table as their inner HTML. */
@@ -15,6 +18,23 @@ export type Read = { table: Table } | { problem: string };
 /** A cell's words: links as [[Name]], whitespace as one space. */
 export function readCell(inner: string): string {
   return linkedText(inner.replace(/<br\b[^>]*>|<\/?p\b[^>]*>/gi, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+/** The notes a link can lead to. */
+export interface Known {
+  paths: ReadonlySet<string>;
+  index: PageIndex;
+}
+
+/** The page the words of a cell or list item first lead to, by a link's address or else by the name it types. */
+export function pageOf({ paths, index }: Known, from: string, inner: string): { page: string | null; typed: string } {
+  const words = readCell(inner);
+  const name: string | undefined = [...words.matchAll(WIKILINK)][0]?.groups?.['target'];
+  const link = /<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i.exec(inner);
+  const to = link ? noteHref(attr(link[1]!, 'href') ?? '') : null;
+  const path = to ? pathFrom(from, to.file) : null;
+  if (path !== null && paths.has(path)) return { page: path, typed: name ?? words };
+  return { page: name === undefined ? null : index.resolveAny(name)?.relpath ?? null, typed: name ?? words };
 }
 
 const ATTRS = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`;

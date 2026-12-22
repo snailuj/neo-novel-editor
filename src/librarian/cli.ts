@@ -14,6 +14,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { propertyCommands } from './cli-props.ts';
+import { tableCommands } from './cli-tables.ts';
 import { type Args, type Command, type Context, type Io, type Spec, UsageError, parseArgs } from './command.ts';
 import * as dangling from './dangling.ts';
 import * as lint from './lint.ts';
@@ -58,7 +59,7 @@ const SPECS: Record<string, Spec> = {
 };
 
 /** The commands that came after the first eight, by name; one with two words is two arguments. */
-const COMMANDS: Record<string, Command> = { ...propertyCommands };
+const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands };
 
 const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;
 
