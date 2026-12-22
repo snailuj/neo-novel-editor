@@ -1,6 +1,8 @@
 // The composite step about the app's own store, the one write here that goes through it: a
-// window holds library.json as it read it, another device adds a book to a shelf or renames the
-// shelf, and the window then renames that shelf and writes what it holds.
+// window holds library.json as it read it, another device adds a book to a shelf, renames the
+// shelf or sets a note beside the shelves, and the window then renames that shelf and writes
+// what it holds. A note this device has not seen stands apart from the rename, so the server
+// merges the two; `shelves` is one value there, so the other two touch and are refused.
 import { createFsStore } from '../../../src/store/fs-store.ts';
 import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-store.ts';
 import type { LibraryRecord } from '../../../src/store/types.ts';
@@ -13,7 +15,9 @@ import type { Device } from './world.ts';
 const FILE = 'library.json';
 interface Shelf { id: string; name: string; bookIds: string[] }
 type Library = LibraryRecord & { shelves: Shelf[] };
-type Change = 'add' | 'rename';
+type Change = 'add' | 'rename' | 'note';
+const DOES: Record<Change, string> = { add: 'adds a book to its shelf', rename: 'renames its shelf', note: 'sets a note beside its shelves' };
+const TOKEN: Record<Change, string> = { add: 'shelves', rename: 'names it', note: 'notes' };
 
 export interface ShelveStep {
   d?: Device;
@@ -33,13 +37,13 @@ async function write(run: Run, d: Device, store: SyncedStore, seen: Library, dat
   await store.writeLibrary(data);
 }
 
-const edited = (lib: Library, how: Change, token: string): Library => ({
+const edited = (lib: Library, how: Change, token: string): Library => how === 'note' ? { ...lib, note: token } : {
   ...lib,
   shelves: lib.shelves.map((shelf, i) => {
     if (i > 0) return shelf;
     return how === 'add' ? { ...shelf, bookIds: [...shelf.bookIds, token] } : { ...shelf, name: token };
   }),
-});
+};
 
 /** A library.json with a shelf holding a book, on both devices. */
 async function shelved(run: Run, d: Device): Promise<void> {
@@ -55,27 +59,39 @@ async function shelved(run: Run, d: Device): Promise<void> {
   await rest(run);
 }
 
-/** A book one device shelved has to be on the shelf whatever the other's window did to its name. */
-async function stillShelved(run: Run, token: string, by: string): Promise<void> {
-  const bytes = (await run.world.serverFiles()).get(FILE);
-  const held = bytes ? (JSON.parse(bytes.toString('utf8')) as Partial<Library>).shelves?.[0]?.bookIds : undefined;
-  if (!held?.includes(token)) run.found.violations.push(`Unshelved-Book step ${run.steps.length}: ${token}, shelved by ${by}, is not on the shelf`);
+/** What the other device did and what this window then named the shelf. */
+export interface Sides { theirs: Change; token: string; name: string; by: string }
+
+/**
+ * A book one device shelved has to be on the shelf whatever the other's window did to its name,
+ * a note set beside the shelves has to stay, and either way the window's rename, which nothing
+ * else touched, has to arrive.
+ */
+export function lostOnShelf(library: string | undefined, { theirs, token, name, by }: Sides): string[] {
+  if (theirs === 'rename') return [];
+  const held = JSON.parse(library ?? '{}') as Partial<Library> & { note?: string };
+  const shelf = held.shelves?.[0];
+  const lost: string[] = [];
+  if (theirs === 'add' && !shelf?.bookIds.includes(token)) lost.push(`Unshelved-Book: ${token}, shelved by ${by}, is not on the shelf`);
+  if (theirs === 'note' && held.note !== token) lost.push(`Unkept-Note: ${token}, noted by ${by}, is not in the library`);
+  if (shelf?.name !== name) lost.push(`Unrenamed-Shelf: ${name} is not the name of the shelf`);
+  return lost;
 }
 
 export async function stepShelve(run: Run, o: ShelveStep = {}): Promise<void> {
   const d = o.d ?? anyDevice(run);
   const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
-  const theirs = o.theirs ?? (run.rng.chance(0.75) ? 'add' : 'rename');
-  const pulled = o.pulled ?? run.rng.chance(0.85);
+  const theirs = o.theirs ?? run.rng.weighted({ add: 50, note: 35, rename: 15 });
+  const pulled = o.pulled ?? run.rng.chance(0.6);
   await endStuck(run);
-  say(run, `${d.name}'s window holds ${FILE} while ${other.name} ${theirs === 'add' ? 'adds a book to' : 'renames'} its shelf${pulled ? ', which is pulled' : ''}; then ${d.name} renames the shelf`);
+  say(run, `${d.name}'s window holds ${FILE} while ${other.name} ${DOES[theirs]}${pulled ? ', which is pulled' : ''}; then ${d.name} renames the shelf`);
   await shelved(run, d);
   const mine = windowOf(run, d);
   const seen = await mine.readLibrary() as Library;
   const their = windowOf(run, other);
   const held = await their.readLibrary() as Library;
   const token = mintFor(run, other.name)();
-  detail(run, `${other.name} ${theirs === 'add' ? 'shelves' : 'names it'} ${token}`);
+  detail(run, `${other.name} ${TOKEN[theirs]} ${token}`);
   await write(run, other, their, held, edited(held, theirs, token));
   await runTick(run, other, true);
   if (pulled) await runTick(run, d, true);
@@ -84,5 +100,6 @@ export async function stepShelve(run: Run, o: ShelveStep = {}): Promise<void> {
   await write(run, d, mine, seen, edited(seen, 'rename', name));
   run.events.shelfSteps += 1;
   await settle(run);
-  if (theirs === 'add') await stillShelved(run, token, other.name);
+  const library = (await run.world.serverFiles()).get(FILE)?.toString('utf8');
+  run.found.violations.push(...lostOnShelf(library, { theirs, token, name, by: other.name }).map((v) => `step ${run.steps.length}: ${v}`));
 }
