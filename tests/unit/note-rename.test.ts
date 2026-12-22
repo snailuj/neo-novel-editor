@@ -49,6 +49,25 @@ function leads(library: string): Record<string, string[]> {
   return out;
 }
 
+// A picture's other sizes and an <object>'s file are addresses too.
+test('Links-Lead-Where-They-Led: every address of a srcset and of an <object> moves with the note', () => {
+  const cases: [was: string, now: string][] = [
+    ['<img srcset="a.png 1x, b%20c.png 2x">', '<img srcset="../a.png 1x, ../b%20c.png 2x">'],
+    ['<img srcset="a.png,b.png 2x">', '<img srcset="../a.png,b.png 2x">'], // no space: one address with a comma in it
+    ['<img srcset="a.png, b.png 2x">', '<img srcset="../a.png, ../b.png 2x">'],
+    ['<img srcset="a.png 100w,b.png 200w">', '<img srcset="../a.png 100w,../b.png 200w">'],
+    ['<source srcset=\'\n  map,%20old.png 2x,\n  ../pics/a.png\n\'>', '<source srcset=\'\n  ../map,%20old.png 2x,\n  ../../pics/a.png\n\'>'],
+    ['<img SRCSET="data:image/png;base64,AAAA 1x, https://example.org/a.png 2x, /a.png 3x, a.png 4x">',
+      '<img SRCSET="data:image/png;base64,AAAA 1x, https://example.org/a.png 2x, /a.png 3x, ../a.png 4x">'],
+    ['<object data="../pics/chart.svg" type="image/svg+xml"></object>', '<object data="../../pics/chart.svg" type="image/svg+xml"></object>'],
+    ['<OBJECT DATA=chart.svg></OBJECT>', '<OBJECT DATA="../chart.svg"></OBJECT>'],
+    ['<div data="chart.svg" data-src="a.png">x</div>', '<div data="chart.svg" data-src="a.png">x</div>'], // no addresses
+  ];
+  for (const [was, now] of cases) assert.equal(movedNote(was, 'lore/Page.html', 'lore/deep/Page.html'), now, was);
+  const renamed = readdress('lore/X.html', '<img srcset="pics/a.png 1x, pics/b.png 2x, pics/a.png 3x"><object data="pics/a.png"></object>', 'lore/pics/a.png', 'lore/pics/z.png');
+  assert.deepEqual(renamed, { html: '<img srcset="pics/z.png 1x, pics/b.png 2x, pics/z.png 3x"><object data="pics/z.png"></object>', changed: 3 });
+});
+
 const RENAMES: [from: string, to: string][] = [
   ['lore/People/Ada.html', 'People/Ada Lovell.html'], // a rename
   ['lore/People/Ada.html', 'Ada.html'], // a move up
