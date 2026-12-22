@@ -1,12 +1,24 @@
 // The classes a history can fail under. Each violation starts with its class, so histories
 // can be counted by class.
-import type { Verdict } from './oracle.ts';
+import { wordsIn, type Files, type Verdict } from './oracle.ts';
 
 /** What has been reported in one history, so each word is reported once. */
 export interface Seen { violations: string[]; lost: Set<string>; duplicated: Set<string> }
 
-/** Adds each word not yet reported: one gone, or one standing twice on its page. */
-export function wordViolations(seen: Seen, step: number, verdict: Verdict): void {
+interface Proposal { id: string; kind: string; anchor?: { exact?: string } }
+
+/** The words a merge quotes in the deletions it proposes, across the server's marks sidecars. */
+export function proposedDeletions(server: Files): Set<string> {
+  const marks = [...server].filter(([p]) => p.startsWith('.neo/') && p !== '.neo/sync-report.json')
+    .flatMap(([, bytes]) => (JSON.parse(bytes.toString('utf8')) as { marks?: Proposal[] }).marks ?? []);
+  return new Set(marks.filter((m) => m.kind === 'deletion' && m.id.startsWith('m-merge-')).flatMap((m) => wordsIn(m.anchor?.exact ?? '')));
+}
+
+/**
+ * Adds each word not yet reported: one gone, or one standing twice on its page. A second copy
+ * the merge proposes to delete is its own class, as the author can see it and take it out.
+ */
+export function wordViolations(seen: Seen, step: number, verdict: Verdict, offered: ReadonlySet<string> = new Set()): void {
   for (const { token, path } of verdict.lost) {
     if (seen.lost.has(token)) continue;
     seen.lost.add(token);
@@ -15,7 +27,8 @@ export function wordViolations(seen: Seen, step: number, verdict: Verdict): void
   for (const { token, path } of verdict.duplicated) {
     if (seen.duplicated.has(token)) continue;
     seen.duplicated.add(token);
-    seen.violations.push(`Doubled-Words step ${step}: ${token} stands twice on ${path}`);
+    const name = offered.has(token) ? 'Doubled-With-Deletion-Proposed' : 'Doubled-Words';
+    seen.violations.push(`${name} step ${step}: ${token} stands twice on ${path}`);
   }
 }
 

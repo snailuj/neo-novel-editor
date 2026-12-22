@@ -2,7 +2,7 @@
 // in, and every kind of block and edit reached.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edit, editUnit, unitCount } from './lib/content.ts';
+import { edit, editUnit, shift, unitCount, withBlocks } from './lib/content.ts';
 import { rng } from './lib/rng.ts';
 
 /** 800 edits of one text, each with the words it minted and what it was called, numbers aside. */
@@ -111,4 +111,43 @@ test('a clash edits the unit asked for, in a JSON file and a text file', () => {
   const line = both('notes.md', 'wA1b\nwA2c\n', 1);
   assert.match(line.appended, /^wA1b\nwA2c(?: wB\dk)+\n$/);
   assert.equal(line.deleted, 'wA1b\n');
+});
+
+const blocksOf = (html: string) => html.match(new RegExp(BLOCK, 'g'))!;
+
+test('a shift moves, swaps or copies whole blocks and mints no word', () => {
+  const page = '<h2>wA1b</h2><p>wA2c wA3d</p><p><br></p><ul><li>wA4e</li><li>wA5f</li></ul><div>wA6g</div>';
+  for (const how of ['move', 'swap', 'copy'] as const) {
+    for (let seed = 0; seed < 200; seed += 1) {
+      const made = shift(rng(seed), 'wiki/Harbour.html', page, how)!;
+      const after = blocksOf(made.after!);
+      if (how === 'copy') {
+        const rest = [...after];
+        for (const block of blocksOf(page)) rest.splice(rest.indexOf(block), 1);
+        assert.equal(rest.length, 1, made.name);
+        assert.ok(blocksOf(page).includes(rest[0]), made.name);
+        assert.deepEqual(made.moved, [rest[0].match(WORD)], made.name);
+      } else {
+        assert.deepEqual([...after].sort(), blocksOf(page).sort(), made.name);
+        assert.notDeepEqual(made.after!.match(WORD), page.match(WORD), made.name);
+        assert.equal(made.moved.length, how === 'swap' ? 2 : 1, made.name);
+      }
+    }
+  }
+  assert.equal(shift(rng(1), 'wiki/Harbour.html', '<p><br></p><p>wA1b</p>', 'move'), null, 'one block has nothing to move past');
+  assert.equal(shift(rng(1), 'wiki/Harbour.html', '<p><br></p>', 'copy'), null);
+  const lines = shift(rng(3), 'notes.md', 'wA1b\nwA2c\nwA3d\n', 'swap')!;
+  assert.deepEqual(lines.after!.split('\n').filter(Boolean).sort(), ['wA1b', 'wA2c', 'wA3d']);
+});
+
+test('a random edit of a page moves, swaps and copies blocks too', () => {
+  const kinds = kindsOf(sample('wiki/Harbour.html', RICH));
+  for (const how of ['move', 'swap', 'copy']) assert.ok(kinds.some((k) => k.startsWith(`${how} `)), `${how}: ${kinds.join(', ')}`);
+});
+
+test('a page is grown until enough blocks hold words', () => {
+  let n = 0;
+  const grown = withBlocks(rng(1), 'wiki/Harbour.html', '<p>wA1b</p><p><br></p>', 3, () => `wB${++n}k`).after!;
+  assert.equal(blocksOf(grown).filter((b) => /w[AB]\d/.test(b)).length, 3);
+  assert.equal(grown.includes('wA1b'), true);
 });

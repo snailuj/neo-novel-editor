@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classify, newLedger, note } from './lib/oracle.ts';
-import { classCounts, wordViolations } from './lib/violations.ts';
+import { classCounts, classOf, proposedDeletions, wordViolations } from './lib/violations.ts';
 
 const newSeen = () => ({ violations: [] as string[], lost: new Set<string>(), duplicated: new Set<string>() });
 const page = (text: string) => new Map([['notes.md', Buffer.from(text)]]);
@@ -40,4 +40,17 @@ test('classes are counted by the histories that show them and by violations', ()
     { violations: [] },
   ];
   assert.deepEqual(classCounts(results), { 'Lost-Words': { seeds: 2, violations: 3 }, Diverged: { seeds: 1, violations: 1 } });
+});
+
+test('a word doubled where the merge only proposes deleting one copy has a class of its own', () => {
+  const seen = { violations: [] as string[], lost: new Set<string>(), duplicated: new Set<string>() };
+  const verdict = { counts: {} as never, lost: [], duplicated: [{ token: 'wA1b', path: 'wiki/H.html' }, { token: 'wA2c', path: 'wiki/H.html' }] };
+  const marks = { marks: [
+    { id: 'm-merge-1', kind: 'deletion', anchor: { exact: 'wA1b wA3d' } },
+    { id: 'm-merge-2', kind: 'substitution', anchor: { exact: 'wA2c' } },
+    { id: 'm-file-3', kind: 'deletion', anchor: { exact: 'wA2c' } },
+  ] };
+  const server = new Map([['.neo/marks/wiki/H.html.json', Buffer.from(JSON.stringify(marks))], ['.neo/sync-report.json', Buffer.from('{}')]]);
+  wordViolations(seen, 4, verdict, proposedDeletions(server));
+  assert.deepEqual(seen.violations.map(classOf), ['Doubled-With-Deletion-Proposed', 'Doubled-Words']);
 });

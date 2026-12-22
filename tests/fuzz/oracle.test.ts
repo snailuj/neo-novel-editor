@@ -49,3 +49,27 @@ test('copies converge only with the same paths and the same bytes', () => {
     'B has c.md, which the server lacks',
   ]);
 });
+
+test('a word may stand once more for each copy a device made of it, and no more', () => {
+  const ledger = newLedger();
+  const p = 'wiki/Harbour.html';
+  note(ledger, p, null, '<p>wA1q wA2r</p><p>wA3s</p>', 'A');
+  note(ledger, p, '<p>wA1q wA2r</p><p>wA3s</p>', '<p>wA1q wA2r</p><p>wA3s</p><p>wA1q wA2r</p>', 'A');
+  const on = (html: string) => classify(ledger, files({ [p]: html }), []);
+  assert.deepEqual(on('<p>wA1q wA2r</p><p>wA3s</p><p>wA1q wA2r</p>').duplicated, []);
+  assert.deepEqual(on('<p>wA1q wA2r</p><p>wA3s</p>').duplicated, [], 'the copy need not arrive for this rule');
+  assert.deepEqual(on('<p>wA1q wA1q wA1q wA3s wA3s</p>').duplicated.map((d) => d.token), ['wA1q', 'wA3s']);
+});
+
+test('a copied word is owed until as many have been taken out as ever stood', () => {
+  const ledger = newLedger();
+  const p = 'notes.md';
+  note(ledger, p, null, 'wA1q\n', 'A');
+  note(ledger, p, 'wA1q\n', 'wA1q\nwA1q\n', 'A');
+  // another device, which never saw the copy, takes the word out: the copy is still owed
+  note(ledger, p, 'wA1q\n', '', 'B');
+  assert.deepEqual(classify(ledger, files({ [p]: '' }), []).lost, [{ token: 'wA1q', path: p }]);
+  note(ledger, p, 'wA1q\nwA1q\n', 'wA1q\n', 'A');
+  assert.deepEqual(classify(ledger, files({ [p]: '' }), []).lost, []);
+  assert.deepEqual([...ledger.removedBy.get('wA1q')!].sort(), ['A', 'B']);
+});

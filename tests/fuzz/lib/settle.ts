@@ -5,13 +5,13 @@ import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
-import { wordViolations } from './violations.ts';
+import { proposedDeletions, wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
 const ROUNDS = 8;
 
 const copyOf = (d: Device): Files => readFiles(d.root, ['.neo-sync']);
-const clashesOf = (d: Device): Files => readFiles(path.join(d.root, '.neo-sync', 'clashes'));
+export const clashesOf = (d: Device): Files => readFiles(path.join(d.root, '.neo-sync', 'clashes'));
 
 /** Everything a round could move: both copies and the server's seq. */
 function fingerprint(run: Run): string {
@@ -45,7 +45,7 @@ async function check(run: Run): Promise<void> {
   for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
-  wordViolations(found, step, verdict);
+  wordViolations(found, step, verdict, proposedDeletions(server));
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
 }

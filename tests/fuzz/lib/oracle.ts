@@ -14,18 +14,57 @@ export const wordsIn = (text: string): string[] => text.match(WORD) ?? [];
 export interface Ledger {
   /** Every word any device wrote, with the file it was written to. */
   written: Map<string, string>;
-  /** Words a device took out of its own copy. */
+  /** Words no device owes any more: as many instances were taken out as ever stood. */
   removed: Set<string>;
+  /** How many more times than once a word was made to stand, by copying it. */
+  copies: Map<string, number>;
+  /** How many instances of a word were taken out of a copy, over all writes. */
+  removals: Map<string, number>;
+  /** Who took an instance of each word out of their copy. */
+  removedBy: Map<string, Set<string>>;
 }
 
-export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set() });
+export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), removals: new Map(), removedBy: new Map() });
 
-/** One local write of `p`, from the device's text before it to its text after it (null: no file). */
-export function note(ledger: Ledger, p: string, before: string | null, after: string | null): void {
-  const had = new Set(wordsIn(before ?? ''));
-  const has = new Set(wordsIn(after ?? ''));
-  for (const word of has) if (!had.has(word) && !ledger.written.has(word)) ledger.written.set(word, p);
-  for (const word of had) if (!has.has(word)) ledger.removed.add(word);
+function counted(text: string | null): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const word of wordsIn(text ?? '')) out.set(word, (out.get(word) ?? 0) + 1);
+  return out;
+}
+
+/** `less` instances of `word` were taken out by `who`. */
+function takeOut(ledger: Ledger, word: string, less: number, who: string): void {
+  ledger.removals.set(word, (ledger.removals.get(word) ?? 0) + less);
+  ledger.removedBy.set(word, (ledger.removedBy.get(word) ?? new Set()).add(who));
+}
+
+/** New words are written; more instances of an old one are copies. */
+function noteAdded(ledger: Ledger, p: string, had: Map<string, number>, has: Map<string, number>): void {
+  for (const [word, n] of has) {
+    const before = had.get(word) ?? 0;
+    if (!before && !ledger.written.has(word)) ledger.written.set(word, p);
+    if (before && n > before) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + n - before);
+  }
+}
+
+function noteTaken(ledger: Ledger, had: Map<string, number>, has: Map<string, number>, who: string): void {
+  for (const [word, n] of had) {
+    const left = has.get(word) ?? 0;
+    // one of several instances counts only for a word a device copied: else the rest are a fault
+    if (left === 0 || (left < n && ledger.copies.has(word))) takeOut(ledger, word, n - left, who);
+  }
+}
+
+/** One local write of `p` by `who`, from the device's text before it to its text after it (null: no file). */
+export function note(ledger: Ledger, p: string, before: string | null, after: string | null, who = ''): void {
+  const had = counted(before);
+  const has = counted(after);
+  noteAdded(ledger, p, had, has);
+  noteTaken(ledger, had, has, who);
+  for (const word of new Set([...had.keys(), ...has.keys()])) {
+    if ((ledger.removals.get(word) ?? 0) > (ledger.copies.get(word) ?? 0)) ledger.removed.add(word);
+    else ledger.removed.delete(word);
+  }
 }
 
 export interface Counts {
@@ -77,8 +116,8 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   const duplicated: Owed[] = [];
   for (const [word, p] of ledger.written) {
     const times = pages.get(p)?.get(word) ?? 0;
-    // a removed word may come back, as a merge can bring it, but never twice over
-    if (times > 1) duplicated.push({ token: word, path: p });
+    // a removed word may come back, as a merge can bring it, but never more often than devices made it stand
+    if (times > 1 + (ledger.copies.get(word) ?? 0)) duplicated.push({ token: word, path: p });
     if (ledger.removed.has(word)) continue;
     if (times > 0) {
       counts.onPage += 1;

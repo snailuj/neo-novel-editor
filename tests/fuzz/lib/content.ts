@@ -1,5 +1,6 @@
 // The files a history writes, and one random edit of one of them. Every word an edit puts in
-// is new, so each can be traced.
+// is new, so each can be traced; a copied block alone makes its words stand twice.
+import { wordsIn } from './oracle.ts';
 import type { Rng } from './rng.ts';
 
 export const PATHS = [
@@ -114,12 +115,69 @@ function addItem(rng: Rng, blocks: Block[], mint: Mint): string | null {
   return `insert li ${item} in ${blocks[at].kind} block ${at}`;
 }
 
+/** What a shift does with whole blocks: moves one, swaps two, or copies one to another place. */
+export type Shift = 'move' | 'swap' | 'copy';
+/** `moved`: the words of each block that was moved or copied. */
+export interface Shifted { name: string; moved: string[][] }
+
+const wordsOf = (b: Block) => wordsIn(blockHtml(b));
+/** Where the blocks that hold words are: a blank one moved about would leave no trace. */
+const wordy = (blocks: Block[]) => blocks.flatMap((b, i) => (wordsOf(b).length ? [i] : []));
+
+/** Changes `blocks` in place; null when there are too few blocks with words. */
+function shiftBlocks(rng: Rng, blocks: Block[], how: Shift): Shifted | null {
+  const at = wordy(blocks);
+  if (at.length < (how === 'copy' ? 1 : 2)) return null;
+  const from = rng.pick(at);
+  const name = `${how} ${blocks[from].kind} block ${from}`;
+  const moved = [wordsOf(blocks[from])];
+  if (how === 'copy') {
+    const to = rng.int(blocks.length + 1);
+    blocks.splice(to, 0, structuredClone(blocks[from]));
+    return { name: `${name} to ${to}`, moved };
+  }
+  // the other block has words too, so the order of words changes
+  const to = rng.pick(at.filter((i) => i !== from));
+  if (how === 'swap') {
+    moved.push(wordsOf(blocks[to]));
+    [blocks[from], blocks[to]] = [blocks[to], blocks[from]];
+    return { name: `${name} with ${to}`, moved };
+  }
+  blocks.splice(to, 0, ...blocks.splice(from, 1));
+  return { name: `${name} to ${to}`, moved };
+}
+
+export function shift(rng: Rng, p: string, before: string, how: Shift): (Edit & Shifted) | null {
+  const codec = blockCodec(p);
+  const blocks = codec.read(before);
+  const made = shiftBlocks(rng, blocks, how);
+  return made && { ...made, after: codec.write(blocks) };
+}
+
+/** Adds paragraphs until `n` blocks hold words. */
+export function withBlocks(rng: Rng, p: string, before: string, n: number, mint: Mint): Edit {
+  const codec = blockCodec(p);
+  const blocks = codec.read(before);
+  const kind = p.endsWith('.html') ? 'p' : 'line';
+  let added = 0;
+  while (wordy(blocks).length < n) {
+    blocks.splice(rng.int(blocks.length + 1), 0, { kind, items: [phrase(rng, mint)] });
+    added += 1;
+  }
+  return { name: `add ${added} paragraphs`, after: codec.write(blocks) };
+}
+
 /** A page can gain a blank paragraph, as a press of Enter leaves one; a text file cannot. */
 function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
   const codec = blockCodec(p);
   const blocks = codec.read(before);
   const blank = p.endsWith('.html') ? 6 : 0;
-  const kind = blocks.length === 0 ? 'insert' : rng.weighted({ insert: 30, blank, item: 6, append: 42, cut: 20 });
+  const kind = blocks.length === 0 ? 'insert' : rng.weighted({ insert: 30, blank, item: 6, append: 42, cut: 20, move: 6, swap: 4, copy: 4 });
+  if (kind === 'move' || kind === 'swap' || kind === 'copy') {
+    // too few blocks to shift: a block is added instead
+    const made = shiftBlocks(rng, blocks, kind) ?? { name: addBlock(rng, p, blocks, newBlock(rng, p, mint)) };
+    return { name: made.name, after: codec.write(blocks) };
+  }
   if (kind === 'blank') return { name: addBlock(rng, p, blocks, { kind: 'p', items: [BLANK] }), after: codec.write(blocks) };
   if (kind === 'item') {
     const name = addItem(rng, blocks, mint);
@@ -199,4 +257,13 @@ export function edit(rng: Rng, p: string, before: string | null, mint: Mint): Ed
   if (before === null) return create(rng, p, mint);
   if (rng.chance(0.06)) return { name: 'delete file', after: null };
   return isJson(p, before) ? editFields(rng, before, mint) : editBlocks(rng, p, before, mint);
+}
+
+/** The words of each block that holds any, in the order the file has them. */
+export const wordBlocks = (p: string, text: string): string[][] => blockCodec(p).read(text).map(wordsOf).filter((w) => w.length);
+
+/** Which unit, counted as `unitCount` counts them, holds `word`; -1 when none does. */
+export function unitHolding(p: string, text: string, word: string): number {
+  const blocks = blockCodec(p).read(text);
+  return spots(blocks).findIndex(({ block, item }) => wordsIn(blocks[block].items[item]).includes(word));
 }
