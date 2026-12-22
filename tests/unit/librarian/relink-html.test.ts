@@ -321,6 +321,22 @@ test('a link whose words no typed link can hold is reported, and the run goes on
   }
 });
 
+// In its place a typed link must read as itself: what was typed beside it would otherwise take it in.
+test('a link that brackets typed beside it would take in is reported, and the run goes on', () => {
+  const rename = mapped({ Gate: swap('Sea Door') });
+  for (const before of ['[[', '[[ a stray ', '[', '!']) {
+    const words = `<p>${before}<a href="Gate.html">Gate</a></p>`;
+    const got = body(`${words}\n<p>[[Gate]]</p>`, rename);
+    assert.equal(got.text, `${words}\n<p>[[Sea Door]]</p>`, before);
+    assert.deepEqual(got.notes, ['lore/X.html:5: not rewritten: <a href="Gate.html"> cannot be written as a typed link; edit it by hand'], before);
+  }
+  // one that closes nothing and opens nothing around it is no hindrance
+  assert.equal(body('<p>]] <a href="Gate.html">Gate</a> [[</p>', rename).text, '<p>]] [[Sea Door]] [[</p>');
+  assert.equal(body('<p>[[Tide]] <a href="Gate.html">Gate</a></p>', rename).text, '<p>[[Tide]] [[Sea Door]]</p>');
+  // nor is one typed in the paragraph before
+  assert.equal(body('<p>[[</p>\n<p><a href="Gate.html">Gate</a></p>', rename).text, '<p>[[</p>\n<p>[[Sea Door]]</p>');
+});
+
 test('a rename reaches the topics, as a link or as a name', () => {
   const rename = mapped({ Gate: swap('Storm Gate', 'the Gate'), Quay: { name: 'Jetty', pipe: true } });
   const got = topics('<meta name="topics" content="[[Gate]]">\n<meta name="topics" content="[[Quay]]">\n<link rel="topic" href="Gate.html">\n<link rel="topic" href="Quay.html">\n', rename);

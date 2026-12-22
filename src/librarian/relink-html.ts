@@ -474,6 +474,13 @@ function ledTo(work: Work, tag: string, attrsFrom: number, { href }: Missing, pa
 /** Whether a typed link reads back as one, from end to end: its words hold no `]`, line end, link, block or tag left open. */
 const readsBack = (form: string) => typedLinks(form).some((t) => t.at === 0 && t.end === form.length && t.stuck === null);
 
+/** Whether a `[[`, `[` or `!` typed before `at` in its block would take a typed link put there into another. */
+function takenIn(html: string, at: number, form: string): boolean {
+  const block = noteBlocks(html).find((b) => b.start <= at && at < b.end);
+  const before = textWithPlaces(html, block?.start ?? at, at, elements(html, new Set(['code', 'pre']))).text;
+  return [...(before + textOf(form)).matchAll(WIKILINK)].some((m) => m.index < before.length && m.index + m[0].length > before.length);
+}
+
 /** An <a> to a page a map names but nobody has made: the typed link it becomes, or null. */
 function backToTyped(work: Work, a: Element, link: Missing, target: Target, words: string): Pending | null {
   const inCode = elements(work.html, new Set(['code', 'pre'])).some((e) => a.at >= e.inner && a.at < e.close);
@@ -482,7 +489,7 @@ function backToTyped(work: Work, a: Element, link: Missing, target: Target, word
   const name = target.name + link.anchor;
   const form = typedForm('', name, next, true);
   // a link with no words would come to show its name
-  if (inCode || inBrackets || !textOf(next).trim() || next.includes('[[') || !readsBack(form)) return null;
+  if (inCode || inBrackets || !textOf(next).trim() || next.includes('[[') || !readsBack(form) || takenIn(work.html, a.at, form)) return null;
   return { at: a.at, end: a.end, next: form, renames: wordsChange(words, next), where: 'body' };
 }
 
