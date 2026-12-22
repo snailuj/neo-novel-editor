@@ -23,7 +23,7 @@
 import {
   FrontmatterError, FrontmatterIntegrityError, isMapping, loadYaml, locateFrontmatter, split, terminator,
 } from './frontmatter.ts';
-import { type Occurrence, key, occurrences } from './links.ts';
+import { type Occurrence, key, occurrences, pageName } from './links.ts';
 import { getLogger } from './log.ts';
 import { PageIndex } from './page-index.ts';
 import { PyDate, pyLstrip, pyStrip, splitlines } from './py.ts';
@@ -37,11 +37,6 @@ const TOPIC_PREFIX = /^(\s*-\s*)/u;
 
 function nfc(s: string): string {
   return s.normalize('NFC');
-}
-
-function basename(relpath: string): string {
-  const name = relpath.slice(relpath.lastIndexOf('/') + 1);
-  return name.endsWith('.md') ? name.slice(0, -3) : name;
 }
 
 /** Where a mapped name goes, and whether the written name stays as display. */
@@ -95,7 +90,7 @@ export function rewriteLink(o: Occurrence, index: PageIndex, mapping: LinkMap, m
   if (page === null || zoneOf(page.relpath, layout) !== 'librarian') return null;
   let display = o.display;
   if (o.where === 'body' && !display) display = pipe + rendered(o);
-  return `${o.embed}[[${basename(page.relpath)}${o.anchor}${display}]]`;
+  return `${o.embed}[[${pageName(page.relpath)}${o.anchor}${display}]]`;
 }
 
 /**
@@ -340,7 +335,7 @@ export function validateMap(mapping: LinkMap, index: PageIndex): { errors: strin
   const notes: string[] = [];
   for (const [old, target] of mapping) {
     const page = index.resolve(old);
-    if (page !== null && key(basename(page.relpath)) === key(old)) {
+    if (page !== null && key(pageName(page.relpath)) === key(old)) {
       errors.push(`map: '${old}' is still a live basename (${page.relpath}) -- git mv first`);
     }
     if (old === target.name) errors.push(`map: '${old}' maps to itself`);
