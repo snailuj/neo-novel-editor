@@ -504,3 +504,25 @@ test('twin: nothing was typed in it, or the other device had no list to send', l
   await clean(deletedAfterTyping({ typed: false, ownList: true }), null);
   await clean(deletedAfterTyping({ typed: true, ownList: false }), null);
 });
+
+/** A deletes a chapter B has written in unheard, with book.json held by another program or not; B's words come, and then the next flush saves the list. */
+const deletedListRefused = (refused: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  await sharedBook(run, A, 'book-a', 2);
+  const w = reopen(run, A, 'book-a')!;
+  await typesIn(-1)(run, w);
+  const p = pages(w).at(-1)!;
+  const lock = refused ? lockFile(fileOf(A, 'book-a/book.json'), 'EBUSY') : null;
+  await deletes(w);
+  lock?.release();
+  assert.equal(readText(fileOf(A, p)) !== null, refused, 'whether the file stayed');
+  await tick(run, B);
+  await tick(run, A);
+  await savePlace(w);
+  await settle(run);
+};
+// app/vim.js:420 throws when book.json is refused, so the file is never deleted: the next flush lets the chapter go by its list alone, and what has come into the file since is kept nowhere else
+test('Refused-Delete-Hides-Their-Words: the list of a delete is refused once, and the other device\'s words in the chapter are in no list on either', limit, () =>
+  fails(['Hidden-Words'], deletedListRefused(true), null));
+test('twin: the disk took the list', limit, () => clean(deletedListRefused(false), null));
