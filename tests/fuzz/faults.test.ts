@@ -153,7 +153,9 @@ test('a refusal from between device and server is read as the client reads it, a
     link.fault = { kind: 'proxy', after: 0, on, answer: { status, body } };
     return call();
   };
-  assert.deepEqual(await meet(429, HTML, 'put', () => put(remote)), { ok: false, status: 429, code: 'unknown' });
+  assert.deepEqual(await meet(403, HTML, 'put', () => put(remote)), { ok: false, status: 403, code: 'unknown' });
+  // told to wait: that is about every call, and no answer to this one
+  await assert.rejects(meet(429, HTML, 'put', () => put(remote)), { name: 'SyncOffline', message: /429/ });
   assert.deepEqual(await meet(401, '{"message":"sign in"}', 'remove', () => remote.remove('a.md', 'v1')), { ok: false, status: 401, code: 'unknown', message: 'sign in' });
   // an op is refused only in the library server's own words, which no 403 is
   await assert.rejects(meet(403, '{"code":"denied","message":"by policy"}', 'op', () => remote.op('marks.add', {})), { name: 'SyncOffline', message: /403/ });
@@ -161,7 +163,7 @@ test('a refusal from between device and server is read as the client reads it, a
     link.fault = { kind: 'proxy', after: 0, answer: { status: 408, body: '' } };
     await assert.rejects(name === 'get' ? remote.get('a.md') : name === 'changes' ? remote.changes(0) : remote.state(), { name: 'SyncOffline', message: /408/ });
   }
-  assert.deepEqual([calls, tally.proxied, tally.realOffline, tally.stale], [[], 6, [], 0]);
+  assert.deepEqual([calls, tally.proxied, tally.realOffline, tally.stale], [[], 7, [], 0]);
   await put(remote);
   assert.deepEqual(calls, ['put'], 'once: the next call reaches the server');
 });

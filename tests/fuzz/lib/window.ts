@@ -33,8 +33,13 @@ export interface Win {
   known: Set<string>;
   /** The list and the rest of the book as it last knew them on disk. */
   savedOrder: string[]; savedSig: string;
+  /** The book.json it last took from the disk, which goes with each write of it (app/core.js tookMeta). */
+  taken: { key: string; text: string };
   undo: Snap[];
 }
+
+let takings = 0;
+const took = (meta: Book) => ({ key: `taken-${++takings}`, text: JSON.stringify(meta) });
 
 const BLANK = '<p><br></p>';
 /** The store's own lines on what a stale window meets; anything else it logs is a problem. */
@@ -75,7 +80,7 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   if (!meta) return null;
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, diskText(d, chapterPath(book, id)) ?? '']));
   const disk: Pages = new Map([...pages].filter(([id]) => diskText(d, chapterPath(book, id)) !== null));
-  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, readNow(run.gone, chapterPath(book, id))])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
+  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, readNow(run.gone, chapterPath(book, id))])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), taken: took(meta), undo: [] };
 }
 
 export type Windows = Map<string, Win>;
@@ -116,9 +121,10 @@ export async function saveMeta(w: Win, again = false): Promise<boolean> {
   for (const c of w.meta.chapterOrder) w.known.add(c);
   const sig = sigOf(w.meta);
   const order = [...w.meta.chapterOrder];
+  w.savedOrder = [...new Set([...w.savedOrder, ...order])];
   noteUnseen(w, `${w.book}/book.json`, JSON.stringify(w.meta), 'saved');
   await introduce(w);
-  const stamp = await w.store.writeBookMeta(w.book, w.meta as never, [...w.known]);
+  const stamp = await w.store.writeBookMeta(w.book, w.meta as never, [...w.known], w.taken as never);
   if (typeof stamp === 'object' && stamp && 'unseen' in stamp) {
     if (again) return false;
     await look(w);
@@ -195,12 +201,12 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
   const mine = sigOf(w.meta) !== w.savedSig;
   const [theirRemoved, myRemoved] = [new Set(theirs.removedChapters ?? []), new Set(w.meta.removedChapters ?? [])];
   const order = mine ? [...w.meta.chapterOrder] : theirs.chapterOrder.filter((c) => !(myRemoved.has(c) && !w.pages.has(c) && !hasWords(incoming.get(c))));
-  if (mine) keepIn(order, theirs.chapterOrder, (id) => hasWords(incoming.get(id)));
+  if (mine) keepIn(order, theirs.chapterOrder, (id) => hasWords(incoming.get(id)) && !(w.savedOrder.includes(id) && myRemoved.has(id)));
   else keepIn(order, w.meta.chapterOrder, (id) => hasWords(w.pages.get(id)) && !theirRemoved.has(id) && onDisk.has(id));
   if (mine && order.length === w.meta.chapterOrder.length) return;
   for (const [id, html] of incoming) if (order.includes(id)) takeIn(w, id, html);
   const removed = (mine ? [...new Set([...myRemoved, ...theirRemoved])] : theirs.removedChapters ?? []).filter((c) => !order.includes(c));
-  if (!mine) { w.savedSig = sigOf(theirs); w.savedOrder = [...theirs.chapterOrder]; }
+  if (!mine) { w.savedSig = sigOf(theirs); w.savedOrder = [...theirs.chapterOrder]; w.taken = took(theirs); }
   w.meta = { ...(mine ? w.meta : theirs), chapterOrder: order };
   if (removed.length) w.meta.removedChapters = removed; else delete w.meta.removedChapters;
   // a snapshot of the old structure must not go over the new one
@@ -276,6 +282,13 @@ export async function split(w: Win, id: string, [stays, goes]: [string, string])
   return made;
 }
 
+/**
+ * app/saving.js deleteChapterFile, :264: the store hears what the window knows the file to hold. The app
+ * names savedHTML as well, which differs from diskKnown only while a save is on its way; here
+ * each save has landed before the next thing is done, so the two are always one text.
+ */
+const deleteFile = (w: Win, id: string) => w.store.deleteChapter(w.book, id, w.disk.has(id) ? [w.disk.get(id)!] : []);
+
 /** What leaves the window with a chapter. */
 function dropChapter(w: Win, id: string): void {
   noteUnseen(w, pathOf(w, id), w.pages.get(id)!, 'deleted');
@@ -300,7 +313,7 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   await saveMeta(w);
   // listed again by the look of a save held back, it is doubled by that, whoever wrote in it
   if (changed !== null && !w.meta.chapterOrder.includes(id)) snap.covers = cover(w.run.limits, 'Merge-Of-A-Changed-Chapter-Doubles', changed);
-  await w.store.deleteChapter(w.book, id);
+  await deleteFile(w, id);
 }
 
 /** app/vim.js deleteChapterQuiet, :396: the list lets go of the chapter before its file goes. */
@@ -311,7 +324,7 @@ export async function deleteChapter(w: Win, id: string): Promise<void> {
   w.run.removed.set(pathOf(w, id), text);
   dropChapter(w, id);
   await saveMeta(w);
-  await w.store.deleteChapter(w.book, id);
+  await deleteFile(w, id);
 }
 
 /** The pages an undo puts back, and the ones whose later writing goes to Darlings (app/undo.js, :181-197). */

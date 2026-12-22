@@ -6,7 +6,7 @@ import { openWorld } from './world.ts';
 const FILE = 'wiki/Harbour.html';
 const page = (...paragraphs: string[]) => Buffer.from(paragraphs.map((p) => `<p>${p}</p>`).join(''));
 
-/** Two saves on one base, in paragraphs apart: is the second merged, and are the ids of saves heard? */
+/** Two saves on one base, in paragraphs apart: is the second merged? And is a save sent again by its id known, when others have been taken since? */
 async function ask(): Promise<{ merges: boolean; hearsIds: boolean }> {
   const world = await openWorld();
   try {
@@ -18,7 +18,8 @@ async function ask(): Promise<{ merges: boolean; hearsIds: boolean }> {
     if (!first.ok) throw new Error(`harness: the server took no save on its own version: ${JSON.stringify(first)}`);
     const stale = await remote.put(FILE, page(...units.slice(0, -1), 'five more'), base.version, 'asks-3');
     if (!stale.ok && stale.code !== 'stale') throw new Error(`harness: a stale save was answered ${JSON.stringify(stale)}`);
-    return { merges: stale.ok && stale.merged === true, hearsIds: first.knowsIds === true };
+    const again = await remote.put(FILE, page(...units), null, 'asks-1');
+    return { merges: stale.ok && stale.merged === true, hearsIds: again.ok };
   } finally { await world.close(); }
 }
 

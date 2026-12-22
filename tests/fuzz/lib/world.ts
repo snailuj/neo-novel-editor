@@ -68,7 +68,7 @@ function markRefusedOps(sync: Sync, byOp: Set<string>): void {
   const release = sync.release.bind(sync);
   sync.release = async (touched, server, refused) => {
     if (refused !== null) for (const t of touched) byOp.add(t.path);
-    try { await release(touched, server, refused); } finally { byOp.clear(); }
+    try { return await release(touched, server, refused); } finally { byOp.clear(); }
   };
 }
 
@@ -207,14 +207,10 @@ export interface World {
 /** `saveIds` false: the server is one from before the save ids, which hears none. */
 export interface WorldOptions { saveIds?: boolean }
 
-/** The server as one from before the save ids: it hears none, and its answers name no `sent`, by which a device knows it has them. */
+/** The server as one from before the save ids: it hears none. */
 const withoutIds = (r: Remote): Remote => ({
   ...r,
-  async put(p, bytes, base) {
-    const out = await r.put(p, bytes, base);
-    if (out.ok) delete out.knowsIds;
-    return out;
-  },
+  put: (p, bytes, base) => r.put(p, bytes, base),
 });
 
 export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
