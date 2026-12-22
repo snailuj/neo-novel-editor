@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
 import { halves } from './lib/content.ts';
-import { cameBack, newGone, owedFaults, wrote } from './lib/gone.ts';
+import { cameBack, newGone, owedFaults, remoteMerged, wrote } from './lib/gone.ts';
 import { classify, listFaults, moveWords, newLedger, note, type Files } from './lib/oracle.ts';
 import { clean, type Script } from './lib/play.ts';
 import { fileOf, readText } from './lib/run.ts';
@@ -54,6 +54,15 @@ test('a chapter the other device had changed unheard is not deleted for good', (
   wrote(gone, C1, 'B', 'edit');
   wrote(gone, C1, 'A', 'delete');
   assert.deepEqual(cameBack(gone, 1, files({ [C1]: '', 'b/book.json': book(['c1']) })), []);
+});
+
+test('a chapter the remote\'s writer deleted has to stay out only once the server has merged that', () => {
+  const gone = newGone();
+  wrote(gone, C1, 'O', 'delete');
+  const back = files({ [C1]: '', 'b/book.json': book(['c1']) });
+  assert.deepEqual(cameBack(gone, 1, back), []);
+  remoteMerged(gone);
+  assert.deepEqual(cameBack(gone, 2, back).map((v) => v.split(' ')[0]), ['Deleted-Chapter-Back']);
 });
 
 test('the file an undone split leaves may be in no list only while the list names it as taken out', () => {

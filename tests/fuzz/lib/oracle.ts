@@ -18,6 +18,8 @@ export interface Ledger {
   removed: Set<string>;
   /** How many more times than once a word was made to stand, by copying it. */
   copies: Map<string, number>;
+  /** Words the remote's writer copied: one may stand in the remote alone, as long as the server has not merged it. */
+  copiedInOrigin: Set<string>;
   /** How many instances of a word were taken out of a copy, over all writes. */
   removals: Map<string, number>;
   /** Words that went from one chapter to another: `written` names where each is now. */
@@ -26,7 +28,7 @@ export interface Ledger {
   removedBy: Map<string, Set<string>>;
 }
 
-export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), removals: new Map(), moved: new Set(), removedBy: new Map() });
+export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), copiedInOrigin: new Set(), removals: new Map(), moved: new Set(), removedBy: new Map() });
 
 function counted(text: string | null): Map<string, number> {
   const out = new Map<string, number>();
@@ -41,11 +43,13 @@ function takeOut(ledger: Ledger, word: string, less: number, who: string): void 
 }
 
 /** New words are written; more instances of an old one are copies. */
-function noteAdded(ledger: Ledger, p: string, had: Map<string, number>, has: Map<string, number>): void {
+function noteAdded(ledger: Ledger, p: string, had: Map<string, number>, has: Map<string, number>, who: string): void {
   for (const [word, n] of has) {
     const before = had.get(word) ?? 0;
     if (!before && !ledger.written.has(word)) ledger.written.set(word, p);
-    if (before && n > before) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + n - before);
+    if (!before || n <= before) continue;
+    ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + n - before);
+    if (who === 'O') ledger.copiedInOrigin.add(word);
   }
 }
 
@@ -72,7 +76,7 @@ function notePutBack(ledger: Ledger, had: Map<string, number>, has: Map<string, 
 export function note(ledger: Ledger, p: string, before: string | null, after: string | null, who = '', back = false): void {
   const had = counted(before);
   const has = counted(after);
-  noteAdded(ledger, p, had, has);
+  noteAdded(ledger, p, had, has, who);
   notePutBack(ledger, back ? new Map() : had, has);
   noteTaken(ledger, had, has, who);
   for (const word of new Set([...had.keys(), ...has.keys()])) {
@@ -113,7 +117,7 @@ export function settleLedger(ledger: Ledger, server: Files): void {
 export interface Counts {
   written: number; removed: number;
   onPage: number; keptOnServer: number; keptOnDeviceOnly: number; lost: number;
-  /** The other writer's words that only the server's remote holds: not merged into the server. */
+  /** Words the other writer wrote or copied that only the server's remote holds: not merged into the server. */
   keptInOrigin: number;
   /** Of keptOnServer: words whose only server copy is the text a mark quotes, not anything kept for the author. */
   anchorOnly: number;
@@ -180,6 +184,8 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   const unquotedWords = serverWords(server, ['anchor']);
   const onDevice = union(kept);
   const onRemote = union([origin]);
+  // out of a remote not merged yet, no word is lost
+  const inOrigin = (word: string) => onRemote.has(word) && (isOthers(word) || ledger.copiedInOrigin.has(word));
   const inBooks = ledger.moved.size ? inListedChapters(pages, server) : new Map<string, number>();
   // a word that changed chapters may have been left behind in the one it came from
   const standing = (word: string, times: number) => (ledger.moved.has(word) ? Math.max(times, inBooks.get(word) ?? 0) : times);
@@ -198,7 +204,7 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
     } else if (anywhere.has(word)) {
       counts.keptOnServer += 1;
       if (!unquotedWords.has(word)) counts.anchorOnly += 1;
-    } else if (isOthers(word) && onRemote.has(word)) {
+    } else if (inOrigin(word)) {
       counts.keptInOrigin += 1;
     } else if (onDevice.has(word)) {
       counts.keptOnDeviceOnly += 1;

@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { classify, newLedger, note } from './lib/oracle.ts';
-import { createFile, newRun, type Run } from './lib/run.ts';
+import { change, createFile, detail, newRun, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
+import { addChapter, sharedBook } from './lib/steps-list.ts';
 import { endStuck, stepOrigin, stepStuck, stepSync } from './lib/steps-git.ts';
 
 async function withRun(seed: number, body: (run: Run) => Promise<void>) {
@@ -43,6 +44,39 @@ test('a word of the other writer that only the remote holds is kept there, a dev
   assert.equal(verdict.counts.keptInOrigin, 1);
   assert.deepEqual(verdict.lost, [{ token: 'wA2c', path: 'notes.md' }]);
   assert.deepEqual(classify(ledger, new Map(), []).lost.map((l) => l.token), ['wO1b', 'wA2c']);
+});
+
+test('a device\'s word the other writer copied is kept in the remote, not lost, once the device takes its own out', () => {
+  const after = (who: string, origin: string) => {
+    const ledger = newLedger();
+    note(ledger, 'notes.md', null, 'wA1b', 'A');
+    note(ledger, 'notes.md', 'wA1b', 'wA1b wA1b', who);
+    note(ledger, 'notes.md', 'wA1b', '', 'A');
+    const { counts, lost } = classify(ledger, new Map([['notes.md', Buffer.from('')]]), [], new Map([['notes.md', Buffer.from(origin)]]));
+    return [counts.keptInOrigin, lost.length];
+  };
+  assert.deepEqual(after('O', 'wA1b wA1b'), [1, 0]);
+  assert.deepEqual(after('B', 'wA1b wA1b'), [0, 1], 'a device\'s copy is owed on the server');
+  assert.deepEqual(after('O', ''), [0, 1], 'nor is it in the remote');
+});
+
+test('a chapter the other writer deleted stands while the server cannot merge that, and is gone once it has', async () => {
+  for (const conflict of [true, false]) {
+    await withRun(4, async (run) => {
+      const { A } = run.world.devices;
+      run.steps.push('1. both have a book');
+      const [p] = await sharedBook(run, A, 'book-a', 2);
+      await settle(run);
+      const library = run.world.origin.pull();
+      detail(run, change(run, path.join(library, ...p.split('/')), p, 'O', () => ({ name: 'delete file', after: null })));
+      assert.ok(run.world.origin.push());
+      if (conflict) await addChapter(run, A, 'book-a');
+      await settle(run);
+      assert.equal(run.world.syncStatus().state, conflict ? 'conflict' : 'ok', run.steps.join('\n'));
+      assert.equal((await run.world.serverFiles()).has(p), conflict);
+      assert.deepEqual(failures(run), []);
+    });
+  }
 });
 
 for (const mode of ['abort-fails', 'by-hand'] as const) {

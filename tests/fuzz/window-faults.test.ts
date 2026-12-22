@@ -117,6 +117,21 @@ test('Merge-Of-A-Changed-Chapter-Doubles, a known limit: the other device has wr
 test('a known limit holds when all copies have met since, and only the window has not looked', limit, () =>
   limited(SPLIT, story({ theirs: async (run, w) => { await typesIn(-1)(run, w); await rest(run); }, pulled: true, mine: splits })));
 
+test('a known limit holds when the window was opened before the words came, and all copies have met since', limit, () =>
+  limited(SPLIT, story({ theirs: typesIn(-1), pulled: false, reopens: true, mine: async (w) => { await rest(w.run); await splits(w); } })));
+
+// the same cause a moment later: the limit covers only what had been written when the window acted, so this fails, and says what to look at
+test('a chapter written in by the other device just after it was split fails, and the violation says so', limit, async () => {
+  const out = await doubled(() => 'w[A-Z0-9]+[a-z]', story({ pulled: false, mine: async (w) => {
+    const { B } = w.run.world.devices;
+    await splits(w);
+    await adds(w.run, B, pages(w).at(-2)!);
+    await tick(w.run, B);
+  } }));
+  assert.match(out.said, /\(B wrote in \S+ after it was split or merged at step \d+\)/);
+  assert.deepEqual(out.limits, []);
+});
+
 test('a known limit holds when the window was opened after the other device wrote, still unheard', limit, () =>
   limited(SPLIT, story({ theirs: async (run, w) => { await typesIn(-1)(run, w); }, pulled: false, reopens: true, mine: splits })));
 

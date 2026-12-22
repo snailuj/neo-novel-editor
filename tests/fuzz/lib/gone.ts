@@ -44,14 +44,20 @@ export function allAlike(gone: Gone, { origin }: { origin: boolean }): void {
   }
 }
 
+const MERGED = 'O, merged into the server';
+/** The server has all the remote holds: what its writer deleted is gone here too. */
+export function remoteMerged(gone: Gone): void {
+  for (const [p, who] of gone.deleted) if (who === 'O') gone.deleted.set(p, MERGED);
+}
+
 /** The faults that are none: a file an undone split left, which its list names as taken out. */
 export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): ListFault[] => faults.filter((f) =>
   !(f.name === 'Unlisted-Chapter' && gone.undone.has(`${f.book}/chapters/${f.chapter}.html`) && removedIn(server, f.book).includes(f.chapter)));
 
-/** The chapters that came back into a list by themselves; each is told of once. */
+/** The chapters that came back into a list by themselves; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
 export function cameBack(gone: Gone, step: number, server: Files): string[] {
   const back = [
-    ...[...gone.deleted].map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
+    ...[...gone.deleted].filter(([, who]) => who !== 'O').map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
     ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was left by a split that was undone' })),
   ];
   return back.flatMap(({ p, name, why }) => {

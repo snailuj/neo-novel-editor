@@ -14,6 +14,8 @@ export interface Limited { name: LimitName; words: string[]; was: Map<string, Li
 export interface Limits {
   /** The words covered since the last settle, each by the last action on it. */
   marks: Map<string, Limited>;
+  /** Each split or merge no limit covers since the last settle: what stands twice may still be told apart by it. */
+  uncovered: { p: string; words: ReadonlySet<string>; writes: number; other: string; step: number }[];
   /** The words found doubled under a limit, by which action, and how many times too many they stood then. */
   held: Map<string, { action: Limited; excess: number }>;
   /** Every word that was ever found so. */
@@ -21,23 +23,27 @@ export interface Limits {
 }
 
 export const newLimits = (): Limits => ({
-  marks: new Map(), held: new Map(),
+  marks: new Map(), uncovered: [], held: new Map(),
   found: { 'Split-Of-A-Changed-Chapter-Doubles': new Set(), 'Merge-Of-A-Changed-Chapter-Doubles': new Set() },
 });
 
-/** A page as a window holds it: read when `readAt` chapters had been written. */
-export interface Held { p: string; page: string; readAt: number; by: string }
+/** When a window read a page: how many chapters had been written, and who had written in this one with not every copy the same since. */
+export interface ReadAt { writes: number; apart: ReadonlySet<string> }
+export const readNow = (gone: Gone, p: string): ReadAt => ({ writes: gone.writes, apart: new Set(gone.writers.get(p)) });
+
+/** A page as the window of `by` holds it. */
+export interface Held { p: string; page: string; readAt?: ReadAt; by: string }
 /** The other device: its name, and its own file of the chapter. */
 export interface Other { name: string; file: string }
 
 /**
  * Whether the other device has written in the chapter and the page held lacks it: it wrote after
- * the page was read, or before that, unheard on this device, and the words show it.
+ * the page was read, or before that, unheard on this device then, and the words show it.
  */
 export function changedByOther(gone: Gone, ledger: Ledger, held: Held, other: Other): boolean {
-  if ((gone.edits.get(held.p)?.get(other.name) ?? 0) > held.readAt) return true;
+  if ((gone.edits.get(held.p)?.get(other.name) ?? 0) > (held.readAt?.writes ?? 0)) return true;
   const theirs = readText(other.file);
-  if (!gone.writers.get(held.p)?.has(other.name) || theirs === null) return false;
+  if (!(held.readAt?.apart ?? gone.writers.get(held.p))?.has(other.name) || theirs === null) return false;
   const [here, there] = [new Set(wordsIn(held.page)), new Set(wordsIn(theirs))];
   const tookOut = (word: string, who: string) => ledger.removedBy.get(word)?.has(who) ?? false;
   return [...there].some((w) => w.startsWith(`w${other.name}`) && !here.has(w) && !tookOut(w, held.by))
@@ -71,9 +77,16 @@ export function accounts(limits: Limits, word: string, excess: number): boolean 
   return true;
 }
 
+/** A hint for whoever traces a word doubled: the chapter it stood in was split or merged first and written in by the other device after, with no settle between. It excuses nothing. */
+export function writtenAfter({ uncovered }: Limits, gone: Gone, word: string): string | null {
+  const act = uncovered.find(({ p, words, writes, other }) => words.has(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
+  return act ? `${act.other} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
+}
+
 /** A settle is over: every copy has met, so no action before it can double anything more. `doubled` are the words that still stand twice. */
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
+  limits.uncovered = [];
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }
 

@@ -9,7 +9,7 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { wrote } from './gone.ts';
-import { changedByOther, cover, uncover, type Limited } from './limits.ts';
+import { changedByOther, cover, readNow, uncover, type Limited, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import type { Run } from './run.ts';
 import type { Device } from './world.ts';
@@ -25,8 +25,8 @@ export interface Win {
   meta: Book; pages: Pages;
   /** What it last knew each chapter's file to hold (app/saving.js diskKnown, :260), which a save tells the store. */
   disk: Pages;
-  /** How many chapter writes had been made when it last read each page off the disk. */
-  readAt: Map<string, number>;
+  /** When it last read each page off the disk. */
+  readAt: Map<string, ReadAt>;
   /** The chapters whose page is newer than the last save of it: a look at the disk leaves them alone, and their save meets what is there. */
   unsaved: Set<string>;
   /** Every chapter it has ever seen listed, which it tells the store with each save. */
@@ -75,7 +75,7 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   if (!meta) return null;
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, diskText(d, chapterPath(book, id)) ?? '']));
   const disk: Pages = new Map([...pages].filter(([id]) => diskText(d, chapterPath(book, id)) !== null));
-  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, run.gone.writes])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
+  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, readAt: new Map(meta.chapterOrder.map((id) => [id, readNow(run.gone, chapterPath(book, id))])), unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
 }
 
 export type Windows = Map<string, Win>;
@@ -158,7 +158,7 @@ export async function persist(w: Win, id: string, html: string): Promise<void> {
     const { conflict } = out;
     const kept = [...w.pages].some(([c, text]) => c !== id && text === conflict);
     if (wordsBeyond(conflict, html) && !kept) await keepTwin(w, id, conflict, html);
-    w.readAt.set(id, w.run.gone.writes);
+    w.readAt.set(id, readNow(w.run.gone, pathOf(w, id)));
     out = await w.store.writeChapter(w.book, id, html, conflict);
   }
   w.disk.set(id, html);
@@ -185,7 +185,7 @@ function keepIn(order: string[], other: string[], stays: (id: string) => boolean
 function takeIn(w: Win, id: string, html: string): void {
   w.pages.set(id, html);
   w.disk.set(id, html);
-  w.readAt.set(id, w.run.gone.writes);
+  w.readAt.set(id, readNow(w.run.gone, pathOf(w, id)));
 }
 
 const hasWords = (html: string | undefined) => wordsIn(html ?? '').length > 0;
@@ -243,7 +243,9 @@ function changedPage(w: Win, id: string): string | null {
   const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
   const file = path.join(other.root, ...p.split('/'));
-  return changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id) ?? 0, by: d.name }, { name: other.name, file }) ? page : null;
+  if (changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id), by: d.name }, { name: other.name, file })) return page;
+  run.limits.uncovered.push({ p, words: new Set(wordsIn(page)), writes: run.gone.writes, other: other.name, step: run.steps.length });
+  return null;
 }
 
 /** Types in a chapter: the page changes, and is saved after a pause. */
