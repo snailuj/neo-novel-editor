@@ -132,6 +132,56 @@ test('no filing drops a title of the note\'s own: it is kept with the old head',
     (err: Error) => err instanceof Refused && /inbox\/old-name\.html: line 3: .*title of its own and a tag wall.*by hand/.test(err.message));
 });
 
+// The commit gate refuses a filing whose legacy value is not what it took from the note, so none is planned.
+const KEPT = '<meta name="provenance.legacy_frontmatter" content="status: draft&#10;tags: [a &amp; b]">\n';
+
+test('a head that holds an old legacy value and nothing else keeps that value unchanged', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const got = plan({ note: html(PROSE, KEPT).replaceAll('\n', eol) });
+    assert.equal(legacyOf(got.text), 'status: draft\ntags: [a & b]', eol);
+    assert.equal(got.legacy_moved, true);
+  }
+});
+
+test('no filing adds to an old legacy value or drops what stands beside it: it is refused with the line', () => {
+  for (const note of [
+    html(PROSE, `${KEPT}<meta name="settle_hours" content="0">\n`),
+    html(PROSE, KEPT).replace('<title>old-name</title>', '<title>Ebb and flow</title>'),
+    html(PROSE, `${KEPT}${KEPT}`),
+  ]) {
+    assert.throws(() => plan({ note }),
+      (err: Error) => err instanceof Refused && /inbox\/old-name\.html: line 4: .*legacy_frontmatter.*by hand/.test(err.message), note);
+  }
+});
+
+test('a wall is moved only where the commit gate takes it as one: else it is refused with the line', () => {
+  for (const wall of [
+    '<p><strong>Status::</strong> draft</p>',
+    '<p>Type:: x</p>\n<p><em>#a</em></p>',
+    '<p><span class="t">#a</span></p>',
+  ]) {
+    assert.throws(() => plan({ note: html(`<h1>Log</h1>\n${wall}\n<p>Prose.</p>`) }),
+      (err: Error) => err instanceof Refused && /inbox\/old-name\.html: line 6: .*commit gate.*by hand/.test(err.message), wall);
+  }
+  // something between the heading and the wall
+  assert.throws(() => plan({ note: html('<h1>Log</h1>\n<hr>\n<p>#a</p>\n<p>Prose.</p>') }), /line 7: .*commit gate/);
+});
+
+test('what a wall takes out of the body is what the legacy value holds, but for newlines at its ends', () => {
+  const wall = '<p>Type:: x<br>\n#a <a href="../lore/Tides.html">Tides</a></p>';
+  for (const [after, held] of [
+    ['\n\n', wall],
+    ['\n   \n', `${wall}\n   `],
+    ['\n\n \t\n\n', `${wall}\n\n \t`],
+  ] as const) {
+    for (const eol of ['\n', '\r\n']) {
+      const got = plan({ note: html(`<h1>Log</h1>\n${wall}${after}<p>Prose.</p>`).replaceAll('\n', eol) });
+      assert.equal(legacyOf(got.text), held.replaceAll('\n', eol), JSON.stringify([after, eol]));
+      assert.equal(bodyOf(got.text), '<body>\n<h1>Log</h1>\n<p>Prose.</p>\n</body>\n'.replaceAll('\n', eol));
+    }
+  }
+});
+
 test('the old name becomes an alias unless the key is the same or another page holds it', () => {
   assert.deepEqual(plan().aliases_added, ['old-name']);
   assert.deepEqual(plan({}, 'writing/Old-Name.html').aliases_added, []);

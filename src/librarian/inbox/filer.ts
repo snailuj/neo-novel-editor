@@ -16,6 +16,7 @@ import { byCodePoint, pyRepr } from '../py.ts';
 import { type Scheme, startsWithAny } from '../scheme.ts';
 import { type Note, includeNote } from '../vault.ts';
 import { INBOX, MEDIA_MARKER_PREFIX, asPosix } from './clock.ts';
+import { gateTakesWall } from './patterns.ts';
 import { type View, type ViewInput, buildView, isEmpty, manifestState, secretsIn, topWall } from './facts.ts';
 
 /** The note cannot be filed as asked; nothing on disk has changed. */
@@ -164,13 +165,34 @@ function checkHead(html: string, tags: readonly PropertyTag[]): void {
     + 'which a new head would lose; file it by hand');
 }
 
-/** The wall's lines, and the blank ones after them, moved out of the body. */
-function withoutWall(html: string): Legacy {
+const lineOf = (html: string, at: number) => html.slice(0, at).split('\n').length;
+
+/**
+ * The wall's lines, and the blank ones after them, moved out of the body. The legacy value is
+ * all that leaves it, newlines at the ends aside: the commit gate compares the two byte for byte.
+ */
+function withoutWall(html: string, rel: string): Legacy {
   const wall = topWall('note.html', html);
   if (!wall) return { value: null, text: html };
   refuseUnless(wall.alone, 'the tag wall at the top of the body is not on lines of its own, so it cannot be moved; file it by hand');
-  const after = html.slice(wall.end).replace(/^(?:[ \t]*\r?\n)+/, '');
-  return { value: html.slice(wall.start, wall.end).replace(/\r?\n$/, ''), text: html.slice(0, wall.start) + after };
+  const end = wall.end + /^(?:[ \t]*\r?\n)*/.exec(html.slice(wall.end))![0].length;
+  const moved = html.slice(wall.start, end);
+  refuseUnless(gateTakesWall(html.slice(html.search(/<body\b/i), wall.start), moved), `${rel}: line ${lineOf(html, wall.start)}: the commit gate does not take `
+    + 'this tag wall as one (it takes paragraphs of #tags, [[links]] and `Key:: value` lines, with line breaks and links and no other markup, '
+    + 'right after the body tag or the first heading), so file it by hand');
+  return { value: moved.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, ''), text: html.slice(0, wall.start) + html.slice(end) };
+}
+
+/**
+ * A head that keeps an old legacy value: the gate takes a filing that leaves it as it was
+ * and adds nothing to it, so whatever else the head said would be lost.
+ */
+function keptLegacy(html: string, rel: string, tags: readonly PropertyTag[], title: Span | null): string | null {
+  const held = tags.find((t) => t.name === 'provenance' && t.sub === 'legacy_frontmatter');
+  if (!held) return null;
+  refuseUnless(tags.length === 1 && !title, `${rel}: line ${lineOf(html, held.at)}: the head keeps an old legacy_frontmatter beside other properties or `
+    + 'a title of its own, and the commit gate takes the old value unchanged with nothing added, so file it by hand');
+  return held.value;
 }
 
 /**
@@ -182,9 +204,9 @@ function splitLegacy(html: string, rel: string, names: readonly string[], eol: s
   checkHead(html, tags);
   const title = ownTitle(html, names);
   if (!tags.length) {
-    const wall = withoutWall(html);
+    const wall = withoutWall(html, rel);
     if (!title) return wall;
-    refuseUnless(wall.value === null, `${rel}: line ${html.slice(0, title.at).split('\n').length}: the note has a title of its own and a tag wall, `
+    refuseUnless(wall.value === null, `${rel}: line ${lineOf(html, title.at)}: the note has a title of its own and a tag wall, `
       + 'and the commit gate takes one legacy source per filing, so file it by hand');
     return { value: wholeLines(html, [title], eol), text: html };
   }
@@ -193,6 +215,8 @@ function splitLegacy(html: string, rel: string, names: readonly string[], eol: s
   const provenance = tags.filter((t) => t.name === 'provenance').map((t) => t.sub);
   refuseUnless(!provenance.includes('legacy_frontmatter') || provenance.every((s) => s === 'legacy_frontmatter'),
     'the note has a legacy_frontmatter and other provenance, so it was filed before');
+  const kept = keptLegacy(html, rel, tags, title);
+  if (kept !== null) return { value: kept, text: html };
   return { value: wholeLines(html, [...tags, ...(title ? [title] : [])].sort((a, b) => a.at - b.at), eol), text: html };
 }
 
