@@ -162,7 +162,8 @@ test('words kept in Unsaved/ are journalled to go up, and are no chapter of any 
 
 // Rule: a copy kept at quit that the chapter's save confirms before the next send never reaches the server;
 // one a send caught first is deleted there too, so no other device keeps it.
-for (const sentFirst of [false, true]) test(`an Unsaved/ copy removed when its chapter save lands ${sentFirst ? 'after a send is gone from the server too' : 'is never sent'}`, async (t) => {
+for (const sentFirst of [false, true]) {
+  test(`an Unsaved/ copy removed when its chapter save lands ${sentFirst ? 'after a send is gone from the server too' : 'is never sent'}`, async (t) => {
   const { startServer, tempHoard } = await import('../server/support.ts');
   const { createRemote } = await import('../../../src/store/sync/remote.ts');
   const { client } = await startServer(t, tempHoard(t));
@@ -185,4 +186,5 @@ for (const sentFirst of [false, true]) test(`an Unsaved/ copy removed when its c
   assert.deepEqual(live.filter((p: string) => p.startsWith('Unsaved/')), []);
   assert.deepEqual(sync.pending(), []);
   if (!sentFirst) assert.ok(!fs.readFileSync(path.join(h.dir, '.neo-sync', 'sync.log'), 'utf8').includes('sent Unsaved/'), 'nothing about the copy was sent');
-});
+  });
+}
