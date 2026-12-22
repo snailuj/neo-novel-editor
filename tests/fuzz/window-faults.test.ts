@@ -74,5 +74,8 @@ test('Split-Of-A-Changed-Chapter-Doubles: the other device has written in the ch
   for (const pulled of [true, false]) await fails(['Doubled-Words'], story({ theirs: typesIn(-1), pulled, mine: splits }), null);
 });
 
+test('Split-Of-A-Changed-Chapter-Doubles, and loses nothing when a chapter of the other device\'s holds the list\'s save back', limit, () =>
+  fails(['Doubled-Words'], story({ theirs: async (run, w) => { await typesIn(-1)(run, w); await addsAChapter(run); }, pulled: true, mine: splits }), null));
+
 test('Merge-Of-A-Changed-Chapter-Doubles: the other device has written, unheard, in the chapter that is run into the one above', limit, () =>
   fails(['Doubled-Words'], story({ theirs: typesIn(-1), pulled: false, mine: merges }), null));

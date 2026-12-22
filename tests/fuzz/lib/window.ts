@@ -24,6 +24,8 @@ export interface Win {
   meta: Book; pages: Pages;
   /** What it last knew each chapter's file to hold (app/saving.js diskKnown, :260), which a save tells the store. */
   disk: Pages;
+  /** The chapters whose page is newer than the last save of it: a look at the disk leaves them alone, and their save meets what is there. */
+  unsaved: Set<string>;
   /** Every chapter it has ever seen listed, which it tells the store with each save. */
   known: Set<string>;
   /** The list and the rest of the book as it last knew them on disk. */
@@ -70,7 +72,7 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   if (!meta) return null;
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, diskText(d, chapterPath(book, id)) ?? '']));
   const disk: Pages = new Map([...pages].filter(([id]) => diskText(d, chapterPath(book, id)) !== null));
-  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
+  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, unsaved: new Set(), known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
 }
 
 export type Windows = Map<string, Win>;
@@ -156,6 +158,7 @@ export async function persist(w: Win, id: string, html: string): Promise<void> {
     out = await w.store.writeChapter(w.book, id, html, conflict);
   }
   w.disk.set(id, html);
+  w.unsaved.delete(id);
 }
 
 async function readChapter(w: Win, id: string): Promise<string | null> {
@@ -202,7 +205,7 @@ export async function look(w: Win): Promise<void> {
   for (const id of read.chapterOrder) if (!w.pages.has(id)) incoming.set(id, await readChapter(w, id) ?? '');
   if (sigOf(read) !== w.savedSig) restructure(w, read, incoming, new Set(Object.keys(await w.store.chapterStamps(w.book))));
   for (const id of read.chapterOrder) w.known.add(id);
-  for (const id of w.meta.chapterOrder) {
+  for (const id of w.meta.chapterOrder.filter((c) => !w.unsaved.has(c))) {
     const disk = await readChapter(w, id);
     if (disk !== null && !(disk === '' && w.pages.get(id))) { w.pages.set(id, disk); w.disk.set(id, disk); }
   }
@@ -240,6 +243,7 @@ export async function split(w: Win, id: string, [stays, goes]: [string, string])
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, made));
   for (const c of [id, made]) wrote(w.run.gone, pathOf(w, c), w.d.name, 'edit');
   await persist(w, made, BLANK);
+  for (const [c, html] of [[id, stays], [made, goes]]) { w.pages.set(c, html); w.unsaved.add(c); }
   await saveMeta(w);
   await persist(w, made, goes);
   await persist(w, id, stays);
@@ -320,6 +324,7 @@ export async function undo(w: Win): Promise<Snap['label']> {
   // a file the undo does not list again stays where it is
   w.meta.chapterOrder = [...snap.order];
   w.pages = new Map([...pages].filter(([id]) => snap.order.includes(id)));
+  for (const id of snap.order) w.unsaved.add(id);
   for (const id of snap.order) await persist(w, id, pages.get(id) || BLANK);
   if (displaced.length) {
     const held = await w.store.readJSON(w.book, 'darlings', []) as unknown[];
