@@ -2,8 +2,10 @@
 // dropped connection) sends it again with the same key; the op then runs once, and the retry
 // gets the first answer. Answers are kept in `ops-keys.jsonl` in the state folder, one line
 // per key, appended and fsynced before the answer goes out, so they outlive a restart. Kept:
-// a value and a refusal (an ApiError under 500). Not kept: a server error, which a retry may
-// get past. A crash while the op runs leaves no line, so its retry runs the op again.
+// an answer a retry of the same op would meet again, a value or a refusal (an ApiError under
+// 500). Not kept, so the retry runs the op (see `isFinal`): a server error, and a refusal that
+// can pass with nothing about the op changing. A crash while the op runs leaves no line, so
+// its retry runs the op again.
 import { appendFile, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, writeFileDurable } from './durable.ts';
@@ -30,11 +32,26 @@ export interface OpKeys {
   close(): Promise<void>;
 }
 
-type Answer = { value: unknown } | { refusal: { code: string; status: number; message: string; extra: Record<string, unknown> } };
+export type Answer = { value: unknown } | { refusal: { code: string; status: number; message: string; extra: Record<string, unknown> } };
 interface Record_ { key: string; fp: string; at: number; answer: Answer }
 
 const FILE = 'ops-keys.jsonl';
 export const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+// Refusals that pass on their own: a job that ends (busy), a device write that a re-read takes
+// in (stale), a page the writer saves (held), a rebase that is cleared (rebase_in_progress, 503).
+const PASSING = new Set(['busy', 'stale', 'held', 'rebase_in_progress']);
+
+/**
+ * Whether `answer` is the op's last word, to be kept for its key. A refusal comes as an
+ * ApiError, or as an op's result `{ ok: false, reason }` (pages.write, pages.edit); either
+ * kind with a reason in PASSING is not.
+ */
+export function isFinal(answer: Answer): boolean {
+  if ('refusal' in answer) return answer.refusal.status < 500 && !PASSING.has(answer.refusal.code);
+  const result = (answer.value as { result?: unknown } | null)?.result as { ok?: unknown; reason?: unknown } | null | undefined;
+  return !(result?.ok === false && typeof result.reason === 'string' && PASSING.has(result.reason));
+}
 
 const reused = (key: string) => new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
 
@@ -139,6 +156,11 @@ export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
           if (!(err instanceof ApiError) || err.status >= 500) throw err;
           refusal = err;
           answer = { refusal: { code: err.code, status: err.status, message: err.message, extra: err.extra } };
+        }
+        if (!isFinal(answer)) {
+          log('info', 'ops.keys.not-kept', { key, refusal: 'refusal' in answer ? answer.refusal.code : (answer.value as { result: { reason: string } }).result.reason });
+          if (refusal) throw refusal;
+          return value as T;
         }
         const r: Record_ = { key, fp: fingerprint, at: now(), answer };
         // Kept before the append, so a compaction the append sets off writes this answer too.

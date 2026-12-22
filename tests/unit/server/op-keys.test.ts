@@ -5,6 +5,8 @@
 // - Key-Names-One-Op: a key sent again with a different op or payload is refused, not run;
 // - Keys-Expire: a key older than the retention, or beyond the most recent maxEntries, is
 //   forgotten, so the store stays bounded; a server error is not kept, so a retry runs again.
+// - Keys-Keep-Final-Answers: a refusal that can pass on its own (busy, stale, held, a stuck
+//   rebase) is not kept, so a retry under the key runs the op.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -114,4 +116,40 @@ test('Keys-Expire: compaction keeps the key whose answer set it off, so its retr
   for (const k of ['e', 'f', 'g']) {
     assert.deepEqual(await reopened.once(k, 'fp', async () => assert.fail(`${k} ran again`)), { value: k, replayed: true });
   }
+});
+
+// Rule: Keys-Keep-Final-Answers: an answer is kept only when a retry of the same op would meet
+// it again; a refusal that can pass with nothing about the op changing is not kept, so the
+// retry runs the op.
+test('Keys-Keep-Final-Answers: busy, stale, held and server errors are not kept; final refusals and values are', async (t) => {
+  const { open, state } = setup(t);
+  const keys = await open();
+  const passing: [string, () => unknown][] = [
+    ['busy', () => { throw new ApiError('busy', 409, 'a job is running'); }],
+    ['stale', () => { throw new ApiError('stale', 412, 'the file changed'); }],
+    ['rebase', () => { throw new ApiError('rebase_in_progress', 503, 'a rebase is stuck'); }],
+    ['write-stale', () => ({ result: { ok: false, reason: 'stale' }, seq: 1 })],
+    ['edit-held', () => ({ result: { ok: false, reason: 'held' }, seq: 1 })],
+  ];
+  const final: [string, () => unknown][] = [
+    ['taken', () => { throw new ApiError('refused', 409, 'taken', { reason: 'taken' }); }],
+    ['gate', () => { throw new ApiError('gate_refused', 409, 'the gate refused', { findings: [] }); }],
+    ['bad', () => { throw new ApiError('bad_payload', 400, 'no page'); }],
+    ['gone', () => { throw new ApiError('not_found', 404, 'no mark'); }],
+    ['unreadable', () => { throw new ApiError('unreadable', 422, 'does not parse'); }],
+    ['owned', () => ({ result: { ok: false, reason: 'owned' }, seq: 1 })],
+    ['missing', () => ({ result: { ok: false, reason: 'missing' }, seq: 1 })],
+    ['done', () => ({ result: { ok: true }, seq: 1 })],
+  ];
+  const runs = new Map<string, number>();
+  const twice = async (key: string, job: () => unknown) => {
+    for (let i = 0; i < 2; i += 1) {
+      await keys.once(key, 'fp', async () => { runs.set(key, (runs.get(key) ?? 0) + 1); return job(); }).catch(() => {});
+    }
+  };
+  for (const [key, job] of [...passing, ...final]) await twice(key, job);
+  for (const [key] of passing) assert.equal(runs.get(key), 2, `${key}: the retry ran the op`);
+  for (const [key] of final) assert.equal(runs.get(key), 1, `${key}: the retry got the first answer`);
+  const file = readFileSync(path.join(state, 'ops-keys.jsonl'), 'utf8');
+  for (const [key] of passing) assert.ok(!file.includes(`"key":"${key}"`), `${key} is not in the file`);
 });
