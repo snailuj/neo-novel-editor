@@ -66,13 +66,13 @@ let written = 0;
 
 /**
  * A file's new text, on the disk beside it and not yet in its place. A link is followed, so
- * it stays a link, and the file keeps its mode. The temporary name is short, so that a long
+ * it stays a link, and the file keeps its mode (that of `modeOf`). The temporary name is short, so that a long
  * file name never makes it too long.
  */
-export function prepareWrite(root: string, rel: string, text: string): { commit(): void; discard(): void } {
+export function prepareWrite(root: string, rel: string, text: string, modeOf = rel): { commit(): void; discard(): void } {
   const file = inVault(root, rel);
   mkdirSync(path.dirname(file), { recursive: true });
-  const held = statSync(file, { throwIfNoEntry: false });
+  const held = statSync(inVault(root, modeOf), { throwIfNoEntry: false });
   const beside = path.join(path.dirname(file), `.write-${process.pid}-${written++}.tmp`);
   const discard = () => rmSync(beside, { force: true });
   try {

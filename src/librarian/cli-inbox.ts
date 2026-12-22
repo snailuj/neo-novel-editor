@@ -1,34 +1,25 @@
 // `inbox status`, `inbox facts`, `inbox decide`, `inbox file` and `ambient tick`: hoard's
 // arguments, exit codes and JSON over the pure modules of inbox/. Here are the disk, the
-// clock and git. `file` stages what it did and never commits.
-import { spawnSync } from 'node:child_process';
+// clock and git. `file` stages what it did and never commits; cli-filing.ts carries it out.
 import { createHash } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { addRecord, fileSha, loadManifest, recordTime } from './cli-manifest.ts';
+import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp, git } from './cli-filing.ts';
+import { fileSha, loadManifest } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
 import * as clock from './inbox/clock.ts';
 import * as facts from './inbox/facts.ts';
 import { type FilingProbe, type Plan, Refused, planFiling } from './inbox/filer.ts';
 import { DEFAULT_MAX_INBOX, type WorkOrder, summaryLines, workOrder } from './inbox/tick.ts';
 import { getLogger } from './log.ts';
-import { OutsideVault, appendVault, inVault, isUnlinked, readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
+import { OutsideVault, appendVault, isUnlinked, readExact, readText, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.inbox');
 
-const DERIVED = '_meta/infra/derived/';
 const WORK_ORDER = `${DERIVED}ambient/work-order.json`;
-const FILED_COPIES = `${DERIVED}ambient/filed`;
 const MEDIA_HASHES = `${DERIVED}ambient/media-hashes.json`;
 /** Folders no dossier looks into: tooling, not vault. */
 const WALK_SKIP = new Set(['node_modules', '__pycache__']);
-
-/** git's stdout; throws with git's own words when it fails. */
-export function git(root: string, ...args: string[]): string {
-  const run = spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (run.status !== 0) throw new Error(`git ${args[0]} failed: ${run.error?.message ?? run.stderr.trim()}`);
-  return run.stdout;
-}
 
 // ---- what the disk and git say --------------------------------------------------------------
 
@@ -211,44 +202,6 @@ function filingProbe(context: Context): FilingProbe {
   };
 }
 
-/** The plan's JSON, without the pages' text. */
-function summary({ text: _, readdressed: __, ...said }: Plan, more: object = {}): string {
-  return JSON.stringify({ ...said, ...more }, null, 2);
-}
-
-/** Moves, writes, records and stages what a plan says; returns what was staged and where the copy of the note is. */
-function apply(context: Context, plan: Plan, fix: boolean) {
-  const { root, layout } = context;
-  const at = (rel: string) => path.join(root, rel);
-  const { path: rel, dest } = plan;
-  const copy = `${FILED_COPIES}/${plan.src_sha256}.html`;
-  mkdirSync(inVault(root, FILED_COPIES), { recursive: true });
-  copyFileSync(at(rel), inVault(root, copy));
-  mkdirSync(path.dirname(at(dest)), { recursive: true });
-  git(root, 'mv', '--', rel, dest);
-  writeAtomic(root, dest, plan.text);
-  git(root, 'add', '--', dest);
-  try {
-    addRecord(root, layout, {
-      src: rel, dest, method: 'verbatim', src_sha256: fileSha(at(copy)), ingested_at: recordTime(new Date()), file_sha256: fileSha(at(dest)),
-    });
-    git(root, 'add', '--', layout.manifestPath);
-  } catch (err) {
-    throw new Error(`${rel} is filed and staged at ${dest}, but the manifest record failed: ${(err as Error).message}. Run `
-      + `\`librarian record --src ${rel} --src-file ${copy} --dest ${dest} --method verbatim\` and stage _meta/`, { cause: err });
-  }
-  const fixed = fix ? [...plan.readdressed.keys()] : [];
-  for (const page of fixed) writeAtomic(root, page, plan.readdressed.get(page)!.text);
-  if (fixed.length) git(root, 'add', '--', ...fixed);
-  return { src_copy: copy, staged: [...new Set([rel, dest, layout.manifestPath, ...fixed])].sort(), fixed };
-}
-
-/** Whether git pairs the move: the commit gate judges a paired move byte for byte, and never compares an add. */
-function pairsMove(root: string, rel: string, dest: string): boolean {
-  const fields = git(root, 'diff', '--cached', '--name-status', '-z', '-M', '-l0').split('\0');
-  return fields.some((f, i) => f.startsWith('R') && fields[i + 1] === rel && fields[i + 2] === dest);
-}
-
 /** Refuses a file that a filing would move or stage through a link: it would leave the library, or git would not follow. */
 function refuseLinks(root: string, ...files: string[]): void {
   for (const rel of files) {
@@ -285,30 +238,44 @@ function checkedPlan(context: Context): Plan {
   return plan;
 }
 
-function file(context: Context): number {
-  const { args, root, io, print } = context;
-  let plan: Plan;
-  try {
-    plan = checkedPlan(context);
-  } catch (err) {
-    if (!(err instanceof Refused)) throw err;
-    io.stderr(`refused: ${err.message}\n`);
-    return 2;
+/** The plan's JSON, without the pages' text. */
+const summary = ({ text: _, readdressed: __, ...said }: Plan) => JSON.stringify(said, null, 2);
+
+/** Finishes the filing that was cut short, where this run asks for that one. */
+function resume(context: Context, filing: Filing): number {
+  const { args, print } = context;
+  const asked = (name: string) => clock.asPosix(args.values.get(name)!);
+  if (args.flags.has('--dry-run') || asked('--path') !== filing.path || asked('--dest') !== filing.dest) {
+    throw new Refused(`an earlier filing was cut short and has to be finished first: run \`${commandFor(filing)}\``);
   }
+  if (args.values.get('--fields') !== filing.fields) log.warning('finishing the filing as it was planned; the --fields of this run are not used');
+  print(JSON.stringify(carryOut(context, filing), null, 2));
+  return 0;
+}
+
+function fileNote(context: Context): number {
+  const { args, root, io, print } = context;
+  const pending = cutShort(root);
+  if (pending) return resume(context, pending);
+  const plan = checkedPlan(context);
   if (args.flags.has('--dry-run')) {
     io.stdout(plan.text);
     io.stderr(`${summary(plan)}\n`);
     return plan.lint_fails ? 1 : 0;
   }
-  const fix = args.flags.has('--fix-links');
-  const done = apply(context, plan, fix);
-  // with the addresses fixed, what is left to relink is typed [[links]] to the old name
-  const left = fix ? plan.relink_needed.filter((p) => plan.readdressed.get(p)?.typed !== false) : plan.relink_needed;
-  print(summary({ ...plan, relink_needed: left }, {
-    gate_sees_move: pairsMove(root, plan.path, plan.dest), src_copy: done.src_copy, recorded: true, staged: done.staged,
-    ...(fix ? { links_fixed: done.fixed } : {}),
-  }));
+  const filing = drawUp(context, plan, args.flags.has('--fix-links'), args.values.get('--fields')!);
+  print(JSON.stringify(carryOut(context, filing), null, 2));
   return 0;
+}
+
+function file(context: Context): number {
+  try {
+    return fileNote(context);
+  } catch (err) {
+    if (!(err instanceof Refused)) throw err;
+    context.io.stderr(`refused: ${err.message}\n`);
+    return 2;
+  }
 }
 
 /** The last order written, for its fact sheets, or null. */
