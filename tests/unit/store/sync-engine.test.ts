@@ -265,6 +265,35 @@ test('routine lines go to the sync log in the sync folder, not to the problem lo
 });
 
 /** A remote over a real one whose answers a test can replace. */
+/**
+ * Plays a process that dies once `file` has been written: from then on every write under the
+ * copy's .neo-sync fails, so its journal and index stay as they were at that moment.
+ */
+function dieAfter(root: string, file: string): () => void {
+  const sync = path.join(root, '.neo-sync');
+  const real = { openSync: fs.openSync, renameSync: fs.renameSync, appendFileSync: fs.appendFileSync };
+  let dead = false;
+  const fds = new Map<number, string>();
+  const f = fs as unknown as Record<string, (...a: unknown[]) => unknown>;
+  const gone = () => Object.assign(new Error('the process died'), { code: 'EDIED' });
+  f.openSync = (p: unknown, ...rest: unknown[]) => {
+    if (dead && String(p).startsWith(sync)) throw gone();
+    const fd = (real.openSync as (...a: unknown[]) => number)(p, ...rest);
+    fds.set(fd, String(p));
+    return fd;
+  };
+  f.renameSync = (a: unknown, b: unknown) => {
+    if (dead && String(b).startsWith(sync)) throw gone();
+    (real.renameSync as (...a: unknown[]) => void)(a, b);
+    if (String(b) === file) dead = true;
+  };
+  f.appendFileSync = (p: unknown, ...rest: unknown[]) => {
+    if (dead && String(p).startsWith(sync)) throw gone();
+    return (real.appendFileSync as (...a: unknown[]) => void)(p, ...rest);
+  };
+  return () => { Object.assign(fs, real); };
+}
+
 function wrapped(real: Remote, overrides: Partial<Remote>): Remote {
   return { url: real.url, state: () => real.state(), changes: (a, b) => real.changes(a, b), get: (p) => real.get(p), put: (p, b, v) => real.put(p, b, v), remove: (p, v) => real.remove(p, v), ...overrides };
 }
@@ -557,3 +586,86 @@ for (const how of ['sent', 'pulled'] as const) {
     assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
   });
 }
+
+// Rule: one file the copy cannot take in waits for the next pull; the rest of the pull and every later tick go on.
+test('a pulled file that cannot be written here waits, and the rest of the pull goes on', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('sub/c.html', 'words in sub');
+  await a.write('e.html', 'e');
+  await a.sync.tick();
+  const blocked = path.join(b.root, 'sub');
+  const real = fs.mkdirSync;
+  (fs as { mkdirSync: unknown }).mkdirSync = (p: fs.PathLike, ...rest: unknown[]) => {
+    if (String(p) === blocked) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return (real as (...x: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await b.sync.tick();
+    await b.sync.tick();
+  } finally {
+    (fs as { mkdirSync: unknown }).mkdirSync = real;
+  }
+  assert.equal(b.read('e.html'), 'e', 'the rest of the pull ran');
+  assert.equal(b.read('sub/c.html'), null);
+  assert.equal(b.logs.filter((l) => /sub\/c\.html/.test(l)).length, 1, `logged once: ${b.logs.join(' | ')}`);
+  await b.sync.tick();
+  assert.equal(b.read('sub/c.html'), 'words in sub', 'taken in once it can be');
+});
+
+// Rule: a crash between the server taking a send and this device writing that down never makes a clash of the next edit.
+test('an edit after a crash that lost a send\'s reply goes up with no clash', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { SyncOffline } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+  const file = path.join(root, 'c.html');
+  const make = (remote: Remote) => createSync({ root, log: () => {}, remote, saveDelayMs: 0, nudgeDelayMs: 3_600_000 });
+  const first = make(real);
+  await first.write([''], () => fs.writeFileSync(file, 'one'));
+  await first.tick();
+  await first.stop();
+  // the server takes the next send, and the reply never arrives
+  const lost = wrapped(real, { put: async (p, b, v) => { await real.put(p, b, v); throw new SyncOffline('reply lost'); } });
+  const second = make(lost);
+  await second.write([''], () => fs.writeFileSync(file, 'two'));
+  await second.push();
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'two' });
+  const again = make(real);
+  t.after(() => again.stop());
+  await again.write([''], () => fs.writeFileSync(file, 'three'));
+  await again.tick();
+  assert.deepEqual(again.clashes(), []);
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+});
+
+test('an edit after a crash between a pull\'s write and its version line goes up with no clash', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createSync } = await import('../../../src/store/sync/engine.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const other = device(t, client.url);
+  await other.write('c.html', 'one');
+  await other.sync.tick();
+  const root = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'neo-copy-'));
+  const file = path.join(root, 'c.html');
+  const make = () => createSync({ root, log: () => {}, remote: createRemote({ url: client.url, device: 'b' }), saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000 });
+  const first = make();
+  await first.tick();
+  first.saveIndex();
+  await other.write('c.html', 'two, pulled');
+  await other.sync.tick();
+  // the device dies just after the pulled file is on disk: nothing more reaches .neo-sync
+  const undo = dieAfter(root, file);
+  await first.tick().catch(() => undefined);
+  undo();
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two, pulled');
+  const again = make();
+  t.after(() => again.stop());
+  await again.write([''], () => fs.writeFileSync(file, 'three'));
+  await again.tick();
+  assert.deepEqual(again.clashes(), []);
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+});
