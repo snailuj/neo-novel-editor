@@ -60,7 +60,8 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
 
     chapterStamps: (bookId) => local.chapterStamps(bookId),
     readChapter: (bookId, chapterId) => local.readChapter(bookId, chapterId),
-    writeChapter: (bookId, chapterId, html, expected) => onBook(bookId, () => local.writeChapter(bookId, chapterId, html, expected)),
+    // a chapter's save removes the Unsaved/ copy of its words; the server keeps that copy until it has the chapter
+    writeChapter: (bookId, chapterId, html, expected) => sync.write(book(bookId), () => local.writeChapter(bookId, chapterId, html, expected), { folder: 'Unsaved', heldBy: `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC') }),
     // words a refused save left only in the window: they go up too, so they outlast this device
     keepUnsaved: (bookId, chapterId, html) => sync.write(['Unsaved'], () => local.keepUnsaved(bookId, chapterId, html)),
     deleteChapter: (bookId, chapterId) => onBook(bookId, () => local.deleteChapter(bookId, chapterId)),

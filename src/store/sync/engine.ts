@@ -56,8 +56,12 @@ export interface SyncStatus { pending: number; clashes: number; online: boolean 
 export interface Sync {
   readonly root: string;
   setRemote(remote: Remote | null): void;
-  /** Runs a local write, then journals what it changed under `scopes` (library paths; '' is the whole copy). */
-  write<T>(scopes: string[], fn: () => Promise<T> | T): Promise<T>;
+  /**
+   * Runs a local write, then journals what it changed under `scopes` (library paths; '' is the whole copy).
+   * `copies`: the write may delete files under `folder` because `heldBy` now has their words. The
+   * server keeps those files until it has accepted `heldBy`, and for good if that ends in a clash.
+   */
+  write<T>(scopes: string[], fn: () => Promise<T> | T, copies?: { folder: string; heldBy: string }): Promise<T>;
   scan(scopes?: string[]): Promise<void>;
   push(): Promise<void>;
   pull(): Promise<void>;
@@ -165,15 +169,15 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- scanning: journal every file whose bytes the index does not know
-  /** Journals `p` if its bytes changed; false when the file is there but could not be read. */
-  function checkOne(p: string): boolean {
+  /** Journals `p` if its bytes changed; false when the file is there but could not be read. `after` goes on a delete's entry. */
+  function checkOne(p: string, after?: string): boolean {
     const file = localPath(root, p);
     let st: fs.BigIntStats | undefined;
     try { st = fs.statSync(file, { bigint: true }); } catch { /* gone */ }
     const known = files[p];
     if (!st || !st.isFile()) {
       if (known && known.hash !== null) {
-        journal.append('delete', p, known.version);
+        journal.append('delete', p, known.version, after);
         known.hash = null;
         known.stamp = '';
         trace('sync journal', `delete ${p}`);
@@ -223,7 +227,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
 
-  function scanNow(scopes: string[]): void {
+  function scanNow(scopes: string[], after?: string): void {
     for (const scope of scopes) {
       const found: string[] = [];
       if (scope === '') walk(root, found);
@@ -236,7 +240,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
       const seen = new Set(found);
       for (const p of found) checkOne(p);
-      for (const p of Object.keys(files)) if (inScope(p) && !seen.has(p) && files[p].hash !== null) checkOne(p);
+      for (const p of Object.keys(files)) if (inScope(p) && !seen.has(p) && files[p].hash !== null) checkOne(p, after);
     }
   }
 
@@ -298,11 +302,28 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return wirePath(root, dest);
   }
 
+  /**
+   * `p` ends in a clash, so the server never takes its words from here: a copy of them whose
+   * delete was waiting on `p` stays on the server, and the next pull brings it back here.
+   */
+  function keepCopies(p: string): void {
+    for (const e of [...journal.pending().values()]) {
+      if (e.op !== 'delete' || e.after !== p) continue;
+      delete files[e.path];
+      if (!state.retry?.includes(e.path)) state.retry = [...(state.retry ?? []), e.path];
+      // the index first: once the entry is closed, an older index would have the next scan delete the copy again
+      saveNow();
+      journal.ack(e.path, e.id);
+      trace('sync push', `${p} clashed, so the server keeps ${e.path}`);
+    }
+  }
+
   /** The server copy wins: the local bytes are kept aside, the server's go in, and every entry of the path is closed. */
   function serverWins(p: string, got: { bytes: Uint8Array; version: string }, kind: 'stale' | 'deleted-here'): void {
     // in this order, so a crash at any step leaves either the edit pending or the server copy in place
     const at = new Date().toISOString();
     const kept = keepLocal(p, at);
+    keepCopies(p);
     writeServerCopy(p, got);
     const latest = journal.latest(p);
     if (latest) journal.ack(p, latest.id);
@@ -312,6 +333,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function refusedNow(p: string, upTo: number, status: number, code: string): void {
     const at = new Date().toISOString();
     const kept = keepLocal(p, at);
+    keepCopies(p);
     journal.ack(p, upTo);
     record({ at, path: p, kind: 'refused', code: `${status} ${code}`, ...(kept ? { kept } : {}) });
   }
@@ -352,6 +374,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           dirty();
           continue;
         }
+        if (entry.after !== undefined && journal.latest(entry.after)) continue;
         return { op: 'delete', path: p, upTo: entry.id, base };
       }
       let bytes: Buffer;
@@ -418,7 +441,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           journal.ack(p, job.upTo);
           // deleted while this send was on its way: its entry named no base, so it gets one
           const later = journal.latest(p);
-          if (later?.op === 'delete' && later.base == null) journal.append('delete', p, out.version);
+          if (later?.op === 'delete' && later.base == null) journal.append('delete', p, out.version, later.after);
           dirty();
         });
         trace('sync push', `sent ${p}`);
@@ -581,12 +604,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   const sync: Sync = {
     root,
     setRemote(r) { remote = r; online = null; },
-    async write(scopes, fn) {
+    async write(scopes, fn, copies) {
       const out = await lock(async () => {
         open();
         try { return await fn(); } finally {
           // the write itself happened: a scan that fails is logged, and the next full scan catches up
-          try { scanNow(scopes); } catch (err) { log('sync scan', err); }
+          try { scanNow(scopes); if (copies) scanNow([copies.folder], copies.heldBy); } catch (err) { log('sync scan', err); }
         }
       });
       sync.nudge();

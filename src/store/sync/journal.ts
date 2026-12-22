@@ -13,8 +13,10 @@ export type Op = 'put' | 'delete';
 /**
  * `base` on a delete: the server version the deleted file was based on, as known when it was
  * deleted. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
+ * `after` on a delete: another path that now holds the deleted file's words. The delete is not
+ * sent while that path has an entry of its own waiting.
  */
-export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null }
+export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null; after?: string }
 type Ack = { ack: string; upTo: number };
 /** `by`: a pull's line is written before the file, so it counts only once the file matches; a send's means the server has the bytes. */
 type Ver = { ver: string; version: string; id: number; by: 'pull' | 'send' };
@@ -24,7 +26,7 @@ type Sending = { sending: string; version: string; id: number };
 type Mark = { next: number };
 
 export interface Journal {
-  append(op: Op, p: string, base?: string | null): Entry;
+  append(op: Op, p: string, base?: string | null, after?: string): Entry;
   ack(p: string, upTo: number): void;
   /** The latest pending entry of each path, oldest path first. */
   pending(): Map<string, Entry>;
@@ -98,8 +100,8 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   }
 
   const journal: Journal = {
-    append(op, p, base) {
-      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString(), ...(base === undefined ? {} : { base }) };
+    append(op, p, base, after) {
+      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString(), ...(base === undefined ? {} : { base }), ...(after === undefined ? {} : { after }) };
       next += 1;
       entries.delete(p);
       entries.set(p, entry);
