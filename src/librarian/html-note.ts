@@ -251,35 +251,38 @@ const LISTS = new Set(['aliases', 'tags', 'topics', 'role']);
 const PLAIN = /^(?:\d{4}-\d\d-\d\d|\d+)$/;
 const scalar = (value: string) => (PLAIN.test(value) ? value : JSON.stringify(value));
 
-interface Property { at: number; name: string; sub: string; value: string }
+interface Property { name: string; sub: string; value: string }
+/** One tag of the head that holds a property, and where the tag is; `sub` is the name of a nested one after its dot. */
+export interface PropertyTag extends Property { at: number; end: number }
 
 /** The topic a <link rel="topic"> names, or null for any other link. */
-function topicIn(attrs: string, at: number): Property | null {
+function topicIn(attrs: string): Property | null {
   const to = attr(attrs, 'rel')?.toLowerCase() === 'topic' ? noteHref(attr(attrs, 'href') ?? '') : null;
-  return to && { at, name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]` };
+  return to && { name: 'topics', sub: '', value: `[[${nameOf(to.file)}]]` };
 }
 
 /** The property a <meta name content> holds, a dot parting a nested name, or null for the page's own machinery. */
-function propertyIn(attrs: string, at: number): Property | null {
+function propertyIn(attrs: string): Property | null {
   const full = attr(attrs, 'name');
   if (!full || NOT_PROPERTIES.has(full.toLowerCase())) return null;
   const [name, sub] = full.includes('.') ? [full.slice(0, full.indexOf('.')), full.slice(full.indexOf('.') + 1)] : [full, ''];
-  return { at, name, sub, value: attr(attrs, 'content') ?? '' };
+  return { name, sub, value: attr(attrs, 'content') ?? '' };
 }
 
-function* properties(html: string): Generator<Property> {
+/** The tags of the head that hold the note's properties, in order. */
+export function* propertyTags(html: string): Generator<PropertyTag> {
   const body = html.search(/<body\b/i);
   for (const m of (body === -1 ? html : html.slice(0, body)).matchAll(TAG)) {
     const tag = m[2]?.toLowerCase();
     if (m[1] || (tag !== 'meta' && tag !== 'link')) continue;
-    const found = tag === 'link' ? topicIn(m[3] ?? '', m.index) : propertyIn(m[3] ?? '', m.index);
-    if (found) yield found;
+    const found = tag === 'link' ? topicIn(m[3] ?? '') : propertyIn(m[3] ?? '');
+    if (found) yield { ...found, at: m.index, end: m.index + m[0].length };
   }
 }
 
 /** Each property as one line of YAML, with where in the file it is first given. */
 function yamlLines(html: string): { at: number; line: string }[] {
-  const byName = Map.groupBy(properties(html), (p) => p.name);
+  const byName = Map.groupBy(propertyTags(html), (p) => p.name);
   return [...byName].map(([name, rows]) => {
     const nested = rows.filter((r) => r.sub);
     const values = rows.map((r) => scalar(r.value));

@@ -1,6 +1,6 @@
 // The vault on disk, read the way hoard's vault.py reads it, for the command line. Every
-// check is pure over what this returns; nothing else under src/librarian/ touches a file.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+// check is pure over what this returns, and every note a command writes is written here.
+import { readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { noteMarkdown } from './html-note.ts';
 import { type Layout } from './scheme.ts';
@@ -22,6 +22,18 @@ function readNote(file: string): string {
 
 export function readText(file: string): string {
   return decodeText(readFileSync(file));
+}
+
+/** A file's text exactly as it is, line ends included, for one that is to be written back. */
+export function readExact(file: string): string {
+  return UTF8.decode(readFileSync(file));
+}
+
+/** Writes a file whole or not at all: a run that is cut short leaves the old one. */
+export function writeAtomic(file: string, text: string): void {
+  const beside = path.join(path.dirname(file), `.${path.basename(file)}.tmp${process.pid}`);
+  writeFileSync(beside, text);
+  renameSync(beside, file);
 }
 
 // Every file below root, as posix relpaths. Like rglob, a symlink to a folder is not

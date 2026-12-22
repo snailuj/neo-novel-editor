@@ -1,6 +1,6 @@
 // The librarian's command line: deterministic checks over a vault on disk. Ported from
 // hoard's cli.py, for the commands this port carries: lint, dangling, quotes, relink
-// (report only), verify, repair (report only), duplicates and check.
+// (report only), verify, repair (report only), duplicates, check, and those of COMMANDS.
 //
 //   npm run librarian -- <command> [--vault DIR] [--scheme FILE] [--layout hoard] ...
 //
@@ -13,6 +13,8 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { propertyCommands } from './cli-props.ts';
+import { type Args, type Command, type Context, type Io, type Spec, UsageError, parseArgs } from './command.ts';
 import * as dangling from './dangling.ts';
 import * as lint from './lint.ts';
 import { type LogRecord, getLogger, setLogSink } from './log.ts';
@@ -22,15 +24,9 @@ import * as relink from './relink.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Layout, type Scheme, schemeFrom } from './scheme.ts';
 import { readText, readVault } from './vault-fs.ts';
 
-const log = getLogger('librarian.cli');
+export type { Io } from './command.ts';
 
-export interface Io {
-  stdout(text: string): void;
-  stderr(text: string): void;
-  env: Record<string, string | undefined>;
-  /** Where relative paths on the command line resolve from. */
-  cwd: string;
-}
+const log = getLogger('librarian.cli');
 
 const processIo: Io = {
   stdout: (text) => {
@@ -43,20 +39,7 @@ const processIo: Io = {
   cwd: process.cwd(),
 };
 
-const USAGE = 'usage: librarian {lint,dangling,quotes,relink,verify,repair,duplicates,check} [--vault DIR] [--scheme FILE]';
 
-class UsageError extends Error {}
-
-interface Spec {
-  values?: string[];
-  repeated?: string[];
-  flags?: string[];
-  required?: string[];
-  /** Hoard's options this port leaves out, with why. */
-  refused?: Record<string, string>;
-}
-
-const COMMON = ['--vault', '--scheme', '--layout'];
 const SPECS: Record<string, Spec> = {
   lint: {},
   dangling: { values: ['--match'] },
@@ -69,53 +52,25 @@ const SPECS: Record<string, Spec> = {
     values: ['--scope', '--map-file'],
     repeated: ['--map', '--map-pipe'],
     flags: ['--check', '--map-only'],
+    choices: { '--scope': Object.keys(relink.SCOPES) },
     refused: { '--apply': 'relink reports only here and never writes a note' },
   },
 };
 
-interface Args {
-  cmd: string;
-  values: Map<string, string>;
-  repeated: Map<string, string[]>;
-  flags: Set<string>;
-}
+/** The commands that came after the first eight, by name; one with two words is two arguments. */
+const COMMANDS: Record<string, Command> = { ...propertyCommands };
 
-function parse(argv: readonly string[]): Args {
-  const [cmd, ...rest] = argv;
-  if (!cmd) throw new UsageError('the following arguments are required: command');
-  const spec = SPECS[cmd];
-  if (!spec) throw new UsageError(`invalid choice: '${cmd}'`);
-  const values = new Set([...COMMON, ...(spec.values ?? [])]);
-  const repeated = new Set(spec.repeated ?? []);
-  const flags = new Set(spec.flags ?? []);
-  const args: Args = { cmd, values: new Map(), repeated: new Map(), flags: new Set() };
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i]!;
-    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
-    const name = eq > 0 ? arg.slice(0, eq) : arg;
-    const inline = eq > 0 ? arg.slice(eq + 1) : undefined;
-    const why = spec.refused?.[name];
-    if (why !== undefined) throw new UsageError(`${name}: ${why}`);
-    if (flags.has(name) && inline === undefined) {
-      args.flags.add(name);
-      continue;
-    }
-    if (!values.has(name) && !repeated.has(name)) throw new UsageError(`unrecognized arguments: ${arg}`);
-    const value = inline ?? rest[++i];
-    if (value === undefined) throw new UsageError(`argument ${name}: expected one argument`);
-    if (repeated.has(name)) args.repeated.set(name, [...(args.repeated.get(name) ?? []), value]);
-    else args.values.set(name, value);
-  }
-  for (const name of spec.required ?? []) {
-    if (!args.values.has(name)) throw new UsageError(`the following arguments are required: ${name}`);
-  }
-  const layout = args.values.get('--layout');
-  if (layout !== undefined && layout !== 'hoard') throw new UsageError(`argument --layout: invalid choice: '${layout}' (choose from 'hoard')`);
-  const scope = args.values.get('--scope');
-  if (scope !== undefined && !Object.hasOwn(relink.SCOPES, scope)) {
-    throw new UsageError(`argument --scope: invalid choice: '${scope}' (choose from 'all', 'librarian', 'author')`);
-  }
-  return args;
+const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;
+
+/** The command the arguments name, and what is left of them. */
+function commandOf(argv: readonly string[]): [cmd: string, spec: Spec, rest: string[]] {
+  const [first, ...rest] = argv;
+  if (!first) throw new UsageError('the following arguments are required: command');
+  const pair = `${first} ${rest[0] ?? ''}`;
+  if (Object.hasOwn(COMMANDS, pair)) return [pair, COMMANDS[pair]!.spec, rest.slice(1)];
+  const spec = Object.hasOwn(COMMANDS, first) ? COMMANDS[first]!.spec : Object.hasOwn(SPECS, first) ? SPECS[first] : undefined;
+  if (!spec) throw new UsageError(`invalid choice: '${first}'`);
+  return [first, spec, rest];
 }
 
 /** A scheme file: JSON naming any of DEFAULT_SCHEME's keys, each the same shape. */
@@ -169,8 +124,17 @@ function probe(root: string): mf.VerifyProbe {
   };
 }
 
-function run(args: Args, io: Io): number {
-  const print = (line: string) => io.stdout(`${line}\n`);
+function contextOf(args: Args, io: Io): Context {
+  const schemeFile = args.values.get('--scheme');
+  return {
+    args, io, layout: HOARD_LAYOUT,
+    root: path.resolve(io.cwd, args.values.get('--vault') ?? '.'),
+    scheme: schemeFile === undefined ? DEFAULT_SCHEME : loadScheme(path.resolve(io.cwd, schemeFile)),
+    print: (line) => io.stdout(`${line}\n`),
+  };
+}
+
+function run({ args, io, root, layout, scheme, print }: Context): number {
   const timed = <T>(label: string, work: () => T): T => {
     if (io.env['HOARD_TIMING'] !== '1') return work();
     const start = performance.now();
@@ -180,11 +144,6 @@ function run(args: Args, io: Io): number {
       io.stderr(`${label}: ${Math.round(performance.now() - start)}ms\n`);
     }
   };
-  const root = path.resolve(io.cwd, args.values.get('--vault') ?? '.');
-  const layout = HOARD_LAYOUT;
-  const schemeFile = args.values.get('--scheme');
-  const scheme = schemeFile === undefined ? DEFAULT_SCHEME : loadScheme(path.resolve(io.cwd, schemeFile));
-
   switch (args.cmd) {
     case 'lint': {
       const findings = timed('lint', () => {
@@ -292,14 +251,15 @@ export function main(argv: readonly string[], io: Io = processIo): number {
   try {
     let args: Args;
     try {
-      args = parse(argv);
+      args = parseArgs(...commandOf(argv));
     } catch (err) {
       if (!(err instanceof UsageError)) throw err;
       io.stderr(`${USAGE}\nlibrarian: error: ${err.message}\n`);
       return 2;
     }
     try {
-      return run(args, io);
+      const context = contextOf(args, io);
+      return COMMANDS[args.cmd]?.run(context) ?? run(context);
     } catch (err) {
       // The boundary: log and escalate through the exit code.
       log.error(`librarian ${args.cmd} failed: ${(err as Error).message}`);
