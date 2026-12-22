@@ -54,7 +54,7 @@ after(() => {
 function wire({
   appRoot = fixtureApp(), isPackaged = false, dirs,
   app = { isPackaged, getPath: (name) => path.join(appRoot, name) },
-  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs,
+  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs, route,
   // plugins-main.js starts each main half a turn after activateMains; the
   // tests start theirs at once unless a test passes null for its own way
   defer = (run) => run()
@@ -73,7 +73,8 @@ function wire({
     writeSettings: (obj) => { saved.settings = structuredClone(obj); },
     libraryDir: library,
     defer,
-    ...(activateMs === undefined ? {} : { activateMs })
+    ...(activateMs === undefined ? {} : { activateMs }),
+    ...(route === undefined ? {} : { route })
   });
   return { logs, handlers, saved, appRoot };
 }
@@ -510,7 +511,7 @@ describe('the Plugins menu', { concurrency: 1 }, () => {
       libraryRoot: tempFolder()
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), context, { filename: path.join(root, 'main.js') });
-    vm.runInContext('LIBRARY_DIR = libraryRoot; LIBRARY_FILE = require("path").join(libraryRoot, "library.json");', context);
+    vm.runInContext('LIBRARY_DIR = libraryRoot;', context);
 
     const event = {};
     on.get('plugins:list')(event);
@@ -555,6 +556,17 @@ describe('a plugin\'s main half', { concurrency: 1 }, () => {
     // an answer that looks like a failure is still an answer
     assert.deepEqual(await invoke(handlers, 'probe', 'echo', { error: 'not a failure' }), { error: 'not a failure' });
     assert.equal(await invoke(handlers, 'probe', 'echo'), undefined);
+  });
+
+  // Rule: with a router, every invoke goes through it, given the plugin's own handler to run.
+  test('a router answers each invoke, with the handler it may run itself', async () => {
+    const seen = [];
+    const route = async (id, channel, payload, local) => { seen.push([id, channel]); return { routed: await local(payload) }; };
+    const { handlers } = wire({ dirs: fixtures, route });
+    plugins.activateMains();
+    assert.deepEqual(await invoke(handlers, 'probe', 'echo', { a: 1 }), { routed: { a: 1 } });
+    assert.deepEqual(seen, [['probe', 'echo']]);
+    await assert.rejects(invoke(handlers, 'probe', 'fail'), /failed on purpose/);
   });
 
   test('an invoke sent before a slow activate ends waits for it, then resolves', async () => {
@@ -1018,7 +1030,7 @@ function loadMain(profile, appDir) {
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), context, { filename: path.join(root, 'main.js') });
   // nothing is logged into the real Documents folder before ready() moves the library
-  vm.runInContext('LIBRARY_DIR = libraryRoot; LIBRARY_FILE = require("path").join(libraryRoot, "library.json");', context);
+  vm.runInContext('LIBRARY_DIR = libraryRoot;', context);
   return {
     dialogs,
     call: (channel, ...args) => handlers.get(channel)(null, ...args),
@@ -1029,7 +1041,8 @@ function loadMain(profile, appDir) {
     },
     ready(order) {
       for (const name of ['createWindow', 'announceLibraryFallback', 'initSpell', 'buildMenu', 'dailyBackup', 'checkForUpdates']) {
-        context[name] = () => { order.push(name); };
+        // (initSpell is async: startup attaches a catch to what it returns)
+        context[name] = () => { order.push(name); return name === 'initSpell' ? Promise.resolve() : undefined; };
       }
       whenReady();
     }
@@ -1156,12 +1169,12 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
       host.onAfterWrite((event) => heard.push(event))
     ];
     try {
-      const book = main.call('book:create', { title: 'Owls', author: 'Ada' });
-      assert.equal(main.call('chapter:write', book.id, 'c1', '<p>Owl</p>'), true);
+      const book = await main.call('book:create', { title: 'Owls', author: 'Ada' });
+      assert.equal(await main.call('chapter:write', book.id, 'c1', '<p>Owl</p>'), true);
       assert.deepEqual(heard, [], 'the write answered before any listener ran');
       await turn();
       assert.deepEqual(heard, [{ kind: 'chapter', bookId: book.id, name: 'c1' }]);
-      assert.equal(main.call('chapter:read', book.id, 'c1'), '<p>Owl</p>');
+      assert.equal(await main.call('chapter:read', book.id, 'c1'), '<p>Owl</p>');
       assert.match(errorLog(), /\[plugin probe: after-write\] Error: an after-write listener throws on purpose\r?\n\s+at /);
     } finally {
       for (const off of offs) off();
@@ -1173,11 +1186,11 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
     const heard = [];
     const off = host.onAfterWrite((event) => heard.push(event));
     try {
-      const book = main.call('book:create', { title: 'Foxes', author: 'Ada' });
-      main.call('aux:write', book.id, 'notes', '<p>margin</p>');
-      main.call('json:write', book.id, 'darlings', []);
-      main.call('book:writeMeta', book.id, { ...book });
-      main.call('chapter:write', book.id, 'c1', '<p>Fox</p>');
+      const book = await main.call('book:create', { title: 'Foxes', author: 'Ada' });
+      await main.call('aux:write', book.id, 'notes', '<p>margin</p>');
+      await main.call('json:write', book.id, 'darlings', []);
+      await main.call('book:writeMeta', book.id, { ...book });
+      await main.call('chapter:write', book.id, 'c1', '<p>Fox</p>');
       await turn();
       assert.deepEqual(heard, [
         { kind: 'aux', bookId: book.id, name: 'notes' },
@@ -1186,7 +1199,7 @@ describe('main.js and the plugins\' main halves', { concurrency: 1 }, () => {
         { kind: 'chapter', bookId: book.id, name: 'c1' }
       ]);
       // another device wrote other words since: nothing is written, so nothing is heard
-      const refused = main.call('chapter:write', book.id, 'c1', '<p>Badger</p>', '<p>An older text</p>');
+      const refused = await main.call('chapter:write', book.id, 'c1', '<p>Badger</p>', '<p>An older text</p>');
       assert.equal(JSON.stringify(refused), '{"conflict":"<p>Fox</p>"}');
       await turn();
       assert.equal(heard.length, 4);

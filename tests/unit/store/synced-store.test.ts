@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createSyncedStore } from '../../../src/store/synced-store.ts';
+import { createSync } from '../../../src/store/sync/engine.ts';
+import { harness } from './support.ts';
+
+function synced() {
+  const h = harness();
+  const sync = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0 });
+  const store = createSyncedStore(h.store, sync);
+  const journalLines = () => fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).length;
+  return { h, sync, store, journalLines };
+}
+
+// Rule: every store write journals all it changed by the time it resolves; a full scan afterwards finds nothing new.
+test('each write method journals everything it changed before it resolves', async () => {
+  const { h, sync, store, journalLines } = synced();
+  await store.open();
+  const steps: [string, () => Promise<unknown>][] = [];
+  let id = '';
+  steps.push(['readLibrary', () => store.readLibrary()]);
+  steps.push(['createBook', async () => { id = (await store.createBook({ title: 'A Book' })).id; }]);
+  steps.push(['writeChapter', () => store.writeChapter(id, 'ch-a', '<p>a</p>')]);
+  steps.push(['writeChapter again', () => store.writeChapter(id, 'ch-a', '<p>a2</p>', '<p>a</p>')]);
+  steps.push(['writeChapter clash twin', () => store.writeChapter(id, 'ch-a', '<p>mine</p>', '<p>other</p>')]);
+  steps.push(['writeBookMeta', async () => { const m = (await store.readBookMeta(id))!; m.chapterOrder = ['ch-a']; await store.writeBookMeta(id, m); }]);
+  steps.push(['writeAux', () => store.writeAux(id, 'notes', '<p>n</p>')]);
+  steps.push(['writeSnapshotFile', () => store.writeSnapshotFile(id, 'snap-1', 'ch-a.html', '<p>a</p>')]);
+  steps.push(['removeSnapshot', () => store.removeSnapshot(id, 'snap-1')]);
+  steps.push(['writeJSON', () => store.writeJSON(id, 'sidecar.json', { a: 1 })]);
+  steps.push(['writePainting', () => store.writePainting(id, { buffer: new Uint8Array([1, 2, 3]), ext: 'png', art: {} })]);
+  steps.push(['keepUnsaved', () => store.keepUnsaved(id, 'ch-a', '<p>refused words</p>')]);
+  steps.push(['deleteChapter', () => store.deleteChapter(id, 'ch-a')]);
+  steps.push(['duplicateBook', () => store.duplicateBook(id, 'Copy')]);
+  steps.push(['writeLibrary', async () => store.writeLibrary({ ...(await store.readLibrary()), firstRunDone: true })]);
+  steps.push(['trashBook', () => store.trashBook(id, { trash: async (folder) => { fs.rmSync(folder, { recursive: true }); }, reveal: () => {} })]);
+  for (const [name, step] of steps) {
+    const before = journalLines();
+    await step();
+    const after = journalLines();
+    await sync.scan();
+    assert.equal(journalLines(), after, `${name}: a full scan found changes the write did not journal: ${fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).slice(after).join(' ')}`);
+    if (!name.startsWith('readLibrary')) assert.ok(after > before || name === 'writeChapter clash twin', `${name} journalled nothing`);
+  }
+  assert.equal(fs.existsSync(h.at(id)), false);
+  const deleted = fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.op === 'delete');
+  assert.ok(deleted.some((e) => e.path === `${id}/book.json`), 'trashing the book journalled the delete of its files');
+});
+
+test('reads pass through without journalling', async () => {
+  const { h, store, journalLines } = synced();
+  const book = await h.withBook();
+  await store.open();
+  const before = journalLines();
+  await store.readChapter(book.id, 'ch-aaa');
+  await store.chapterStamps(book.id);
+  await store.readAux(book.id, 'notes');
+  assert.equal(journalLines(), before);
+});
+
+test('the synced store says where its copy is', () => {
+  const { h, store } = synced();
+  assert.equal(store.root, h.dir);
+});
+
+// Rule: a whole-file JSON write from the window never drops a change another device made since the window last read the file.
+test('a library.json write keeps the keys another device changed since the window read it', async () => {
+  const { h, store } = synced();
+  await store.open();
+  const seen = await store.readLibrary();
+  // a pull brings in the other device's library.json
+  const disk = JSON.parse(h.read('library.json'));
+  h.write(['library.json'], JSON.stringify({ ...disk, fromOther: 1, spellLanguage: 'de' }));
+  await store.writeLibrary({ ...seen, firstRunDone: true });
+  let now = JSON.parse(h.read('library.json'));
+  assert.equal(now.fromOther, 1, 'a key the other device added stays');
+  assert.equal(now.spellLanguage, 'de', 'a key only the other device changed keeps its value');
+  assert.equal(now.firstRunDone, true, 'the change made here lands');
+  // the window still has not seen them: its next write keeps them too
+  await store.writeLibrary({ ...seen, firstRunDone: true, uiZoom: 2 });
+  now = JSON.parse(h.read('library.json'));
+  assert.deepEqual([now.fromOther, now.spellLanguage, now.uiZoom], [1, 'de', 2]);
+  // a key removed here goes, unless the other device changed it meanwhile
+  h.write(['library.json'], JSON.stringify({ ...now, extra: true }));
+  const { uiZoom: _, ...withoutZoom } = { ...seen, firstRunDone: true, uiZoom: 2 };
+  await store.writeLibrary({ ...withoutZoom, firstRunDone: false });
+  now = JSON.parse(h.read('library.json'));
+  assert.deepEqual([now.firstRunDone, 'uiZoom' in now, now.extra], [false, false, true]);
+  h.write(['library.json'], JSON.stringify({ ...now, uiZoom: 3 }));
+  await store.writeLibrary({ ...withoutZoom, firstRunDone: false, extra: true });
+  assert.equal(JSON.parse(h.read('library.json')).uiZoom, 3);
+});
+
+test('a sidecar list write keeps the entries another device added since the window read it', async () => {
+  const { h, store } = synced();
+  const book = await h.withBook();
+  await store.open();
+  assert.deepEqual(await store.readJSON(book.id, 'stickies', []), []);
+  await store.writeJSON(book.id, 'stickies', [{ id: 's1', text: 'mine' }]);
+  h.write([book.id, 'stickies.json'], JSON.stringify([{ id: 's1', text: 'mine' }, { id: 's2', text: 'theirs' }]));
+  await store.writeJSON(book.id, 'stickies', [{ id: 's1', text: 'mine, edited' }, { id: 's3', text: 'mine too' }]);
+  const now = JSON.parse(h.read(book.id, 'stickies.json'));
+  assert.deepEqual(now.map((e: { id: string }) => e.id).sort(), ['s1', 's2', 's3']);
+  assert.equal(now.find((e: { id: string }) => e.id === 's1').text, 'mine, edited');
+  // an entry this window removed goes, one the other device added stays
+  await store.writeJSON(book.id, 'stickies', [{ id: 's3', text: 'mine too' }]);
+  assert.deepEqual(JSON.parse(h.read(book.id, 'stickies.json')).map((e: { id: string }) => e.id).sort(), ['s2', 's3']);
+});
+
+// Rule: a file this device cannot read (locked, busy) refuses its own save and is skipped by the scan; it never stops the other files or the sync.
+test('a chapter that is there but cannot be read refuses its save, and the rest still journals and scans', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const book = await store.createBook({ title: 'Locked' });
+  await store.writeChapter(book.id, 'c1', '<p>first</p>', '');
+  const file = h.at(book.id, 'chapters', 'c1.html');
+  fs.writeFileSync(file, '<p>words another device wrote</p>');
+  const real = fs.readFileSync;
+  (fs as { readFileSync: unknown }).readFileSync = (p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await assert.rejects(store.writeChapter(book.id, 'c1', '<p>typed here</p>', '<p>first</p>'), (err: { code?: string }) => err.code === 'unreadable');
+    await store.writeChapter(book.id, 'c2', '<p>second</p>', '');
+    assert.ok(sync.pending().includes(`${book.id}/chapters/c2.html`), 'the other chapter was journalled');
+    await sync.scan();
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), '<p>words another device wrote</p>', 'nothing was written over it');
+  await sync.scan();
+  const lines = fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8');
+  assert.equal(lines.split('\n').filter((l) => l.includes('chapters/c1.html')).length, 2, 'once readable again, the scan journals it');
+});
+
+test('where the window and another device changed one library value, the window wins and the other copy is kept aside', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const seen = await store.readLibrary();
+  h.write(['library.json'], JSON.stringify({ ...JSON.parse(h.read('library.json')), spellLanguage: 'de' }));
+  await store.writeLibrary({ ...seen, spellLanguage: 'fr' });
+  assert.equal(JSON.parse(h.read('library.json')).spellLanguage, 'fr');
+  const [clash] = sync.clashes();
+  assert.equal(clash.path, 'library.json');
+  assert.match(clash.code ?? '', /spellLanguage/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, ...clash.kept!.split('/')), 'utf8')).spellLanguage, 'de');
+});
+
+// Rule: words kept after a refused save travel to the server like any file, outside every book and page tree.
+test('words kept in Unsaved/ are journalled to go up, and are no chapter of any book', async () => {
+  const { sync, store } = synced();
+  await store.open();
+  const book = await store.createBook({ title: 'Kept' });
+  const where = await store.keepUnsaved(book.id, 'c1', '<p>refused words</p>');
+  assert.ok(where);
+  assert.ok(sync.pending().includes(`Unsaved/${path.basename(where)}`));
+  assert.deepEqual((await store.readBookMeta(book.id))!.chapterOrder ?? [], []);
+});
+
+// Rule: a copy kept at quit that the chapter's save confirms before the next send never reaches the server;
+// one a send caught first is deleted there too, so no other device keeps it.
+for (const sentFirst of [false, true]) {
+  test(`an Unsaved/ copy removed when its chapter save lands ${sentFirst ? 'after a send is gone from the server too' : 'is never sent'}`, async (t) => {
+  const { startServer, tempHoard } = await import('../server/support.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { client } = await startServer(t, tempHoard(t));
+  const { h, sync, store } = synced();
+  sync.setRemote(createRemote({ url: client.url, device: 'a' }));
+  await store.open();
+  const book = await store.createBook({ title: 'Quit' });
+  await store.writeChapter(book.id, 'c1', '<p>one</p>', '');
+  await sync.tick();
+  const where = await store.keepUnsaved(book.id, 'c1', '<p>one two</p>');
+  assert.ok(where && fs.existsSync(where));
+  if (sentFirst) {
+    await sync.tick();
+    assert.ok((await client.changes(0, 5000)).json.changes.some((c: { path: string; version: string | null }) => c.path.startsWith('Unsaved/') && c.version), 'the copy reached the server');
+  }
+  await store.writeChapter(book.id, 'c1', '<p>one two</p>', '<p>one</p>');
+  assert.equal(fs.existsSync(where!), false, 'the save landed and the copy went');
+  await sync.tick();
+  const live = (await client.changes(0, 5000)).json.changes.filter((c: { version: string | null }) => c.version !== null).map((c: { path: string }) => c.path);
+  assert.deepEqual(live.filter((p: string) => p.startsWith('Unsaved/')), []);
+  assert.deepEqual(sync.pending(), []);
+  if (!sentFirst) assert.ok(!fs.readFileSync(path.join(h.dir, '.neo-sync', 'sync.log'), 'utf8').includes('sent Unsaved/'), 'nothing about the copy was sent');
+  });
+}
