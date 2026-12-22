@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { splitKept } from './clashes.ts';
 import { allAlike, cameBack, owedFaults } from './gone.ts';
+import { settled } from './limits.ts';
 import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, listFaults, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
@@ -55,8 +56,9 @@ async function check(run: Run): Promise<void> {
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
   settleLedger(run.ledger, server);
-  found.why = run.unseen;
+  Object.assign(found, { why: run.unseen, limits: run.limits });
   wordViolations(found, step, verdict, proposedDeletions(server));
+  settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
   found.violations.push(...cameBack(run.gone, step, server));
   allAlike(run.gone, { origin: true });

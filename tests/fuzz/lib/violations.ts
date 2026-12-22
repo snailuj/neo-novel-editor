@@ -1,9 +1,10 @@
 // The classes a history can fail under. Each violation starts with its class, so histories
 // can be counted by class.
+import { accounts, type Limits } from './limits.ts';
 import { wordsIn, type Files, type ListFault, type ListFaultName, type Verdict } from './oracle.ts';
 
-/** What has been reported in one history, so each word is reported once. `why`: how a word came to be taken off a disk, where a step knows. */
-export interface Seen { violations: string[]; why?: ReadonlyMap<string, string>; lost: Set<string>; duplicated: Set<string> }
+/** What has been reported in one history, so each word is reported once. `why`: how a word came to be taken off a disk, where a step knows. `limits`: the doublings that fail nothing. */
+export interface Seen { violations: string[]; why?: ReadonlyMap<string, string>; limits?: Limits; lost: Set<string>; duplicated: Set<string> }
 
 interface Proposal { id: string; kind: string; anchor?: { exact?: string } }
 
@@ -25,8 +26,8 @@ export function wordViolations(seen: Seen, step: number, verdict: Verdict, offer
     const why = seen.why?.get(token);
     seen.violations.push(`Lost-Words step ${step}: ${token}, written to ${path}${why ? ` (${why})` : ''}`);
   }
-  for (const { token, path, over } of verdict.duplicated) {
-    if (seen.duplicated.has(token)) continue;
+  for (const { token, path, over, excess = 1 } of verdict.duplicated) {
+    if (seen.duplicated.has(token) || (seen.limits && accounts(seen.limits, token, excess))) continue;
     seen.duplicated.add(token);
     const name = offered.has(token) ? 'Doubled-With-Deletion-Proposed' : 'Doubled-Words';
     seen.violations.push(`${name} step ${step}: ${token} stands twice ${over ? `over the chapters of ${path.split('/')[0]}, last moved to ${path}` : `on ${path}`}`);

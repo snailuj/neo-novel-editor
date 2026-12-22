@@ -13,17 +13,21 @@ export interface Gone {
   undone: Set<string>;
   /** Who wrote each file since all copies were last the same. */
   writers: Map<string, Set<string>>;
+  /** At which count of chapter writes each writer last wrote in each chapter; a delete is no writing in it. */
+  edits: Map<string, Map<string, number>>;
+  writes: number;
   /** What has been reported. */
   told: Set<string>;
 }
 
-export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), writers: new Map(), told: new Set() });
+export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
 
 /** `who` wrote, deleted or left behind the file `p`, meaning to. */
 export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
   if (!chapterIn(p)) return;
   const others = [...gone.writers.get(p) ?? []].some((w) => w !== who);
   gone.writers.set(p, new Set([...gone.writers.get(p) ?? [], who]));
+  if (what === 'edit') gone.edits.set(p, (gone.edits.get(p) ?? new Map<string, number>()).set(who, gone.writes += 1));
   gone.deleted.delete(p);
   gone.told.delete(p);
   gone.undone.delete(p);

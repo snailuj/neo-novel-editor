@@ -6,6 +6,7 @@ import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { newGone, wrote, type Gone } from './gone.ts';
+import { newLimits, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
@@ -47,6 +48,8 @@ export interface Run {
   gone: Gone;
   /** Each device's open window on each book. */
   windows: Windows;
+  /** The doublings no fix is coming for. */
+  limits: Limits;
   /** Words a stale window took off the disk, and how. */
   unseen: Map<string, string>;
 }
@@ -58,7 +61,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0, ...newListTallies() },
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), unseen: new Map(),
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };
   for (const d of Object.values(world.devices)) for (const book of BOOKS) reopenWindow(run, d, book);

@@ -121,8 +121,8 @@ export interface Counts {
   duplicatedOnPage: number;
 }
 
-/** `over`: it stands once on more than one page. */
-export interface Owed { token: string; path: string; over?: true }
+/** `over`: it stands once on more than one page. `excess`: how many times too many it stands, when more than once. */
+export interface Owed { token: string; path: string; over?: true; excess?: number }
 /** `duplicated` is not a loss, and fails a history all the same: a merge doubled a word. */
 export interface Verdict {
   counts: Counts; lost: Owed[]; duplicated: Owed[];
@@ -169,6 +169,10 @@ function inListedChapters(pages: Map<string, Map<string, number>>, server: Files
   return out;
 }
 
+/** The word, if it stands too often: on its page by `here`, in all by `excess`. */
+const tooMany = (token: string, path: string, here: number, excess: number): Owed[] =>
+  excess > 0 ? [{ token, path, ...(here > 0 ? {} : { over: true as const }), ...(excess > 1 ? { excess } : {}) }] : [];
+
 export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map()): Verdict {
   const pages = tallyWords(server);
   // the text before and after a mark's quote only places it: no author would find a word there
@@ -187,7 +191,7 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
     const times = pages.get(p)?.get(word) ?? 0;
     // a removed word may come back, as a merge can bring it, but never more often than devices made it stand
     const most = 1 + (ledger.copies.get(word) ?? 0);
-    if (standing(word, times) > most) duplicated.push({ token: word, path: p, ...(times > most ? {} : { over: true }) });
+    duplicated.push(...tooMany(word, p, times - most, standing(word, times) - most));
     if (ledger.removed.has(word)) continue;
     if (times > 0) {
       counts.onPage += 1;

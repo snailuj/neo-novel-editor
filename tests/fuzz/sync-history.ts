@@ -3,6 +3,7 @@
 import { randomStep } from './lib/actions.ts';
 import type { KeptSplit } from './lib/clashes.ts';
 import { PATHS } from './lib/content.ts';
+import { limitReport, type LimitReport } from './lib/limits.ts';
 import type { ListTallies } from './lib/list-tallies.ts';
 import type { Counts } from './lib/oracle.ts';
 import { createFile, newRun, type Run } from './lib/run.ts';
@@ -29,6 +30,8 @@ export interface Result {
   steps: string[];
   ok: boolean;
   violations: string[];
+  /** Words doubled by a cause that will not be fixed: they fail nothing. */
+  limits: LimitReport;
   counts: Counts;
   /** counts.keptOnDeviceOnly, split by why each word is only there. */
   kept: KeptSplit;
@@ -97,7 +100,7 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
     await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`Stopped closing: ${err.message}`));
   }
   return {
-    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations,
+    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations, limits: limitReport(run.limits),
     counts: found.counts ?? NO_COUNTS, kept: found.kept, events, struck, ms: Math.round(performance.now() - started),
   };
 }

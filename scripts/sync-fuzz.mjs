@@ -44,6 +44,7 @@ function readResults(out) {
 const report = (r) => [
   ...r.steps, '', `seed ${r.seed}: ${r.ok ? 'ok' : 'FAILED'} in ${seconds(r.ms)}`,
   ...r.violations.map((v) => `violation: ${v}`),
+  ...Object.entries(r.limits.words).filter(([, words]) => words.length).map(([name, words]) => `known limit ${name}: ${words.join(' ')}`),
   `counts ${JSON.stringify(r.counts)}`, `kept on a device only ${JSON.stringify(r.kept)}`, `events ${JSON.stringify(r.events)}`, `struck ${JSON.stringify(r.struck)}`,
 ].join('\n');
 
@@ -58,7 +59,7 @@ function keep(out, r) {
 }
 
 /** The result to file for a seed whose worker died or hung. */
-const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, kept: {}, events: {}, struck: {}, ms: 0 });
+const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], limits: { count: 0, words: {} }, counts: {}, kept: {}, events: {}, struck: {}, ms: 0 });
 
 /** One worker process taking seeds off `queue` until none is left; a worker that dies or hangs is replaced. */
 function work(queue, onResult) {
