@@ -541,7 +541,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         // the delete's own base outlives a crash that lost the index, which may be older
         const base = (entry.op === 'delete' ? entry.base : null) ?? known?.version ?? null;
         if (base === null) {
-          // never reached the server: nothing to send
+          // never reached the server: nothing to send. Another device may have made the same file
+          // while this entry kept a pull from taking it in, so the next pull looks;
+          // saved before the entry closes, or a crash would forget it
+          if (retryLater(p)) saveNow();
           journal.ack(p, entry.id);
           if (known?.hash == null) delete files[p];
           dirty();

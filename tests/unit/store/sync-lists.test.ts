@@ -269,3 +269,15 @@ test('a chapter\'s delete that waits for its list here is not forgotten when the
   agreed(a, b);
   assert.deepEqual(order(b), ['c1']);
 });
+
+test('a file made and deleted here before it was sent is taken in when another device has made it too', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await a.write(chapter('c2'), '<p>theirs</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+  await b.write(chapter('c2'), '<p>mine</p>');
+  await b.sync.pull();
+  await b.remove(chapter('c2'));
+  b.sync.saveIndex(); await b.sync.push(); b.crash();
+  await settle(b, a);
+  agreed(a, b);
+  assert.equal(b.read(chapter('c2')), '<p>theirs</p>');
+});

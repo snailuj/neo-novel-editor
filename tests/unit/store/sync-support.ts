@@ -47,8 +47,8 @@ export function device(t: Cleanup, url: string | null, options: { root?: string;
   };
 }
 
-/** `lost`: the call lands and its answer does not come back; `drop`: it never lands. */
-export interface Fault { kind: 'lost' | 'drop'; call: 'put' | 'remove' | 'get' | 'changes'; path?: string; times?: number }
+/** `lost`: the call lands and its answer does not come back; `drop`: it never lands; `during`: `run` goes on while the answer is on its way. */
+export interface Fault { kind: 'lost' | 'drop' | 'during'; run?: () => Promise<void>; call: 'put' | 'remove' | 'get' | 'changes'; path?: string; times?: number }
 export interface Faulty extends Device {
   faults: Fault[];
   /** A new process on the same folder; what the last one had not saved of its index is gone, unless it was told to save it. */
@@ -67,6 +67,7 @@ export function faulty(t: Cleanup, url: string, { now, remote }: { now?: () => n
     if (f && (f.times = (f.times ?? 1) - 1) <= 0) faults.splice(i, 1);
     if (f?.kind === 'drop') throw new SyncOffline(`${call} ${a[0]} never left`);
     const out = await fn(...a);
+    if (f?.kind === 'during') { await f.run!(); return out; }
     if (f) throw new SyncOffline(`${call} ${a[0]}: the answer was lost`);
     return out;
   };
