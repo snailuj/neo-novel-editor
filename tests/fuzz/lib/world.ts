@@ -20,6 +20,12 @@ import type { Files } from './oracle.ts';
 export type Name = 'A' | 'B';
 export interface Device { name: Name; root: string; link: Link; sync: Sync; ops: LibrarianOps }
 
+/** A server op stopped part way: `reached` once it gets there, `release` to let it go on. */
+export interface Hold { reached: Promise<void>; release(): void }
+
+/** What the next op to ask for HEAD waits on; the server asks between reading a sidecar and writing it. */
+interface OpGate { next: (() => Promise<void>) | null }
+
 interface Host { library: OpenLibrary; ops: Ops; server: Server; client: Client; time: ReturnType<typeof fakeClock> }
 
 /**
@@ -35,13 +41,22 @@ export const expected = (source: string, message: string): boolean =>
 const NEVER_MS = 2 ** 31 - 1;
 const IDLE_SECONDS = 60;
 
-async function openHost(hoard: Hoard, log: Log): Promise<Host> {
+async function openHost(hoard: Hoard, log: Log, gate: OpGate): Promise<Host> {
   const time = fakeClock();
   const library = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
     author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: 0,
   });
-  const ops = await openOps(library, { log });
+  // The ops get the server's own history but for head(), which waits on the gate when one is
+  // armed. The tree takes its version at write time, so a send that lands during the wait is
+  // the file the op writes over.
+  const head = async () => {
+    const wait = gate.next;
+    gate.next = null;
+    await wait?.();
+    return library.history.head();
+  };
+  const ops = await openOps({ ...library, history: { ...library.history, head } }, { log });
   const server = createServer(library.tree, { log, ops });
   // Longer than a step may take, so an idle socket never closes under a device and passes for a fault.
   server.keepAliveTimeout = 10 * 60_000;
@@ -78,6 +93,8 @@ export interface World {
   /** Throws the device's engine away without saving and opens another on the same folder. */
   restartDevice(d: Device): void;
   restartServer(): Promise<void>;
+  /** Stops the next server op that asks for HEAD (marks.add does, after its read). */
+  holdNextOp(): Hold;
   /** Lets the server's idle commit run. */
   idle(): Promise<void>;
   serverSeq(): number;
@@ -96,7 +113,8 @@ export async function openWorld(): Promise<World> {
     if (level === 'error') problems.push(`server error: ${msg} ${JSON.stringify(data)}`);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
   };
-  let host = await openHost(hoard, serverLog);
+  const gate: OpGate = { next: null };
+  let host = await openHost(hoard, serverLog, gate);
   const engines: Sync[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
@@ -122,7 +140,15 @@ export async function openWorld(): Promise<World> {
     restartDevice(d) { Object.assign(d, engine(d.name, d.root, d.link)); },
     async restartServer() {
       await closeHost(host);
-      host = await openHost(hoard, serverLog);
+      host = await openHost(hoard, serverLog, gate);
+    },
+    holdNextOp() {
+      let release = () => {};
+      let arrived = () => {};
+      const reached = new Promise<void>((resolve) => { arrived = resolve; });
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      gate.next = () => { arrived(); return held; };
+      return { reached, release: () => { gate.next = null; release(); } };
     },
     async idle() {
       await host.time.advance(IDLE_SECONDS * 1000 + 1);

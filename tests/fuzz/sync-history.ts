@@ -13,7 +13,7 @@ export interface Events {
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
-  marksAdded: number; replies: number; opsRefused: number; slowAnswers: number;
+  marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
 }
 
 export interface Result {

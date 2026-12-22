@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { OpRefused } from '../../../src/store/sync/ops.ts';
 import { DeviceCrash, type Link } from './faults.ts';
-import { anyDevice, crash, detail, readText, say, type Run } from './run.ts';
+import { anyDevice, crash, detail, fileOf, readText, say, writeText, type Run } from './run.ts';
 import { rest } from './settle.ts';
 import type { Device } from './world.ts';
 
@@ -63,6 +63,60 @@ export async function stepMark(run: Run, o: MarkStep = {}): Promise<void> {
 
 interface Held { chapter: Chapter; markId: string; meant: string }
 
+const otherThan = (run: Run, d: Device) => (d === run.world.devices.A ? run.world.devices.B : run.world.devices.A);
+
+/**
+ * A mark put into the device's sidecar file itself, with no op: the way a mark travels when its
+ * op could not be held, or a merge wrote it. The device then sends the sidecar as a file.
+ */
+export async function markByFile(run: Run, d: Device, chapter: Chapter): Promise<string> {
+  const made = token(run, 'm', d);
+  const file = fileOf(d, sidecarOf(chapter));
+  await d.sync.write([''], () => {
+    const data = JSON.parse(readText(file) ?? '{"version":1,"marks":[]}') as { marks: unknown[] };
+    const id = `m-file-${made.toLowerCase()}`;
+    const at = '2027-01-02T00:00:00.000Z';
+    data.marks.push({
+      id, kind: 'comment', anchor: { exact: 'quoted', prefix: '', suffix: '', pIdx: 0, off: 0, commit: null }, state: 'open',
+      created: { who: 'author', at }, thread: [{ id: `${id}-0`, who: 'author', at, body: `note ${made}` }], history: [],
+    });
+    writeText(file, `${JSON.stringify(data, null, 2)}\n`);
+  });
+  run.marks.marks.set(made, sidecarOf(chapter));
+  return made;
+}
+
+export interface RaceStep {
+  d?: Device;
+  chapter?: Chapter;
+  /** Called while the op is held, after the other device's send. */
+  probe?(): Promise<void>;
+}
+
+/**
+ * The server holds a mark op between its read of the sidecar and its write, while the other
+ * device sends that sidecar with a mark of its own.
+ */
+export async function stepRace(run: Run, o: RaceStep = {}): Promise<void> {
+  const d = o.d ?? anyDevice(run);
+  const other = otherThan(run, d);
+  const chapter = o.chapter ?? run.rng.pick(CHAPTERS);
+  say(run, `the server holds ${d.name}'s mark op on ${chapter.join('/')} between read and write while ${other.name} sends that sidecar`);
+  await rest(run);
+  const hold = run.world.holdNextOp();
+  const adding = stepMark(run, { d, chapter, fault: null });
+  const held = await Promise.race([hold.reached.then(() => true), adding.then(() => false)]);
+  if (held) {
+    const theirs = await markByFile(run, other, chapter);
+    await other.sync.tick();
+    detail(run, `${other.name} sent mark ${theirs}`);
+    await o.probe?.();
+    run.events.opRaces += 1;
+  } else detail(run, 'not held');
+  hold.release();
+  await adding;
+}
+
 /** The marks a device holds that a history made. */
 function marksOn(d: Device): Held[] {
   return CHAPTERS.flatMap((chapter) => {
@@ -98,7 +152,7 @@ export async function stepReply(run: Run, o: ReplyStep = {}): Promise<void> {
  */
 export async function stepCrossed(run: Run): Promise<void> {
   const d = anyDevice(run);
-  const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
+  const other = otherThan(run, d);
   const chapter = run.rng.pick(CHAPTERS);
   say(run, `${d.name} goes offline to mark and reply in ${chapter.join('/')} while ${other.name} marks it`);
   await rest(run);

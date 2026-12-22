@@ -13,7 +13,7 @@ import { openWorld, type Device, type Name, type World } from './world.ts';
 /** How often each thing happened in a history. */
 export interface Tallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
-  marksAdded: number; replies: number; opsRefused: number;
+  marksAdded: number; replies: number; opsRefused: number; opRaces: number;
 }
 
 export interface Findings extends Seen {
@@ -35,7 +35,7 @@ export interface Run {
 export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0 },
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0 },
     marks: newMarkLedger(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
   };
@@ -59,7 +59,7 @@ export function readText(file: string): string | null {
 }
 
 /** Swaps the file in by rename, as the store writes; null deletes it. */
-function writeText(file: string, text: string | null): void {
+export function writeText(file: string, text: string | null): void {
   if (text === null) { fs.rmSync(file); return; }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, text);

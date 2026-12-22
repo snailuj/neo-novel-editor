@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { newRun, type Run } from './lib/run.ts';
-import { settle } from './lib/settle.ts';
+import { rest, settle } from './lib/settle.ts';
 import { expected } from './lib/world.ts';
-import { stepCrossed, stepMark, stepReply } from './lib/steps-ops.ts';
+import { markByFile, stepCrossed, stepMark, stepRace, stepReply } from './lib/steps-ops.ts';
 
 const C1 = ['book-a', 'c1'] as const;
 
@@ -106,4 +106,34 @@ test('what the ops queue says in the ordinary course is not a problem; anything 
   assert.ok(expected('sync clash', 'stale notes.md'));
   assert.ok(!expected('sync ops', 'dropped an unreadable line of ops.jsonl'));
   assert.ok(!expected('sync push', 'marks.add ran here only: x'));
+});
+
+test('an op is held between its read and its write while another device sends the sidecar', async () => {
+  await withRun(2, async (run) => {
+    const { A } = run.world.devices;
+    let during: string[] = [];
+    await stepRace(run, { d: A, chapter: C1, probe: async () => { during = (await threads(run)).flat(); } });
+    assert.equal(run.events.opRaces, 1, run.steps.join('\n'));
+    const [mine, theirs] = run.marks.marks.keys();
+    assert.deepEqual([mine[1], theirs[1]], ['A', 'B']);
+    assert.deepEqual(during, [`note ${theirs}`], 'the other send has landed, and the held op has not yet written');
+    assert.ok((await threads(run)).flat().includes(`note ${mine}`), 'released, the op writes');
+    assert.equal(run.world.devices.A.ops.pending(), 0);
+  });
+});
+
+test('with no hold, the same two writes one after the other both stand', async () => {
+  await withRun(2, async (run) => {
+    const { A, B } = run.world.devices;
+    await stepMark(run, { d: A, chapter: C1, fault: null });
+    await rest(run);
+    await markByFile(run, B, C1);
+    await B.sync.tick();
+    assert.equal((await threads(run)).length, 2);
+    // the sidecar written by hand reads as the schema says, or this mark would be refused
+    await rest(run);
+    await stepMark(run, { d: A, chapter: C1, fault: null });
+    assert.equal(run.events.opsRefused, 0, run.steps.join('\n'));
+    assert.equal((await threads(run)).length, 3);
+  });
 });
