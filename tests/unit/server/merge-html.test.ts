@@ -86,3 +86,13 @@ test('a clash where the offline side left the words outside paragraphs alone, or
   const same = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, both</h2><p>One, server.</p>', '<h2>Title, both</h2><p>One, offline.</p>');
   assert.equal(same.unanchored, 0);
 });
+
+test('a clashing offline change that is markup only, in a heading or a paragraph, is counted, not dropped', () => {
+  const heading = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One.</p>', '<h2><b>Title</b></h2><p>One.</p>');
+  assert.equal(heading.unanchored, 1, 'bold on a heading');
+  const para = merge('<p>One.</p><p>Two.</p>', '<p>One.</p><p>Two, server.</p>', '<p>One.</p><p><i>Two.</i></p>');
+  assert.equal(para.unanchored, 0, 'a paragraph whose words changed on the server side still takes a suggestion of the offline words');
+  const both = merge('<p>One.</p><p>Two.</p>', '<p>One.</p><p><b>Two.</b></p>', '<p>One.</p><p><i>Two.</i></p>');
+  assert.equal(both.unanchored, 1, 'same words, different markup: no suggestion can carry it');
+  assert.deepEqual(both.suggestions, []);
+});

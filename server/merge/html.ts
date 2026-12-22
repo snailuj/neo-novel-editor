@@ -2,8 +2,8 @@
 // block, the unit tools/git/neo-lines.js gives git's merge driver. Blocks are compared
 // whole, so a block id on a wiki paragraph is part of the block, not a key. Where both
 // sides changed the same blocks, the server's blocks stay and each offline paragraph that
-// differs becomes a suggestion anchored against the merged page. Offline words changed
-// outside paragraphs in a clash have no place for a mark, so they count as unanchored.
+// differs becomes a suggestion anchored against the merged page. An offline change outside
+// paragraphs, or to markup alone, has no place in a mark, so it counts as unanchored.
 //
 // The merge runs on latin1 text, so every byte of a block either side left alone comes
 // out as it went in; only the words a suggestion quotes are read as UTF-8.
@@ -59,20 +59,26 @@ export function blocks(html: string): string[] {
 const utf8 = (latin1: string) => Buffer.from(latin1, 'latin1').toString('utf8');
 const textsOf = (parts: readonly string[]) => paragraphTexts(utf8(parts.join('')));
 const P = /<p(?:\s[^>]*)?>[\s\S]*?<\/p>/gi;
-/** The words of these blocks that no paragraph holds (headings, list items, loose text), spaces folded. */
-const wordsOutside = (parts: readonly string[]) => textOf(utf8(parts.join('')).replace(P, ' ')).replace(/\s+/g, ' ').trim();
+/** What of these blocks no paragraph holds (headings, list items, loose text), markup included, spaces folded. */
+const outsideParagraphs = (parts: readonly string[]) => utf8(parts.join('')).replace(P, ' ').replace(/\s+/g, ' ').trim();
+/** Each paragraph of these blocks, whole: tag, attributes and markup. */
+const paragraphsOf = (parts: readonly string[]) => utf8(parts.join('')).match(P) ?? [];
 
 type Found = { kind: 'deletion' | 'substitution'; pIdx: number; proposed?: string } | { kind: 'insertion'; pIdx: number; off: number; proposed: string };
 
 /** Suggestions for one clash whose server paragraphs start at `first` in the merged page. */
-function suggest(paragraphs: string[], first: number, server: string[], offline: string[]): { found: Found[]; unanchored: number } {
+function suggest(paragraphs: string[], first: number, serverHtml: string[], offlineHtml: string[]): { found: Found[]; unanchored: number } {
   const found: Found[] = [];
   let unanchored = 0;
-  for (const e of edits(server, offline)) {
+  const server = serverHtml.map((h) => textOf(h.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, '')));
+  const offline = offlineHtml.map((h) => textOf(h.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, '')));
+  for (const e of edits(serverHtml, offlineHtml)) {
     const pairs = Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart);
     for (let i = 0; i < pairs; i += 1) {
       const pIdx = first + e.aStart + i;
       const proposed = offline[e.bStart + i];
+      // Same words, other markup: a suggestion carries words only, so this cannot be kept as one.
+      if (proposed === server[e.aStart + i]) { unanchored += 1; continue; }
       if (paragraphs[pIdx] === '') found.push({ kind: 'insertion', pIdx, off: 0, proposed });
       else if (proposed === '') found.push({ kind: 'deletion', pIdx });
       else found.push({ kind: 'substitution', pIdx, proposed });
@@ -104,12 +110,13 @@ export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer): { byte
   for (const p of pieces) {
     const kept = p.kind === 'ok' ? p.items : p.server;
     if (p.kind === 'clash') {
-      const r = suggest(paragraphs, paragraphsBefore, textsOf(p.server), textsOf(p.offline));
+      const r = suggest(paragraphs, paragraphsBefore, paragraphsOf(p.server), paragraphsOf(p.offline));
       unanchored += r.unanchored;
-      // A mark anchors only inside a paragraph, so offline words changed anywhere else
-      // cannot be kept as a suggestion; counting them keeps the write from being taken as merged.
-      const outside = wordsOutside(p.offline);
-      if (outside !== wordsOutside(p.base) && outside !== wordsOutside(p.server)) unanchored += 1;
+      // A mark anchors only inside a paragraph and carries words only, so an offline change
+      // anywhere else, or to markup alone, cannot be kept as a suggestion; counting it keeps the
+      // write from being taken as merged.
+      const outside = outsideParagraphs(p.offline);
+      if (outside !== outsideParagraphs(p.base) && outside !== outsideParagraphs(p.server)) unanchored += 1;
       for (const f of r.found) {
         if (f.kind === 'insertion') {
           suggestions.push({ kind: f.kind, pIdx: f.pIdx, anchor: anchorPoint(paragraphs, f), proposed: f.proposed });
