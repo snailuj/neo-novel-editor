@@ -154,3 +154,25 @@ test('a first save of a chapter with an expected text finds nothing to keep', as
   const book = await h.store.createBook({ title: 'Hello' });
   assert.equal(await h.store.writeChapter(book.id, 'c-new', '<p>one</p>', ''), true);
 });
+
+// Rule: a save checks the file it would replace; a file that is there but cannot be read
+// (locked, busy) stops the save with a typed error, and only a file that is not there is
+// written without a check.
+test('a save over a chapter file that cannot be read is refused, and the file stays as it was', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const file = h.at(book.id, 'chapters', 'c1.html');
+  assert.equal(await h.store.writeChapter(book.id, 'c1', '<p>first</p>', ''), true, 'a chapter with no file yet is written');
+  fs.writeFileSync(file, '<p>words another device wrote</p>');
+  const real = fs.readFileSync;
+  (fs as { readFileSync: unknown }).readFileSync = (p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await assert.rejects(h.store.writeChapter(book.id, 'c1', '<p>typed here</p>', '<p>first</p>'), (err: { code?: string }) => err.code === 'unreadable');
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), '<p>words another device wrote</p>', 'nothing was written over it');
+});
