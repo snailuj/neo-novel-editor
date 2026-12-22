@@ -293,3 +293,66 @@ test('Import-Survives-A-Stuck-Rebase: an import refused part way finishes on a s
   }
   assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
 });
+
+// Rule Ripple-Run-Survives-A-Stuck-Rebase: a Ripple run that meets a stuck rebase part way
+// fails as 503 rebase_in_progress, its job record still reads, and the run again once the
+// rebase is gone leaves Ripple's files as one clean run does, with no job or packet doubled.
+test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a second run, with nothing doubled', async (t) => {
+  const imported = async () => {
+    const s = await started(t);
+    assert.equal((await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true })).status, 200);
+    return s;
+  };
+  const ripple = (lib: string, repo: string) => {
+    const { rulings } = footprint(lib, repo);
+    return { rulings, files: filesUnder(lib).filter((f) => f.startsWith('.neo/ripple/')).map((f) => f.replace(/j-[0-9a-f]{12}/, 'j-*')).sort() };
+  };
+  const clean = await imported();
+  assert.equal((await clean.op('ripple.run', {})).status, 200);
+  const want = ripple(clean.lib, clean.h.repo);
+  assert.ok(want.files.some((f) => f.startsWith('.neo/ripple/packets/')), `the baseline: a clean run writes packets: ${want.files.join(', ')}`);
+  let writes = 0;
+  {
+    const counting = await imported();
+    const state = stuckAfter(counting.library, Number.POSITIVE_INFINITY);
+    await counting.op('ripple.run', {});
+    writes = state.seen;
+  }
+  assert.ok(writes >= 2, `the baseline: the run makes more than one write (${writes})`);
+  const wrong: string[] = [];
+  for (let at = 0; at < writes; at++) {
+    const s = await imported();
+    const state = stuckAfter(s.library, at);
+    const refused = await s.op('ripple.run', {});
+    assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], `stuck after ${at} writes: ${JSON.stringify(refused.json)}`);
+    assert.ok(state.stuck, 'the baseline: the rebase stuck inside the run');
+    const record = await s.client.call('GET', `/v1/ops/jobs/${encodeURIComponent(refused.job!)}`);
+    assert.deepEqual([record.status, record.json.state, record.json.error.code], [200, 'failed', 'rebase_in_progress'], 'the job record reads');
+    state.stuck = false;
+    state.seen = Number.NEGATIVE_INFINITY;
+    const again = await s.op('ripple.run', {});
+    assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
+    const got = ripple(s.lib, s.h.repo);
+    for (const k of Object.keys(want) as (keyof typeof want)[]) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) wrong.push(`stuck after ${at} writes: ${k} differs: ${JSON.stringify(got[k])}`);
+    }
+  }
+  assert.deepEqual(wrong, [], 'every stopping point leaves Ripple\'s files as one clean run does');
+});
+
+// Rule Long-Op-Key-Replays-Its-Job: a long op sent again under its Idempotency-Key gets the
+// job the first send started, never a second job, whether that job still runs or has ended.
+test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job', async (t) => {
+  const { client, op } = await started(t);
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const send = () => client.call('POST', '/v1/ops/wiki.import', { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'import-once' } });
+  const first = await send();
+  assert.equal(first.status, 202, JSON.stringify(first.json));
+  const running = await send();
+  assert.deepEqual([running.status, running.json.job.id, running.json.replayed], [202, first.json.job.id, true], 'a retry while it runs gets the same job');
+  for (let i = 0; i < 500 && (await client.call('GET', `/v1/ops/jobs/${first.json.job.id}`)).json.state === 'running'; i++) await new Promise((r) => setTimeout(r, 10));
+  const ended = await send();
+  assert.deepEqual([ended.status, ended.json.job.id, ended.json.replayed], [202, first.json.job.id, true], 'and so does one after it ended');
+  const preview = await op('wiki.import', { ...payload, apply: false });
+  assert.equal(preview.json.result.count, 0, 'the import ran once: nothing is left to bring in');
+});
