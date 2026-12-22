@@ -41,6 +41,24 @@ test('the writers of a file since a version are those of the writes after it', (
   assert.deepEqual([...record.since('b.md', 'v10')].sort(), ['B', 'unknown'], 'a removal leaves no version to start from');
 });
 
+test('a write a dead server never recorded is put down to the device that sent it, merged or not', () => {
+  const record = writeRecord();
+  // git's own ids of the two texts
+  const [one, two] = ['5626abf0f72e58d7a153368ba57db4c673c0e171', 'f719efd430d52bcfc8566a43b2eb655688d38871'];
+  record.sent('A', 'a.md', Buffer.from('one\n'));
+  record.sent('B', 'a.md', Buffer.from('two\n'));
+  record.logged('reconcile.changed', { path: 'a.md', version: one });
+  assert.deepEqual([...record.since('a.md', null)], ['A']);
+  record.logged('merge', { path: 'a.md', offline: two, merged: 'v9' });
+  record.logged('reconcile.changed', { path: 'a.md', version: 'v9' });
+  assert.deepEqual([...record.since('a.md', one)], ['B']);
+  record.sent('A', 'a.md', null);
+  record.logged('reconcile.vanished', { path: 'a.md' });
+  assert.deepEqual([...record.since('a.md', 'v9')], ['A']);
+  record.logged('reconcile.changed', { path: 'a.md', version: 'v10' });
+  assert.deepEqual([...record.since('a.md', null)].at(-1), 'unknown', 'nobody sent that');
+});
+
 test('a kept copy is classed by what refused it and who wrote the winner', () => {
   const by = (...writers: string[]) => new Set(writers);
   assert.equal(classOfClash('refused', true, by('B'), 'A'), 'opRefused');

@@ -1,6 +1,7 @@
 // Why a word ends up only on a device. Each copy a device keeps aside is classed as it is made,
 // from what refused it and from the server's writes since the version the device sent on; a word
 // counts for the earliest copy that holds it.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Remote } from '../../../src/store/sync/remote.ts';
@@ -12,17 +13,36 @@ export const noSplit = (): KeptSplit => ({ clashWithOther: 0, clashWithSelf: 0, 
 
 export interface KeptCopy { at: string; text: string; cls: KeptClass | null }
 
-/** The server's writes of each file in order, from its log and from what it tells the history. */
+const blobId = (bytes: Uint8Array): string => createHash('sha1').update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
+const DELETED = 'deleted';
+
+/**
+ * The server's writes of each file in order, from its log and from what it tells the history. A
+ * server that died in a write tells nobody whose it was, so what each device asked for is noted
+ * as it is sent: the version left behind says whose it is.
+ */
 export function writeRecord() {
   const files = new Map<string, { version: string | null; who: string }[]>();
   let asked: { who: string } | null = null;
+  /** The device behind each version of a file, by `path version`. */
+  const senders = new Map<string, string>();
+  const senderOf = (p: string, version: string | null) => senders.get(`${p} ${version ?? DELETED}`) ?? 'unknown';
   return {
+    /** `device` sends these bytes as `p`, or its delete (null). */
+    sent(device: string, p: string, bytes: Uint8Array | null): void {
+      senders.set(`${p} ${bytes ? blobId(bytes) : DELETED}`, device);
+    },
     /** A line of the server's log. A write for a caller is followed at once by `by`. */
     logged(msg: string, data: unknown): void {
+      if (msg === 'merge') {
+        const { path: at, offline, merged } = data as { path: string; offline: string; merged: string };
+        senders.set(`${at} ${merged}`, senderOf(at, offline));
+      }
       if (!/^(?:put|put\.merged|remove|merge\.report|(?:rescan|reconcile)\.(?:changed|vanished))$/.test(msg)) return;
       const { path: p, version } = data as { path: string; version?: string };
       // a rescan finds the remote's writer's work; a reconcile, a write a dead server never recorded
-      const write = { version: msg === 'remove' || msg.endsWith('.vanished') ? null : version!, who: msg.startsWith('rescan') ? 'origin' : 'unknown' };
+      const left = msg === 'remove' || msg.endsWith('.vanished') ? null : version!;
+      const write = { version: left, who: msg.startsWith('rescan') ? 'origin' : senderOf(p, left) };
       files.set(p, [...(files.get(p) ?? []), write]);
       asked = /^(?:rescan|reconcile)\./.test(msg) ? null : write;
     },
@@ -63,8 +83,8 @@ export function splitKept(words: string[], copies: KeptCopy[]): KeptSplit {
 export interface Bases { sent: Map<string, string | null>; known: Map<string, string>; before: Map<string, string | null> }
 export const newBases = (): Bases => ({ sent: new Map(), known: new Map(), before: new Map() });
 
-/** `remote`, noting in `bases` what the device believes the server holds. */
-export function watched(remote: Remote, bases: Bases): Remote {
+/** `remote`, noting in `bases` what the device believes the server holds, and telling `sent` what goes out. */
+export function watched(remote: Remote, bases: Bases, sent: (p: string, bytes: Uint8Array | null) => void = () => {}): Remote {
   return {
     ...remote,
     async get(p) {
@@ -77,6 +97,7 @@ export function watched(remote: Remote, bases: Bases): Remote {
     },
     async put(p, bytes, base, ...rest) {
       bases.sent.set(p, base);
+      sent(p, bytes);
       const out = await remote.put(p, bytes, base, ...rest);
       if (out.ok && !out.merged && out.version !== null) {
         bases.sent.set(p, out.version);
@@ -86,6 +107,7 @@ export function watched(remote: Remote, bases: Bases): Remote {
     },
     remove(p, base) {
       bases.sent.set(p, base);
+      sent(p, null);
       return remote.remove(p, base);
     },
   };

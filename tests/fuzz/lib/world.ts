@@ -262,7 +262,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     const bases = newBases();
     // the files the op now being given up holds, so their copies are told from a refused file's
     const byOp = new Set<string>();
-    const real = () => watched(createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 }), bases);
+    const real = () => watched(createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 }), bases, (p, bytes) => written.sent(name, p, bytes));
     const log = (source: string, detail: unknown) => {
       if (source === 'sync clash') {
         const copy = lastKept(root, name, bases, written, byOp, (p) => putWall(link, p));
