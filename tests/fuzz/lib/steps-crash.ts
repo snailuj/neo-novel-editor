@@ -6,6 +6,7 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { BOOKS } from './books.ts';
 import { editUnit, paragraphUnits } from './content.ts';
 import { lockFile, type LockCode } from './device-disk.ts';
+import { wrote } from './gone.ts';
 import type { ListTallies } from './list-tallies.ts';
 import { note, wordsIn } from './oracle.ts';
 import { changeOn, crash, detail, fileOf, mintFor, runTick, say, type Run } from './run.ts';
@@ -96,6 +97,7 @@ async function unsavedCopy(run: Run, { d, other, book, o }: Meeting): Promise<bo
   const mine = editUnit(run.rng, p, seen, at, 'append', mintFor(run, d.name)).after!;
   const words = wordsIn(mine).filter((w) => !wordsIn(seen).includes(w));
   note(run.ledger, p, seen, mine, d.name);
+  wrote(run.gone, p, d.name, 'edit');
   const window = windowOf(run, d);
   await window.keepUnsaved(book, 'c1', mine);
   detail(run, `${d.name} keeps ${words.join(',')} in Unsaved/`);

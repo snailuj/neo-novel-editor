@@ -1,15 +1,17 @@
 // One history under way: its world, its ledger and its step list, and the moves the steps are
 // made of. Each step writes itself into the list, then acts, so the list names what failed.
 import path from 'node:path';
-import { chapterIn, isBookJson, readText, rebuiltBook, writesFor } from './books.ts';
+import { BOOKS, chapterIn, isBookJson, readText, rebuiltBook, writesFor } from './books.ts';
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
+import { newGone, wrote, type Gone } from './gone.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
+import { reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
 import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
@@ -42,18 +44,25 @@ export interface Run {
   removed: Map<string, string>;
   /** Chapters the devices added so far. */
   chapters: number;
+  gone: Gone;
+  /** Each device's open window on each book. */
+  windows: Windows;
+  /** Words a stale window took off the disk, and how. */
+  unseen: Map<string, string>;
 }
 
 export async function newRun(seed: number, options?: WorldOptions): Promise<Run> {
   const world = await openWorld(options);
   // each device starts with the library's books
   for (const d of Object.values(world.devices)) await d.sync.tick();
-  return {
+  const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, reorderSteps: 0, stateFaults: 0, ...newListTallies() },
-    marks: newMarkLedger(), removed: new Map(), chapters: 0,
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), unseen: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };
+  for (const d of Object.values(world.devices)) for (const book of BOOKS) reopenWindow(run, d, book);
+  return run;
 }
 
 export function say(run: Run, text: string): void {
@@ -82,6 +91,7 @@ function planned(run: Run, file: string, p: string, who: string, plan: Plan): { 
   if (made.after === null && isBookJson(p)) throw new Error(`harness: no step deletes ${p}`);
   note(run.ledger, p, before, made.after, who, made.back);
   if (made.after === null && chapterIn(p)) run.removed.set(p, before!);
+  if (made.back || made.after !== before) wrote(run.gone, p, who, made.after === null ? 'delete' : 'edit');
   const had = new Set(wordsIn(before ?? ''));
   const added = wordsIn(made.after ?? '').filter((w) => !had.has(w));
   return { said: added.length ? `${made.name} +${added.join(',')}` : made.name, writes: writesFor(run.rng, file, p, made.after, made.back) };
@@ -91,6 +101,7 @@ function planned(run: Run, file: string, p: string, who: string, plan: Plan): { 
 export function change(run: Run, file: string, p: string, who: string, plan: Plan): string {
   const { said, writes } = planned(run, file, p, who, plan);
   for (const write of writes) write();
+  wroteItself(run, who, p);
   return said;
 }
 
@@ -102,6 +113,7 @@ export async function changeOn(run: Run, d: Device, p: string, plan: Plan): Prom
     made.writes[0]();
   });
   for (const write of made.writes.slice(1)) await d.sync.write([''], write);
+  wroteItself(run, d.name, p);
   return made.said;
 }
 
@@ -119,6 +131,7 @@ export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Na
 
 export function crash(run: Run, d: Device): void {
   run.world.restartDevice(d);
+  for (const book of BOOKS) reopenWindow(run, d, book);
   run.events.crashes += 1;
 }
 

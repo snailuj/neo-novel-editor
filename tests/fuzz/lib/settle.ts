@@ -2,10 +2,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { splitKept } from './clashes.ts';
+import { allAlike, cameBack, owedFaults } from './gone.ts';
 import { classifyMarks, markViolations } from './marks.ts';
 import { classify, divergences, listFaults, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
+import { look } from './window.ts';
 import { listViolations, proposedDeletions, wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
@@ -35,7 +37,10 @@ export async function rest(run: Run): Promise<boolean> {
     await A.sync.tick();
     await B.sync.tick();
     const after = fingerprint(run);
-    if (after === before && [A, B].every((d) => d.sync.pending().length === 0 && d.ops.pending() === 0)) return true;
+    if (after === before && [A, B].every((d) => d.sync.pending().length === 0 && d.ops.pending() === 0)) {
+      allAlike(run.gone, { origin: false });
+      return true;
+    }
     before = after;
   }
   return false;
@@ -50,8 +55,11 @@ async function check(run: Run): Promise<void> {
   for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
   settleLedger(run.ledger, server);
+  found.why = run.unseen;
   wordViolations(found, step, verdict, proposedDeletions(server));
-  listViolations(found, step, listFaults(server));
+  listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
+  found.violations.push(...cameBack(run.gone, step, server));
+  allAlike(run.gone, { origin: true });
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
   found.counts = verdict.counts;
   found.kept = splitKept(verdict.deviceOnly, run.world.keptCopies());
@@ -69,6 +77,8 @@ export async function settle(run: Run): Promise<void> {
   await run.world.sync();
   const second = await rest(run);
   run.world.passTime(LONG_WAIT_MS);
+  // by then some of the windows have looked at the disk, and saved what they made of it
+  for (const w of [...run.windows.values()]) if (run.rng.chance(0.5)) await look(w);
   if (!await rest(run) || !first || !second) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())} and ${d.ops.pending()} ops`).join(', ');
     run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);

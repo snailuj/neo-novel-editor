@@ -1,0 +1,59 @@
+// What the writers made of each chapter: the ones deleted, and the ones an undone split left on
+// the disk. Neither may come back into a list unless somebody wrote in it or put it back, or the
+// other device had changed it before it could hear of the delete.
+import { chapterIn } from './books.ts';
+import { isListed, removedIn, type Files, type ListFault } from './oracle.ts';
+
+export type Wrote = 'edit' | 'delete' | 'undone split';
+
+export interface Gone {
+  /** Who deleted each chapter that nobody has touched since. */
+  deleted: Map<string, string>;
+  /** The chapters whose split was undone, and that nobody has touched since. */
+  undone: Set<string>;
+  /** Who wrote each file since all copies were last the same. */
+  writers: Map<string, Set<string>>;
+  /** What has been reported. */
+  told: Set<string>;
+}
+
+export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), writers: new Map(), told: new Set() });
+
+/** `who` wrote, deleted or left behind the file `p`, meaning to. */
+export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
+  if (!chapterIn(p)) return;
+  const others = [...gone.writers.get(p) ?? []].some((w) => w !== who);
+  gone.writers.set(p, new Set([...gone.writers.get(p) ?? [], who]));
+  gone.deleted.delete(p);
+  gone.told.delete(p);
+  gone.undone.delete(p);
+  // the other device has written in it unheard: its words outlive this
+  if (others) return;
+  if (what === 'delete') gone.deleted.set(p, who);
+  if (what === 'undone split') gone.undone.add(p);
+}
+
+/** Every copy is the same: whoever deletes a file now has seen all of it. The remote's writer is heard only at a sync. */
+export function allAlike(gone: Gone, { origin }: { origin: boolean }): void {
+  for (const [p, who] of gone.writers) {
+    if (origin || !who.has('O')) gone.writers.delete(p); else gone.writers.set(p, new Set(['O']));
+  }
+}
+
+/** The faults that are none: a file an undone split left, which its list names as taken out. */
+export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): ListFault[] => faults.filter((f) =>
+  !(f.name === 'Unlisted-Chapter' && gone.undone.has(`${f.book}/chapters/${f.chapter}.html`) && removedIn(server, f.book).includes(f.chapter)));
+
+/** The chapters that came back into a list by themselves; each is told of once. */
+export function cameBack(gone: Gone, step: number, server: Files): string[] {
+  const back = [
+    ...[...gone.deleted].map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
+    ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was left by a split that was undone' })),
+  ];
+  return back.flatMap(({ p, name, why }) => {
+    const { book, id } = chapterIn(p)!;
+    if (gone.told.has(p) || !isListed(server, book, id)) return [];
+    gone.told.add(p);
+    return [`${name} step ${step}: ${p} ${why}, nobody has touched it since, and the list names it`];
+  });
+}

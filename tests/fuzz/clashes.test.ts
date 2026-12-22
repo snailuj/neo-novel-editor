@@ -7,9 +7,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { Remote } from '../../src/store/sync/remote.ts';
 import { classOfClash, lastKept, newBases, noSplit, splitKept, watched, writeRecord, type KeptCopy } from './lib/clashes.ts';
-import { viaStore, newRun, runTick, type Run } from './lib/run.ts';
+import { changeOn, newRun, runTick, viaStore, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import { stepMark } from './lib/steps-ops.ts';
+import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 90_000 };
 
@@ -112,11 +113,12 @@ test('a word counts once, for the earliest copy that holds it', () => {
 test('a page neither side can merge, changed on both devices, counts as a clash with the other', limit, async () => {
   await withRun(3, async (run) => {
     const { A, B } = run.world.devices;
-    await viaStore(run, A, 'notes.md');
+    const rewrite = (d: Device) => changeOn(run, d, 'notes.md', (_before, mint) => ({ name: 'rewrite', after: `${mint()}\n` }));
+    await rewrite(A);
     await settle(run);
     A.link.online = false;
-    await viaStore(run, A, 'notes.md');
-    await viaStore(run, B, 'notes.md');
+    await rewrite(A);
+    await rewrite(B);
     await runTick(run, B, true);
     await settle(run);
     const owed = run.found.counts!.keptOnDeviceOnly;

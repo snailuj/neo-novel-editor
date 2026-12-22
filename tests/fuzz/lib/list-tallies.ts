@@ -11,6 +11,9 @@ const KINDS = [
   'blockedFiles', 'sameBaseRefusals',
   // a device that stops before its index is saved
   'crashesAfterOutlivedDelete', 'crashesWithLockedCopy', 'crashesWithUnsavedCopy',
+  // the open window, one thing at a time and against the other device, and time passing
+  'windowSaves', 'windowLooks', 'windowTyping', 'windowSplits', 'windowMerges', 'windowDeletes', 'windowUndoes',
+  'stalesAfterDelete', 'stalesAfterAdd', 'stalesAfterEdit', 'undoneSplits', 'undoneMerges', 'undoneDeletes', 'waits',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;

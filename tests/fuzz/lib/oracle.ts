@@ -20,11 +20,13 @@ export interface Ledger {
   copies: Map<string, number>;
   /** How many instances of a word were taken out of a copy, over all writes. */
   removals: Map<string, number>;
+  /** Words that went from one chapter to another: `written` names where each is now. */
+  moved: Set<string>;
   /** Who took an instance of each word out of their copy. */
   removedBy: Map<string, Set<string>>;
 }
 
-export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), removals: new Map(), removedBy: new Map() });
+export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), removals: new Map(), moved: new Set(), removedBy: new Map() });
 
 function counted(text: string | null): Map<string, number> {
   const out = new Map<string, number>();
@@ -79,6 +81,20 @@ export function note(ledger: Ledger, p: string, before: string | null, after: st
   }
 }
 
+/** A writer's words go to `p` from where they were: they are owed there from now on, and taken out of nothing. */
+export function moveWords(ledger: Ledger, words: Iterable<string>, p: string): void {
+  for (const word of words) {
+    if (!ledger.written.has(word) || ledger.written.get(word) === p) continue;
+    ledger.written.set(word, p);
+    ledger.moved.add(word);
+  }
+}
+
+/** A second copy of these words was made on purpose, on a page of its own. */
+export function copyWords(ledger: Ledger, words: Iterable<string>): void {
+  for (const word of words) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + 1);
+}
+
 /**
  * Every device has seen every write, and `server` is what stands. A word that was taken out more
  * than once is out as if once, so putting it back once owes it again. A copy that no longer
@@ -105,7 +121,8 @@ export interface Counts {
   duplicatedOnPage: number;
 }
 
-export interface Owed { token: string; path: string }
+/** `over`: it stands once on more than one page. */
+export interface Owed { token: string; path: string; over?: true }
 /** `duplicated` is not a loss, and fails a history all the same: a merge doubled a word. */
 export interface Verdict {
   counts: Counts; lost: Owed[]; duplicated: Owed[];
@@ -140,6 +157,18 @@ function tallyWords(server: Files): Map<string, Map<string, number>> {
   return out;
 }
 
+/** How often each word stands in the chapters the books list, taken together. */
+function inListedChapters(pages: Map<string, Map<string, number>>, server: Files): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [book, chapters] of booksIn(server)) {
+    const order = orderIn(server.get(`${book}/book.json`)) ?? [];
+    for (const id of chapters.filter((c) => order.includes(c))) {
+      for (const [word, n] of pages.get(`${book}/chapters/${id}.html`)!) out.set(word, (out.get(word) ?? 0) + n);
+    }
+  }
+  return out;
+}
+
 export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map()): Verdict {
   const pages = tallyWords(server);
   // the text before and after a mark's quote only places it: no author would find a word there
@@ -147,6 +176,9 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   const unquotedWords = serverWords(server, ['anchor']);
   const onDevice = union(kept);
   const onRemote = union([origin]);
+  const inBooks = ledger.moved.size ? inListedChapters(pages, server) : new Map<string, number>();
+  // a word that changed chapters may have been left behind in the one it came from
+  const standing = (word: string, times: number) => (ledger.moved.has(word) ? Math.max(times, inBooks.get(word) ?? 0) : times);
   const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, keptInOrigin: 0, anchorOnly: 0, duplicatedOnPage: 0 };
   const lost: Owed[] = [];
   const duplicated: Owed[] = [];
@@ -154,7 +186,8 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   for (const [word, p] of ledger.written) {
     const times = pages.get(p)?.get(word) ?? 0;
     // a removed word may come back, as a merge can bring it, but never more often than devices made it stand
-    if (times > 1 + (ledger.copies.get(word) ?? 0)) duplicated.push({ token: word, path: p });
+    const most = 1 + (ledger.copies.get(word) ?? 0);
+    if (standing(word, times) > most) duplicated.push({ token: word, path: p, ...(times > most ? {} : { over: true }) });
     if (ledger.removed.has(word)) continue;
     if (times > 0) {
       counts.onPage += 1;
@@ -204,6 +237,17 @@ function booksIn(server: Files): Map<string, string[]> {
   }
   return books;
 }
+
+/** The chapters a book's list names as taken out. */
+export function removedIn(server: Files, book: string): string[] {
+  try {
+    const { removedChapters } = JSON.parse(server.get(`${book}/book.json`)!.toString('utf8')) as { removedChapters?: unknown };
+    return Array.isArray(removedChapters) ? removedChapters.filter((id): id is string => typeof id === 'string') : [];
+  } catch { return []; }
+}
+
+/** Whether a book on the server lists this chapter. */
+export const isListed = (server: Files, book: string, id: string): boolean => orderIn(server.get(`${book}/book.json`))?.includes(id) ?? false;
 
 /** The chapterOrder of a book.json; null when there is none to read. */
 function orderIn(bytes: Buffer | undefined): string[] | null {

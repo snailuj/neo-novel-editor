@@ -197,6 +197,15 @@ function editBlocks(rng: Rng, p: string, before: string, mint: Mint): Edit {
   return { name, after: codec.write(blocks) };
 }
 
+/** A page cut in two where a writer would start a chapter, each half with words; null when no place would do. */
+export function halves(rng: Rng, text: string): [string, string] | null {
+  const blocks = readPage(text);
+  const at = wordy(blocks);
+  if (at.length < 2) return null;
+  const cut = 1 + at[rng.int(at.length - 1)];
+  return [writePage(blocks.slice(0, cut)), writePage(blocks.slice(cut))];
+}
+
 const KEYS = ['title', 'note', 'blurb'] as const;
 export const jsonText = (value: Fields) => `${JSON.stringify(value, null, 2)}\n`;
 const listOf = (data: Fields): string[] => (Array.isArray(data.tags) ? data.tags as string[] : []);

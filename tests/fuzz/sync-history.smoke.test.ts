@@ -22,7 +22,8 @@ test('seeds 1 to 5 run to their final settle, and between them reach clashes and
   assert.ok(total('stale') > 0, 'no stale send was refused');
   assert.ok(total('crashes') > 0, 'no history crashed a device');
   assert.ok(total('chapterAdds') > 0 && total('chapterDeletes') > 0, 'no device changed a book\'s chapters');
-  assert.ok(total('addsWhileMoved') + total('deletesAfterLostSave') + total('undoneAdds') > 0, 'no two changes of one list met');
+  assert.ok(['addsWhileMoved', 'deletesOfEdited', 'deletesAfterLostSave', 'lostListAnswers', 'restoresAfterLostList', 'undoneAdds', 'earlyRestores', 'deletesDuringSend'].some((k) => total(k as keyof Result['events']) > 0), 'no two changes of one list met');
+  assert.ok(total('windowSaves') > 0 && total('waits') > 0, 'no window saved, or no time passed');
   assert.ok(total('walled') > 0, 'no send met a wall');
   assert.ok(total('crashesWithLockedCopy') + total('crashesWithUnsavedCopy') > 0, 'no device stopped before its index was saved');
 });
