@@ -68,55 +68,73 @@ type Found = { kind: 'deletion' | 'substitution'; pIdx: number; proposed?: strin
 
 const words = (html: string) => textOf(html.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, ''));
 
+/** For each item of `a`, the index of its counterpart in `b` (equal, or paired in a changed run), or -1 where `b` dropped it. */
+function counterparts(a: readonly string[], b: readonly string[]): number[] {
+  const out = new Array<number>(a.length).fill(-1);
+  let ai = 0;
+  let bi = 0;
+  for (const e of [...edits(a, b), { aStart: a.length, aEnd: a.length, bStart: b.length, bEnd: b.length }]) {
+    while (ai < e.aStart) out[ai++] = bi++;
+    const pairs = Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart);
+    for (let k = 0; k < pairs; k += 1) out[e.aStart + k] = e.bStart + k;
+    ai = e.aEnd;
+    bi = e.bEnd;
+  }
+  return out;
+}
+
 /**
- * Suggestions for one clash whose server paragraphs start at `first` in the merged page. Only
- * what the offline side changed from the base is proposed: an offline paragraph the base holds
- * as it is proposes nothing, and one that differs from a base paragraph by markup alone cannot
- * be carried by a suggestion, which holds words only.
+ * Suggestions for one clash whose server paragraphs start at `first` in the merged page.
+ * Offline paragraphs are compared with the base by position, so only what the offline side
+ * changed is proposed: a moved, copied, added or dropped paragraph is a change even when its
+ * words match a base paragraph elsewhere. A change of markup alone cannot be carried by a
+ * suggestion, which holds words only.
  */
 function suggest(paragraphs: string[], first: number, baseHtml: string[], serverHtml: string[], offlineHtml: string[]): { found: Found[]; unanchored: number } {
   const found: Found[] = [];
   let unanchored = 0;
-  const baseWhole = new Set(baseHtml);
-  const baseWords = new Set(baseHtml.map(words));
+  const base = baseHtml.map(words);
   const server = serverHtml.map(words);
   const offline = offlineHtml.map(words);
-  /** 'same' when the offline side left this paragraph as the base had it, 'markup' when it changed markup only. */
-  /** Server paragraphs with no counterpart in the base: the server wrote them, so no offline side dropped them. */
-  const serverAdded = new Set<number>();
-  for (const e of edits(baseHtml, serverHtml)) {
-    for (let j = e.bStart + Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart); j < e.bEnd; j += 1) serverAdded.add(j);
-  }
-  const offlineChange = (j: number) => (baseWhole.has(offlineHtml[j]) ? 'same' : baseWords.has(offline[j]) ? 'markup' : 'words');
-  for (const e of edits(serverHtml, offlineHtml)) {
+  const toServer = counterparts(baseHtml, serverHtml);
+  /** Proposes an offline paragraph that follows base paragraph `i` (-1: none) at the end of the nearest one the server kept. */
+  const insertAfter = (i: number, proposed: string) => {
+    for (let k = i; k >= 0; k -= 1) {
+      if (toServer[k] < 0) continue;
+      const pIdx = first + toServer[k];
+      found.push({ kind: 'insertion', pIdx, off: paragraphs[pIdx].length, proposed });
+      return;
+    }
+    if (first > 0) found.push({ kind: 'insertion', pIdx: first - 1, off: paragraphs[first - 1].length, proposed });
+    else if (paragraphs.length > 0) found.push({ kind: 'insertion', pIdx: 0, off: 0, proposed });
+    else unanchored += 1;
+  };
+  for (const e of edits(baseHtml, offlineHtml)) {
     const pairs = Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart);
-    for (let i = 0; i < pairs; i += 1) {
-      const pIdx = first + e.aStart + i;
-      const change = offlineChange(e.bStart + i);
-      if (change === 'same') continue;
-      const proposed = offline[e.bStart + i];
+    for (let k = 0; k < pairs; k += 1) {
+      const i = e.aStart + k;
+      const j = e.bStart + k;
+      if (offlineHtml[j] === baseHtml[i]) continue;
+      const proposed = offline[j];
       // Same words, other markup: a suggestion carries words only, so this cannot be kept as one.
-      if (change === 'markup' || proposed === server[e.aStart + i]) { unanchored += 1; continue; }
+      if (proposed === base[i]) { unanchored += 1; continue; }
+      const t = toServer[i];
+      // The server dropped the paragraph the offline side rewrote: offer the words where it stood.
+      if (t < 0) { if (proposed !== '') insertAfter(i - 1, proposed); continue; }
+      // Both sides wrote these words; only a markup difference is left, which no suggestion carries.
+      if (proposed === server[t]) { if (offlineHtml[j] !== serverHtml[t]) unanchored += 1; continue; }
+      const pIdx = first + t;
       if (paragraphs[pIdx] === '') found.push({ kind: 'insertion', pIdx, off: 0, proposed });
       else if (proposed === '') found.push({ kind: 'deletion', pIdx });
       else found.push({ kind: 'substitution', pIdx, proposed });
     }
+    // Base paragraphs the offline side dropped: a deletion of what stands for each on the server.
     for (let i = e.aStart + pairs; i < e.aEnd; i += 1) {
-      // Only a base paragraph the offline side dropped is a deletion; one the server added is not.
-      if (server[i] !== '' && !serverAdded.has(i)) found.push({ kind: 'deletion', pIdx: first + i });
+      const t = toServer[i];
+      if (t >= 0 && server[t] !== '') found.push({ kind: 'deletion', pIdx: first + t });
     }
-    // Offline paragraphs left unpaired go at the end of the paragraph before them, or at the
-    // start of the one after them when there is none before.
-    const before = first + e.aStart + pairs - 1;
-    for (let i = e.bStart + pairs; i < e.bEnd; i += 1) {
-      const proposed = offline[i];
-      if (proposed === '') continue;
-      const change = offlineChange(i);
-      if (change === 'same') continue;
-      if (change === 'markup') { unanchored += 1; continue; }
-      if (before >= 0) found.push({ kind: 'insertion', pIdx: before, off: paragraphs[before].length, proposed });
-      else if (before + 1 < paragraphs.length) found.push({ kind: 'insertion', pIdx: before + 1, off: 0, proposed });
-      else unanchored += 1;
+    for (let j = e.bStart + pairs; j < e.bEnd; j += 1) {
+      if (offline[j] !== '') insertAfter(e.aStart + pairs - 1, offline[j]);
     }
   }
   return { found, unanchored };

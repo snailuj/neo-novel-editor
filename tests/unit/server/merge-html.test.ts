@@ -111,3 +111,12 @@ test('in a clash, paragraphs the offline side left alone propose nothing, whethe
   assert.equal(removed.unanchored, 0);
   assert.deepEqual(removed.suggestions.map((s) => [s.kind, s.proposed]), [['substitution', 'A, offline.']], 'no suggestion to put back what the server removed');
 });
+
+test('an offline swap or copy of paragraphs the server changed is proposed, never dropped', () => {
+  const swap = merge('<p>A.</p><p>B.</p>', '<p>A, server.</p><p>B, server.</p>', '<p>B.</p><p>A.</p>');
+  assert.equal(swap.unanchored, 0);
+  assert.ok(swap.suggestions.length > 0, 'the new order is kept as suggestions');
+  const copy = merge('<p>A.</p><p>B.</p>', '<p>A, server.</p><p>B, server.</p>', '<p>A.</p><p>A.</p><p>B.</p>');
+  assert.equal(copy.unanchored, 0);
+  assert.deepEqual(copy.suggestions.map((s) => [s.kind, s.proposed]), [['insertion', 'A.']], 'the copy is proposed');
+});
