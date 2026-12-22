@@ -4,9 +4,11 @@
 // - Librarian-Edit-Is-Paired-On-Server: a librarian page edit lands as a librarian commit of the
 //   page alone, after the pending writing, naming the device that asked;
 // - Ops-Report-Refusals: an unknown channel is 404, a body that is not JSON or that the
-//   channel's schema refuses is 400, and a page refusal is 409 with its reason.
+//   channel's schema refuses is 400, and a page refusal is 409 with its reason;
+// - Ops-Retry-Applies-Once: an op sent again with the same Idempotency-Key, even after the
+//   server restarts, is not applied again and answers what it answered first.
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -15,6 +17,7 @@ import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { commits, git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
+import { tempDir } from './history/git-support.ts';
 import { clientFor } from './support.ts';
 
 const OURS = 'wiki/Harbour.html';
@@ -36,30 +39,43 @@ function filesUnder(dir: string, rel = ''): string[] {
   });
 }
 
-async function started(t: Parameters<typeof tempHoard>[0]) {
-  const h = tempHoard(t);
+async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<typeof tempHoard>) {
+  const h = again ?? tempHoard(t);
   const lib = path.join(h.repo, 'library');
   const seed = (rel: string, text: string) => {
     mkdirSync(path.dirname(path.join(lib, rel)), { recursive: true });
     writeFileSync(path.join(lib, rel), text);
   };
-  seed(OURS, BEFORE);
-  seed(THEIRS, BEFORE);
-  seed(`.neo/pages/${OURS}.json`, sidecar({ type: 'lore', provenance: { author: 'librarian' } }));
-  seed(`.neo/pages/${THEIRS}.json`, sidecar({ type: 'writing' }));
-  seed('book-1/chapters/c1.html', '<p>The ferry names the Harbour.</p>');
-  writeFileSync(path.join(h.repo, 'README.md'), 'a hoard');
-  git(h.repo, 'add', '-A');
-  git(h.repo, 'commit', '-q', '-m', 'seed');
+  if (!again) {
+    seed(OURS, BEFORE);
+    seed(THEIRS, BEFORE);
+    seed(`.neo/pages/${OURS}.json`, sidecar({ type: 'lore', provenance: { author: 'librarian' } }));
+    seed(`.neo/pages/${THEIRS}.json`, sidecar({ type: 'writing' }));
+    seed('book-1/chapters/c1.html', '<p>The ferry names the Harbour.</p>');
+    writeFileSync(path.join(h.repo, 'README.md'), 'a hoard');
+    git(h.repo, 'add', '-A');
+    git(h.repo, 'commit', '-q', '-m', 'seed');
+  }
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
-  const ops = await openOps(library, { log });
+  const ops = await openOps(library, { log, state: h.state });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await library.close(); });
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await ops.close();
+    await library.close();
+  };
+  t.after(stop);
   const client = clientFor(server, 'tablet');
-  const op = (channel: string, payload: unknown) => client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
-  return { h, lib, library, client, op, lines };
+  const op = (channel: string, payload: unknown, key?: string) => client.call('POST', `/v1/ops/${channel}`, {
+    body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
+  });
+  return { h, lib, library, client, op, lines, stop };
 }
 
 test('Ops-Write-Through-The-Tree: marks, pages and quiet pages written by ops leave nothing for a rescan to find', async (t) => {
@@ -131,4 +147,195 @@ test('Ops-Report-Refusals: unknown channel, bad JSON, a payload the schema refus
   assert.deepEqual([taken.status, taken.json.code, taken.json.reason], [409, 'refused', 'taken']);
   const get = await client.call('GET', '/v1/ops/marks.list');
   assert.equal(get.status, 405);
+});
+
+test('Ops-Retry-Applies-Once: a mark sent twice with one key is added once, and the retry gets the first answer', async (t) => {
+  const { op, library } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const mark = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const first = await op('marks.add', mark, 'device-a:1');
+  const seq = library.tree.currentSeq();
+  const retry = await op('marks.add', mark, 'device-a:1');
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.json, { ...first.json, replayed: true });
+  assert.equal(library.tree.currentSeq(), seq, 'the retry wrote nothing');
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 1);
+  const other = await op('marks.add', mark, 'device-a:2');
+  assert.equal(other.json.replayed, undefined);
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 2, 'a new key is a new op');
+});
+
+test('Ops-Retry-Applies-Once: a key answered before a restart is answered after it, without applying the op', async (t) => {
+  const first = await started(t);
+  const created = await first.op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' }, 'k-create');
+  assert.equal(created.status, 200);
+  await first.stop();
+  const second = await started(t, first.h);
+  const retry = await second.op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' }, 'k-create');
+  assert.equal(retry.status, 200, 'not refused as taken: the create was not run again');
+  assert.deepEqual(retry.json, { ...created.json, replayed: true });
+});
+
+test('Ops-Retry-Applies-Once: a key sent with another op is 422, and a key that is no key is 400', async (t) => {
+  const { op } = await started(t);
+  await op('companion.quiet', { page: THEIRS, quiet: true }, 'k');
+  const reused = await op('companion.quiet', { page: THEIRS, quiet: false }, 'k');
+  assert.deepEqual([reused.status, reused.json.code], [422, 'key_reused']);
+  const bad = await op('companion.quiet', { page: THEIRS, quiet: false }, 'has space');
+  assert.deepEqual([bad.status, bad.json.code], [400, 'bad_header']);
+});
+
+// Rule: Ops-Never-Deadlock: page saves, renames and librarian page edits arriving together all
+// finish, in any order, and the tree still takes writes afterwards.
+test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together all finish', async (t) => {
+  const { op, library } = await started(t);
+  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
+    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
+  ]);
+  await op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' });
+  let text = '<p>A light.</p>';
+  const saves = [];
+  for (let i = 0; i < 4; i += 1) {
+    const before = text;
+    text = `<p>A light ${i}.</p>`;
+    saves.push(op('pages.write', { id: 'wiki/Lighthouse.html', before, after: text }));
+  }
+  const edit = op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' });
+  const rename = op('pages.rename', { id: THEIRS, newPath: 'Old Ferry.html', openBookId: null });
+  const answers = await deadline(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
+  assert.deepEqual(answers.map((a) => a.status), [200, 200, 200, 200, 200, 200]);
+  await deadline(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
+});
+
+test('Ops-Retry-Applies-Once: a read sent with a key is answered fresh each time and its answer is not kept', async (t) => {
+  const { op, h } = await started(t);
+  assert.deepEqual((await op('marks.list', { page: OURS }, 'read-1')).json.result, []);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  await op('marks.add', { page: OURS, kind: 'comment', anchor, body: 'Which quay?' }, 'add-1');
+  const again = await op('marks.list', { page: OURS }, 'read-1');
+  assert.equal(again.json.replayed, undefined);
+  assert.equal(again.json.result.length, 1);
+  const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
+  assert.ok(!kept.includes('read-1') && kept.includes('add-1'), kept);
+});
+
+test('Ops-Retry-Applies-Once: an add and a reply run again under their key, with the key\'s record lost, make no second mark or reply', async (t) => {
+  const { library, h } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const add = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const first = await openOps(library, { log: () => {}, state: tempDir(t, 'neo-keys-a-') });
+  const made = await first.run('marks.add', add, 'tablet', 'add-k') as { result: { id: string } };
+  await first.run('marks.reply', { page: OURS, markId: made.result.id, body: 'The old one.' }, 'tablet', 'reply-k');
+  // The server stopped after writing and before keeping the keys: a second life has none of them.
+  const second = await openOps(library, { log: () => {}, state: tempDir(t, 'neo-keys-b-') });
+  const again = await second.run('marks.add', add, 'tablet', 'add-k') as { result: { id: string; marks: { thread: unknown[] }[] } };
+  assert.equal(again.result.id, made.result.id);
+  await second.run('marks.reply', { page: OURS, markId: made.result.id, body: 'The old one.' }, 'tablet', 'reply-k');
+  const listed = await second.run('marks.list', { page: OURS }) as { result: { thread: unknown[] }[] };
+  assert.equal(listed.result.length, 1, 'one mark');
+  assert.equal(listed.result[0].thread.length, 2, 'the comment and one reply');
+  await Promise.all([first.close(), second.close()]);
+  assert.ok(h);
+});
+
+// Rule: Ops-Survive-A-Stuck-Rebase: an op that meets a rebase that sticks while it runs answers
+// 503 rebase_in_progress, keeps no answer for its key and holds nothing; once the rebase is gone,
+// the same op under the same key runs, finishes what the refused run began, and applies once.
+function stuckAfter(library: Awaited<ReturnType<typeof started>>['library'], writes: number) {
+  const state = { stuck: false, seen: 0 };
+  const real = library.sync.status.bind(library.sync);
+  library.sync.status = () => state.stuck ? { ...real(), state: 'rebase_in_progress', message: 'a rebase is stuck in the clone' } : real();
+  // The rebase sticks after the op has passed the check at its start and made `writes` writes.
+  for (const name of ['put', 'remove', 'move'] as const) {
+    const fn = library.tree[name].bind(library.tree) as (...args: unknown[]) => Promise<unknown>;
+    (library.tree as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      if (state.seen++ === writes) state.stuck = true;
+      return fn(...args);
+    };
+  }
+  return state;
+}
+
+test('Ops-Survive-A-Stuck-Rebase: a mark refused part way is not kept, and its retry under the key adds one mark', async (t) => {
+  const { op, library, h } = await started(t);
+  const anchor = { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 };
+  const mark = { page: OURS, kind: 'comment', anchor, body: 'Which quay?' };
+  const state = stuckAfter(library, 0);
+  const seq = library.tree.currentSeq();
+  const refused = await op('marks.add', mark, 'add-stuck');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  assert.ok(state.stuck, 'the baseline: the rebase stuck inside the op');
+  assert.equal(library.tree.currentSeq(), seq, 'nothing was written');
+  const again = await op('marks.add', mark, 'add-stuck');
+  assert.equal(again.status, 503, 'still refused while the rebase is stuck');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const ran = await op('marks.add', mark, 'add-stuck');
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.equal(ran.json.replayed, undefined, 'the op ran: a 503 is not replayed');
+  assert.equal((await op('marks.list', { page: OURS })).json.result.length, 1);
+  assert.ok(!readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8').includes('"status":503'));
+});
+
+test('Ops-Survive-A-Stuck-Rebase: a rename refused part way is finished by its retry under the key, links and all', async (t) => {
+  const { op, library, lib } = await started(t);
+  await library.tree.put('wiki/Quay.html', Buffer.from('<p data-block="q1">By the [[Harbour]].</p>'), { ifNoneMatch: '*' });
+  // The rename writes its note, moves the page, then meets the stuck rebase moving the sidecar.
+  const state = stuckAfter(library, 2);
+  const rename = { id: OURS, newPath: 'Old Harbour.html', openBookId: null };
+  const refused = await op('pages.rename', rename, 'rename-stuck');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  const part = filesUnder(lib);
+  assert.ok(state.stuck && part.includes('wiki/Old Harbour.html') && part.includes(`.neo/pages/${OURS}.json`) && part.includes('.neo/pages/.rename.json'),
+    `the baseline: the page moved, its sidecar did not, the note is kept: ${part.join(', ')}`);
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  const ran = await op('pages.rename', rename, 'rename-stuck');
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.equal(ran.json.replayed, undefined);
+  assert.equal((await op('pages.read', { id: 'wiki/Old Harbour.html' })).json.result.html, BEFORE);
+  assert.equal((await op('pages.read', { id: 'wiki/Quay.html' })).json.result.html, '<p data-block="q1">By the [[Old Harbour]].</p>');
+  const files = filesUnder(lib);
+  assert.ok(!files.includes(OURS) && !files.includes(`.neo/pages/${OURS}.json`) && files.includes('.neo/pages/wiki/Old Harbour.html.json') && !files.includes('.neo/pages/.rename.json'), files.join(', '));
+  assert.equal(await library.tree.rescan(files), 0);
+});
+
+test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothing, and the next edit is one librarian commit', async (t) => {
+  const { op, library, h, lib } = await started(t);
+  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
+    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
+  ]);
+  const state = stuckAfter(library, 0);
+  const edit = { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' };
+  const refused = await deadline(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
+  assert.ok(state.stuck, 'the baseline: the rebase stuck inside the edit');
+  assert.equal(readFileSync(path.join(lib, OURS), 'utf8'), BEFORE, 'the page is as it was');
+  state.stuck = false;
+  state.seen = Number.NEGATIVE_INFINITY;
+  // Nothing is left holding the tree or the page: a device save and a commit of it go through.
+  const typed = '<p data-block="b1">The quay is old and wet.</p>';
+  await deadline(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
+  assert.equal((await deadline(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
+  assert.deepEqual(commits(h.repo)[0].files, [`library/${OURS}`], 'the edited page is no longer kept out of commits');
+  const retry = { ...edit, before: typed, after: AFTER };
+  const ran = await deadline(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
+  assert.deepEqual([ran.status, ran.json.result, ran.json.replayed], [200, { ok: true }, undefined]);
+  const [librarian] = commits(h.repo);
+  assert.deepEqual(librarian.files, [`library/${OURS}`]);
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), 'Librarian');
+});
+
+test('Keys-Keep-Final-Answers: a page save refused as stale is not kept, so its retry under the key saves once the page is back', async (t) => {
+  const { op, library, lib } = await started(t);
+  const typed = '<p data-block="b1">The quay is wet.</p>';
+  await library.tree.put(THEIRS, Buffer.from(typed), { ifMatch: library.tree.version(THEIRS)!, device: 'laptop' });
+  const save = { id: THEIRS, before: BEFORE, after: AFTER };
+  const refused = await op('pages.write', save, 'save-1');
+  assert.deepEqual(refused.json.result, { ok: false, reason: 'stale' }, 'the baseline: the save met a device write');
+  // The device undoes its edit, so the save's base is the page again.
+  await library.tree.put(THEIRS, Buffer.from(BEFORE), { ifMatch: library.tree.version(THEIRS)!, device: 'laptop' });
+  const ran = await op('pages.write', save, 'save-1');
+  assert.deepEqual([ran.json.result, ran.json.replayed], [{ ok: true }, undefined]);
+  assert.equal(readFileSync(path.join(lib, THEIRS), 'utf8'), AFTER);
 });

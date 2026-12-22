@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createICloud, type ICloud } from './icloud.ts';
 import { createJsonFiles, type JsonFiles } from './json.ts';
 import { libName } from './names.ts';
+import { createUnsaved } from './unsaved.ts';
 import {
   StoreError,
   type BookMeta,
@@ -45,6 +46,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
   const { readJSON, writeJSON, writeFileDurable } = json;
 
   const libraryFile = path.join(root, 'library.json');
+  const unsaved = createUnsaved({ dir: path.join(root, 'Unsaved'), log });
   const bookDir = (bookId: string) => path.join(root, libName(bookId));
 
   // A brand-new library starts with one empty shelf. A library.json that has gone missing
@@ -465,14 +467,26 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       if (icloud.isCloudOnly(file)) { icloud.requestDownload([file]); throw icloud.cloudError(file); }
       if (typeof expected === 'string') {
         let cur: string | null = null;
-        try { cur = fs.readFileSync(file, 'utf8'); } catch { /* not there: nothing to keep */ }
+        // not there: nothing to keep. Any other failure leaves words unseen, so no save.
+        try { cur = fs.readFileSync(file, 'utf8'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw readFailure(err); }
         if (cur !== null && chapterDiverged(cur, expected, html)) {
           log('conflict', `${bookId}/${chapterId}: another device changed this chapter since it was read; its text is handed back to be kept, nothing written`);
           return { conflict: cur };
         }
       }
       writeFileDurable(file, html);
+      unsaved.landed(bookId, chapterId, html);
       return true;
+    },
+
+    // Words the window could not confirm as saved (the chapter file is locked, or the save
+    // was still on its way), kept when the writer leaves so they outlast the window. Outside
+    // the book's folder, because that is where the save failed.
+    async keepUnsaved(bookId, chapterId, html) {
+      let onDisk: string | null = null;
+      try { onDisk = fs.readFileSync(chapterFile(bookId, chapterId), 'utf8'); } catch { /* unreadable or gone: keep */ }
+      if (onDisk === html) return null;
+      return unsaved.keep(bookId, chapterId, html);
     },
 
     async deleteChapter(bookId, chapterId) {
@@ -641,7 +655,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
         for (const e of ents) {
           const full = path.join(dir, e.name);
-          if (e.isDirectory()) { if (e.name !== 'Backups' && e.name !== 'Exports') await walk(full); continue; }
+          if (e.isDirectory()) { if (!['Backups', 'Exports', 'Unsaved'].includes(e.name)) await walk(full); continue; }
           try { const st = await fsp.stat(full); if (st.size > 0 && st.blocks === 0) found.push(full); } catch { /* gone */ }
         }
       };

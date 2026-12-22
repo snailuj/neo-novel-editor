@@ -64,7 +64,9 @@ test('the sync report adds an entry at the end and keeps only the newest entries
 });
 
 test('a sync report that does not parse starts again rather than stopping merges', () => {
-  const r = appendReport(Buffer.from('{oops'), { at: at.toISOString(), path: 'a.json', device: null, kept: [] });
+  let restarted = 0;
+  const r = appendReport(Buffer.from('{oops'), { at: at.toISOString(), path: 'a.json', device: null, kept: [] }, { restarted: () => { restarted += 1; } });
+  assert.equal(restarted, 1);
   assert.equal(JSON.parse(r.toString()).entries.length, 1);
 });
 
@@ -73,4 +75,21 @@ test('an entry that repeats one in the report, path and kept alike, leaves the r
   const one = appendReport(null, entry);
   assert.equal(appendReport(one, { ...entry, at: '2026-12-05T00:00:00.000Z' }), one);
   assert.equal(JSON.parse(appendReport(one, { ...entry, path: 'b.json' }).toString()).entries.length, 2);
+});
+
+test('two identical offline inserts at one point each get a mark, and a retry still adds neither again', () => {
+  const ins: Suggestion = { kind: 'insertion', pIdx: 0, anchor: { exact: '', prefix: 'One.', suffix: '\nTwo, server.', pIdx: 0, off: 4, commit: null }, proposed: '* * *' };
+  const first = addSuggestions(null, [ins, ins], ctx);
+  assert.ok(first);
+  assert.equal(JSON.parse(first.bytes.toString()).marks.length, 2);
+  assert.notEqual(first.ids[0], first.ids[1]);
+  const again = addSuggestions(first.bytes, [ins, ins], ctx);
+  assert.equal(again?.bytes.toString(), first.bytes.toString());
+});
+
+test('entries pushed past the report cap are counted to the caller, never dropped unsaid', () => {
+  let report: Buffer | null = null;
+  const dropped: number[] = [];
+  for (let i = 0; i < REPORT_CAP + 2; i += 1) report = appendReport(report, { at: at.toISOString(), path: `p${i}.json`, device: null, kept: [] }, { dropped: (n) => dropped.push(n) });
+  assert.deepEqual(dropped, [1, 1]);
 });

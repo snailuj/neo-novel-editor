@@ -22,9 +22,10 @@ const core = read('app/core.js');
 function windowWith(code: string) {
   const toasts: string[] = [];
   const calls: string[] = [];
+  const errors: string[] = [];
   const context = vm.createContext({
     window: { neo: { logError() {}, duplicateBook: async () => { calls.push('duplicate'); return { id: 'copy' }; } } },
-    console: { error() {} },
+    console: { error: (...a: unknown[]) => errors.push(a.map(String).join(' ')) },
     setTimeout: (fn: () => void) => { fn(); return 0; },
     t: (s: string, v?: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_m, k) => v?.[k] ?? ''),
     toast: (m: string) => toasts.push(m),
@@ -44,7 +45,7 @@ function windowWith(code: string) {
   run(`book = { id: 'b', title: 'Salt Roads', chapterOrder: ['a', 'stuck'], chapterNotes: {}, sectionNotes: { stuck: [{ id: 's1', text: 'one' }, { id: 's2', text: 'two' }] } };
        chapterHTML = { a: '<p>typed</p>', stuck: '<p>changed somehow</p>' }; savedHTML = { a: '', stuck: '' };
        unloadedChapters.add('b/stuck');`);
-  return { run, toasts, calls };
+  return { run, toasts, calls, errors };
 }
 
 test('duplicating the open book while a chapter is not loaded is refused, before any save', async () => {
@@ -67,4 +68,34 @@ test('Shift-Tab on a section of a chapter not loaded is refused, and its section
   w.run("unloadedChapters.delete('b/stuck')");
   w.run("outlineSectionToChapter('stuck', 's2', null)");
   assert.ok(w.calls.includes('create'), 'once it is loaded the section becomes a chapter');
+});
+
+// Rule: while a chapter is not loaded, the day's snapshot tells the writer once that it is
+// waiting, and a later change takes it once every chapter can be read.
+test("the day's snapshot, held back by a chapter not loaded, says so once and runs once the chapter loads", async () => {
+  const w = windowWith(slice(read('app/saving.js'), 'let snapChain = Promise.resolve();', '// ⌘S'));
+  const today = new Date().toISOString();
+  w.run(`var snapsCan = () => true, shelfExport = null, logSnap = () => {}, renderSnapList = () => {};
+         var loadSnaps = async () => { calls.push('loadSnaps'); return [{ at: '${today}' }]; };`);
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  assert.equal(w.calls.length, 0, 'no snapshot was read or taken');
+  assert.equal(w.toasts.filter((m) => m.includes('snapshot') && m.includes('Chapter stuck')).length, 1, 'the writer is told once');
+  w.run("unloadedChapters.delete('b/stuck')");
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  assert.deepEqual(w.calls, ['loadSnaps'], 'once the chapter loads, the next change takes the day snapshot');
+  assert.equal(w.toasts.filter((m) => m.includes('snapshot')).length, 1, 'and says nothing more');
+});
+
+// Rule: while a chapter stays not loaded, each change (every keystroke reaches
+// maybeDailySnapshot) logs nothing new: the wait is logged once, with the toast.
+test("typing while a chapter is not loaded logs the snapshot's wait once, not on every change", async () => {
+  const w = windowWith(slice(read('app/saving.js'), 'let snapChain = Promise.resolve();', '// ⌘S'));
+  w.run('var snapsCan = () => true, shelfExport = null, logSnap = () => {}, renderSnapList = () => {}, loadSnaps = async () => [];');
+  for (let i = 0; i < 5; i++) { w.run('maybeDailySnapshot()'); await w.run('snapChain'); }
+  assert.equal(w.toasts.filter((m) => m.includes('snapshot')).length, 1, 'the wait really happened');
+  assert.equal(w.errors.filter((m) => m.includes('snapshot')).length, 1, 'and was logged once');
 });

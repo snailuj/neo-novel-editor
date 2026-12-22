@@ -261,6 +261,53 @@ const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
+// A refused save (the file locked, the disk gone) is told once per chapter. The words stay
+// only in this window until a save lands, so leaving the book keeps them (keepUnsavedWords).
+const refusedTold = {};
+function saveRefused(bookId, chId, err) {
+  const key = bookId + '/' + chId;
+  console.error('save: refused', key, err);
+  if (refusedTold[key]) return;
+  refusedTold[key] = true;
+  window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
+  toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
+}
+// Called as the writer leaves the book, while it is still open. Every chapter whose words
+// the disk has not confirmed is kept: a save refused, or one the last flush has only just
+// started. The store copies nothing the chapter file already holds, and drops a copy whose
+// words land after all. The keep is synchronous, because a closing window does not wait.
+function keepUnsavedWords() {
+  if (!book) return [];
+  const out = [];
+  for (const chId of book.chapterOrder) {
+    const key = book.id + '/' + chId;
+    const html = chapterHTML[chId];
+    if (html === undefined || chapterUnloaded(book.id, chId)) continue;
+    if (html === (key in diskKnown ? diskKnown[key] : '')) continue; // confirmed on disk
+    out.push({ chId, ...keepOneChapter(book.id, chId, html) });
+  }
+  return out;
+}
+function keepOneChapter(bookId, chId, html) {
+  const key = bookId + '/' + chId;
+  let r = null;
+  try { if (window.neo.keepUnsaved) r = window.neo.keepUnsaved(bookId, chId, html); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
+  if (r && r.saved) return { saved: true };
+  if (r && r.file) {
+    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
+    return { file: r.file };
+  }
+  console.error('save: the words of', key, 'were NOT kept: no folder would take them');
+  window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
+  return { lost: true };
+}
+// Back on the shelf the window is still there to say where the words went
+function tellKept(kept) {
+  for (const k of kept) {
+    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: chapterName(k.chId), file: k.file }), 12000);
+    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: chapterName(k.chId) }), 12000);
+  }
+}
 function persistChapter(chId, html) {
   if (!book) return Promise.resolve(false);
   // a chapter not loaded here has no body to save (see loadChapter): the save
@@ -294,6 +341,7 @@ function persistChapter(chId, html) {
     // holds), so the next flush tries once more, and so a look at the disk
     // can't take the old file for news and put it back on the page.
     if (book && book.id === bookId && savedHTML[chId] === html) savedHTML[chId] = diskKnown[key];
+    saveRefused(bookId, chId, err);
     throw err;
   }).finally(() => {
     writing[chId]--;
@@ -367,7 +415,7 @@ function scheduleChapterSave(chId) {
     // waited; a write still on its way may yet fail, so this one queues behind it
     if (!writing[chId] && chapterHTML[chId] === savedHTML[chId]) return;
     if (chapterUnloaded(bookId, chId)) return; // no body to save (see loadChapter)
-    persistChapter(chId);
+    persistChapter(chId).catch(() => {}); // told and logged by saveRefused
   }, 800);
 }
 
@@ -457,7 +505,7 @@ function flushAllSaves(e) {
   }
   for (const chId of book.chapterOrder) {
     if (chapterHTML[chId] !== undefined && chapterHTML[chId] !== savedHTML[chId] && !chapterUnloaded(book.id, chId)) {
-      persistChapter(chId);
+      persistChapter(chId).catch(() => {}); // told and logged by saveRefused
     }
   }
   flushAux();
@@ -659,16 +707,18 @@ function takeSnapshot(kind, htmlOf = (c) => chapterHTML[c] || '', { ifNoneToday 
   snapChain = p;
   return p;
 }
+// a chapter not loaded here would be kept as empty, and a restore of that
+// snapshot would empty it or delete its file: no snapshot while one is (the
+// day's own, taken at the first change of the day, waits with its own notice)
+function snapshotHeldBack(kind) {
+  if (!book || !snapsCan()) return true;
+  if (!book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) return false;
+  if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
+  else dailySnapshotWaits();
+  return true;
+}
 async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
-  if (!book || !snapsCan()) return null;
-  // a chapter not loaded here would be kept as empty, and a restore of that
-  // snapshot would empty it or delete its file: no snapshot while one is (the
-  // day's own, taken at the first change of the day, goes without a toast)
-  if (book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) {
-    if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
-    else console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
-    return null;
-  }
+  if (snapshotHeldBack(kind)) return null;
   const bookId = book.id;
   const order = [...book.chapterOrder];
   const titles = { ...(book.chapterTitles || {}) };
@@ -722,6 +772,18 @@ async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
 // The first change of a writing day keeps the book as the day found it
 // (what's on disk: savedHTML, before this change reaches it)
 const snapDay = {};
+// A chapter not loaded holds the day's snapshot back: the writer is told once a
+// day for each book, and the next change after it loads takes the snapshot
+const snapWaitTold = {};
+function dailySnapshotWaits() {
+  const today = new Date().toDateString();
+  delete snapDay[book.id];
+  if (snapWaitTold[book.id] === today) return; // every change comes here: log and tell once a day
+  snapWaitTold[book.id] = today;
+  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
+  const stuck = book.chapterOrder.filter((c) => chapterUnloaded(book.id, c));
+  toast(t('Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.', { name: stuck.map((c) => chapterName(c)).join('”, “') }), 10000);
+}
 function maybeDailySnapshot() {
   if (!book || !snapsCan() || shelfExport) return;
   const today = new Date().toDateString();
@@ -1253,6 +1315,7 @@ async function refreshFromDisk() {
       // the chapters with unsaved words here, and ours (when this device
       // restructured too and hasn't saved yet) takes in the chapters they wrote.
       const hasWords = (h) => /[^\s]/.test(String(h || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
+      const keepsWords = (chId) => chapterUnloaded(bookId, chId) || hasWords(chapterHTML[chId]);
       const theirRemoved = new Set(Array.isArray(meta.removedChapters) ? meta.removedChapters : []);
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);
       // (a chapter taken out here, its file gone, that a book.json written
@@ -1269,8 +1332,9 @@ async function refreshFromDisk() {
           // so, or its file is gone from the disk): it goes. Otherwise their
           // book.json was written without ever having heard of it (both
           // devices added a chapter while apart, or an older NEO saved over
-          // the list): a chapter with words in it stays in the book.
-          if (!hasWords(chapterHTML[chId]) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
+          // the list): a chapter with words in it stays in the book, and so
+          // does one not loaded here, whose words are on disk unread.
+          if (!keepsWords(chId) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
         }
         if (!mine) kept.push(chId);
         const prev = other.slice(0, i).reverse().find((c) => order.includes(c));
@@ -1461,7 +1525,7 @@ document.addEventListener('visibilitychange', () => {
   else if (book) flushAllSaves(); // iOS may end a backgrounded app without warning
 });
 
-window.addEventListener('beforeunload', flushAllSaves);
+window.addEventListener('beforeunload', () => { flushAllSaves(); keepUnsavedWords(); });
 // flush whenever focus leaves NEO, and every 20 seconds
 window.addEventListener('blur', () => { if (book) flushAllSaves(); });
 setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
@@ -1469,6 +1533,7 @@ setInterval(() => { if (book) flushAllSaves('tick'); }, 20000);
 async function backToShelf() {
   if (reading) stopReadAloud(false);
   flushAllSaves();
+  tellKept(keepUnsavedWords()); // while the book is open, for its chapter names
   if (window.NeoPlugins && book) NeoPlugins.emit('book-close', { bookId: book.id });
   tabPlaces = {};
   book = null;

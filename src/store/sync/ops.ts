@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileDurable } from '../durable.ts';
@@ -18,7 +19,15 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // Once an op is done the server's copy of its files replaces the local one; a refused op's
 // local files are kept aside under .neo-sync/clashes/ first.
 //
-// A crash after the server accepted an op and before that was written down sends it again.
+// Every send of one op carries the same Idempotency-Key, a random token written on the op's
+// line (op ids start again after a compaction, so they cannot be the key). A send whose answer
+// was lost (a timeout, a crash before the answer was written down) is sent again under that key,
+// and the server answers it from its record instead of running it twice. A server from before
+// the keys ignores the header, and a lost answer there can still repeat the op.
+//
+// A send the server puts off (any refusal but a permanent one, or no answer) leaves that op at
+// the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
+// pull and the file sends go on.
 
 export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'marks.add', 'marks.reply', 'marks.state',
@@ -29,11 +38,40 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
 /** A server that does not serve this op: one from before Librarian-Moves-To-Server, or a channel it leaves to the device. */
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
 
-/** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
-const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable']);
+/** Refusals sending again cannot change: the ones #39 keeps under the key (isFinal, server/op-keys.ts), and those it answers before storing anything. */
+const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header', 'case_clash', 'path_conflict', 'exists']);
 
-interface QueuedOp { id: number; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
-type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string> };
+/**
+ * Every other failure leaves the op at the head of the queue to send again, always under the same
+ * key: once a send may have reached the server, a new key could run the op twice, and #39 keeps
+ * nothing for the answers below, so the same key runs it afresh. Pulls and file sends go on.
+ * - The library server's own verdict that the op cannot run yet (`PUT_OFF_CODES`, and a
+ *   `{ ok: false }` answer whose reason is in `RESULT_PUT_OFF`) counts as a put-off. After
+ *   `PUT_OFF_TRIES` put-offs over at least `PUT_OFF_MS`, the op is refused like a permanent
+ *   refusal: kept aside, recorded, and the queue moves on, so a stale op never blocks it for good.
+ * - Anything else is waited out for as long as it lasts and never uses up a try: no answer, a
+ *   5xx (rebase_in_progress included; remote.ts reports every 5xx as offline), and a 4xx that is
+ *   not the server's verdict on this op (a proxy's 401, 403, 408 or 429).
+ */
+const PUT_OFF_CODES = new Set(['busy', 'stale']);
+const PUT_OFF_TRIES = 20;
+/** `{ ok: false }` answers whose reason can change on a later send (#39 does not keep them under the key); any other reason is final. */
+const RESULT_PUT_OFF = new Set(['stale', 'held']);
+const failedResult = (result: unknown): string | null => {
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== false) return null;
+  const reason = (result as { reason?: unknown }).reason;
+  return typeof reason === 'string' ? reason : 'unknown';
+};
+const PUT_OFF_MS = 60 * 60_000;
+
+/** How long a learned id is kept: past this, no window still holds the local id. */
+const IDS_KEPT_MS = 7 * 24 * 60 * 60_000;
+const IDS_MAX = 10_000;
+
+interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
+type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
+  | { putOff: number; at: number };
+type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
 export class OpRefused extends Error {
   readonly code: string;
@@ -49,7 +87,7 @@ export class OpRefused extends Error {
 export interface OpsQueue {
   /** Answers one channel call: through the server, or here and queued. `local` is the channel's own handler on the local copy. */
   call(channel: string, payload: unknown, local: (payload: unknown) => unknown): Promise<unknown>;
-  /** Sends the queued ops in order; throws SyncOffline when the server stops answering. */
+  /** Sends the queued ops in order, stopping at one the server puts off or does not answer. */
   flush(r: Remote): Promise<void>;
   pending(): number;
 }
@@ -60,36 +98,39 @@ export interface OpsQueueOptions {
   remote: () => Remote | null;
   log: Log;
   channels?: ReadonlySet<string>;
+  now?: () => number;
 }
 
-const ID_KEY = /^id$|Id$/;
-
-/** Each id the server gave where the local run gave another, found at the same place in the two answers. */
-function learnIds(local: unknown, server: unknown, ids: Record<string, string>): void {
-  if (Array.isArray(local) && Array.isArray(server)) { local.forEach((v, i) => learnIds(v, server[i], ids)); return; }
-  if (!local || !server || typeof local !== 'object' || typeof server !== 'object') return;
-  for (const [k, v] of Object.entries(local)) {
-    const w = (server as Record<string, unknown>)[k];
-    if (ID_KEY.test(k) && typeof v === 'string' && typeof w === 'string' && v !== w) ids[v] = w;
-    else learnIds(v, w, ids);
-  }
+/**
+ * The id the server gave the thing an op made, where the local run gave it another: the
+ * top-level `id` of the two answers (marks.add answers `{ id, marks }`). Nothing deeper: the
+ * server's lists hold other devices' entries too, so the same place in two lists is no match.
+ */
+function learnedId(local: unknown, server: unknown): [string, string] | null {
+  const idOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { id?: unknown }).id : undefined);
+  const a = idOf(local);
+  const b = idOf(server);
+  return typeof a === 'string' && typeof b === 'string' && a !== b ? [a, b] : null;
 }
 
-function mapIds(value: unknown, ids: Record<string, string>): unknown {
-  if (typeof value === 'string') return ids[value] ?? value;
+function mapIds(value: unknown, ids: ReadonlyMap<string, { to: string }>): unknown {
+  if (typeof value === 'string') return ids.get(value)?.to ?? value;
   if (Array.isArray(value)) return value.map((v) => mapIds(v, ids));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapIds(v, ids)]));
   return value;
 }
 
-export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHANNELS }: OpsQueueOptions): OpsQueue {
+export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHANNELS, now = Date.now }: OpsQueueOptions): OpsQueue {
   const file = path.join(root, SYNC_DIR, 'ops.jsonl');
   const trace = (line: string) => {
     try { fs.appendFileSync(path.join(root, SYNC_DIR, 'sync.log'), `${new Date().toISOString()} sync ops: ${line}\n`); } catch (err) { log('sync ops', err); }
   };
-  let queue: (QueuedOp & { sent?: { result: unknown; refused?: string } })[] | null = null;
-  const ids: Record<string, string> = {};
+  let queue: Queued[] | null = null;
+  // local id -> server id, and when it was learned; insertion order is age order
+  const ids = new Map<string, { to: string; at: number }>();
   let next = 1;
+  // the head op the server is putting off, and why: logged once, traced after that
+  let stuck: { id: number; why: string } | null = null;
 
   function append(line: Line): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -109,21 +150,29 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
-      else if ('ids' in line) Object.assign(ids, line.ids);
+      else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at); }
+      else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
     return queue;
   }
 
+  function putOff(op: Queued, at: number): void {
+    op.putOffs = (op.putOffs ?? 0) + 1;
+    op.firstPutOff ??= at;
+  }
+
   function compact(): void {
     const q = load();
-    const body = [{ ids }, ...q.flatMap((op) => [{ ...op, sent: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
+    for (const [k, v] of ids) if (now() - v.at > IDS_KEPT_MS || ids.size > IDS_MAX) ids.delete(k);
+    const kept = [...ids].map(([k, v]) => ({ ids: { [k]: v.to }, at: v.at }));
+    const body = [...kept, ...q.flatMap((op) => [{ ...op, sent: undefined, putOffs: undefined, firstPutOff: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
 
-  async function sendOne(r: Remote, op: QueuedOp & { sent?: { result: unknown; refused?: string } }): Promise<void> {
+  async function sendOne(r: Remote, op: Queued): Promise<void> {
     if (!op.sent) {
-      const out = await r.op(op.channel, mapIds(op.payload, ids));
+      const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       if (!out.ok && notServed(out)) {
         // what it wrote here stands, and goes up as files
         trace(`${op.channel} is not served by the server; what it wrote here goes up as files`);
@@ -131,18 +180,31 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         append({ done: op.id });
         return;
       }
-      if (!out.ok && !PERMANENT.has(out.code)) throw new SyncOffline(`${op.channel}: ${out.status} ${out.code}, sending again later`);
-      op.sent = out.ok ? { result: out.result } : { result: null, refused: `${out.status} ${out.code}` };
+      // an answer of { ok: false } did nothing on the server: a refusal by another name
+      const failed = out.ok ? failedResult(out.result) : null;
+      const why = !out.ok ? `${out.status} ${out.code}` : failed;
+      if (!out.ok && !PERMANENT.has(out.code) && !PUT_OFF_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
+      if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
+        const at = now();
+        putOff(op, at);
+        append({ putOff: op.id, at });
+        if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
+        log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
+      }
+      op.sent = out.ok && failed === null ? { result: out.result } : { result: out.ok ? out.result : null, refused: why! };
       append({ sent: op.id, ...op.sent });
-      if (out.ok) {
-        const learned: Record<string, string> = {};
-        learnIds(op.local, out.result, learned);
-        if (Object.keys(learned).length) { Object.assign(ids, learned); append({ ids: learned }); }
+      if (op.sent.refused === undefined) {
+        const learned = learnedId(op.local, op.sent.result);
+        if (learned) {
+          const at = now();
+          ids.set(learned[0], { to: learned[1], at });
+          append({ ids: { [learned[0]]: learned[1] }, at });
+        }
       } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
     }
     const server = new Map<string, { bytes: Uint8Array; version: string } | null>();
     for (const { path: p } of op.touched) server.set(p, await r.get(p));
-    await sync.release(op.touched, server, op.sent.refused !== undefined);
+    await sync.release(op.touched, server, op.sent.refused ?? null);
     append({ done: op.id });
   }
 
@@ -151,9 +213,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if (!channels.has(channel)) return local(payload);
       const q = load();
       const r = remote();
+      // made before the first send, so a send whose answer is lost goes again under the same key
+      const key = randomUUID();
       if (r && q.length === 0) {
         try {
-          const out = await r.op(channel, payload);
+          const out = await r.op(channel, mapIds(payload, ids), key);
           if (out.ok) {
             await sync.refresh().catch((err) => log('sync ops', err));
             return out.result;
@@ -161,7 +225,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           // run here, and its files go up as files
           if (notServed(out)) return local(payload);
           if (PERMANENT.has(out.code)) throw new OpRefused(channel, out);
-          // any other refusal: as if offline
+          // any other refusal: queued as if offline, under the same key, since the send may have reached the server
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
         }
@@ -172,7 +236,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
         return out;
       }
-      const op: QueuedOp = { id: next, channel, payload, local: out ?? null, touched, at: new Date().toISOString() };
+      const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, at: new Date().toISOString() };
       next += 1;
       append(op);
       q.push(op);
@@ -182,7 +246,17 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const q = load();
       if (!q.length) return;
       while (q.length) {
-        await sendOne(r, q[0]);
+        try {
+          await sendOne(r, q[0]);
+        } catch (err) {
+          if (!(err instanceof SyncOffline)) throw err;
+          const why = err.message;
+          if (stuck?.id === q[0].id && stuck.why === why) trace(`${q[0].channel} queued at ${q[0].at} still waits: ${why}`);
+          else log('sync ops', `${q[0].channel} queued at ${q[0].at} waits, with ${q.length - 1} op(s) behind it: ${why}`);
+          stuck = { id: q[0].id, why };
+          return;
+        }
+        stuck = null;
         q.shift();
       }
       compact();

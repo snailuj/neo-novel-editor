@@ -15,7 +15,7 @@ import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } fro
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import { folderLinkProblem, folderLinkText, oneName } from '../files.ts';
 import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
-import { diskWriter, type LibraryWriter } from '../writer.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { isSuggestion, newMark, reply, transition } from './model.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -23,6 +23,11 @@ type Level = 'error' | 'warn' | 'info' | 'debug';
 export interface MarkStoreOptions {
   library: () => string;
   now?: () => Date;
+  /**
+   * Makes a mark ('m') or reply ('e') id; random when absent. The server makes them from the
+   * op's Idempotency-Key, so an add or a reply made again under the same key finds its id
+   * already there and is not made twice.
+   */
   newId?: (prefix: 'm' | 'e') => string;
   /** The library's last commit, or null. */
   head?: () => Promise<string | null>;
@@ -91,7 +96,7 @@ export function pageSidecarPath(library: string, page: string): string {
 const fileOf = (library: string, target: MarkTarget) =>
   isPage(target) ? pageSidecarPath(library, target.page) : sidecarPath(library, target.bookId, target.chId);
 
-function randomId(prefix: 'm' | 'e'): string {
+export function randomId(prefix: 'm' | 'e'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -135,18 +140,24 @@ export class MarkStore {
 
   async add(req: AddRequest, who: MarkWho): Promise<{ id: string; marks: Mark[] }> {
     const file = fileOf(this.#o.library(), req);
-    return this.#queued(file, async () => {
-      const data = this.#read(file);
+    // Made once, outside the retries, so a re-run of the op makes the same id however many it met.
+    const id = this.#id('m');
+    return this.#queued(file, () => this.#retrying(file, async () => {
+      const { data, raw } = this.#load(file);
       const commit = this.#o.head ? await this.#o.head() : null;
-      const id = this.#id('m');
+      // An id the store has seen is a re-run of an add that landed (see MarkStoreOptions.newId).
+      if (data.marks.some((m) => m.id === id)) {
+        this.#o.log('info', 'marks.add: the mark is there already, so the add is not made again', { file, id });
+        return { id, marks: data.marks };
+      }
       const mark = newMark({
         id, kind: req.kind, anchor: { ...req.anchor, commit }, body: req.body, proposed: req.proposed, who, at: this.#now(),
       });
       const marks = [...data.marks, mark];
       if (isPage(req)) this.#pageStillThere(req.page);
-      await this.#write(file, marks, { action: 'add', id, kind: req.kind });
+      await this.#write(file, marks, { action: 'add', id, kind: req.kind }, raw);
       return { id, marks };
-    });
+    }));
   }
 
   /** Marks made elsewhere (an import), added after the chapter's or the page's own. */
@@ -155,20 +166,21 @@ export class MarkStore {
   async addAll(first: string, second: string | Mark[], third?: Mark[]): Promise<void> {
     const [target, made] = typeof second === 'string' ? [{ bookId: first, chId: second }, third ?? []] : [{ page: first }, second];
     const file = fileOf(this.#o.library(), target);
-    await this.#queued(file, async () => {
+    await this.#queued(file, () => this.#retrying(file, async () => {
       if (made.length === 0) return;
-      const data = this.#read(file);
+      const { data, raw } = this.#load(file);
       if (isPage(target)) this.#pageStillThere(first);
-      await this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length });
-    });
+      await this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length }, raw);
+    }));
   }
 
   async reply(req: ReplyRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => reply(mark, { id: this.#id('e'), who, at: this.#now(), body: req.body }), 'reply');
+    const id = this.#id('e');
+    return this.#change(req, (mark) => this.#reply(mark, { id, who, at: this.#now(), body: req.body }), 'reply');
   }
 
   async setState(req: StateRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => transition(mark, req.state, who, this.#now()), `state:${req.state}`);
+    return this.#change(req, (mark) => (mark.state === req.state ? mark : transition(mark, req.state, who, this.#now())), `state:${req.state}`);
   }
 
   /**
@@ -176,25 +188,31 @@ export class MarkStore {
    * reviewer's reason as a comment in its thread, in one write.
    */
   async review(req: StateRequest, who: MarkWho, note?: string): Promise<{ marks: Mark[] }> {
+    const id = note === undefined ? null : this.#id('e');
     return this.#change(req, (mark) => {
       if (!isSuggestion(mark.kind)) throw new RangeError(`${req.markId} is a ${mark.kind}, not a suggestion`);
       const at = this.#now();
-      const moved = transition(mark, req.state, who, at);
-      return note === undefined ? moved : reply(moved, { id: this.#id('e'), who, at, body: note });
+      // A mark already in the verdict's state is a re-run of a verdict that landed.
+      const moved = mark.state === req.state ? mark : transition(mark, req.state, who, at);
+      return id === null || note === undefined ? moved : this.#reply(moved, { id, who, at, body: note });
     }, `review:${req.state}`);
   }
 
   async #change(req: MarkTarget & { markId: string }, change: (mark: Mark) => Mark, action: string): Promise<{ marks: Mark[] }> {
     const file = fileOf(this.#o.library(), req);
-    return this.#queued(file, async () => {
-      const data = this.#read(file);
+    return this.#queued(file, () => this.#retrying(file, async () => {
+      const { data, raw } = this.#load(file);
       const i = data.marks.findIndex((m) => m.id === req.markId);
       if (i === -1) throw new RangeError(`no mark ${req.markId} in ${labelOf(req)}`);
       const marks = data.marks.slice();
       marks[i] = change(marks[i]);
-      await this.#write(file, marks, { action, id: req.markId });
+      if (marks[i] === data.marks[i]) {
+        this.#o.log('info', 'marks: the change is there already, so nothing is written', { file, action, id: req.markId });
+        return { marks };
+      }
+      await this.#write(file, marks, { action, id: req.markId }, raw);
       return { marks };
-    });
+    }));
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {
@@ -229,12 +247,32 @@ export class MarkStore {
     throw new PageRefused('missing', `${page} is not a page, so no mark is added to it`);
   }
 
+  // A change reads, changes and writes; a device's write that lands between the read and the
+  // write makes the write stale, so the change starts again on what is there now.
+  async #retrying<T>(file: string, run: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await run();
+      } catch (err) {
+        if (!(err instanceof StaleWrite) || attempt >= 5) throw err;
+        this.#o.log('info', 'marks.stale: the file changed between the read and the write, so the change is made again', { file, attempt });
+      }
+    }
+  }
+
   #read(file: string): HoardMarksV1 {
+    return this.#load(file).data;
+  }
+
+  /** The marks, and the text they were read from (null: no file), for the write's base. */
+  #load(file: string): { data: HoardMarksV1; raw: string | null } {
     this.#contained(file);
-    if (!existsSync(file)) return { version: 1, marks: [] };
+    if (!existsSync(file)) return { data: { version: 1, marks: [] }, raw: null };
     let data: unknown;
+    let raw: string;
     try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
+      raw = readFileSync(file, 'utf8');
+      data = JSON.parse(raw);
     } catch (err) {
       throw this.#unreadable(file, err instanceof Error ? err.message : String(err));
     }
@@ -242,7 +280,7 @@ export class MarkStore {
       const why = (validateHoardMarksV1.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`).join('; ');
       throw this.#unreadable(file, why);
     }
-    return data;
+    return { data, raw };
   }
 
   #unreadable(file: string, why: string): MarkFileError {
@@ -251,13 +289,21 @@ export class MarkStore {
     return err;
   }
 
-  async #write(file: string, marks: Mark[], trace: Record<string, unknown>): Promise<void> {
+  async #write(file: string, marks: Mark[], trace: Record<string, unknown>, base: string | null): Promise<void> {
     this.#contained(file);
     const data: HoardMarksV1 = { version: 1, marks };
     if (!validateHoardMarksV1(data)) throw new TypeError(`marks: refusing to write ${file}: ${JSON.stringify(validateHoardMarksV1.errors)}`);
-    await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`);
+    await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`, base);
     this.#o.log('debug', 'marks.write', { file, marks: marks.length, ...trace });
     this.#o.wrote?.('.neo');
+  }
+
+  /**
+   * A reply, unless the thread holds its id already: a re-run of a reply that landed. The id
+   * is made by the caller before its retries, so each attempt and each re-run uses the same one.
+   */
+  #reply(mark: Mark, entry: Parameters<typeof reply>[1]): Mark {
+    return mark.thread.some((e) => e.id === entry.id) ? mark : reply(mark, entry);
   }
 
   #now(): string {

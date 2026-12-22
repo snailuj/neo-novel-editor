@@ -1,6 +1,7 @@
 // Rule: a three-way merge of two lists keeps every change that only one side made, and
 // reports a clash exactly where both sides changed the same base items to different things.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { merge3, type Piece } from '../../../server/merge/sequence.ts';
 
@@ -48,6 +49,27 @@ test('a delete on one side and an edit on the other clash', () => {
 test('inserts at the same point keep both, the server first', () => {
   assert.equal(show(run('abcd', 'abXcd', 'abYcd')), 'abXYcd');
   assert.equal(show(run('', 'X', 'Y')), 'XY');
+});
+
+test('a retry of a merge whose inserts met at one point keeps each insert once', () => {
+  // First merge: base ab, the server put X between, the offline side Y. Result aXYb.
+  assert.equal(show(run('ab', 'aXb', 'aYb')), 'aXYb');
+  // The answer is lost and the offline side sends aYb again against base ab: the server now holds aXYb.
+  assert.equal(show(run('ab', 'aXYb', 'aYb')), 'aXYb');
+  // Shared runs at either end of the two inserts count once too.
+  assert.equal(show(run('ab', 'aPXQb', 'aPYQb')), 'aPXYQb');
+  assert.equal(show(run('', 'XY', 'X')), 'XY');
+});
+
+test('an insert at the edge of the other side\'s change, already made by that side too, counts once', () => {
+  // The first merge put Y before the server's X; merging the same offline side again must not add Y twice.
+  assert.equal(show(run('abcd', 'aXcd', 'aYbcd')), 'aYXcd');
+  assert.equal(show(run('abcd', 'aYXcd', 'aYbcd')), 'aYXcd');
+  // The mirror: Y after the server's X.
+  assert.equal(show(run('abcd', 'aXcd', 'abYcd')), 'aXYcd');
+  assert.equal(show(run('abcd', 'aXYcd', 'abYcd')), 'aXYcd');
+  // A later offline save that holds the same insert and one more change.
+  assert.equal(show(run('abcde', 'aYXcde', 'aYbcdE')), 'aYXcdE');
 });
 
 test('an insert just before or after an item the other side edits is no clash', () => {
@@ -105,4 +127,19 @@ test('whatever the edits, one unchanged side gives the other, and equal sides gi
     assert.deepEqual(flat(merge3(base, base, side, id)), side, `seed ${seed} offline`);
     assert.deepEqual(flat(merge3(base, side, side, id)), side, `seed ${seed} both`);
   }
+});
+
+test('two lists too far apart to diff are one change, in bounded memory', () => {
+  // A child process, so its peak memory is its own and the measurement is not this runner's.
+  const script = `
+    const { merge3 } = await import(${JSON.stringify(new URL('../../../server/merge/sequence.ts', import.meta.url).href)});
+    const n = 15000;
+    const base = Array.from({ length: n }, (_, i) => 'b' + i);
+    const server = Array.from({ length: n }, (_, i) => 's' + i);
+    const pieces = merge3(base, server, base, (x) => x);
+    process.stdout.write(JSON.stringify({ ok: pieces.length === 1 && pieces[0].items[0] === 's0', rssMb: Math.round(process.resourceUsage().maxRSS / 1024) }));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }));
+  assert.equal(out.ok, true);
+  assert.ok(out.rssMb < 200, `peak ${out.rssMb} MB`);
 });

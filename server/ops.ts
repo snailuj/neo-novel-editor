@@ -3,8 +3,8 @@
 // handlers, the server's history in place of the plugin's git layer, and a writer that sends
 // every store change through the tree. Nothing here opens a dialog or touches Electron: what
 // the plugin showed in a message box is returned, and the window shows it.
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
@@ -12,7 +12,7 @@ import { CompanionFileError } from '../src/hoard/companion/store.ts';
 import { startCompanion } from '../src/hoard/companion/main.ts';
 import type { ChannelHost } from '../src/hoard/host.ts';
 import { startMarks } from '../src/hoard/marks/main.ts';
-import { MarkFileError, targeted } from '../src/hoard/marks/store.ts';
+import { MarkFileError, randomId, targeted } from '../src/hoard/marks/store.ts';
 import { PageRefused } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
@@ -24,13 +24,14 @@ import { topUp } from '../src/hoard/ripple/embed-cli.ts';
 import { EmbedderMissing, GEMMA, loadEmbedder, type EmbedOptions } from '../src/hoard/ripple/embedder.ts';
 import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
-import { asDevice } from './device.ts';
+import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
 import { GateRefused } from './history/gate.ts';
 import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
+import { openOpKeys } from './op-keys.ts';
 import { treeWriter } from './writer.ts';
 
 /** A long op's answer: the job to ask after (202). */
@@ -39,12 +40,18 @@ export interface Started { job: Pick<OpJob, 'id' | 'channel' | 'state' | 'starte
 export interface Ops {
   /** The channels served, sorted. */
   readonly channels: readonly string[];
-  /** Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its job. */
-  run(channel: string, payload: unknown, device?: string): Promise<{ result: unknown; seq: number } | Started>;
+  /**
+   * Runs `channel` with `payload`, crediting its writes to `device`; a long op answers with its
+   * job. With `key` (the Idempotency-Key header) an op already answered under that key is not
+   * run again: the first answer, a long op's job included, comes back with `replayed: true`.
+   */
+  run(channel: string, payload: unknown, device?: string, key?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }>;
   /** A job a long op started, running or ended. */
   job(id: string): OpJob;
   /** Resolves once no job is running. */
   settled(): Promise<void>;
+  /** Waits for the keys' last write. */
+  close(): Promise<void>;
 }
 
 type Handler = (payload: unknown) => unknown;
@@ -53,7 +60,13 @@ type Handler = (payload: unknown) => unknown;
  * The ops that can outrun a request, each with when it runs as a job (always, unless it
  * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
  */
-interface Long { check(payload: unknown): void; long(payload: unknown): boolean }
+interface Long { check(payload: unknown): void; long(payload: unknown): boolean; key?(payload: unknown): string }
+
+/** Channels that change nothing: a key on one is ignored, since keeping its answer would only cost room. */
+const READS: ReadonlySet<string> = new Set([
+  'ping', 'git.status', 'git.blame', 'git.findings', 'marks.list', 'pages.list', 'pages.read', 'review.owners', 'companion.state',
+  'ripple.overview',
+]);
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
@@ -74,10 +87,14 @@ function apiErrorOf(err: unknown, channel: string): unknown {
 
 export interface OpsOptions {
   log: Log;
+  /** The server's state folder, outside the library; op keys and job records are kept in it. */
+  state: string;
+  /** How long and how many op keys are kept. */
+  keys?: { retentionMs?: number; maxEntries?: number };
   /**
    * Ripple's meaning model: the device it runs on, the folder its vectors are cached in
    * (outside the library), and, for a test, what loads it. By default it runs on the CPU
-   * with its cache in the system's temporary folder.
+   * with its cache in the state folder.
    */
   embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
   /** The old vault's checkout, for Import List lists that read from it. */
@@ -118,7 +135,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   host.handle('git.blame', (payload) => history.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));
   host.handle('git.findings', () => ({ findings: history.gate.findings(), held: history.gate.held() }));
 
-  const marks = startMarks(host, layer, writer);
+  const marks = startMarks(host, layer, writer, (prefix) => opId(prefix) ?? randomId(prefix));
   const { store: pages, recovery } = startPages(host, layer, Promise.resolve(), writer);
   // No window holds a page here, so no librarian pair waits on a save; the gate still hears the author's.
   signalPageChanges(pages, history.gate, { landed: () => {} }, log);
@@ -128,7 +145,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // Ripple names its files relative to the library, which is where a device's local copy holds them.
   const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
   // The meaning model loads at the first ripple.embed and then serves every run's packets too.
-  const embedding = options.embed ?? { device: 'cpu', cache: path.join(tmpdir(), 'neo-ripple') };
+  const embedding = options.embed ?? { device: 'cpu', cache: path.join(options.state, 'neo-ripple') };
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
@@ -192,45 +209,70 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     library: dir, writer, history, tree, pages, marks, ripple, log,
   });
   host.handle('wiki.import', (payload) => importer.run(payload));
-  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload) });
+  // the same list asked again gets the running import; another list waits for it to end
+  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
+  const keys = await openOpKeys({ state: options.state, log: options.log, ...options.keys });
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
-  const jobs = openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf });
+  // Job records live in the state folder, so a poll after a restart finds them.
+  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, dir: path.join(options.state, 'ops-jobs') });
+
+  /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
+  function isLong(channel: string, payload: unknown): boolean {
+    const long = longs.get(channel);
+    if (!long) return false;
+    try {
+      long.check(payload);
+      return long.long(payload);
+    } catch (err) {
+      throw apiErrorOf(err, channel);
+    }
+  }
+
+  async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string, fp?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }> {
+    // The stores read the files themselves; while a rebase may have left conflict markers they must not.
+    const synced = sync.status();
+    if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
+    if (isLong(channel, payload)) {
+      // A long op's key is kept with its job, not as an answer: a retry gets the job back,
+      // unless the job failed in a way that passes on its own, and then it runs again.
+      const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
+      if (idem && keys.has(idem.key)) throw new ApiError('key_reused', 422, `idempotency key ${idem.key} was used for a different op or payload`);
+      const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
+      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload)), longs.get(channel)!.key?.(payload), idem);
+      // a key that joined a job another key started is answered with it as a replay
+      const replayed = prior !== null || (idem !== undefined && job.idems?.[0]?.key !== idem.key);
+      return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(replayed ? { replayed: true as const } : {}) };
+    }
+    const start = performance.now();
+    try {
+      const result = await asOp(device, key, async () => handler(payload));
+      log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
+      return { result: result ?? null, seq: tree.currentSeq() };
+    } catch (err) {
+      const reported = apiErrorOf(err, channel);
+      if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
+      throw reported;
+    }
+  }
 
   return {
     channels,
     job: (id) => jobs.get(id),
     settled: () => jobs.settled(),
-    async run(channel, payload, device) {
+    async run(channel, payload, device, key) {
       const handler = handlers.get(channel);
       if (!handler) throw new ApiError('unknown_op', 404, `no op ${channel}`);
-      // The stores read the files themselves; while a rebase may have left conflict markers they must not.
-      const synced = sync.status();
-      if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
-      const long = longs.get(channel);
-      if (long) {
-        try {
-          long.check(payload);
-        } catch (err) {
-          throw apiErrorOf(err, channel);
-        }
-      }
-      if (long?.long(payload)) {
-        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)));
-        return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
-      }
-      const start = performance.now();
-      try {
-        const result = await asDevice(device, async () => handler(payload));
-        log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
-        return { result: result ?? null, seq: tree.currentSeq() };
-      } catch (err) {
-        const reported = apiErrorOf(err, channel);
-        if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
-        throw reported;
-      }
+      if (key === undefined || READS.has(channel)) return runNow(channel, handler, payload, device);
+      const fingerprint = createHash('sha256').update(`${channel}\n${JSON.stringify(payload)}`).digest('hex');
+      if (isLong(channel, payload)) return runNow(channel, handler, payload, device, key, fingerprint);
+      // one key names one op: a key a long op's job answers is not a short op's
+      if (jobs.forKey(key, fingerprint)) throw new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
+      const { value, replayed } = await keys.once(key, fingerprint, () => runNow(channel, handler, payload, device, key));
+      return replayed ? { ...value, replayed: true } : value;
     },
+    close: () => keys.close(),
   };
 }

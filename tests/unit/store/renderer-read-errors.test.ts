@@ -350,6 +350,28 @@ test('a chapter another device added while this one restructured too, that canno
   assert.equal(w.run(`chapterUnloaded(${JSON.stringify(book.id)}, 'stuck')`), true);
 });
 
+// Rule: a chapter not loaded here stays in the book when another device's book.json was written
+// without ever hearing of it; only their taking it out, or its file going, drops it.
+for (const tookOut of [false, true]) {
+  test(`a chapter not loaded here ${tookOut ? 'goes when another device says it took it out' : 'stays in the book when another device saves a book.json that never listed it'}`, async () => {
+  const h = library();
+  const book = await bookWith(h, { a: '<p>one</p>', stuck: '<p>words only the disk holds</p>' }, ['a', 'stuck']);
+  const w = windowFor(h.store, book.id);
+  w.run(slice(saving, 'function noteRemovedChapters(', 'function flushAllSaves('));
+  failRead(w, h, 'stuck', stuckCodes.cloud_only);
+  await w.run(`openBook(${JSON.stringify(book.id)})`);
+  assert.equal(w.run(`chapterUnloaded(${JSON.stringify(book.id)}, 'stuck')`), true, 'the chapter is not loaded');
+  const theirs = (await h.store.readBookMeta(book.id))!;
+  theirs.chapterOrder = ['a', 'fresh'];
+  if (tookOut) (theirs as Anything).removedChapters = ['stuck'];
+  await h.store.writeBookMeta(book.id, theirs);
+  fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'fresh.html'), '<p>added over there</p>');
+  await w.run('refreshFromDisk()');
+  assert.ok(w.plain('[...book.chapterOrder]').includes('fresh'), 'their chapter came in');
+  assert.equal(w.plain('[...book.chapterOrder]').includes('stuck'), !tookOut, tookOut ? 'they took it out, so it goes' : 'the chapter not loaded here stays in the book');
+});
+}
+
 // Rule: a not-loaded chapter's file is never deleted: its words are on disk and nowhere else.
 test('deleting a chapter that is not loaded is refused: it stays in the book and on disk, the refusal is logged and the writer told', async () => {
   const h = library();
@@ -406,3 +428,88 @@ test('a notes page the book has never had reads as no text, and is saved against
   assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'notes-a.html.bak'), 'utf8'), '<p>from the other device</p>');
   assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'notes-a.html'), 'utf8'), '<p>mine</p>');
 });
+
+// Rule: when the writer leaves the book (quitting, or going back to the shelf), every chapter
+// whose words are not confirmed on disk is handed to keepUnsaved: a save refused before,
+// or one still on its way, as the last flush on the way out leaves it. A chapter whose last
+// save landed is not. Where the words went is never claimed unless they were kept.
+type Kept = [string, string, string];
+function leaving(answer: (k: Kept) => unknown = () => ({ file: '/library/Unsaved/kept.html' })) {
+  return async (h: Anything, book: Anything) => {
+    const w = windowFor(h.store, book.id);
+    const unload: (() => void)[] = [];
+    (w.context as Anything).window.addEventListener = (type: string, fn: () => void) => { if (type === 'beforeunload') unload.push(fn); };
+    const errors: string[] = [];
+    (w.context as Anything).console = { ...console, error: (...a: unknown[]) => errors.push(a.map(String).join(' ')) };
+    // the part of flushAllSaves that matters here: it starts each changed chapter's save and
+    // does not wait for it (scripts/refused-save-quit.e2e.js runs the real one)
+    w.run('var reading = false, tabPlaces = {}, sideCardsKey = ""; var flushAllSaves = () => { for (const c of book.chapterOrder) if (chapterHTML[c] !== savedHTML[c]) persistChapter(c).catch(() => {}); };');
+    w.run(slice(saving, "window.addEventListener('beforeunload'", '// flush whenever focus'));
+    w.run(slice(saving, 'async function backToShelf(', '  showWindowTitle();') + '}');
+    const kept: Kept[] = [];
+    w.neo.keepUnsaved = (b: string, c: string, html: string) => { kept.push([b, c, html]); return answer([b, c, html]); };
+    await w.open({ a: '<p>one</p>', b: '<p>two</p>' });
+    const leave = async (how: string) => { if (how === 'quit') unload.forEach((fn) => fn()); else await w.run('backToShelf()'); };
+    return { w, kept, errors, leave };
+  };
+}
+const refusing = async () => { throw new Error("Error invoking remote method 'chapter:write': StoreError: [store:unreadable] locked by another program"); };
+const TYPED = '<p>one, and the words typed on the way out</p>';
+for (const leave of ['quit', 'shelf']) {
+  for (const state of ['refused before', 'refused in the last flush', 'still on its way']) {
+    test(`leaving (${leave}) hands keepUnsaved the words of a chapter whose save was ${state}`, async () => {
+      const h = library();
+      const book = await bookWith(h, { a: '<p>one</p>', b: '<p>two</p>' });
+      const { w, kept, leave: go } = await leaving()(h, book);
+      if (state === 'still on its way') w.neo.writeChapter = () => new Promise(() => {});
+      else w.neo.writeChapter = refusing;
+      w.run(`chapterHTML.a = ${JSON.stringify(TYPED)}`);
+      if (state === 'refused before') {
+        await assert.rejects(w.run('persistChapter("a")'));
+        await assert.rejects(w.run('persistChapter("a")'));
+        assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be saved')).length, 1, 'the writer is told once, naming the chapter');
+      }
+      assert.deepEqual(kept, [], 'baseline: nothing kept yet');
+      await go(leave);
+      assert.deepEqual(kept, [[book.id, 'a', TYPED]], 'only the unconfirmed chapter, with the words on the page');
+      if (leave === 'shelf') assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('/library/Unsaved/kept.html')).length, 1, 'the notice names where they went');
+    });
+  }
+}
+
+for (const before of ['never refused', 'refused, then landed']) {
+  test(`a chapter whose last save landed is not handed to keepUnsaved when the writer leaves (${before})`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>', b: '<p>two</p>' });
+    const { w, kept, leave } = await leaving()(h, book);
+    if (before !== 'never refused') {
+      const write = w.neo.writeChapter;
+      w.neo.writeChapter = refusing;
+      w.run('chapterHTML.a = "<p>one, refused</p>"');
+      await assert.rejects(w.run('persistChapter("a")'));
+      assert.equal(w.toasts.filter((m) => m.includes('could not be saved')).length, 1, 'the refusal really happened');
+      w.neo.writeChapter = write;
+    }
+    w.run('chapterHTML.a = "<p>one, saved fine</p>"');
+    await w.run('persistChapter("a")');
+    assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'chapters', 'a.html'), 'utf8'), '<p>one, saved fine</p>', 'the save landed');
+    await leave('quit');
+    assert.deepEqual(kept, []);
+  });
+}
+
+for (const answer of [{ lost: true }, null]) {
+  test(`words that could not be kept anywhere are logged as not kept, never as kept (${JSON.stringify(answer)})`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>', b: '<p>two</p>' });
+    const { w, kept, errors, leave } = await leaving(() => answer)(h, book);
+    w.neo.writeChapter = refusing;
+    w.run(`chapterHTML.a = ${JSON.stringify(TYPED)}`);
+    await leave('shelf');
+    assert.equal(kept.length, 1, 'the keep was asked for');
+    assert.deepEqual(errors.filter((m) => /\bkept\b/.test(m) && !/NOT kept/.test(m)), [], 'no log claims they were kept');
+    assert.equal(errors.filter((m) => m.includes('NOT kept')).length, 1, 'the log says they were not kept');
+    assert.equal(w.logged.filter((m) => m.includes('NOT kept')).length, 1, 'and so does the error log');
+    assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be kept')).length, 1, 'the writer is told');
+  });
+}

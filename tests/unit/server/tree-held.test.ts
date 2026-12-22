@@ -28,13 +28,19 @@ test('a write from outside the job still waits for the hold, even while the job 
   const order: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  let wrote!: () => void;
+  const jobWrote = new Promise<void>((resolve) => { wrote = resolve; });
   const job = tree.exclusive(async () => {
     await tree.put('inside.html', Buffer.from('i'), NEW);
     order.push('job wrote');
+    wrote();
     await gate;
     order.push('job ends');
   });
   const outside = tree.put('outside.html', Buffer.from('o'), NEW).then(() => order.push('outside wrote'));
+  // Waits for the job's write however slow the machine is; the pause after it only gives the
+  // outside write a chance to land too early, so a loaded run can pass late but never fail.
+  await jobWrote;
   await later();
   assert.deepEqual(order, ['job wrote']);
   release();

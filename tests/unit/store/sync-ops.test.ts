@@ -13,13 +13,21 @@ import { device } from './sync-support.ts';
 interface Cleanup { after(fn: () => void | Promise<void>): void }
 
 // A hoard server with two toy ops in the shape of Librarian-Moves-To-Server's: `notes.add`
-// adds a note to notes/<page>.json and answers its id; `notes.reply` adds a reply to a
-// note by id, 404 not_found for an id it does not know, 400 bad_payload for no text.
+// adds a note to notes/<page>.json and answers its id (and, with `withList`, every note of
+// the page, as marks.add answers every mark); `notes.reply` adds a reply to a note by id, 404
+// not_found for an id it does not know, 400 bad_payload for no text, 409 busy for "server-busy".
+// An Idempotency-Key already answered gets that answer again, and the op does not run.
+// `slow` holds back the next answer, after the op has run, by that many ms.
 async function opsServer(t: Cleanup) {
   const { tree } = await openTestTree(tempHoard(t));
   const files = createServer(tree, { log: () => {} });
   let n = 0;
   const calls: string[] = [];
+  const keys: string[] = [];
+  const answered = new Map<string, [number, unknown]>();
+  // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
+  // `down`: the server answers 503 rebase_in_progress
+  const control = { slow: 0, between: 0, down: false };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -33,42 +41,63 @@ async function opsServer(t: Cleanup) {
     const m = /^\/v1\/ops\/(.+)$/.exec(req.url ?? '');
     if (!m) { files.emit('request', req, res); return; }
     const channel = decodeURIComponent(m[1]);
-    const payload = await body(req) as { page: string; text?: string; id?: string };
+    const payload = await body(req) as { page: string; text?: string; id?: string; withList?: boolean };
     calls.push(`${channel} ${JSON.stringify(payload)}`);
+    const key = req.headers['idempotency-key'];
+    if (typeof key === 'string') keys.push(key);
+    if (control.between > 0) { control.between -= 1; res.writeHead(429, { 'Content-Type': 'text/plain' }); res.end('slow down'); return; }
+    if (control.down) return reply(res, 503, { code: 'rebase_in_progress', message: 'a rebase is stuck' });
+    const seen = typeof key === 'string' ? answered.get(key) : undefined;
+    if (seen) return reply(res, seen[0], seen[1]);
+    const [status, json] = await runOp(channel, payload);
+    // as #39 does (isFinal): busy, stale and an { ok: false } stale or held answer are not kept under the key
+    const notFinal = (json as { code?: string }).code === 'busy' || ['stale', 'held'].includes(((json as { result?: { reason?: string } }).result ?? {}).reason ?? '');
+    if (typeof key === 'string' && status < 500 && !notFinal) answered.set(key, [status, json]);
+    const wait = control.slow;
+    control.slow = 0;
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (!res.destroyed) reply(res, status, json);
+  });
+  async function runOp(channel: string, payload: { page: string; text?: string; id?: string; withList?: boolean }): Promise<[number, unknown]> {
     const p = `notes/${payload.page}.json`;
     const data = await read(p);
-    if (!payload.text || payload.text === 'server-refuses') return reply(res, 400, { code: 'bad_payload', message: 'no text' });
+    if (!payload.text || payload.text === 'server-refuses') return [400, { code: 'bad_payload', message: 'no text' }];
+    if (payload.text === 'server-busy') return [409, { code: 'busy', message: 'try later' }];
+    // an answer that is not a refusal but says the op did nothing, as pages.write's and pages.edit's do
+    if (payload.text === 'server-owned' || payload.text === 'server-stale') return [200, { result: { ok: false, reason: payload.text.slice(7) }, seq: tree.currentSeq() }];
     if (channel === 'notes.add') {
       n += 1;
       const note = { id: `srv-${n}`, text: payload.text, replies: [] };
       data.notes.push(note);
       await write(p, data);
-      return reply(res, 200, { result: { id: note.id }, seq: tree.currentSeq() });
+      return [200, { result: payload.withList ? { id: note.id, notes: data.notes } : { id: note.id }, seq: tree.currentSeq() }];
     }
     const note = data.notes.find((x) => x.id === payload.id);
-    if (!note) return reply(res, 404, { code: 'not_found', message: 'no such note' });
+    if (!note) return [404, { code: 'not_found', message: 'no such note' }];
     note.replies.push(payload.text);
     await write(p, data);
-    return reply(res, 200, { result: null, seq: tree.currentSeq() });
-  });
+    return [200, { result: null, seq: tree.currentSeq() }];
+  }
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, tree, calls, read };
+  return { url, tree, calls, keys, control, read, write };
 }
 
 const CHANNELS = new Set(['notes.add', 'notes.reply']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }) {
-  const real = createRemote({ url, device: 'd', timeoutMs: 5000 });
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void } = {}) {
+  const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
+  // `duringOp` runs while an op is on its way to the server
+  const real: Remote = options.duringOp ? { ...plain, op: async (c, p, k) => { options.duringOp!(); return plain.op(c, p, k); } } : plain;
   const dead = createRemote({ url: 'http://127.0.0.1:9', device: 'd', timeoutMs: 2000 });
   const remote = () => (online.on ? real : dead);
   const box: { d?: ReturnType<typeof device> } = {};
   const switching: Remote = new Proxy(real, { get: (_t, k) => (remote() as unknown as Record<string | symbol, unknown>)[k] });
-  const d = device(t, null, { remote: switching });
+  const d = device(t, null, { remote: switching, root: options.root });
   box.d = d;
-  const ops = createOpsQueue({ root: d.root, sync: d.sync, remote, log: (s, x) => d.logs.push(`${s}: ${String(x)}`), channels: CHANNELS });
+  const ops = createOpsQueue({ root: d.root, sync: d.sync, remote, log: (s, x) => d.logs.push(`${s}: ${String(x)}`), channels: CHANNELS, now: options.now });
   d.sync.setAfterPush((r) => ops.flush(r));
   let n = 0;
   const file = (page: string) => path.join(d.root, 'notes', `${page}.json`);
@@ -76,14 +105,14 @@ function opsDevice(t: Cleanup, url: string, online: { on: boolean }) {
   const localWrite = (page: string, data: unknown) => { fs.mkdirSync(path.dirname(file(page)), { recursive: true }); fs.writeFileSync(file(page), JSON.stringify(data)); };
   const handlers: Record<string, (p: unknown) => unknown> = {
     'notes.add': (raw) => {
-      const p = raw as { page: string; text: string };
+      const p = raw as { page: string; text: string; withList?: boolean };
       if (!p.text) throw new TypeError('no text');
       n += 1;
       const data = localRead(p.page);
       const note = { id: `loc-${n}`, text: p.text, replies: [] as string[] };
       data.notes.push(note);
       localWrite(p.page, data);
-      return { id: note.id };
+      return p.withList ? { id: note.id, notes: data.notes } : { id: note.id };
     },
     'notes.reply': (raw) => {
       const p = raw as { page: string; text: string; id: string };
@@ -230,3 +259,229 @@ test('a server with no ops route: online calls run here, queued ones are let go 
   assert.deepEqual(localRead('p'), server);
   assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
 });
+
+// Rule: an op runs on the server once, however many times it is sent: every send of one op carries the same key, across restarts.
+test('an answer slower than the timeout does not run the op twice', async (t) => {
+  const s = await opsServer(t);
+  const { d, ops, call, localRead } = opsDevice(t, s.url, { on: true }, { timeoutMs: 300 });
+  s.control.slow = 1000;
+  assert.deepEqual(await call('notes.add', { page: 'p', text: 'once' }), { id: 'loc-1' }, 'the timeout made it run here');
+  assert.equal(ops.pending(), 1);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.equal(s.keys.length, 2);
+  assert.equal(s.keys[0], s.keys[1], 'the resend carried the first key');
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
+  assert.deepEqual(localRead('p').notes.map((x: { id: string }) => x.id), ['srv-1']);
+});
+
+test('an op sent before a crash is sent again under the same key after it', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const first = opsDevice(t, s.url, online);
+  await first.call('notes.add', { page: 'p', text: 'kept' });
+  await first.call('notes.add', { page: 'p', text: 'also' });
+  // the server runs both, and the device dies before it writes the answers down
+  online.on = true;
+  const lines = fs.readFileSync(path.join(first.d.root, '.neo-sync', 'ops.jsonl'), 'utf8');
+  await first.d.sync.tick();
+  await first.d.sync.stop();
+  fs.writeFileSync(path.join(first.d.root, '.neo-sync', 'ops.jsonl'), lines);
+  const again = opsDevice(t, s.url, online, { root: first.d.root });
+  await again.d.sync.tick();
+  assert.equal(again.ops.pending(), 0);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['kept', 'also'], 'each op ran once');
+  assert.deepEqual([...new Set(s.keys)].length, 2);
+});
+
+// Rule: a queued op that names a local id reaches the thing that op made, never another device's.
+test('a reply queued on a new note lands on that note when the answer lists other devices\' notes too', async (t) => {
+  const s = await opsServer(t);
+  await s.write('notes/p.json', { notes: [{ id: 'srv-0', text: 'from another device', replies: [] }] });
+  const online = { on: false };
+  const { d, call } = opsDevice(t, s.url, online);
+  const { id } = await call('notes.add', { page: 'p', text: 'mine', withList: true }) as { id: string };
+  await call('notes.reply', { page: 'p', id, text: 'my reply' });
+  online.on = true;
+  await d.sync.tick();
+  const notes = (await s.read('notes/p.json')).notes;
+  assert.deepEqual(notes.find((x) => x.text === 'from another device')!.replies, []);
+  assert.deepEqual(notes.find((x) => x.text === 'mine')!.replies, ['my reply']);
+});
+
+// Rule: the map of local ids to server ids forgets an id once no window can still hold it.
+test('learned ids are forgotten after a week', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'p', text: 'one' });
+  online.on = true;
+  await d.sync.tick();
+  const file = path.join(d.root, '.neo-sync', 'ops.jsonl');
+  assert.match(fs.readFileSync(file, 'utf8'), /loc-1/);
+  now += 8 * 24 * 60 * 60_000;
+  online.on = false;
+  await call('notes.add', { page: 'p', text: 'two' });
+  online.on = true;
+  await d.sync.tick();
+  const text = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /"loc-1"/);
+  assert.match(text, /loc-2/);
+});
+
+// Rule: one op the server keeps putting off waits at the head of the queue, and never stops the pull.
+test('an op the server keeps putting off holds the queue but not the pull', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'p', text: 'server-busy' });
+  await call('notes.add', { page: 'p', text: 'behind it' });
+  await s.tree.put('other.html', Buffer.from('<p>from another device</p>'), { ifNoneMatch: '*' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(d.read('other.html'), '<p>from another device</p>', 'the pull ran');
+  assert.equal(ops.pending(), 2, 'the op behind it waits, so the order holds');
+  assert.equal(d.sync.status().online, true);
+  await d.sync.tick();
+  assert.equal(d.logs.filter((l) => /409 busy/.test(l)).length, 1, `logged once: ${d.logs.join(' | ')}`);
+});
+
+// Rule: the server's copy that ends a hold never replaces words written to that file from outside the store meanwhile.
+test('an edit made outside the store to a held file outlives the op that held it', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'p', text: 'queued' });
+  const file = path.join(d.root, 'notes', 'p.json');
+  fs.writeFileSync(file, JSON.stringify({ notes: [{ id: 'hand', text: 'typed outside', replies: [] }] }));
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  const here = fs.readFileSync(file, 'utf8');
+  const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
+  assert.ok([here, ...kept].some((x) => x.includes('typed outside')), `the outside words survive: ${here} | ${kept.join(' | ')}`);
+});
+
+// Rule: the server's copy that ends a hold never replaces words written to that file from outside the store during the op's round trip.
+test('an edit made outside the store while a held op is on its way outlives the op', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let file = '';
+  let armed = false;
+  const { d, ops, call } = opsDevice(t, s.url, online, { duringOp: () => { if (armed) { armed = false; fs.writeFileSync(file, JSON.stringify({ notes: [{ id: 'hand', text: 'typed outside', replies: [] }] })); } } });
+  file = path.join(d.root, 'notes', 'p.json');
+  await call('notes.add', { page: 'p', text: 'queued' });
+  online.on = true;
+  armed = true;
+  await d.sync.tick();
+  assert.equal(armed, false, 'the outside edit ran during the op');
+  assert.equal(ops.pending(), 0);
+  const here = fs.readFileSync(file, 'utf8');
+  const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
+  assert.ok([here, ...kept].some((x) => x.includes('typed outside')), `the outside words survive: ${here} | ${kept.join(' | ')}`);
+});
+
+// Rule: no refusal holds the queue for good: an op put off for long enough is refused on the record, its local words kept aside, and the ops behind it go.
+test('an op put off for over an hour and twenty tries is refused, kept aside and recorded, and the queue moves on', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'q', text: 'server-busy' });
+  await call('notes.add', { page: 'p', text: 'behind it' });
+  online.on = true;
+  for (let i = 0; i < 25 && ops.pending() === 2; i += 1) { await d.sync.tick(); now += 5 * 60_000; }
+  assert.equal(ops.pending(), 0);
+  assert.equal(new Set(s.keys.filter((_, i) => s.calls[i]?.includes('server-busy'))).size, 1, 'every send of the op used one key');
+  const [clash] = d.sync.clashes();
+  assert.equal(clash.kind, 'refused');
+  assert.match(clash.code ?? '', /409 busy/);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-busy/);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['behind it']);
+});
+
+test('a queued op the server refuses for good leaves a clash record', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'q', text: 'server-refuses' });
+  online.on = true;
+  await d.sync.tick();
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.path, clash.code], ['refused', 'notes/q.json', '400 bad_payload']);
+});
+
+// Rule: an op the server answers with { ok: false } did nothing there, so its local words are never replaced without a record.
+test('an op answered { ok: false, reason: owned } is refused for good, kept aside and recorded', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  await call('notes.add', { page: 'q', text: 'server-owned' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.code], ['refused', 'owned']);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-owned/);
+});
+
+test('an op answered { ok: false, reason: stale } is put off, then refused on the record, and never holds the queue for good', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let now = Date.UTC(2026, 0, 1);
+  const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+  await call('notes.add', { page: 'q', text: 'server-stale' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 1, 'put off, not taken as done');
+  assert.deepEqual(d.sync.clashes(), []);
+  for (let i = 0; i < 25 && ops.pending() === 1; i += 1) { now += 5 * 60_000; await d.sync.tick(); }
+  assert.equal(ops.pending(), 0);
+  const [clash] = d.sync.clashes();
+  assert.deepEqual([clash.kind, clash.code], ['refused', 'stale']);
+  assert.match(fs.readFileSync(path.join(d.root, ...clash.kept!.split('/')), 'utf8'), /server-stale/);
+});
+
+// Rule: once a send under a key may have reached the server, every later send of that op uses the same key.
+test('a retry that a proxy refuses after a lost answer keeps the key, so the op runs once', async (t) => {
+  const s = await opsServer(t);
+  const { d, ops, call } = opsDevice(t, s.url, { on: true }, { timeoutMs: 300 });
+  s.control.slow = 1000;
+  await call('notes.add', { page: 'p', text: 'once' });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  s.control.between = 1;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 1, 'the proxy put it off');
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.equal(new Set(s.keys).size, 1, `one key for every send: ${s.keys.join(' ')}`);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
+});
+
+// Rule: only the library server's own verdict on an op uses up its tries; a server that is down or a proxy that refuses makes it wait, as long as that lasts, without stopping the pull.
+for (const [name, set] of [
+  ['a 503 rebase_in_progress', (c: { down: boolean; between: number }) => { c.down = true; }],
+  ['a proxy\'s 429', (c: { down: boolean; between: number }) => { c.between = 1000; }],
+] as const) {
+  test(`${name} lasting hours keeps the op waiting, never refused, and the pull goes on`, async (t) => {
+    const s = await opsServer(t);
+    const online = { on: false };
+    let now = Date.UTC(2026, 0, 1);
+    const { d, ops, call } = opsDevice(t, s.url, online, { now: () => now });
+    await call('notes.add', { page: 'p', text: 'valid' });
+    set(s.control);
+    online.on = true;
+    for (let i = 0; i < 30; i += 1) { now += 10 * 60_000; await d.sync.tick(); }
+    assert.equal(ops.pending(), 1);
+    assert.deepEqual(d.sync.clashes(), []);
+    await s.tree.put('other.html', Buffer.from('<p>from another device</p>'), { ifNoneMatch: '*' });
+    await d.sync.tick();
+    assert.equal(d.read('other.html'), '<p>from another device</p>', 'the pull ran');
+    s.control.down = false; s.control.between = 0;
+    await d.sync.tick();
+    assert.equal(ops.pending(), 0);
+    assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['valid']);
+  });
+}

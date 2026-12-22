@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { harness } from './support.ts';
 
@@ -153,4 +154,59 @@ test('a first save of a chapter with an expected text finds nothing to keep', as
   const h = harness();
   const book = await h.store.createBook({ title: 'Hello' });
   assert.equal(await h.store.writeChapter(book.id, 'c-new', '<p>one</p>', ''), true);
+});
+
+// Rule: a save checks the file it would replace; a file that is there but cannot be read
+// (locked, busy) stops the save with a typed error, and only a file that is not there is
+// written without a check.
+test('a save over a chapter file that cannot be read is refused, and the file stays as it was', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const file = h.at(book.id, 'chapters', 'c1.html');
+  assert.equal(await h.store.writeChapter(book.id, 'c1', '<p>first</p>', ''), true, 'a chapter with no file yet is written');
+  fs.writeFileSync(file, '<p>words another device wrote</p>');
+  const real = fs.readFileSync;
+  (fs as { readFileSync: unknown }).readFileSync = (p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await assert.rejects(h.store.writeChapter(book.id, 'c1', '<p>typed here</p>', '<p>first</p>'), (err: { code?: string }) => err.code === 'unreadable');
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), '<p>words another device wrote</p>', 'nothing was written over it');
+});
+
+// Rule: words kept because their save was refused land whole in the library's Unsaved folder,
+// in a new file each time, so a later keep never replaces an earlier one.
+test('keepUnsaved writes the words to a new file in Unsaved each time', async (t) => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  // two keeps in the same millisecond, as a window closing with two refused chapters makes
+  t.mock.method(Date.prototype, 'toISOString', () => '2026-01-01T00:00:00.000Z');
+  const first = await h.store.keepUnsaved(book.id, 'c1', '<p>first try</p>');
+  const second = await h.store.keepUnsaved(book.id, 'c1', '<p>second try</p>');
+  assert.notEqual(first, second);
+  for (const [file, html] of [[first, '<p>first try</p>'], [second, '<p>second try</p>']]) {
+    assert.ok(file!.startsWith(h.at('Unsaved') + path.sep), file!);
+    assert.equal(fs.readFileSync(file!, 'utf8'), html);
+  }
+  await assert.rejects(h.store.keepUnsaved('../out', 'c1', 'x'), (err: { code?: string }) => err.code === 'bad_name');
+});
+
+// Rule: a kept copy holds only words the chapter file lacks. Words already in the file are not
+// copied, and a copy whose words then land in the file goes; a copy of other words stays.
+test('keepUnsaved copies nothing the chapter file already holds, and a copy goes once its words land', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  await h.store.writeChapter(book.id, 'c1', '<p>on disk</p>');
+  assert.equal(await h.store.keepUnsaved(book.id, 'c1', '<p>on disk</p>'), null, 'already saved: nothing kept');
+  assert.equal(fs.existsSync(h.at('Unsaved')), false);
+  const landing = await h.store.keepUnsaved(book.id, 'c1', '<p>on their way</p>');
+  const other = await h.store.keepUnsaved(book.id, 'c1', '<p>never saved</p>');
+  assert.ok(fs.existsSync(landing!) && fs.existsSync(other!), 'baseline: both copies are there');
+  await h.store.writeChapter(book.id, 'c1', '<p>on their way</p>');
+  assert.equal(fs.existsSync(landing!), false, 'the copy whose words landed goes');
+  assert.equal(fs.readFileSync(other!, 'utf8'), '<p>never saved</p>', 'the other stays');
 });

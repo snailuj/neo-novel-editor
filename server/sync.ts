@@ -6,7 +6,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
-import { libraryNames, wholeSpec } from './history/pathspec.ts';
+import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
@@ -93,13 +93,34 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   }
 
   /**
-   * Tracked files with changes the history does not commit (outside the library, or
-   * matching IGNORED): `pull --rebase` refuses while any exist. They are the person's to
-   * commit or revert, so they are named and never touched.
+   * Tracked files with changes the history did not commit, which `pull --rebase` refuses
+   * over: outside the library, inside it and matching the ignore patterns, or inside it and
+   * held back for another reason (the gate refused a librarian edit). They are the person's
+   * to deal with, so they are named and never touched.
    */
-  async function blockers(): Promise<string[]> {
-    const { stdout } = await run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames']);
-    return stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3)).sort();
+  async function blockers(): Promise<{ outside: string[]; ignored: string[]; held: string[] }> {
+    const changed = async (spec: string[]) => (await run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames', '--', ...spec]))
+      .stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3)).sort();
+    const all = await changed([]);
+    const inLibrary = (p: string) => repo.prefix !== '' && p.startsWith(repo.prefix);
+    // The same exclude pathspecs the commits carry, so git decides what is ignored exactly as it does there.
+    const notIgnored = new Set(all.some(inLibrary) ? await changed([wholeSpec(repo), ...ignoreSpecs(repo, IGNORED)]) : []);
+    return {
+      outside: all.filter((p) => !inLibrary(p)),
+      ignored: all.filter((p) => inLibrary(p) && !notIgnored.has(p)),
+      held: all.filter((p) => notIgnored.has(p)),
+    };
+  }
+
+  /** Why the pull cannot run, one clause per kind of blocking file; '' when nothing blocks. */
+  function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>): string {
+    const list = (names: string[], show = (p: string) => p) => names.slice(0, LISTED).map(show).join(', ') + (names.length > LISTED ? ` and ${names.length - LISTED} more` : '');
+    const why: string[] = [];
+    if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${list(outside)}`);
+    // Committing an ignored file by hand would only block its next change, so the cure is to stop tracking it.
+    if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
+    if (held.length) why.push(`library files are held back from history, for example a librarian edit the gate refused, so it cannot pull until each edit is fixed and committed or reverted: ${list(held)}`);
+    return why.join('; ');
   }
 
   async function cycle(): Promise<void> {
@@ -112,19 +133,8 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       const committed = await history.commit('sync');
       const before = history.lastCommit();
       // After the commit above, whatever is still changed is a file the server leaves alone.
-      const stuck = await blockers();
-      if (stuck.length) {
-        const list = (names: string[], show = (p: string) => p) => names.slice(0, LISTED).map(show).join(', ') + (names.length > LISTED ? ` and ${names.length - LISTED} more` : '');
-        // Inside the library, only a file the history ignores is left changed; committing it
-        // by hand would only block the next change, so the cure is to stop tracking it.
-        const inLibrary = (p: string) => repo.prefix !== '' && p.startsWith(repo.prefix);
-        const ignored = stuck.filter(inLibrary);
-        const outside = stuck.filter((p) => !inLibrary(p));
-        const why: string[] = [];
-        if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${list(outside)}`);
-        if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
-        throw new Error(why.join('; '));
-      }
+      const why = blockedBy(await blockers());
+      if (why) throw new Error(why);
       let pulled = true;
       // A rebase found at the next start with the marker is this pull's, and is aborted there.
       await writeFile(history.pullMarker, '');
@@ -141,7 +151,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
           } catch (abortErr) {
             // Set before the hold ends, so no read waiting on it reaches the markers. The
             // marker stays: a restart aborts the rebase as the server's own.
-            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads are refused until it is aborted`);
+            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
             throw new Stuck(current.message);
           }
           await rm(history.pullMarker, { force: true });
@@ -164,6 +174,21 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     log('info', 'sync.cycle', { branch, committed, before, head, pulledChanges: changed, ms: Math.round(performance.now() - start) });
   }
 
+  /**
+   * Whether a rebase is in the clone. While the library is held for one, a check that fails
+   * keeps the hold, since the rebase may still be there; only a check that finds none lifts it.
+   */
+  async function rebaseCheck(): Promise<boolean> {
+    try {
+      return await rebaseInProgress();
+    } catch (err) {
+      if (current.state !== 'rebase_in_progress') throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      once(`check:${message}`, () => log('error', 'sync.rebase_check_failed: the hold stays until a check finds no rebase', { message }));
+      return true;
+    }
+  }
+
   let running = false;
   async function runOnce(): Promise<SyncStatus> {
     if (running) {
@@ -172,7 +197,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     }
     running = true;
     try {
-      if (await rebaseInProgress()) {
+      if (await rebaseCheck()) {
         once('rebase', () => log('warn', 'sync.skipped: a rebase is in progress in the clone, so no cycle runs until it is finished or aborted'));
         return set('rebase_in_progress', 'a rebase is in progress in the clone');
       }

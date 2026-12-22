@@ -62,6 +62,8 @@ export interface CommitOptions {
   paths?: readonly string[];
   /** Judges the staged files; none, and nothing is judged. */
   gate?: Pick<Gate, 'held' | 'judge'>;
+  /** Paths (library-relative) kept out of this commit, as the gate's held paths are. */
+  exclude?: readonly string[];
   /** Trailer lines (`Neo-Device: tablet`) added under Neo-Checkpoint, in the order given. */
   trailers?: readonly string[];
   log?: GitLog;
@@ -118,6 +120,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     ...ignoreSpecs(repo, IGNORED),
     ...leftOut.map((b) => excludeSpec(repo, b)),
     ...held.map((p) => excludeSpec(repo, p)),
+    ...(options.exclude ?? []).map((p) => excludeSpec(repo, p)),
   ];
   await git.run(library, ['add', '-A', ...scope]);
   const { stdout: staged } = await git.run(library, ['diff', '--cached', '--name-only', '-z', ...scope]);

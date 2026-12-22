@@ -111,6 +111,8 @@ export interface LibraryStore {
   readChapter(bookId: string, chapterId: string): Promise<string>;
   writeChapter(bookId: string, chapterId: string, html: string, expected?: string): Promise<true | { conflict: string }>;
   deleteChapter(bookId: string, chapterId: string): Promise<true>;
+  /** Words not confirmed saved, kept in a new file in the library's Unsaved folder: its path, or null when the chapter file already holds them. */
+  keepUnsaved(bookId: string, chapterId: string, html: string): Promise<string | null>;
 
   /** A notes or outline page; null when the book has no such page yet. Throws unreadable, cloud_only. */
   readAux(bookId: string, name: string): Promise<string | null>;

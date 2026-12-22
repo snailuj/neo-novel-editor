@@ -71,3 +71,15 @@ test('many saves of one path while nothing is acked keep the file small', () => 
   assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['c.html']);
   assert.equal(openJournal(file, noLog).latest('c.html')?.id, 5000);
 });
+
+test('acks and version lines while one path stays pending keep the file small too', () => {
+  const file = tmp();
+  let saved = 0;
+  const j = openJournal(file, noLog, { beforeCompact: () => { saved += 1; } });
+  j.append('put', 'stuck.html');
+  // pulls write version lines and nothing else
+  for (let i = 0; i < 3000; i++) { j.seen(`f${i}.html`, `v${i}`, 'pull'); if (j.due()) j.compact(); }
+  assert.ok(fs.readFileSync(file, 'utf8').split('\n').length < 2100, 'compacted while one path was pending');
+  assert.ok(saved > 0, 'the index was saved before each compaction');
+  assert.deepEqual([...openJournal(file, noLog).pending().keys()], ['stuck.html']);
+});

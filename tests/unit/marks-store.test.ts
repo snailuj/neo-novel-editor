@@ -14,6 +14,7 @@ import { validateHoardMarksV1 } from '../../src/generated/validators.cjs';
 import { newMark } from '../../src/hoard/marks/model.ts';
 import { MarkFileError, MarkStore, pageSidecarPath, sidecarPath } from '../../src/hoard/marks/store.ts';
 import { PageRefused } from '../../src/hoard/pages/identity.ts';
+import { diskWriter, StaleWrite } from '../../src/hoard/writer.ts';
 import { tempDir } from './server/history/git-support.ts';
 
 const anchor = { exact: 'boats', prefix: 'counted the ', suffix: ' twice.', pIdx: 1, off: 17 };
@@ -321,4 +322,46 @@ test('addAll on a page that is gone, say renamed, writes nothing and never recre
   await assert.rejects(adding, gone);
   await assert.rejects(importing, gone);
   assert.equal(existsSync(file), false, 'no marks file at the old id');
+});
+
+// Rule: Keyed-Ids-Ignore-Retries: an op's ids depend only on the op, never on how many stale
+// writes it met, so a re-run of an add or a reply after a crash finds what the first run wrote.
+test('Keyed-Ids-Ignore-Retries: an add, a reply and a verdict note that met a stale write are found, not made again, by a re-run', async (t) => {
+  const library = tempDir(t);
+  const file = sidecarPath(library, ids.bookId, ids.chId);
+  // One life of an op: ids counted per prefix from 0, as the server makes them from an op's key.
+  const life = (staleWrites: number, key = 'key') => {
+    const made = new Map<string, number>();
+    let stale = staleWrites;
+    return new MarkStore({
+      library: () => library,
+      newId: (prefix) => { const n = made.get(prefix) ?? 0; made.set(prefix, n + 1); return `${prefix}-k${key}${n}`; },
+      writer: {
+        write: async (f, bytes, base) => {
+          if (stale-- > 0) throw new StaleWrite(f);
+          return diskWriter.write(f, bytes, base);
+        },
+        remove: (f) => diskWriter.remove(f),
+        move: (a, b) => diskWriter.move(a, b),
+      },
+      log: () => {},
+    });
+  };
+  const added = await life(1).add({ ...ids, kind: 'comment', anchor, body: 'Two boats?' }, 'author');
+  assert.equal(onDisk(file).marks.length, 1, 'the baseline: the add landed after one stale write');
+  const again = await life(0).add({ ...ids, kind: 'comment', anchor, body: 'Two boats?' }, 'author');
+  assert.equal(again.id, added.id);
+  assert.equal(onDisk(file).marks.length, 1, 'the re-run made no second mark');
+
+  await life(1).reply({ ...ids, markId: added.id, body: 'Three.' }, 'author');
+  assert.equal(onDisk(file).marks[0].thread.length, 2, 'the baseline: the reply landed after one stale write');
+  await life(0).reply({ ...ids, markId: added.id, body: 'Three.' }, 'author');
+  assert.equal(onDisk(file).marks[0].thread.length, 2, 'the re-run made no second reply');
+
+  const suggestion = await life(0, 'add-2').add({ ...ids, kind: 'substitution', anchor, proposed: 'vessels' }, 'librarian');
+  await life(1, 'review').review({ ...ids, markId: suggestion.id, state: 'accepted' }, 'author', 'Applied.');
+  const reviewed = () => onDisk(file).marks.find((m) => m.id === suggestion.id)!;
+  assert.deepEqual([reviewed().state, reviewed().thread.length], ['accepted', 1], 'the baseline: the verdict and its note landed after one stale write');
+  await life(0, 'review').review({ ...ids, markId: suggestion.id, state: 'accepted' }, 'author', 'Applied.');
+  assert.equal(reviewed().thread.length, 1, 'the re-run made no second note');
 });

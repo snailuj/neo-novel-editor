@@ -40,6 +40,17 @@ function wholeSeconds(name: string, text: string, min: number): number {
 
 const WILDCARD = /^\[?(::|::0|0(:0){7}|0(\.0){0,3})\]?$|^$/;
 
+/** The history's options: the commit author and the idle and sync periods. */
+function historyOptions(flags: { author?: string; 'idle-seconds'?: string; 'sync-seconds'?: string }, env: Record<string, string | undefined>): Pick<Config, 'author' | 'idleSeconds' | 'syncSeconds'> {
+  const authorText = flags.author ?? env.NEO_SERVER_AUTHOR;
+  const match = authorText === undefined ? null : AUTHOR.exec(authorText.trim());
+  if (authorText !== undefined && !match) throw new ConfigError(`author must read "Name <email>", not ${JSON.stringify(authorText)}`);
+  const author: Identity | null = match ? { name: match[1].trim(), email: match[2] } : null;
+  const idleSeconds = wholeSeconds('idle seconds (--idle-seconds)', flags['idle-seconds'] ?? env.NEO_SERVER_IDLE_SECONDS ?? '60', 1);
+  const syncSeconds = wholeSeconds('sync seconds (--sync-seconds)', flags['sync-seconds'] ?? env.NEO_SERVER_SYNC_SECONDS ?? '300', 0);
+  return { author, idleSeconds, syncSeconds };
+}
+
 export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
   let flags;
   try {
@@ -67,12 +78,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const port = Number(portText);
   if (!/^\d+$/.test(portText) || port > 65535) throw new ConfigError(`port must be an integer from 0 to 65535, not ${JSON.stringify(portText)}`);
 
-  const authorText = flags.author ?? env.NEO_SERVER_AUTHOR;
-  const match = authorText === undefined ? null : AUTHOR.exec(authorText.trim());
-  if (authorText !== undefined && !match) throw new ConfigError(`author must read "Name <email>", not ${JSON.stringify(authorText)}`);
-  const author = match ? { name: match[1].trim(), email: match[2] } : null;
-  const idleSeconds = wholeSeconds('idle seconds (--idle-seconds)', flags['idle-seconds'] ?? env.NEO_SERVER_IDLE_SECONDS ?? '60', 1);
-  const syncSeconds = wholeSeconds('sync seconds (--sync-seconds)', flags['sync-seconds'] ?? env.NEO_SERVER_SYNC_SECONDS ?? '300', 0);
+  const { author, idleSeconds, syncSeconds } = historyOptions(flags, env);
 
   let library: string;
   try {

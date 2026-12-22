@@ -1,12 +1,14 @@
 // Rules: every change the tree writer makes is a tree change, so it raises the seq, is listed
 // by changes and is told to onChange with the device of the op that made it; and the writer
-// refuses a path outside the library instead of writing it.
+// refuses a path outside the library instead of writing it; and a write that names the bytes it
+// was based on is refused, writing nothing, when the file holds anything else by then.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openTree } from '../../../server/tree.ts';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
+import { StaleWrite } from '../../../src/hoard/writer.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 
 async function opened(t: Parameters<typeof tempHoard>[0]) {
@@ -53,4 +55,23 @@ test('a path outside the library is refused and nothing is written', async (t) =
   await assert.rejects(writer.write(path.join(dir, '..', 'outside.txt'), 'x'), /not inside the library/);
   assert.equal(existsSync(path.join(dir, '..', 'outside.txt')), false);
   assert.equal(tree.currentSeq(), seq0);
+});
+
+test('a write based on bytes that are no longer the file\'s is refused as stale, and the newer file stays', async (t) => {
+  const { tree, writer, at } = await opened(t);
+  await writer.write(at('wiki/A.html'), 'v1');
+  await tree.put('wiki/A.html', Buffer.from('v2 from a device'), { ifMatch: tree.version('wiki/A.html')! });
+  const seq = tree.currentSeq();
+  await assert.rejects(writer.write(at('wiki/A.html'), 'v1 edited', 'v1'), StaleWrite);
+  assert.equal(readFileSync(at('wiki/A.html'), 'utf8'), 'v2 from a device');
+  assert.equal(tree.currentSeq(), seq);
+  await writer.write(at('wiki/A.html'), 'v2 edited', 'v2 from a device');
+  assert.equal(readFileSync(at('wiki/A.html'), 'utf8'), 'v2 edited');
+});
+
+test('a write based on no file is refused as stale once a device has made the file', async (t) => {
+  const { tree, writer, at } = await opened(t);
+  await tree.put('wiki/New.html', Buffer.from('made by a device'), { ifNoneMatch: '*' });
+  await assert.rejects(writer.write(at('wiki/New.html'), 'mine', null), StaleWrite);
+  assert.equal(readFileSync(at('wiki/New.html'), 'utf8'), 'made by a device');
 });

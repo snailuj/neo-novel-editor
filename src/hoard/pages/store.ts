@@ -17,7 +17,7 @@ import { key } from '../../librarian/links.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
-import { diskWriter, type LibraryWriter } from '../writer.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
 import { editsFor, rewriteHtml, type Retarget, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
@@ -284,7 +284,13 @@ export class PageStore {
       if (now !== before) return refuse('stale');
       // a page nobody changed is not rewritten: synced libraries would see it move
       if (after !== now) {
-        await this.#writer.write(file, after);
+        try {
+          await this.#writer.write(file, after, now);
+        } catch (err) {
+          // a device saved the page between the read above and this write
+          if (err instanceof StaleWrite) return refuse('stale');
+          throw err;
+        }
         this.o.layer?.wrote(ref.tree);
       }
       this.o.log('info', 'pages.write', { id, bytes: Buffer.byteLength(after), changed: after !== now });
@@ -303,7 +309,12 @@ export class PageStore {
       if (clash || existsSync(this.file(ref))) {
         throw new PageRefused('taken', `${JSON.stringify(title)} is already a page in ${ref.tree}${clash ? ` (${clash.id})` : ''}`);
       }
-      await this.#writer.write(this.file(ref), html);
+      try {
+        await this.#writer.write(this.file(ref), html, null);
+      } catch (err) {
+        if (err instanceof StaleWrite) throw new PageRefused('taken', `${JSON.stringify(title)} was made in ${ref.tree} by another device just now`);
+        throw err;
+      }
       this.o.layer?.wrote(ref.tree);
       const s = await stat(this.file(ref));
       const made: PageEntry = { id: idOf(ref), tree: ref.tree, path: ref.path, title, size: s.size, mtime: s.mtimeMs };
@@ -650,7 +661,13 @@ export class PageStore {
         this.o.log('warn', 'pages.rename.changed', { file: rel, reason: 'the file changed after the rename read it, so its links are left' });
         continue;
       }
-      await this.#writer.write(abs(rel), out.html);
+      try {
+        await this.#writer.write(abs(rel), out.html, html);
+      } catch (err) {
+        if (!(err instanceof StaleWrite)) throw err;
+        this.o.log('warn', 'pages.rename.changed', { file: rel, reason: 'the file changed after the rename read it, so its links are left' });
+        continue;
+      }
       result.rewrittenFiles++;
       result.rewrittenLinks += out.rewritten;
     }

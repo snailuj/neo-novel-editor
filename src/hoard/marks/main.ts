@@ -9,8 +9,9 @@ import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import { MarkStore, targeted } from './store.ts';
 
-export function startMarks(host: ChannelHost, layer: Pick<GitLayer, 'head' | 'wrote'>, writer?: LibraryWriter): MarkStore {
+export function startMarks(host: ChannelHost, layer: Pick<GitLayer, 'head' | 'wrote'>, writer?: LibraryWriter, newId?: (prefix: 'm' | 'e') => string): MarkStore {
   const store = new MarkStore({
+    newId,
     library: () => host.paths.library(),
     head: () => layer.head(),
     wrote: (name) => layer.wrote(name),

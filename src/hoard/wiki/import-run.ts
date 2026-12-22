@@ -91,8 +91,9 @@ export class ImportStopped extends Error {
   readonly why: string;
   readonly landed: string;
 
-  constructor(why: string, landed: string) {
-    super(`${why}${landed}`);
+  /** `cause` is what stopped it, for a caller that reports some errors as they are. */
+  constructor(why: string, landed: string, cause?: unknown) {
+    super(`${why}${landed}`, { cause });
     this.name = 'ImportStopped';
     this.why = why;
     this.landed = landed;
@@ -112,7 +113,7 @@ export async function runPlan(plan: Plan, log: (level: 'error' | 'warn' | 'info'
       const why = err instanceof Error ? err.message : String(err);
       log('error', 'wiki.import failed', why);
       const landed = done.length ? ` ${joined(done.map((d) => d.target.where))} took ${plural(done.length, 'its', 'their')} pages before it stopped.` : '';
-      throw new ImportStopped(why, landed);
+      throw new ImportStopped(why, landed, err);
     }
   }
   const sum = (f: (a: Done) => number) => done.reduce((n, d) => n + f(d.applied), 0);

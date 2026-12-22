@@ -20,7 +20,8 @@ export interface Remote {
   put(p: string, bytes: Uint8Array, base: string | null): Promise<PutResult>;
   remove(p: string, base: string): Promise<RemoveResult>;
   /** A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). */
-  op(channel: string, payload: unknown): Promise<OpResult>;
+  /** `key` goes as the Idempotency-Key header: a server that answered it already answers the same again, and does not run the op twice. */
+  op(channel: string, payload: unknown, key?: string): Promise<OpResult>;
 }
 
 export class SyncOffline extends Error {
@@ -104,10 +105,10 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const body = await json(res);
       return { ok: true, version: String(body.version), seq: Number(body.seq), ...(body.merged === true ? { merged: true } : {}) };
     },
-    async op(channel, payload) {
+    async op(channel, payload, key) {
       const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {
         body: new TextEncoder().encode(JSON.stringify(payload ?? null)),
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);

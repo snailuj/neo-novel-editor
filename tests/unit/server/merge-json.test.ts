@@ -60,3 +60,25 @@ test('a copy that does not parse cannot be merged', () => {
   assert.equal(mergeJsonText('{}', '{"a":1}', '{"b":'), null);
   assert.equal(mergeJsonText('{', '{"a":1}', '{"b":2}'), null);
 });
+
+test('a retry after a list merge keeps each new item once', () => {
+  const first = mergeJson({ o: ['c1'] }, { o: ['c1', 'c2'] }, { o: ['c1', 'c3'] }).value;
+  assert.deepEqual(first, { o: ['c1', 'c2', 'c3'] });
+  assert.deepEqual(mergeJson({ o: ['c1'] }, first, { o: ['c1', 'c3'] }), { value: { o: ['c1', 'c2', 'c3'] }, clashes: [] });
+});
+
+test('an offline __proto__ key is kept like any other key', () => {
+  const offline = JSON.parse('{"a":1,"__proto__":{"x":1}}');
+  const r = mergeJson({ a: 1 }, { a: 2 }, offline);
+  assert.equal(JSON.stringify(r.value), '{"a":2,"__proto__":{"x":1}}');
+  assert.equal(Object.getPrototypeOf(r.value), Object.prototype, 'the key is data, not a prototype');
+  const clash = mergeJson(JSON.parse('{"__proto__":1}'), JSON.parse('{"__proto__":2}'), JSON.parse('{"__proto__":3}'));
+  assert.deepEqual(clash.clashes, [{ key: ['__proto__'], server: 2, offline: 3 }]);
+  assert.equal(mergeJsonText('{"a":1}', '{"a":1}', '{"a":1,"__proto__":5}')?.text, '{"a":1,"__proto__":5}');
+});
+
+test('a retry whose list insert sits at the edge of the server\'s change keeps it once', () => {
+  const first = mergeJson({ o: ['c1', 'c2'] }, { o: ['c1', 'cX'] }, { o: ['c1', 'c4', 'c2'] }).value;
+  assert.deepEqual(first, { o: ['c1', 'c4', 'cX'] });
+  assert.deepEqual(mergeJson({ o: ['c1', 'c2'] }, first, { o: ['c1', 'c4', 'c2'] }).value, { o: ['c1', 'c4', 'cX'] });
+});
