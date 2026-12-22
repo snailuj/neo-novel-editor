@@ -141,7 +141,10 @@ export function serverImport(o: {
       } catch (err) {
         if (err instanceof ImportStopped) {
           o.log('warn', 'wiki.import.stopped: the import\'s files stay uncommitted until the next commit', { paths: paths.pages.size + paths.ripple.size });
-          throw new ApiError('import_stopped', 409, `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`);
+          const said = `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`;
+          // a server that cannot write now (a stuck rebase) says so as itself, so the caller knows to wait and retry
+          if (err.cause instanceof ApiError && err.cause.status >= 500) throw new ApiError(err.cause.code, err.cause.status, said, err.cause.extra);
+          throw new ApiError('import_stopped', 409, said);
         }
         throw err;
       } finally {

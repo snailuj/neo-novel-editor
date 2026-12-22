@@ -27,3 +27,23 @@ export async function opDone(client: Client, channel: string, payload: unknown):
   throw new Error(`job ${id} never ended`);
 }
 
+
+/**
+ * Makes the clone's rebase stick once `library`'s tree has taken `writes` more writes: from
+ * then on the sync reports rebase_in_progress, so every write is refused with a 503, as a
+ * pull's stuck rebase does. `stuck = false` lifts it.
+ */
+export function stuckAfter(library: { sync: { status(): any }; tree: object }, writes: number): { stuck: boolean; seen: number } {
+  const state = { stuck: false, seen: 0 };
+  const real = library.sync.status.bind(library.sync);
+  library.sync.status = () => (state.stuck ? { ...real(), state: 'rebase_in_progress', message: 'a rebase is stuck in the clone' } : real());
+  const tree = library.tree as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  for (const name of ['put', 'remove', 'move']) {
+    const fn = tree[name]!.bind(tree);
+    tree[name] = async (...args: unknown[]) => {
+      if (state.seen++ === writes) state.stuck = true;
+      return fn(...args);
+    };
+  }
+  return state;
+}

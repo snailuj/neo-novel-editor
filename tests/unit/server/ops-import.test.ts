@@ -9,6 +9,7 @@
 // - Ripple-Watches-Before-Import: an import into a library Ripple has never run on sets
 //   Ripple's cursor first, so the next run makes jobs for the imported pages.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -19,7 +20,7 @@ import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
-import { filesUnder, opDone } from './ops-support.ts';
+import { filesUnder, opDone, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const write = (file: string, text: string) => {
@@ -233,4 +234,62 @@ test('Idle-Commits-Leave-An-Import-Out: an idle commit mid-import takes the devi
   const files = git(s.h.repo, 'show', '--name-only', '--format=', idle!).trim().split('\n');
   assert.ok(files.includes('library/book-1/chapters/c1.html'), `the baseline: the idle commit holds the device's chapter: ${files.join(', ')}`);
   assert.deepEqual(files.filter((f) => f.startsWith('library/wiki/') || f.startsWith('library/.neo/')), [], 'and none of the import\'s files');
+});
+
+// What a library holds after an import, less what differs between any two clean runs
+// (times, the clone's folder, block ids and the hashes and ids made from them), so two compare.
+function footprint(lib: string, repo: string) {
+  const read = (rel: string) => readFileSync(path.join(lib, rel), 'utf8');
+  const lines = (rel: string) => read(rel).split('\n').filter(Boolean).map((l) => JSON.parse(l.split(repo).join('<repo>')) as Record<string, unknown>);
+  const keep = (r: Record<string, unknown>, ...k: string[]) => JSON.stringify(Object.fromEntries(k.map((x) => [x, r[x]])));
+  return {
+    files: filesUnder(lib).sort(),
+    // A retry that writes a page anew adds a record with the new file hash (wiki-page-import's
+    // rule), so the records are compared as a set, and the newest for each file must name it.
+    manifest: [...new Set(lines('.neo/manifest.jsonl').map((r) => keep(r, 'src', 'dest', 'method', 'src_sha256')))].sort(),
+    current: Object.entries(Object.fromEntries(lines('.neo/manifest.jsonl').map((r) => [r.dest, r.file_sha256])))
+      .every(([dest, sha]) => createHash('sha256').update(readFileSync(path.join(lib, dest as string))).digest('hex') === sha),
+    changes: lines('.neo/changes.jsonl').map((r) => keep(r, 'kind', 'page', 'dest', 'src')).sort(),
+    rulings: lines('.neo/ripple/rulings.jsonl').map((r) => keep(r, 'type', 'state', 'origin', 'hop', 'source')).sort(),
+    pages: ['wiki/Harbour.html', 'sources/writing/notes/Field Notes.html'].map((p) => read(p).replace(/ data-block="[^"]*"/g, '')),
+  };
+}
+
+// Rule Import-Survives-A-Stuck-Rebase: an import that meets a stuck rebase part way fails as
+// 503 rebase_in_progress, its job record still reads, and the same list run again once the
+// rebase is gone leaves the library as one clean import does, with nothing doubled.
+test('Import-Survives-A-Stuck-Rebase: an import refused part way finishes on a second run, with nothing doubled', async (t) => {
+  const clean = await started(t);
+  assert.equal((await clean.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true })).status, 200);
+  assert.equal((await clean.op('ripple.run', {})).status, 200);
+  const want = footprint(clean.lib, clean.h.repo);
+  assert.equal(want.current, true, 'the baseline: a clean import\'s records name its files');
+  let writes = 0;
+  {
+    const counting = await started(t);
+    const state = stuckAfter(counting.library, Number.POSITIVE_INFINITY);
+    await counting.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    writes = state.seen;
+  }
+  assert.ok(writes > 6, `the baseline: the import makes many writes (${writes})`);
+  const wrong: string[] = [];
+  for (let at = 0; at < writes; at++) {
+    const s = await started(t);
+    const state = stuckAfter(s.library, at);
+    const refused = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], `stuck after ${at} writes: ${JSON.stringify(refused.json)}`);
+    assert.ok(state.stuck, 'the baseline: the rebase stuck inside the import');
+    const record = await s.client.call('GET', `/v1/ops/jobs/${encodeURIComponent(refused.job!)}`);
+    assert.deepEqual([record.status, record.json.state, record.json.error.code], [200, 'failed', 'rebase_in_progress'], 'the job record reads');
+    state.stuck = false;
+    state.seen = Number.NEGATIVE_INFINITY;
+    const again = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+    assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
+    assert.equal((await s.op('ripple.run', {})).status, 200);
+    const got = footprint(s.lib, s.h.repo);
+    for (const k of Object.keys(want) as (keyof typeof want)[]) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) wrong.push(`stuck after ${at} writes: ${k} differs: ${JSON.stringify(got[k])}`);
+    }
+  }
+  assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
 });

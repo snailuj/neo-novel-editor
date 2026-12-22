@@ -213,8 +213,10 @@ export class PageImport {
       names,
       hoard: hoards.size ? HoardIndex.read(hoards, this.#o.log) : null,
       untouched: (id: string) => {
-        const was = sidecars.get(id)?.written;
-        return was !== undefined && existsSync(this.#abs(id)) && sha256(readFileSync(this.#abs(id))) === was;
+        const side = sidecars.get(id);
+        if (side?.written === undefined || !existsSync(this.#abs(id))) return false;
+        const now = sha256(readFileSync(this.#abs(id)));
+        return now === side.written || now === side.writing;
       },
       where: (pageId: string) => ({ pageId }),
       refuseName: (name) => this.#refuseName(name),
@@ -240,10 +242,10 @@ export class PageImport {
     const acts = (v: PageVerdict): v is Act => v.kind === 'new' || v.kind === 'update' || v.kind === 'beside';
     const wanted = new Set(sorted.verdicts.filter(acts).map(pickKey));
     const fresh = this.sort(sorted.picks ?? sorted.verdicts.filter(acts).map((v) => ({ path: v.path })));
-    const pages = fresh.verdicts.filter(acts).filter((v) => wanted.has(pickKey(v)));
+    const picked = fresh.verdicts.filter(acts).filter((v) => wanted.has(pickKey(v)));
     const tree = this.#o.tree;
     const applied: PageApplied = { tree, imported: [], updated: [], marks: 0, marksLeft: 0, keptAsText: 0, attachments: 0, missing: [] };
-    if (pages.length === 0) return applied;
+    if (picked.length === 0) return applied;
     const manifestFile = this.#abs('.neo/manifest.jsonl');
     const changesFile = this.#abs('.neo/changes.jsonl');
     const logsRead = { manifest: existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : null, changes: existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : null };
@@ -253,7 +255,7 @@ export class PageImport {
     const at = this.#now();
 
     // An update keeps its page's place; a page beside another goes in its folder.
-    const ids = pages.map((p) => {
+    const placed = picked.map((p) => {
       if (p.kind === 'update') return p.pageId;
       if (p.kind === 'new') return this.#placeOf(p);
       const dir = parseId(p.pageId).path.split('/').slice(0, -1).join('/');
@@ -270,6 +272,31 @@ export class PageImport {
       await this.#writer.write(file, text, read(file));
       held.set(file, text);
     };
+    // A page whose import stopped after its change was logged and its record kept lacks only
+    // its final sidecar: it is finished as it stands, never written anew, which would log it twice.
+    const loggedAs = new Map(changesBefore.split('\n').flatMap((l) => {
+      try { const c = JSON.parse(l) as { page?: unknown; kind?: unknown }; return typeof c.page === 'string' ? [[c.page, String(c.kind)] as const] : []; } catch { return []; }
+    }));
+    const finishing = picked.map((p, n): HoardPageV1 | null => {
+      const id = placed[n]!;
+      if (p.kind !== 'update' || !loggedAs.has(id) || read(this.#abs(id)) === null) return null;
+      let side: HoardPageV1;
+      try { side = JSON.parse(read(this.#abs(this.#sidecarOf(id))) ?? '') as HoardPageV1; } catch { return null; }
+      const now = sha256(read(this.#abs(id))!);
+      if (side.source?.sha256 !== UNFINISHED || side.written !== now) return null;
+      return records.some((r) => r.src === p.path && r.dest === id && r.src_sha256 === p.sha256 && r.file_sha256 === now) ? side : null;
+    });
+    for (const [n, side] of finishing.entries()) {
+      if (!side) continue;
+      const id = placed[n]!;
+      const { writing: _, ...done } = { ...side, source: { ...side.source, sha256: picked[n]!.sha256 } };
+      await write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify(done, null, 2)}\n`);
+      (loggedAs.get(id) === 'page-imported' ? applied.imported : applied.updated).push({ page: id, name: picked[n]!.name });
+      this.#o.log('info', 'pages.import: finished a page an earlier import stopped on', { page: id });
+    }
+    const pages = picked.filter((_p, n) => !finishing[n]);
+    const ids = placed.filter((_p, n) => !finishing[n]);
+    if (pages.length === 0) return applied;
     // what each page holds now, so an update is announced as a change from it
     const was = ids.map((id) => read(this.#abs(id)) ?? '');
     const sidecars = pages.map((page): HoardPageV1 => {
@@ -306,7 +333,7 @@ export class PageImport {
     for (const n of pages.keys()) {
       const file = this.#abs(ids[n]!);
       const now = this.#o.commit ? sha256(first[n]!) : existsSync(file) ? sha256(readFileSync(file)) : sha256(first[n]!);
-      const provisional: HoardPageV1 = { ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: now };
+      const provisional: HoardPageV1 = { ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: now, writing: sidecars[n]!.written! };
       await write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(provisional, null, 2)}\n`);
     }
     if (this.#o.commit) {
