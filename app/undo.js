@@ -206,6 +206,9 @@ async function structuralUndo(fromRedo) {
   book.chapterOrder = snap.chapterOrder;
   book.chapterKinds = snap.chapterKinds;
   chapterHTML = restored;
+  const bookId = book.id;
+  const gone = forward.chapterOrder.filter((c) => !snap.chapterOrder.includes(c) && !chapterUnloaded(bookId, c));
+  for (const chId of gone) { clearTimeout(saveTimers[chId]); delete saveTimers[chId]; } // as in deleteChapterQuiet
   if (kindsOnly) wordsFromDisk();
   for (const { chId, html } of displaced) {
     const holder = document.createElement('div');
@@ -238,6 +241,8 @@ async function structuralUndo(fromRedo) {
   await writeSidecar(book.id, 'darlings', darlings).catch(() => {});
   await writeSidecar(book.id, 'stickies', stickies).catch(() => {});
   await saveMeta();
+  // the files of chapters this takes out of the book go too, as in a delete
+  for (const chId of gone) if (book && book.id === bookId) await deleteChapterFile(bookId, chId);
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
   renderChapters();
   renderStickies();

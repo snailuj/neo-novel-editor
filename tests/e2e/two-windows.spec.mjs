@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openTree } from '../../server/tree.ts';
@@ -170,5 +170,79 @@ for (const name of ['delete', 'merge']) {
     const clashes = (await readFile(path.join(b.library, '.neo-sync', 'clashes.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
     const kept = await Promise.all(clashes.filter((c) => c.path === `${id}/chapters/ch-two.html`).map((c) => readFile(path.join(b.library, ...c.kept.split('/')), 'utf8').then(text)));
     expect(kept).toEqual(['Charlie line. Unseen words.']);
+  });
+}
+
+const typeAfter = async (d, words, more) => {
+  await paragraph(d, words).click(); await d.page.keyboard.press('End'); await d.page.keyboard.insertText(more);
+  await d.page.evaluate(() => flushAllSaves());
+};
+const darlingsOf = (d) => d.page.evaluate(() => darlings.map((x) => x.text));
+const chapterFiles = (library, id) => readdir(path.join(library, id, 'chapters')).then((all) => all.filter((f) => f.endsWith('.html')).length);
+
+// Rule: an undo takes back what was done here, and nothing the other device has written since.
+for (const [name, by, undone] of [
+  ['a scene break', async (d) => { await paragraph(d, 'Bravo line').click(); await d.page.keyboard.press('End'); for (let i = 0; i < 2; i += 1) { await d.page.keyboard.press('Enter'); await d.page.waitForTimeout(80); } }, null],
+  ['a merge', (d) => ACTIONS.merge.by(d), 'Charlie line.'],
+]) {
+  test(`undo of ${name} after the other device wrote in another chapter and set a line aside: its words and its line stay`, async () => {
+    const id = await openInBoth();
+    await by(a);
+    await a.page.evaluate(() => flushAllSaves());
+    const now = await onPage(a);
+    await settled(id, now);
+    await typeAfter(b, 'Delta line', ' The ferry came in.');
+    await b.page.evaluate(() => { darlings.unshift({ id: 'd-theirs', text: 'Set aside there.', html: '<p>Set aside there.</p>', date: new Date().toISOString() }); return writeSidecar(book.id, 'darlings', darlings); });
+    await settled(id, [...now.slice(0, -1), 'Delta line. The ferry came in.']);
+    await expect.poll(() => look(a).then(() => darlingsOf(a))).toEqual(['Set aside there.']);
+    await a.page.evaluate(() => structuralUndo());
+    const after = await onPage(a);
+    expect(after).not.toEqual([...now.slice(0, -1), 'Delta line. The ferry came in.']);
+    if (undone) expect(after).toContain(undone);
+    expect(after.at(-1)).toBe('Delta line. The ferry came in.');
+    await stays(id, after);
+    // b, whose first chapter got shorter, also sets aside what it had there
+    for (const d of [a, b]) expect(await darlingsOf(d)).toContain('Set aside there.');
+  });
+}
+
+test('undo of a split after the other device wrote in the new chapter: its words go to Darlings, and the chapter goes from both', async () => {
+  const id = await openInBoth();
+  await ACTIONS.split.by(a);
+  await settled(id, ACTIONS.split.gives);
+  await typeAfter(b, 'Bravo line', ' Words from there.');
+  await settled(id, ACTIONS.split.gives.map((c) => (c === 'Bravo line.' ? 'Bravo line. Words from there.' : c)));
+  await a.page.evaluate(() => structuralUndo());
+  await stays(id, ACTIONS.split.undone);
+  for (const d of [a, b]) await expect.poll(() => look(d).then(() => darlingsOf(d))).toContain('Bravo line. Words from there.');
+  for (const library of [a.library, b.library, server.library]) expect(await chapterFiles(library, id)).toBe(3);
+});
+
+test('undo of a split typed in since, while the other device has a change of its own to send: the split stays undone', async () => {
+  const id = await openInBoth();
+  await ACTIONS.split.by(a);
+  await settled(id, ACTIONS.split.gives);
+  await clock(b, { online: false });
+  await b.page.evaluate(() => { book.author = 'Another name'; return saveMeta(); });
+  await typeAfter(a, 'Bravo line', ' More words.');
+  await expect.poll(() => onDisk(server.library, id)).toContain('Bravo line. More words.');
+  await a.page.evaluate(() => structuralUndo());
+  await expect.poll(() => onDisk(server.library, id)).toEqual(ACTIONS.split.undone);
+  await clock(b, { online: true });
+  await stays(id, ACTIONS.split.undone);
+  expect(await darlingsOf(a)).toContain('Bravo line. More words.');
+});
+
+for (const name of ['split', 'merge', 'delete']) {
+  test(`${name}, undone and done again: both windows have it, and no file is left over`, async () => {
+    const id = await openInBoth();
+    const { by, gives } = ACTIONS[name];
+    await by(a);
+    await settled(id, gives);
+    await a.page.evaluate(() => structuralUndo());
+    await settled(id, ACTIONS[name].undone ?? BEFORE);
+    await a.page.evaluate(() => structuralRedo());
+    await stays(id, gives);
+    for (const library of [a.library, b.library, server.library]) expect(await chapterFiles(library, id)).toBe(gives.length);
   });
 }
