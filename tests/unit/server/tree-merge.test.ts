@@ -149,3 +149,37 @@ test('a retried write whose paragraph insert met the server\'s at one point adds
   assert.equal(onDisk(h, CH), '<p>One.</p><p>Server new.</p><p>Offline new.</p><p>Two.</p>');
   await tree.close();
 });
+
+// Rule: one offline write (the same bytes against the same base) is merged at most once,
+// whatever was written since and across a restart, so a retry after a lost answer never
+// applies the offline changes twice.
+test('a retry after another device wrote over the merge answers merged and changes nothing', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>X.</p><p>Two.</p>');
+  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
+  const first = await tree.put(CH, offline, { ifMatch: v0 });
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Two.</p>');
+  const later = await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: first.version });
+  const seq = tree.currentSeq();
+  const again = await tree.put(CH, offline, { ifMatch: v0 });
+  assert.deepEqual(again, { version: later.version, seq, merged: true, kept: [] });
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>');
+  assert.equal(tree.currentSeq(), seq);
+  await tree.close();
+});
+
+test('a retry after a restart still merges nothing twice, and a different offline write from the same base still merges', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two.</p>', '<p>One.</p><p>X.</p><p>Two.</p>');
+  const offline = Buffer.from('<p>One.</p><p>Y.</p><p>Two.</p>');
+  const first = await tree.put(CH, offline, { ifMatch: v0 });
+  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: first.version });
+  await tree.close();
+  const { tree: reopened } = await openTestTree(h);
+  const again = await reopened.put(CH, offline, { ifMatch: v0 });
+  assert.equal(again.merged, true);
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>');
+  await reopened.put(CH, Buffer.from('<p>One.</p><p>Two.</p><p>W.</p>'), { ifMatch: v0 });
+  assert.equal(onDisk(h, CH), '<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p><p>W.</p>');
+  await reopened.close();
+});

@@ -12,7 +12,7 @@ import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText } from './merge/json.ts';
 import { addSuggestions, appendReport, marksPathFor, REPORT_CAP, REPORT_PATH, type Kept } from './merge/marks.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
-import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
+import { assertOutsideRepo, loadState, saveState, type Entry, type MergeRecord } from './state.ts';
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
@@ -40,6 +40,10 @@ export interface Tree {
 
 const stale = (version: string | null) => new ApiError('stale', 412, 'the base version is not the current version', { version });
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
+/** How many merged offline writes the server remembers, so a retry of one is answered without merging it again. */
+const MERGES_KEPT = 1000;
+const mergeKey = (p: string, base: string, offline: string) => JSON.stringify([p, base, offline]);
+
 /** Files a stale write is merged into rather than refused. */
 const mergeKind = (p: string): 'html' | 'json' | null => (/\.html$/i.test(p) ? 'html' : /\.json$/i.test(p) ? 'json' : null);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
@@ -140,7 +144,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, sync);
+  /** The newest merged offline writes by path, base and offline version, oldest first; MERGES_KEPT at most. */
+  const merges = new Map<string, MergeRecord>((loaded?.merges ?? []).map((m) => [mergeKey(m.path, m.base, m.offline), m]));
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), merges: [...merges.values()] }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -279,7 +285,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       await writeSide(REPORT_PATH, report, 'merge.report');
     }
     const version = await git.hashBytes(bytes);
-    if (version !== current) await writeLocked(p, bytes, version, 'merge.put');
+    const key = mergeKey(p, baseVersion, offlineVersion);
+    merges.delete(key);
+    merges.set(key, { path: p, base: baseVersion, offline: offlineVersion, kept });
+    for (const oldest of merges.keys()) {
+      if (merges.size <= MERGES_KEPT) break;
+      merges.delete(oldest);
+    }
+    // The record is saved with the file's index entry; with nothing to write it is saved alone.
+    if (version !== current) await writeLocked(p, bytes, version, 'merge.put'); else await persist();
     log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, kept: kept.length, seq, ms: Math.round(performance.now() - started) });
     return { version, seq, merged: true, kept };
   }
@@ -347,6 +361,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           if (ifMatch === undefined) throw needsPrecondition();
           if (ifMatch !== current) {
             if (kind === null) throw stale(current);
+            // A retry of a write already merged: its changes are in the file, or were changed
+            // since by later writes, so merging it again would apply them twice.
+            const done = merges.get(mergeKey(p, ifMatch, version));
+            if (done !== undefined) {
+              log('info', 'merge.repeat', { path: p, base: ifMatch, offline: version, current, seq });
+              return { version: current, seq, merged: true, kept: done.kept as Kept[] };
+            }
             return merge(p, kind, marksPath, ifMatch, current, bytes, version, device ?? null);
           }
         } else {

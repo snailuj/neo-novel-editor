@@ -9,8 +9,13 @@ import { writeFileDurable, type SyncDir } from './durable.ts';
 import type { Log } from './log.ts';
 
 export interface Entry { version: string | null; seq: number }
-/** `epoch` names one life of the index: a client that sees a different one must resync from 0. */
-export interface PersistedState { format: 1; epoch: string; seq: number; entries: Record<string, Entry> }
+/** An offline write the server merged: `offline` written against `base` at `path`, and what the merge kept aside. */
+export interface MergeRecord { path: string; base: string; offline: string; kept: unknown[] }
+/**
+ * `epoch` names one life of the index: a client that sees a different one must resync from 0.
+ * `merges` lists the newest merged offline writes, so a retry of one is never merged twice.
+ */
+export interface PersistedState { format: 1; epoch: string; seq: number; entries: Record<string, Entry>; merges?: MergeRecord[] }
 
 const FILE = 'state.json';
 
@@ -19,6 +24,9 @@ function valid(x: unknown): x is PersistedState {
   const s = x as Partial<PersistedState>;
   if (s.format !== 1 || typeof s.epoch !== 'string' || s.epoch === '' || !Number.isInteger(s.seq) || (s.seq as number) < 0) return false;
   if (typeof s.entries !== 'object' || s.entries === null) return false;
+  if (s.merges !== undefined && !(Array.isArray(s.merges) && s.merges.every((m) => (
+    typeof m === 'object' && m !== null && typeof m.path === 'string' && typeof m.base === 'string'
+    && typeof m.offline === 'string' && Array.isArray(m.kept))))) return false;
   return Object.values(s.entries).every((e) => (
     typeof e === 'object' && e !== null && Number.isInteger(e.seq) && e.seq >= 0 && e.seq <= (s.seq as number)
     && (e.version === null || typeof e.version === 'string')));
