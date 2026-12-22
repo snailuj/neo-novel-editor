@@ -37,6 +37,8 @@ test('a value becomes one line of words: lists joined, dates as written, maps as
   const cases: [unknown, string][] = [
     [undefined, ''], [null, ''], ['  two \n  tides ', 'two tides'], [day, '2026-03-09'], [true, 'true'], [7, '7'],
     [['a', day, null, 'b'], 'a, 2026-03-09, , b'], [{ state: 'sent', round: 2 }, "{'state': 'sent', 'round': 2}"],
+    // as Python's isoformat() writes a time
+    [new PyDate('2026-03-09 10:04:00'), '2026-03-09T10:04:00'],
   ];
   for (const [value, text] of cases) assert.equal(valueText(value), text);
 });
@@ -63,6 +65,8 @@ test('a table laid out another way reads as the same table', () => {
     assert.deepEqual(got.table.rows.map((row) => row.map(readCell)), [['[[x]]', 'draft & more'], ['[[y]]', '']]);
   }
   assert.equal(readCell('<p>low</p>\n<p>water&nbsp; mark<br>\nnow</p>'), 'low water mark now');
+  // the editor may break a line with no space beside the tag
+  assert.equal(readCell('<p>low</p><p>water<br>mark</p>'), 'low water mark');
   assert.ok('table' in parseTable(renderTable(['Page'], [])));
 });
 
