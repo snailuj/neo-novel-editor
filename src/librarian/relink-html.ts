@@ -82,17 +82,27 @@ interface Element {
   end: number;
 }
 
-/** The elements of the given kinds, in the order they open; one never closed runs to the end. */
+/**
+ * The elements of the given kinds, in the order they open; one never closed runs to the end.
+ * An <a> never holds another: as a browser does, the next <a ends it, and one with no </a>
+ * of its own ends with its block, so that an edit of one link never takes in a second.
+ */
 function elements(html: string, tags: ReadonlySet<string>): Element[] {
   const found: Element[] = [];
   const open: Element[] = [];
+  const closed = new Set<Element>();
+  const shut = (tag: string, close: number, end: number) => {
+    const at = open.findLastIndex((e) => e.tag === tag);
+    return at === -1 ? undefined : Object.assign(open.splice(at, 1)[0]!, { close, end });
+  };
   for (const m of html.matchAll(TOKEN)) {
     const tag = m[3]?.toLowerCase();
     if (tag === undefined || !tags.has(tag)) continue;
     if (m[2]) {
-      const at = open.findLastIndex((e) => e.tag === tag);
-      if (at !== -1) Object.assign(open.splice(at, 1)[0]!, { close: m.index, end: m.index + m[0].length });
+      const element = shut(tag, m.index, m.index + m[0].length);
+      if (element) closed.add(element);
     } else {
+      if (tag === 'a') shut(tag, m.index, m.index);
       const element = {
         tag, attrs: m[4] ?? '', attrsAt: m.index + 1 + tag.length, at: m.index,
         inner: m.index + m[0].length, close: html.length, end: html.length,
@@ -101,7 +111,18 @@ function elements(html: string, tags: ReadonlySet<string>): Element[] {
       open.push(element);
     }
   }
+  endWithBlock(html, found.filter((e) => e.tag === 'a' && !closed.has(e)));
   return found;
+}
+
+/** Cuts each element short at the end of the block it opens in; one in no block holds no words. */
+function endWithBlock(html: string, unclosed: readonly Element[]): void {
+  if (!unclosed.length) return;
+  const blocks = noteBlocks(html);
+  for (const e of unclosed) {
+    const block = blocks.find((b) => b.start <= e.at && e.at < b.end);
+    e.close = e.end = Math.min(e.end, block?.end ?? e.inner);
+  }
 }
 
 const ATTR = /([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
@@ -201,29 +222,53 @@ function typedLinks(html: string): Typed[] {
 
 // ---- the check ---------------------------------------------------------------------------
 
-/** One replacement in the file, and the words a reader is to see in its place. */
+/** One replacement in the file, and the one change of words it may make: an old name to the name a map gives. */
 export interface Edit {
   at: number;
   end: number;
   next: string;
-  seen: string;
+  renames?: readonly [was: string, now: string];
 }
 
-/** The words of the note's body, each typed link counted as what it shows. */
-function readerText(html: string): string {
-  const shown = typedLinks(html).filter((t) => !t.embed && t.stuck === null)
-    .map((t): [[number, number], string] => [[t.at, t.end], t.words]);
-  const read = splice(html, shown);
-  return textOf(read.slice(Math.max(0, read.search(/<body\b/i))));
+/** The words a reader sees in [from, to) of a note: tags left out, each typed link as what it shows. */
+function wordsBetween(html: string, links: readonly Typed[], from: number, to: number): string {
+  let out = '';
+  let at = from;
+  for (const t of links) {
+    if (t.at < from || t.end > to) continue;
+    out += html.slice(at, t.at) + t.words;
+    at = t.end;
+  }
+  return textOf(out + html.slice(at, to));
 }
 
-/** Throws where the edits would leave a reader other words than each says it does. */
+const shownLinks = (html: string) => typedLinks(html).filter((t) => !t.embed && t.stuck === null);
+const bodyAt = (html: string) => Math.max(0, html.search(/<body\b/i));
+
+/** The note's words with each declared rename made and nothing else, read from the note as it was and not from the edits' markup. */
+function wantedWords(html: string, edits: readonly Edit[]): string {
+  const links = shownLinks(html);
+  let out = '';
+  let at = bodyAt(html);
+  for (const e of edits) {
+    if (!e.renames || e.at < at) continue;
+    const [was, now] = e.renames;
+    out += wordsBetween(html, links, at, e.at) + wordsBetween(html, links, e.at, e.end).replace(was, () => now);
+    at = e.end;
+  }
+  return out + wordsBetween(html, links, at, html.length);
+}
+
+/** Throws where two edits share bytes, or would leave a reader other words than the note had, renames apart. */
 export function assertSameWords(html: string, edits: readonly Edit[], relpath: string): void {
-  const marked = splice(html, edits.map((e, i) => [[e.at, e.end], `\u0000${i}\u0000`]));
-  // eslint-disable-next-line no-control-regex
-  const wanted = readerText(marked).replace(/\u0000(\d+)\u0000/g, (_, i: string) => edits[Number(i)]!.seen);
-  const got = readerText(splice(html, edits.map((e) => [[e.at, e.end], e.next])));
-  if (got !== wanted) throw new Error(`relink: the rewrite changed the words of ${relpath}; nothing written`);
+  const sorted = [...edits].sort((a, b) => a.at - b.at || a.end - b.end);
+  const clash = sorted.find((e, i) => i > 0 && e.at < sorted[i - 1]!.end);
+  if (clash) {
+    throw new Error(`relink: two rewrites overlap at ${relpath}:${lineOf(html, clash.at)}; nothing written -- mend the link there by hand`);
+  }
+  const next = splice(html, sorted.map((e) => [[e.at, e.end], e.next]));
+  const got = wordsBetween(next, shownLinks(next), bodyAt(next), next.length);
+  if (got !== wantedWords(html, sorted)) throw new Error(`relink: the rewrite changed the words of ${relpath}; nothing written`);
 }
 
 // ---- the rewrites ------------------------------------------------------------------------
@@ -285,6 +330,8 @@ function reword(words: string, to: string): string | null {
   const runs = parts.flatMap((part, i) => (i % 2 === 0 && part.trim() ? [i] : []));
   if (runs.length !== 1) return null;
   const run = parts[runs[0]!]!;
+  // a space written as an entity is the writer's, and replacing the run would take it
+  if (textOf(run.trim()) !== textOf(words).trim()) return null;
   parts[runs[0]!] = run.replace(run.trim(), () => escapeHtml(to));
   return parts.join('');
 }
@@ -296,6 +343,11 @@ function newWords(work: Work, words: string, old: string, anchor: string, target
   const got = reword(words, to);
   if (got === null) work.notes.push(`${work.relpath}:${lineOf(work.html, at)}: the words ${words} keep the old name: markup splits it`);
   return got ?? words;
+}
+
+/** The change a rewrite makes to the words shown, for the check; none where they stay. */
+function wordsChange(was: string, now: string): Edit['renames'] {
+  return was === now ? undefined : [textOf(was).trim(), textOf(now).trim()];
 }
 
 /** A link still typed, to `name`, showing `words`; the pipe is left out where the words are the name. */
@@ -318,7 +370,9 @@ function typedMapped(work: Work, t: Typed, target: Target): void {
     if (found.why === 'contested' || found.why === 'outside') leave(work, t.at, `[[${target.name}]]`, REFUSALS[found.why]);
     next = typedForm(t.embed, target.name + t.anchor, words, t.embed ? t.piped : true);
   }
-  work.pending.push({ at: t.at, end: t.end, next, seen: textOf(t.embed ? next : words), where: 'body' });
+  // an embed is shown as typed, so retargeting it changes the words it is
+  const renames = t.embed ? wordsChange(raw, next) : wordsChange(t.words, words);
+  work.pending.push({ at: t.at, end: t.end, next, renames, where: 'body' });
 }
 
 function typedLink(work: Work, t: Typed): void {
@@ -330,7 +384,7 @@ function typedLink(work: Work, t: Typed): void {
   if (t.embed) return leave(work, t.at, raw, 'is an embed, which no link stands for');
   const found = work.find(t.target);
   if (found.page !== undefined) {
-    work.pending.push({ at: t.at, end: t.end, next: anchorTag(work, found.page, t.anchor, t.words), seen: textOf(t.words), where: 'body' });
+    work.pending.push({ at: t.at, end: t.end, next: anchorTag(work, found.page, t.anchor, t.words), where: 'body' });
   } else if (found.why !== 'none') leave(work, t.at, raw, REFUSALS[found.why]);
 }
 
@@ -378,7 +432,7 @@ function backToTyped(work: Work, a: Element, link: Missing, target: Target, word
   const next = newWords(work, words, link.name, link.anchor, target, a.at);
   const name = target.name + link.anchor;
   if (!typable(next, inCode || inBrackets)) return null;
-  return { at: a.at, end: a.end, next: typedForm('', name, next, true), seen: textOf(next), where: 'body' };
+  return { at: a.at, end: a.end, next: typedForm('', name, next, true), renames: wordsChange(words, next), where: 'body' };
 }
 
 function addressLink(work: Work, a: Element): void {
@@ -392,7 +446,7 @@ function addressLink(work: Work, a: Element): void {
   if (found.page !== undefined) {
     const shown = target ? newWords(work, words, link.name, link.anchor, target, a.at) : words;
     const next = ledTo(work, open, a.attrsAt - a.at, link, found.page) + shown + work.html.slice(a.close, a.end);
-    work.pending.push({ at: a.at, end: a.end, next, seen: textOf(shown), where: 'body' });
+    work.pending.push({ at: a.at, end: a.end, next, renames: wordsChange(words, shown), where: 'body' });
     return;
   }
   if (!target || found.why !== 'none') return leave(work, a.at, open, REFUSALS[found.why]);
@@ -406,7 +460,7 @@ function addressLink(work: Work, a: Element): void {
 const TOPIC = /^\[\[([^\]|#^]+)\]\]$/;
 
 function topicEdit(work: Work, at: number, end: number, next: string): void {
-  work.pending.push({ at, end, next, seen: '', where: 'topics' });
+  work.pending.push({ at, end, next, where: 'topics' });
 }
 
 /** The tag a topic takes under a new name: a link to its page, else the name alone. */

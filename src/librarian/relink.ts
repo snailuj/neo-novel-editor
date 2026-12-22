@@ -112,11 +112,12 @@ function requote(value: string, quote: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
-/** `text` with each span replaced, rebuilt from slices, never a search and replace. */
+/** `text` with each span replaced, rebuilt from slices, never a search and replace. Throws where two spans overlap, which would write bytes twice. */
 export function splice(text: string, edits: [[number, number], string][]): string {
   let out = '';
   let at = 0;
   for (const [[start, end], next] of [...edits].sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1])) {
+    if (start < at) throw new Error(`relink: two edits overlap at ${start}; nothing written -- report it, and edit that link by hand`);
     out += text.slice(at, start) + next;
     at = end;
   }

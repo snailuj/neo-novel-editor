@@ -14,7 +14,7 @@ import { type Occurrence, WIKILINK } from '../../../src/librarian/links.ts';
 import { PageIndex } from '../../../src/librarian/page-index.ts';
 import { normalise } from '../../../src/librarian/quotes.ts';
 import {
-  type Scope, type Target, parseMap, plan, reportLines, rewriteLink, rewriteText, validateMap,
+  type Scope, type Target, parseMap, plan, reportLines, rewriteLink, rewriteText, splice, validateMap,
 } from '../../../src/librarian/relink.ts';
 
 const MIRELO = '---\ntype: lore\nsetting: brs\naliases:\n- mirelo\n---\n';
@@ -324,4 +324,10 @@ test('plan takes a converted index page, and hands HTML notes to the HTML rewrit
 
 test('reportLines says nothing of counts when nothing is pending', () => {
   assert.deepEqual(reportLines([], ['a note'], 'pending'), ['a note']);
+});
+
+test('no splice writes a stretch of text twice: edits that overlap are refused', () => {
+  assert.equal(splice('abcdef', [[[2, 4], 'Y'], [[0, 2], 'X']]), 'XYef');
+  assert.throws(() => splice('abcdef', [[[0, 4], 'X'], [[2, 5], 'Y']]), /two edits overlap at 2; nothing written/);
+  assert.throws(() => splice('abcdef', [[[0, 6], 'X'], [[2, 3], 'Y']]), /two edits overlap at 2/);
 });

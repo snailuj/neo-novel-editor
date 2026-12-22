@@ -161,6 +161,28 @@ test('a link that is there, or leads out of the notes, stays; one with no page t
   }
 });
 
+// An <a> ends where a browser ends it: at the next <a, and one never closed with its block.
+test('no run of relink writes a word twice: one <a> never takes in another', () => {
+  const lore = (name: string) => `../../lore/${name}.html`;
+  const cases: [was: string, now: string, more?: Partial<HtmlOptions>][] = [
+    ['<p><a href="../Harbour.html">one <a href="../Storm%20Gate.html">two</a> three</a></p>',
+      `<p><a href="${lore('Harbour')}">one <a href="${lore('Storm%20Gate')}">two</a> three</a></p>`],
+    ['<p><a href="../writing/Harbour.html">one</p>\n<p>mid [[Harbour]]</p>\n<p><a href="../writing/Storm%20Gate.html">two</a> end</p>',
+      `<p><a href="${lore('Harbour')}">one</p>\n<p>mid <a href="${lore('Harbour')}">Harbour</a></p>\n<p><a href="${lore('Storm%20Gate')}">two</a> end</p>`],
+    ['<p><a href="Gate.html">Gate</p>\n<p>the Gate stands</p>',
+      `<p><a href="${lore('Storm%20Gate')}">Storm Gate</p>\n<p>the Gate stands</p>`, mapped({ Gate: swap('Storm Gate') })],
+    ['<p><a href="Gate.html">Gate</p>\n<p>the Gate stands</p>',
+      '<p>[[Sea Door]]</p>\n<p>the Gate stands</p>', mapped({ Gate: swap('Sea Door') })],
+    ['<p><a href="Gate.html">Gate<a href="Gate.html">Gate</a></p>',
+      '<p>[[Sea Door]][[Sea Door]]</p>', mapped({ Gate: swap('Sea Door') })],
+  ];
+  for (const [was, now, more] of cases) {
+    const got = run('writing/w/Z.html', page(was), more);
+    assert.equal(got.text, page(now), was);
+    assert.deepEqual(got.notes, [], was);
+  }
+});
+
 // --- topics -----------------------------------------------------------------------------
 
 const topics = (head: string, more: Partial<HtmlOptions> = {}) => {
@@ -208,6 +230,10 @@ test('a rename swaps the target, and the words too where they were just the old 
   const split = body('<p><a href="Gate.html"><em>Ga</em>te</a></p>', rename);
   assert.equal(split.text, '<p><a href="Storm%20Gate.html"><em>Ga</em>te</a></p>');
   assert.deepEqual(split.notes, ['lore/X.html:5: the words <em>Ga</em>te keep the old name: markup splits it']);
+  // a space written as an entity is the writer's: the words stay rather than lose it
+  const padded = body('<p><a href="Gate.html">Gate&nbsp;</a>then</p>', rename);
+  assert.equal(padded.text, '<p><a href="Storm%20Gate.html">Gate&nbsp;</a>then</p>');
+  assert.deepEqual(padded.notes, ['lore/X.html:5: the words Gate&nbsp; keep the old name: markup splits it']);
 });
 
 test('a merge keeps the words shown, and a short name replaces them only where they were the old name', () => {
@@ -292,12 +318,37 @@ test('every other byte stays, and a second run finds nothing', () => {
 test('a rewrite that changes what a reader sees is thrown, not kept', () => {
   const before = page('<p>By [[Harbour]] then.</p>');
   const at = before.indexOf('[[Harbour]] then');
-  const edit = (next: string) => [{ at, end: at + '[[Harbour]]'.length, next, seen: 'Harbour' }];
+  const edit = (next: string) => [{ at, end: at + '[[Harbour]]'.length, next }];
   assert.doesNotThrow(() => assertSameWords(before, edit('<a href="Harbour.html">Harbour</a>'), 'lore/X.html'));
   assert.doesNotThrow(() => assertSameWords(before, edit('[[Sea Door|Harbour]]'), 'lore/X.html'));
   for (const wrong of ['<a href="Harbour.html">Harbou</a>', '<a href="Harbour.html">Harbour</a>!', '<a href="Harbour.html">Harbour</a><!--', '']) {
     assert.throws(() => assertSameWords(before, edit(wrong), 'lore/X.html'), /changed the words of lore\/X\.html/, wrong);
   }
+});
+
+test('the words are judged against the note as it was: an edit may change only the name a map renames', () => {
+  const before = page('<p>By [[Harbour]] then.</p>');
+  const at = before.indexOf('[[Harbour]] then'); // the body's, not the <title>'s
+  const edit = (next: string, length: number, renames?: [string, string]) => [{ at, end: at + length, next, renames }];
+  const link = '[[Harbour]]'.length;
+  assert.doesNotThrow(() => assertSameWords(before, edit('[[Sea Door]]', link, ['Harbour', 'Sea Door']), 'lore/X.html'));
+  const wrong: [next: string, length: number, renames?: [string, string]][] = [
+    ['[[Sea Door]]', link], // a new name nobody declared
+    ['[[Sea Door]]!', link, ['Harbour', 'Sea Door']], // more than the rename
+    ['[[Sea Door]]', link + 5, ['Harbour', 'Sea Door']], // the range took in " then"
+    ['[[Sea Door]]', link, ['Quay', 'Sea Door']], // the old name is not what was there
+  ];
+  for (const [next, length, renames] of wrong) {
+    assert.throws(() => assertSameWords(before, edit(next, length, renames), 'lore/X.html'), /changed the words of lore\/X\.html/, `${next} ${length}`);
+  }
+});
+
+test('two rewrites of the same bytes are refused, with the file and the line', () => {
+  const before = page('<p>one two three</p>');
+  const at = before.indexOf('one two three');
+  // each edit's words are right on their own: only their overlap would write "two" twice
+  const edits = [{ at, end: at + 7, next: 'one two' }, { at: at + 4, end: at + 7, next: 'two' }];
+  assert.throws(() => assertSameWords(before, edits, 'lore/X.html'), /overlap at lore\/X\.html:5; nothing written/);
 });
 
 // --- apply ------------------------------------------------------------------------------
