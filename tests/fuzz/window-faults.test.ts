@@ -17,6 +17,7 @@ import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
 const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'] as const;
+const [SPLIT_LATE, MERGE_LATE] = ['Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles'] as const;
 const pages = (w: Win) => chaptersIn(w).map((id) => chapterPath(w.book, id));
 const adds = async (run: Run, d: Device, p: string) =>
   detail(run, `${d.name}: ${await changeOn(run, d, p, (before, mint) => ({ name: 'new paragraph', after: `${before}<p>${mint()}</p>` }))} in ${p}`);
@@ -231,7 +232,7 @@ async function hears(w: Win): Promise<void> {
 }
 
 test('a known limit holds for a write the other device makes just after the split or the merge, before it hears of it', limit, async () => {
-  for (const [name, does] of [[SPLIT, splits], [MERGE, merges]] as const) {
+  for (const [name, does] of [[SPLIT_LATE, splits], [MERGE_LATE, merges]] as const) {
     await limited(name, story({ pulled: false, mine: async (w) => { const p = pages(w).at(-1)!; await does(w); await writesAfter(w, p); } }));
   }
 });
@@ -252,11 +253,11 @@ const typesInOld = (o: { settles: boolean; looks: boolean }, then: (w: Win, word
 } });
 
 test('and for one the other device\'s window makes on the whole page, its device having pulled the split and it not having looked', limit, () =>
-  limited(SPLIT, typesInOld({ settles: false, looks: false })));
+  limited(SPLIT_LATE, typesInOld({ settles: false, looks: false })));
 
 test('and when a settle came between, which that window did not look in', limit, async () => {
   const deaf = (script: Script): Script => async (run) => { const { chance } = run.rng; run.rng.chance = () => false; try { await script(run); } finally { run.rng.chance = chance; } };
-  await limited(SPLIT, deaf(typesInOld({ settles: true, looks: false })));
+  await limited(SPLIT_LATE, deaf(typesInOld({ settles: true, looks: false })));
 });
 
 test('once that window has looked the limit is over: its typing is clean, and a word doubled there fails', limit, async () => {

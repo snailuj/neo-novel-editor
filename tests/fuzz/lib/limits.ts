@@ -12,8 +12,16 @@ import { readText } from './books.ts';
 import type { Gone } from './gone.ts';
 import { wordsIn, type Ledger } from './oracle.ts';
 
-const LIMITS = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles', 'Undone-Merge-And-Split-Doubles'] as const;
+const LIMITS = [
+  // the other device had written in the chapter by the time it was split or merged
+  'Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles',
+  // it wrote after that, and could not see it yet
+  'Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles',
+  'Undone-Merge-And-Split-Doubles',
+] as const;
 export type LimitName = (typeof LIMITS)[number];
+/** What a split or a merge is called when the write that doubles it came later. */
+const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles' } as const;
 const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
 
 /** One action of a window that the limit covers. */
@@ -39,7 +47,7 @@ export interface Copy { order: string[]; text(id: string): string | null }
 
 /** One split or merge of the chapter `p`, whose page was `page`. */
 export interface Act {
-  name: LimitName; p: string; page: string; step: number;
+  name: keyof typeof LATE; p: string; page: string; step: number;
   /** How many chapters had been written by then. */
   writes: number;
   /** The other device, and whether a copy of the book shows this was done. */
@@ -88,22 +96,22 @@ function cover(limits: Limits, name: LimitName, page: string): Limited {
   return action;
 }
 
-function coverAct(limits: Limits, act: Act): void {
+function coverAct(limits: Limits, act: Act, name: LimitName): void {
   if (act.covered) return;
   act.covered = true;
-  act.covers.push(cover(limits, act.name, act.page));
+  act.covers.push(cover(limits, name, act.page));
 }
 
 /** A window split or merged a chapter; `changed`: with writing of the other device's in it that its page lacks. */
 export function acted(limits: Limits, act: Act, changed: boolean): Act {
   limits.acts.push(act);
-  if (changed) coverAct(limits, act);
+  if (changed) coverAct(limits, act, act.name);
   return act;
 }
 
 /** `who` is about to write in the chapter `p`, with `copy` before them: a split or a merge of it which that does not show is now one of a changed chapter. */
 export function writtenIn(limits: Limits, p: string, who: string, copy: Copy, inWindow = false): void {
-  for (const act of limits.acts) if (act.p === p && act.other === who && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act);
+  for (const act of limits.acts) if (act.p === p && act.other === who && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
 }
 
 /** The limit does not cover this one, whoever writes in the chapter. */
