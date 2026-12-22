@@ -7,11 +7,11 @@ import { halves } from './lib/content.ts';
 import { cameBack, newGone, owedFaults, remoteMerged, wrote } from './lib/gone.ts';
 import { classify, listFaults, moveWords, newLedger, note, type Files } from './lib/oracle.ts';
 import { clean, type Script } from './lib/play.ts';
-import { fileOf, readText } from './lib/run.ts';
+import { fileOf, newRun, readText, writeText } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import { addChapter, restoreChapter, sharedBook, tick } from './lib/steps-list.ts';
 import { stepStale, stepWindow, type StaleStep } from './lib/steps-window.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, reopen, split, typeIn, windowOn } from './lib/window.ts';
+import { chaptersIn, deleteChapter, look, mergeUp, reopen, savePlace, split, typeIn, windowOn } from './lib/window.ts';
 
 const limit = { timeout: 120_000 };
 const files = (o: Record<string, string>): Files => new Map(Object.entries(o).map(([p, text]) => [p, Buffer.from(text)]));
@@ -144,4 +144,20 @@ test('a window that looks takes in what the other device added, and forgets what
     assert.ok(p.endsWith(`${w.meta.chapterOrder.at(-1)}.html`) || p.endsWith(`${w.meta.chapterOrder[0]}.html`));
     await settle(run);
   }, null);
+});
+
+test('a save that finds library.json deleted has it back from its spare, and one that finds it torn is a problem', limit, async () => {
+  for (const torn of [false, true]) {
+    const run = await newRun(3);
+    try {
+      const { A } = run.world.devices;
+      const library = fileOf(A, 'library.json');
+      writeText(`${library}.bak`, '{"shelves":[]}');
+      writeText(library, torn ? '{"shel' : '{}');
+      if (!torn) writeText(library, null);
+      await savePlace(windowOn(run, A, 'book-a')!);
+      assert.equal(readText(library), JSON.stringify({ shelves: [] }, null, 2), 'the store put the spare back');
+      assert.equal(run.world.problems.length, torn ? 1 : 0, run.world.problems.join());
+    } finally { await run.world.close(); }
+  }
 });

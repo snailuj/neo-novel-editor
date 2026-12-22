@@ -3,7 +3,8 @@
 // window's page, leaves the chapter's words standing twice; so does the other device when it
 // writes in the chapter after that, not having heard of it. The step records the first as it
 // acts, and the write the second; the oracle excuses the words the chapter had when it was split
-// or merged, up to the next settle, and no others. No word lost is ever excused.
+// or merged, up to the next settle, and no others. A settle does not make every window look, so
+// one that still has the whole chapter before it can double it later. No word lost is ever excused.
 import { readText } from './books.ts';
 import type { Gone } from './gone.ts';
 import { wordsIn, type Ledger } from './oracle.ts';
@@ -16,7 +17,7 @@ export interface Limited { name: LimitName; words: string[]; was: Map<string, Li
 export interface Limits {
   /** The words covered since the last settle, each by the last action on it. */
   marks: Map<string, Limited>;
-  /** Each split or merge since the last settle, unless it was taken back. */
+  /** Each split or merge that was not taken back. */
   acts: Act[];
   /** The words found doubled under a limit, by which action, and how many times too many they stood then. */
   held: Map<string, { action: Limited; excess: number }>;
@@ -34,8 +35,10 @@ export interface Act {
   writes: number;
   /** The other device, and whether a copy of the book shows this was done. */
   other: string; shows(copy: Copy): boolean;
-  /** Set once the limit covers it. */
-  covers: Limited | null;
+  /** What the limit has covered of it: once at most between two settles, and `covered` while it does. */
+  covers: Limited[]; covered?: boolean;
+  /** Every copy has met since: only a window that has not looked can still lack it. */
+  met?: true;
   /** The chapter came back into the window's own list, which doubles it whoever wrote in it. */
   relisted?: true;
 }
@@ -77,7 +80,9 @@ function cover(limits: Limits, name: LimitName, page: string): Limited {
 }
 
 function coverAct(limits: Limits, act: Act): void {
-  act.covers ??= cover(limits, act.name, act.page);
+  if (act.covered) return;
+  act.covered = true;
+  act.covers.push(cover(limits, act.name, act.page));
 }
 
 /** A window split or merged a chapter; `changed`: with writing of the other device's in it that its page lacks. */
@@ -88,21 +93,21 @@ export function acted(limits: Limits, act: Act, changed: boolean): Act {
 }
 
 /** `who` is about to write in the chapter `p`, with `copy` before them: a split or a merge of it which that does not show is now one of a changed chapter. */
-export function writtenIn(limits: Limits, p: string, who: string, copy: Copy): void {
-  for (const act of limits.acts) if (act.p === p && act.other === who && !act.relisted && !act.shows(copy)) coverAct(limits, act);
+export function writtenIn(limits: Limits, p: string, who: string, copy: Copy, inWindow = false): void {
+  for (const act of limits.acts) if (act.p === p && act.other === who && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act);
 }
 
 /** The limit does not cover this one, whoever writes in the chapter. */
 export function bar(limits: Limits, act: Act): void {
   act.relisted = true;
-  if (act.covers) uncover(limits, act.covers);
-  act.covers = null;
+  act.covered = false;
+  for (const action of act.covers.splice(0)) uncover(limits, action);
 }
 
 /** The split or the merge was taken back. */
 export function takenBack(limits: Limits, act: Act): void {
   limits.acts = limits.acts.filter((a) => a !== act);
-  if (act.covers) uncover(limits, act.covers);
+  for (const action of act.covers) uncover(limits, action);
 }
 
 /** What stands twice from now on is none of this action's doing. */
@@ -126,14 +131,14 @@ export function accounts(limits: Limits, word: string, excess: number): boolean 
 
 /** A hint for whoever traces a word doubled: the chapter it stood in was split or merged first and written in after by the other device, which had heard of it, with no settle between. It excuses nothing. */
 export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string | null {
-  const act = acts.find(({ p, page, writes, other, covers }) => !covers && wordsIn(page).includes(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
+  const act = acts.find(({ p, page, writes, other, covered, met }) => !covered && !met && wordsIn(page).includes(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
   return act ? `${act.other} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
 }
 
-/** A settle is over: every copy has met, so no action before it can double anything more. `doubled` are the words that still stand twice. */
+/** A settle is over: every copy has met, so what no window writes from an older page is doubled by none of the actions before it. `doubled` are the words that still stand twice. */
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
-  limits.acts = [];
+  for (const act of limits.acts) { act.met = true; act.covered = false; }
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }
 

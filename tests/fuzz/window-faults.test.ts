@@ -235,15 +235,42 @@ test('a known limit holds for a write the other device makes just after the spli
   }
 });
 
+/** A splits; B's device hears of it, by a pull or a whole settle; then B types in its window, which has looked since or not. */
+const typesInOld = (o: { settles: boolean; looks: boolean }, then: (w: Win, word: string) => Promise<void> = async () => {}) => story({ pulled: false, mine: async (w) => {
+  const id = last(w);
+  const word = wordOf(w, -1);
+  const theirs = reopen(w.run, w.run.world.devices.B, 'book-a')!;
+  await splits(w);
+  // a settle lets only some windows look
+  if (o.settles) await settle(w.run); else await hears(w);
+  if (o.looks) await look(theirs);
+  assert.equal(theirs.pages.get(id)!.includes(word), !o.looks, 'the page is the whole one until the window looks');
+  await typeIn(theirs, id, `${theirs.pages.get(id)!}<p>${mintFor(w.run, 'B')()}</p>`);
+  detail(w.run, 'B types in its window');
+  await then(w, word);
+} });
+
 test('and for one the other device\'s window makes on the whole page, its device having pulled the split and it not having looked', limit, () =>
-  limited(SPLIT, story({ pulled: false, mine: async (w) => {
-    const theirs = reopen(w.run, w.run.world.devices.B, 'book-a')!;
-    const id = last(w);
-    await splits(w);
-    await hears(w);
-    await typeIn(theirs, id, `${theirs.pages.get(id)!}<p>${mintFor(w.run, 'B')()}</p>`);
-    detail(w.run, 'B types in its window');
-  } })));
+  limited(SPLIT, typesInOld({ settles: false, looks: false })));
+
+test('and when a settle came between, which that window did not look in', limit, async () => {
+  const deaf = (script: Script): Script => async (run) => { const { chance } = run.rng; run.rng.chance = () => false; try { await script(run); } finally { run.rng.chance = chance; } };
+  await limited(SPLIT, deaf(typesInOld({ settles: true, looks: false })));
+});
+
+test('once that window has looked the limit is over: its typing is clean, and a word doubled there fails', limit, async () => {
+  for (const settles of [false, true]) {
+    await clean(typesInOld({ settles, looks: true }), null);
+    let word = '';
+    const out = await doubled(() => word, typesInOld({ settles, looks: true }, async (w, moved) => {
+      word = moved;
+      await tick(w.run, w.run.world.devices.B);
+      await tick(w.run, w.run.world.devices.A);
+      await plants(w.run, pages(w).at(-2)!, word);
+    }));
+    assert.deepEqual(out.limits, []);
+  }
+});
 
 test('a write the other device makes after hearing of the split or the merge is not covered: clean by itself, and a word doubled there fails and says so', limit, async () => {
   for (const does of [splits, merges]) {

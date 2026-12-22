@@ -44,11 +44,14 @@ const took = (meta: Book) => ({ key: `taken-${++takings}`, text: JSON.stringify(
 const BLANK = '<p><br></p>';
 /** The store's own lines on what a stale window meets; anything else it logs is a problem. */
 const STORE_SAYS = new Set(['conflict', 'book.json']);
+/** A save reads library.json for its catalog. One that an edit here or on the other device deleted comes back from its spare, as the app means it to; one that is there and unreadable is a problem. */
+const isDeletedLibrary = (d: Device, source: string, said: string) =>
+  source === 'recovered' && said.includes('/library.json was unreadable') && !fs.existsSync(path.join(d.root, 'library.json'));
 /** The device's store as the window opened it: what it reads of the book first is the book as it was then, whatever the disk holds by now. */
 function storeOf(run: Run, d: Device, opened: Book): SyncedStore {
   const local = createFsStore({
     root: d.root,
-    log: (source, said) => { if (!STORE_SAYS.has(source)) run.world.problems.push(`device ${d.name} store logged ${source}: ${String(said)}`); },
+    log: (source, said) => { if (!STORE_SAYS.has(source) && !isDeletedLibrary(d, source, String(said))) run.world.problems.push(`device ${d.name} store logged ${source}: ${String(said)}`); },
   });
   let first: Book | null = structuredClone(opened);
   const readBookMeta: typeof local.readBookMeta = async (book) => {
@@ -254,7 +257,7 @@ function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Ac
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
   const file = path.join(other.root, ...p.split('/'));
   const changed = changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id), by: d.name }, { name: other.name, file });
-  return acted(run.limits, { name, p, page, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: null }, changed);
+  return acted(run.limits, { name, p, page, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: [] }, changed);
 }
 
 /** Types in a chapter: the page changes, and is saved after a pause. */
@@ -262,7 +265,7 @@ export async function typeIn(w: Win, id: string, html: string): Promise<void> {
   seal(w);
   note(w.run.ledger, pathOf(w, id), w.pages.get(id)!, html, w.d.name);
   // its device may have pulled the split, and the page typed in is still the whole one
-  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w));
+  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
   wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
   await persist(w, id, html);
 }
@@ -273,7 +276,7 @@ export async function typeIn(w: Win, id: string, html: string): Promise<void> {
  */
 export async function split(w: Win, id: string, [stays, goes]: [string, string]): Promise<string> {
   const made = newChapterId(w);
-  const act = noteAct(w, id, 'Split-Of-A-Changed-Chapter-Doubles', ({ order, text }) => order.includes(made) || text(made) !== null);
+  const act = noteAct(w, id, 'Split-Of-A-Changed-Chapter-Doubles', ({ order, text }) => order.includes(made) || text(made) !== null || !wordsIn(text(id) ?? '').some((x) => wordsIn(goes).includes(x)));
   snapshot(w, 'split').act = act;
   w.meta.chapterOrder.splice(w.meta.chapterOrder.indexOf(id) + 1, 0, made);
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, made));
