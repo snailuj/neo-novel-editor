@@ -17,6 +17,18 @@ const SAID: Record<Meet, string> = { apart: 'changes apart', same: 'same-block c
 
 export const chooseMeet = (run: Run): Meet => run.rng.weighted({ apart: 50, same: 35, beside: 15 });
 
+/** A fault earlier in the history left the devices different copies, so there is no one text to change on both. */
+class NoRoom extends Error {}
+
+/** Ends a step that found no room with a settle, so what keeps the copies apart is still reported. */
+export async function unlessNoRoom(run: Run, step: () => void | Promise<void>): Promise<void> {
+  try { await step(); } catch (err) {
+    if (!(err instanceof NoRoom)) throw err;
+    detail(run, err.message);
+    await settle(run);
+  }
+}
+
 /** `path` on both devices and at rest, ending in enough distinct units for changes to stand apart. */
 export async function roomy(run: Run, d: Device, path: string): Promise<void> {
   await rest(run);
@@ -25,6 +37,8 @@ export async function roomy(run: Run, d: Device, path: string): Promise<void> {
     await d.sync.write([''], () => { change(run, fileOf(d, path), path, d.name, (before, mint) => makeRoom(path, before!, mint)); });
   }
   await rest(run);
+  const [a, b] = Object.values(run.world.devices).map((one) => readText(fileOf(one, path)));
+  if (a === null || a !== b || tailOf(path, a) === null) throw new NoRoom(`no room: the devices do not hold one copy of ${path} with places apart in it`);
 }
 
 /** Makes one side's change of `path` through the device's store, and returns what the step list says of it. */

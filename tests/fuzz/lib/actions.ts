@@ -5,7 +5,7 @@ import {
   anyDevice, applyEdit, chooseFault, crash, createFile, duringPut, faultName, isSidecar, runTick, say, viaStore, type Run,
 } from './run.ts';
 import { chooseRace, opFault, stepCrossed, stepMark, stepRace, stepReply } from './steps-ops.ts';
-import { stepClash, stepOutside } from './steps-sync.ts';
+import { stepClash, stepOutside, unlessNoRoom } from './steps-sync.ts';
 import { endStuck, stepOrigin, stepStuck, stepSync } from './steps-git.ts';
 import { stepMove, stepReorder } from './steps-move.ts';
 import { stepStateDisk } from './steps-state.ts';
@@ -118,5 +118,5 @@ const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = 
 export async function randomStep(run: Run): Promise<void> {
   const kind = run.rng.weighted(WEIGHTS);
   run.drawn[kind] = (run.drawn[kind] ?? 0) + 1;
-  await STEPS[kind](run);
+  await unlessNoRoom(run, () => STEPS[kind](run));
 }
