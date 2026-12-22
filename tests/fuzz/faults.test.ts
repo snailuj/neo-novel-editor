@@ -158,3 +158,16 @@ test('a fault aimed at puts lets other calls by', async () => {
   await assert.rejects(put(remote), SyncOffline);
   assert.deepEqual([calls, tally.dropAfter], [['changes', 'op', 'put'], 1]);
 });
+
+test('a pause can be aimed at an op or a get, and then lets a put by', async () => {
+  for (const on of ['op', 'get'] as const) {
+    const { calls, link, remote } = wrapped();
+    const held: string[] = [];
+    link.pause = { on, phase: 'before', hit: async (label) => { held.push(label, ...calls); } };
+    await put(remote);
+    await remote.op('marks.add', {});
+    await remote.get('b.md');
+    assert.deepEqual(held, on === 'op' ? ['marks.add', 'put'] : ['b.md', 'put', 'op'], on);
+    assert.equal(link.pause, null);
+  }
+});

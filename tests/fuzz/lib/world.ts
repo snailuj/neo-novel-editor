@@ -35,6 +35,7 @@ interface Host {
   life: Life;
   /** Resolves if the server dies. */
   died: Promise<void>;
+  port: number;
 }
 
 /**
@@ -71,10 +72,12 @@ async function openHost(hoard: Hoard, log: Log, gate: OpGate, onDeath: () => voi
   });
   const host = await within(life, () => startServer(hoard, log, gate));
   server = host.server;
-  return { ...host, life, died };
+  // kept, as a closed server has no address: a call to a dead one is refused like any other
+  const { port } = server.address() as { port: number };
+  return { ...host, life, died, port };
 }
 
-async function startServer(hoard: Hoard, log: Log, gate: OpGate): Promise<Omit<Host, 'life' | 'died'>> {
+async function startServer(hoard: Hoard, log: Log, gate: OpGate): Promise<Omit<Host, 'life' | 'died' | 'port'>> {
   const time = fakeClock();
   const library = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
@@ -193,7 +196,7 @@ export async function openWorld(): Promise<World> {
   const engines: { sync: Sync; isDead(): boolean }[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
-    const real = () => createRemote({ url: `http://127.0.0.1:${(host.server.address() as { port: number }).port}`, device: name, timeoutMs: 60_000 });
+    const real = () => createRemote({ url: `http://127.0.0.1:${host.port}`, device: name, timeoutMs: 60_000 });
     const log = (source: string, detail: unknown) => {
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);

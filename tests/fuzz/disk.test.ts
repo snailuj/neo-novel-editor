@@ -19,7 +19,7 @@ const file = (dir: string, name: string) => {
 };
 const moveIn = (life: Life, name: string) => within(life, () => rename(file(dirs.state, `.neo-tmp-${name}`), path.join(dirs.state, name)));
 const codeOf = (work: Promise<unknown>) => work.then(() => 'ok', (e: NodeJS.ErrnoException) => e.code);
-const settles = (work: Promise<unknown>) => Promise.race([work.then(() => 'settled', () => 'settled'), new Promise((r) => { setTimeout(() => r('silent'), 30); })]);
+const settles = (work: Promise<unknown>) => Promise.race([work.then(() => 'settled', () => 'settled'), new Promise((resolve) => { setTimeout(() => resolve('silent'), 30); })]);
 
 test('the next nth rename under the server\'s folders fails, once', async () => {
   const life = newLife(dirs);
@@ -53,7 +53,7 @@ test('a server that dies at its nth file call hears nothing back, then or later'
   assert.equal(fs.existsSync(path.join(dirs.state, 'merge-pending.json')), true, 'the call was not made');
   assert.equal(await settles(moveIn(life, 'state.json')), 'silent');
   assert.equal(await settles(within(life, () => fsp.open(file(dirs.state, 'c'), 'r'))), 'silent');
-  await new Promise((r) => { setImmediate(r); });
+  await new Promise((resolve) => { setImmediate(resolve); });
   assert.deepEqual([died, life.dead, life.struck], [1, true, ['die unlink marker removal']]);
   assert.equal(await settles(moveIn(newLife(dirs), 'state.json')), 'settled', 'a new server is heard');
 });

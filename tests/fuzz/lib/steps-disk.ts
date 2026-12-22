@@ -3,7 +3,7 @@
 // sometimes after the other device has written more, and a settle follows.
 import { editUnit, paragraphUnits, PATHS, unitCount, withBlocks, type ClashHow } from './content.ts';
 import type { DiskFault } from './disk.ts';
-import { change, detail, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
+import { change, detail, fileOf, readText, reopen, runTick, say, viaStore, type Run } from './run.ts';
 import { rest, settle } from './settle.ts';
 import { stepMark } from './steps-ops.ts';
 import { endStuck } from './steps-git.ts';
@@ -90,14 +90,6 @@ async function prepare(run: Run, action: Action, first: Device, second: Device, 
   if (action === 'merge') await diverge(run, first, second, path, o.overlap ?? run.rng.weighted({ clash: 30, apart: 30, both: 40 }));
   if (action === 'put') await viaStore(run, second, path);
   second.link.online = true;
-}
-
-/** A new server, if the fault ended the old one. */
-async function reopen(run: Run): Promise<void> {
-  if (!run.world.serverDead()) return;
-  say(run, 'a new server opens on the same folders');
-  await run.world.restartServer();
-  run.events.serverDeaths += 1;
 }
 
 export async function stepDisk(run: Run, o: DiskStep = {}): Promise<void> {

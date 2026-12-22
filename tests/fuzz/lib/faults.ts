@@ -24,8 +24,11 @@ export interface Link {
   online: boolean;
   /** Strikes the call that comes `after` further calls, once; with `on`, only calls of that name count. */
   fault: { kind: FaultKind; after: number; on?: CallName; answer?: Answer } | null;
-  /** Holds the next put, before the call is made or after the server has answered it. */
-  pause: { phase: 'before' | 'after'; hit(path: string): Promise<void> } | null;
+  /**
+   * Holds the next call of `on` (a put without one), before it is made or after the server has
+   * answered it. `hit` hears the path, or an op's channel.
+   */
+  pause: { on?: CallName; phase: 'before' | 'after'; hit(what: string): Promise<void> } | null;
   /** Told of a crash; while nobody listens the crash is thrown at the engine instead. */
   died: ((crash: DeviceCrash) => void) | null;
 }
@@ -51,7 +54,7 @@ export interface Tally {
   serverDown: boolean;
 }
 
-/** A pause taken up by one put. */
+/** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null, died: null });
@@ -122,20 +125,21 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     await lose(fault, out);
     return out;
   }
-  const takePause = (path: string): Held | null => {
+  const takePause = (name: CallName, what: string): Held | null => {
     const pause = link.pause;
+    if (!pause || (pause.on ?? 'put') !== name) return null;
     link.pause = null;
-    return pause && { phase: pause.phase, hit: () => pause.hit(path) };
+    return { phase: pause.phase, hit: () => pause.hit(what) };
   };
   return {
     isDead: () => dead,
     get url() { return real().url; },
     state: () => call('state', (r) => r.state()),
     changes: (since, limit) => call('changes', (r) => r.changes(since, limit)),
-    get: (p) => call('get', (r) => r.get(p)),
-    put: (p, bytes, base) => call('put', (r) => r.put(p, bytes, base), takePause(p)),
+    get: (p) => call('get', (r) => r.get(p), takePause('get', p)),
+    put: (p, bytes, base) => call('put', (r) => r.put(p, bytes, base), takePause('put', p)),
     remove: (p, base) => call('remove', (r) => r.remove(p, base)),
     // whatever else a client comes to send with an op is passed on
-    op: (...args) => call('op', (r) => r.op(...args)),
+    op: (...args) => call('op', (r) => r.op(...args), takePause('op', args[0])),
   };
 }

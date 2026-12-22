@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { edit, type Edit, type Mint } from './content.ts';
-import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type FaultKind, type Link } from './faults.ts';
+import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
@@ -15,7 +15,7 @@ export interface Tallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number;
-  moveSteps: number; refusedRetries: number; diskSteps: number; serverDeaths: number; insertSteps: number;
+  moveSteps: number; refusedRetries: number; diskSteps: number; serverDeaths: number; insertSteps: number; opOutsides: number;
 }
 
 export interface Findings extends Seen {
@@ -37,7 +37,7 @@ export interface Run {
 export async function newRun(seed: number): Promise<Run> {
   return {
     rng: rng(seed), world: await openWorld(), ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0 },
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0 },
     marks: newMarkLedger(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), counts: null },
   };
@@ -130,21 +130,41 @@ export async function runTick(run: Run, d: Device, save: boolean): Promise<void>
 export async function duringPut(
   run: Run, d: Device, phase: 'before' | 'after', save: boolean, meanwhile: (sending: string) => unknown,
 ): Promise<boolean> {
+  return duringCall(run, d, { on: 'put', phase }, () => runTick(run, d, save), meanwhile);
+}
+
+/** `work`, held at its first call of `on` while `meanwhile` runs; false when it made none. */
+export async function duringCall(
+  run: Run, d: Device, { on, phase }: { on: CallName; phase: 'before' | 'after' }, work: () => Promise<unknown>,
+  meanwhile: (what: string) => unknown,
+): Promise<boolean> {
   let release = () => {};
-  let held: (p: string) => void = () => {};
+  let held: (what: string) => void = () => {};
   const reached = new Promise<string>((resolve) => { held = resolve; });
-  d.link.pause = { phase, hit: (p) => { held(p); return new Promise<void>((resolve) => { release = resolve; }); } };
-  const ticking = runTick(run, d, save);
-  const sending = await Promise.race([reached, ticking.then(() => null)]);
-  if (sending === null) { detail(run, 'no put'); return false; }
-  detail(run, `held ${sending}`);
-  await meanwhile(sending);
+  d.link.pause = { on, phase, hit: (what) => { held(what); return new Promise<void>((resolve) => { release = resolve; }); } };
+  const working = work();
+  const what = await Promise.race([reached, working.then(() => null)]);
+  if (what === null) {
+    d.link.pause = null;
+    detail(run, `no ${on}`);
+    return false;
+  }
+  detail(run, `held ${what}`);
+  await meanwhile(what);
   release();
-  await ticking;
+  await working;
   return true;
 }
 
 export async function createFile(run: Run, d: Device, p: string): Promise<void> {
   say(run, `${d.name} write`);
   await viaStore(run, d, p);
+}
+
+/** A new server, if a disk fault ended the old one. */
+export async function reopen(run: Run): Promise<void> {
+  if (!run.world.serverDead()) return;
+  say(run, 'a new server opens on the same folders');
+  await run.world.restartServer();
+  run.events.serverDeaths += 1;
 }
