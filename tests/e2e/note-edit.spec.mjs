@@ -197,3 +197,49 @@ test('a comment follows its line while the note is typed in, and the page shown 
     await expect.poll(() => file(library)).toContain('<li>Bells ring</li>\n<li>Ropes</li>');
   });
 });
+
+test('a note is made, renamed and moved from the tree while it is typed in, and links to it follow', async () => {
+  await withNote(async ({ page, library }) => {
+    const tree = page.locator('.hoard-tree');
+    const tide = () => pageFile(library, 'projects/Tide Works.html');
+    await tree.getByRole('button', { name: 'Pages' }).click();
+    // made in the folder the writer is in, as an ordinary note, and typed in at once
+    await tree.locator('.hoard-tree-name[data-key="lore"]').click();
+    await tree.getByRole('button', { name: 'New page' }).click();
+    await tree.getByLabel('Title of the new page in lore').fill('Salt & Tar');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Salt & Tar');
+    await edit(page);
+    await page.locator(`${EDITOR} .cm-line`).last().click();
+    await page.keyboard.type('It smells of ');
+    await page.keyboard.type('[[harb');
+    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Harbour');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Enter');
+    const made = () => pageFile(library, 'lore/Salt & Tar.html');
+    await expect.poll(made).toMatch(/^<!doctype html>\n<meta charset="utf-8">\n<title>Salt &amp; Tar<\/title>\n<meta name="created" content="\d{4}-\d\d-\d\d">\n<body>\n<h1>Salt &amp; Tar<\/h1>\n<p>It smells of <a href="Harbour\.html">Harbour<\/a><\/p>\n<\/body>\n$/);
+    // the note it links to, renamed and then moved
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
+    await edit(page);
+    await caretAfter(page, 'Ropes');
+    await page.keyboard.type(' too');
+    await tree.getByRole('button', { name: 'Rename Harbour' }).click();
+    await tree.getByLabel('New title for “Harbour”').fill('Quay');
+    await page.keyboard.press('Enter');
+    await expect(tree.getByRole('status')).toContainText('Renamed “Harbour” to “Quay”. Changed 1 link in 1 file. The heading in the note still reads “Harbour”');
+    expect(made()).toContain('<a href="Quay.html">Harbour</a>');
+    const renamed = HARBOUR.replace('Ropes', 'Ropes too').replace('<title>Harbour', '<title>Quay');
+    expect(pageFile(library, 'lore/Quay.html')).toBe(renamed);
+    // the editor is still open on it, under its new name
+    await caretAfter(page, 'Ropes');
+    await page.keyboard.type('!');
+    await expect.poll(() => pageFile(library, 'lore/Quay.html')).toBe(renamed.replace('Ropes too', 'Ropes too!'));
+    await tree.getByRole('button', { name: 'Move Salt & Tar' }).click();
+    await tree.getByLabel('Folder in lore to move “Salt & Tar” to').fill('Smells/Old');
+    await page.keyboard.press('Enter');
+    await expect(tree.getByRole('status')).toContainText('Moved “Salt & Tar”');
+    expect(pageFile(library, 'lore/Smells/Old/Salt & Tar.html')).toContain('<a href="../../Quay.html">Harbour</a>');
+    expect(tide()).toBe(HARBOUR.replaceAll('Harbour', 'Tide Works'));
+    await expect.poll(() => pageAuthors(library, 'lore/Quay.html')[0], { timeout: 10_000 }).toBe('Ada Author');
+  });
+});

@@ -60,6 +60,7 @@
 //   a move is undone by another (links follow both ways); a new page has no undo in the
 //   pane (Folder-Actions leaves out page delete): its file is removed from the folder.
 import { key } from '../../librarian/links.ts';
+import { newNote } from '../../librarian/html-note.ts';
 import { checkPath, checkTitle, PageRefused, titleOf, TREES, type Tree, VAULT_TREES } from '../pages/identity.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { convertPage } from './convert.ts';
@@ -162,6 +163,17 @@ const blockId = () => [...crypto.getRandomValues(new Uint8Array(3))].map((b) => 
 
 /** A new page's HTML: wiki import's page for an empty file, one empty paragraph with a block id. */
 export const newPageHtml = (newId: () => string = blockId) => convertPage('', newId).html;
+
+/**
+ * The HTML of a page the writer makes: in a notes vault's folder an ordinary HTML note
+ * under its title, dated and with nothing said of what kind it is, which is the librarian's
+ * to fill in; in the wiki and sources a page of NEO's own.
+ */
+export function madeHtml(tree: Tree, title: string, now = new Date()): string {
+  if (!VAULT_TREES.has(tree)) return newPageHtml();
+  const two = (n: number) => String(n).padStart(2, '0');
+  return newNote(title, [['created', `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`]], ['<p></p>']);
+}
 
 // ---- asking the store --------------------------------------------------------------------
 // The store's refusal codes do not cross the window's invoke, so what it would refuse is

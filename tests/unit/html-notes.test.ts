@@ -9,13 +9,13 @@
 // - Links-Stay-Real: what the librarian adds to a note links as the note does;
 // - Every-Tree-Is-Read: listing, links, the companion, search and every channel's schema
 //   take a page of any tree;
-// - Note-Links-Are-Never-Broken: a rename or move that a note's link by address would not
-//   survive is refused, with nothing moved.
+// - a rename or move of a note, or of a page notes link to, is in note-rename.test.ts.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { validateHoardPagesCreateV1 } from '../../src/generated/validators.cjs';
 import { Companion } from '../../src/hoard/companion/store.ts';
 import { alignBlame, blameParagraphs } from '../../src/hoard/git/align.ts';
 import { type BlameLine, textconvCommand } from '../../src/hoard/git/blame.ts';
@@ -23,7 +23,6 @@ import { checkFiles } from '../../src/hoard/git/gate.ts';
 import { GitLayer, resolveSettings } from '../../src/hoard/git/layer.ts';
 import { paragraphTexts, replaceInner } from '../../src/hoard/html.ts';
 import { MarkStore } from '../../src/hoard/marks/store.ts';
-import { PageRefused } from '../../src/hoard/pages/identity.ts';
 import { titleIndex } from '../../src/hoard/pages/titles.ts';
 import { librarianInTree } from '../../src/hoard/review/edit.ts';
 import { ownerOf } from '../../src/hoard/review/owner.ts';
@@ -202,6 +201,12 @@ test('Every-Tree-Is-Read: every schema that names a page takes one of any tree, 
   }
 });
 
+test('Every-Tree-Is-Read: a request for a new page may name any tree, and no other folder', () => {
+  const ask = (tree: string) => validateHoardPagesCreateV1({ tree, path: 'Harbour.html', html: '' });
+  assert.deepEqual(TREES.filter(ask), TREES);
+  assert.equal(ask('_deprecated'), false);
+});
+
 test('Every-Tree-Is-Read: the companion knows a note by the aliases and draft status in its own properties', async (t) => {
   const { library, store, put, log } = pagesLibrary(t);
   put('lore/Harbour.html', HARBOUR);
@@ -220,24 +225,4 @@ test('a note\'s own properties are judged by the gate, and its author\'s words n
   const good = note('Harbour', '<meta name="type" content="lore">\n<meta name="setting" content="vell">', '<p>Any words -- at all.</p>');
   assert.deepEqual(judged(good), []);
   assert.deepEqual(judged(good.replace('name="setting"', 'name="colour"')), ["FM3 unknown key 'colour'", "FM10 'setting' required on lore (or the page is a 'subject')"]);
-});
-
-test('Note-Links-Are-Never-Broken: a rename or move is refused while a note links by address, and nothing moves', async (t) => {
-  const { store, put, get, has } = pagesLibrary(t);
-  put('wiki/Kelp.html', '<p data-block="a1">Weed.</p>');
-  put('wiki/Free.html', '<p data-block="b1">Free.</p>');
-  put('lore/Harbour.html', HARBOUR);
-  const refused = (err: unknown) => err instanceof PageRefused && err.code === 'note';
-  for (const link of ['<p><a href="../wiki/Kelp.html#deep">weed</a></p>', '<ul><li><a class="x" href="../wiki/./Kelp.html">weed</a></li></ul>']) {
-    put('lore/Links.html', note('Links', '', link));
-    for (const to of ['Weed.html', 'Sea/Kelp.html']) await assert.rejects(store.rename('wiki/Kelp.html', to, null), refused, `${link} to ${to}`);
-  }
-  put('lore/Links.html', note('Links', '<link rel="topic" href="../wiki/Kelp.html">', '<p>None in the text.</p>'));
-  await assert.rejects(store.rename('wiki/Kelp.html', 'Weed.html', null), refused, 'a topic is a link too');
-  await assert.rejects(store.rename('lore/Harbour.html', 'Port.html', null), refused, 'a note\'s own links are relative to it');
-  assert.ok(has('wiki/Kelp.html') && has('lore/Harbour.html'));
-  assert.equal(get('lore/Harbour.html'), HARBOUR);
-  put('lore/Typed.html', note('Typed', '', '<ul><li>[[Free]] and [[Kelp]]</li></ul>\n<pre>[[Free]]</pre>'));
-  assert.equal((await store.rename('wiki/Free.html', 'Freed.html', null)).id, 'wiki/Freed.html', 'a page no note links to by address is still renamed');
-  assert.equal(get('lore/Typed.html'), note('Typed', '', '<ul><li>[[Freed]] and [[Kelp]]</li></ul>\n<pre>[[Free]]</pre>'), 'a typed [[link]] in a note\'s list follows it');
 });

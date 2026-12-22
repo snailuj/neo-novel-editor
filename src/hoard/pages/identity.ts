@@ -1,7 +1,7 @@
 // What names a page: its tree (a folder at the library's root) and its path inside that
 // folder, with forward slashes on every system. wiki/ and sources/ are NEO's own; lore/,
 // projects/, writing/ and inbox/ are a notes vault's, kept as ordinary HTML notes
-// (librarian/html-note.ts) by whatever editor their writer uses. Pure. A path is checked here once, so
+// (librarian/html-note.ts). Pure. A path is checked here once, so
 // the store never joins one that could leave its tree or land in a hidden folder.
 
 export type Tree = 'wiki' | 'lore' | 'projects' | 'sources' | 'writing' | 'inbox';
@@ -11,7 +11,7 @@ export type ImportTree = 'wiki' | 'sources';
 export const TREES: readonly Tree[] = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox'];
 /** Trees that hold only the writer's words: the librarian suggests on their pages and never writes one. */
 export const AUTHOR_TREES: ReadonlySet<Tree> = new Set<Tree>(['sources', 'writing', 'inbox']);
-/** A notes vault's own folders, whose pages are made, named and moved outside NEO. */
+/** A notes vault's own folders, whose pages are ordinary HTML notes. */
 export const VAULT_TREES: ReadonlySet<Tree> = new Set<Tree>(['lore', 'projects', 'writing', 'inbox']);
 
 /** Pages in the order a link prefers them: by tree, then by id. */
@@ -26,7 +26,7 @@ export interface PageRef {
 
 /** A request the store will not carry out; `code` is stable for callers, `message` for the log. */
 export class PageRefused extends Error {
-  readonly code: 'unsafe' | 'taken' | 'other-tree' | 'missing' | 'stale' | 'title' | 'note';
+  readonly code: 'unsafe' | 'taken' | 'other-tree' | 'missing' | 'stale' | 'title';
 
   constructor(code: PageRefused['code'], message: string) {
     super(message);
