@@ -88,6 +88,7 @@ test('a filing killed before any change it makes is finished by running it again
   assert.equal(clean.run().code, 0);
   const done = clean.state();
   assert.notDeepEqual(done, before);
+  assert.equal(done.journal, false, 'a finished filing leaves nothing under way');
   let stops = 0;
   for (; ; stops++) {
     const v = vault(t);
