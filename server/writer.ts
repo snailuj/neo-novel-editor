@@ -1,0 +1,49 @@
+// The stores' LibraryWriter on the server: every change goes through the tree, which raises
+// the seq, so the librarian code never writes a library file around it. A store that names
+// the bytes it read gets their version as the precondition, so a device's write that lands
+// between the store's read and its write is refused as StaleWrite rather than overwritten.
+// A write with no base (the stores' own bookkeeping) takes the version the tree holds.
+import path from 'node:path';
+import { StaleWrite, type LibraryWriter } from '../src/hoard/writer.ts';
+import { ApiError } from './errors.ts';
+import { currentDevice, noteWrite } from './device.ts';
+import type { Tree } from './tree.ts';
+
+export { asDevice } from './device.ts';
+
+/** `library` is the absolute library folder the stores name files under. */
+export function treeWriter(library: string, tree: Tree): LibraryWriter {
+  const rel = (file: string) => {
+    const r = path.relative(library, file);
+    if (r === '' || r.startsWith('..') || path.isAbsolute(r)) throw new Error(`${file} is not inside the library ${library}`);
+    return r.split(path.sep).join('/');
+  };
+  const who = currentDevice;
+  return {
+    async write(file, bytes, base) {
+      const p = rel(file);
+      const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
+      const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
+      try {
+        const { version } = await tree.put(p, Buffer.from(bytes), pre);
+        noteWrite(p, version);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
+        throw err;
+      }
+    },
+    async remove(file) {
+      const p = rel(file);
+      const current = tree.version(p);
+      if (current === null) return;
+      await tree.remove(p, current, who());
+      noteWrite(p, null);
+    },
+    async move(from, to) {
+      const p = rel(from);
+      const { version } = await tree.move(p, rel(to), tree.version(p) ?? undefined, who());
+      noteWrite(p, null);
+      noteWrite(rel(to), version);
+    },
+  };
+}
