@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device, type Device } from './sync-support.ts';
 
@@ -19,9 +20,18 @@ const order = (d: Device): string[] => JSON.parse(d.read(BOOK)!).chapterOrder;
 const shelves = (d: Device): Record<string, string[]> => Object.fromEntries(JSON.parse(d.read(LIB)!).shelves.map((s: { id: string; bookIds: string[] }) => [s.id, [...s.bookIds].sort()]));
 const settle = async (...ds: Device[]) => { for (let i = 0; i < 3; i += 1) for (const d of ds) await d.sync.tick(); };
 
-async function two(t: Cleanup, files: Record<string, string>) {
+/** A server that refuses every stale save, as one that merges does for all but the simple ones. */
+function refusing(url: string): Remote {
+  const real = createRemote({ url, device: 'd' });
+  return { ...real, put: async (p, bytes, base) => {
+    const now = await real.get(p);
+    return now && now.version !== base ? { ok: false, status: 412, code: 'stale', version: now.version } : real.put(p, bytes, base);
+  } };
+}
+
+async function two(t: Cleanup, files: Record<string, string>, remote: (url: string) => Remote | undefined = () => undefined) {
   const { client } = await startServer(t, tempHoard(t));
-  const [a, b] = [device(t, client.url), device(t, client.url)];
+  const [a, b] = [device(t, client.url, { remote: remote(client.url) }), device(t, client.url, { remote: remote(client.url) })];
   for (const [p, text] of Object.entries(files)) await a.write(p, text);
   await settle(a, b);
   assert.deepEqual(b.files(), files, 'both start the same');
@@ -83,7 +93,7 @@ for (const first of ['delete', 'edit']) {
 }
 
 test('two titles for one book: one stands, the other is kept aside, and both new chapters are in', async (t) => {
-  const { a, b } = await two(t, { [BOOK]: book(['c1']), [chapter('c1')]: '<p>1</p>' });
+  const { a, b } = await two(t, { [BOOK]: book(['c1']), [chapter('c1')]: '<p>1</p>' }, refusing);
   await a.write(chapter('c2'), '<p>2</p>'); await a.write(BOOK, book(['c1', 'c2'], { title: 'Title of a' }));
   await b.write(chapter('c9'), '<p>9</p>'); await b.write(BOOK, book(['c1', 'c9'], { title: 'Title of b' }));
   await settle(a, b);
@@ -95,7 +105,7 @@ test('two titles for one book: one stands, the other is kept aside, and both new
 
 test('books added to the library on two devices are both on their shelves, and a book taken off stays off', async (t) => {
   const lib = (s: Record<string, string[]>) => json({ authorName: '', shelves: Object.entries(s).map(([id, bookIds]) => ({ id, name: id, bookIds })) });
-  const { a, b } = await two(t, { [LIB]: lib({ s1: ['book-a', 'book-b'] }) });
+  const { a, b } = await two(t, { [LIB]: lib({ s1: ['book-a', 'book-b'] }) }, refusing);
   await a.write(LIB, lib({ s1: ['book-a', 'book-c'] }));
   await b.write(LIB, lib({ s1: ['book-a', 'book-b', 'book-d'], s2: ['book-e'] }));
   await settle(a, b);
