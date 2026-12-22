@@ -12,13 +12,13 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { writeWhole } from '../files.ts';
 import { PageStore } from '../pages/store.ts';
 import { ownerOf } from '../review/owner.ts';
 import { EmbedderMissing, GEMMA, loadEmbedder } from './embedder.ts';
 import { packetOf, rippleFiles } from './engine.ts';
 import { pagesCorpus, readLibrary } from './library.ts';
 import { Rulings } from './rulings.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import type { Embed } from './shortlist.ts';
 
 const say = (message: string): void => { process.stderr.write(`ripple-embed: ${message}\n`); };
@@ -29,7 +29,8 @@ export interface TopUp {
 }
 
 /** Writes each waiting packet again with the model's pages; returns how many changed. */
-export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}): Promise<TopUp> {
+export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}, o: { writer?: LibraryWriter; shown?: (file: string) => string } = {}): Promise<TopUp> {
+  const writer = o.writer ?? diskWriter;
   const quiet = () => {};
   const store = new PageStore({ library: () => library, log: quiet });
   const pages = await readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page, quiet), log: quiet });
@@ -42,10 +43,10 @@ export async function topUp(library: string, embed: Embed, log: (message: string
   for (const job of waiting) {
     const html = (await store.read(job.source.page))?.html;
     if (html === undefined) continue;
-    const packet = await packetOf({ library, job, html, corpus, byPath, embed });
+    const packet = await packetOf({ library, job, html, corpus, byPath, embed, shown: o.shown });
     const target = rippleFiles(library, job.id).packet;
     if (existsSync(target) && readFileSync(target, 'utf8') === packet.text) continue;
-    writeWhole(target, packet.text);
+    await writer.write(target, packet.text);
     out.written++;
     log(`${job.source.title}: ${packet.candidates.length} candidates`);
   }

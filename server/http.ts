@@ -4,10 +4,11 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import { ApiError } from './errors.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
+import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools }
+export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops }
 
 interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
@@ -64,7 +65,13 @@ function intParam(params: URLSearchParams, name: string, fallback: number, min: 
   return n;
 }
 
-async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMessage, limit: number): Promise<Reply> {
+/** The device a request names, or undefined; the history cleans it before it reaches a commit. */
+function deviceOf(req: IncomingMessage): string | undefined {
+  const device = req.headers['x-neo-device'];
+  return typeof device === 'string' && device !== '' ? device : undefined;
+}
+
+async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'ops'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -94,7 +101,28 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     if (typeof from !== 'string' || typeof to !== 'string' || (ifMatch !== undefined && typeof ifMatch !== 'string')) {
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
     }
-    return { status: 200, json: await tree.move(from, to, etag(ifMatch)) };
+    return { status: 200, json: await tree.move(from, to, etag(ifMatch), deviceOf(req)) };
+  }
+  if (pathname.startsWith('/v1/ops/')) {
+    if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
+    if (pathname.startsWith('/v1/ops/jobs/')) {
+      if (method !== 'GET') throw methodNotAllowed();
+      let id = pathname.slice('/v1/ops/jobs/'.length);
+      try { id = decodeURIComponent(id); } catch { /* an undecodable id matches no job */ }
+      return { status: 200, json: ops.job(id) };
+    }
+    if (method !== 'POST') throw methodNotAllowed();
+    const body = await readBody(req, limit);
+    let payload: unknown = null;
+    if (body.length > 0) {
+      try {
+        payload = JSON.parse(body.toString('utf8'));
+      } catch {
+        throw new ApiError('bad_json', 400, 'the body is not valid JSON');
+      }
+    }
+    const reply = await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req));
+    return { status: 'job' in reply ? 202 : 200, json: reply };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');
@@ -108,10 +136,10 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     }
     if (method === 'PUT') {
       const pre = preconditions(req);
-      const result = await tree.put(p, await readBody(req, limit), pre);
+      const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
       return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
     }
-    if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match'])) };
+    if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match']), deviceOf(req)) };
     throw methodNotAllowed();
   }
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
@@ -128,20 +156,19 @@ function send(res: ServerResponse, reply: Reply): void {
   res.end(body);
 }
 
-export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard }: HttpOptions): Server {
+export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard, ops }: HttpOptions): Server {
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    route(tree, hoard, req, bodyLimit).then((reply) => reply, (e: unknown) => {
+    route(tree, { hoard, ops }, req, bodyLimit).then((reply) => reply, (e: unknown) => {
       if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
     }).then((reply) => {
       send(res, reply);
       const url = req.url ?? '';
-      const device = req.headers['x-neo-device'];
       log('info', 'request', {
-        method: req.method, path: url.split('?')[0], device: typeof device === 'string' && device !== '' ? device : null,
+        method: req.method, path: url.split('?')[0], device: deviceOf(req) ?? null,
         seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start),
       });
     }).catch((e: unknown) => {

@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { RippleCursor, RippleJob, RippleProposal, RippleRulingV1 } from '../../generated/ripple-ruling-v1.js';
 import { validateRippleRulingV1 } from '../../generated/validators.cjs';
-import { writeWhole } from '../files.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { plainText } from './contract.ts';
 
 export type { RippleCursor, RippleJob, RippleProposal };
@@ -138,10 +138,12 @@ export function complete(state: RippleState, job: RippleJob): boolean {
 
 export class Rulings {
   readonly #file: () => string;
+  readonly #writer: LibraryWriter;
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(library: () => string) {
+  constructor(library: () => string, writer: LibraryWriter = diskWriter) {
     this.#file = () => path.join(library(), '.neo', 'ripple', 'rulings.jsonl');
+    this.#writer = writer;
   }
 
   get file(): string {
@@ -161,7 +163,7 @@ export class Rulings {
     return run;
   }
 
-  #append(records: readonly RippleRulingV1[]): RippleState {
+  async #append(records: readonly RippleRulingV1[]): Promise<RippleState> {
     const file = this.#file();
     for (const r of records) {
       if (!validateRippleRulingV1(r)) throw new TypeError(`ripple: refusing to log ${JSON.stringify(r)}: ${JSON.stringify(validateRippleRulingV1.errors)}`);
@@ -171,7 +173,7 @@ export class Rulings {
     if (!records.length) return fold(before, file);
     const lead = before && !before.endsWith('\n') ? `${before}\n` : before;
     const text = lead + records.map((r) => `${JSON.stringify(r)}\n`).join('');
-    writeWhole(file, text);
+    await this.#writer.write(file, text);
     return fold(text, file);
   }
 }

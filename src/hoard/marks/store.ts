@@ -13,8 +13,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } from '../../generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
-import { folderLinkProblem, folderLinkText, oneName, writeWhole } from '../files.ts';
+import { folderLinkProblem, folderLinkText, oneName } from '../files.ts';
 import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { isSuggestion, newMark, reply, transition } from './model.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -25,6 +26,8 @@ export interface MarkStoreOptions {
   newId?: (prefix: 'm' | 'e') => string;
   /** The library's last commit, or null. */
   head?: () => Promise<string | null>;
+  /** How a sidecar is written; the disk when absent. */
+  writer?: LibraryWriter;
   /** Told after every write, so the library's history takes the sidecar. */
   wrote?: (name: string) => void;
   log: (level: Level, message: string, data?: unknown) => void;
@@ -141,7 +144,7 @@ export class MarkStore {
       });
       const marks = [...data.marks, mark];
       if (isPage(req)) this.#pageStillThere(req.page);
-      this.#write(file, marks, { action: 'add', id, kind: req.kind });
+      await this.#write(file, marks, { action: 'add', id, kind: req.kind });
       return { id, marks };
     });
   }
@@ -156,7 +159,7 @@ export class MarkStore {
       if (made.length === 0) return;
       const data = this.#read(file);
       if (isPage(target)) this.#pageStillThere(first);
-      this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length });
+      await this.#write(file, [...data.marks, ...made], { action: 'add-all', marks: made.length });
     });
   }
 
@@ -189,7 +192,7 @@ export class MarkStore {
       if (i === -1) throw new RangeError(`no mark ${req.markId} in ${labelOf(req)}`);
       const marks = data.marks.slice();
       marks[i] = change(marks[i]);
-      this.#write(file, marks, { action, id: req.markId });
+      await this.#write(file, marks, { action, id: req.markId });
       return { marks };
     });
   }
@@ -248,11 +251,11 @@ export class MarkStore {
     return err;
   }
 
-  #write(file: string, marks: Mark[], trace: Record<string, unknown>): void {
+  async #write(file: string, marks: Mark[], trace: Record<string, unknown>): Promise<void> {
     this.#contained(file);
     const data: HoardMarksV1 = { version: 1, marks };
     if (!validateHoardMarksV1(data)) throw new TypeError(`marks: refusing to write ${file}: ${JSON.stringify(validateHoardMarksV1.errors)}`);
-    writeWhole(file, `${JSON.stringify(data, null, 2)}\n`);
+    await (this.#o.writer ?? diskWriter).write(file, `${JSON.stringify(data, null, 2)}\n`);
     this.#o.log('debug', 'marks.write', { file, marks: marks.length, ...trace });
     this.#o.wrote?.('.neo');
   }
