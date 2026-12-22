@@ -5,7 +5,7 @@
 import { editUnit, shift, unitHolding, wordBlocks, type Edit, type Mint, type Shift } from './content.ts';
 import { tailOf } from './meet.ts';
 import { droppedMoves, type MoveCase } from './moves.ts';
-import { chaptered, droppedOrder, setOrder, swapped } from './order.ts';
+import { chaptered, judgeOrders, setOrder, swapped } from './order.ts';
 import type { Files } from './oracle.ts';
 import { change, detail, fileOf, readText, runTick, say, type Run } from './run.ts';
 import { clashesOf, settle } from './settle.ts';
@@ -151,7 +151,5 @@ export async function stepReorder(run: Run, o: ReorderStep = {}): Promise<void> 
   }
   run.events.reorderSteps += 1;
   await settle(run);
-  const stands = meet === 'apart' ? swapped(swapped(order, mine), theirs) : swapped(order, mine);
-  const dropped = meet === 'apart' ? null : swapped(order, theirs);
-  for (const said of droppedOrder(await run.world.serverFiles(), book, stands, dropped)) run.found.violations.push(`Dropped-Order step ${run.steps.length}: ${said}`);
+  await judgeOrders(run, second, book, { first: swapped(order, mine), second: swapped(order, theirs), merged: meet === 'apart' ? swapped(swapped(order, mine), theirs) : null });
 }

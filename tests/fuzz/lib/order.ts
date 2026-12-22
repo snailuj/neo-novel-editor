@@ -1,9 +1,12 @@
 // A book's chapter order, moved about on two devices. The server never refuses a clash of it:
 // where the moves are apart it takes both, and where they touch its own order stands and the
-// other is written to the sync report (save-id.md). The judge reads plain files only.
+// other is written to the sync report (save-id.md). A server that merges nothing refuses the
+// second order whole, and it is kept in its device's clashes. The judge reads plain files only.
+import { server as asked } from './asks.ts';
+import { parseBook } from './books.ts';
 import type { Files } from './oracle.ts';
 import { change, fileOf, mintFor, readText, viaStore, type Run } from './run.ts';
-import { rest } from './settle.ts';
+import { clashesOf, rest } from './settle.ts';
 import type { Device } from './world.ts';
 
 /** Chapters no random edit touches, so each listed one keeps its page. */
@@ -60,4 +63,23 @@ export function droppedOrder(server: Files, book: string, stands: readonly strin
   const held = report.entries.some((e) => e.path === list && e.kept.some((k) => k.key[0] === 'chapterOrder' && JSON.stringify(k.offline) === JSON.stringify(dropped)));
   if (!held) out.push(`${book}'s dropped order ${dropped.join()} is in no sync report`);
   return out;
+}
+
+/** The orders two devices sent, `first` before `second`. `merged` is what the two make where they are apart; null where they touch. */
+export interface Orders { first: readonly string[]; second: readonly string[]; merged: readonly string[] | null }
+
+/** What became of two orders on a server that refuses every clash: the first is to stand, and the other to be in the clashes of the device that lost. */
+export function refusedOrder(server: Files, clashes: Files, book: string, { first, second }: Orders): string[] {
+  const isKept = [...clashes].some(([p, bytes]) => p.endsWith(`/${book}/book.json`) && parseBook(bytes.toString('utf8'))?.chapterOrder.join() === second.join());
+  return [...droppedOrder(server, book, first, null), ...(isKept ? [] : [`${book}'s refused order ${second.join()} is in no clash of the device that sent it`])];
+}
+
+/** Judges the orders at the end of a step in which `loser` sent the second one. */
+export async function judgeOrders(run: Run, loser: Device, book: string, orders: Orders): Promise<void> {
+  const server = await run.world.serverFiles();
+  const merges = asked.merges && run.world.hearsIds();
+  const said = merges
+    ? droppedOrder(server, book, orders.merged ?? orders.first, orders.merged ? null : orders.second)
+    : refusedOrder(server, clashesOf(loser), book, orders);
+  run.found.violations.push(...said.map((line) => `Dropped-Order step ${run.steps.length}: ${line}`));
 }

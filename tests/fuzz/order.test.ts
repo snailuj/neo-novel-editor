@@ -2,8 +2,11 @@
 // merge made of the two, which reads the server's plain files only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chaptered, droppedOrder, swapped } from './lib/order.ts';
+import { needsMerges } from './lib/asks.ts';
+import { chaptered, droppedOrder, judgeOrders, refusedOrder, swapped } from './lib/order.ts';
+import { clean, fails } from './lib/play.ts';
 import { change, fileOf, newRun, readText } from './lib/run.ts';
+import { stepReorder } from './lib/steps-move.ts';
 
 const BOOK = 'book-a';
 const server = (order: string[], offline: string[] | null, path = 'book-a/book.json', key = 'chapterOrder') => new Map([
@@ -54,4 +57,52 @@ test('a chapter the book has removed is not listed again', async () => {
     });
     assert.deepEqual(await chaptered(run, A, BOOK), ['o1', 'o3', 'o4', 'o5', 'o6']);
   } finally { await run.world.close(); }
+});
+
+test('on a server that refuses every clash the first order stands, and the other has to be in its device\'s clashes', () => {
+  const orders = { first: ['a', 'c', 'b'], second: ['b', 'a', 'c'], merged: null };
+  const clashes = (order: string[], path = 'book-a/book.json') => new Map([[`2026-01-01/${path}`, Buffer.from(JSON.stringify({ chapterOrder: order }))]]);
+  const [stands, none] = [server(orders.first, null), new Map<string, Buffer>()];
+  assert.deepEqual(refusedOrder(stands, clashes(orders.second), BOOK, orders), []);
+  for (const lacking of [none, clashes(orders.first), clashes(orders.second, 'book-b/book.json')]) {
+    assert.match(refusedOrder(stands, lacking, BOOK, orders).join(), /^book-a's refused order b,a,c is in no clash/);
+  }
+  assert.match(refusedOrder(server(orders.second, null), clashes(orders.second), BOOK, orders).join(), /chapters are b,a,c and not a,c,b/);
+});
+
+const NO_IDS = { saveIds: false };
+test('two devices\' moves end clean on a server that merges and on one that hears no ids, and so merges nothing', async () => {
+  for (const options of [undefined, NO_IDS]) {
+    for (const meet of ['apart', 'same'] as const) {
+      await clean(async (run) => {
+        const refused = run.world.tally.stale;
+        await stepReorder(run, { book: BOOK, meet });
+        if (options) assert.ok(run.world.tally.stale > refused, 'the second order was refused');
+      }, null, options);
+    }
+  }
+});
+
+test('an order in the clashes counts only where the server merges nothing', needsMerges, async () => {
+  const lost = (options?: typeof NO_IDS) => fails(['Dropped-Order'], async (run) => {
+    await stepReorder(run, { book: BOOK, meet: 'same' });
+    const { chapterOrder } = JSON.parse(readText(fileOf(run.world.devices.A, `${BOOK}/book.json`))!) as { chapterOrder: string[] };
+    // an order nobody sent, so neither the report nor a clash has it
+    await judgeOrders(run, run.world.devices.A, BOOK, { first: chapterOrder, second: [...chapterOrder].reverse(), merged: null });
+  }, null, options);
+  await lost();
+  await lost(NO_IDS);
+  await fails(['Dropped-Order'], async (run) => {
+    run.world.hearIds(false);
+    await stepReorder(run, { book: BOOK, meet: 'same' });
+    const { A, B } = run.world.devices;
+    const loser = [A, B].find((d) => d.sync.clashes().some((c) => c.path === `${BOOK}/book.json`))!;
+    const clash = loser.sync.clashes().find((c) => c.path === `${BOOK}/book.json`)!;
+    const second = (JSON.parse(readText(fileOf(loser, clash.kept!))!) as { chapterOrder: string[] }).chapterOrder;
+    const { chapterOrder: first } = JSON.parse(readText(fileOf(A, `${BOOK}/book.json`))!) as { chapterOrder: string[] };
+    await judgeOrders(run, loser, BOOK, { first, second, merged: null });
+    assert.deepEqual(run.found.violations, [], 'in the clashes, and the server merges nothing');
+    run.world.hearIds(true);
+    await judgeOrders(run, loser, BOOK, { first, second, merged: null });
+  }, null);
 });

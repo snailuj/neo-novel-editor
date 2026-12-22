@@ -3,7 +3,7 @@
 // sometimes after the other device has written more, and a settle follows.
 import { PATHS } from './content.ts';
 import type { DiskFault } from './disk.ts';
-import { chaptered, droppedOrder, setOrder, swapped } from './order.ts';
+import { chaptered, judgeOrders, setOrder, swapped } from './order.ts';
 import { twoChanges, type Meet } from './meet.ts';
 import { change, detail, fileOf, readText, reopen, runTick, say, viaStore, type Run } from './run.ts';
 import { rest, settle } from './settle.ts';
@@ -63,9 +63,7 @@ async function divergeOrder(run: Run, first: Device, second: Device, path: strin
   // another key of the list too, so the merge writes the list as well as its report
   await second.sync.write([''], () => { change(run, fileOf(second, path), path, second.name, (before, mint) => setKey(before!, 'note', mint())); });
   detail(run, `${first.name} orders ${stands.join()}, ${second.name} ${dropped.join()}`);
-  return async () => {
-    for (const said of droppedOrder(await run.world.serverFiles(), book, stands, dropped)) run.found.violations.push(`Dropped-Order step ${run.steps.length}: ${said}`);
-  };
+  return () => judgeOrders(run, second, book, { first: stands, second: dropped, merged: null });
 }
 
 /** Both devices offline change one file, apart or touching. */
