@@ -18,6 +18,8 @@ export interface Gone {
   writes: number;
   /** What has been reported. */
   told: Set<string>;
+  /** Told of each edit of a chapter just before it is made. */
+  onEdit?(p: string, who: string): void;
 }
 
 export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
@@ -25,6 +27,7 @@ export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), wri
 /** `who` wrote, deleted or left behind the file `p`, meaning to. */
 export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
   if (!chapterIn(p)) return;
+  if (what === 'edit') gone.onEdit?.(p, who);
   const others = [...gone.writers.get(p) ?? []].some((w) => w !== who);
   gone.writers.set(p, new Set([...gone.writers.get(p) ?? [], who]));
   if (what === 'edit') gone.edits.set(p, (gone.edits.get(p) ?? new Map<string, number>()).set(who, gone.writes += 1));

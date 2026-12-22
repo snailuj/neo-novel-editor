@@ -9,7 +9,7 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { wrote } from './gone.ts';
-import { changedByOther, cover, readNow, uncover, type Limited, type ReadAt } from './limits.ts';
+import { acted, bar, changedByOther, readNow, takenBack, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import type { Run } from './run.ts';
 import type { Device } from './world.ts';
@@ -17,7 +17,7 @@ import type { Device } from './world.ts';
 type Pages = Map<string, string>;
 
 /** What ⌘Z puts back (app/undo.js captureStructure, :145). `after` is the state the action itself left, until something is typed. */
-export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; after: Pages | null; covers: Limited | null }
+export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; after: Pages | null; act: Act | null }
 
 export interface Win {
   run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
@@ -233,7 +233,7 @@ export async function look(w: Win): Promise<void> {
 /** app/undo.js snapshotStructure, :164. */
 function snapshot(w: Win, label: Snap['label']): Snap {
   seal(w);
-  const snap: Snap = { label, order: [...w.meta.chapterOrder], pages: new Map(w.pages), after: null, covers: null };
+  const snap: Snap = { label, order: [...w.meta.chapterOrder], pages: new Map(w.pages), after: null, act: null };
   w.undo.push(snap);
   return snap;
 }
@@ -243,21 +243,26 @@ function seal(w: Win): void {
   if (top) top.after ??= new Map(w.pages);
 }
 
-/** The page of `id`, if the other device has written in that chapter and the page lacks it: what a split or a merge of it now doubles is a known limit. */
-function changedPage(w: Win, id: string): string | null {
+/** The book as the device's disk has it, and as a window has it, which may not have looked since. */
+export const copyOn = (d: Device, book: string): Copy => ({ order: parseBook(diskText(d, `${book}/book.json`))?.chapterOrder ?? [], text: (id) => diskText(d, chapterPath(book, id)) });
+const copyIn = (w: Win): Copy => ({ order: w.meta.chapterOrder, text: (id) => w.pages.get(id) ?? null });
+
+/** Notes a split or a merge of `id`: with writing of the other device's in the chapter that the page lacks, now or by the time its writer hears of it, what it doubles is a known limit. */
+function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Act {
   const { run, d } = w;
   const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
   const file = path.join(other.root, ...p.split('/'));
-  if (changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id), by: d.name }, { name: other.name, file })) return page;
-  run.limits.uncovered.push({ p, words: new Set(wordsIn(page)), writes: run.gone.writes, other: other.name, step: run.steps.length });
-  return null;
+  const changed = changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id), by: d.name }, { name: other.name, file });
+  return acted(run.limits, { name, p, page, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: null }, changed);
 }
 
 /** Types in a chapter: the page changes, and is saved after a pause. */
 export async function typeIn(w: Win, id: string, html: string): Promise<void> {
   seal(w);
   note(w.run.ledger, pathOf(w, id), w.pages.get(id)!, html, w.d.name);
+  // its device may have pulled the split, and the page typed in is still the whole one
+  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w));
   wrote(w.run.gone, pathOf(w, id), w.d.name, 'edit');
   await persist(w, id, html);
 }
@@ -267,10 +272,9 @@ export async function typeIn(w: Win, id: string, html: string): Promise<void> {
  * down blank, then the list, then its words, and the old page, shortened, after a pause.
  */
 export async function split(w: Win, id: string, [stays, goes]: [string, string]): Promise<string> {
-  const changed = changedPage(w, id);
-  const snap = snapshot(w, 'split');
-  if (changed !== null) snap.covers = cover(w.run.limits, 'Split-Of-A-Changed-Chapter-Doubles', changed);
   const made = newChapterId(w);
+  const act = noteAct(w, id, 'Split-Of-A-Changed-Chapter-Doubles', ({ order, text }) => order.includes(made) || text(made) !== null);
+  snapshot(w, 'split').act = act;
   w.meta.chapterOrder.splice(w.meta.chapterOrder.indexOf(id) + 1, 0, made);
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, made));
   for (const c of [id, made]) wrote(w.run.gone, pathOf(w, c), w.d.name, 'edit');
@@ -300,9 +304,10 @@ function dropChapter(w: Win, id: string): void {
 /** app/typing.js, :645-690: the chapter above with both texts, then the list, then this chapter's file goes. */
 export async function mergeUp(w: Win, id: string): Promise<void> {
   const above = w.meta.chapterOrder[w.meta.chapterOrder.indexOf(id) - 1];
-  const snap = snapshot(w, 'merge');
   const goes = w.pages.get(id)!;
-  const changed = changedPage(w, id);
+  const came = wordsIn(goes).filter((x) => !wordsIn(w.pages.get(above)!).includes(x));
+  const act = noteAct(w, id, 'Merge-Of-A-Changed-Chapter-Doubles', ({ order, text }) => !order.includes(id) || wordsIn(text(above) ?? '').some((x) => came.includes(x)));
+  snapshot(w, 'merge').act = act;
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, above));
   wrote(w.run.gone, pathOf(w, above), w.d.name, 'edit');
   const joined = `${w.pages.get(above)}${goes}`;
@@ -312,7 +317,7 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   await persist(w, above, joined);
   await saveMeta(w);
   // listed again by the look of a save held back, it is doubled by that, whoever wrote in it
-  if (changed !== null && !w.meta.chapterOrder.includes(id)) snap.covers = cover(w.run.limits, 'Merge-Of-A-Changed-Chapter-Doubles', changed);
+  if (w.meta.chapterOrder.includes(id)) bar(w.run.limits, act);
   await deleteFile(w, id);
 }
 
@@ -363,7 +368,7 @@ function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string
 export async function undo(w: Win): Promise<Snap['label']> {
   seal(w);
   const snap = w.undo.pop()!;
-  if (snap.covers) uncover(w.run.limits, snap.covers);
+  if (snap.act) takenBack(w.run.limits, snap.act);
   const { pages, displaced } = putBack(w, snap);
   accountForUndo(w, snap.order, pages, displaced);
   // a file the undo does not list again stays where it is

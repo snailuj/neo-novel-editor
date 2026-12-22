@@ -6,13 +6,13 @@ import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { newGone, wrote, type Gone } from './gone.ts';
-import { newLimits, type Limits } from './limits.ts';
+import { newLimits, writtenIn, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
-import { reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
+import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
 import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
@@ -68,6 +68,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
     marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };
+  run.gone.onEdit = (p, who) => { if (who === 'A' || who === 'B') writtenIn(run.limits, p, who, copyOn(world.devices[who], chapterIn(p)!.book)); };
   for (const d of Object.values(world.devices)) for (const book of BOOKS) reopenWindow(run, d, book);
   return run;
 }

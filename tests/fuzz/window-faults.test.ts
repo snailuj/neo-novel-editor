@@ -1,11 +1,12 @@
 // Faults the open window's random steps found that are none of the twelve in round-four.test.ts,
-// each as a short script. As there, a test stays green while its fault is in the product and
-// goes red once it is fixed: `fails([...])` then becomes `clean(`. The window itself is
-// lib/window.ts, written after app/*.js: a fix made there has to be made in it too. The twin has nothing of the
-// other device's in the way, and ends clean today.
+// each as a short script. A fixed one has to end clean, with the classes it gave before over it;
+// one still in the product is `fails([...])`, which goes red once it is fixed and then becomes
+// `clean(`. The window itself is lib/window.ts, written after app/*.js: a fix made there has to
+// be made in it too. The twin has nothing of the other device's in the way.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
+import { wrote } from './lib/gone.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, fails, limited, played, type Script } from './lib/play.ts';
 import { changeOn, detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
@@ -65,16 +66,31 @@ test('twin: with nothing of the other device\'s in the way a split, a merge and 
   for (const mine of [splits, merges, deletes]) await clean(story({ pulled: true, mine }), null);
 });
 
-// app/saving.js:1329: the look a held-back save makes finds the chapter's file still there, takes it for the other device's, and lists it again
-test('Held-Back-Delete-Lists-It-Again: a chapter goes while the other device\'s new one has not been looked at', limit, async () => {
-  await fails(['Deleted-Chapter-Back'], story({ theirs: addsAChapter, pulled: true, mine: deletes }), null);
-  await fails(['Deleted-Chapter-Back', 'Doubled-Words'], story({ theirs: addsAChapter, pulled: true, mine: merges }), null);
-});
+const acts = [['delete', deletes], ['merge', merges]] as const;
 
-// src/store/fs-store.ts:492: a chapter's file goes with no look at what it holds by now
-test('Unseen-Words-Deleted: a chapter goes with words the other device wrote in it, on this disk and not in this window', limit, async () => {
-  for (const mine of [deletes, merges]) await fails(['Lost-Words'], story({ theirs: typesIn(-1), pulled: true, mine }), null);
-});
+// was Deleted-Chapter-Back, and for the merge Doubled-Words too
+// the fix is in app/saving.js refreshFromDisk, so what turns this red is `restructure` in lib/window.ts without it, and no older src/
+for (const [name, does] of acts) {
+  test(`Held-Back-Delete-Lists-It-Again: a chapter goes by a ${name} while the other device's new one has not been looked at`, limit, () =>
+    clean(story({ theirs: addsAChapter, pulled: true, mine: async (w) => {
+      const id = last(w);
+      await does(w);
+      assert.ok(w.meta.chapterOrder.some((c) => c.startsWith('cB')), 'the save was held back, and the window looked');
+      assert.ok(!w.meta.chapterOrder.includes(id));
+    } }), null));
+}
+
+// was Lost-Words
+for (const [name, does] of acts) {
+  test(`Unseen-Words-Deleted: a chapter goes by a ${name} with words the other device wrote in it, on this disk and not in this window`, limit, () =>
+    clean(story({ theirs: typesIn(-1), pulled: true, mine: async (w) => {
+      const p = pages(w).at(-1)!;
+      const unseen = wordsIn(readText(fileOf(w.d, p))!).filter((x) => !w.pages.get(last(w))!.includes(x));
+      assert.equal(unseen.length, 1, 'the disk has a word the window lacks');
+      await does(w);
+      assert.equal(readText(fileOf(w.d, p)), null, 'the file went');
+    } }), null));
+}
 
 /** A deletes a chapter; B writes in another; A's window looks, and then the delete is taken back. */
 const undoAfterALook = (typed: boolean): Script => async (run) => {
@@ -120,18 +136,6 @@ test('a known limit holds when all copies have met since, and only the window ha
 test('a known limit holds when the window was opened before the words came, and all copies have met since', limit, () =>
   limited(SPLIT, story({ theirs: typesIn(-1), pulled: false, reopens: true, mine: async (w) => { await rest(w.run); await splits(w); } })));
 
-// the same cause a moment later: the limit covers only what had been written when the window acted, so this fails, and says what to look at
-test('a chapter written in by the other device just after it was split fails, and the violation says so', limit, async () => {
-  const out = await doubled(() => 'w[A-Z0-9]+[a-z]', story({ pulled: false, mine: async (w) => {
-    const { B } = w.run.world.devices;
-    await splits(w);
-    await adds(w.run, B, pages(w).at(-2)!);
-    await tick(w.run, B);
-  } }));
-  assert.match(out.said, /\(B wrote in \S+ after it was split or merged at step \d+\)/);
-  assert.deepEqual(out.limits, []);
-});
-
 test('a known limit holds when the window was opened after the other device wrote, still unheard', limit, () =>
   limited(SPLIT, story({ theirs: async (run, w) => { await typesIn(-1)(run, w); }, pulled: false, reopens: true, mine: splits })));
 
@@ -175,21 +179,116 @@ test('a word doubled in a chapter that was split fails when the other device wro
   }
 });
 
-test('an undone split that comes back fails, though the chapter was changed when it was split', limit, async () => {
-  for (const settles of [false, true]) {
+/** The files as the fault before the fix left them: the chapter a split made is in the list again. */
+async function relists(run: Run, id: string): Promise<void> {
+  const { A } = run.world.devices;
+  const list = fileOf(A, 'book-a/book.json');
+  await A.sync.write([''], () => {
+    const book = JSON.parse(readText(list)!) as { chapterOrder: string[]; removedChapters?: string[] };
+    writeText(list, JSON.stringify({ ...book, chapterOrder: [...book.chapterOrder, id], removedChapters: book.removedChapters?.filter((c) => c !== id) }));
+  });
+  detail(run, `${id} is planted in the list`);
+}
+
+test('an undone split stays undone, and one that comes back fails though the chapter was changed when it was split', limit, async () => {
+  for (const [settles, comesBack] of [[false, false], [true, false], [false, true], [true, true]]) {
     const out = await played(story({ theirs: typesIn(-1), pulled: false, mine: async (w) => {
       await splits(w);
+      const made = last(w);
       if (settles) await settle(w.run);
       assert.ok(w.undo.length, 'the window still has its history');
       await undo(w);
+      if (comesBack) await relists(w.run, made);
     } }), null);
     // after a settle the undo may also meet Undo-Drops-Adopted-Words, which is not what is asked here
-    assert.deepEqual(out.classes.filter((c) => c !== 'Lost-Words'), ['Doubled-Words', 'Undone-Chapter-Listed'], out.said);
+    assert.deepEqual(out.classes.filter((c) => c !== 'Lost-Words'), comesBack ? ['Doubled-Words', 'Undone-Chapter-Listed'] : [], out.said);
     assert.deepEqual(out.limits, settles ? [SPLIT] : [], out.said);
   }
 });
 
-test('a held-back merge that lists its chapter again fails, though the other device has written in it', limit, async () => {
-  const out = await played(story({ theirs: async (run, w) => { await typesIn(-1)(run, w); await addsAChapter(run); }, pulled: true, mine: merges }), null);
-  assert.deepEqual([out.classes, out.limits], [['Doubled-Words'], []], out.said);
+// was Doubled-Words
+test('a held-back merge does not list its chapter again, though the other device has written in it', limit, () =>
+  clean(story({ theirs: async (run, w) => { await typesIn(-1)(run, w); await addsAChapter(run); }, pulled: true, mine: async (w) => {
+    await merges(w);
+    assert.ok(w.meta.chapterOrder.some((id) => id.startsWith('cB')), 'the save was held back, and the window looked');
+  } }), null));
+
+/** B writes in the chapter A's window has just split or merged. */
+const writesAfter = async (w: Win, p: string) => {
+  const { B } = w.run.world.devices;
+  await adds(w.run, B, p);
+  await tick(w.run, B);
+};
+/** B has pulled what A did to `p`. */
+async function hears(w: Win): Promise<void> {
+  const { A, B } = w.run.world.devices;
+  const list = () => readText(fileOf(B, 'book-a/book.json'));
+  const before = list();
+  await tick(w.run, A);
+  await tick(w.run, B);
+  assert.notEqual(list(), before, 'B has the new list');
+}
+
+test('a known limit holds for a write the other device makes just after the split or the merge, before it hears of it', limit, async () => {
+  for (const [name, does] of [[SPLIT, splits], [MERGE, merges]] as const) {
+    await limited(name, story({ pulled: false, mine: async (w) => { const p = pages(w).at(-1)!; await does(w); await writesAfter(w, p); } }));
+  }
+});
+
+test('and for one the other device\'s window makes on the whole page, its device having pulled the split and it not having looked', limit, () =>
+  limited(SPLIT, story({ pulled: false, mine: async (w) => {
+    const theirs = reopen(w.run, w.run.world.devices.B, 'book-a')!;
+    const id = last(w);
+    await splits(w);
+    await hears(w);
+    await typeIn(theirs, id, `${theirs.pages.get(id)!}<p>${mintFor(w.run, 'B')()}</p>`);
+    detail(w.run, 'B types in its window');
+  } })));
+
+test('a write the other device makes after hearing of the split or the merge is not covered: clean by itself, and a word doubled there fails and says so', limit, async () => {
+  for (const does of [splits, merges]) {
+    for (const planted of [false, true]) {
+      let word = '';
+      const script = story({ pulled: false, mine: async (w) => {
+        const p = pages(w).at(-1)!;
+        word = wordOf(w, -1);
+        await does(w);
+        await hears(w);
+        // the merged chapter has no page left to write in: B writes in the one it went to, and would in its own
+        if (does === splits) await writesAfter(w, p); else { wrote(w.run.gone, p, 'B', 'edit'); await writesAfter(w, pages(w)[0]); }
+        await tick(w.run, w.run.world.devices.A);
+        if (planted) await plants(w.run, pages(w)[0], word);
+      } });
+      if (!planted) { await clean(script, null); continue; }
+      const out = await doubled(() => word, script);
+      assert.match(out.said, /\(B wrote in \S+ after it was split or merged at step \d+\)/);
+      assert.deepEqual(out.limits, []);
+    }
+  }
+});
+
+test('a word lost under a known limit fails, though the limit covers it', limit, async () => {
+  for (const does of [splits, merges]) {
+    let word = '';
+    const out = await played(story({ pulled: false, mine: async (w) => {
+      const p = pages(w).at(-1)!;
+      word = wordOf(w, -1);
+      await does(w);
+      await writesAfter(w, p);
+      await rest(w.run);
+      const { A } = w.run.world.devices;
+      let taken = 0;
+      await A.sync.write([''], () => {
+        for (const at of new Set([p, ...pages(w)])) {
+          const text = readText(fileOf(A, at));
+          if (text?.includes(word)) { writeText(fileOf(A, at), text.replaceAll(word, '')); taken += 1; }
+        }
+      });
+      assert.equal(taken, 2, 'it stood twice');
+      assert.ok(w.run.limits.marks.has(word), 'the limit covers it');
+      detail(w.run, `${word} is taken out of every page by nobody`);
+    } }), null);
+    assert.deepEqual(out.classes, ['Lost-Words'], out.said);
+    assert.match(out.said, new RegExp(`Lost-Words step \\d+: ${word},`));
+  }
 });
