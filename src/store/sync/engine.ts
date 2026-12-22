@@ -360,6 +360,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         const got = await r.get(p);
         await lock(() => {
           journal.ack(p, job.upTo);
+          checkOne(p); // an edit made outside the store during the send becomes a local edit first
           if (got && !journal.latest(p)) writeServerCopy(p, got);
           dirty();
         });

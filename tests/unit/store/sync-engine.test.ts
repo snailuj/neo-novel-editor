@@ -371,3 +371,48 @@ test('a clash whose local bytes cannot be kept aside leaves that edit pending an
   assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'from b');
   assert.deepEqual(b.sync.pending(), []);
 });
+
+// a server that merges every send: it keeps another device's paragraph beside the one sent; `during` runs while it answers
+function merging(real: Remote, during: (p: string) => Promise<void> | void): Remote {
+  return wrapped(real, {
+    put: async (p, bytes) => {
+      await during(p);
+      const current = await real.get(p);
+      const out = await real.put(p, Buffer.concat([Buffer.from('<p>theirs</p>'), Buffer.from(bytes)]), current!.version);
+      return out.ok ? { ...out, merged: true } : out;
+    },
+  });
+}
+
+// Rule: the merged file never replaces words written here while the send was on its way, by the store or from outside it.
+test('a write through the store during a merged send outlives the merged file', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  let once = false;
+  a.sync.setRemote(merging(real, async (p) => { if (!once) { once = true; await a.write(p, '<p>newer</p>'); } }));
+  await a.write('c.html', '<p>mine</p>');
+  await a.sync.push();
+  assert.ok(once, 'the write ran during the send');
+  assert.match(a.read('c.html')!, /<p>newer<\/p>/);
+  assert.ok(a.sync.pending().includes('c.html') || /<p>newer<\/p>/.test((await serverFiles(client))['c.html']), 'the newer words are pending or on the server');
+});
+
+test('an edit made outside the store during a merged send outlives the merged file', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const real = createRemote({ url: client.url, device: 'a' });
+  const a = device(t, client.url);
+  await a.write('c.html', '<p>one</p>');
+  await a.sync.tick();
+  let once = false;
+  a.sync.setRemote(merging(real, (p) => { if (!once) { once = true; fs.writeFileSync(path.join(a.root, p), '<p>outside</p>'); } }));
+  await a.write('c.html', '<p>mine</p>');
+  await a.sync.push();
+  assert.ok(once, 'the outside edit ran during the send');
+  assert.equal(a.read('c.html'), '<p>outside</p>');
+  assert.deepEqual(a.sync.pending(), ['c.html']);
+});
