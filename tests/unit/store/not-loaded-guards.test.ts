@@ -68,3 +68,23 @@ test('Shift-Tab on a section of a chapter not loaded is refused, and its section
   w.run("outlineSectionToChapter('stuck', 's2', null)");
   assert.ok(w.calls.includes('create'), 'once it is loaded the section becomes a chapter');
 });
+
+// Rule: while a chapter is not loaded, the day's snapshot tells the writer once that it is
+// waiting, and a later change takes it once every chapter can be read.
+test("the day's snapshot, held back by a chapter not loaded, says so once and runs once the chapter loads", async () => {
+  const w = windowWith(slice(read('app/saving.js'), 'let snapChain = Promise.resolve();', '// ⌘S'));
+  const today = new Date().toISOString();
+  w.run(`var snapsCan = () => true, shelfExport = null, logSnap = () => {}, renderSnapList = () => {};
+         var loadSnaps = async () => { calls.push('loadSnaps'); return [{ at: '${today}' }]; };`);
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  assert.equal(w.calls.length, 0, 'no snapshot was read or taken');
+  assert.equal(w.toasts.filter((m) => m.includes('snapshot') && m.includes('Chapter stuck')).length, 1, 'the writer is told once');
+  w.run("unloadedChapters.delete('b/stuck')");
+  w.run('maybeDailySnapshot()');
+  await w.run('snapChain');
+  assert.deepEqual(w.calls, ['loadSnaps'], 'once the chapter loads, the next change takes the day snapshot');
+  assert.equal(w.toasts.filter((m) => m.includes('snapshot')).length, 1, 'and says nothing more');
+});

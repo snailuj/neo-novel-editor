@@ -104,3 +104,30 @@ test('a sidecar list write keeps the entries another device added since the wind
   await store.writeJSON(book.id, 'stickies', [{ id: 's3', text: 'mine too' }]);
   assert.deepEqual(JSON.parse(h.read(book.id, 'stickies.json')).map((e: { id: string }) => e.id).sort(), ['s2', 's3']);
 });
+
+// Rule: a file this device cannot read (locked, busy) refuses its own save and is skipped by the scan; it never stops the other files or the sync.
+test('a chapter that is there but cannot be read refuses its save, and the rest still journals and scans', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const book = await store.createBook({ title: 'Locked' });
+  await store.writeChapter(book.id, 'c1', '<p>first</p>', '');
+  const file = h.at(book.id, 'chapters', 'c1.html');
+  fs.writeFileSync(file, '<p>words another device wrote</p>');
+  const real = fs.readFileSync;
+  (fs as { readFileSync: unknown }).readFileSync = (p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (p === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => unknown)(p, ...rest);
+  };
+  try {
+    await assert.rejects(store.writeChapter(book.id, 'c1', '<p>typed here</p>', '<p>first</p>'), (err: { code?: string }) => err.code === 'unreadable');
+    await store.writeChapter(book.id, 'c2', '<p>second</p>', '');
+    assert.ok(sync.pending().includes(`${book.id}/chapters/c2.html`), 'the other chapter was journalled');
+    await sync.scan();
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), '<p>words another device wrote</p>', 'nothing was written over it');
+  await sync.scan();
+  const lines = fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8');
+  assert.equal(lines.split('\n').filter((l) => l.includes('chapters/c1.html')).length, 2, 'once readable again, the scan journals it');
+});

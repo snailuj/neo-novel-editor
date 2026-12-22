@@ -800,6 +800,7 @@
   "today": "",
   "Today": "",
   "today at {time}": "",
+  "Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.": "",
   "Today's words — click for goals, sprints, and your progress chart": "",
   "Toggle full screen": "",
   "Toggle spellcheck pass": "",
