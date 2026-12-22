@@ -28,8 +28,8 @@ test('the next nth rename under the server\'s folders fails, once', async () => 
   await within(life, () => rename(file(path.join(root, 'other'), 'c'), path.join(root, 'other', 'd')));
   assert.equal(await codeOf(rename(file(dirs.state, 'e'), path.join(dirs.state, 'f'))), 'ok', 'a call no server made');
   assert.equal(await codeOf(moveIn(life, 'state.json')), 'ok', 'the first rename passes');
-  assert.equal(await codeOf(moveIn(life, 'merge-pending.json')), 'ENOSPC');
-  assert.equal(await codeOf(moveIn(life, 'merge-pending.json')), 'ok');
+  assert.equal(await codeOf(moveIn(life, 'save-pending.json')), 'ENOSPC');
+  assert.equal(await codeOf(moveIn(life, 'save-pending.json')), 'ok');
   assert.deepEqual([life.struck, life.fault, life.dead], [['fail rename marker'], null, false]);
 });
 
@@ -48,9 +48,9 @@ test('a server that dies at its nth file call hears nothing back, then or later'
   const life = newLife(dirs, () => { died += 1; });
   life.fault = { mode: 'die', after: 2 };
   await within(life, async () => { await unlink(file(dirs.state, 'a')); await (await open(file(dirs.state, 'b'), 'r')).close(); });
-  const struck = within(life, () => unlink(file(dirs.state, 'merge-pending.json')));
+  const struck = within(life, () => unlink(file(dirs.state, 'save-pending.json')));
   assert.equal(await settles(struck), 'silent');
-  assert.equal(fs.existsSync(path.join(dirs.state, 'merge-pending.json')), true, 'the call was not made');
+  assert.equal(fs.existsSync(path.join(dirs.state, 'save-pending.json')), true, 'the call was not made');
   assert.equal(await settles(moveIn(life, 'state.json')), 'silent');
   assert.equal(await settles(within(life, () => fsp.open(file(dirs.state, 'c'), 'r'))), 'silent');
   await new Promise((resolve) => { setImmediate(resolve); });
@@ -62,8 +62,8 @@ test('each file a server writes has a name of its own', () => {
   const name = (op: 'open' | 'rename' | 'unlink', dir: string, rel: string, flags = 'r') => kindOf(dirs, op, path.join(dir, ...rel.split('/')), flags);
   assert.deepEqual([
     name('rename', dirs.library, '.neo/book-a/chapters/c1.json'), name('rename', dirs.library, '.neo/sync-report.json'),
-    name('rename', dirs.state, 'merge-pending.json'), name('rename', dirs.library, 'book-a/chapters/c1.html'),
-    name('rename', dirs.state, 'state.json'), name('rename', dirs.state, 'merges/ab12.json'), name('unlink', dirs.state, 'merge-pending.json'),
+    name('rename', dirs.state, 'save-pending.json'), name('rename', dirs.library, 'book-a/chapters/c1.html'),
+    name('rename', dirs.state, 'state.json'), name('rename', dirs.state, 'saves/ab12.json'), name('unlink', dirs.state, 'save-pending.json'),
     name('rename', dirs.library, 'notes.md'), name('open', dirs.library, 'book-a/.neo-tmp-1', 'wx'), name('open', dirs.state, 'merges'),
-  ], ['side file', 'sync report', 'marker', 'page', 'state.json', 'merge record', 'marker removal', 'other library file', 'temp file', 'folder or log']);
+  ], ['side file', 'sync report', 'marker', 'page', 'state.json', 'save record', 'marker removal', 'other library file', 'temp file', 'folder or log']);
 });

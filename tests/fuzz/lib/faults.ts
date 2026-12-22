@@ -137,7 +137,8 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     state: () => call('state', (r) => r.state()),
     changes: (since, limit) => call('changes', (r) => r.changes(since, limit)),
     get: (p) => call('get', (r) => r.get(p), takePause('get', p)),
-    put: (p, bytes, base) => call('put', (r) => r.put(p, bytes, base), takePause('put', p)),
+    // the rest too: a save carries its id
+    put: (p, ...rest) => call('put', (r) => r.put(p, ...rest), takePause('put', p)),
     remove: (p, base) => call('remove', (r) => r.remove(p, base)),
     // whatever else a client comes to send with an op is passed on
     op: (...args) => call('op', (r) => r.op(...args), takePause('op', args[0])),

@@ -48,9 +48,9 @@ function libraryKind(rel: string): string {
 }
 
 function stateKind(op: Op, rel: string): string {
-  if (rel === 'merge-pending.json') return op === 'unlink' ? 'marker removal' : 'marker';
+  if (rel === 'save-pending.json') return op === 'unlink' ? 'marker removal' : 'marker';
   if (rel === 'state.json') return 'state.json';
-  return rel.startsWith('merges/') ? 'merge record' : 'other state file';
+  return rel.startsWith('saves/') ? 'save record' : 'other state file';
 }
 
 /** The name a struck call goes by. An open of anything but a temp file syncs a folder or appends to a log. */
