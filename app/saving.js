@@ -659,16 +659,18 @@ function takeSnapshot(kind, htmlOf = (c) => chapterHTML[c] || '', { ifNoneToday 
   snapChain = p;
   return p;
 }
+// a chapter not loaded here would be kept as empty, and a restore of that
+// snapshot would empty it or delete its file: no snapshot while one is (the
+// day's own, taken at the first change of the day, waits with its own notice)
+function snapshotHeldBack(kind) {
+  if (!book || !snapsCan()) return true;
+  if (!book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) return false;
+  if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
+  else dailySnapshotWaits();
+  return true;
+}
 async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
-  if (!book || !snapsCan()) return null;
-  // a chapter not loaded here would be kept as empty, and a restore of that
-  // snapshot would empty it or delete its file: no snapshot while one is (the
-  // day's own, taken at the first change of the day, goes without a toast)
-  if (book.chapterOrder.some((c) => chapterUnloaded(book.id, c))) {
-    if (kind !== 'd') refuseNotLoaded(book.chapterOrder);
-    else console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
-    return null;
-  }
+  if (snapshotHeldBack(kind)) return null;
   const bookId = book.id;
   const order = [...book.chapterOrder];
   const titles = { ...(book.chapterTitles || {}) };
@@ -722,6 +724,18 @@ async function takeSnapshotNow(kind, htmlOf, { ifNoneToday }) {
 // The first change of a writing day keeps the book as the day found it
 // (what's on disk: savedHTML, before this change reaches it)
 const snapDay = {};
+// A chapter not loaded holds the day's snapshot back: the writer is told once a
+// day for each book, and the next change after it loads takes the snapshot
+const snapWaitTold = {};
+function dailySnapshotWaits() {
+  const today = new Date().toDateString();
+  delete snapDay[book.id];
+  console.error('snapshot: the day\'s snapshot waits, a chapter is not loaded');
+  if (snapWaitTold[book.id] === today) return;
+  snapWaitTold[book.id] = today;
+  const stuck = book.chapterOrder.filter((c) => chapterUnloaded(book.id, c));
+  toast(t('Today’s snapshot is waiting: “{name}” could not be read on this device yet. It is taken once every chapter can be read.', { name: stuck.map((c) => chapterName(c)).join('”, “') }), 10000);
+}
 function maybeDailySnapshot() {
   if (!book || !snapsCan() || shelfExport) return;
   const today = new Date().toDateString();
@@ -1253,6 +1267,7 @@ async function refreshFromDisk() {
       // the chapters with unsaved words here, and ours (when this device
       // restructured too and hasn't saved yet) takes in the chapters they wrote.
       const hasWords = (h) => /[^\s]/.test(String(h || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
+      const keepsWords = (chId) => chapterUnloaded(bookId, chId) || hasWords(chapterHTML[chId]);
       const theirRemoved = new Set(Array.isArray(meta.removedChapters) ? meta.removedChapters : []);
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);
       // (a chapter taken out here, its file gone, that a book.json written
@@ -1269,8 +1284,9 @@ async function refreshFromDisk() {
           // so, or its file is gone from the disk): it goes. Otherwise their
           // book.json was written without ever having heard of it (both
           // devices added a chapter while apart, or an older NEO saved over
-          // the list): a chapter with words in it stays in the book.
-          if (!hasWords(chapterHTML[chId]) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
+          // the list): a chapter with words in it stays in the book, and so
+          // does one not loaded here, whose words are on disk unread.
+          if (!keepsWords(chId) || theirRemoved.has(chId) || (stamps && stamps[chId] === undefined)) return;
         }
         if (!mine) kept.push(chId);
         const prev = other.slice(0, i).reverse().find((c) => order.includes(c));

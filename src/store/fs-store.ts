@@ -465,7 +465,8 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       if (icloud.isCloudOnly(file)) { icloud.requestDownload([file]); throw icloud.cloudError(file); }
       if (typeof expected === 'string') {
         let cur: string | null = null;
-        try { cur = fs.readFileSync(file, 'utf8'); } catch { /* not there: nothing to keep */ }
+        // not there: nothing to keep. Any other failure leaves words unseen, so no save.
+        try { cur = fs.readFileSync(file, 'utf8'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw readFailure(err); }
         if (cur !== null && chapterDiverged(cur, expected, html)) {
           log('conflict', `${bookId}/${chapterId}: another device changed this chapter since it was read; its text is handed back to be kept, nothing written`);
           return { conflict: cur };
