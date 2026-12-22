@@ -2,7 +2,7 @@
 // in, and every kind of block and edit reached.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edit, editUnit, paragraphUnits, shift, unitCount, withBlocks } from './lib/content.ts';
+import { edit, editUnit, insertBeside, paragraphUnits, shift, unitCount, withBlocks } from './lib/content.ts';
 import { rng } from './lib/rng.ts';
 
 /** 800 edits of one text, each with the words it minted and what it was called, numbers aside. */
@@ -159,4 +159,18 @@ test('paragraphs alone can be asked for: counted, grown to and clashed over', ()
   const grown = withBlocks(rng(1), 'wiki/Harbour.html', page, 3, () => `wB${++n}k`, 'p').after!;
   assert.equal(grown.match(/<p>w[AB]\d+[a-z]/g)!.length, 3);
   assert.equal(paragraphUnits('wiki/Harbour.html', grown).length, 3);
+});
+
+test('a block, list item or tag is put right beside the one holding a word', () => {
+  const page = '<p>wA1b</p><ul><li>wA2c</li><li>wA3d</li></ul><p>wA4e</p>';
+  const put = (p: string, text: string, word: string, side: 0 | 1) => insertBeside(p, text, word, side, () => 'wB9z').after;
+  assert.equal(put('wiki/Harbour.html', page, 'wA4e', 0), '<p>wA1b</p><ul><li>wA2c</li><li>wA3d</li></ul><p>wB9z</p><p>wA4e</p>');
+  assert.equal(put('wiki/Harbour.html', page, 'wA1b', 1), '<p>wA1b</p><p>wB9z</p><ul><li>wA2c</li><li>wA3d</li></ul><p>wA4e</p>');
+  assert.equal(put('wiki/Harbour.html', page, 'wA3d', 0), '<p>wA1b</p><ul><li>wA2c</li><li>wB9z</li><li>wA3d</li></ul><p>wA4e</p>');
+  assert.equal(put('wiki/Harbour.html', page, 'wA7q', 0), `${page}<p>wB9z</p>`, 'the word is gone: at the end');
+  assert.equal(put('notes.md', 'wA1b\nwA2c\n', 'wA2c', 0), 'wA1b\nwB9z\nwA2c\n');
+  const json = '{\n  "title": "wA5f",\n  "tags": [\n    "wA1b",\n    "wA2c"\n  ]\n}\n';
+  assert.deepEqual(JSON.parse(put('library.json', json, 'wA2c', 0)!), { title: 'wA5f', tags: ['wA1b', 'wB9z', 'wA2c'] });
+  assert.deepEqual(JSON.parse(put('library.json', json, 'wA1b', 1)!).tags, ['wA1b', 'wB9z', 'wA2c']);
+  assert.deepEqual(JSON.parse(put('library.json', '{}', 'wA1b', 0)!).tags, ['wB9z']);
 });

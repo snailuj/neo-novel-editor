@@ -273,3 +273,26 @@ export function paragraphUnits(p: string, text: string): number[] {
   const blocks = blockCodec(p).read(text);
   return spots(blocks).flatMap(({ block, item }, i) => (blocks[block].kind === 'p' && wordsIn(blocks[block].items[item]).length ? [i] : []));
 }
+
+/** A new paragraph, list item or tag just before (`side` 0) or after the one holding `word`, or at the end. */
+export function insertBeside(p: string, before: string, word: string, side: 0 | 1, mint: Mint): Edit {
+  const made = mint();
+  if (isJson(p, before)) {
+    const data = JSON.parse(before) as Fields;
+    const list = listOf(data);
+    const found = list.findIndex((tag) => wordsIn(tag).includes(word));
+    const at = found < 0 ? list.length : found + side;
+    data.tags = [...list.slice(0, at), made, ...list.slice(at)];
+    return { name: `insert list item ${at}`, after: jsonText(data) };
+  }
+  const codec = blockCodec(p);
+  const blocks = codec.read(before);
+  const spot = spots(blocks).find(({ block, item }) => wordsIn(blocks[block].items[item]).includes(word));
+  if (spot && isList(blocks[spot.block].kind)) {
+    blocks[spot.block].items.splice(spot.item + side, 0, made);
+    return { name: `insert li ${spot.item + side} of block ${spot.block}`, after: codec.write(blocks) };
+  }
+  const at = spot ? spot.block + side : blocks.length;
+  blocks.splice(at, 0, { kind: p.endsWith('.html') ? 'p' : 'line', items: [made] });
+  return { name: `insert block ${at}`, after: codec.write(blocks) };
+}
