@@ -308,8 +308,10 @@ function stray(lib: Library, rel: string, markdown: string): string | null {
 function predict(lib: Library, edits: readonly SourceEdit[], findings: string[]): { after: Map<string, string>; lines: string[] } {
   const after = new Map<string, string>();
   const lines: string[] = [];
+  // `modified` last: any other write to a note dates it, over a day that was typed
+  const dated = (e: SourceEdit) => Number(e.key === 'modified');
   const find = (name: string) => lib.index.resolve(name)?.relpath ?? null;
-  for (const edit of edits.filter((e) => e.refused === null)) {
+  for (const edit of edits.filter((e) => e.refused === null).toSorted((a, b) => dated(a) - dated(b))) {
     const { relpath, key, value, old } = edit;
     const got = setProperty(after.get(relpath) ?? fileOf(lib, relpath), key, value, { today: lib.today, vocabulary: lib.scheme.vocabulary, path: relpath, find });
     if (got.refused !== null) {
@@ -350,7 +352,12 @@ function finalBlock(lib: Library, work: Work, refused: readonly SourceEdit[]): {
   // a refused cell stays as it was typed, over the vault's own value
   for (const edit of refused) {
     const row = rows.findIndex(([rel]) => rel === edit.relpath);
-    if (row === -1 || !spec.columns.includes(edit.key)) continue;
+    if (!spec.columns.includes(edit.key)) continue;
+    if (row === -1) {
+      // nowhere to write what was typed, so the table that holds it stays
+      work.said.push(`\`${edit.relpath}\`'s \`${edit.key}\` value \`${valueText(edit.value)}\` was not written (${edit.refused}) and its row no longer matches the table's filter, so the table is left as it is -- put the value in the note yourself, take the row out of the table, and rerun \`librarian tables\``);
+      return null;
+    }
     cells[row]![spec.columns.indexOf(edit.key)] = cellHtml(valueText(edit.value), linking(lib, work.host));
     failures.push({ page: pageName(edit.relpath), key: edit.key, value: edit.value, old: edit.old, reason: edit.refused! });
   }

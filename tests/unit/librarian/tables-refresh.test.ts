@@ -430,3 +430,33 @@ test('a page renamed and its address rewritten still has its old words replaced,
   assert.deepEqual(lib.run(), { lines: [], dirty: false });
   assert.ok(lib.get(HUB).includes(ROW.replace('writing/Ebb.html">Ebb', 'writing/Weir.html">Weir')));
 });
+
+const piece2 = (...body: string[]) => ['<!doctype html>', ...body, '<body>', '<p>Salt.</p>', '</body>', ''].join('\n');
+const meta = (name: string, value: string) => `<meta name="${name}" content="${value}">`;
+
+test('a refused value is never dropped with its row: the table stays and the value is said', () => {
+  const spec = 'where:\n  project: self\n  type: writing\ncolumns: [page, project, created]';
+  const lib = library({ [HUB]: hub(region('', '', spec)), [EBB]: piece2(meta('type', 'writing'), meta('project', 'tide'), meta('created', '2025-12-30')) });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, '<td>tide</td><td>2025-12-30</td>', '<td>marsh</td><td>2025-12-30 (night)</td>');
+  const table = blockOf(lib.get(HUB));
+  const got = lib.run();
+  assert.match(got.lines.join('\n'), /projects\/Tide\.html:5: `writing\/Ebb\.html`'s `created` value `2025-12-30 \(night\)` was not written \(.*is a date.*the table is left as it is/);
+  assert.equal(blockOf(lib.get(HUB)), table);
+  assert.match(lib.get(EBB), /content="marsh"/);
+  // and no later run drops it
+  lib.run();
+  assert.equal(blockOf(lib.get(HUB)), table);
+});
+
+test('a day typed for `modified` is not written over by the date of another write', () => {
+  const spec = 'where:\n  project: self\ncolumns: [page, modified, stage]';
+  const lib = library({ [HUB]: hub(region('', '', spec)), [EBB]: piece2(meta('project', 'tide'), meta('stage', 'baby')) });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, '<td></td><td>baby</td>', '<td>last spring</td><td>child</td>');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(EBB), /content="last spring"/);
+  assert.match(lib.get(EBB), /content="child"/);
+});
