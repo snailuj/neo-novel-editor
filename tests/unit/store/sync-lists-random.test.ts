@@ -12,7 +12,7 @@ import { faulty, type Fault, type Faulty } from './sync-support.ts';
 // is on its way, and with the clock passing the time a list or a delete is waited for. In half of
 // the histories every change goes through an open window, played as app/saving.js and app/undo.js
 // have it: it writes its own idea of the book, which is as old as its last look, and undoing a
-// split leaves the new chapter's file. It runs against the server in this tree, so it covers one that merges stale
+// split takes the new chapter's file away. It runs against the server in this tree, so it covers one that merges stale
 // saves (Clashes-Merge-By-Paragraph) as soon as that is in.
 //
 // Once everything is sent, whatever happened:
@@ -196,6 +196,12 @@ async function history(t: TestContext, seed: number, seen: Seen): Promise<void> 
       if (u.split) undone.add(u.split);
       seen.undone += 1;
       await save(d, u.order);
+      // the chapter split off goes with its file; what was typed in it since is in Darlings
+      const off = u.split === undefined ? null : d.read(chapter(u.split));
+      if (off !== null && !shown(d).chapterOrder.includes(u.split!)) {
+        for (const w of typed.keys()) if (off.includes(w)) excused.add(w);
+        await d.remove(chapter(u.split!));
+      }
       return u.order.join();
     },
   };

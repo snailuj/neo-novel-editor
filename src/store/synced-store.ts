@@ -67,7 +67,7 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
       keepLoser(key, conflicts);
       out = value as BookMeta;
     }
-    out = await withoutUnarrived(bookId, out, now);
+    out = await withoutUnarrived(bookId, out, now, last ? JSON.parse(last.text) : null);
     const stamp = await local.writeBookMeta(bookId, out, known);
     if (typeof stamp !== 'string') return stamp;
     const text = JSON.stringify({ ...meta, modified: stamp });
@@ -78,10 +78,11 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
   /**
    * A chapter taken out here whose file never arrived (its fetch failed) was shown empty, so
    * nobody has judged its words: it is not named as taken out, and is listed again once here.
+   * One this window named before (`last`, what it last wrote) had a file, which its delete took.
    */
-  async function withoutUnarrived(bookId: string, meta: BookMeta, now: BookMeta | null): Promise<BookMeta> {
+  async function withoutUnarrived(bookId: string, meta: BookMeta, now: BookMeta | null, last: BookMeta | null): Promise<BookMeta> {
     const ids = (b: BookMeta | null) => (Array.isArray(b?.removedChapters) ? b.removedChapters as string[] : []);
-    const fresh = now ? ids(meta).filter((c) => !ids(now).includes(c)) : [];
+    const fresh = now ? ids(meta).filter((c) => !ids(now).includes(c) && !ids(last).includes(c)) : [];
     if (!fresh.length) return meta;
     const files = await local.chapterStamps(bookId); // a chapter's file goes after the list that lets it go
     const left = ids(meta).filter((c) => !fresh.includes(c) || c in files);
