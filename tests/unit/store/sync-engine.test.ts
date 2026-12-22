@@ -341,3 +341,33 @@ test('a merged reply brings the merged file into the copy', async (t) => {
   await a.sync.tick();
   assert.deepEqual(a.sync.pending(), []);
 });
+
+// Rule: a file whose sync step fails here (its clash copy cannot be written) waits, and never stops the other files or the pull.
+test('a clash whose local bytes cannot be kept aside leaves that edit pending and the rest of the sync running', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const b = device(t, client.url);
+  await a.write('c.html', 'base');
+  await a.sync.tick();
+  await b.sync.tick();
+  await a.write('c.html', 'from a');
+  await a.write('e.html', 'new from a');
+  await a.sync.tick();
+  await b.write('c.html', 'from b');
+  await b.write('d.html', 'other of b');
+  // a file where the clash folder goes: no copy can be kept aside
+  const blocker = path.join(b.root, '.neo-sync', 'clashes');
+  fs.writeFileSync(blocker, '');
+  await b.sync.tick();
+  assert.equal(b.read('c.html'), 'from b', 'the words of b were not replaced');
+  assert.deepEqual(b.sync.pending(), ['c.html']);
+  assert.equal(b.read('e.html'), 'new from a', 'the pull ran');
+  assert.equal((await serverFiles(client))['d.html'], 'other of b', 'the other file was sent');
+  assert.ok(b.logs.some((l) => /c\.html/.test(l)), `the problem was logged: ${b.logs.join(' | ')}`);
+  fs.rmSync(blocker);
+  await b.sync.tick();
+  assert.equal(b.read('c.html'), 'from a');
+  const [clash] = b.sync.clashes();
+  assert.equal(fs.readFileSync(path.join(b.root, ...clash.kept!.split('/')), 'utf8'), 'from b');
+  assert.deepEqual(b.sync.pending(), []);
+});

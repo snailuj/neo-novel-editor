@@ -321,6 +321,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return null;
   }
 
+  // A path whose step failed here (its clash copy could not be written, say) waits for the next
+  // push; the other paths and the pull go on. Logged once per path and reason, traced after that.
+  const stuck = new Map<string, string>();
+  function waits(p: string, err: unknown): void {
+    const why = (err as Error)?.message ?? String(err);
+    if (stuck.get(p) === why) { trace('sync push', `${p} still waits: ${why}`); return; }
+    stuck.set(p, why);
+    log('sync push', `${p} could not be synced, so its edit waits for the next try: ${why}`);
+  }
+
   async function pushNow(r: Remote): Promise<void> {
     const tried = new Set<string>();
     const retried = new Set<string>();
@@ -328,55 +338,65 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const job = await lock(() => nextJob(tried));
       if (!job) break;
       tried.add(job.path);
-      const p = job.path;
-      if (job.op === 'put') {
-        const out = await r.put(p, job.bytes, job.base);
-        if (out.ok && out.merged) {
-          // The server kept both sides, so its merged file replaces this one. A newer write made
-          // here meanwhile lacks the other side's words: it keeps the old base, so the server
-          // merges it again rather than taking it over the merge.
-          const got = await r.get(p);
-          await lock(() => {
-            journal.ack(p, job.upTo);
-            if (got && !journal.latest(p)) writeServerCopy(p, got);
-            dirty();
-          });
-          trace('sync push', `sent ${p}; the server merged it with its copy`);
-        } else if (out.ok) {
-          await lock(() => { if (files[p]) files[p].version = out.version; journal.ack(p, job.upTo); dirty(); });
-          trace('sync push', `sent ${p}`);
-        } else if (out.code === 'stale' && out.version) {
-          const got = await r.get(p);
-          await lock(() => {
-            if (got) serverWins(p, got, 'stale');
-            else if (files[p]) { files[p].version = null; dirty(); }
-          });
-          if (!got && !retried.has(p)) { retried.add(p); tried.delete(p); }
-        } else if (out.code === 'stale' || out.code === 'not_found') {
-          // the server deleted it meanwhile: an edit outlives a delete, so send it again as new
-          await lock(() => { if (files[p]) { files[p].version = null; dirty(); } });
-          trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
-          if (!retried.has(p)) { retried.add(p); tried.delete(p); }
-        } else if (permanent(out)) {
-          await lock(() => refusedNow(p, job.upTo, out.status, out.code));
-        }
-      } else {
-        const out = await r.remove(p, job.base);
-        if (out.ok || out.code === 'not_found' || (out.code === 'stale' && !out.version)) {
-          await lock(() => { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); });
-          trace('sync push', `deleted ${p}`);
-        } else if (out.code === 'stale') {
-          const got = await r.get(p);
-          await lock(() => {
-            if (got) serverWins(p, got, 'deleted-here');
-            else { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); }
-          });
-        } else if (permanent(out)) {
-          await lock(() => refusedNow(p, job.upTo, out.status, out.code));
-        }
+      try {
+        await sendJob(r, job, tried, retried);
+        stuck.delete(job.path);
+      } catch (err) {
+        if (err instanceof SyncOffline) throw err;
+        waits(job.path, err);
       }
     }
     await lock(settle);
+  }
+
+  async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
+    const p = job.path;
+    if (job.op === 'put') {
+      const out = await r.put(p, job.bytes, job.base);
+      if (out.ok && out.merged) {
+        // The server kept both sides, so its merged file replaces this one. A newer write made
+        // here meanwhile lacks the other side's words: it keeps the old base, so the server
+        // merges it again rather than taking it over the merge.
+        const got = await r.get(p);
+        await lock(() => {
+          journal.ack(p, job.upTo);
+          if (got && !journal.latest(p)) writeServerCopy(p, got);
+          dirty();
+        });
+        trace('sync push', `sent ${p}; the server merged it with its copy`);
+      } else if (out.ok) {
+        await lock(() => { if (files[p]) files[p].version = out.version; journal.ack(p, job.upTo); dirty(); });
+        trace('sync push', `sent ${p}`);
+      } else if (out.code === 'stale' && out.version) {
+        const got = await r.get(p);
+        await lock(() => {
+          if (got) serverWins(p, got, 'stale');
+          else if (files[p]) { files[p].version = null; dirty(); }
+        });
+        if (!got && !retried.has(p)) { retried.add(p); tried.delete(p); }
+      } else if (out.code === 'stale' || out.code === 'not_found') {
+        // the server deleted it meanwhile: an edit outlives a delete, so send it again as new
+        await lock(() => { if (files[p]) { files[p].version = null; dirty(); } });
+        trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
+        if (!retried.has(p)) { retried.add(p); tried.delete(p); }
+      } else if (permanent(out)) {
+        await lock(() => refusedNow(p, job.upTo, out.status, out.code));
+      }
+    } else {
+      const out = await r.remove(p, job.base);
+      if (out.ok || out.code === 'not_found' || (out.code === 'stale' && !out.version)) {
+        await lock(() => { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); });
+        trace('sync push', `deleted ${p}`);
+      } else if (out.code === 'stale') {
+        const got = await r.get(p);
+        await lock(() => {
+          if (got) serverWins(p, got, 'deleted-here');
+          else { if (files[p]?.hash === null) delete files[p]; journal.ack(p, job.upTo); dirty(); }
+        });
+      } else if (permanent(out)) {
+        await lock(() => refusedNow(p, job.upTo, out.status, out.code));
+      }
+    }
   }
 
   // --- pulling
