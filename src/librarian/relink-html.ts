@@ -474,6 +474,12 @@ function topicEdit(work: Work, at: number, end: number, next: string): void {
   work.pending.push({ at, end, next, where: 'topics' });
 }
 
+/** Where a topic's name leads. A link to any other file does not read back as a topic, so to a topic only a note is a page. */
+function findNote(work: Work, name: string): Found {
+  const found = work.find(name);
+  return found.page === undefined || /\.(?:html|md)$/i.test(found.page) ? found : { why: 'none' };
+}
+
 /** The tag a topic takes under a new name: a link to its page, else the name alone. */
 function topicTag(work: Work, name: string, page: string | undefined): string {
   return propertyTag('topics', `[[${name}]]`, { path: work.relpath, find: () => page ?? null });
@@ -485,7 +491,7 @@ function topicLink(work: Work, at: number, raw: string): void {
   if (!link) return;
   const target = mapped(work, link.name, at);
   if (!target && work.mapOnly) return;
-  const found = work.find(target?.name ?? link.name);
+  const found = findNote(work, target?.name ?? link.name);
   if (found.page !== undefined) return topicEdit(work, at, at + raw.length, ledTo(work, raw, '<link'.length, link, found.page));
   if (target && found.why === 'none') return topicEdit(work, at, at + raw.length, topicTag(work, target.name, undefined));
   leave(work, at, raw, REFUSALS[found.why]);
@@ -494,7 +500,7 @@ function topicLink(work: Work, at: number, raw: string): void {
 /** A topic that holds more than a name (a display, a heading) is the writer's to edit, where it would otherwise change. */
 function topicWithMore(work: Work, at: number, value: string): void {
   const inner = new RegExp(WIKILINK.source, 'u').exec(value)?.groups?.['target'];
-  if (inner !== undefined && (work.mapping.has(nfc(inner)) || (!work.mapOnly && work.find(inner).page !== undefined))) {
+  if (inner !== undefined && (work.mapping.has(nfc(inner)) || (!work.mapOnly && findNote(work, inner).page !== undefined))) {
     leave(work, at, `topic ${value}`, 'is more than a name; edit it by hand');
   }
 }
@@ -506,7 +512,7 @@ function topicName(work: Work, at: number, raw: string, value: string): void {
   const target = mapped(work, name, at);
   if (!target && work.mapOnly) return;
   const wanted = target?.name ?? name;
-  const found = work.find(wanted);
+  const found = findNote(work, wanted);
   const tag = () => topicEdit(work, at, at + raw.length, topicTag(work, wanted, found.page));
   if (found.page !== undefined) return tag();
   // a name nobody has made a page for is an outline: only a map changes it

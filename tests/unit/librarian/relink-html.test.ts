@@ -2,6 +2,7 @@
 // where hoard had the rule. Every note is made up, and every expected file is written by hand.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { noteProperties } from '../../../src/librarian/html-note.ts';
 import {
   type HtmlOptions, applyRewrites, assertSameWords, pageFinder, rewriteHtml,
 } from '../../../src/librarian/relink-html.ts';
@@ -221,6 +222,27 @@ test('a topic whose page exists is a link to it, and one whose page is missing s
     'lore/X.html:5: not rewritten: [[Spring]] names more than one page',
     'lore/X.html:6: not rewritten: <link rel="topic" href="Nowhere.html"> leads to no page',
   ]);
+});
+
+test('no topic is lost to a rewrite: only a note is linked, so every topic still reads back', () => {
+  const read = (html: string) => noteProperties(html)['topics'];
+  const named = '<meta name="topics" content="[[chart.png]]">\n<meta name="topics" content="[[chart.png|the chart]]">\n';
+  const kept = run('lore/X.html', page('<p>[[chart.png]]</p>', named));
+  assert.equal(kept.text, page('<p><a href="../sources/chart.png">chart.png</a></p>', named));
+  assert.deepEqual(kept.notes, []);
+  assert.deepEqual(read(kept.text), ['[[chart.png]]', '[[chart.png|the chart]]']);
+  // a Markdown note is a note, and its link reads back
+  const markdown = topics('<meta name="topics" content="[[rota]]">\n');
+  assert.equal(markdown.head, '<link rel="topic" href="../_tasks/rota.md">\n');
+  assert.deepEqual(read(markdown.text), ['[[rota]]']);
+  const onto = mapped({ Gate: swap('chart.png'), Quay: swap('chart.png') });
+  const moved = topics('<meta name="topics" content="[[Gate]]">\n<link rel="topic" href="Quay.html">\n', onto);
+  assert.equal(moved.head, '<meta name="topics" content="[[chart.png]]">\n<meta name="topics" content="[[chart.png]]">\n');
+  assert.deepEqual(read(moved.text), ['[[chart.png]]', '[[chart.png]]']);
+  const stale = '<link rel="topic" href="old/chart.png.html">\n';
+  const left = run('lore/X.html', page('<p>x</p>', stale));
+  assert.equal(left.text, page('<p>x</p>', stale));
+  assert.deepEqual(left.notes, ['lore/X.html:4: not rewritten: <link rel="topic" href="old/chart.png.html"> leads to no page']);
 });
 
 // --- maps -------------------------------------------------------------------------------
