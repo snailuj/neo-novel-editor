@@ -476,6 +476,20 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       return true;
     },
 
+    // Words the window could not save (the chapter file is locked, or still in iCloud), kept
+    // when the writer leaves so they outlast the window. Outside the book's folder, because
+    // that is where the save failed, and a new file each time, so no keep replaces another.
+    async keepUnsaved(bookId, chapterId, html) {
+      const name = `${libName(bookId)}-${libName(chapterId)}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      const dir = path.join(root, 'Unsaved');
+      fs.mkdirSync(dir, { recursive: true });
+      let file = path.join(dir, name + '.html');
+      for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${name}-${n}.html`);
+      writeFileDurable(file, html);
+      log('kept unsaved', `${bookId}/${chapterId} -> ${path.basename(file)}`);
+      return 'Unsaved/' + path.basename(file);
+    },
+
     async deleteChapter(bookId, chapterId) {
       const file = chapterFile(bookId, chapterId);
       if (fs.existsSync(file)) fs.unlinkSync(file);
