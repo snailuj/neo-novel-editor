@@ -66,25 +66,44 @@ const paragraphsOf = (parts: readonly string[]) => utf8(parts.join('')).match(P)
 
 type Found = { kind: 'deletion' | 'substitution'; pIdx: number; proposed?: string } | { kind: 'insertion'; pIdx: number; off: number; proposed: string };
 
-/** Suggestions for one clash whose server paragraphs start at `first` in the merged page. */
-function suggest(paragraphs: string[], first: number, serverHtml: string[], offlineHtml: string[]): { found: Found[]; unanchored: number } {
+const words = (html: string) => textOf(html.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, ''));
+
+/**
+ * Suggestions for one clash whose server paragraphs start at `first` in the merged page. Only
+ * what the offline side changed from the base is proposed: an offline paragraph the base holds
+ * as it is proposes nothing, and one that differs from a base paragraph by markup alone cannot
+ * be carried by a suggestion, which holds words only.
+ */
+function suggest(paragraphs: string[], first: number, baseHtml: string[], serverHtml: string[], offlineHtml: string[]): { found: Found[]; unanchored: number } {
   const found: Found[] = [];
   let unanchored = 0;
-  const server = serverHtml.map((h) => textOf(h.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, '')));
-  const offline = offlineHtml.map((h) => textOf(h.replace(/^<p(?:\s[^>]*)?>|<\/p>$/gi, '')));
+  const baseWhole = new Set(baseHtml);
+  const baseWords = new Set(baseHtml.map(words));
+  const server = serverHtml.map(words);
+  const offline = offlineHtml.map(words);
+  /** 'same' when the offline side left this paragraph as the base had it, 'markup' when it changed markup only. */
+  /** Server paragraphs with no counterpart in the base: the server wrote them, so no offline side dropped them. */
+  const serverAdded = new Set<number>();
+  for (const e of edits(baseHtml, serverHtml)) {
+    for (let j = e.bStart + Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart); j < e.bEnd; j += 1) serverAdded.add(j);
+  }
+  const offlineChange = (j: number) => (baseWhole.has(offlineHtml[j]) ? 'same' : baseWords.has(offline[j]) ? 'markup' : 'words');
   for (const e of edits(serverHtml, offlineHtml)) {
     const pairs = Math.min(e.aEnd - e.aStart, e.bEnd - e.bStart);
     for (let i = 0; i < pairs; i += 1) {
       const pIdx = first + e.aStart + i;
+      const change = offlineChange(e.bStart + i);
+      if (change === 'same') continue;
       const proposed = offline[e.bStart + i];
       // Same words, other markup: a suggestion carries words only, so this cannot be kept as one.
-      if (proposed === server[e.aStart + i]) { unanchored += 1; continue; }
+      if (change === 'markup' || proposed === server[e.aStart + i]) { unanchored += 1; continue; }
       if (paragraphs[pIdx] === '') found.push({ kind: 'insertion', pIdx, off: 0, proposed });
       else if (proposed === '') found.push({ kind: 'deletion', pIdx });
       else found.push({ kind: 'substitution', pIdx, proposed });
     }
     for (let i = e.aStart + pairs; i < e.aEnd; i += 1) {
-      if (server[i] !== '') found.push({ kind: 'deletion', pIdx: first + i });
+      // Only a base paragraph the offline side dropped is a deletion; one the server added is not.
+      if (server[i] !== '' && !serverAdded.has(i)) found.push({ kind: 'deletion', pIdx: first + i });
     }
     // Offline paragraphs left unpaired go at the end of the paragraph before them, or at the
     // start of the one after them when there is none before.
@@ -92,6 +111,9 @@ function suggest(paragraphs: string[], first: number, serverHtml: string[], offl
     for (let i = e.bStart + pairs; i < e.bEnd; i += 1) {
       const proposed = offline[i];
       if (proposed === '') continue;
+      const change = offlineChange(i);
+      if (change === 'same') continue;
+      if (change === 'markup') { unanchored += 1; continue; }
       if (before >= 0) found.push({ kind: 'insertion', pIdx: before, off: paragraphs[before].length, proposed });
       else if (before + 1 < paragraphs.length) found.push({ kind: 'insertion', pIdx: before + 1, off: 0, proposed });
       else unanchored += 1;
@@ -110,7 +132,7 @@ export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer): { byte
   for (const p of pieces) {
     const kept = p.kind === 'ok' ? p.items : p.server;
     if (p.kind === 'clash') {
-      const r = suggest(paragraphs, paragraphsBefore, paragraphsOf(p.server), paragraphsOf(p.offline));
+      const r = suggest(paragraphs, paragraphsBefore, paragraphsOf(p.base), paragraphsOf(p.server), paragraphsOf(p.offline));
       unanchored += r.unanchored;
       // A mark anchors only inside a paragraph and carries words only, so an offline change
       // anywhere else, or to markup alone, cannot be kept as a suggestion; counting it keeps the

@@ -91,8 +91,23 @@ test('a clashing offline change that is markup only, in a heading or a paragraph
   const heading = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One.</p>', '<h2><b>Title</b></h2><p>One.</p>');
   assert.equal(heading.unanchored, 1, 'bold on a heading');
   const para = merge('<p>One.</p><p>Two.</p>', '<p>One.</p><p>Two, server.</p>', '<p>One.</p><p><i>Two.</i></p>');
-  assert.equal(para.unanchored, 0, 'a paragraph whose words changed on the server side still takes a suggestion of the offline words');
+  assert.equal(para.unanchored, 1, 'italic on words the server changed: a suggestion would only undo the server');
+  assert.deepEqual(para.suggestions, []);
   const both = merge('<p>One.</p><p>Two.</p>', '<p>One.</p><p><b>Two.</b></p>', '<p>One.</p><p><i>Two.</i></p>');
   assert.equal(both.unanchored, 1, 'same words, different markup: no suggestion can carry it');
   assert.deepEqual(both.suggestions, []);
+});
+
+// Rule: a suggestion only ever carries what the offline side changed. A paragraph the offline
+// side left as the base had it never becomes a suggestion that undoes the server.
+test('in a clash, paragraphs the offline side left alone propose nothing, whether the server changed, added or removed them', () => {
+  const changed = merge('<p>A.</p><p>B.</p>', '<p>A, server.</p><p>B, server.</p>', '<p>A, offline.</p><p>B.</p>');
+  assert.equal(changed.unanchored, 0);
+  assert.deepEqual(changed.suggestions.map((s) => [s.kind, s.proposed]), [['substitution', 'A, offline.']]);
+  const added = merge('<p>A.</p><p>B.</p>', '<p>A, server.</p><p>New.</p><p>B.</p>', '<p>A, offline.</p><p>B.</p>');
+  assert.equal(added.unanchored, 0);
+  assert.deepEqual(added.suggestions.map((s) => [s.kind, s.proposed]), [['substitution', 'A, offline.']], 'no suggestion to delete the server\'s new paragraph');
+  const removed = merge('<p>A.</p><p>B.</p><p>C.</p>', '<p>A, server.</p><p>C.</p>', '<p>A, offline.</p><p>B.</p><p>C.</p>');
+  assert.equal(removed.unanchored, 0);
+  assert.deepEqual(removed.suggestions.map((s) => [s.kind, s.proposed]), [['substitution', 'A, offline.']], 'no suggestion to put back what the server removed');
 });
