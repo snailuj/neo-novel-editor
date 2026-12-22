@@ -178,6 +178,12 @@ const typeAfter = async (d, words, more) => {
   await d.page.evaluate(() => flushAllSaves());
 };
 const darlingsOf = (d) => d.page.evaluate(() => darlings.map((x) => x.text));
+/** The Darlings of this device that gave way to the other device's list, from its clash copies. */
+const keptDarlings = async (d, id) => {
+  const lines = await readFile(path.join(d.library, '.neo-sync', 'clashes.jsonl'), 'utf8').catch(() => '');
+  const clashes = lines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.path === `${id}/darlings.json`);
+  return (await Promise.all(clashes.map((c) => readFile(path.join(d.library, ...c.kept.split('/')), 'utf8')))).flatMap((t) => JSON.parse(t).map((x) => x.text));
+};
 const chapterFiles = (library, id) => readdir(path.join(library, id, 'chapters')).then((all) => all.filter((f) => f.endsWith('.html')).length);
 
 // Rule: an undo takes back what was done here, and nothing the other device has written since.
@@ -230,7 +236,8 @@ test('undo of a split typed in since, while the other device has a change of its
   await expect.poll(() => onDisk(server.library, id)).toEqual(ACTIONS.split.undone);
   await clock(b, { online: true });
   await stays(id, ACTIONS.split.undone);
-  expect(await darlingsOf(a)).toContain('Bravo line. More words.');
+  // b sets its longer first chapter aside too: when both write their Darlings at once, one list stays and the other is kept as a clash copy
+  if (!(await darlingsOf(a)).includes('Bravo line. More words.')) expect(await keptDarlings(a, id)).toContain('Bravo line. More words.');
 });
 
 for (const name of ['split', 'merge', 'delete']) {
