@@ -250,6 +250,41 @@ test('a server with no ops route: online calls run here, queued ones are let go 
   assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
 });
 
+// Rule: an op runs on the server once, however many times it is sent: every send of one op carries the same key, across restarts.
+test('an answer slower than the timeout does not run the op twice', async (t) => {
+  const s = await opsServer(t);
+  const { d, ops, call, localRead } = opsDevice(t, s.url, { on: true }, { timeoutMs: 300 });
+  s.control.slow = 1000;
+  assert.deepEqual(await call('notes.add', { page: 'p', text: 'once' }), { id: 'loc-1' }, 'the timeout made it run here');
+  assert.equal(ops.pending(), 1);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.equal(s.keys.length, 2);
+  assert.equal(s.keys[0], s.keys[1], 'the resend carried the first key');
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
+  assert.deepEqual(localRead('p').notes.map((x: { id: string }) => x.id), ['srv-1']);
+});
+
+test('an op sent before a crash is sent again under the same key after it', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const first = opsDevice(t, s.url, online);
+  await first.call('notes.add', { page: 'p', text: 'kept' });
+  await first.call('notes.add', { page: 'p', text: 'also' });
+  // the server runs both, and the device dies before it writes the answers down
+  online.on = true;
+  const lines = fs.readFileSync(path.join(first.d.root, '.neo-sync', 'ops.jsonl'), 'utf8');
+  await first.d.sync.tick();
+  await first.d.sync.stop();
+  fs.writeFileSync(path.join(first.d.root, '.neo-sync', 'ops.jsonl'), lines);
+  const again = opsDevice(t, s.url, online, { root: first.d.root });
+  await again.d.sync.tick();
+  assert.equal(again.ops.pending(), 0);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['kept', 'also'], 'each op ran once');
+  assert.deepEqual([...new Set(s.keys)].length, 2);
+});
+
 // Rule: one op the server keeps putting off waits at the head of the queue, and never stops the pull.
 test('an op the server keeps putting off holds the queue but not the pull', async (t) => {
   const s = await opsServer(t);

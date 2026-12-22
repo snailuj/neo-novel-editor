@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileDurable } from '../durable.ts';
@@ -18,7 +19,11 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // Once an op is done the server's copy of its files replaces the local one; a refused op's
 // local files are kept aside under .neo-sync/clashes/ first.
 //
-// A crash after the server accepted an op and before that was written down sends it again.
+// Every send of one op carries the same Idempotency-Key, a random token written on the op's
+// line (op ids start again after a compaction, so they cannot be the key). A send whose answer
+// was lost (a timeout, a crash before the answer was written down) is sent again under that key,
+// and the server answers it from its record instead of running it twice. A server from before
+// the keys ignores the header, and a lost answer there can still repeat the op.
 //
 // A send the server puts off (any refusal but a permanent one, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
@@ -34,9 +39,9 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || (out.status === 404 && /^no route /.test(out.message ?? ''));
 
 /** Refusals sending again cannot change (server/ops.ts); any other 4xx is retried later. */
-const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable']);
+const PERMANENT = new Set(['bad_payload', 'bad_json', 'not_found', 'refused', 'gate_refused', 'unknown_op', 'unreadable', 'key_reused', 'bad_header']);
 
-interface QueuedOp { id: number; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
+interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
 type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string> };
 
 export class OpRefused extends Error {
@@ -129,7 +134,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
 
   async function sendOne(r: Remote, op: QueuedOp & { sent?: { result: unknown; refused?: string } }): Promise<void> {
     if (!op.sent) {
-      const out = await r.op(op.channel, mapIds(op.payload, ids));
+      const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       if (!out.ok && notServed(out)) {
         // what it wrote here stands, and goes up as files
         trace(`${op.channel} is not served by the server; what it wrote here goes up as files`);
@@ -157,9 +162,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if (!channels.has(channel)) return local(payload);
       const q = load();
       const r = remote();
+      // made before the first send, so a send whose answer is lost goes again under the same key
+      const key = randomUUID();
       if (r && q.length === 0) {
         try {
-          const out = await r.op(channel, payload);
+          const out = await r.op(channel, mapIds(payload, ids), key);
           if (out.ok) {
             await sync.refresh().catch((err) => log('sync ops', err));
             return out.result;
@@ -178,7 +185,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
         return out;
       }
-      const op: QueuedOp = { id: next, channel, payload, local: out ?? null, touched, at: new Date().toISOString() };
+      const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, at: new Date().toISOString() };
       next += 1;
       append(op);
       q.push(op);
