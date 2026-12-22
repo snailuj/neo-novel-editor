@@ -20,7 +20,7 @@ function filled() {
   let saved = new Map<string, string>();
   const run = () => refresh({
     notes: [...disk].map(([rel, text]) => [rel, noteMarkdown(text)] as const), attachments: [], layout: HOARD_LAYOUT, scheme: DEFAULT_SCHEME, today: '2026-04-05', check: false,
-    io: { read: (rel) => disk.get(rel)!, write: (rel, text) => { disk.set(rel, text); }, committed: (rel, digest) => (saved.get(rel)?.includes(digest) ? saved.get(rel)! : null) },
+    io: { read: (rel) => disk.get(rel)!, write: (rel, text) => { disk.set(rel, text); }, writable: () => {}, committed: (rel, digest) => (saved.get(rel)?.includes(digest) ? saved.get(rel)! : null) },
   });
   run();
   saved = new Map(disk);

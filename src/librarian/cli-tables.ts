@@ -8,7 +8,7 @@ import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import { unshownEntries } from './tables/drift.ts';
 import { refresh } from './tables/refresh.ts';
-import { readExact, readVault, writeAtomic } from './vault-fs.ts';
+import { inVault, readExact, readVault, writeAtomic } from './vault-fs.ts';
 
 const log = getLogger('librarian.tables');
 
@@ -33,7 +33,7 @@ function tables({ args, io, root, layout, scheme, print }: Context): number {
   const read = (rel: string) => readExact(path.join(root, rel));
   const got = refresh({
     notes, attachments, layout, scheme, check, today: new Date().toISOString().slice(0, 10),
-    io: { read, write: (rel, text) => writeAtomic(root, rel, text), committed: committed(root) },
+    io: { read, write: (rel, text) => writeAtomic(root, rel, text), writable: (rel) => { inVault(root, rel); }, committed: committed(root) },
   });
   got.lines.forEach(print);
   if (!got.lines.length) print(`librarian tables${check ? ' --check' : ''}: the vault is clean -- no region needs rewriting and no note has a pending edit.`);

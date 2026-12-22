@@ -28,6 +28,7 @@ function library(files: Record<string, string>) {
   const io = {
     read: get,
     write: (rel: string, text: string) => { disk.set(rel, text); },
+    writable: () => {},
     committed: (rel: string, digest: string) => (saved.get(rel)?.includes(digest) ? saved.get(rel)! : null),
   };
   return {

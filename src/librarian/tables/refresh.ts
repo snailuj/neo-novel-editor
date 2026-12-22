@@ -26,6 +26,8 @@ export interface TablesIo {
   /** A file's text exactly as it is. */
   read(rel: string): string;
   write(rel: string, text: string): void;
+  /** Throws where a write of `rel` would be refused. */
+  writable(rel: string): void;
   /** The page as the newest commit that changed how often `digest` is in it left it, or null. */
   committed(rel: string, digest: string): string | null;
 }
@@ -362,13 +364,10 @@ function predict(lib: Library, edits: readonly SourceEdit[], findings: string[])
   return { after, lines };
 }
 
-/** Writes the edited notes, refusing one that changed since this run read it. */
-function writeNotes(lib: Library, after: Map<string, string>, edits: readonly SourceEdit[], findings: string[]): void {
-  for (const [rel, text] of after) {
-    if (lib.io.read(rel) === lib.held.get(rel)) {
-      lib.io.write(rel, text);
-      continue;
-    }
+/** Takes out of the writes, and refuses, a note that changed since this run read it. */
+function dropChanged(lib: Library, after: Map<string, string>, edits: readonly SourceEdit[], findings: string[]): void {
+  for (const rel of after.keys()) {
+    if (lib.io.read(rel) === lib.held.get(rel)) continue;
     const why = 'Not written: the note changed while this run was working on it -- rerun `librarian tables`.';
     for (const edit of edits.filter((e) => e.relpath === rel)) edit.refused ??= why;
     findings.push(at(rel, null, why));
@@ -409,8 +408,16 @@ function splice(html: string, region: Region, block: string, pending: boolean): 
   return `${html.slice(0, region.after)}${eol}${eol}${block.replace(/\n/g, eol)}${eol}${closing}${html.slice(region.closeEnd)}`;
 }
 
-/** Renders every region of a page and writes the ones that changed. */
-function writeHost(lib: Library, { rel, work }: Host, text: string, edits: readonly SourceEdit[], findings: string[], stale: string[]): number {
+/** A page rendered afresh and not yet written: the text it was made from, the text it is to hold. */
+interface Rendered {
+  rel: string;
+  was: string;
+  out: string;
+  changed: number;
+}
+
+/** Renders every region of a page; returns it where it is to be written. */
+function renderHost(lib: Library, { rel, work }: Host, text: string, edits: readonly SourceEdit[], findings: string[], stale: string[]): Rendered[] {
   let out = text;
   let changed = 0;
   // found again, for a property written into the head has moved them; from the last back, so the earlier keep their places
@@ -424,14 +431,25 @@ function writeHost(lib: Library, { rel, work }: Host, text: string, edits: reado
     out = splice(out, places[i]!, made.block, made.pending);
     if (lib.check) stale.push(at(rel, region.line, `STALE -- the generator would rewrite this ${region.spec ? 'table' : 'region\'s callout'}; rerun \`librarian tables\` to refresh it.`));
   }
-  if (!changed || lib.check) return 0;
-  if (lib.io.read(rel) !== text) {
+  return changed && !lib.check ? [{ rel, was: text, out, changed }] : [];
+}
+
+/** Writes a rendered page, unless it changed meanwhile; returns the regions rewritten. */
+function writeHost(lib: Library, { rel, was, out, changed }: Rendered, findings: string[]): number {
+  if (lib.io.read(rel) !== was) {
     findings.push(at(rel, null, 'the page changed while this run was working on it, so nothing was written to it; rerun `librarian tables` once it has settled'));
     return 0;
   }
   lib.io.write(rel, out);
   log.info(`wrote ${rel} (${changed} region(s))`);
   return changed;
+}
+
+/** Writes the notes and then the pages. Every file is asked for before the first is written, so that a refusal leaves the library as it was. */
+function writeAll(lib: Library, after: ReadonlyMap<string, string>, pages: readonly Rendered[], findings: string[]): number {
+  for (const rel of [...after.keys(), ...pages.map((p) => p.rel)]) lib.io.writable(rel);
+  for (const [rel, text] of after) lib.io.write(rel, text);
+  return pages.reduce((n, page) => n + writeHost(lib, page, findings), 0);
 }
 
 /** The whole run: the report's lines, and whether the exit is to be 1. */
@@ -452,15 +470,15 @@ export function refresh(run: TablesRun): { lines: string[]; dirty: boolean } {
   const merged = mergeEdits(edits);
   findings.push(...merged.findings);
   const { after, lines } = predict(lib, merged.edits, findings);
-  if (!run.check) writeNotes(lib, after, merged.edits, findings);
+  if (!run.check) dropChanged(lib, after, merged.edits, findings);
   // the tables are rendered from what each note will hold: its properties, and where its topic links lead
   for (const [rel, text] of after) {
     lib.held.set(rel, text);
     if (lib.rows.has(rel)) lib.rows.set(rel, noteProperties(text));
   }
   const stale: string[] = [];
-  let written = 0;
-  for (const host of hosts) written += writeHost(lib, host, after.get(host.rel) ?? lib.held.get(host.rel)!, merged.edits, findings, stale);
+  const pages = hosts.flatMap((host) => renderHost(lib, host, lib.held.get(host.rel)!, merged.edits, findings, stale));
+  const written = run.check ? 0 : writeAll(lib, after, pages, findings);
   log.info(`${hosts.length} host page(s), ${hosts.reduce((n, h) => n + h.work.length, 0)} region(s), ${merged.edits.length} edit(s) staged, ${after.size} note(s) edited, ${written} region(s) rewritten`);
   const report = run.check ? [...findings, ...stale, ...lines] : findings;
   return { lines: report, dirty: report.length > 0 };

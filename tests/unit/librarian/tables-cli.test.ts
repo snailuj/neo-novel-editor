@@ -2,7 +2,7 @@
 // codes, takes an edit back through what git holds of the page, and `--check` writes nothing.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -28,8 +28,9 @@ function library(t: TestContext) {
   git('init', '-q');
   const run = (...argv: string[]) => {
     let out = '';
-    const code = main(['tables', '--vault', root, ...argv], { stdout: (s) => { out += s; }, stderr: () => {}, env: {}, cwd: root });
-    return { code, out };
+    let err = '';
+    const code = main(['tables', '--vault', root, ...argv], { stdout: (s) => { out += s; }, stderr: (s) => { err += s; }, env: {}, cwd: root });
+    return { code, out, ...(code === 3 ? { err } : {}) } as { code: number; out: string; err: string };
   };
   return {
     root, run, git,
@@ -86,4 +87,34 @@ test('an edit git cannot account for is refused with exit 1 and kept', (t) => {
   assert.match(got.out, /no earlier write of this region could be recovered/);
   assert.match(lib.read(hub), /<td>revising<\/td>/);
   assert.match(lib.read('writing/Ebb.html'), /content="updraft"/);
+});
+
+test('no run of tables writes any file where one it would write leads out of the library', (t) => {
+  for (const out of ['writing/Weir.html', 'projects/Marée.html']) {
+    const lib = library(t);
+    lib.write('writing/Weir.html', piece('tide'));
+    lib.run();
+    lib.commit();
+    const hub = 'projects/Marée.html';
+    // two notes to write and a hub to render afresh
+    lib.write(hub, lib.read(hub).replaceAll('<td>updraft</td>', '<td>revising</td>'));
+    const elsewhere = path.join(lib.root, '..', 'elsewhere.html');
+    renameSync(path.join(lib.root, out), elsewhere);
+    symlinkSync(elsewhere, path.join(lib.root, out));
+    const files = ['writing/Ebb.html', 'writing/Weir.html', hub];
+    const held = files.map(lib.read);
+    const got = lib.run();
+    assert.equal(got.code, 3, out);
+    assert.ok(got.err.includes(`${out} leads out of the library`), got.err);
+    assert.deepEqual(files.map(lib.read), held, out);
+  }
+});
+
+test('a page that leads out of the library and needs no writing stops nothing', (t) => {
+  const lib = library(t);
+  lib.run();
+  const elsewhere = path.join(lib.root, '..', 'elsewhere.html');
+  renameSync(path.join(lib.root, 'projects/Marée.html'), elsewhere);
+  symlinkSync(elsewhere, path.join(lib.root, 'projects/Marée.html'));
+  assert.equal(lib.run().code, 0);
 });
