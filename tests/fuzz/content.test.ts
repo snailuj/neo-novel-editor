@@ -1,15 +1,16 @@
-// The random edits: pages as NEO writes them, only new words put in, and every kind reached.
+// The random edits: pages as NEO and a browser's editable page write them, only new words put
+// in, and every kind of block and edit reached.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edit } from './lib/content.ts';
+import { edit, editUnit, unitCount } from './lib/content.ts';
 import { rng } from './lib/rng.ts';
 
-/** 400 edits of one text, each with the words it minted and what it was called, numbers aside. */
+/** 800 edits of one text, each with the words it minted and what it was called, numbers aside. */
 function sample(p: string, before: string | null) {
-  return Array.from({ length: 400 }, (_, seed) => {
+  return Array.from({ length: 800 }, (_, seed) => {
     const minted: string[] = [];
     const made = edit(rng(seed), p, before, () => { minted.push(`wB${100 + minted.length}k`); return minted.at(-1)!; });
-    return { ...made, minted, kind: made.name.replace(/ \d+$| (?:title|note|blurb)$/, '') };
+    return { ...made, minted, kind: made.name.replace(/ \d+/g, '').replace(/ (?:title|note|blurb)$/, '') };
   });
 }
 const kindsOf = (made: { kind: string }[]) => [...new Set(made.map((m) => m.kind))].sort();
@@ -22,14 +23,28 @@ function assertNewWordsAreMinted(before: string, made: ReturnType<typeof sample>
   }
 }
 
-test('a page stays compact paragraphs, blank ones as NEO writes them', () => {
-  const before = '<p>wA1b</p><p><br></p><p>wA2c wA3d</p>';
-  const made = sample('wiki/Harbour.html', before);
-  assert.deepEqual(kindsOf(made), ['append to paragraph', 'delete file', 'delete paragraph', 'insert blank paragraph', 'insert paragraph']);
-  const page = /^(?:<p>(?:<br>|w[AB]\d+[a-z](?: w[AB]\d+[a-z])*)<\/p>)+$/;
-  for (const m of made) if (m.after !== null) assert.match(m.after, page, m.name);
-  assertNewWordsAreMinted(before, made);
-  const emptied = sample('book-a/chapters/c1.html', '<p>wA1b</p>').find((m) => m.kind === 'delete paragraph')!;
+const words = 'w[AB]\\d+[a-z](?: w[AB]\\d+[a-z])*';
+const BLOCK = `<p>(?:<br>|${words})</p>|<h2>${words}</h2>|<div>${words}</div>|<ul>(?:<li>${words}</li>)+</ul>|<ol>(?:<li>${words}</li>)+</ol>|${words}`;
+const PAGE = new RegExp(`^(?:${BLOCK})+$`);
+const RICH = '<h2>wA1b</h2><p><br></p>wA4e<ul><li>wA2c</li><li>wA3d</li></ul><div>wA5f</div>';
+
+test('a page stays blocks of the kinds an editable page holds, and every kind is edited', () => {
+  const made = sample('wiki/Harbour.html', RICH);
+  for (const m of made) if (m.after !== null) {
+    assert.match(m.after, PAGE, m.name);
+    assert.doesNotMatch(m.after, /[a-z]w[AB]\d/, `${m.name}: two words fused`);
+  }
+  assertNewWordsAreMinted(RICH, made);
+  const kinds = kindsOf(made);
+  for (const kind of ['p', 'h2', 'div', 'ul', 'ol', 'text']) assert.ok(kinds.includes(`insert ${kind} block`), `${kind}: ${kinds.join(', ')}`);
+  for (const kind of ['p', 'h2', 'div', 'text']) {
+    assert.ok(kinds.includes(`delete ${kind} block`), `delete ${kind}: ${kinds.join(', ')}`);
+    assert.ok(kinds.includes(`append to ${kind} block`), `append ${kind}: ${kinds.join(', ')}`);
+  }
+  for (const kind of ['append to li of ul block', 'delete li of ul block', 'insert li in ul block', 'insert blank paragraph', 'delete file']) {
+    assert.ok(kinds.includes(kind), `${kind}: ${kinds.join(', ')}`);
+  }
+  const emptied = sample('book-a/chapters/c1.html', '<h2>wA1b</h2>').find((m) => m.kind === 'delete h2 block')!;
   assert.equal(emptied.after, '<p><br></p>');
 });
 
@@ -39,6 +54,11 @@ test('a JSON file has keys set and deleted and list items added and removed', ()
   assert.deepEqual(kindsOf(made), ['add list item', 'delete file', 'delete key', 'remove list item', 'set key']);
   for (const m of made) if (m.after !== null) JSON.parse(m.after);
   assertNewWordsAreMinted(before, made);
+});
+
+test('a JSON file that no longer parses is edited by line', () => {
+  const made = sample('book-a/book.json', '{ "title": "wA1b",\n');
+  assert.ok(made.some((m) => m.after?.includes('wA1b') && m.after !== '{ "title": "wA1b",\n'));
 });
 
 test('a notes file is edited by line, and a missing file is created with new words', () => {
@@ -53,4 +73,41 @@ test('a notes file is edited by line, and a missing file is created with new wor
       assert.ok(m.minted.length > 0 && m.minted.every((word) => m.after!.includes(word)), p);
     }
   }
+});
+
+/** The same unit of `before` edited on two devices: what each left. */
+function both(p: string, before: string, at: number) {
+  let n = 0;
+  const appended = editUnit(rng(1), p, before, at, 'append', () => `wB${++n}k`).after!;
+  const deleted = editUnit(rng(1), p, before, at, 'delete', () => `wB${++n}k`).after!;
+  return { appended, deleted };
+}
+
+test('a clash edits the unit asked for, on a page, in a list, in loose text', () => {
+  const before = '<h2>wA1b</h2><p>wA2c</p><ul><li>wA3d</li><li>wA4e</li></ul>wA5f<div>wA6g</div>';
+  assert.equal(unitCount('wiki/Harbour.html', before), 6);
+  const more = '(?: wB\\dk)+';
+  const li = both('wiki/Harbour.html', before, 3);
+  assert.match(li.appended, new RegExp(`^<h2>wA1b</h2><p>wA2c</p><ul><li>wA3d</li><li>wA4e${more}</li></ul>wA5f<div>wA6g</div>$`));
+  assert.equal(li.deleted, '<h2>wA1b</h2><p>wA2c</p><ul><li>wA3d</li></ul>wA5f<div>wA6g</div>');
+  const heading = both('wiki/Harbour.html', before, 0);
+  assert.match(heading.appended, new RegExp(`^<h2>wA1b${more}</h2><p>wA2c</p>`));
+  assert.equal(heading.deleted, '<p>wA2c</p><ul><li>wA3d</li><li>wA4e</li></ul>wA5f<div>wA6g</div>');
+  const loose = both('wiki/Harbour.html', before, 4);
+  assert.match(loose.appended, new RegExp(`</ul>wA5f${more}<div>`));
+  assert.equal(loose.deleted, '<h2>wA1b</h2><p>wA2c</p><ul><li>wA3d</li><li>wA4e</li></ul><div>wA6g</div>');
+});
+
+test('a clash edits the unit asked for, in a JSON file and a text file', () => {
+  const json = '{\n  "title": "wA1b",\n  "note": "wA2c",\n  "tags": [\n    "wA3d"\n  ]\n}\n';
+  assert.equal(unitCount('library.json', json), 3);
+  const note = both('library.json', json, 1);
+  assert.match(JSON.parse(note.appended).note, /^wA2c(?: wB\dk)+$/);
+  assert.deepEqual(JSON.parse(note.deleted), { title: 'wA1b', tags: ['wA3d'] });
+  const tags = both('library.json', json, 2);
+  assert.match(JSON.parse(tags.appended).tags.join(' '), /^wA3d(?: wB\dk)+$/);
+  assert.equal(unitCount('notes.md', 'wA1b\nwA2c\n'), 2);
+  const line = both('notes.md', 'wA1b\nwA2c\n', 1);
+  assert.match(line.appended, /^wA1b\nwA2c(?: wB\dk)+\n$/);
+  assert.equal(line.deleted, 'wA1b\n');
 });
