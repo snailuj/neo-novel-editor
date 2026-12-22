@@ -13,9 +13,22 @@ import { stepDisk } from './steps-disk.ts';
 import { stepInsert } from './steps-insert.ts';
 import { stepOpOutside } from './steps-outside.ts';
 import { stepShelve } from './steps-shelf.ts';
+import { BOOKS } from './books.ts';
+import { chaptersOn, stepChapter, stepList } from './steps-list.ts';
+import { stepWords } from './steps-words.ts';
+import { stepWall } from './steps-walls.ts';
+import { stepStop } from './steps-crash.ts';
+import type { Device } from './world.ts';
+
+/** A file to edit: one every history has, or any chapter the device lists. */
+function anyFile(run: Run, d: Device): string {
+  const chapters = run.rng.chance(0.3) ? BOOKS.flatMap((book) => chaptersOn(d, book)) : [];
+  return chapters.length ? run.rng.pick(chapters) : run.rng.pick(PATHS);
+}
 
 async function stepEdit(run: Run): Promise<void> {
-  await createFile(run, anyDevice(run), run.rng.pick(PATHS));
+  const d = anyDevice(run);
+  await createFile(run, d, anyFile(run, d));
 }
 
 function stepToggle(run: Run): void {
@@ -87,12 +100,13 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
   mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed, race: (run) => stepRace(run, chooseRace(run)),
   origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck, move: async (run) => { await stepMove(run); }, refused: (run) => stepRefused(run), disk: (run) => stepDisk(run), insert: (run) => stepInsert(run), opOutside: (run) => stepOpOutside(run), shelf: (run) => stepShelve(run),
+  chapter: (run) => stepChapter(run), list: (run) => stepList(run), words: (run) => stepWords(run), wall: stepWall, stop: (run) => stepStop(run),
 };
 
 export async function randomStep(run: Run): Promise<void> {
