@@ -30,7 +30,8 @@ async function server(t: Cleanup, { ids }: { ids: boolean }) {
   const known = new Map<string, { base: string | null; sent: string }>();
   const puts: Put[] = [];
   const faults: Fault[] = [];
-  const control = { failGets: 0 };
+  const control = { failGets: 0, down: false };
+  const always = new Map<string, Fault>();
   const versionOf = (p: string) => tree.changes(0, 100000).changes.find((c) => c.path === p)?.version ?? null;
   const read = async (p: string) => (await tree.read(p).catch(() => null))?.bytes.toString('utf8') ?? null;
   const bodyOf = (req: IncomingMessage) => new Promise<Buffer>((resolve) => { const all: Buffer[] = []; req.on('data', (c) => all.push(c)); req.on('end', () => resolve(Buffer.concat(all))); });
@@ -55,6 +56,7 @@ async function server(t: Cleanup, { ids }: { ids: boolean }) {
   const send = (res: ServerResponse, status: number, body: string) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(body); };
   const http = createHttp(async (req, res) => {
     const m = /^\/v1\/files\/(.+)$/.exec(req.url ?? '');
+    if (control.down) { if (req.method === 'PUT') puts.push({ path: m![1], key: undefined, base: null, body: '', device: undefined }); req.socket.destroy(); return; }
     if (m && req.method === 'GET' && control.failGets > 0) { control.failGets -= 1; req.socket.destroy(); return; }
     if (!m || req.method !== 'PUT') { files.emit('request', req, res); return; }
     const p = m[1].split('/').map(decodeURIComponent).join('/');
@@ -62,7 +64,7 @@ async function server(t: Cleanup, { ids }: { ids: boolean }) {
     const base = req.headers['if-match']?.replace(/"/g, '') ?? null;
     const key = req.headers['idempotency-key'] as string | undefined;
     puts.push({ path: p, key, base, body: bytes.toString('utf8'), device: req.headers['x-neo-device'] as string | undefined });
-    const fault = faults.shift();
+    const fault = always.get(p) ?? faults.shift();
     if (fault === 'drop') { req.socket.destroy(); return; }
     if (typeof fault === 'object' && !fault.landed) { send(res, fault.status, fault.body); return; }
     const [status, json] = await put(p, bytes, base, key);
@@ -73,7 +75,7 @@ async function server(t: Cleanup, { ids }: { ids: boolean }) {
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
   t.after(async () => { http.closeAllConnections(); await new Promise((resolve) => http.close(resolve)); await tree.close(); });
   return {
-    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, tree, puts, faults, control, read,
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, tree, puts, faults, always, control, read,
     /** Another device's write. */
     async other(p: string, text: string) { const now = versionOf(p); await tree.put(p, Buffer.from(text), now === null ? { ifNoneMatch: '*' } : { ifMatch: now }); },
     async remove(p: string) { await tree.remove(p, versionOf(p)!); },
@@ -274,3 +276,83 @@ for (const newer of ['nothing', 'typing', 'an outside edit no scan has seen', 'a
     settled(d);
   });
 }
+
+// Rule: a file whose own requests fail holds up only itself. Everything else waits only when the server itself does not answer.
+for (const [what, fault] of [
+  ['a proxy\'s 413 page', { landed: false, status: 413, body: '<html>413 Request Entity Too Large</html>' }],
+  ['the server\'s own 500', { landed: false, status: 500, body: '{"code":"internal","message":"internal error"}' }],
+  ['a connection dropped each time', 'drop'],
+] as const) {
+  test(`one file that always gets ${what} stops no other save and no fetch`, async (t) => {
+    const s = await server(t, { ids: false });
+    const d = copy(t, s.url);
+    s.always.set('cover.png', fault as Fault);
+    await d.write('cover.png', 'big'); await d.write('c.html', 'mine'); await s.other('theirs.html', 'theirs');
+    for (let i = 0; i < 4; i += 1) await d.sync.tick();
+    assert.equal(await s.read('c.html'), 'mine');
+    assert.equal(d.read('theirs.html'), 'theirs');
+    assert.deepEqual(d.sync.pending(), ['cover.png']);
+    assert.equal(d.logs.filter((l) => l.includes('cover.png')).length, 1, 'said once');
+    s.always.clear();
+    await d.sync.tick();
+    assert.equal(await s.read('cover.png'), 'big');
+    settled(d);
+  });
+}
+
+test('with no server there, a push asks once and stops', async (t) => {
+  const s = await server(t, { ids: false });
+  const d = copy(t, s.url);
+  for (const p of ['a.html', 'b.html', 'c.html']) await d.write(p, p);
+  s.control.down = true;
+  await d.sync.tick();
+  assert.equal(s.puts.length, 1);
+  assert.equal(d.sync.status().online, false);
+  s.control.down = false;
+  await d.sync.tick();
+  settled(d);
+});
+
+// Rule: a save sent again never replaces what another device put there since, unless its bytes are kept aside.
+for (const [ids, name] of [[true, 'a server that knows save ids'], [false, 'a server from before save ids']] as const) {
+  test(`${name}: a repeat does not undo another device putting the old words back`, async (t) => {
+    const s = await server(t, { ids });
+    const d = copy(t, s.url);
+    await d.write('c.html', 'one KEEP'); await d.sync.tick();
+    s.faults.push('lost');
+    await d.write('c.html', 'one'); await d.sync.push();
+    await s.other('c.html', 'one KEEP');
+    await d.sync.tick(); await d.sync.tick();
+    assert.equal(await s.read('c.html'), 'one KEEP');
+    assert.equal(d.read('c.html'), 'one KEEP');
+    assert.deepEqual([d.sync.pending(), d.sends()], [[], []]);
+  });
+
+  test(`${name}: a repeat of a save that never landed is no clash, whatever this device did just before`, async (t) => {
+    const s = await server(t, { ids });
+    const d = copy(t, s.url);
+    // the base comes from an own save, a pull, and a clash's fetch in turn, each not yet passed by a pull
+    await d.sync.tick(); await d.write('c.html', 'one'); await d.sync.push();
+    s.faults.push('drop'); await d.write('c.html', 'two'); await d.sync.push(); await d.sync.push();
+    await s.other('c.html', 'three'); await d.sync.pull();
+    s.faults.push('drop'); await d.write('c.html', 'four'); await d.sync.push(); await d.sync.push();
+    assert.equal(await s.read('c.html'), 'four');
+    assert.deepEqual(d.sync.clashes(), []);
+    await s.other('c.bin', 'theirs'); await d.write('c.bin', 'mine'); await d.sync.push();
+    assert.equal(d.sync.clashes().length, 1);
+    s.faults.push('drop'); await d.write('c.bin', 'mine again'); await d.sync.push(); await d.sync.push();
+    assert.equal(await s.read('c.bin'), 'mine again');
+    assert.equal(d.sync.clashes().length, 1);
+  });
+}
+
+test('a new file whose request was lost goes up even if another device deleted that path meanwhile', async (t) => {
+  const s = await server(t, { ids: false });
+  const d = copy(t, s.url);
+  await s.other('c.html', 'old'); await d.sync.tick(); await s.remove('c.html');
+  await d.write('c.html', 'mine');
+  s.faults.push({ landed: true, status: 503, body: '' }, 'drop');
+  await d.sync.push(); await d.sync.push(); await d.sync.push(); await d.sync.tick();
+  assert.deepEqual([await s.read('c.html'), d.read('c.html')], ['mine', 'mine']);
+  settled(d);
+});

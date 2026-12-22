@@ -8,9 +8,9 @@ export interface Refused { ok: false; status: number; code: string; version?: st
 /**
  * `merged`: the save is in, but the server's file is not the bytes sent: it merged them with its copy
  * (Clashes-Merge-By-Paragraph), or this is a repeat and the file changed since. `version` null, only
- * then: the save went in and the file is gone since.
+ * then: the save went in and the file is gone since. `knowsIds`: the server tells a repeat by its id.
  */
-export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
+export type PutResult = ({ ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true }) & { knowsIds?: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
 
 export interface Remote {
@@ -29,9 +29,12 @@ export interface Remote {
 }
 
 export class SyncOffline extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** The server says it refuses every file for now, not this one. */
+  readonly whole: boolean;
+  constructor(message: string, { whole = false, ...options }: { cause?: unknown; whole?: boolean } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
+    this.whole = whole;
   }
 }
 
@@ -59,7 +62,11 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
     }
-    if (res.status >= 500) throw new SyncOffline(`${method} ${route}: ${res.status} ${await res.text().catch(() => '')}`);
+    if (res.status >= 500) {
+      const text = await res.text().catch(() => '');
+      // the library is held as a whole while the server's git is stuck: no other file will do better
+      throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"') });
+    }
     return res;
   }
 
@@ -103,9 +110,10 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);
-      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true };
+      const knowsIds = typeof body?.sent === 'string' ? { knowsIds: true as const } : {};
+      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true, ...knowsIds };
       if (typeof body?.seq !== 'number' || typeof body.version !== 'string') throw new SyncOffline(`PUT ${p}: a ${res.status} that is not the library server's answer`);
-      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}) };
+      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}), ...knowsIds };
     },
     async remove(p, baseVersion) {
       const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });

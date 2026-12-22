@@ -11,8 +11,8 @@ import type { Log } from '../types.ts';
 
 export type Op = 'put' | 'delete';
 /**
- * `base` on a delete: the server version the deleted file was based on, as known when it was
- * deleted. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
+ * `base`: the server version the written or deleted file was based on, as known when that was
+ * done. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
  * `after` on a delete: another path that now holds the deleted file's words. The delete is not
  * sent while that path has an entry of its own waiting.
  */
@@ -21,15 +21,18 @@ type Ack = { ack: string; upTo: number };
 /**
  * `by`: a pull's line is written before the file, so it counts only once the file matches; a send's
  * means the server has the bytes. `upTo` on a send's: in the same step the open save ends and the
- * entries it covered close. `version` null: the server has no such file.
+ * entries it covered close. `version` null: the server has no such file. `seq`: the server's seq
+ * when it had this version, when that is newer than the last pull.
  */
-type Ver = { ver: string; version: string | null; id: number; by: 'pull' | 'send'; upTo?: number };
+type Ver = { ver: string; version: string | null; id: number; by: 'pull' | 'send'; upTo?: number; seq?: number };
+export type SeenVersion = Pick<Ver, 'version' | 'id' | 'by' | 'seq'>;
 /**
  * A save on its way: one path, one base, one exact body, under one id (`key`, the Idempotency-Key).
  * Its bytes are kept beside the journal under that id. Until a final answer it is the only save of
- * its path that goes out. `upTo`: the entry whose bytes it holds.
+ * its path that goes out. `upTo`: the entry whose bytes it holds. `seq`: a server seq at which the
+ * file was at `base`; null when that is not known.
  */
-export interface OpenSave { key: string; version: string; base: string | null; upTo: number }
+export interface OpenSave { key: string; version: string; base: string | null; upTo: number; seq: number | null }
 type Sending = OpenSave & { sending: string; id: number };
 /** The open save of a path ended with nothing written on the server. */
 type Unsent = { unsent: string };
@@ -43,16 +46,16 @@ export interface Journal {
   pending(): Map<string, Entry>;
   latest(p: string): Entry | undefined;
   /** Records that the local bytes of `p` are (or, for a pull, are about to be) the server's `version`. */
-  seen(p: string, version: string, by: 'pull' | 'send'): void;
-  /** The latest version line of each path read when the journal was opened, with its id. */
-  versions(): Map<string, { version: string | null; id: number; by: 'pull' | 'send' }>;
+  seen(p: string, version: string, by: 'pull' | 'send', seq?: number): void;
+  /** The version lines of each path read when the journal was opened, oldest first. */
+  versions(): Map<string, SeenVersion[]>;
   /** Records a save about to go out. */
   sending(p: string, save: OpenSave): void;
   /** The save of `p` that has no final answer yet. */
   openSave(p: string): OpenSave | undefined;
   openSaves(): OpenSave[];
   /** The open save landed: it ends, what it covered closes, and the file here is based on `version` (null: the server has it no more). */
-  landed(p: string, version: string | null, upTo: number): void;
+  landed(p: string, version: string | null, upTo: number, seq?: number): void;
   /** The open save ended with nothing written. */
   unsent(p: string): void;
   /** The file has grown well past what is pending: compact once the index holds every version line. */
@@ -72,7 +75,7 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // only the latest entry of each path is kept: an ack closes it when its id is covered
   const entries = new Map<string, Entry>();
-  const versions = new Map<string, { version: string | null; id: number; by: 'pull' | 'send' }>();
+  const versions = new Map<string, SeenVersion[]>();
   const saves = new Map<string, OpenSave>();
   const close = (p: string, upTo: number) => {
     if ((entries.get(p)?.id ?? Infinity) <= upTo) entries.delete(p);
@@ -100,11 +103,11 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       entries.set(line.path, line);
     } else if ('ver' in line) {
       next = Math.max(next, line.id + 1);
-      versions.set(line.ver, { version: line.version, id: line.id, by: line.by });
+      versions.set(line.ver, [...(versions.get(line.ver) ?? []), { version: line.version, id: line.id, by: line.by, seq: line.seq }]);
       if (line.upTo !== undefined) close(line.ver, line.upTo);
     } else if ('sending' in line) {
       next = Math.max(next, line.id + 1);
-      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo });
+      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo, seq: line.seq });
     } else if ('unsent' in line) {
       saves.delete(line.unsent);
     } else if ('next' in line) next = Math.max(next, line.next);
@@ -136,10 +139,10 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       close(p, upTo);
       line(JSON.stringify({ ack: p, upTo } satisfies Ack), true);
     },
-    seen(p, version, by) {
+    seen(p, version, by, seq) {
       const id = next;
       next += 1;
-      line(JSON.stringify({ ver: p, version, id, by } satisfies Ver), false);
+      line(JSON.stringify({ ver: p, version, id, by, seq } satisfies Ver), false);
     },
     sending(p, save) {
       const id = next;
@@ -149,11 +152,11 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
     },
     openSave: (p) => saves.get(p),
     openSaves: () => [...saves.values()],
-    landed(p, version, upTo) {
+    landed(p, version, upTo, seq) {
       const id = next;
       next += 1;
       close(p, upTo);
-      line(JSON.stringify({ ver: p, version, id, by: 'send', upTo } satisfies Ver), false);
+      line(JSON.stringify({ ver: p, version, id, by: 'send', upTo, seq } satisfies Ver), false);
     },
     unsent(p) {
       if (!saves.delete(p)) return;

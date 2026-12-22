@@ -20,13 +20,39 @@ const bytesOf = (v: Json) => Buffer.from(JSON.stringify(v, null, 2)); // as json
  * The server's copy with this device's changes since `base` put in. Where both changed one value
  * the server's stands and `conflicts` names the place. With no `base` nothing counts as removed.
  * Null when a copy does not read as an object.
+ *
+ * `sent`: a save of this file on `base` whose answer never came. The server's copy may or may not
+ * be built on it, so for the chapters both are looked at. One listed only here went on the list
+ * after the save if the save left it out, and stays. One listed only there that the save had, or
+ * the base had, was taken off here, and goes. `doubted` names those the save took off: another
+ * device may have put them back since.
  */
-export function mergeList(base: Uint8Array | null, server: Uint8Array, local: Uint8Array): { bytes: Buffer; conflicts: string[] } | null {
+export function mergeList(base: Uint8Array | null, server: Uint8Array, local: Uint8Array, sent: Uint8Array | null = null): { bytes: Buffer; conflicts: string[]; doubted: string[] } | null {
   const [s, l] = [parse(server), parse(local)];
   if (!isObject(s) || !isObject(l)) return null;
-  const { value, conflicts } = mergeJson(base === null ? {} : parse(base), s, l);
-  return { bytes: JSON.stringify(value) === JSON.stringify(s) ? Buffer.from(server) : bytesOf(value), conflicts: conflicts.filter((c) => !VOLATILE.test(c)) };
+  let b = base === null ? {} : parse(base);
+  let doubted: string[] = [];
+  const [inS, inL, inSent] = [idsOf(s), idsOf(l), sent && idsOf(parse(sent))];
+  if (inSent && isObject(b)) {
+    const inB = idsOf(b);
+    b = { ...b, chapterOrder: [
+      ...inB.filter((c) => inSent.includes(c) || !inL.includes(c) || inS.includes(c)),
+      ...inSent.filter((c) => !inB.includes(c) && !inL.includes(c)),
+    ] };
+    doubted = inS.filter((c) => !inL.includes(c) && inB.includes(c) && !inSent.includes(c));
+  }
+  const { value, conflicts } = mergeJson(b, s, l);
+  // one side may have taken a chapter off while the other put it back: what the list names is in the book
+  if (isObject(value) && Array.isArray(value.removedChapters)) {
+    const listed = idsOf(value);
+    value.removedChapters = value.removedChapters.filter((c) => !listed.includes(c as string));
+  }
+  return { bytes: JSON.stringify(value) === JSON.stringify(s) ? Buffer.from(server) : bytesOf(value), conflicts: conflicts.filter((c) => !VOLATILE.test(c)), doubted };
 }
+
+/** The chapters a book.json lists. */
+export function chaptersOf(book: Uint8Array): string[] { return idsOf(parse(book)); }
+const idsOf = (v: Json): string[] => (isObject(v) && Array.isArray(v.chapterOrder) ? v.chapterOrder.filter((c): c is string => typeof c === 'string') : []);
 
 /** The book.json that lists a chapter file, and the chapter's id; null for any other path. */
 export function listedIn(p: string): { list: string; id: string } | null {
@@ -34,14 +60,17 @@ export function listedIn(p: string): { list: string; id: string } | null {
   return m && { list: `${m[1]}/book.json`, id: m[2] };
 }
 
-/** book.json with `id` at the end of its chapters; null when it is listed already or there is no list to put it in. */
-export function withChapter(book: Uint8Array, id: string): Buffer | null {
+/** book.json with `ids` at the end of its chapters, sorted, so two devices that add the same ones write the same bytes; null when all are listed already or there is no list to put them in. */
+export function withChapters(book: Uint8Array, ids: string[]): Buffer | null {
   const b = parse(book);
-  if (!isObject(b) || !Array.isArray(b.chapterOrder) || b.chapterOrder.includes(id)) return null;
-  const out: Record<string, Json> = { ...b, chapterOrder: [...b.chapterOrder, id] };
-  // the app leaves out a chapter this list names (app/saving.js), so it must not stay there
-  if (Array.isArray(b.removedChapters)) {
-    const left = b.removedChapters.filter((c) => c !== id);
+  if (!isObject(b) || !Array.isArray(b.chapterOrder)) return null;
+  const { chapterOrder, removedChapters } = b;
+  const add = ids.filter((id) => !chapterOrder.includes(id)).sort();
+  if (!add.length) return null;
+  const out: Record<string, Json> = { ...b, chapterOrder: [...chapterOrder, ...add] };
+  // the app leaves out a chapter this list names (app/saving.js), so they must not stay there
+  if (Array.isArray(removedChapters)) {
+    const left = removedChapters.filter((c) => !add.includes(c as string));
     if (left.length) out.removedChapters = left; else delete out.removedChapters;
   }
   return bytesOf(out);
