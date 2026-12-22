@@ -2,8 +2,7 @@
 // can be counted by class.
 import { wordsIn, type Files, type ListFault, type ListFaultName, type Verdict } from './oracle.ts';
 
-/** What has been reported in one history, so each word is reported once. */
-/** `why`: how a word came to be taken off a disk, where a step knows. */
+/** What has been reported in one history, so each word is reported once. `why`: how a word came to be taken off a disk, where a step knows. */
 export interface Seen { violations: string[]; why?: ReadonlyMap<string, string>; lost: Set<string>; duplicated: Set<string> }
 
 interface Proposal { id: string; kind: string; anchor?: { exact?: string } }

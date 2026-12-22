@@ -1,6 +1,7 @@
 // Faults the open window's random steps found that are none of the twelve in round-four.test.ts,
 // each as a short script. As there, a test stays green while its fault is in the product and
-// goes red once it is fixed: `fails([...])` then becomes `clean(`. The twin has nothing of the
+// goes red once it is fixed: `fails([...])` then becomes `clean(`. The window itself is
+// lib/window.ts, written after app/*.js: a fix made there has to be made in it too. The twin has nothing of the
 // other device's in the way, and ends clean today.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
