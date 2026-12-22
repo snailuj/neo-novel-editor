@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createICloud, type ICloud } from './icloud.ts';
 import { createJsonFiles, type JsonFiles } from './json.ts';
 import { libName } from './names.ts';
+import { createUnsaved } from './unsaved.ts';
 import {
   StoreError,
   type BookMeta,
@@ -45,6 +46,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
   const { readJSON, writeJSON, writeFileDurable } = json;
 
   const libraryFile = path.join(root, 'library.json');
+  const unsaved = createUnsaved({ dir: path.join(root, 'Unsaved'), log });
   const bookDir = (bookId: string) => path.join(root, libName(bookId));
 
   // A brand-new library starts with one empty shelf. A library.json that has gone missing
@@ -473,21 +475,18 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         }
       }
       writeFileDurable(file, html);
+      unsaved.landed(bookId, chapterId, html);
       return true;
     },
 
-    // Words the window could not save (the chapter file is locked, or still in iCloud), kept
-    // when the writer leaves so they outlast the window. Outside the book's folder, because
-    // that is where the save failed, and a new file each time, so no keep replaces another.
+    // Words the window could not confirm as saved (the chapter file is locked, or the save
+    // was still on its way), kept when the writer leaves so they outlast the window. Outside
+    // the book's folder, because that is where the save failed.
     async keepUnsaved(bookId, chapterId, html) {
-      const name = `${libName(bookId)}-${libName(chapterId)}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      const dir = path.join(root, 'Unsaved');
-      fs.mkdirSync(dir, { recursive: true });
-      let file = path.join(dir, name + '.html');
-      for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${name}-${n}.html`);
-      writeFileDurable(file, html);
-      log('kept unsaved', `${bookId}/${chapterId} -> ${path.basename(file)}`);
-      return 'Unsaved/' + path.basename(file);
+      let onDisk: string | null = null;
+      try { onDisk = fs.readFileSync(chapterFile(bookId, chapterId), 'utf8'); } catch { /* unreadable or gone: keep */ }
+      if (onDisk === html) return null;
+      return unsaved.keep(bookId, chapterId, html);
     },
 
     async deleteChapter(bookId, chapterId) {
