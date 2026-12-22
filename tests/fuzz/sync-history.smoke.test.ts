@@ -21,6 +21,10 @@ test('seeds 1 to 5 run to their final settle, and between them reach clashes and
   assert.ok(total('merged') > 0, 'no stale send was merged by the server');
   assert.ok(total('stale') > 0, 'no stale send was refused');
   assert.ok(total('crashes') > 0, 'no history crashed a device');
+  assert.ok(total('chapterAdds') > 0 && total('chapterDeletes') > 0, 'no device changed a book\'s chapters');
+  assert.ok(total('addsWhileMoved') + total('deletesAfterLostSave') + total('undoneAdds') > 0, 'no two changes of one list met');
+  assert.ok(total('walled') > 0, 'no send met a wall');
+  assert.ok(total('crashesWithLockedCopy') + total('crashesWithUnsavedCopy') > 0, 'no device stopped before its index was saved');
 });
 
 test('a seed gives the same steps each time, and another seed gives others', async () => {

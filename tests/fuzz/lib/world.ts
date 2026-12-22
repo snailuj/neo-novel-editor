@@ -50,6 +50,10 @@ const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ (?:was refused by
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
 
+/** A device's own line about a write the harness failed, or about the file it walled off. */
+const askedFor = (link: Link, message: string): boolean =>
+  message.includes('harness: injected') || (link.wall !== null && message.startsWith(`${link.wall.path} `));
+
 /** Each write the server tells its history of is the asking device's. */
 function creditWrites({ history }: OpenLibrary, written: WriteRecord): void {
   const wrote = history.wrote.bind(history);
@@ -232,8 +236,7 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
         if (copy) kept.push(copy);
       }
       const message = detail instanceof Error ? detail.message : String(detail);
-      // the device's own line about a write the harness failed
-      if (!expected(source, message) && !message.includes('harness: injected')) problems.push(`device ${name} logged ${source}: ${message}`);
+      if (!expected(source, message) && !askedFor(link, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
     const heard = (): Remote => { const r = real(); return saveIds ? r : { ...r, put: (p, bytes, base) => r.put(p, bytes, base) }; };
     const remote = faultyRemote(heard, link, tally);
