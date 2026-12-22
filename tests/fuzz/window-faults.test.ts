@@ -92,6 +92,35 @@ for (const [name, does] of acts) {
     } }), null));
 }
 
+/** B's window does something and A splits another chapter; B's device has the split, and its window has not looked when it undoes, or has. */
+const undoesUnlooked = ({ looks, splits: does }: { looks: boolean; splits: boolean }): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. B has a book open that A has too');
+  const [first] = await sharedBook(run, A, 'book-a', 2);
+  await adds(run, A, first);
+  await adds(run, A, first);
+  await rest(run);
+  const w = reopen(run, B, 'book-a')!;
+  await deleteChapter(w, last(w));
+  await typeIn(w, last(w), `${w.pages.get(last(w))!}<p>${mintFor(run, 'B')()}</p>`);
+  detail(run, 'B deletes the last chapter, and types in the first');
+  await rest(run);
+  const theirs = reopen(run, A, 'book-a')!;
+  if (does) await splits(theirs);
+  await tick(run, A);
+  await tick(run, B);
+  if (looks) await look(w);
+  if (w.undo.length) { await undo(w); detail(run, 'B takes its delete back'); }
+  await settle(run);
+};
+// app/undo.js:235 saves every chapter of the book, and one the action left alone goes down as the window last had it, over the shorter page
+test('Undo-Writes-Old-Pages: a window that has not looked undoes something else, and the chapter the other device split is whole again beside its second half', limit, () =>
+  fails(['Doubled-Words'], undoesUnlooked({ looks: false, splits: true }), null));
+test('twin: the window has looked, or nothing was split', limit, async () => {
+  await clean(undoesUnlooked({ looks: true, splits: true }), null);
+  await clean(undoesUnlooked({ looks: false, splits: false }), null);
+});
+
 test('Split-Of-A-Changed-Chapter-Doubles, a known limit: the other device has written in the chapter that is split, heard of or not', limit, async () => {
   for (const pulled of [true, false]) await limited(SPLIT, story({ theirs: typesIn(-1), pulled, mine: splits }));
 });

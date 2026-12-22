@@ -13,7 +13,7 @@ import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';
 import { opened, splits, types } from './steps-undo.ts';
-import { deleteChapter, footnoteOut, introduce, look, mergeUp, savePlace, stick, undo, type Win } from './window.ts';
+import { deleteChapter, footnoteOut, introduce, look, mergeUp, savePlace, stick, undo, windowOn, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 export interface TriesStep {
@@ -170,7 +170,9 @@ async function firstFetchFails(run: Run, { d, other, book, o, fails }: Meeting):
   // without this the page as it was before the split holds every word, and a look puts that in Darlings
   if (o.fresh ?? run.rng.chance(0.8)) await types(theirs, made);
   const p = chapterPath(book, made);
-  const w = await windowHere(run, d, book);
+  // open since before the split: a window that opens on a list naming a chapter with no file refuses to delete it
+  const w = windowOn(run, d, book)!;
+  await look(w);
   await tick(run, other);
   const met = run.world.tally.walled;
   const status = run.rng.pick([403, 500, 503] as const);
@@ -188,11 +190,6 @@ async function firstFetchFails(run: Run, { d, other, book, o, fails }: Meeting):
   if (fails && run.world.tally.walled === met) return false;
   run.events[({ delete: 'emptyThenDelete', type: 'emptyThenType', merge: 'emptyThenMerge', leave: 'emptyThenLeave' } as const)[does]] += 1;
   return true;
-}
-async function windowHere(run: Run, d: Device, book: BookId): Promise<Win> {
-  const w = run.windows.get(`${d.name}/${book}`)!;
-  await look(w);
-  return w;
 }
 async function withEmpty(w: Win, id: string, does: Does): Promise<void> {
   const { run, d } = w;
