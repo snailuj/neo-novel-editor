@@ -49,7 +49,7 @@ interface Library extends TablesRun {
   paths: ReadonlySet<string>;
   /** The notes that may be rows, with their properties as the run leaves them. */
   rows: Map<string, Frontmatter>;
-  /** Each file as this run first read it. */
+  /** Each file as this run first read it; an edited note's, once written, as it will be. */
   held: Map<string, string>;
 }
 
@@ -453,7 +453,11 @@ export function refresh(run: TablesRun): { lines: string[]; dirty: boolean } {
   findings.push(...merged.findings);
   const { after, lines } = predict(lib, merged.edits, findings);
   if (!run.check) writeNotes(lib, after, merged.edits, findings);
-  for (const [rel, text] of after) if (lib.rows.has(rel)) lib.rows.set(rel, noteProperties(text));
+  // the tables are rendered from what each note will hold: its properties, and where its topic links lead
+  for (const [rel, text] of after) {
+    lib.held.set(rel, text);
+    if (lib.rows.has(rel)) lib.rows.set(rel, noteProperties(text));
+  }
   const stale: string[] = [];
   let written = 0;
   for (const host of hosts) written += writeHost(lib, host, after.get(host.rel) ?? lib.held.get(host.rel)!, merged.edits, findings, stale);

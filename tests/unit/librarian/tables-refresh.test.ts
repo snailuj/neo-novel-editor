@@ -589,3 +589,17 @@ test('a topic the note already holds with words stands in the way of no other', 
   assert.deepEqual(lib.run(), { lines: [], dirty: false });
   assert.ok(lib.get(EBB).includes('<meta name="topics" content="[[Sluice|the old one]]">\n<meta name="topics" content="[[Nobody]]">'), lib.get(EBB));
 });
+
+test('a topic changed in a table is shown as its note will hold it, by the same run', () => {
+  const spring = (side: string) => `<a href="../lore/${side}/Spring.html">Spring</a>`;
+  const note = ['<!doctype html>', '<meta name="type" content="writing">', '<meta name="project" content="tide">', '<meta name="draft_status" content="updraft">',
+    '<link rel="topic" href="../lore/neaps/Spring.html">', '<body>', '<p>Salt.</p>', '</body>', ''].join('\n');
+  const lib = library({ [HUB]: hub(region()), [EBB]: note, 'lore/neaps/Spring.html': html({ type: 'lore' }), 'lore/tides/Spring.html': html({ type: 'lore' }) });
+  lib.run();
+  lib.commit();
+  lib.edit(HUB, spring('neaps'), '[[lore/tides/Spring]]');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.ok(lib.get(EBB).includes('<link rel="topic" href="../lore/tides/Spring.html">'), lib.get(EBB));
+  assert.equal(blockOf(lib.get(HUB)), table(row('Ebb', 'updraft', spring('tides'))));
+  assert.deepEqual(lib.run(true), { lines: [], dirty: false });
+});
