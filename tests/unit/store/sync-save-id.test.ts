@@ -24,7 +24,8 @@ type Fault = 'drop' | 'lost' | { landed: boolean; status: number; body: string }
  * `ids: false` one from before, which ignores the header and answers without `sent`.
  * It merges a stale save with an id by putting its text after the server's.
  */
-async function server(t: Cleanup, { ids }: { ids: boolean }) {
+async function server(t: Cleanup, options: { ids: boolean }) {
+  let { ids } = options;
   const { tree } = await openTestTree(tempHoard(t));
   const files = createServer(tree, { log: () => {} });
   const known = new Map<string, { base: string | null; sent: string }>();
@@ -78,6 +79,8 @@ async function server(t: Cleanup, { ids }: { ids: boolean }) {
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, tree, puts, faults, always, control, read,
     /** Another device's write. */
     async other(p: string, text: string) { const now = versionOf(p); await tree.put(p, Buffer.from(text), now === null ? { ifNoneMatch: '*' } : { ifMatch: now }); },
+    /** From now on it is a server from before save ids. */
+    forgetIds() { ids = false; },
     async remove(p: string) { await tree.remove(p, versionOf(p)!); },
   };
 }
@@ -355,4 +358,37 @@ test('a new file whose request was lost goes up even if another device deleted t
   await d.sync.push(); await d.sync.push(); await d.sync.push(); await d.sync.tick();
   assert.deepEqual([await s.read('c.html'), d.read('c.html')], ['mine', 'mine']);
   settled(d);
+});
+
+test('a repeat that is the first call to a server from before save ids does not go over what another device put back', async (t) => {
+  const s = await server(t, { ids: true });
+  const d = copy(t, s.url);
+  await d.write('c.html', 'one KEEP'); await d.sync.tick();
+  s.faults.push('lost');
+  await d.write('c.html', 'one'); await d.sync.push();
+  s.forgetIds();
+  await s.other('c.html', 'one KEEP');
+  await d.sync.tick();
+  assert.equal(await s.read('c.html'), 'one KEEP');
+  assert.equal(d.read('c.html'), 'one KEEP');
+});
+
+test('a chapter put back here is sent again when the repeat of its save finds the file gone; one taken out there goes', async (t) => {
+  for (const putBack of [true, false]) {
+    const s = await server(t, { ids: true });
+    const d = copy(t, s.url);
+    const [book, c2] = ['book-a/book.json', 'book-a/chapters/c2.html'];
+    const list = (chapterOrder: string[], more = {}) => JSON.stringify({ id: 'book-a', chapterOrder, ...more });
+    await d.write(book, list(['c1', 'c2'])); await d.write('book-a/chapters/c1.html', '1'); await d.write(c2, '2'); await d.sync.tick();
+    await d.write(c2, '2 more'); s.faults.push('lost'); await d.sync.push();
+    await s.other(book, list(['c1'], { removedChapters: ['c2'] })); await s.remove(c2);
+    // put back here: this device had seen it taken out and named it again
+    if (putBack) await d.write(book, list(['c1', 'c2'], { title: 'T' }));
+    if (putBack) await s.other(book, list(['c1', 'c2']));
+    await d.sync.tick(); await d.sync.tick(); await d.sync.tick();
+    assert.equal(await s.read(c2), putBack ? '2 more' : null);
+    assert.equal(d.read(c2), putBack ? '2 more' : null);
+    assert.deepEqual(JSON.parse(d.read(book)!).chapterOrder, putBack ? ['c1', 'c2'] : ['c1']);
+    settled(d);
+  }
 });

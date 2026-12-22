@@ -579,9 +579,10 @@ ipcMain.handle('book:duplicate', (_e, bookId, title) => libraryStore().duplicate
 ipcMain.handle('library:listBooks', () => libraryStore().listBooks());
 ipcMain.handle('book:readMeta', (_e, bookId) => libraryStore().readBookMeta(bookId));
 // `known` is every chapter the window holds or has held: an answer of { unseen } means
-// nothing was written and the window must take those chapters in first
-ipcMain.handle('book:writeMeta', async (_e, bookId, meta, known) => {
-  const out = await libraryStore().writeBookMeta(bookId, meta, known);
+// nothing was written and the window must take those chapters in first. `taken` is the book.json
+// a window with the book open last took in: what another device changed since is kept
+ipcMain.handle('book:writeMeta', async (_e, bookId, meta, known, taken) => {
+  const out = await libraryStore().writeBookMeta(bookId, meta, known, taken);
   if (typeof out === 'string') plugins.afterWrite('meta', bookId, 'book');
   return out;
 });
@@ -596,7 +597,7 @@ ipcMain.handle('chapter:write', async (_e, bookId, chapterId, html, expected) =>
   }
   return out;
 });
-ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => libraryStore().deleteChapter(bookId, chapterId));
+ipcMain.handle('chapter:delete', (_e, bookId, chapterId, seen) => libraryStore().deleteChapter(bookId, chapterId, seen));
 // Words the window could not confirm as saved, as it closes or goes back to the shelf.
 // Synchronous, because a closing window does not wait for a promise. The answer says where
 // they went: { where: 'library' | 'app', file }, { saved: true } when the chapter file

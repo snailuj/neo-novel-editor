@@ -1,3 +1,5 @@
+import { blobId } from './blob.ts';
+
 // The hoard API's file routes, as the device uses them (contract: hoard-api-stage-briefs.md).
 // Every answer the contract allows comes back as a value; a server that cannot be reached, or
 // that fails in a way a retry may cure (5xx), throws SyncOffline so the caller tries later.
@@ -8,9 +10,9 @@ export interface Refused { ok: false; status: number; code: string; version?: st
 /**
  * `merged`: the save is in, but the server's file is not the bytes sent: it merged them with its copy
  * (Clashes-Merge-By-Paragraph), or this is a repeat and the file changed since. `version` null, only
- * then: the save went in and the file is gone since. `knowsIds`: the server tells a repeat by its id.
+ * then: the save went in and the file is gone since.
  */
-export type PutResult = ({ ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true }) & { knowsIds?: true } | Refused;
+export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
 export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
 
@@ -37,7 +39,7 @@ export interface Remote {
 }
 
 export class SyncOffline extends Error {
-  /** The server says it refuses every file for now, not this one. */
+  /** The answer was about every file for now, not this one. */
   readonly whole: boolean;
   constructor(message: string, { whole = false, ...options }: { cause?: unknown; whole?: boolean } = {}) {
     super(message, options);
@@ -73,6 +75,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err });
     }
+    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
       // the library is held as a whole while the server's git is stuck: no other file will do better
@@ -116,8 +119,10 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       // only the library server's own word that the file is gone: a proxy's 404 page is no reason to delete it here
       if (res.status === 404 && (await refused(res)).code === 'not_found') return null;
       if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
-      const version = (res.headers.get('etag') ?? '').replace(/^"|"$/g, '');
-      return { bytes: new Uint8Array(await res.arrayBuffer()), version };
+      const version = (res.headers.get('etag') ?? '').replace(/^(W\/)?"|"$/g, ''); // a proxy that packs the answer weakens the tag
+      const bytes = new Uint8Array(await res.arrayBuffer().catch((err) => { throw new SyncOffline(`GET ${p}: cut off`, { cause: err }); }));
+      if (blobId(bytes) !== version) throw new SyncOffline(`GET ${p}: not the bytes of the version it names`);
+      return { bytes, version };
     },
     async put(p, bytes, baseVersion, key) {
       const res = await call('PUT', filePath(p), {
@@ -126,10 +131,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) return refused(res);
       const body = await json(res);
-      const knowsIds = typeof body?.sent === 'string' ? { knowsIds: true as const } : {};
-      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true, ...knowsIds };
+      if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true };
       if (typeof body?.seq !== 'number' || typeof body.version !== 'string') throw new SyncOffline(`PUT ${p}: a ${res.status} that is not the library server's answer`);
-      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}), ...knowsIds };
+      return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}) };
     },
     async op(channel, payload, key) {
       const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {

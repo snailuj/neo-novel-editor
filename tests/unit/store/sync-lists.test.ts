@@ -295,3 +295,75 @@ test('a fetch that fails once is not logged as a problem; one that keeps failing
   await b.sync.pull();
   assert.equal(b.read(chapter('c1')), '<p>new</p>');
 });
+
+// Rule: a chapter its list names as taken out stays out, file or no file, unless someone wrote in it since.
+test('a chapter taken off the list whose file is left behind stays off', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1', 'c2']);
+  await a.write(chapter('new'), '<p>split off</p>'); await a.write(BOOK, book(['c1', 'new', 'c2']));
+  await settle(a, b);
+  await a.write(BOOK, book(['c1', 'c2'], { removedChapters: ['new'] })); // an undone split leaves the file
+  await settle(a, b);
+  for (let i = 0; i < 2; i += 1) { clock.at += 11 * 60_000; await settle(a, b); }
+  for (const d of [a, b]) {
+    assert.deepEqual(order(d), ['c1', 'c2']);
+    assert.equal(d.read(chapter('new')), '<p>split off</p>', 'its file is not touched');
+  }
+});
+
+test('words written in a chapter while another device took it off the list bring it back', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await b.write(chapter('c2'), '<p>c2 and more of b</p>');
+  await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] })); // the file is left
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+  assert.match(a.read(chapter('c2'))!, /more of b/);
+});
+
+test('words written in a chapter whose delete was just pulled bring it back', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await settle(a, b);
+  assert.equal(b.read(chapter('c2')), null);
+  await b.write(chapter('c2'), '<p>typed on a page still open</p>');
+  await settle(b, a);
+  agreed(a, b);
+  assert.deepEqual(order(a), ['c1', 'c2']);
+});
+
+test('a chapter put back, then taken off again before the next pull, stays off', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await settle(a, b);
+  await a.write(chapter('c2'), '<p>c2</p>'); await a.write(BOOK, book(['c1', 'c2'])); // undo
+  await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] })); // redo
+  await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+  assert.deepEqual([order(a), order(b)], [['c1'], ['c1']]);
+});
+
+test('words sent over a delete elsewhere bring the chapter back, though this list is written again before it hears of the delete', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(b, ['c1'], 'c2'); await b.sync.tick();
+  await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+  a.faults.push({ kind: 'drop', call: 'changes' });
+  await a.sync.tick(); // the words go up as a new file; the pull is cut off
+  await a.write(BOOK, book(['c1', 'c2'], { lastPosition: { chapterId: 'c2' } })); // the window's place, saved as always
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+});
+
+test('a chapter taken out while its own save is on the way is in the list again if the other device had written in it', async (t) => {
+  for (const by of ['the app', 'another program'] as const) {
+    const { a, b } = await pair(t, ['c1', 'c2']);
+    await b.write(chapter('c2'), '<p>c2 and more of b</p>'); await b.sync.tick();
+    await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+    a.faults.push({ kind: 'during', call: 'put', path: chapter('c2'), run: async () => {
+      if (by === 'the app') { await drop(a, ['c1'], 'c2'); return; }
+      fs.writeFileSync(path.join(a.root, BOOK), book(['c1'], { removedChapters: ['c2'] }));
+      fs.rmSync(path.join(a.root, chapter('c2')));
+    } });
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2'], by);
+    assert.match(b.read(chapter('c2'))!, /more of b/);
+  }
+});

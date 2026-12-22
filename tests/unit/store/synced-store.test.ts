@@ -245,3 +245,89 @@ for (const ending of ['accepted', 'clash'] as const) {
     await again.stop();
   });
 }
+
+// Rule: a book.json write from an open window never undoes what another device changed since the window took the book in, looked at or not.
+async function openBook(chapterOrder: string[]) {
+  const { h, sync, store } = synced();
+  await store.open();
+  const { id } = await store.createBook({ title: 'A Book' });
+  await store.writeBookMeta(id, { ...(await store.readBookMeta(id))!, chapterOrder });
+  const book = (await store.readBookMeta(id))!;
+  const disk = () => JSON.parse(h.read(id, 'book.json')) as Record<string, unknown> & { chapterOrder: string[] };
+  const pulled = (change: (m: ReturnType<typeof disk>) => object) => h.write([id, 'book.json'], JSON.stringify({ ...disk(), ...change(disk()) }));
+  return { h, id, sync, store, book, disk, pulled, taken: { key: 'open-1', text: JSON.stringify(book) } };
+}
+
+test('a window that still lists a chapter another device deleted does not put it back', async () => {
+  const { id, store, book, disk, pulled, taken, sync } = await openBook(['c1', 'c2', 'c3']);
+  await store.writeBookMeta(id, { ...book, lastPosition: { chapterId: 'c1' } }, ['c1', 'c2', 'c3'], taken);
+  pulled(() => ({ chapterOrder: ['c1', 'c3'], removedChapters: ['c2'], title: 'Renamed there', lastPosition: { chapterId: 'c3' } }));
+  await store.readBookMeta(id); // a look at the disk, whose answer the window has not taken in yet
+  for (const pIdx of [1, 2]) {
+    await store.writeBookMeta(id, { ...book, lastPosition: { chapterId: 'c1', pIdx } }, ['c1', 'c2', 'c3'], taken);
+    const now = disk();
+    assert.deepEqual([now.chapterOrder, now.removedChapters, now.title], [['c1', 'c3'], ['c2'], 'Renamed there']);
+    assert.deepEqual(now.lastPosition, { chapterId: 'c1', pIdx }, 'its own place is saved');
+  }
+  assert.deepEqual(sync.clashes(), [], 'a place in the book is no clash');
+});
+
+test('a chapter the window itself added, moved or took out is as the window has it', async () => {
+  const { id, store, book, disk, pulled, taken } = await openBook(['c1', 'c2', 'c3']);
+  pulled(() => ({ title: 'Renamed there' }));
+  await store.writeBookMeta(id, { ...book, chapterOrder: ['c3', 'c1', 'new'], removedChapters: ['c2'] }, undefined, taken);
+  assert.deepEqual([disk().chapterOrder, disk().removedChapters, disk().title], [['c3', 'c1', 'new'], ['c2'], 'Renamed there']);
+  // and an undo of its own delete stands, against the file it wrote itself
+  await store.writeBookMeta(id, { ...book, chapterOrder: ['c1', 'c2', 'c3'] }, undefined, taken);
+  assert.deepEqual([disk().chapterOrder, disk().removedChapters], [['c1', 'c2', 'c3'], undefined]);
+});
+
+test('once the window has taken the other device\'s list in, a chapter it puts back is back', async () => {
+  const { id, store, book, disk, pulled, taken } = await openBook(['c1', 'c2']);
+  await store.writeBookMeta(id, book, undefined, taken);
+  pulled(() => ({ chapterOrder: ['c1'], removedChapters: ['c2'] }));
+  const now = (await store.readBookMeta(id))!;
+  await store.writeBookMeta(id, { ...now, chapterOrder: ['c1', 'c2'], removedChapters: undefined }, undefined, { key: 'open-2', text: JSON.stringify(now) });
+  assert.deepEqual([disk().chapterOrder, disk().removedChapters], [['c1', 'c2'], undefined]);
+});
+
+test('a chapter another device added is still handed to the window first', async () => {
+  const { id, store, book, disk, pulled, taken, sync } = await openBook(['c1']);
+  pulled(() => ({ chapterOrder: ['c1', 'theirs'], title: 'There' }));
+  assert.deepEqual(await store.writeBookMeta(id, { ...book, title: 'Here' }, ['c1'], taken), { unseen: ['theirs'] });
+  assert.equal(disk().title, 'There');
+  assert.deepEqual(sync.clashes(), []);
+});
+
+test('two titles given to one book on two devices: the window\'s stands and the other is kept aside, once', async () => {
+  const { id, store, book, disk, pulled, taken, sync } = await openBook(['c1']);
+  pulled(() => ({ title: 'There' }));
+  for (let i = 0; i < 3; i += 1) await store.writeBookMeta(id, { ...book, title: 'Here' }, ['c1'], taken);
+  assert.equal(disk().title, 'Here');
+  assert.equal(sync.clashes().length, 1);
+});
+
+// Rule: a delete takes away what the window saw of a chapter; words that reached the file since are kept aside first.
+test('a chapter deleted with words in its file the window never saw leaves them in a clash copy', async () => {
+  const { h, sync, store } = synced();
+  await store.open();
+  const { id } = await store.createBook({ title: 'A Book' });
+  await store.writeChapter(id, 'c2', '<p>seen</p>');
+  h.write([id, 'chapters', 'c2.html'], '<p>seen, and more of b</p>'); // a pull brings them in
+  await store.deleteChapter(id, 'c2', ['<p>seen</p>']);
+  assert.equal(fs.existsSync(h.at(id, 'chapters', 'c2.html')), false, 'the delete stands');
+  const kept = sync.clashes().map((c) => [c.path, fs.readFileSync(h.at(...c.kept!.split('/')), 'utf8')]);
+  assert.deepEqual(kept, [[`${id}/chapters/c2.html`, '<p>seen, and more of b</p>']]);
+});
+
+test('a chapter deleted as the window saw it, or with no words in it, leaves no copy', async () => {
+  const { sync, store } = synced();
+  await store.open();
+  const { id } = await store.createBook({ title: 'A Book' });
+  await store.writeChapter(id, 'c1', '<p>one</p>');
+  await store.writeChapter(id, 'c2', '<p><br></p>');
+  await store.deleteChapter(id, 'c1', ['<p>before</p>', '<p>one</p>']);
+  await store.deleteChapter(id, 'c2', []);
+  await store.deleteChapter(id, 'never-there', []);
+  assert.deepEqual(sync.clashes(), []);
+});

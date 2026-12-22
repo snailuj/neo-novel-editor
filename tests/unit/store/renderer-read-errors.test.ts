@@ -111,7 +111,7 @@ function windowFor(store: FsStore, bookId: string) {
   });
   // the window's state, and the code under test
   vm.runInContext(`
-    let book = null, chapterHTML = {}, savedHTML = {}, savedMetaSig = '', knownChapters = new Set(), savedOrder = [], diskStamps = {}, writing = {};
+    let book = null, chapterHTML = {}, savedHTML = {}, savedMetaSig = '', knownChapters = new Set(), savedOrder = [], tookMeta = () => {}, diskStamps = {}, writing = {};
     let stickies = [], darlings = [], wordCache = {}, saveTimers = {}, sidecarPending = {}, sidecarBase = {}, daySeen = null, auxDirty = false;
     const metaSig = (b) => JSON.stringify(b.chapterOrder);
     const todayStr = () => '2026-11-19';
