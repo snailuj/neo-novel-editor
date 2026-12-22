@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { inboxCommands } from './cli-inbox.ts';
 import { loadManifest, manifestCommands } from './cli-manifest.ts';
 import { propertyCommands } from './cli-props.ts';
 import { tableCommands } from './cli-tables.ts';
@@ -59,7 +60,7 @@ const SPECS: Record<string, Spec> = {
 };
 
 /** The commands that came after the first eight, by name; one with two words is two arguments. */
-const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands, ...manifestCommands };
+const COMMANDS: Record<string, Command> = { ...propertyCommands, ...tableCommands, ...manifestCommands, ...inboxCommands };
 
 const USAGE = `usage: librarian {${[...Object.keys(SPECS), ...Object.keys(COMMANDS)].join(',')}} [--vault DIR] [--scheme FILE]`;
 
