@@ -46,7 +46,9 @@ test('a notes file is edited by line, and a missing file is created with new wor
   for (const m of made) if (m.after) assert.match(m.after, /^(?:[^<\n]+\n)+$/, m.name);
   assertNewWordsAreMinted('wA1b\nwA2c\n', made);
   for (const p of ['notes.md', 'wiki/Harbour.html', 'library.json']) {
-    for (const m of sample(p, null)) {
+    const created = sample(p, null);
+    assertNewWordsAreMinted('', created);
+    for (const m of created) {
       assert.equal(m.kind, 'create');
       assert.ok(m.minted.length > 0 && m.minted.every((word) => m.after!.includes(word)), p);
     }
