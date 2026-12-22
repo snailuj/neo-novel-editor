@@ -18,6 +18,8 @@ export interface TreeOptions {
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Runs in the queue ahead of every step, which does not run if it throws; a test fails it. */
+  beforeStep?: () => Promise<void>;
   /** Looks at the disk for rescan; a test folds case as NTFS and APFS do. */
   disk?: Disk;
   /** Called after every accepted put, delete and move, and once for the changes reconcile found, with the writing device. */
@@ -213,7 +215,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     // The job holding the tree is the only writer now; queueing behind itself would never run.
     if (insideHold()) return job();
     for (const p of paths) busy.set(p, (busy.get(p) ?? 0) + 1);
-    const result = tail.then(job);
+    const result = tail.then(async () => { await options.beforeStep?.(); return job(); });
     tail = result.then(() => {}, () => {});
     const release = () => { for (const p of paths) { const n = (busy.get(p) ?? 1) - 1; if (n === 0) busy.delete(p); else busy.set(p, n); } };
     result.then(release, release);
@@ -457,11 +459,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           return await holder.run(hold, () => job({ rescan: rescanNow }));
         } finally {
           hold.active = false;
-          exclusives -= 1;
         }
       };
       // A hold asked for from inside a hold is part of it: it runs now, as the holder's writes do.
-      return insideHold() ? run() : enqueue([], run);
+      // Lowered out here, since the job never runs when the step ahead of it in the queue throws.
+      return (insideHold() ? run() : enqueue([], run)).finally(() => { exclusives -= 1; });
     },
 
     version: (p) => index.get(p)?.version ?? null,
