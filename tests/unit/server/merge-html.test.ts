@@ -69,3 +69,20 @@ test('bytes of untouched paragraphs survive whole, and suggestions read the offl
   assert.equal(r.suggestions[0].proposed, 'Two, naïve 😀.');
   assert.equal(r.suggestions[0].anchor.prefix, 'Café ☕ 😀.\n');
 });
+
+test('an offline change to words outside any paragraph that clashes cannot be kept, so it is counted, not dropped', () => {
+  const heading = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One.</p>', '<h2>Title, offline</h2><p>One.</p>');
+  assert.equal(heading.unanchored, 1, 'a heading');
+  const list = merge('<p>One.</p><ul><li>x</li></ul>', '<p>One.</p><ul><li>x, server</li></ul>', '<p>One.</p><ul><li>x, offline</li></ul>');
+  assert.equal(list.unanchored, 1, 'a list item riding on the paragraph before it');
+  const loose = merge('<p>One.</p>tail', '<p>One.</p>tail, server', '<p>One.</p>tail, offline');
+  assert.equal(loose.unanchored, 1, 'loose text');
+});
+
+test('a clash where the offline side left the words outside paragraphs alone, or matched the server, keeps no extra count', () => {
+  const r = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One, server.</p>', '<h2>Title</h2><p>One, offline.</p>');
+  assert.equal(r.unanchored, 0);
+  assert.deepEqual(r.suggestions.map((s) => [s.kind, s.proposed]), [['substitution', 'One, offline.']]);
+  const same = merge('<h2>Title</h2><p>One.</p>', '<h2>Title, both</h2><p>One, server.</p>', '<h2>Title, both</h2><p>One, offline.</p>');
+  assert.equal(same.unanchored, 0);
+});

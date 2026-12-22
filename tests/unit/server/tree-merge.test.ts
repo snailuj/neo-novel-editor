@@ -130,3 +130,11 @@ test('over HTTP a merged PUT answers 200 with merged, kept and the new ETag, and
   assert.equal(stale.status, 412);
   assert.equal(stale.json.code, 'stale');
 });
+
+test('a clashing offline edit to a heading is refused as stale, never answered merged with nothing kept', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h, CH, '<h2>Title</h2><p>One.</p>', '<h2>Title, server</h2><p>One.</p>');
+  await refused(tree.put(CH, Buffer.from('<h2>Title, offline</h2><p>One.</p>'), { ifMatch: v0 }), 'stale', 412);
+  assert.equal(onDisk(h, CH), '<h2>Title, server</h2><p>One.</p>');
+  await tree.close();
+});
