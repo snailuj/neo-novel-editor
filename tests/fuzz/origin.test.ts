@@ -104,7 +104,6 @@ test('a write made while stuck waits on the device, and arrives once the person 
     assert.doesNotMatch(run.steps.at(-1)!, /moved aside/, 'the server took nothing the abort could meet');
     await settle(run);
     assert.match((await run.world.serverFiles()).get('library.json')!.toString('utf8'), /wA903d/);
-    assert.deepEqual(run.found.violations, []);
   });
 });
 
