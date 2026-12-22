@@ -140,10 +140,11 @@ export class MarkStore {
 
   async add(req: AddRequest, who: MarkWho): Promise<{ id: string; marks: Mark[] }> {
     const file = fileOf(this.#o.library(), req);
+    // Made once, outside the retries, so a re-run of the op makes the same id however many it met.
+    const id = this.#id('m');
     return this.#queued(file, () => this.#retrying(file, async () => {
       const { data, raw } = this.#load(file);
       const commit = this.#o.head ? await this.#o.head() : null;
-      const id = this.#id('m');
       // An id the store has seen is a re-run of an add that landed (see MarkStoreOptions.newId).
       if (data.marks.some((m) => m.id === id)) {
         this.#o.log('info', 'marks.add: the mark is there already, so the add is not made again', { file, id });
@@ -174,7 +175,8 @@ export class MarkStore {
   }
 
   async reply(req: ReplyRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => this.#reply(mark, { who, at: this.#now(), body: req.body }), 'reply');
+    const id = this.#id('e');
+    return this.#change(req, (mark) => this.#reply(mark, { id, who, at: this.#now(), body: req.body }), 'reply');
   }
 
   async setState(req: StateRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
@@ -186,12 +188,13 @@ export class MarkStore {
    * reviewer's reason as a comment in its thread, in one write.
    */
   async review(req: StateRequest, who: MarkWho, note?: string): Promise<{ marks: Mark[] }> {
+    const id = note === undefined ? null : this.#id('e');
     return this.#change(req, (mark) => {
       if (!isSuggestion(mark.kind)) throw new RangeError(`${req.markId} is a ${mark.kind}, not a suggestion`);
       const at = this.#now();
       // A mark already in the verdict's state is a re-run of a verdict that landed.
       const moved = mark.state === req.state ? mark : transition(mark, req.state, who, at);
-      return note === undefined ? moved : this.#reply(moved, { who, at, body: note });
+      return id === null || note === undefined ? moved : this.#reply(moved, { id, who, at, body: note });
     }, `review:${req.state}`);
   }
 
@@ -295,10 +298,12 @@ export class MarkStore {
     this.#o.wrote?.('.neo');
   }
 
-  /** A reply, unless the thread holds its id already: a re-run of a reply that landed. */
-  #reply(mark: Mark, entry: Omit<Parameters<typeof reply>[1], 'id'>): Mark {
-    const id = this.#id('e');
-    return mark.thread.some((e) => e.id === id) ? mark : reply(mark, { id, ...entry });
+  /**
+   * A reply, unless the thread holds its id already: a re-run of a reply that landed. The id
+   * is made by the caller before its retries, so each attempt and each re-run uses the same one.
+   */
+  #reply(mark: Mark, entry: Parameters<typeof reply>[1]): Mark {
+    return mark.thread.some((e) => e.id === entry.id) ? mark : reply(mark, entry);
   }
 
   #now(): string {
