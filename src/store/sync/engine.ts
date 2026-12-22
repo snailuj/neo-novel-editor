@@ -4,6 +4,7 @@ import { writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal } from './journal.ts';
+import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type Refused, type Remote } from './remote.ts';
 
@@ -419,6 +420,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     await lock(settle);
   }
 
+  /** The local file has every word of `server`; false when it is gone or cannot be read. */
+  function keepsWords(p: string, server: Uint8Array): boolean {
+    try { return !holdsMore(p, server, fs.readFileSync(localPath(root, p))); } catch { return false; }
+  }
+
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
@@ -449,18 +455,24 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           dirty();
         });
         trace('sync push', `sent ${p}`);
-      } else if (out.code === 'stale' && out.version && journal.sent(p, out.version) && !retried.has(p)) {
-        // the server holds a send of this device's whose reply was lost: not a clash, so send again on it
-        await lock(() => { if (files[p]) { files[p].version = out.version!; journal.seen(p, out.version!, 'send'); dirty(); } });
-        trace('sync push', `${p}: the server has this device's own earlier send; sending again on it`);
-        retried.add(p); tried.delete(p);
       } else if (out.code === 'stale' && out.version) {
         const got = await r.get(p);
-        await lock(() => {
-          if (got) serverWins(p, got, 'stale');
-          else if (files[p]) { files[p].version = null; dirty(); }
+        const again = await lock(() => {
+          if (!got) { if (files[p]) { files[p].version = null; dirty(); } return true; }
+          // The server holds bytes this device sent, so most likely a reply was lost and there is no
+          // clash. But a version names bytes, not a moment: another device may have changed them and
+          // put them back since. So the file goes up again on them only if it takes no words out.
+          if (files[p] && !retried.has(p) && journal.sent(p, got.version) && keepsWords(p, got.bytes)) {
+            files[p].version = got.version;
+            journal.seen(p, got.version, 'send');
+            dirty();
+            trace('sync push', `${p}: the server has this device's own earlier send; sending again on it`);
+            return true;
+          }
+          serverWins(p, got, 'stale');
+          return false;
         });
-        if (!got && !retried.has(p)) { retried.add(p); tried.delete(p); }
+        if (again && !retried.has(p)) { retried.add(p); tried.delete(p); }
       } else if (out.code === 'stale' || out.code === 'not_found') {
         // the server deleted it meanwhile: an edit outlives a delete, so send it again as new
         await lock(() => { if (files[p]) { files[p].version = null; dirty(); } });

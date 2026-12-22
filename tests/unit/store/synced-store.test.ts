@@ -222,11 +222,14 @@ for (const ending of ['accepted', 'clash'] as const) {
     const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, remote: putsOff });
     await again.tick();
     assert.ok(await real.get(copy), 'and after a restart');
+    let theirs: string | null = null;
     if (ending === 'clash') {
-      const theirs = (await real.get(chapter))!;
-      assert.ok((await real.put(chapter, Buffer.from('<p>from another device</p>'), theirs.version)).ok);
+      const out = await real.put(chapter, Buffer.from('<p>from another device</p>'), (await real.get(chapter))!.version);
+      assert.ok(out.ok);
+      theirs = out.version;
     }
-    again.setRemote(real);
+    // answered as stale here, since a server that merges (Clashes-Merge-By-Paragraph) could settle this one itself
+    again.setRemote(theirs === null ? real : { ...real, put: async (p, bytes, base) => (p === chapter ? { ok: false, status: 412, code: 'stale', version: theirs } : real.put(p, bytes, base)) });
     await again.tick();
     assert.deepEqual(again.pending(), []);
     if (ending === 'clash') {

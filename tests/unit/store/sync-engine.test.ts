@@ -655,11 +655,60 @@ test('an edit after a crash that lost a send\'s reply goes up with no clash', as
   assert.deepEqual(await serverFiles(client), { 'c.html': 'two' });
   const again = make(real);
   t.after(() => again.stop());
-  await again.write([''], () => fs.writeFileSync(file, 'three'));
+  await again.write([''], () => fs.writeFileSync(file, 'two three'));
   await again.tick();
   assert.deepEqual(again.clashes(), []);
-  assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
+  assert.deepEqual(await serverFiles(client), { 'c.html': 'two three' });
 });
+
+// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a send on that version may add to those bytes but never take words out of them.
+for (const [name, p, first, sent, removed, mine] of [
+  ['a page', 'c.html', '<p>first</p>', '<p>one restored</p>', '<p>one</p>', '<p>one</p><p>mine</p>'],
+  ['a JSON file', 'book.json', '{"title":"First"}', '{"title":"One","blurb":"Restored"}', '{"title":"One"}', '{"title":"One","note":"Mine"}'],
+]) {
+  for (const reply of ['lost', 'heard']) {
+    test(`words of ${name} another device restored to this device's own earlier send (its reply ${reply}) are not taken out again`, async (t) => {
+      const { client } = await startServer(t, tempHoard(t));
+      const { createRemote, SyncOffline } = await import('../../../src/store/sync/remote.ts');
+      const real = createRemote({ url: client.url, device: 'a' });
+      const a = device(t, client.url);
+      const b = device(t, client.url);
+      await a.write(p, first);
+      await a.sync.tick();
+      // the words go here while the send that has them is on its way, so the file never stops being pending
+      let once = false;
+      a.sync.setRemote(wrapped(real, { put: async (q, bytes, base) => {
+        if (once) throw new SyncOffline('no answer');
+        once = true;
+        const out = await real.put(q, bytes, base);
+        await a.write(p, mine);
+        if (reply === 'lost') throw new SyncOffline('reply lost');
+        return out;
+      } }));
+      await a.write(p, sent);
+      await a.sync.push();
+      assert.deepEqual(a.sync.pending(), [p]);
+      // there they go and come back
+      await b.sync.tick();
+      assert.equal(b.read(p), sent, 'the send had landed');
+      await b.write(p, removed);
+      await b.sync.tick();
+      await b.write(p, sent);
+      await b.sync.tick();
+      // after a heard reply the base is the restored version itself, so the first answer is made stale, as for an older send's
+      let stale = reply === 'heard';
+      a.sync.setRemote(wrapped(real, { put: async (q, bytes, base) => {
+        if (!stale) return real.put(q, bytes, base);
+        stale = false;
+        return { ok: false, status: 412, code: 'stale', version: (await real.get(q))!.version };
+      } }));
+      await a.sync.tick();
+      assert.match((await serverFiles(client))[p], /[Rr]estored/, 'the restored words stand on the server');
+      const kept = a.sync.clashes().map((c) => fs.readFileSync(path.join(a.root, ...c.kept!.split('/')), 'utf8'));
+      assert.deepEqual(kept, [mine], 'and what was written here is kept aside');
+    });
+  }
+}
 
 test('an edit after a crash between a pull\'s write and its version line goes up with no clash', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
