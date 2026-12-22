@@ -262,3 +262,33 @@ test('a crash at any step of a merged write never doubles or loses the offline w
   }
   assert.ok(seen.landed > 0 && seen.notLanded > 0, `the stops fell both before and after the file landed: ${JSON.stringify(seen)}`);
 });
+
+// Rule: merges into other files never push a file's own records out, and an ordinary write
+// rewrites none of them: each file's records are its own, outside the index.
+test('merges into other files neither evict a file\'s record nor ride on every write', async (t) => {
+  const h = tempHoard(t);
+  const writes: string[] = [];
+  const writeFile: WriteDurable = async (file, bytes) => { writes.push(path.basename(file)); return plainWrite(file, bytes); };
+  const { tree } = await openTestTree(h, undefined, { writeFile, mergesPerFile: 2 });
+  async function mergeInto(p: string, offline: string) {
+    const v0 = (await tree.put(p, Buffer.from(offline.replace('<p>Y.</p>', '')), NEW)).version;
+    await tree.put(p, Buffer.from(offline.replace('<p>Y.</p>', '<p>X.</p>')), { ifMatch: v0 });
+    assert.equal((await tree.put(p, Buffer.from(offline), { ifMatch: v0 })).merged, true);
+    return v0;
+  }
+  const offline = '<p>One.</p><p>Y.</p><p>Two.</p>';
+  const v0 = await mergeInto(CH, offline);
+  // Another device writes after the merge, so merging the retry again would add Y twice.
+  await tree.put(CH, Buffer.from('<p>One.</p><p>X.</p><p>Y.</p><p>Z.</p><p>Two.</p>'), { ifMatch: (await tree.read(CH)).version });
+  for (let i = 2; i <= 5; i += 1) await mergeInto(`book-b1/chapters/c${i}.html`, `<p>One.</p><p>Y.</p><p>Two, ${i}.</p>`);
+  const before = onDisk(h, CH);
+  const again = await tree.put(CH, Buffer.from(offline), { ifMatch: v0 });
+  assert.equal(again.merged, true);
+  assert.equal(onDisk(h, CH), before, 'the retry merged nothing again');
+  const state = JSON.parse(readFileSync(path.join(h.state, 'state.json'), 'utf8'));
+  assert.deepEqual(Object.keys(state).sort(), ['entries', 'epoch', 'format', 'seq'], 'the index holds no merge records');
+  writes.length = 0;
+  await tree.put('wiki/place.txt', Buffer.from('plain'), NEW);
+  assert.deepEqual(writes, ['place.txt', 'state.json'], 'an ordinary write writes the file and the index only');
+  await tree.close();
+});
