@@ -246,8 +246,9 @@ export class PageImport {
     if (pages.length === 0) return applied;
     const manifestFile = this.#abs('.neo/manifest.jsonl');
     const changesFile = this.#abs('.neo/changes.jsonl');
-    let records = existsSync(manifestFile) ? parseManifest(readFileSync(manifestFile, 'utf8')) : [];
-    const changesBefore = existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : '';
+    const logsRead = { manifest: existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : null, changes: existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : null };
+    let records = logsRead.manifest === null ? [] : parseManifest(logsRead.manifest);
+    const changesBefore = logsRead.changes ?? '';
     const base = this.#o.head ? await this.#o.head() : null;
     const at = this.#now();
 
@@ -258,14 +259,19 @@ export class PageImport {
       const dir = parseId(p.pageId).path.split('/').slice(0, -1).join('/');
       return idOf({ tree, path: checkPath(dir ? `${dir}/${p.name}.html` : `${p.name}.html`) });
     });
+    // What each file holds now (null: absent), so each write lands only over what was read
+    // and a device's write meanwhile is refused as StaleWrite, never written over.
+    const held = new Map<string, string | null>();
+    const read = (file: string): string | null => {
+      if (!held.has(file)) held.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
+      return held.get(file)!;
+    };
+    const write = async (file: string, text: string) => {
+      await this.#writer.write(file, text, read(file));
+      held.set(file, text);
+    };
     // what each page holds now, so an update is announced as a change from it
-    const was = ids.map((id) => {
-      try {
-        return readFileSync(this.#abs(id), 'utf8');
-      } catch {
-        return '';
-      }
-    });
+    const was = ids.map((id) => read(this.#abs(id)) ?? '');
     const sidecars = pages.map((page): HoardPageV1 => {
       const sidecar: HoardPageV1 = {
         version: 1,
@@ -301,10 +307,10 @@ export class PageImport {
       const file = this.#abs(ids[n]!);
       const now = this.#o.commit ? sha256(first[n]!) : existsSync(file) ? sha256(readFileSync(file)) : sha256(first[n]!);
       const provisional: HoardPageV1 = { ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: now };
-      await this.#writer.write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(provisional, null, 2)}\n`);
+      await write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(provisional, null, 2)}\n`);
     }
     if (this.#o.commit) {
-      for (const n of pages.keys()) await this.#writer.write(this.#abs(ids[n]!), first[n]!);
+      for (const n of pages.keys()) await write(this.#abs(ids[n]!), first[n]!);
       this.#o.wrote?.(tree);
       this.#o.wrote?.('.neo');
       await this.#o.commit('author');
@@ -313,10 +319,10 @@ export class PageImport {
     const missing = new Set<string>();
     for (const [n, page] of pages.entries()) {
       const id = ids[n]!;
-      await this.#writer.write(this.#abs(id), page.page.html);
+      await write(this.#abs(id), page.page.html);
       await this.#announce(id, was[n]!, page.page.html, ownerFromFrontmatter(page.page.frontmatter));
       // still provisional, now naming the page as it stands, until the logs are written too
-      await this.#writer.write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify({ ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED } }, null, 2)}\n`);
+      await write(this.#abs(this.#sidecarOf(id)), `${JSON.stringify({ ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED } }, null, 2)}\n`);
       const made = this.#marks(page.page, base, at);
       if (this.#o.marks) {
         // An update keeps every mark there and adds only the source's marks it lacks.
@@ -350,12 +356,14 @@ export class PageImport {
       (fresh ? applied.imported : applied.updated).push({ page: id, name: page.name });
     }
 
-    await this.#writer.write(manifestFile, records.map(serialiseRecord).join(''));
+    held.set(manifestFile, logsRead.manifest);
+    await write(manifestFile, records.map(serialiseRecord).join(''));
     for (const c of changes) if (!validateHoardChangeV1(c)) throw new TypeError(`pages.import: refusing to log a change: ${JSON.stringify(validateHoardChangeV1.errors)}`);
     const separator = changesBefore && !changesBefore.endsWith('\n') ? '\n' : '';
-    await this.#writer.write(changesFile, changesBefore + separator + changes.map((c) => `${JSON.stringify(c)}\n`).join(''));
+    held.set(changesFile, logsRead.changes);
+    await write(changesFile, changesBefore + separator + changes.map((c) => `${JSON.stringify(c)}\n`).join(''));
     // Only now is each page done: its sidecar names its source.
-    for (const n of pages.keys()) await this.#writer.write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(sidecars[n], null, 2)}\n`);
+    for (const n of pages.keys()) await write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify(sidecars[n], null, 2)}\n`);
 
     applied.missing = [...missing];
     this.#o.log('info', 'pages.import', {

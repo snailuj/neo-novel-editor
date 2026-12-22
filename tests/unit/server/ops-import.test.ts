@@ -179,6 +179,22 @@ const tabletPut = (s: Awaited<ReturnType<typeof started>>, p: string, text: stri
   return s.library.tree.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device: 'tablet' } : { ifMatch: version, device: 'tablet' });
 };
 
+// Rule Import-Never-Writes-Over-A-Device: each import write names the bytes it read, so a
+// device's write that lands between the import's read and its write is kept, and the import
+// stops with a 409 rather than writing over it.
+test('Import-Never-Writes-Over-A-Device: a page a device writes mid-import keeps the device\'s words', async (t) => {
+  const seen: string[] = [];
+  const s = await importerFor(t, async (change, s) => {
+    seen.push(change.page);
+    // Harbour's first, author-only text is already written; its full text is written after this
+    if (seen.length === 1) await tabletPut(s, 'wiki/Harbour.html', '<p>The tablet\'s harbour.</p>');
+  });
+  assert.equal(s.library.tree.version('wiki/Harbour.html'), null, 'the baseline: no Harbour page yet');
+  await assert.rejects(s.run(BOTH), (err: unknown) => (err as { code?: string }).code === 'import_stopped');
+  assert.deepEqual(seen, ['wiki/Field Notes.html'], 'the import stopped at Harbour');
+  assert.equal(readFileSync(path.join(s.lib, 'wiki', 'Harbour.html'), 'utf8'), '<p>The tablet\'s harbour.</p>');
+});
+
 // Rule Import-Commits-Only-What-Stands: the librarian's commit takes an imported file only
 // while the tree still holds what the import wrote; a device's later write waits for the
 // author's next commit.
