@@ -481,3 +481,26 @@ for (const name of ['darlings', 'stickies'] as const) {
   test(`Refused-List-Lost-At-Close: ${name} that the disk refuses are in no file once the window is closed`, limit, () => fails(['Lost-Words'], listRefusedAtClose(name, true), null));
   test(`twin: the disk takes ${name}`, limit, () => clean(listRefusedAtClose(name, false), null));
 }
+
+/** A types in a chapter, syncs, and deletes it; its list goes up and the line goes before the file's delete does. B has a list of its own to send then, or not. */
+const deletedAfterTyping = ({ typed, ownList }: { typed: boolean; ownList: boolean }): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  const p = (await sharedBook(run, A, 'book-a', 2)).at(-1)!;
+  if (typed) await adds(run, A, p);
+  await tick(run, A);
+  const w = reopen(run, A, 'book-a')!;
+  await deletes(w);
+  detail(run, `A deletes ${last(w)}`);
+  assert.equal(await tickLosing(run, A, 'drop-before', 'remove', p, false), true, 'the list went up, and the delete did not');
+  if (ownList) await addChapter(run, B, 'book-a');
+  await tick(run, B);
+  await settle(run);
+};
+// src/store/sync/engine.ts:406 takes the older edit for one made after the list let the chapter go: the cause of case 6, with a plain delete and no undo
+test('Deleted-After-Typing-Comes-Back: a chapter typed in, synced and deleted is listed again by a device with a list of its own to send', limit, () =>
+  fails(['Deleted-Chapter-Back'], deletedAfterTyping({ typed: true, ownList: true }), null));
+test('twin: nothing was typed in it, or the other device had no list to send', limit, async () => {
+  await clean(deletedAfterTyping({ typed: false, ownList: true }), null);
+  await clean(deletedAfterTyping({ typed: true, ownList: false }), null);
+});
