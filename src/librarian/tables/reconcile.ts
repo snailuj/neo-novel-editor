@@ -6,7 +6,7 @@ import { pageName } from '../links.ts';
 import { LIST_KEYS } from '../note-props.ts';
 import { PyDate } from '../py.ts';
 import { matches } from './query.ts';
-import { LIST_SEP } from './render.ts';
+import { LIST_SEP, UNATTRIBUTED, valueText } from './render.ts';
 import type { Spec } from './spec.ts';
 
 /** A table as read: the keys of its columns, and each row's page and words. */
@@ -49,6 +49,8 @@ export interface Region {
   base: Grid | null;
   /** The vault values its callout recorded, by `page\0key`. */
   baseVault: ReadonlyMap<string, string>;
+  /** The cells that run could not attribute, as it left them, by `page\0key`. */
+  unattributed: ReadonlyMap<string, string>;
 }
 
 export interface Reconciled {
@@ -81,12 +83,17 @@ function misalignment({ current, generated, spec }: Region): string[] {
   ];
 }
 
-/** What the last run held for one cell: the vault value its callout recorded, else its cell. */
-function lastWritten({ base, baseVault }: Region, page: string, key: string): string | null {
+/**
+ * What the last run held for one cell: the vault value its callout recorded, else its cell.
+ * A cell it could not attribute has none while it still reads as that run left it, or the
+ * next run would take words nobody typed for an edit and write them into the note.
+ */
+function lastWritten({ base, baseVault, unattributed }: Region, page: string, key: string, now: string): string | null {
   const column = base?.columns.indexOf(key) ?? -1;
   const row = column === -1 ? undefined : base!.rows.find((r) => r.page === page);
-  if (!row) return null;
-  return baseVault.get(`${page}\0${key}`) ?? baseVault.get(`${pageName(page)}\0${key}`) ?? row.cells[column]!;
+  const ids = [`${page}\0${key}`, `${pageName(page)}\0${key}`];
+  if (!row || ids.some((id) => unattributed.has(id) && valueText(unattributed.get(id)) === now)) return null;
+  return ids.map((id) => baseVault.get(id)).find((v) => v !== undefined) ?? row.cells[column]!;
 }
 
 /** The shape a write to `key` would take, from the note's own value first; or why it takes none. */
@@ -102,7 +109,7 @@ function shapeOf(key: string, held: unknown, typed: string): { list: boolean } |
 
 /** Why a cell the writer changed is not written, or null. */
 function refusalOf(key: string, held: unknown, now: string, vault: string, last: string | null): string | null {
-  if (last === null) return 'UNCLASSIFIABLE: no earlier write of this region could be recovered, so this cell cannot be attributed to your edit or to the vault moving -- fix the note directly, or rerun with the vault\'s full git history available';
+  if (last === null) return `${UNATTRIBUTED} of this region could be recovered, so this cell cannot be attributed to your edit or to the vault moving -- fix the note directly, or rerun with the vault's full git history available`;
   if (vault !== last) return `CONFLICT: the note's \`${key}\` and this table's \`${key}\` cell have both changed since the last write, so there is no way to tell which is right -- check the note, set the cell to match, and rerun \`librarian tables\``;
   if (now === '') return 'UNCLASSIFIABLE: the cell was cleared, and clearing could mean removing the key or setting it empty -- type the value you want, or remove the key in the note directly';
   const shape = shapeOf(key, held, now);
@@ -116,7 +123,7 @@ function editOf(region: Region, row: Generated, column: number, now: string): So
   const key = region.spec.columns[column]!;
   const vault = row.cells[column]!;
   if (now === vault) return null;
-  const last = lastWritten(region, row.relpath, key);
+  const last = lastWritten(region, row.relpath, key, now);
   if (now === last) return null;
   const held = row.fm[key] ?? null;
   const shape = shapeOf(key, held, now);

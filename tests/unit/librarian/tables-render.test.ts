@@ -96,8 +96,11 @@ test('the refusal callout is written as the converter writes one, and gives the 
     '</blockquote>',
   ].join('\n'));
   assert.equal(renderCallout([], []), '');
-  assert.deepEqual(parseCallout(`<table></table>\n\n${callout}`), [
-    { target: 'Tide Gate (North, old)', key: 'draft_status', old: 'slack & low' }, { target: 'x', key: 'topics', old: '' },
+  const blind = renderCallout([], [{ page: 'y', key: 'type', value: 'v', old: 'w', reason: 'UNCLASSIFIABLE: no earlier write of this region' }]);
+  assert.deepEqual(parseCallout(`<table></table>\n\n${callout}\n${blind}`), [
+    { target: 'Tide Gate (North, old)', key: 'draft_status', value: 'a `<b>`', old: 'slack & low', unattributed: false },
+    { target: 'x', key: 'topics', value: '[[a]], b', old: '', unattributed: false },
+    { target: 'y', key: 'type', value: 'v', old: 'w', unattributed: true },
   ]);
   assert.deepEqual(parseCallout('<table></table>'), []);
   const table = renderTable(PLAIN.header, PLAIN.rows);

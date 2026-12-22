@@ -204,6 +204,20 @@ test('a cell is not written where the last run\'s table cannot be had from git',
   }
 });
 
+test('a cell no run could attribute is never taken as an edit later, until the writer changes it', () => {
+  // a converted table that is behind its note: the vault says updraft, the cell an older word
+  const lib = library({ [HUB]: hub('<h1>Tide</h1>', region(table(row('Weir', 'pantsing')), '3f2a1b7c')), [WEIR]: piece('updraft') });
+  assert.match(lib.run().lines.join(), /no earlier write/);
+  const held = lib.get(HUB);
+  lib.commit();
+  assert.match(lib.run().lines.join(), /no earlier write/);
+  assert.equal(lib.get(HUB), held);
+  assert.equal(lib.get(WEIR), piece('updraft'));
+  lib.edit(HUB, '<td>pantsing</td>', '<td>revising</td>');
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.match(lib.get(WEIR), /content="revising"/);
+});
+
 test('words beside a table, a row added and a row removed leave the region as it is', () => {
   for (const [from, to, why] of [
     ['</table>', '</table>\n<p>My note.</p>', /beside the table/],

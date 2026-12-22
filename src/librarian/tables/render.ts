@@ -87,12 +87,16 @@ export function renderCallout(messages: readonly string[], failures: readonly Fa
     ...messages.map((m) => `<p>${prose(m)}</p>`), ...failures.map(failureLine), '</blockquote>'].join('\n');
 }
 
-const FAILURE = /<p><code>\[\[([^\]<]*)\]\]<\/code> <code>([^<]*)<\/code>: your value <code>[^<]*<\/code> was not written; the vault still holds <code>([^<]*)<\/code> \(/g;
+/** How the reason starts for a cell no earlier write could say anything about. */
+export const UNATTRIBUTED = 'UNCLASSIFIABLE: no earlier write';
+
+const FAILURE = new RegExp(String.raw`<p><code>\[\[([^\]<]*)\]\]</code> <code>([^<]*)</code>: your value <code>([^<]*)</code> was not written; the vault still holds <code>([^<]*)</code> \((${UNATTRIBUTED})?`, 'g');
 
 /**
- * The vault values a callout recorded. Read only from the block git recovers, never from the
- * live one, which the writer may delete.
+ * What a callout recorded of each refused cell: the value left in it, the vault's value, and
+ * whether the run that left it had nothing to judge it by. Read only from the block git
+ * recovers, never from the live one, which the writer may delete.
  */
-export function parseCallout(block: string): { target: string; key: string; old: string }[] {
-  return [...block.matchAll(FAILURE)].map((m) => ({ target: decode(m[1]!), key: decode(m[2]!), old: decode(m[3]!) }));
+export function parseCallout(block: string): { target: string; key: string; value: string; old: string; unattributed: boolean }[] {
+  return [...block.matchAll(FAILURE)].map((m) => ({ target: decode(m[1]!), key: decode(m[2]!), value: decode(m[3]!), old: decode(m[4]!), unattributed: m[5] !== undefined }));
 }

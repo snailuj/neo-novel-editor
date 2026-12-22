@@ -126,7 +126,7 @@ function rowsOf(lib: Library, work: Work, spec: Spec): Candidate[] {
 // ---- reading a region ---------------------------------------------------------------------
 
 /** The last run's own table and the values its callout recorded, from git. */
-function recover(lib: Library, work: Work): { base: Grid | null; baseVault: Map<string, string> } {
+function recover(lib: Library, work: Work): Pick<Parameters<typeof reconcileRegion>[0], 'base' | 'baseVault' | 'unattributed'> {
   const { host, region: { digest } } = work;
   const text = digest === null ? null : lib.io.committed(host, digest);
   for (const region of text === null ? [] : findRegions(text, lib.scheme.vocabulary).regions) {
@@ -136,13 +136,17 @@ function recover(lib: Library, work: Work): { base: Grid | null; baseVault: Map<
     const read = parseTable(block);
     if (!('table' in read)) continue;
     const baseVault = new Map<string, string>();
-    for (const { target, key, old } of parseCallout(block)) {
-      for (const page of [target, lib.index.resolveAny(target)?.relpath ?? target]) baseVault.set(`${page}\0${key}`, old);
+    const unattributed = new Map<string, string>();
+    for (const { target, key, value, old, unattributed: blind } of parseCallout(block)) {
+      for (const page of [target, lib.index.resolveAny(target)?.relpath ?? target]) {
+        baseVault.set(`${page}\0${key}`, old);
+        if (blind) unattributed.set(`${page}\0${key}`, value);
+      }
     }
-    return { base: gridOf(lib, host, read.table, region.spec.columns, region.spec.columns.indexOf('page')), baseVault };
+    return { base: gridOf(lib, host, read.table, region.spec.columns, region.spec.columns.indexOf('page')), baseVault, unattributed };
   }
   log.info(`no earlier write of the region stamped ${digest} in ${host} is in git`);
-  return { base: null, baseVault: new Map() };
+  return { base: null, baseVault: new Map(), unattributed: new Map() };
 }
 
 interface Reading {

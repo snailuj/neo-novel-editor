@@ -32,7 +32,7 @@ function run({ key = 'draft_status', held, now, vault, last = vault, overlay }: 
     current: grid(columns, [WEIR, 'Weir', now]), generated: [{ relpath: WEIR, fm, cells: ['Weir', vault] }],
     spec: { ...SPEC, columns }, origin: 'projects/Tide.html:3', hostFm: HOST,
     base: last === null ? null : grid(columns, [WEIR, 'Weir', last]),
-    baseVault: new Map(overlay === undefined ? [] : [[`${WEIR}\0${key}`, overlay]]),
+    baseVault: new Map(overlay === undefined ? [] : [[`${WEIR}\0${key}`, overlay]]), unattributed: new Map(),
   });
 }
 const only = (given: Given): SourceEdit => {
@@ -84,7 +84,7 @@ test('an edit that takes its row out of the table is written and said', () => {
 test('a table whose rows or columns do not line up stages nothing and says why', () => {
   const generated = [{ relpath: WEIR, fm: {}, cells: ['Weir', 'updraft'] }];
   const good: [string, string, string] = [WEIR, 'Weir', 'revising'];
-  const reconcile = (current: Grid, spec: Spec = SPEC) => reconcileRegion({ current, generated, spec, origin: 'o', hostFm: HOST, base: null, baseVault: new Map() });
+  const reconcile = (current: Grid, spec: Spec = SPEC) => reconcileRegion({ current, generated, spec, origin: 'o', hostFm: HOST, base: null, baseVault: new Map(), unattributed: new Map() });
   for (const [current, why] of [
     [grid(SPEC.columns, good, [null, '[[Gone]]', 'x']), /^UNRESOLVABLE: the row for `\[\[Gone\]\]`/],
     [grid(SPEC.columns, good, good), /two rows in this table resolve to the same page/],
