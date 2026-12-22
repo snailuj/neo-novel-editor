@@ -369,3 +369,41 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
   assert.equal(put.status, 200, JSON.stringify(put.json));
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
+
+test('a pull blocked by changed tracked files names each in its own bucket: an ignored library file is told to untrack, a library file the history held back is told to fix and commit or revert, an outside file to commit or revert; none is touched', async (t) => {
+  const h = syncHoard(t);
+  pushFrom(h.other, { 'library/wiki/old.bak': 'v1' });
+  const l = await openWithHistory(t, h, SYNC);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  writeFileSync(lib(h, 'wiki/old.bak'), 'v2');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'a librarian edit the gate refused');
+  writeFileSync(path.join(h.repo, 'README.md'), 'edited by hand');
+  // As the gate does with a refused librarian edit: the sync's commit leaves the file out.
+  l.history.commit = async () => null;
+  const status = git(h.repo, 'status', '--porcelain');
+  for (const rel of ['library/wiki/old.bak', 'library/wiki/shared.html', 'README.md']) assert.match(status, new RegExp(` ${rel.replace(/\./g, '\\.')}$`, 'm'), `the baseline: ${rel} is changed`);
+
+  const blocked = await l.sync.runOnce();
+  assert.equal(blocked.state, 'error');
+  const parts = blocked.message.split('; ');
+  assert.equal(parts.length, 3, blocked.message);
+  const bucket = (pattern: RegExp) => {
+    const found = parts.filter((part) => pattern.test(part));
+    assert.equal(found.length, 1, `${pattern} in ${blocked.message}`);
+    return found[0];
+  };
+  const untrack = bucket(/git rm --cached/);
+  const held = bucket(/held back from history/);
+  const outside = bucket(/files the server does not commit/);
+  assert.match(held, /librarian edit the gate refused/);
+  assert.match(held, /fixed and committed or reverted/);
+  const named = { 'library/wiki/old.bak': untrack, 'library/wiki/shared.html': held, 'README.md': outside };
+  for (const [file, home] of Object.entries(named)) {
+    for (const part of parts) assert.equal(part.includes(file), part === home, `${file} is named only in its own bucket: ${part}`);
+  }
+
+  assert.equal(readFileSync(lib(h, 'wiki/old.bak'), 'utf8'), 'v2');
+  assert.equal(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), 'a librarian edit the gate refused');
+  assert.equal(readFileSync(path.join(h.repo, 'README.md'), 'utf8'), 'edited by hand');
+  assert.equal(git(h.repo, 'status', '--porcelain'), status, 'nothing was staged, committed or reverted');
+});
