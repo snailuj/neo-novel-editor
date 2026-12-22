@@ -250,7 +250,8 @@ async function history(t: TestContext, seed: number, seen: Seen): Promise<void> 
     seen.clashes += d.clashes().length;
   }
   const end: Book = JSON.parse(server[BOOK]);
-  const takenOut = end.removedChapters ?? [];
+  // a server that merges lists can leave a chapter another device put back in both: listed counts
+  const takenOut = (end.removedChapters ?? []).filter((c) => !end.chapterOrder.includes(c));
   assert.deepEqual([...end.chapterOrder].sort(), chaptersOf(server).filter((c) => !takenOut.includes(c)), `the list and the files differ. ${told}`);
   for (const [d, w] of windows) assert.deepEqual(w.book.chapterOrder, end.chapterOrder, `${name(d)}'s window has another list. ${told}`);
   const all = Object.values(server).join(' ');
