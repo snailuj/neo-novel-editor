@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
-import { createRemote } from '../../../src/store/sync/remote.ts';
+import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
 import type { Log } from '../../../server/log.ts';
@@ -187,7 +187,10 @@ export interface World {
   close(): Promise<void>;
 }
 
-export async function openWorld(): Promise<World> {
+/** `saveIds` false: the server is one from before the save ids, which hears none. */
+export interface WorldOptions { saveIds?: boolean }
+
+export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
   const cleanups: (() => void)[] = [];
   const t = { after: (fn: () => void) => { cleanups.push(fn); } };
   const hoard = tempHoard(t);
@@ -229,9 +232,11 @@ export async function openWorld(): Promise<World> {
         if (copy) kept.push(copy);
       }
       const message = detail instanceof Error ? detail.message : String(detail);
-      if (!expected(source, message)) problems.push(`device ${name} logged ${source}: ${message}`);
+      // the device's own line about a write the harness failed
+      if (!expected(source, message) && !message.includes('harness: injected')) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const remote = faultyRemote(real, link, tally);
+    const heard = (): Remote => { const r = real(); return saveIds ? r : { ...r, put: (p, bytes, base) => r.put(p, bytes, base) }; };
+    const remote = faultyRemote(heard, link, tally);
     const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS });
     markRefusedOps(sync, byOp);
     engines.push({ sync, isDead: remote.isDead });

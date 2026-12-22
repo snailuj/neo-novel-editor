@@ -12,7 +12,7 @@ import { readFiles, type Device } from './world.ts';
 const ROUNDS = 8;
 
 /** A device's copy as the sync sees it: without the app store's own catalog and JSON spares. */
-const copyOf = (d: Device): Files => new Map([...readFiles(d.root, ['.neo-sync', '_catalog.txt'])].filter(([p]) => !p.endsWith('.json.bak')));
+export const copyOf = (d: Device): Files => new Map([...readFiles(d.root, ['.neo-sync', '_catalog.txt'])].filter(([p]) => !p.endsWith('.json.bak')));
 export const clashesOf = (d: Device): Files => readFiles(path.join(d.root, '.neo-sync', 'clashes'));
 
 /** Everything a round could move: both copies and the server's seq. */

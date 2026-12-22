@@ -5,14 +5,15 @@ import { chapterIn, isBookJson, readText, rebuiltBook, writesFor } from './books
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
+import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
-import { openWorld, type Device, type Name, type World } from './world.ts';
+import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
-export interface Tallies {
+export interface Tallies extends ListTallies {
   crashes: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number;
@@ -39,16 +40,18 @@ export interface Run {
   marks: MarkLedger;
   /** The text each deleted chapter had when it was last deleted. */
   removed: Map<string, string>;
+  /** Chapters the devices added so far. */
+  chapters: number;
 }
 
-export async function newRun(seed: number): Promise<Run> {
-  const world = await openWorld();
+export async function newRun(seed: number, options?: WorldOptions): Promise<Run> {
+  const world = await openWorld(options);
   // each device starts with the library's books
   for (const d of Object.values(world.devices)) await d.sync.tick();
   return {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
-    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0 },
-    marks: newMarkLedger(), removed: new Map(),
+    events: { crashes: 0, restarts: 0, idles: 0, interleaved: 0, clashSteps: 0, outsideWrites: 0, marksAdded: 0, replies: 0, opsRefused: 0, opRaces: 0, syncs: 0, originCommits: 0, stuck: 0, stuckWrites: 0, moveSteps: 0, refusedRetries: 0, diskSteps: 0, serverDeaths: 0, insertSteps: 0, opOutsides: 0, shelfSteps: 0, ...newListTallies() },
+    marks: newMarkLedger(), removed: new Map(), chapters: 0,
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), counts: null, kept: noSplit() },
   };
 }

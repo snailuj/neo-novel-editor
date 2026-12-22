@@ -3,16 +3,19 @@
 import { randomStep } from './lib/actions.ts';
 import type { KeptSplit } from './lib/clashes.ts';
 import { PATHS } from './lib/content.ts';
+import type { ListTallies } from './lib/list-tallies.ts';
 import type { Counts } from './lib/oracle.ts';
 import { createFile, newRun, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import type { World } from './lib/world.ts';
 
-export interface Events {
+export interface Events extends ListTallies {
   /** Stale sends the server merged, and ones it refused. */
   merged: number; stale: number; mergeRefused: number;
   /** Lines in the devices' clashes.jsonl. */
   clashRecords: number;
+  /** Sends that met a wall between device and server. */
+  walled: number;
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number; refusedStuck: number;
@@ -62,7 +65,7 @@ function eventsOf(run: Run, world: World): Events {
   const { tally } = world;
   const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
-    merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
+    walled: tally.walled, merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
     lostRequests: tally.dropBefore, lostReplies: tally.dropAfter, slowAnswers: tally.slow, proxied: tally.proxied, refusedStuck: tally.refusedStuck, ...run.events,
   };
 }
