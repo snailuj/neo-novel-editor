@@ -388,7 +388,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const e of [...journal.pending().values()]) {
       if (e.op !== 'delete' || e.after !== p) continue;
       delete files[e.path];
-      if (!state.retry?.includes(e.path)) state.retry = [...(state.retry ?? []), e.path];
+      retryLater(e.path);
       // the index first: once the entry is closed, an older index would have the next scan delete the copy again
       saveNow();
       journal.ack(e.path, e.id);
@@ -769,9 +769,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   // it is kept in the index's `retry` and fetched again at the start of each pull, and the rest
   // of the pull goes on. Logged once per path and reason, traced after that.
   const pullStuck = new Map<string, string>();
-  async function pullOne(r: Remote, p: string, fn: () => Promise<void>): Promise<void> {
+  async function pullOne(r: Remote, p: string, fn: () => Promise<void | 'later'>): Promise<void> {
     try {
-      await fn();
+      if (await fn() === 'later') return;
       if (state.retry?.includes(p)) { state.retry = state.retry.filter((x) => x !== p); await lock(dirty); }
       pullStuck.delete(p);
     } catch (err) {
@@ -780,8 +780,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (pullStuck.get(p) === why) trace('sync pull', `${p} still waits: ${why}`);
       else log('sync pull', `${p} could not be taken in here, so it waits for the next pull: ${why}`);
       pullStuck.set(p, why);
-      if (!state.retry?.includes(p)) { state.retry = [...(state.retry ?? []), p]; await lock(dirty); }
+      if (retryLater(p)) await lock(dirty);
     }
+  }
+  /** Puts `p` in the index's `retry`; false when it is there already. */
+  function retryLater(p: string): boolean {
+    if (state.retry?.includes(p)) return false;
+    state.retry = [...(state.retry ?? []), p];
+    return true;
   }
 
   async function pullNow(r: Remote): Promise<void> {
@@ -790,9 +796,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const gone = new Set<string>();
     for (const p of again) {
       await pullOne(r, p, async () => {
-        if (journal.latest(p)) return;
+        if (journal.latest(p)) return undefined;
         const got = await fetchFile(r, p);
-        if (got === null && listedIn(p)) gone.add(p); else await lock(() => applyRemote(p, got));
+        if (got === null && listedIn(p)) { gone.add(p); return 'later'; }
+        return lock(() => applyRemote(p, got));
       });
     }
     let full = state.epoch === null;
@@ -816,7 +823,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         if (c.version !== null) gone.delete(c.path);
         else if (listedIn(c.path)) {
           gone.add(c.path);
-          if (files[c.path] && !state.retry?.includes(c.path)) state.retry = [...(state.retry ?? []), c.path];
+          if (files[c.path]) retryLater(c.path);
           continue;
         }
         await pullOne(r, c.path, () => applyChange(r, c, page.seq));
@@ -844,7 +851,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
     for (const p of gone) {
       // a list still on its way, either way, may name the chapter: the delete waits for the next pull
-      if (files[p] && waiting(listedIn(p)!.list)) { if (!state.retry?.includes(p)) state.retry = [...(state.retry ?? []), p]; continue; }
+      if (files[p] && waiting(listedIn(p)!.list)) { retryLater(p); continue; }
       await pullOne(r, p, () => lock(() => deleteChapter(p)));
     }
     await lock(listChapters);

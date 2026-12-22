@@ -257,3 +257,15 @@ test('a chapter\'s delete never reaches the server before the list that lets it 
   agreed(a, b);
   assert.deepEqual(order(b), ['c1']);
 });
+
+test('a chapter\'s delete that waits for its list here is not forgotten when the connection goes', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: BOOK }); await b.sync.pull();
+  assert.equal(b.read(chapter('c2')), '<p>c2</p>', 'waits for the list');
+  b.faults.push({ kind: 'drop', call: 'changes' }); await b.sync.pull();
+  b.sync.saveIndex(); b.crash();
+  await settle(b, a);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
