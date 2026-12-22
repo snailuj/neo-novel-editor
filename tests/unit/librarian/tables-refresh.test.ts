@@ -71,6 +71,10 @@ test('an empty region is filled and stamped, and a second run changes nothing', 
   assert.equal(lib.get(HUB), hub(stamped(block), '<p>After.</p>'));
   assert.deepEqual(lib.run(true), { lines: [], dirty: false });
   assert.equal(lib.get(EBB), piece('updraft'));
+  // an untouched table follows its notes, though git has never held it
+  lib.disk.set(EBB, piece('revising'));
+  assert.deepEqual(lib.run(), { lines: [], dirty: false });
+  assert.equal(blockOf(lib.get(HUB)), table(row('Weir', 'pantsing'), row('Ebb', 'revising')));
 });
 
 test('a hub and a piece with no words of their own are still read for their properties', () => {
