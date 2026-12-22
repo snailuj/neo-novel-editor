@@ -1,9 +1,9 @@
 // `librarian tables [--check]`: the status tables of hub pages, rendered from the notes'
 // properties and read back into them. The disk, git and the clock are here; the work is in
 // tables/.
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { runGit } from './cli-git.ts';
 import type { Command, Context } from './command.ts';
 import { getLogger } from './log.ts';
 import { unshownEntries } from './tables/drift.ts';
@@ -15,7 +15,7 @@ const log = getLogger('librarian.tables');
 /** The page as the newest commit that changed how often `digest` is in it left it, across renames; or null. */
 function committed(root: string): (rel: string, digest: string) => string | null {
   const git = (...args: string[]) => {
-    const out = spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 });
+    const out = runGit(root, args, { timeout: 30_000, maxBuffer: 64 << 20 });
     if (out.status !== 0) log.info(`git ${args[0]} gave nothing: ${(out.error?.message ?? out.stderr ?? '').trim()}`);
     return out.status === 0 ? out.stdout : null;
   };

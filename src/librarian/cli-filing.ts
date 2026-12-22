@@ -2,10 +2,10 @@
 // What is to be done is written down before the first change. A step that fails puts
 // everything back; a run that is killed leaves the writing-down, and running the command
 // again takes it up. Nothing is committed.
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { LITERAL, git } from './cli-git.ts';
 import { recordTime } from './cli-manifest.ts';
 import type { Context } from './command.ts';
 import { type Plan, Refused } from './inbox/filer.ts';
@@ -19,13 +19,6 @@ export const DERIVED = '_meta/infra/derived/';
 const FILED_COPIES = `${DERIVED}ambient/filed`;
 /** The filing under way, or cut short. */
 const UNDER_WAY = `${DERIVED}ambient/filing.json`;
-
-/** git's stdout; throws with git's own words when it fails. */
-export function git(root: string, ...args: string[]): string {
-  const run = spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (run.status !== 0) throw new Error(`git ${args[0]} failed: ${run.error?.message ?? run.stderr.trim()}`);
-  return run.stdout;
-}
 
 interface Page {
   rel: string;
@@ -111,8 +104,8 @@ function stuck(context: Context, filing: Filing, what: string): Refused {
   const { path: rel, dest, copy } = filing;
   return new Refused(`the filing of ${rel} to ${dest} was cut short, and ${what}. Nothing more is written. To start it again: `
     + 'copy any words you want to keep to a place outside the library; '
-    + `run \`git restore --source=HEAD --staged --worktree -- ${[rel, ...linkersOf(filing)].map(quoted).join(' ')}\` `
-    + `and \`git rm -q -f --cached --ignore-unmatch -- ${quoted(dest)}\`; delete ${dest} if it is there, and ${UNDER_WAY}; `
+    + `run \`git ${LITERAL} restore --source=HEAD --staged --worktree -- ${[rel, ...linkersOf(filing)].map(quoted).join(' ')}\` `
+    + `and \`git ${LITERAL} rm -q -f --cached --ignore-unmatch -- ${quoted(dest)}\`; delete ${dest} if it is there, and ${UNDER_WAY}; `
     + `remove the line naming ${dest} from ${context.layout.manifestPath} if there is one; then file the note again. `
     + `The note as it was is in ${copy}.`);
 }

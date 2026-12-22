@@ -39,7 +39,8 @@ for (const name of ['appendFileSync', 'copyFileSync', 'mkdirSync', 'renameSync',
 }
 const spawn = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
-  if (['add', 'mv', 'rm', 'update-index'].includes(args[4])) step('git ' + args.slice(4).join(' '));
+  const verb = args.indexOf('core.quotePath=false') + 1;
+  if (['add', 'mv', 'rm', 'update-index'].includes(args[verb])) step('git ' + args.slice(verb).join(' '));
   return spawn(command, args, options);
 };
 syncBuiltinESMExports();
@@ -183,6 +184,26 @@ test('words written since a filing was cut short are left, and the steps it give
   rmSync(v.at(JOURNAL));
   assert.match(got.err, /remove the line naming writing\/quay\/Harbour log\.html from _meta\/MANIFEST\.jsonl/);
   assert.equal(v.run().code, 0);
+});
+
+test('the steps a stuck filing gives name its own files, and none that their names would match', (t) => {
+  const [from, to] = ['inbox/dock [1].html', 'writing/quay/Log [2].html'];
+  const v = vault(t, (write) => {
+    write(from, note(PROSE.replaceAll('Tide', 'Ebb')));
+    write('inbox/dock 1.html', note('<p>kept</p>'));
+    write('writing/quay/Log 2.html', note('<p>kept too</p>'));
+  });
+  v.run(['inbox', 'file', '--path', from, '--dest', to, '--fields', FIELDS], { STOP_ON: 'renameSync .*Log', STOP_HOW: 'kill' });
+  v.write(to, `${v.read(to)}<p>and more</p>\n`);
+  v.write('inbox/dock 1.html', note('<p>words not yet committed</p>'));
+  const got = v.run(['inbox', 'file', '--path', from, '--dest', to, '--fields', FIELDS]);
+  assert.equal(got.code, 2, got.err);
+  const steps = [...got.err.matchAll(/`git ([^`]+)`/g)].map((m) => [...m[1]!.matchAll(/'([^']*)'|(\S+)/g)].map((a) => a[1] ?? a[2]!));
+  assert.equal(steps.length, 2);
+  for (const step of steps) v.git(...step);
+  assert.equal(v.read(from), note(PROSE.replaceAll('Tide', 'Ebb')), 'the note is back');
+  assert.equal(v.read('inbox/dock 1.html'), note('<p>words not yet committed</p>'));
+  assert.ok(v.git('ls-files').includes('writing/quay/Log 2.html'), 'the neighbour stays tracked');
 });
 
 test('a filing already recorded is closed without writing over what came after it', (t) => {

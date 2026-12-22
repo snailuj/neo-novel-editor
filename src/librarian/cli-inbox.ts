@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp, git } from './cli-filing.ts';
+import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp } from './cli-filing.ts';
+import { git } from './cli-git.ts';
 import { fileSha, loadManifest } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
 import * as clock from './inbox/clock.ts';

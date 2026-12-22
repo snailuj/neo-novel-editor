@@ -7,12 +7,12 @@
 // Findings go to stdout one per line, as hoard prints them; log records go to stderr as
 // JSON lines. Exit: 0 clean, 1 findings, 2 usage, 3 error (and check's 2 for a changed
 // source). HOARD_TIMING=1 times each command on stderr.
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { runGit, runGitBytes } from './cli-git.ts';
 import { inboxCommands } from './cli-inbox.ts';
 import { loadManifest, manifestCommands } from './cli-manifest.ts';
 import { propertyCommands } from './cli-props.ts';
@@ -85,7 +85,7 @@ const HEX40 = /^[0-9a-f]{40}$/;
  * is followed. A folder that is no repository has no history.
  */
 function hashInHistory(root: string, dest: string, want: string, md: boolean): boolean {
-  const out = spawnSync('git', ['-C', root, 'log', '--follow', '--format=%H', '--name-only', '--', dest], { encoding: 'utf8' });
+  const out = runGit(root, ['log', '--follow', '--format=%H', '--name-only', '--', dest]);
   const pairs: [string, string][] = [];
   let rev: string | null = null;
   for (const raw of (out.stdout ?? '').split('\n')) {
@@ -96,7 +96,7 @@ function hashInHistory(root: string, dest: string, want: string, md: boolean): b
   }
   for (const [at, file] of pairs) {
     // Bytes, not text: a binary dest read as text would be a false accusation.
-    const blob = spawnSync('git', ['-C', root, 'show', `${at}:${file}`]);
+    const blob = runGitBytes(root, ['show', `${at}:${file}`]);
     if (blob.status !== 0) continue;
     // Python decodes the blob without universal newlines, so neither does this.
     const got = md ? sha256(mf.hashedBody(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(blob.stdout)))
