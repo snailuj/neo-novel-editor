@@ -8,13 +8,17 @@ import type { Log } from '../types.ts';
 // Only the latest entry of a path matters to the sender, since it sends the file as it is now.
 
 export type Op = 'put' | 'delete';
-export interface Entry { id: number; op: Op; path: string; at: string }
+/**
+ * `base` on a delete: the server version the deleted file was based on, as known when it was
+ * deleted. The index that knows it is saved lazily, so a crash can lose it; the journal cannot.
+ */
+export interface Entry { id: number; op: Op; path: string; at: string; base?: string | null }
 type Ack = { ack: string; upTo: number };
 /** The highest id ever used is kept in the emptied file, so ids keep rising after a compaction. */
 type Mark = { next: number };
 
 export interface Journal {
-  append(op: Op, p: string): Entry;
+  append(op: Op, p: string, base?: string | null): Entry;
   ack(p: string, upTo: number): void;
   /** The latest pending entry of each path, oldest path first. */
   pending(): Map<string, Entry>;
@@ -58,8 +62,8 @@ export function openJournal(file: string, log: Log): Journal {
   if (text !== '' && !text.endsWith('\n')) appendDurable(file, '\n');
 
   const journal: Journal = {
-    append(op, p) {
-      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString() };
+    append(op, p, base) {
+      const entry: Entry = { id: next, op, path: p, at: new Date().toISOString(), ...(base === undefined ? {} : { base }) };
       next += 1;
       appendDurable(file, JSON.stringify(entry) + '\n');
       lines += 1;
