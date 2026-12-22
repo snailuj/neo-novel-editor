@@ -66,7 +66,7 @@ test('a rename of a shelf renamed unseen is refused and kept aside on the device
     const what = run.steps.join('\n');
     assert.deepEqual(tallies(run), { merged: 0, stale: 1, mergeRefused: 1, serverMerged: 0 }, what);
     assert.equal((await shelfOn(run)).name, said(run, /B names it (wB\d+[a-z])/), what);
-    assert.ok(readText(fileOf(A, A.sync.clashes()[0].kept))!.includes(name(run)), what);
+    assert.ok(readText(fileOf(A, A.sync.clashes()[0].kept!))!.includes(name(run)), what);
     assert.deepEqual([run.found.kept.clashWithOther > 0, run.found.kept.unexplained, run.found.violations], [true, 0, []], what);
   });
 });

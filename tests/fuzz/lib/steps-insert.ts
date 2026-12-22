@@ -5,8 +5,8 @@
 import { insertBeside, type Edit, type Mint } from './content.ts';
 import { changeAt, ROOM, tailOf } from './meet.ts';
 import { wordsIn } from './oracle.ts';
-import { change, crash, detail, fileOf, readText, runTick, say, viaStore, type Run } from './run.ts';
-import { rest, settle } from './settle.ts';
+import { change, crash, detail, fileOf, readText, runTick, say, type Run } from './run.ts';
+import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { apply, roomy } from './steps-sync.ts';
 import type { Device } from './world.ts';

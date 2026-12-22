@@ -117,6 +117,6 @@ test('a fault counts as struck in a merge from the merge to the removal of its m
   fs.mkdirSync(path.dirname(report), { recursive: true });
   const life = newLife(dirs);
   life.fault = { mode: 'die', after: 0 };
-  void within(life, () => rename(file(dirs.library, '.neo-tmp-report'), report));
+  within(life, () => rename(file(dirs.library, '.neo-tmp-report'), report));
   assert.deepEqual([life.struck, life.struckInMerge], [['die rename sync report'], 1]);
 });
