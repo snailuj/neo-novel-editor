@@ -9,7 +9,8 @@
 // seed's steps go to <name>-failures/<seed>.txt beside it. The same command on a finished file
 // prints its summary and runs nothing. Exit 1 when any seed in range failed, or when a batch of
 // 200 or more never saw some step or event. --without-merges is for a server that merges no
-// stale save (one without PR 38): the events only a merge gives may then be missing.
+// stale save (one without PR 38): the events only a merge gives may then be missing. --without undo,tries
+// switches those kinds of random step off, to see what the others reach without them.
 import { fork } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +28,7 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
 /** A worker: runs each seed it is sent and sends back the result. */
 function serve() {
-  process.on('message', async ({ seed }) => process.send(await runHistory(seed)));
+  process.on('message', async ({ seed, without }) => process.send(await runHistory(seed, { without })));
   process.on('disconnect', () => process.exit(0));
 }
 
@@ -65,7 +66,7 @@ function keep(out, r) {
 const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], limits: { count: 0, words: {} }, counts: {}, kept: {}, drawn: {}, events: {}, struck: {}, ms: 0 });
 
 /** One worker process taking seeds off `queue` until none is left; a worker that dies or hangs is replaced. */
-function work(queue, onResult) {
+function work(queue, onResult, without) {
   return new Promise((resolve, reject) => {
     let child = null;
     let seed = null;
@@ -87,13 +88,13 @@ function work(queue, onResult) {
       if (!child) start();
       seed = queue.shift();
       timer = setTimeout(() => { drop(); settle(failed(seed, `no result after ${seconds(SEED_LIMIT_MS)}`)); }, SEED_LIMIT_MS);
-      child.send({ seed });
+      child.send({ seed, without });
     };
     next();
   });
 }
 
-async function batch({ from, count, jobs, out, withoutMerges }) {
+async function batch({ from, count, jobs, out, withoutMerges, without }) {
   const started = performance.now();
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   const seeds = Array.from({ length: count }, (_, i) => from + i);
@@ -109,19 +110,20 @@ async function batch({ from, count, jobs, out, withoutMerges }) {
     if (!r.ok) { badSoFar += 1; console.log(`seed ${r.seed} FAILED: ${r.violations[0].split('\n')[0]}`); }
     if (ran % PROGRESS_EVERY === 0) console.log(`${ran}/${total} run, ${badSoFar} failed, ${seconds(performance.now() - started)}`);
   };
-  await Promise.all(Array.from({ length: Math.min(jobs, total) }, () => work(queue, onResult)));
+  await Promise.all(Array.from({ length: Math.min(jobs, total) }, () => work(queue, onResult, without)));
   console.log(`ran ${ran}, already done ${count - total}, in ${seconds(performance.now() - started)}`);
   const all = readResults(out);
   const results = seeds.flatMap((s) => (all.has(s) ? [all.get(s)] : []));
   console.log(summary(results, count).join('\n'));
   const empty = missing(results, { withoutMerges });
-  const whole = count >= WHOLE_BATCH;
+  // with kinds switched off some things cannot come up
+  const whole = count >= WHOLE_BATCH && !without.length;
   if (empty.length) console.log(`${whole ? 'NEVER CAME UP' : 'too few histories to expect'}: ${empty.join(', ')}`);
   return results.length === count && results.every((r) => r.ok) && !(whole && empty.length);
 }
 
-async function single(seed, verbose) {
-  const r = await runHistory(seed);
+async function single(seed, verbose, without) {
+  const r = await runHistory(seed, { without });
   console.log(verbose ? report(r) : `seed ${seed}: ${r.ok ? 'ok' : `FAILED\n${r.violations.join('\n')}`}`);
   return r.ok;
 }
@@ -137,14 +139,16 @@ async function main() {
     options: {
       from: { type: 'string', default: '1' }, count: { type: 'string', default: '100' }, jobs: { type: 'string', default: '3' },
       out: { type: 'string' }, seed: { type: 'string' }, verbose: { type: 'boolean', default: false }, worker: { type: 'boolean', default: false },
+      without: { type: 'string', default: '' },
       'without-merges': { type: 'boolean', default: false },
     },
   });
   if (values.worker) return serve();
-  if (values.seed !== undefined) return finish(await single(whole(values.seed, 'seed', 0), values.verbose));
+  const without = values.without.split(',').filter(Boolean);
+  if (values.seed !== undefined) return finish(await single(whole(values.seed, 'seed', 0), values.verbose, without));
   if (!values.out) throw new Error('give --out <file.jsonl>, or --seed <n>');
   const from = whole(values.from, 'from', 0);
-  return finish(await batch({ from, count: whole(values.count, 'count', 1), jobs: whole(values.jobs, 'jobs', 1), out: values.out, withoutMerges: values['without-merges'] }));
+  return finish(await batch({ from, count: whole(values.count, 'count', 1), jobs: whole(values.jobs, 'jobs', 1), out: values.out, withoutMerges: values['without-merges'], without }));
 }
 
 function finish(ok) {

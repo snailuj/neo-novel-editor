@@ -1,6 +1,6 @@
 // One seeded random history of two devices and a server, checked at each settle point for
 // convergence and lost words. The same seed gives the same steps.
-import { randomStep } from './lib/actions.ts';
+import { randomStep, weightsWithout } from './lib/actions.ts';
 import type { KeptSplit } from './lib/clashes.ts';
 import { PATHS } from './lib/content.ts';
 import { limitReport, type LimitReport } from './lib/limits.ts';
@@ -49,7 +49,8 @@ export const EVENT_KINDS: readonly string[] = [
   'lostRequests', 'lostReplies', 'slowAnswers', 'proxied', 'refusedStuck', ...Object.keys(newTallies()),
 ];
 
-export interface Options { stepTimeoutMs?: number }
+/** `without`: kinds of random step that never come up. */
+export interface Options { stepTimeoutMs?: number; without?: readonly string[] }
 
 const NO_COUNTS: Counts = { written: 0, removed: 0, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0, keptInOrigin: 0 };
 
@@ -61,7 +62,7 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 }
 
 /** Some shared files to clash over, then random steps with settle points among them. */
-async function drive(run: Run, limit: number): Promise<void> {
+async function drive(run: Run, limit: number, weights: ReturnType<typeof weightsWithout>): Promise<void> {
   const total = 30 + run.rng.int(51);
   const shared = new Set(Array.from({ length: 4 + run.rng.int(5) }, () => run.rng.pick(PATHS)));
   for (const p of shared) await within(limit, createFile(run, run.world.devices.A, p));
@@ -69,7 +70,7 @@ async function drive(run: Run, limit: number): Promise<void> {
   const from = run.steps.length;
   const settles = new Set(Array.from({ length: run.rng.int(4) }, () => from + 3 + run.rng.int(total - from - 6)));
   while (run.steps.length < total - 1) {
-    await within(limit, settles.has(run.steps.length) ? settle(run) : randomStep(run));
+    await within(limit, settles.has(run.steps.length) ? settle(run) : randomStep(run, weights));
   }
   await within(limit, settle(run));
 }
@@ -90,14 +91,15 @@ function tallyStruck(struck: string[]): Record<string, number> {
   return out;
 }
 
-export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Options = {}): Promise<Result> {
+export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without = [] }: Options = {}): Promise<Result> {
   const started = performance.now();
+  const weights = weightsWithout(without);
   const run = await newRun(seed);
   const { world, found } = run;
   let events: Events;
   let struck: Record<string, number>;
   try {
-    await drive(run, stepTimeoutMs);
+    await drive(run, stepTimeoutMs, weights);
   } catch (err) {
     found.violations.push(`Stopped step ${run.steps.length}: threw ${err instanceof Error ? err.stack : String(err)}`);
   } finally {
