@@ -53,7 +53,7 @@ type Handler = (payload: unknown) => unknown;
  * The ops that can outrun a request, each with when it runs as a job (always, unless it
  * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
  */
-interface Long { check(payload: unknown): void; long(payload: unknown): boolean }
+interface Long { check(payload: unknown): void; long(payload: unknown): boolean; key?(payload: unknown): string }
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
@@ -192,7 +192,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     library: dir, writer, history, tree, pages, marks, ripple, log,
   });
   host.handle('wiki.import', (payload) => importer.run(payload));
-  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload) });
+  // the same list asked again gets the running import; another list waits for it to end
+  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
@@ -218,7 +219,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
         }
       }
       if (long?.long(payload)) {
-        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)));
+        const job = jobs.start(channel, () => asDevice(device, async () => handler(payload)), long.key?.(payload));
         return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq() };
       }
       const start = performance.now();

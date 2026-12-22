@@ -36,3 +36,15 @@ test('Jobs-Keep-Their-End: an error is kept as the API reports it, and old jobs 
   assert.deepEqual(jobs.get(crashed.id).error, { code: 'internal', message: 'boom', status: 500 });
   assert.throws(() => jobs.get(failed.id), (e: unknown) => e instanceof ApiError && e.status === 404);
 });
+
+test('Busy-Channel-Refuses-Another-Ask: while a job runs, a different ask on its channel is 409 busy, and the same ask gets the running job', async () => {
+  const jobs = jobsFor();
+  let finish!: (v: unknown) => void;
+  const first = jobs.start('wiki.import', () => new Promise((resolve) => { finish = resolve; }), 'list A');
+  assert.equal(jobs.start('wiki.import', async () => assert.fail('ran twice'), 'list A').id, first.id);
+  assert.throws(() => jobs.start('wiki.import', async () => assert.fail('ran beside it'), 'list B'), (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === 'busy' && e.extra.job === first.id);
+  await new Promise((resolve) => setImmediate(resolve));
+  finish(null);
+  await jobs.settled();
+  assert.equal(jobs.start('wiki.import', async () => 1, 'list B').channel, 'wiki.import', 'once it ends, another ask runs');
+});

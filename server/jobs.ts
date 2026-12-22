@@ -1,7 +1,7 @@
 // Ops that can outrun a request run as jobs: the op answers 202 with the job, and
 // `GET /v1/ops/jobs/<id>` gives its state, then its result or its error, as the hoard tool
-// jobs do (hoard.ts). One job per channel runs at a time; asking again while it runs gets
-// the running job. Finished jobs are kept, oldest dropped first, up to `keep`. Jobs live
+// jobs do (hoard.ts). One job per channel runs at a time: the same ask (by its key) while it
+// runs gets the running job, and a different one is refused as busy. Finished jobs are kept, oldest dropped first, up to `keep`. Jobs live
 // in memory: a restart forgets them, and a client that asks for one gets 404.
 import { randomUUID } from 'node:crypto';
 import { ApiError } from './errors.ts';
@@ -23,8 +23,11 @@ export interface OpJob {
 }
 
 export interface OpJobs {
-  /** The running job for `channel`, or a new one running `run`. */
-  start(channel: string, run: () => Promise<unknown>): OpJob;
+  /**
+   * A new job running `run`, or the running job for `channel` when it was asked with the
+   * same `key`. A running job asked with another key is a 409 `busy` naming it.
+   */
+  start(channel: string, run: () => Promise<unknown>, key?: string): OpJob;
   get(id: string): OpJob;
   /** Resolves once every running job has ended. */
   settled(): Promise<void>;
@@ -33,13 +36,14 @@ export interface OpJobs {
 export function openJobs(o: { log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown }): OpJobs {
   const keep = o.keep ?? 50;
   const jobs = new Map<string, OpJob>();
-  const running = new Map<string, { job: OpJob; done: Promise<void> }>();
+  const running = new Map<string, { job: OpJob; done: Promise<void>; key: string }>();
   const ended: string[] = [];
 
   return {
-    start(channel, run) {
+    start(channel, run, key = '') {
       const live = running.get(channel);
-      if (live) return live.job;
+      if (live?.key === key) return live.job;
+      if (live) throw new ApiError('busy', 409, `${channel} is running another job; wait for it to end`, { job: live.job.id });
       const t0 = performance.now();
       const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null };
       jobs.set(job.id, job);
@@ -67,7 +71,7 @@ export function openJobs(o: { log: Log; seq: () => number; keep?: number; report
         }
         end('failed');
       });
-      running.set(channel, { job, done });
+      running.set(channel, { job, done, key });
       return job;
     },
     get(id) {
