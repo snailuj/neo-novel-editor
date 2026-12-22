@@ -52,7 +52,7 @@ export const expected = (source: string, message: string): boolean =>
 
 /** A device's own line about a write the harness failed, or about the file it walled off. */
 const askedFor = (link: Link, message: string): boolean =>
-  message.includes('harness: injected') || (link.wall !== null && message.startsWith(`${link.wall.path} `));
+  message.includes('harness: injected') || (link.wall !== null && (link.wall.path === null ? /^\S+ could not be synced/.test(message) : message.startsWith(`${link.wall.path} `)));
 
 /** Each write the server tells its history of is the asking device's. */
 function creditWrites({ history }: OpenLibrary, written: WriteRecord): void {

@@ -19,7 +19,7 @@ type Pages = Map<string, string>;
 export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; after: Pages | null }
 
 export interface Win {
-  run: Run; d: Device; book: string; store: SyncedStore;
+  run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
   /** The book.json it holds, and the pages of the chapters in it. */
   meta: Book; pages: Pages;
   /** What it last knew each chapter's file to hold (app/saving.js diskKnown, :260), which a save tells the store. */
@@ -34,10 +34,27 @@ export interface Win {
 const BLANK = '<p><br></p>';
 /** The store's own lines on what a stale window meets; anything else it logs is a problem. */
 const STORE_SAYS = new Set(['conflict', 'book.json']);
-const storeOf = (run: Run, d: Device): SyncedStore => createSyncedStore(createFsStore({
-  root: d.root,
-  log: (source, said) => { if (!STORE_SAYS.has(source)) run.world.problems.push(`device ${d.name} store logged ${source}: ${String(said)}`); },
-}), d.sync);
+/** The device's store as the window opened it: what it reads of the book first is the book as it was then, whatever the disk holds by now. */
+function storeOf(run: Run, d: Device, opened: Book): SyncedStore {
+  const local = createFsStore({
+    root: d.root,
+    log: (source, said) => { if (!STORE_SAYS.has(source)) run.world.problems.push(`device ${d.name} store logged ${source}: ${String(said)}`); },
+  });
+  let first: Book | null = structuredClone(opened);
+  const readBookMeta: typeof local.readBookMeta = async (book) => {
+    if (!first) return local.readBookMeta(book);
+    const was = first;
+    first = null;
+    return was as never;
+  };
+  return createSyncedStore({ ...local, readBookMeta }, d.sync);
+}
+/** The store hears what the window read when it opened, which happened outside a step. */
+async function introduce(w: Win): Promise<void> {
+  if (w.introduced) return;
+  w.introduced = true;
+  await w.store.readBookMeta(w.book);
+}
 
 const pathOf = (w: Win, id: string) => chapterPath(w.book, id);
 const diskText = (d: Device, p: string) => readText(path.join(d.root, ...p.split('/')));
@@ -53,7 +70,7 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   if (!meta) return null;
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, diskText(d, chapterPath(book, id)) ?? '']));
   const disk: Pages = new Map([...pages].filter(([id]) => diskText(d, chapterPath(book, id)) !== null));
-  return { run, d, book, store: storeOf(run, d), meta, pages, disk, known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
+  return { run, d, book, store: storeOf(run, d, meta), introduced: false, meta, pages, disk, known: new Set(meta.chapterOrder), savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), undo: [] };
 }
 
 export type Windows = Map<string, Win>;
@@ -63,6 +80,8 @@ const keyOf = (d: Device, book: string) => `${d.name}/${book}`;
 export function windowOn(run: Run, d: Device, book: string): Win | null {
   return run.windows.get(keyOf(d, book)) ?? reopen(run, d, book);
 }
+/** The app is closed: its window looks at nothing any more, and the next one opens on the disk as it is. */
+export const closeWindow = (run: Run, d: Device, book: string): void => { run.windows.delete(keyOf(d, book)); };
 /** The window is opened afresh: the app started again, or the write just made was this window's own. */
 export function reopen(run: Run, d: Device, book: string): Win | null {
   const w = openWindow(run, d, book);
@@ -93,6 +112,7 @@ export async function saveMeta(w: Win, again = false): Promise<boolean> {
   const sig = sigOf(w.meta);
   const order = [...w.meta.chapterOrder];
   noteUnseen(w, `${w.book}/book.json`, JSON.stringify(w.meta), 'saved');
+  await introduce(w);
   const stamp = await w.store.writeBookMeta(w.book, w.meta as never, [...w.known]);
   if (typeof stamp === 'object' && stamp && 'unseen' in stamp) {
     if (again) return false;
@@ -175,6 +195,7 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
 
 /** The window looks at the disk: app/saving.js refreshFromDisk, :1222. */
 export async function look(w: Win): Promise<void> {
+  await introduce(w);
   const read = await w.store.readBookMeta(w.book) as Book | null;
   if (!read || !Array.isArray(read.chapterOrder)) return;
   const incoming: Pages = new Map();
@@ -185,7 +206,7 @@ export async function look(w: Win): Promise<void> {
     const disk = await readChapter(w, id);
     if (disk !== null && !(disk === '' && w.pages.get(id))) { w.pages.set(id, disk); w.disk.set(id, disk); }
   }
-  // app/saving.js:1373: what the look made of the two lists is saved a moment later
+  // app/saving.js:1372: what the look made of the two lists is saved a moment later
   if (sigOf(w.meta) !== w.savedSig) await saveMeta(w, true);
 }
 

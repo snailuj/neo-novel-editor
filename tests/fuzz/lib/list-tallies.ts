@@ -14,6 +14,10 @@ const KINDS = [
   // the open window, one thing at a time and against the other device, and time passing
   'windowSaves', 'windowLooks', 'windowTyping', 'windowSplits', 'windowMerges', 'windowDeletes', 'windowUndoes',
   'stalesAfterDelete', 'stalesAfterAdd', 'stalesAfterEdit', 'undoneSplits', 'undoneMerges', 'undoneDeletes', 'waits',
+  // one thing that goes on failing, or fails unnoticed
+  'bigSaves', 'lockedPages', 'refusedFetches', 'tornJournals', 'proxyPages',
+  // a call sent again after its answer was lost
+  'deletesAgain', 'idsForgotten', 'upgradedSaves', 'restoredTwice',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;

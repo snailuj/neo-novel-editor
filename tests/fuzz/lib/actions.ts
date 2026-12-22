@@ -19,6 +19,8 @@ import { chaptersOn, stepChapter, stepList } from './steps-list.ts';
 import { stepWords } from './steps-words.ts';
 import { stepWall } from './steps-walls.ts';
 import { stepStop } from './steps-crash.ts';
+import { stepFailing } from './steps-stuck.ts';
+import { stepRepeat } from './steps-repeat.ts';
 import { stepStale, stepTime, stepWindow } from './steps-window.ts';
 import type { Device } from './world.ts';
 
@@ -102,14 +104,14 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5, reorder: 2, state: 3, window: 12, stale: 3, time: 4 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5, reorder: 2, state: 3, window: 12, stale: 3, time: 4, failing: 3, repeat: 3 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
   mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed, race: (run) => stepRace(run, chooseRace(run)),
   origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck, move: async (run) => { await stepMove(run); }, refused: (run) => stepRefused(run), disk: (run) => stepDisk(run), insert: (run) => stepInsert(run), opOutside: (run) => stepOpOutside(run), shelf: (run) => stepShelve(run), reorder: (run) => stepReorder(run), state: (run) => stepStateDisk(run),
   chapter: (run) => stepChapter(run), list: (run) => stepList(run), words: (run) => stepWords(run), wall: stepWall, stop: (run) => stepStop(run),
-  window: (run) => stepWindow(run), stale: (run) => stepStale(run), time: stepTime,
+  window: (run) => stepWindow(run), stale: (run) => stepStale(run), time: stepTime, failing: (run) => stepFailing(run), repeat: (run) => stepRepeat(run),
 };
 
 export async function randomStep(run: Run): Promise<void> {

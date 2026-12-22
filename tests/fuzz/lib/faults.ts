@@ -13,8 +13,8 @@ export type FaultKind = 'drop-before' | 'drop-after' | 'slow' | 'crash-after' | 
 /** The calls a fault can be aimed at. */
 export type CallName = 'state' | 'changes' | 'get' | 'put' | 'remove' | 'op';
 
-/** An answer made between device and server: a proxy's own, so its body is not the API's. */
-export interface Answer { status: 401 | 403 | 408 | 412 | 413 | 429; body: string }
+/** An answer made between device and server: a proxy's own, so its body is not the API's. A 200 is a page of its own. */
+export interface Answer { status: 200 | 401 | 403 | 408 | 412 | 413 | 429; body: string }
 
 export const STATUSES = [401, 403, 408, 429] as const;
 /** Bodies a proxy, a captive portal or a tunnel sends: a page, its own JSON, or nothing. */
@@ -26,8 +26,12 @@ export interface Link {
   fault: { kind: FaultKind; after: number; on?: CallName; path?: string; answer?: Answer; cut?: true } | null;
   /** The line went with the call a `cut` fault struck: no other call gets through until the tick is over. */
   cut: boolean;
-  /** Stands between device and server for one file: every put of it gets this answer, until the wall is taken away. */
-  wall: { path: string; answer(base: string | null): Answer } | null;
+  /**
+   * Stands between device and server for one file, or for all of them (null): every put of it, or
+   * every call of `on`, gets this answer until the wall is taken away. It lets a call through
+   * whose answer is null.
+   */
+  wall: { path: string | null; on?: 'put' | 'get'; answer(base: string | null, bytes?: Uint8Array): Answer | null } | null;
   /**
    * Holds the next call of `on` (a put without one), before it is made or after the server has
    * answered it. `hit` hears the path, or an op's channel.
@@ -59,15 +63,17 @@ export interface Tally {
   serverFailed: number;
   /** Set while a fault has the server dead, so calls to it fail. */
   serverDown: boolean;
-  /** Puts a wall answered. */
+  /** Calls a wall answered. */
   walled: number;
+  /** Calls the devices made, answered or not. */
+  requests: number;
 }
 
 /** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, cut: false, fault: null, wall: null, pause: null, died: null });
-export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0 });
+export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0, requests: 0 });
 
 /** The fault that strikes this call, if any. */
 function strike(link: Link, name: CallName, what: string | undefined): NonNullable<Link['fault']> | null {
@@ -118,6 +124,7 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
   }
   async function call<T>(name: CallName, run: (r: Remote) => Promise<T>, pause: Held | null = null, what?: string): Promise<T> {
     if (dead) return never();
+    tally.requests += 1;
     if (!link.online || link.cut) throw new SyncOffline('harness: offline');
     const struck = strike(link, name, what);
     const fault = struck?.kind ?? null;
@@ -136,6 +143,16 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     await lose(fault, out);
     return out;
   }
+  /** The wall's own answer to this call; null when it goes on to the server. */
+  function atWall(on: 'put' | 'get', p: string, base: string | null = null, bytes?: Uint8Array): Remote | null {
+    const { wall } = link;
+    if (dead || !link.online || link.cut || !wall || (wall.on ?? 'put') !== on || (wall.path ?? p) !== p) return null;
+    const answer = wall.answer(base, bytes);
+    if (!answer) return null;
+    tally.walled += 1;
+    tally.requests += 1;
+    return behindProxy(real().url, answer);
+  }
   const takePause = (name: CallName, what: string): Held | null => {
     const pause = link.pause;
     if (!pause || (pause.on ?? 'put') !== name) return null;
@@ -147,14 +164,10 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     get url() { return real().url; },
     state: () => call('state', (r) => r.state()),
     changes: (since, limit) => call('changes', (r) => r.changes(since, limit)),
-    get: (p) => call('get', (r) => r.get(p), takePause('get', p), p),
+    get: (p) => atWall('get', p)?.get(p) ?? call('get', (r) => r.get(p), takePause('get', p), p),
     // the rest too: a save carries its id
-    put: (p, bytes, base, ...rest) => {
-      const wall = link.wall;
-      if (dead || !link.online || link.cut || wall?.path !== p) return call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p);
-      tally.walled += 1;
-      return behindProxy(real().url, wall.answer(base)).put(p, bytes, base, ...rest);
-    },
+    put: (p, bytes, base, ...rest) => atWall('put', p, base, bytes)?.put(p, bytes, base, ...rest)
+      ?? call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p),
     remove: (p, base) => call('remove', (r) => r.remove(p, base), null, p),
     // whatever else a client comes to send with an op is passed on
     op: (...args) => call('op', (r) => r.op(...args), takePause('op', args[0])),

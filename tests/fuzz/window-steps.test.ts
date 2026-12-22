@@ -44,6 +44,9 @@ test('a deleted chapter and an undone split must stay out of the list, until som
   wrote(gone, C1, 'B', 'edit');
   gone.told.clear();
   assert.deepEqual(cameBack(gone, 4, both).map((v) => v.split(' ')[0]), ['Undone-Chapter-Listed']);
+  wrote(gone, C2, 'B', 'edit');
+  gone.told.clear();
+  assert.deepEqual(cameBack(gone, 5, both), []);
 });
 
 test('a chapter the other device had changed unheard is not deleted for good', () => {

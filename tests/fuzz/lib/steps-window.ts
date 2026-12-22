@@ -9,7 +9,7 @@ import { anyDevice, changeOn, detail, mintFor, say, type Run } from './run.ts';
 import { LONG_WAIT_MS, rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { addChapter, deleteChapter as deleteOn, listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, reopen, savePlace, split, typeIn, undo, windowOn, type Snap, type Win } from './window.ts';
+import { chaptersIn, closeWindow, deleteChapter, look, mergeUp, reopen, savePlace, split, typeIn, undo, windowOn, type Snap, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 type Act = 'save' | 'look' | 'type' | 'split' | 'merge' | 'delete' | 'undo';
@@ -101,6 +101,8 @@ export interface StaleStep {
   wait?: 'short' | 'long';
   /** For a stale save: the device has the other's change, or only its own sends have gone between two saves. */
   pulled?: boolean;
+  /** For a stale save: the app is closed right after it, before its window looks at the disk. */
+  closes?: boolean;
   /** For an undo: the writer types in the chapter first. */
   typed?: boolean;
 }
@@ -129,6 +131,7 @@ async function staleSave(run: Run, m: Meeting, theirs: (id: string) => Promise<v
   else { await act(w, 'save'); await nudge(run, d); }
   const stale = w.meta.chapterOrder.join() === held && windowOn(run, d, m.book) === w;
   await act(w, 'save');
+  if (m.o.closes ?? run.rng.chance(0.3)) { closeWindow(run, d, m.book); detail(run, `${d.name} closes the book`); }
   await tick(run, d);
   return stale;
 }
