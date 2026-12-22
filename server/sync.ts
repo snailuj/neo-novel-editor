@@ -151,7 +151,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
           } catch (abortErr) {
             // Set before the hold ends, so no read waiting on it reaches the markers. The
             // marker stays: a restart aborts the rebase as the server's own.
-            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads are refused until it is aborted`);
+            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
             throw new Stuck(current.message);
           }
           await rm(history.pullMarker, { force: true });

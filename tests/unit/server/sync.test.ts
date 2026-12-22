@@ -335,7 +335,9 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
   };
   const seq = (await l.tree.state()).seq;
 
-  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress');
+  const stuck = await l.sync.runOnce();
+  assert.equal(stuck.state, 'rebase_in_progress');
+  assert.match(stuck.message, /library reads and writes are refused/, 'the message names both holds');
   const onDisk = readFileSync(lib(h, 'wiki/shared.html'), 'utf8');
   assert.match(onDisk, /^<<<<<<< /m, 'the baseline: markers are on disk');
   assert.ok(queued, 'the baseline: a put was queued while the cycle held the tree');
