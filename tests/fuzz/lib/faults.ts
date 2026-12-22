@@ -45,13 +45,17 @@ export interface Tally {
   /** Set while the server is meant to refuse with rebase_in_progress; such refusals are counted apart. */
   holding: boolean;
   refusedStuck: number;
+  /** Server writes failed on purpose whose 500 is still to be heard. */
+  serverFailed: number;
+  /** Set while a fault has the server dead, so calls to it fail. */
+  serverDown: boolean;
 }
 
 /** A pause taken up by one put. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
 export const newLink = (): Link => ({ online: true, fault: null, pause: null, died: null });
-export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0 });
+export const newTally = (): Tally => ({ merged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false });
 
 /** The fault that strikes this call, if any. */
 function strike(link: Link, name: CallName): NonNullable<Link['fault']> | null {
@@ -93,7 +97,9 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
   }
   /** A failure no fault asked for; a stuck server's own refusal is one it owes. */
   function unasked(message: string): void {
-    if (tally.holding && message.includes('rebase_in_progress')) tally.refusedStuck += 1;
+    if (tally.serverDown) return;
+    if (tally.serverFailed > 0 && message.includes(': 500 ')) tally.serverFailed -= 1;
+    else if (tally.holding && message.includes('rebase_in_progress')) tally.refusedStuck += 1;
     else tally.realOffline.push(message);
   }
   async function call<T>(name: CallName, run: (r: Remote) => Promise<T>, pause: Held | null = null): Promise<T> {

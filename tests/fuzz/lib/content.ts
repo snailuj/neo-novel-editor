@@ -154,13 +154,13 @@ export function shift(rng: Rng, p: string, before: string, how: Shift): (Edit & 
   return made && { ...made, after: codec.write(blocks) };
 }
 
-/** Adds paragraphs until `n` blocks hold words. */
-export function withBlocks(rng: Rng, p: string, before: string, n: number, mint: Mint): Edit {
+/** Adds paragraphs until `n` blocks hold words; with `only`, until `n` of that kind do. */
+export function withBlocks(rng: Rng, p: string, before: string, n: number, mint: Mint, only?: Kind): Edit {
   const codec = blockCodec(p);
   const blocks = codec.read(before);
   const kind = p.endsWith('.html') ? 'p' : 'line';
   let added = 0;
-  while (wordy(blocks).length < n) {
+  while (wordy(blocks).filter((i) => !only || blocks[i].kind === only).length < n) {
     blocks.splice(rng.int(blocks.length + 1), 0, { kind, items: [phrase(rng, mint)] });
     added += 1;
   }
@@ -266,4 +266,10 @@ export const wordBlocks = (p: string, text: string): string[][] => blockCodec(p)
 export function unitHolding(p: string, text: string, word: string): number {
   const blocks = blockCodec(p).read(text);
   return spots(blocks).findIndex(({ block, item }) => wordsIn(blocks[block].items[item]).includes(word));
+}
+
+/** The units, counted as `unitCount` counts them, that are paragraphs with words. */
+export function paragraphUnits(p: string, text: string): number[] {
+  const blocks = blockCodec(p).read(text);
+  return spots(blocks).flatMap(({ block, item }, i) => (blocks[block].kind === 'p' && wordsIn(blocks[block].items[item]).length ? [i] : []));
 }

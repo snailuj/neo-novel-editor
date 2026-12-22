@@ -15,7 +15,7 @@ export interface Events {
   crashes: number; lostRequests: number; lostReplies: number; restarts: number; idles: number; interleaved: number; clashSteps: number; outsideWrites: number;
   marksAdded: number; replies: number; opsRefused: number; opRaces: number; slowAnswers: number;
   syncs: number; originCommits: number; stuck: number; stuckWrites: number; refusedStuck: number;
-  moveSteps: number; refusedRetries: number; proxied: number;
+  moveSteps: number; refusedRetries: number; proxied: number; diskSteps: number; serverDeaths: number;
 }
 
 export interface Result {
@@ -25,6 +25,8 @@ export interface Result {
   violations: string[];
   counts: Counts;
   events: Events;
+  /** Disk faults that struck, by mode, call and kind of file. */
+  struck: Record<string, number>;
   ms: number;
 }
 
@@ -62,11 +64,18 @@ function eventsOf(run: Run, world: World): Events {
   };
 }
 
+function tallyStruck(struck: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of struck) out[name] = (out[name] ?? 0) + 1;
+  return out;
+}
+
 export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Options = {}): Promise<Result> {
   const started = performance.now();
   const run = await newRun(seed);
   const { world, found } = run;
   let events: Events;
+  let struck: Record<string, number>;
   try {
     await drive(run, stepTimeoutMs);
   } catch (err) {
@@ -75,10 +84,11 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000 }: Optio
     for (const failure of world.tally.realOffline) found.violations.push(`Unasked-Failure: a call failed with no fault armed: ${failure}`);
     found.violations.push(...world.problems.map((p) => `Logged-Problem: ${p}`));
     events = eventsOf(run, world);
+    struck = tallyStruck(world.struck());
     await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`Stopped closing: ${err.message}`));
   }
   return {
     seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations,
-    counts: found.counts ?? NO_COUNTS, events, ms: Math.round(performance.now() - started),
+    counts: found.counts ?? NO_COUNTS, events, struck, ms: Math.round(performance.now() - started),
   };
 }

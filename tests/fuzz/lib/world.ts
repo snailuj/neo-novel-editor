@@ -18,6 +18,7 @@ import { librarianOps, type LibrarianOps } from './device-ops.ts';
 import { faultyRemote, newLink, newTally, type Link, type Tally } from './faults.ts';
 import { rebaseStopped, setUpOrigin, type Origin } from './origin.ts';
 import type { Files } from './oracle.ts';
+import { newLife, within, type DiskFault, type Life } from './disk.ts';
 
 export type Name = 'A' | 'B';
 export interface Device { name: Name; root: string; link: Link; sync: Sync; ops: LibrarianOps }
@@ -28,7 +29,13 @@ export interface Hold { reached: Promise<void>; release(): void }
 /** What the next op to ask for HEAD waits on; the server asks between reading a sidecar and writing it. */
 interface OpGate { next: (() => Promise<void>) | null }
 
-interface Host { library: OpenLibrary; ops: Ops; server: Server; client: Client; time: ReturnType<typeof fakeClock> }
+interface Host {
+  library: OpenLibrary; ops: Ops; server: Server; client: Client; time: ReturnType<typeof fakeClock>;
+  /** What the disk knows this server by. */
+  life: Life;
+  /** Resolves if the server dies. */
+  died: Promise<void>;
+}
 
 /**
  * What an ops queue says in the ordinary course: an op that could not be held goes up as
@@ -50,7 +57,24 @@ const IDLE_SECONDS = 60;
 /** Far longer than a history's idle steps add up to, so the sync runs only when a step asks. */
 const SYNC_SECONDS = 100_000;
 
-async function openHost(hoard: Hoard, log: Log, gate: OpGate): Promise<Host> {
+/** A server on the hoard, its calls under `life`; `onDeath` is told once a fault has ended it. */
+async function openHost(hoard: Hoard, log: Log, gate: OpGate, onDeath: () => void): Promise<Host> {
+  let die = () => {};
+  const died = new Promise<void>((resolve) => { die = resolve; });
+  let server: Server | null = null;
+  const life = newLife({ library: path.join(hoard.repo, hoard.library), state: hoard.state }, () => {
+    // its callers hear the connection drop, as when a process goes
+    server?.closeAllConnections();
+    server?.close();
+    onDeath();
+    die();
+  });
+  const host = await within(life, () => startServer(hoard, log, gate));
+  server = host.server;
+  return { ...host, life, died };
+}
+
+async function startServer(hoard: Hoard, log: Log, gate: OpGate): Promise<Omit<Host, 'life' | 'died'>> {
   const time = fakeClock();
   const library = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
@@ -74,6 +98,11 @@ async function openHost(hoard: Hoard, log: Log, gate: OpGate): Promise<Host> {
 }
 
 async function closeHost(host: Host): Promise<void> {
+  if (host.life.dead) {
+    // nothing of a dead server is waited for: its queue never moves again
+    host.library.sync.stop();
+    return;
+  }
   host.server.closeAllConnections();
   await new Promise((resolve) => host.server.close(resolve));
   await host.ops.settled();
@@ -120,6 +149,12 @@ export interface World {
   /** Throws the device's engine away without saving and opens another on the same folder. */
   restartDevice(d: Device): void;
   restartServer(): Promise<void>;
+  /** Sets the fault the running server's disk calls will meet, or takes it away with null. */
+  armDisk(fault: DiskFault | null): void;
+  /** Whether a disk fault has ended the server, so a new one is needed. */
+  serverDead(): boolean;
+  /** What disk faults struck, over every server this world had. */
+  struck(): string[];
   /** Stops the next server op that asks for HEAD (marks.add does, after its read). */
   holdNextOp(): Hold;
   /** Lets the server's idle commit run. */
@@ -140,11 +175,21 @@ export async function openWorld(): Promise<World> {
   // a rebase is only made to stick on purpose
   let sticking = false;
   const serverLog: Log = (level, msg, data) => {
-    if (level === 'error' && !expectedServerError(msg, sticking)) problems.push(`server error: ${msg} ${JSON.stringify(data)}`);
+    const said = level === 'error' ? `server error: ${msg} ${JSON.stringify(data)}` : '';
+    // the server's own line about a write the harness failed
+    if (said.includes('harness: injected')) tally.serverFailed += 1;
+    else if (said && !expectedServerError(msg, sticking)) problems.push(said);
     if (msg === 'merge.refused') tally.mergeRefused += 1;
   };
   const gate: OpGate = { next: null };
-  let host = await openHost(hoard, serverLog, gate);
+  const lives: Life[] = [];
+  const open = async () => {
+    const opened = await openHost(hoard, serverLog, gate, () => { tally.serverDown = true; });
+    lives.push(opened.life);
+    tally.serverDown = false;
+    return opened;
+  };
+  let host = await open();
   const engines: { sync: Sync; isDead(): boolean }[] = [];
 
   function engine(name: Name, root: string, link: Link): Pick<Device, 'sync' | 'ops'> {
@@ -164,11 +209,13 @@ export async function openWorld(): Promise<World> {
     return { name, root, link, ...engine(name, root, link) };
   }
 
-  async function sync(): Promise<void> {
+  /** Work the harness asks of the server, run as its own; over once it is done or the server dies. */
+  const asServer = (work: () => Promise<void>) => within(host.life, () => Promise.race([work(), host.died]));
+  const sync = () => asServer(async () => {
     await host.time.advance(SYNC_SECONDS * 1000);
     await host.library.sync.settled();
     await host.library.history.drained();
-  }
+  });
 
   const world: World = {
     devices: { A: device('A'), B: device('B') },
@@ -205,7 +252,7 @@ export async function openWorld(): Promise<World> {
     restartDevice(d) { Object.assign(d, engine(d.name, d.root, d.link)); },
     async restartServer() {
       await closeHost(host);
-      host = await openHost(hoard, serverLog, gate);
+      host = await open();
       // a restart aborts a rebase the server itself began
       if (world.stuck && !rebaseStopped(hoard.repo)) {
         world.stuck = null;
@@ -220,10 +267,16 @@ export async function openWorld(): Promise<World> {
       gate.next = () => { arrived(); return held; };
       return { reached, release: () => { gate.next = null; release(); } };
     },
-    async idle() {
+    armDisk(fault) {
+      host.life.fault = fault;
+      if (!fault) host.life.failing = null;
+    },
+    serverDead: () => host.life.dead,
+    struck: () => lives.flatMap((life) => life.struck),
+    idle: () => asServer(async () => {
       await host.time.advance(IDLE_SECONDS * 1000 + 1);
       await host.library.history.drained();
-    },
+    }),
     serverSeq: () => host.library.tree.currentSeq(),
     async serverFiles() {
       const live: Files = new Map();

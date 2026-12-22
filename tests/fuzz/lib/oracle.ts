@@ -84,15 +84,19 @@ export interface Verdict { counts: Counts; lost: Owed[]; duplicated: Owed[] }
 
 const union = (trees: Files[]): Set<string> => new Set(trees.flatMap((tree) => [...tree.values()].flatMap((b) => wordsIn(b.toString('utf8')))));
 
-/** A sidecar without the quotes its marks anchor to; a file that is not JSON stays as it is. */
-function unquoted(p: string, text: string): string {
+/** A sidecar without the fields named; a file that is not JSON stays as it is. */
+function without(p: string, text: string, fields: readonly string[]): string {
   if (!p.startsWith('.neo/')) return text;
   try {
-    return JSON.stringify(JSON.parse(text), (key, value) => (key === 'anchor' ? undefined : value)) ?? '';
+    return JSON.stringify(JSON.parse(text), (key, value) => (fields.includes(key) ? undefined : value)) ?? '';
   } catch {
     return text;
   }
 }
+
+/** The server's words, leaving out the sidecar fields named. */
+const serverWords = (server: Files, fields: readonly string[]) =>
+  new Set([...server].flatMap(([p, b]) => wordsIn(without(p, b.toString('utf8'), fields))));
 
 /** How often each word stands in each server file. */
 function tallyWords(server: Files): Map<string, Map<string, number>> {
@@ -107,8 +111,9 @@ function tallyWords(server: Files): Map<string, Map<string, number>> {
 
 export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map()): Verdict {
   const pages = tallyWords(server);
-  const anywhere = union([server]);
-  const unquotedWords = new Set([...server].flatMap(([p, b]) => wordsIn(unquoted(p, b.toString('utf8')))));
+  // the text before and after a mark's quote only places it: no author would find a word there
+  const anywhere = serverWords(server, ['prefix', 'suffix']);
+  const unquotedWords = serverWords(server, ['anchor']);
   const onDevice = union(kept);
   const onRemote = union([origin]);
   const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, keptInOrigin: 0, anchorOnly: 0, duplicatedOnPage: 0 };

@@ -2,7 +2,7 @@
 // in, and every kind of block and edit reached.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edit, editUnit, shift, unitCount, withBlocks } from './lib/content.ts';
+import { edit, editUnit, paragraphUnits, shift, unitCount, withBlocks } from './lib/content.ts';
 import { rng } from './lib/rng.ts';
 
 /** 800 edits of one text, each with the words it minted and what it was called, numbers aside. */
@@ -150,4 +150,13 @@ test('a page is grown until enough blocks hold words', () => {
   const grown = withBlocks(rng(1), 'wiki/Harbour.html', '<p>wA1b</p><p><br></p>', 3, () => `wB${++n}k`).after!;
   assert.equal(blocksOf(grown).filter((b) => /w[AB]\d/.test(b)).length, 3);
   assert.equal(grown.includes('wA1b'), true);
+});
+
+test('paragraphs alone can be asked for: counted, grown to and clashed over', () => {
+  const page = '<h2>wA1b</h2><p>wA2c</p><ul><li>wA3d</li><li>wA4e</li></ul><p><br></p><p>wA5f</p>';
+  assert.deepEqual(paragraphUnits('wiki/Harbour.html', page), [1, 5]);
+  let n = 0;
+  const grown = withBlocks(rng(1), 'wiki/Harbour.html', page, 3, () => `wB${++n}k`, 'p').after!;
+  assert.equal(grown.match(/<p>w[AB]\d+[a-z]/g)!.length, 3);
+  assert.equal(paragraphUnits('wiki/Harbour.html', grown).length, 3);
 });

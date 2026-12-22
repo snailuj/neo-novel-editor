@@ -42,7 +42,7 @@ function readResults(out) {
 const report = (r) => [
   ...r.steps, '', `seed ${r.seed}: ${r.ok ? 'ok' : 'FAILED'} in ${seconds(r.ms)}`,
   ...r.violations.map((v) => `violation: ${v}`),
-  `counts ${JSON.stringify(r.counts)}`, `events ${JSON.stringify(r.events)}`,
+  `counts ${JSON.stringify(r.counts)}`, `events ${JSON.stringify(r.events)}`, `struck ${JSON.stringify(r.struck)}`,
 ].join('\n');
 
 /** Appends the seed's line and, when it failed, its steps. */
@@ -56,7 +56,7 @@ function keep(out, r) {
 }
 
 /** The result to file for a seed whose worker died or hung. */
-const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, events: {}, ms: 0 });
+const failed = (seed, why) => ({ seed, ok: false, steps: [], violations: [`Stopped: ${why}`], counts: {}, events: {}, struck: {}, ms: 0 });
 
 /** One worker process taking seeds off `queue` until none is left; a worker that dies or hangs is replaced. */
 function work(queue, onResult) {
@@ -89,7 +89,7 @@ function work(queue, onResult) {
 
 function addUp(results, key) {
   const total = {};
-  for (const r of results) for (const [name, n] of Object.entries(r[key])) total[name] = (total[name] ?? 0) + n;
+  for (const r of results) for (const [name, n] of Object.entries(r[key] ?? {})) total[name] = (total[name] ?? 0) + n;
   return total;
 }
 
@@ -109,6 +109,7 @@ function summarise(results, wanted) {
   if (bad.length) console.log(`failed seeds: ${bad.map((r) => r.seed).join(' ')}`);
   console.log(`words ${JSON.stringify(addUp(results, 'counts'))}`);
   console.log(`events ${JSON.stringify(addUp(results, 'events'))}`);
+  console.log(`struck ${JSON.stringify(addUp(results, 'struck'))}`);
   for (const [name, n] of Object.entries(classCounts(results))) console.log(`class ${name}: ${n.seeds} seeds, ${n.violations} violations`);
   console.log(timing(results.map((r) => r.ms)));
 }

@@ -9,6 +9,7 @@ import { stepClash, stepOutside } from './steps-sync.ts';
 import { endStuck, stepOrigin, stepStuck, stepSync } from './steps-git.ts';
 import { stepMove } from './steps-move.ts';
 import { stepRefused } from './steps-proxy.ts';
+import { stepDisk } from './steps-disk.ts';
 
 async function stepEdit(run: Run): Promise<void> {
   await createFile(run, anyDevice(run), run.rng.pick(PATHS));
@@ -83,12 +84,12 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5 };
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
   mark: (run) => stepMark(run), reply: (run) => stepReply(run), crossed: stepCrossed, race: (run) => stepRace(run),
-  origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck, move: async (run) => { await stepMove(run); }, refused: (run) => stepRefused(run),
+  origin: (run) => stepOrigin(run), sync: stepSync, stuck: (run) => stepStuck(run), person: endStuck, move: async (run) => { await stepMove(run); }, refused: (run) => stepRefused(run), disk: (run) => stepDisk(run),
 };
 
 export async function randomStep(run: Run): Promise<void> {

@@ -73,3 +73,13 @@ test('a copied word is owed until as many have been taken out as ever stood', ()
   assert.deepEqual(classify(ledger, files({ [p]: '' }), []).lost, []);
   assert.deepEqual([...ledger.removedBy.get('wA1q')!].sort(), ['A', 'B']);
 });
+
+test('the text around a mark keeps nothing: a word only there is lost', () => {
+  const ledger = newLedger();
+  const p = 'book-a/chapters/c1.html';
+  note(ledger, p, null, '<p>wA1q wA2r wA3s</p>', 'A');
+  const mark = { marks: [{ anchor: { exact: 'wA1q', prefix: 'wA2r ', suffix: ' wA3s' } }] };
+  const verdict = classify(ledger, files({ [p]: '<p></p>', '.neo/book-a/chapters/c1.json': JSON.stringify(mark) }), []);
+  assert.deepEqual(verdict.lost.map((l) => l.token), ['wA2r', 'wA3s']);
+  assert.deepEqual([verdict.counts.keptOnServer, verdict.counts.anchorOnly], [1, 1]);
+});
