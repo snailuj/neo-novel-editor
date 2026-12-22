@@ -223,14 +223,19 @@ export function linksAsWiki(inner: string): string {
 /** A block's words with its links to notes written as [[links]]. */
 export const linkedText = (inner: string): string => textOf(linksAsWiki(inner));
 
-/** An <a> from one page to another, both named by their paths in the library. */
-export function linkTo(from: string, to: string, shown: string, anchor = ''): string {
+/** The address of one page in a link from another, both named by their paths in the library. */
+export function hrefTo(from: string, to: string, anchor = ''): string {
   const [a, b] = [from.split('/').slice(0, -1), to.split('/')];
   let same = 0;
   while (same < a.length && same < b.length - 1 && a[same] === b[same]) same++;
   const steps = [...a.slice(same).map(() => '..'), ...b.slice(same).map(encodeURIComponent)];
   const tail = anchor ? `#${encodeURIComponent(anchor.replace(/^#/, ''))}` : '';
-  return `<a href="${escapeAttr(steps.join('/') + tail)}">${escapeHtml(shown)}</a>`;
+  return steps.join('/') + tail;
+}
+
+/** An <a> from one page to another. */
+export function linkTo(from: string, to: string, shown: string, anchor = ''): string {
+  return `<a href="${escapeAttr(hrefTo(from, to, anchor))}">${escapeHtml(shown)}</a>`;
 }
 
 // ---- properties --------------------------------------------------------------------------

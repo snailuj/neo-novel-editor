@@ -173,8 +173,8 @@ body.light .hoard-tree-error { color: var(--red); }
    go in. The librarian's mode line reads as the book's does. */
 .hoard-wiki-page[contenteditable='true'] { outline: none; cursor: text; caret-color: var(--accent); }
 .hoard-wiki-page[contenteditable='true'] .hoard-wiki-line { min-block-size: 1.2em; }
-.hoard-pane-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-end: 8px; }
-.hoard-pane-mode[hidden] { display: none; }
+.hoard-pane-mode, .hoard-note-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block-end: 8px; }
+.hoard-pane-mode[hidden], .hoard-note-mode[hidden] { display: none; }
 .hoard-pane-mode-text { flex: 1 1 100%; margin: 0; font-size: 11px; color: var(--muted); }
 .hoard-pane-direct {
   background: none; border: none; color: var(--muted); font-size: 11px; padding: 0;
@@ -182,6 +182,22 @@ body.light .hoard-tree-error { color: var(--red); }
 }
 .hoard-wiki-pane:hover .hoard-pane-direct, .hoard-pane-direct:focus-visible { opacity: 1; }
 .hoard-pane-direct:hover { color: var(--accent); }
+/* An ordinary HTML note's editor (wiki/note-edit.ts), in the pane's own colours. */
+.hoard-note-mode button {
+  background: none; border: 1px solid var(--muted); border-radius: 4px; color: inherit; font-size: 12px;
+  padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
+}
+.hoard-note-mode button:hover { border-color: var(--accent); color: var(--accent); }
+.hoard-note-mode button[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+.hoard-note-editor {
+  --hne-text: currentColor; --hne-muted: var(--muted); --hne-accent: var(--accent); --hne-on-accent: var(--bg);
+  --hne-border: color-mix(in srgb, var(--muted) 45%, transparent); --hne-tooltip-bg: var(--pane);
+  --hne-code-bg: color-mix(in srgb, var(--muted) 14%, transparent);
+  margin-block-end: 12px; cursor: text;
+}
+.hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; }
+.hoard-note-editor .hne-block-edit { min-block-size: 44px; min-inline-size: 44px; padding-inline: 12px; }
+.hoard-note-editor:focus-within { outline: 2px solid var(--accent); outline-offset: 4px; }
 
 .hoard-extra { display: inline-flex; gap: 8px; margin-inline-start: 8px; }
 .hoard-extra[hidden] { display: none; }

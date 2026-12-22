@@ -4,7 +4,7 @@ import { LINES, PAGE, pageBeside, pageFile, readMarks, selectIn } from '../suppo
 // An ordinary HTML note of a notes vault (lore/Harbour.html) in the wiki pane. Rules: each
 // block of the note is one line, drawn as what it is, its words those the main side counts;
 // a link to another note opens the page at that address, not one of the same title; the
-// note's text is not typed in here, while a comment or a suggestion on it still lands on
+// note is typed in through its own editor (note-edit.spec.mjs), while a comment or a suggestion on it still lands on
 // the right line; accepting a change to a block changes that block's bytes alone.
 
 const note = (title, body) => `<!doctype html>\n<meta charset="utf-8">\n<title>${title}</title>\n<meta name="type" content="lore">\n<body>\n<h1>${title}</h1>\n${body}\n</body>\n`;
@@ -31,7 +31,7 @@ const extra = {
 };
 const open = (page, id) => page.evaluate((i) => window.hoard.wiki.pane.open(i), id);
 
-test('a note is drawn block by block, its links go to their own addresses, and its text is not typed in', async () => {
+test('a note is drawn block by block, its links go to their own addresses, and its lines are not typed in', async () => {
   const { fixture, page, library } = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra });
   try {
     await open(page, 'lore/Harbour.html');
@@ -45,7 +45,7 @@ test('a note is drawn block by block, its links go to their own addresses, and i
     ]);
     await expect(page.locator(`${PAGE} .hoard-wiki-missing`)).toHaveText('nowhere');
     await expect(page.locator(PAGE)).not.toHaveAttribute('contenteditable', 'true');
-    await expect(page.getByText('Its text is edited outside NEO for now.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeVisible();
     if (process.env.NOTE_SHOT) await page.screenshot({ path: process.env.NOTE_SHOT });
 
     await page.locator(`${PAGE} .hoard-wiki-link`, { hasText: 'the tide works' }).click();

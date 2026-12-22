@@ -26,11 +26,14 @@ function sandbox(): string {
     cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
   }
   copyFileSync(path.join(root, 'tsconfig.json'), path.join(dir, 'tsconfig.json'));
-  // The generated validators load Ajv's runtime helpers, and the wiki's import reads
-  // frontmatter with yaml; nothing above a temporary root holds a node_modules. A link
-  // to the repository's would reach back into it.
-  for (const name of [path.join('node_modules', 'ajv', 'dist', 'runtime'), path.join('node_modules', 'yaml')]) {
-    cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
+  // The generated validators load Ajv's runtime helpers, the wiki's import reads
+  // frontmatter with yaml, and the note editor is made of the rest; nothing above a
+  // temporary root holds a node_modules. A link to the repository's would reach back into it.
+  for (const name of [
+    path.join('ajv', 'dist', 'runtime'), 'yaml', 'parse5', 'entities',
+    '@codemirror', '@lezer', '@marijn', 'crelt', 'style-mod', 'w3c-keyname',
+  ]) {
+    cpSync(path.join(root, 'node_modules', name), path.join(dir, 'node_modules', name), { recursive: true });
   }
   return dir;
 }
