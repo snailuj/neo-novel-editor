@@ -636,6 +636,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const at = new Date().toISOString();
       for (const { path: p, upTo } of touched) {
         if ((held.get(p) ?? 0) <= upTo) held.delete(p);
+        localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
         const latest = journal.latest(p);
         if (latest && latest.id > upTo) continue;
         const kept = keep ? keepLocal(p, at) : undefined;

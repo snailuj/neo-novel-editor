@@ -79,8 +79,10 @@ async function opsServer(t: Cleanup) {
 const CHANNELS = new Set(['notes.add', 'notes.reply']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number } = {}) {
-  const real = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void } = {}) {
+  const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
+  // `duringOp` runs while an op is on its way to the server
+  const real: Remote = options.duringOp ? { ...plain, op: async (c, p, k) => { options.duringOp!(); return plain.op(c, p, k); } } : plain;
   const dead = createRemote({ url: 'http://127.0.0.1:9', device: 'd', timeoutMs: 2000 });
   const remote = () => (online.on ? real : dead);
   const box: { d?: ReturnType<typeof device> } = {};
@@ -348,6 +350,25 @@ test('an edit made outside the store to a held file outlives the op that held it
   fs.writeFileSync(file, JSON.stringify({ notes: [{ id: 'hand', text: 'typed outside', replies: [] }] }));
   online.on = true;
   await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  const here = fs.readFileSync(file, 'utf8');
+  const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
+  assert.ok([here, ...kept].some((x) => x.includes('typed outside')), `the outside words survive: ${here} | ${kept.join(' | ')}`);
+});
+
+// Rule: the server's copy that ends a hold never replaces words written to that file from outside the store during the op's round trip.
+test('an edit made outside the store while a held op is on its way outlives the op', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  let file = '';
+  let armed = false;
+  const { d, ops, call } = opsDevice(t, s.url, online, { duringOp: () => { if (armed) { armed = false; fs.writeFileSync(file, JSON.stringify({ notes: [{ id: 'hand', text: 'typed outside', replies: [] }] })); } } });
+  file = path.join(d.root, 'notes', 'p.json');
+  await call('notes.add', { page: 'p', text: 'queued' });
+  online.on = true;
+  armed = true;
+  await d.sync.tick();
+  assert.equal(armed, false, 'the outside edit ran during the op');
   assert.equal(ops.pending(), 0);
   const here = fs.readFileSync(file, 'utf8');
   const kept = d.sync.clashes().map((c) => (c.kept ? fs.readFileSync(path.join(d.root, ...c.kept.split('/')), 'utf8') : ''));
