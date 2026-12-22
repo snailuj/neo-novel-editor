@@ -73,13 +73,13 @@ test('a rename of a shelf renamed unseen is refused and kept aside on the device
 
 test('a server copy missing the noted word, the new name or the shelved book is a violation', () => {
   const library = (note: string, shelfName: string, ...bookIds: string[]) => JSON.stringify({ note, shelves: [{ id: 'shelf-1', name: shelfName, bookIds }] });
-  const noted = { theirs: 'note', token: 'wB3f', name: 'wA4q', by: 'B' } as const;
+  const noted = { theirs: 'note', token: 'wB3f', name: 'wA4q', by: 'B', step: 7 } as const;
   assert.deepEqual(lostOnShelf(library('wB3f', 'wA4q', 'wA2s'), noted), []);
-  assert.deepEqual(lostOnShelf(library('', 'wA4q', 'wA2s'), noted), ['Unkept-Note: wB3f, noted by B, is not in the library']);
-  assert.deepEqual(lostOnShelf(library('wB3f', 'wA1s', 'wA2s'), noted), ['Unrenamed-Shelf: wA4q is not the name of the shelf']);
-  const added = { theirs: 'add', token: 'wB3f', name: 'wA4q', by: 'B' } as const;
+  assert.deepEqual(lostOnShelf(library('', 'wA4q', 'wA2s'), noted), ['Unkept-Note step 7: wB3f, noted by B, is not in the library']);
+  assert.deepEqual(lostOnShelf(library('wB3f', 'wA1s', 'wA2s'), noted), ['Unrenamed-Shelf step 7: wA4q is not the name of the shelf']);
+  const added = { theirs: 'add', token: 'wB3f', name: 'wA4q', by: 'B', step: 7 } as const;
   assert.deepEqual(lostOnShelf(library('', 'wA4q', 'wA2s', 'wB3f'), added), []);
-  assert.deepEqual(lostOnShelf(library('', 'wA4q', 'wA2s'), added), ['Unshelved-Book: wB3f, shelved by B, is not on the shelf']);
-  assert.deepEqual(lostOnShelf(undefined, added), ['Unshelved-Book: wB3f, shelved by B, is not on the shelf', 'Unrenamed-Shelf: wA4q is not the name of the shelf']);
+  assert.deepEqual(lostOnShelf(library('', 'wA4q', 'wA2s'), added), ['Unshelved-Book step 7: wB3f, shelved by B, is not on the shelf']);
+  assert.deepEqual(lostOnShelf(undefined, added), ['Unshelved-Book step 7: wB3f, shelved by B, is not on the shelf', 'Unrenamed-Shelf step 7: wA4q is not the name of the shelf']);
   assert.deepEqual(lostOnShelf(library('', 'wA1s'), { ...added, theirs: 'rename' }), []);
 });

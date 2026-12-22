@@ -60,21 +60,21 @@ async function shelved(run: Run, d: Device): Promise<void> {
 }
 
 /** What the other device did and what this window then named the shelf. */
-export interface Sides { theirs: Change; token: string; name: string; by: string }
+export interface Sides { theirs: Change; token: string; name: string; by: string; step: number }
 
 /**
  * A book one device shelved has to be on the shelf whatever the other's window did to its name,
  * a note set beside the shelves has to stay, and either way the window's rename, which nothing
  * else touched, has to arrive.
  */
-export function lostOnShelf(library: string | undefined, { theirs, token, name, by }: Sides): string[] {
+export function lostOnShelf(library: string | undefined, { theirs, token, name, by, step }: Sides): string[] {
   if (theirs === 'rename') return [];
   const held = JSON.parse(library ?? '{}') as Partial<Library> & { note?: string };
   const shelf = held.shelves?.[0];
   const lost: string[] = [];
-  if (theirs === 'add' && !shelf?.bookIds.includes(token)) lost.push(`Unshelved-Book: ${token}, shelved by ${by}, is not on the shelf`);
-  if (theirs === 'note' && held.note !== token) lost.push(`Unkept-Note: ${token}, noted by ${by}, is not in the library`);
-  if (shelf?.name !== name) lost.push(`Unrenamed-Shelf: ${name} is not the name of the shelf`);
+  if (theirs === 'add' && !shelf?.bookIds.includes(token)) lost.push(`Unshelved-Book step ${step}: ${token}, shelved by ${by}, is not on the shelf`);
+  if (theirs === 'note' && held.note !== token) lost.push(`Unkept-Note step ${step}: ${token}, noted by ${by}, is not in the library`);
+  if (shelf?.name !== name) lost.push(`Unrenamed-Shelf step ${step}: ${name} is not the name of the shelf`);
   return lost;
 }
 
@@ -101,5 +101,5 @@ export async function stepShelve(run: Run, o: ShelveStep = {}): Promise<void> {
   run.events.shelfSteps += 1;
   await settle(run);
   const library = (await run.world.serverFiles()).get(FILE)?.toString('utf8');
-  run.found.violations.push(...lostOnShelf(library, { theirs, token, name, by: other.name }).map((v) => `step ${run.steps.length}: ${v}`));
+  run.found.violations.push(...lostOnShelf(library, { theirs, token, name, by: other.name, step: run.steps.length }));
 }
