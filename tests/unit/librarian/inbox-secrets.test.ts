@@ -28,7 +28,7 @@ test('a named value of some length is a credential, whatever the name and the si
 });
 
 test('a placeholder, a variable or a path is not a credential', () => {
-  for (const value of ['<your key goes here>', '${HARBOUR_TOKEN}', '$HARBOUR_TOKEN_NAME', 'REDACTED', 'example-value-here',
+  for (const value of ['<your key goes here>', `$${'{HARBOUR_TOKEN}'}`, '$HARBOUR_TOKEN_NAME', 'REDACTED', 'example-value-here',
     '~/.config/harbour/key', '/etc/harbour/key.txt', 'e.g. the one on the wall', 'xxxxxxxxxxxxxxxx']) {
     assert.equal(flagged(`token: ${value}`), false, value);
   }
