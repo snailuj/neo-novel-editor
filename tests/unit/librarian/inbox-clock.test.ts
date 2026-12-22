@@ -7,6 +7,8 @@ import {
   type Row, DECISIONS_PATH, decisionLine, decisionRecord, inboxPath, standingDecisions, statusRows,
 } from '../../../src/librarian/inbox/clock.ts';
 import { captureLogs } from '../../../src/librarian/log.ts';
+import { parseManifest, serialiseRecord } from '../../../src/librarian/manifest.ts';
+import { splitlines } from '../../../src/librarian/py.ts';
 
 const NOW = new Date('2026-12-04T12:00:00Z');
 const hoursAgo = (h: number) => NOW.getTime() / 1000 - h * 3600;
@@ -133,4 +135,18 @@ test('a decision is for a file in the inbox, with a reason, and a deferral pins 
     assert.throws(() => decisionRecord({ ...given, path: 'inbox/a.md', ...change }), why);
   }
   assert.equal(inboxPath('inbox/x/a b.html'), 'inbox/x/a b.html');
+});
+
+test('no words make a line the librarian writes split in two, whatever breaks Python knows', () => {
+  // every break str.splitlines() honours, built by number so that none sits in this file
+  const breaks = [0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029].map((n) => String.fromCharCode(n)).join('+');
+  const words = `before${breaks}after`;
+  const record = decisionRecord({ path: `inbox/${words}.html`, decision: 'keep', reason: words, by: words, now: NOW, isFile: true, sha256: () => 'abc' });
+  const lines = decisionLine(record) + decisionLine(record);
+  assert.equal(splitlines(lines).length, 2);
+  assert.deepEqual(standingDecisions(lines).get(`inbox/${words}.html`), record);
+  const kept = { dest: `lore/${words}.html`, method: 'rename', reason: words } as const;
+  const manifest = serialiseRecord(kept) + serialiseRecord(kept);
+  assert.equal(splitlines(manifest).length, 2);
+  assert.deepEqual(parseManifest(manifest), [kept, kept]);
 });

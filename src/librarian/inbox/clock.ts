@@ -98,9 +98,13 @@ export function decisionRecord({ path, decision, reason, by, now, isFile, sha256
   };
 }
 
-/** The line hoard appends: its separators, with characters outside ASCII left as they are. */
+/** A value as JSON on one line by Python's rules too: hoard splits the file at these three, which JSON leaves as they are. */
+const oneLine = (value: unknown) => JSON.stringify(value)
+  .replace(/[\x85\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** The line hoard appends: its separators, with characters outside ASCII left as they are but those that break a line. */
 export function decisionLine(record: object): string {
-  const items = Object.entries(record).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+  const items = Object.entries(record).map(([k, v]) => `${oneLine(k)}: ${oneLine(v)}`);
   return `{${items.join(', ')}}\n`;
 }
 
