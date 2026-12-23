@@ -9,7 +9,7 @@
 // - Pieces-Cover-The-Mark: what is drawn is placed by the words each line shows.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { noteBlocks, textOf } from '../../../src/librarian/html-note.ts';
+import { markup, noteBlocks, textOf } from '../../../src/librarian/html-note.ts';
 import { settleTyped, typedMarks, typedPieces, typedWords, type Settled, type TypedMark, type Verdict } from '../../../src/librarian/typed-marks.ts';
 
 const note = (body: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n<title>Harbour</title>\n${head}<body>\n<h1>Harbour</h1>\n\n${body}\n</body>\n`;
@@ -181,6 +181,67 @@ test('a mark that cuts through formatting or a list so the tags would not pair u
   assert.deepEqual(both('<ul>\n<li>a{++\n<ul>\n<li>b++}</li>\n</ul>\n</li>\n</ul>')[1], 'refused: list');
   assert.equal(settled('<p>{++- <em>b\n- c</em>++}</p>', 'accept'), 'refused: formatting', 'formatting that runs over two items');
   assert.deepEqual(both('<p>a {++<br>b <img src="k.png">++} c</p>'), ['<p>a <br>b <img src="k.png"> c</p>', '<p>a  c</p>'], 'a tag with no end is even');
+});
+
+/** Whether every tag that needs an end has it, in order. */
+function balanced(html: string): boolean {
+  const open: string[] = [];
+  for (const m of markup(html)) {
+    if (!m.tag || m.silent || ['meta', 'br'].includes(m.tag)) continue;
+    if (!m.closes) open.push(m.tag);
+    else if (open.pop() !== m.tag) return false;
+  }
+  return !open.length;
+}
+
+/** Made-up bodies of paragraphs, lists and quotes with marks in them, some run over list items or cut through tags; the same on every run. */
+function* bodies(count: number): Generator<string> {
+  let seed = 5;
+  const under = (n: number) => { seed = (seed * 48271) % 0x7fffffff; return (seed >> 3) % n; };
+  const pick = <T>(from: readonly T[]): T => from[under(from.length)]!;
+  const word = () => pick(['tar', 'rope', '&amp;', '<em>wet</em>', '<a href="A.html">kelp</a>', '<strong>', '</strong>', '<br>', 'a &lt; b']);
+  const words = () => Array.from({ length: 1 + under(3) }, word).join(' ');
+  const across = () => pick(['', '', '</li>\n<li>', '</li><li>', '\n<ul>\n<li>', '</li>\n</ul>\n', '\n- ', '</li>\n</ul>\n</li>\n<li>']);
+  const mark = () => {
+    const [open, close] = pick([['++', '++'], ['--', '--'], ['==', '=='], ['&gt;&gt;', '&lt;&lt;'], ['>>', '&lt;&lt;'], ['~~', '~~']] as const);
+    const run = () => `${words()}${across()}${words()}`;
+    return `{${pick(['', 'author="Quill" '])}${open}${pick(['', '- ', '1. '])}${run()}${open === '~~' ? `~&gt;${run()}` : ''}${close}}`;
+  };
+  const line = () => pick([mark, words, () => `${words()} ${mark()}`, () => `${mark()} ${words()}`])();
+  const block = (): string => pick([
+    () => `<p>${line()}</p>`, () => `<blockquote><p>${line()}</p></blockquote>`, () => `<ul>\n<li>${line()}</li>\n<li>${line()}</li>\n</ul>`,
+    () => `<ul>\n<li>${line()}\n<ul>\n<li>${line()}</li>\n</ul>\n</li>\n<li>${line()}</li>\n</ul>`,
+  ])();
+  for (let i = 0; i < count; i++) yield Array.from({ length: 1 + under(3) }, block).join('\n\n');
+}
+
+test('whatever a mark holds and wherever it stands, a note whose tags pair up still does once it is settled, or it is refused', () => {
+  const seen: Record<string, number> = {};
+  for (const body of bodies(100_000)) {
+    const html = note(body).replace('<body>', '<div>').replace('</body>', '</div>');
+    if (!balanced(html)) continue;
+    for (const mark of typedMarks(html)) {
+      for (const verdict of ['accept', 'decline'] as const) {
+        const done = settleTyped(html, mark, verdict);
+        const what = `${mark.kind} ${'why' in done ? done.why : 'settled'}`;
+        seen[what] = (seen[what] ?? 0) + 1;
+        if ('html' in done) assert.ok(balanced(done.html), `${verdict} ${mark.raw}\nin ${html}\ngives ${done.html}`);
+      }
+    }
+  }
+  for (const kind of ['insertion', 'deletion', 'substitution', 'comment']) {
+    for (const end of ['settled', 'list', 'formatting']) assert.ok((seen[`${kind} ${end}`] ?? 0) > 5, `${kind} ${end}: ${JSON.stringify(seen)}`);
+  }
+  assert.ok(seen['highlight settled']! > 100 && !seen['highlight list'], JSON.stringify(seen));
+});
+
+test('a comment that starts in one list and ends in another is refused, and one that runs over two items is not', () => {
+  assert.deepEqual(both('<ul><li>x{>>a<ul><li>b&lt;&lt;} y</li></ul></li></ul>'), ['refused: list', 'refused: list']);
+  assert.deepEqual(both('<ul><li>x{>>a</li><li>b&lt;&lt;} y</li></ul>'), ['<ul><li>x y</li></ul>', '<ul><li>x y</li></ul>']);
+});
+
+test('a tag that opens in the words that would go and ends in a later item is not left without its start', () => {
+  assert.equal(settled('<ul><li>{~~a <strong>b~&gt;x~~}<ul><li>c</li></ul>d</strong></li></ul>', 'accept'), 'refused: formatting');
 });
 
 test('two marks in one paragraph, and a highlight with its comments, settle one at a time in any order', () => {

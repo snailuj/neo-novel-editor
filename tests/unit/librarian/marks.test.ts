@@ -325,7 +325,7 @@ test('a long paragraph of unclosed openers is scanned in bounded time', () => {
 /** Texts made of the given pieces, the same ones on every run. */
 function* madeOf(pieces: readonly string[], count: number, most: number): Generator<string> {
   let seed = 11;
-  const under = (n: number) => { seed = (Math.imul(seed, 48271) >>> 0) % 0x7fffffff; return seed % n; };
+  const under = (n: number) => { seed = (seed * 48271) % 0x7fffffff; return seed % n; };
   for (let i = 0; i < count; i++) yield Array.from({ length: 1 + under(most) }, () => pieces[under(pieces.length)]!).join('');
 }
 

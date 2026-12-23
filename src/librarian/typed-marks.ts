@@ -209,6 +209,20 @@ function evenWords(html: string): boolean {
   return even(run);
 }
 
+/** How many of the note's tags have no partner; one that crosses another counts too. */
+function unpaired(html: string): number {
+  let count = 0;
+  const open: string[] = [];
+  for (const { tag, closes, silent } of markup(html)) {
+    if (!tag || silent || VOID.has(tag)) continue;
+    if (!closes) { open.push(tag); continue; }
+    const at = open.lastIndexOf(tag);
+    count += at === -1 ? 1 : open.length - 1 - at;
+    if (at !== -1) open.length = at;
+  }
+  return count + open.length;
+}
+
 interface Box { tag: string; from: number; to: number }
 
 /** The blocks that hold the span and nothing else, the innermost first. */
@@ -273,6 +287,18 @@ function kept(mark: TypedMark, verdict: Verdict): Span | null {
   return verdict === 'accept' ? mark.now : mark.was;
 }
 
+/** The note with the mark gone and the words kept in its place, as an item of a list when they are to be one; null when their formatting is uneven. */
+function replaced(html: string, mark: TypedMark, keep: Span | null, accepted: boolean): string | null {
+  const words = keep ? html.slice(...keep) : '';
+  const tags = [...markup(html)];
+  const boxes = blocksAround(html, tags, mark.start, mark.end);
+  if (!words.trim() && boxes.length) return cut(html, withItsLine(html, boxes.at(-1)!));
+  const items = accepted && mark.kind === 'insertion' && mark.of === 'item' && boxes[0]?.tag === 'p' ? itemsIn(words) : null;
+  if (!evenWords(runWith(html, tags, mark, items?.join('') ?? words))) return null;
+  if (items) return withItems(html, tags, boxes[0]!, /^\s*\d/.test(words) ? 'ol' : 'ul', items);
+  return html.slice(0, mark.start) + words + html.slice(mark.end);
+}
+
 /**
  * The note with one mark settled: accepted, or declined, which leave a highlight's words
  * and take a comment away alike. The mark is as typedMarks read it; when the note no
@@ -282,14 +308,9 @@ export function settleTyped(html: string, mark: TypedMark, verdict: Verdict): Se
   const found = typedMarks(html).find((m) => m.start === mark.start && m.raw === mark.raw);
   if (!found) return { why: 'stale' };
   const keep = kept(found, verdict);
-  const gone = [found.was, found.now].filter((span): span is Span => !!span && span !== keep);
+  const gone = [found.was, found.now, found.note].filter((span): span is Span => !!span && span !== keep);
   if (!gone.every((span) => even([...markup(html.slice(...span))].filter((m) => m.block), true))) return { why: 'list' };
-  const words = keep ? html.slice(...keep) : '';
-  const tags = [...markup(html)];
-  const boxes = blocksAround(html, tags, found.start, found.end);
-  if (!words.trim() && boxes.length) return { html: cut(html, withItsLine(html, boxes.at(-1)!)) };
-  const items = verdict === 'accept' && found.kind === 'insertion' && found.of === 'item' && boxes[0]?.tag === 'p' ? itemsIn(words) : null;
-  if (!evenWords(runWith(html, tags, found, items?.join('') ?? words))) return { why: 'formatting' };
-  if (items) return { html: withItems(html, tags, boxes[0]!, /^\s*\d/.test(words) ? 'ol' : 'ul', items) };
-  return { html: html.slice(0, found.start) + words + html.slice(found.end) };
+  const next = replaced(html, found, keep, verdict === 'accept');
+  // a tag that opens in the mark may be ended blocks away, out of the run of words judged above
+  return next === null || unpaired(next) > unpaired(html) ? { why: 'formatting' } : { html: next };
 }
