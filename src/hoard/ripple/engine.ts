@@ -318,8 +318,12 @@ export class Ripple {
     return out;
   }
 
-  /** A job for a page of any tree, Ripple This Page; then its packet. */
-  ask(source: { page: string }): Promise<{ job: string; made: boolean; packet: string | null }> {
+  /**
+   * A job for a page of any tree, Ripple This Page; then its packet. With `names`, the pages
+   * a scan found it names and does not link (unlinked.ts), which make a job of their own:
+   * the page's words may have been judged before those pages were there.
+   */
+  ask(source: { page: string }, names: readonly string[] = []): Promise<{ job: string; made: boolean; packet: string | null }> {
     return this.#queued(async () => {
       const library = await this.#library();
       this.#setUp();
@@ -327,7 +331,7 @@ export class Ripple {
       if (html === null) throw new Error('The page is not in the library.');
       let state = this.#rulings.read();
       const at = this.#now();
-      const job = newJob(state, [], { source: { page: source.page, title: titleOf(source.page) }, html, commit: await this.#o.layer.head(), origin: 'asked', hop: 0, at });
+      const job = newJob(state, [], { source: { page: source.page, title: titleOf(source.page) }, html, commit: await this.#o.layer.head(), ...(names.length ? { origin: 'scanned', names } : { origin: 'asked' }), hop: 0, at });
       if (!job) {
         const known = [...state.jobs.values()].reverse().find((j) => j.source.page === source.page && j.hop === 0);
         const id = known?.id ?? '';

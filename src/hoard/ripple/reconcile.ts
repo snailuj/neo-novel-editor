@@ -77,16 +77,18 @@ export function superseded(state: RippleState, made: readonly RippleJob[], at: s
 /** A new job, or null when the log has it (or the batch does). */
 export function newJob(
   state: RippleState, made: readonly RippleJob[],
-  fields: { source: RippleJob['source']; html: string; commit: string | null; origin: RippleJob['origin']; hop: number; parent?: string; at: string },
+  fields: { source: RippleJob['source']; html: string; commit: string | null; origin: RippleJob['origin']; hop: number; parent?: string; names?: readonly string[]; at: string },
 ): RippleJob | null {
   if (fields.hop > LAST_HOP) return null;
   const hash = sourceHash(fields.html);
-  const id = jobId(fields.source, hash, fields.hop, fields.parent);
+  const names = [...new Set(fields.names ?? [])].sort();
+  const id = jobId(fields.source, hash, fields.hop, fields.parent, names);
   if (state.jobs.has(id) || made.some((j) => j.id === id)) return null;
   return {
     version: 1, type: 'job', id, at: fields.at, state: 'open', origin: fields.origin,
     source: fields.source, source_hash: hash, commit: fields.commit, hop: fields.hop,
     ...(fields.parent ? { parent: fields.parent } : {}),
+    ...(names.length ? { names: names as [string, ...string[]] } : {}),
   };
 }
 
