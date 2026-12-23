@@ -112,7 +112,7 @@ export function openSaves(stateDir: string, write: WriteDurable, sync: SyncDir, 
     },
 
     async marksOf(p, device, version) {
-      return (await load(p)).findLast((r) => r.device === device && r.sent === version && r.saved !== version)?.marks ?? [];
+      return (await load(p)).findLast((r) => r.device === device && r.sent === version)?.marks ?? [];
     },
 
     add: append,

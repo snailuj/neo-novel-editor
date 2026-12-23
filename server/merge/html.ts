@@ -61,6 +61,8 @@ interface Block {
   plain: boolean;
   /** What the paragraph's tags hold that its words do not show, such as a footnote's text (data-note). */
   hidden: string;
+  /** How many of its first words are a suggestion of the device's own that waits before the paragraph. */
+  lead?: number;
 }
 
 /** Attributes that only style a paragraph's words or say how they behave. */
@@ -83,7 +85,7 @@ function read(html: string): Block {
 }
 
 /** What the writer has been asked to make of paragraph `pIdx` of the server's page: `words`, by these marks. At -1 are the marks whose paragraph is gone. */
-export interface Pending { pIdx: number; words: string[]; marks: string[] }
+export interface Pending { pIdx: number; words: string[]; marks: string[]; lead?: number }
 /** A change to one paragraph of the merged page that waits for the writer; it takes the place of the marks in `replaces`. */
 export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; replaces: string[] }
 export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[] }
@@ -108,7 +110,7 @@ const listed = (pairs: readonly Pair[], by: 0 | 1) => {
 /** What the clashes ask of the merged page, by block: the words each block should come to, and the paragraphs to put before and after it. */
 interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; after: Map<number, string[]> }
 
-function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], ofOffline: readonly Pair[], m: Merge3<Block>): Asked {
+function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], ofOffline: readonly Pair[], m: Merge3<Block>, toDelete: Map<string, number>): Asked {
   const asked: Asked = { words: new Map(), before: new Map(), after: new Map() };
   const tookOut = new Set<number>();
   for (const c of m.clashes) for (let i = c.start; i < c.end; i += 1) tookOut.add(i);
@@ -165,15 +167,14 @@ function ask(base: readonly Block[], server: readonly Block[], offline: readonly
     if ([...was, ...theirs, ...mine].some((x) => !x.plain) || (ho !== hb && ho !== hv)) throw new Unkeepable();
     if (theirs.length === 0) {
       // Edited offline and taken out on the server: the edit outlives that.
-      const old = new Set(was.map((x) => x.words.join(' ')));
-      mine.forEach((x, k) => { if (!old.has(x.words.join(' '))) puts.add(mineAt[k]); });
+      for (const o of mineAt) puts.add(o);
       return;
     }
     if (sameWords(v, o)) {
       if (theirs.length === mine.length && markup(theirs) !== markup(mine)) throw new Unkeepable();
       return;
     }
-    const merged = mergeWords(b, theirs.flatMap((x, k) => x.words.map((word) => ({ word, owner: theirAt[k] }))), o);
+    const merged = mergeWords(b, theirs.flatMap((x, k) => x.words.map((word, i) => ({ word, owner: theirAt[k], lead: i < (x.lead ?? 0) }))), o);
     const [cb, cv, co, cm] = [b, v, o, merged.map((p) => p.word)].map(count);
     for (const w of new Set([...v, ...o])) if (cm(w) > Math.max(cv(w), co(w), cv(w) + co(w) - cb(w))) throw new Unkeepable();
     theirs.forEach((x, k) => {
@@ -207,6 +208,9 @@ function ask(base: readonly Block[], server: readonly Block[], offline: readonly
     if (m.placeOfOffline[o] !== -1) at = m.placeOfOffline[o]; else at = standsAt.get(o) ?? at;
     if (!puts.has(o)) continue;
     if (!x.plain || x.hidden !== '') throw new Unkeepable();
+    // Put back offline after a delete that still waits: the paragraph is there, so it is only to stay.
+    const back = toDelete.get(x.words.join(' '));
+    if (back !== undefined) { toDelete.delete(x.words.join(' ')); asked.words.set(back, [...x.words]); at = back; continue; }
     // An empty paragraph the offline side wrote in takes the words; else the nearest paragraph above, or the first.
     const empty = m.merged[at + 1];
     const wroteIn = empty?.plain && empty.words.length === 0 && m.place.indexOf(at + 1) !== -1 && tookOut.has(m.place.indexOf(at + 1));
@@ -283,12 +287,13 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: 
   }
   const asIfTaken = server.map((block, i) => {
     const p = waiting.get(i);
-    return p === undefined ? block : { ...block, words: p.words, html: Buffer.from(`<p>${escape(p.words.join(' '))}</p>`).toString('latin1') };
+    return p === undefined ? block : { ...block, words: p.words, lead: p.lead, html: Buffer.from(`<p>${escape(p.words.join(' '))}</p>`).toString('latin1') };
   });
   const key = (x: Block) => x.html;
   const ofOffline = pairsOf(base, offline, hunks(base.map(key), offline, offline.map(key)));
   const m = merge3(base, asIfTaken, offline, key, { text: (x) => x.words.join(' '), held: new Set(waiting.keys()), kin: ofOffline });
-  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, ofOffline, m) : { words: new Map(), before: new Map(), after: new Map() };
+  const toDelete = new Map([...waiting].flatMap(([i, p]) => (p.words.length === 0 ? [[server[i].words.join(' '), m.placeOfServer[i]] as const] : [])));
+  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, ofOffline, m, toDelete) : { words: new Map(), before: new Map(), after: new Map() };
 
   const merged = [...m.merged];
   const marksOn = new Map<number, string[]>();
@@ -335,9 +340,10 @@ export function pendingOn(page: Buffer, marks: ReadonlyArray<{ id: string; kind:
     // The paragraph it would take out is gone: left open, the mark would find the next one that says the same.
     if (pIdx === -1 && mark.kind === 'deletion') out.set(-1, { pIdx: -1, words: [], marks: [...(out.get(-1)?.marks ?? []), mark.id] });
     if (pIdx === -1) continue;
-    const entry = out.get(pIdx) ?? { pIdx, words: wordsOf(texts[pIdx]), marks: [] };
+    const entry: Pending = out.get(pIdx) ?? { pIdx, words: wordsOf(texts[pIdx]), marks: [] };
     const added = wordsOf(mark.proposed ?? '');
-    if (quote.length === 0) entry.words = mark.anchor.off === 0 && wordsOf(texts[pIdx]).length > 0 ? [...added, ...entry.words] : [...entry.words, ...added];
+    if (quote.length === 0 && mark.anchor.off === 0 && wordsOf(texts[pIdx]).length > 0) { entry.words = [...added, ...entry.words]; entry.lead = added.length + (entry.lead ?? 0); }
+    else if (quote.length === 0) entry.words = [...entry.words, ...added];
     else entry.words = mergeWords(quote, entry.words.map((word) => ({ word, owner: 0 })), added).map((p) => p.word);
     entry.marks.push(mark.id);
     out.set(pIdx, entry);

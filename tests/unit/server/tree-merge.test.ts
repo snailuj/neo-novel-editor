@@ -143,6 +143,20 @@ test('saves of one device that types on after a clash keep to one suggestion for
   await c.type(`${says('It rained.')}<p>Five.</p>`);
   assert.deepEqual([inbox(c.h), onDisk(c.h, CH)], [[['rejected', ' It rained.']], `${server}<p>Five.</p>`], 'turned down, it does not come back');
   await c.tree.close();
+
+  const d = await start();
+  await d.type(says('It rained.'));
+  const v0 = (await d.tree.read(CH)).version;
+  const wet = Buffer.from(says('It rained.'));
+  await d.tree.put(CH, wet, { ifMatch: blob(d.h.repo, base), saveId: 'tablet-1', device: 'tablet' });
+  await d.type(says('It rained. Hard.'));
+  assert.deepEqual(inbox(d.h), [['open', ' It rained. Hard.'], ['open', ' It rained.']], 'each device changes its own');
+  // The words the laptop once had in a suggestion are now the page itself, so a later clash is a new one.
+  const { version: wetVersion } = await d.tree.put(CH, wet, { ifMatch: v0!, saveId: 'laptop-9', device: 'laptop' });
+  await d.tree.put(CH, Buffer.from(says('It rained. Snow, too.')), { ifMatch: wetVersion! });
+  await d.tree.put(CH, Buffer.from(says('It rained. Hail.')), { ifMatch: wetVersion!, saveId: 'laptop-10', device: 'laptop' });
+  assert.deepEqual(inbox(d.h), [['open', ' It rained. Hard.'], ['open', ' It rained.'], ['open', ' Hail.']]);
+  await d.tree.close();
 });
 
 test('a clash that changes no words of the page is still in, and its id is remembered', async (t) => {

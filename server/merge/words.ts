@@ -4,7 +4,7 @@
 import { hunks, untouched, type Hunk } from './sequence.ts';
 
 /** The server's words in the result, each with the paragraph it stands in; an offline word stands with the one before it. */
-export interface Placed { word: string; owner: number }
+export interface Placed { word: string; owner: number; /** One of the device's own words, waiting at the start of the paragraph. */ lead?: boolean }
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -41,8 +41,8 @@ export function mergeWords(base: readonly string[], server: readonly Placed[], o
     else if (start === end) {
       const [short, long] = serverSaid.length < offlines.length ? [serverSaid, offlines] : [offlines, serverSaid];
       const begins = same(short, long.slice(0, short.length));
-      out.push(...servers);
-      put(begins ? offlines.slice(serverSaid.length) : offlines);
+      if (out[out.length - 1]?.lead) { put(offlines); out.push(...servers); } // they go on from the device's own
+      else { out.push(...servers); put(begins ? offlines.slice(serverSaid.length) : offlines); }
     } else if (mine.every((h) => h.items.length === 0)) out.push(...servers);
     else {
       put(offlines, servers[0]?.owner);

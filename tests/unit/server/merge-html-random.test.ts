@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mergeHtml } from '../../../server/merge/html.ts';
 import { paragraphTexts } from '../../../src/hoard/html.ts';
-import { locate } from '../../../src/hoard/marks/anchor.ts';
+import { anchorAt, anchorPoint, locate } from '../../../src/hoard/marks/anchor.ts';
 import { acceptAll } from './accept.ts';
 
 const html = (list: readonly string[]) => list.map((w) => (w.startsWith('#') ? `<h2>${w}</h2>` : w.startsWith('/') ? `<p><i>${w.slice(1)}</i></p>` : `<p>${w}</p>`)).join('');
@@ -36,6 +36,7 @@ function check(base: string[], server: string[], offline: string[], seen: Seen):
   for (const x of r.suggestions) {
     const at = locate(paragraphs, x.anchor);
     assert.ok(at !== null && at.pIdx === x.pIdx && at.off === x.anchor.off, `${all}: ${x.kind} on ${x.pIdx} is found at ${JSON.stringify(at)}`);
+    assert.deepEqual(x.anchor, x.kind === 'insertion' ? anchorPoint(paragraphs, x.anchor) : anchorAt(paragraphs, { ...x.anchor, len: 0 }), all);
   }
   assert.equal(new Set(r.suggestions.map((x) => x.pIdx)).size, r.suggestions.length, `${all}: two suggestions on one paragraph`);
   // The page once every suggestion is accepted.

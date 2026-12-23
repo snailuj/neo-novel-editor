@@ -96,6 +96,8 @@ test('a clash that would lose the text of a footnote refuses the merge, and word
   assert.equal(merge(rain('Rain.', note('A')), rain('Rain fell.', note('A')), rain('Rain.', note('B'))), null, 'one rewritten');
   assert.equal(merge(rain('Rain.', note('A')), rain('Hard rain.', note('A')), rain('Soft rain.', note('A'))), null, 'one the suggestion would write over');
   assert.equal(merge(rain('Rain.'), rain('Rain fell.'), `${rain('Rain.')}<p>New.${note('N')}</p>`), null, 'one in a new paragraph');
+  assert.equal(merge(rain('Rain.'), rain('Rain fell.'), rain('Rain. More.', note('N'))), null, 'one beside new words');
+  assert.deepEqual(merge(rain('Rain.'), rain('Rain.', note('S')), page('One.')), [rain('Rain.', note('S'))], 'one the device never saw keeps its paragraph');
   assert.deepEqual(merge(rain('Rain.'), rain('Rain.', note('S')), rain('Rain. More.')), [rain('Rain.', note('S')), ['insertion', 1, ' More.']]);
   assert.deepEqual(merge(rain('Rain.'), rain('Rain fell.'), rain('Rain.').replace('One.', `One.${note('N')}`))?.length, undefined, 'the paragraphs touch, so this clashes too');
   assert.deepEqual(merge(base, base.replace('Five', 'Five, server'), base.replace('One.', `One.${note('N')}`)), [base.replace('Five', 'Five, server').replace('One.', `One.${note('N')}`)], 'clear of the server it goes in');
@@ -111,6 +113,23 @@ test('typing on after a clash changes the suggestion there is, and settles it wh
   assert.deepEqual(next(with2('<p>Two. More.</p><p>And on.</p>')), [true, [[1, ' More. And on.', ['m-1']]], []]);
   assert.deepEqual(next(with2('<p>Two.</p>')), [true, [], ['m-1']]);
   assert.deepEqual(next(first.replace('Five.', 'Five, offline.')), [false, [], []], 'an edit elsewhere goes in and leaves it be');
+  const other = (mark: Parameters<typeof pendingOn>[1][number], sent: string, on: string, offline: string) => {
+    const r = mergeHtml(...([sent, on, offline].map((x) => Buffer.from(x)) as [Buffer, Buffer, Buffer]), pendingOn(Buffer.from(on), [mark]))!;
+    return [r.bytes.toString(), r.suggestions.map((x) => [x.kind, x.pIdx, x.proposed, x.replaces]), r.settled];
+  };
+  const sub = { id: 'm-2', ...run(base, server, with2('<p>Two, offline.</p>'))!.suggestions[0] };
+  const again = with2('<p>Two, server again.</p>');
+  assert.deepEqual(other(sub, with2('<p>Two, offline.</p>'), again, with2('<p>Two, offline still.</p>'))[1], [['substitution', 1, 'Two, offline still.', ['m-2']]], 'the paragraph it was made on was edited since');
+  const top = { id: 'm-5', ...run(base, `<p>Zero.</p>${base}`, `<p>0</p>${base}`)!.suggestions[0] };
+  assert.deepEqual(other(top, `<p>0</p>${base}`, `<p>Zero.</p>${base}`, `<p>0 and on</p>${base}`)[1], [['insertion', 0, '0 and on ', ['m-5']]], 'at the start of a paragraph');
+  const end = { id: 'm-6', ...run(base, `${base}<p>Six, server.</p>`, `${base}<p>Six, offline.</p>`)!.suggestions[0] };
+  const changed = page('One.', 'Two.', 'Three.', 'Four.', 'Nothing alike.', 'Nor here.');
+  assert.deepEqual(other(end, `${base}<p>Six, offline.</p>`, changed, `${base}<p>Six, offline. More.</p>`)[1], [['insertion', 4, ' Six, offline. More.', ['m-6']]], 'its place has no words left to find it by');
+  const del = { id: 'm-3', ...run(base, with2('<p>Two.</p><p>New.</p>'), with2(''))!.suggestions[0] };
+  assert.deepEqual(other(del, with2(''), with2(''), with2('').replace('Five', 'Five, offline')), [with2('').replace('Five', 'Five, offline'), [], ['m-3']], 'the paragraph it would take out is gone');
+  assert.deepEqual(other(del, with2(''), with2('<p>Two.</p><p>New.</p>'), base), [with2('<p>Two.</p><p>New.</p>'), [], ['m-3']], 'the delete is undone');
+  const less = { id: 'm-4', ...run(base, server, with2('<p>Two. a &lt; b</p>'))!.suggestions[0] };
+  assert.deepEqual(other(less, with2('<p>Two. a &lt; b</p>'), base, with2('<p>Two. a &lt; b</p>').replace('Three', 'Three, offline')), [base.replace('Three', 'Three, offline'), [], []], 'the next paragraph touches no change');
 });
 
 test('a long run of paragraphs changed on both sides merges in seconds, not minutes', () => {
@@ -139,11 +158,13 @@ test('a clashing change no mark can carry refuses the merge: a heading, a list, 
   assert.equal(merge(base, with2('<p>Two, server.</p>'), with2('<p><i>Two.</i></p>')), null);
   assert.equal(merge(base, with2('<p>Two, both.</p>'), with2('<p><i>Two, both.</i></p>')), null);
   assert.equal(merge(base, with2('<p>Two, server.</p>'), with2('<p><img src="a.png"></p>')), null);
+  assert.equal(merge(base, `${base}<p>Six.</p>`, `${base}<p><i>Six.</i></p>`), null, 'the same new words in other markup');
   assert.equal(merge('<h2>a</h2>', '<h2>b</h2>', '<h2>a</h2><p>Words.</p>'), null, 'no paragraph to sit on');
   assert.equal(merge(page2, page2.replace('One', 'One, server'), page2.replace('Four', 'Four, offline').replace('x', 'y'))?.length, 1, 'clear of the server, all of these go in');
 });
 
 test('a clash over an empty line or a line break inside a paragraph keeps the words', () => {
+  assert.deepEqual(merge(page('One.', '', 'Three.'), page('One, server.', '', 'Three.'), page('One.', 'Written in.', 'Three.'))?.slice(1), [['insertion', 1, 'Written in.']], 'words written in an empty line go in that line');
   const server = with2('<p></p>');
   assert.deepEqual(merge(base, server, with2('<p>Two<br>lines.</p>')), [server, ['insertion', 0, ' Two lines.']]);
   assert.deepEqual(merge(base, with2('<p>Two, server.</p>'), with2('<p><br></p>')), [with2('<p>Two, server.</p>')]);

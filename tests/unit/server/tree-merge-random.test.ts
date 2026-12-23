@@ -101,6 +101,8 @@ async function seeds(h: Hoard, first: number, seen: Record<'plain' | 'merged' | 
         assert.ok(ma <= Math.max(b, sa, o, sa + o - b), all);
       }
 
+      heldFor.set(mine.join(), new Set(answer.merged ? waits.map((m) => m.id) : []));
+
       if (r() < 0.6) {
         // The answer is lost. Others write, often an older text; the server may restart; the save goes out again.
         if (r() < 0.7) await other(r() < 0.6 ? history[pick(history.length)] : mutate(file()));
@@ -113,7 +115,6 @@ async function seeds(h: Hoard, first: number, seen: Record<'plain' | 'merged' | 
         assert.deepEqual(marks(), marked, `${label}: sent again, it made its suggestions again`);
       }
       history.push(mine);
-      if (answer.merged) heldFor.set(mine.join(), new Set(waits.map((m) => m.id)));
       if (answer.merged && r() < 0.5) { text = mine; version = answer.sent; seen.typedOn += 1; } // typed on meanwhile
       else { text = file(); version = (await tree.read(p)).version; }
     }
