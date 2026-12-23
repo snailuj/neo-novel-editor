@@ -16,7 +16,7 @@ import { addChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
 import { closes } from './lib/window-leave.ts';
 import { sidePath, type SideName } from './lib/window-sides.ts';
-import { chaptersIn, deleteChapter, footnoteOut, look, mergeUp, redo, reopen, savePlace, shown, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
+import { addBlank, chaptersIn, deleteChapter, footnoteOut, look, mergeUp, redo, reopen, savePlace, shown, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
@@ -575,3 +575,54 @@ const deletedListRefused = (refused: boolean): Script => async (run) => {
 test('Refused-Delete-Hides-Their-Words: the list of a delete is refused once, and the other device\'s words in the chapter are in no list on either', limit, () =>
   fails(['Hidden-Words'], deletedListRefused(true), null));
 test('twin: the disk took the list', limit, () => clean(deletedListRefused(false), null));
+
+/** A adds a chapter and deletes it, and B's window looks once after each copy has heard of that; A takes the delete back, and B's window looks again and saves its place. */
+const putsBackBlank = (blank: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  await sharedBook(run, A, 'book-a', 2);
+  await rest(run);
+  const [w, theirs] = [reopen(run, A, 'book-a')!, reopen(run, B, 'book-a')!];
+  const id = await addBlank(w, 1);
+  if (!blank) await typeIn(w, id, `<p>${mintFor(run, 'A')()}</p>`);
+  await rest(run);
+  await deleteChapter(w, id);
+  await rest(run);
+  await look(theirs);
+  assert.ok(!theirs.meta.chapterOrder.includes(id), 'B has heard of the delete');
+  await undo(w);
+  await rest(run);
+  await look(theirs);
+  assert.ok(w.meta.chapterOrder.includes(id) && readText(fileOf(B, chapterPath('book-a', id))) !== null, 'it is back in A, and B has its file');
+  assert.equal(theirs.meta.chapterOrder.includes(id), !blank, 'whether B\'s window takes it in');
+  await savePlace(theirs);
+  detail(run, 'B\'s window looks and saves its place');
+  await settle(run);
+};
+// app/saving.js:1332 (refreshFromDisk) takes an empty chapter it once heard was deleted for an old list's, though its file is there, and the next save says so to every device
+test('Put-Back-Blank-Chapter-Dropped: the delete of an empty chapter is taken back, and the other device takes the chapter out again', limit, () =>
+  fails(['Unlisted-Chapter'], putsBackBlank(true), null));
+test('twin: the chapter has a word in it', limit, () => clean(putsBackBlank(false), null));
+
+/** Both run one chapter into the one above, B having looked at A's or not, and B takes its own back. */
+const bothActOnOne = (looks: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  await sharedBook(run, A, 'book-a', 3);
+  await rest(run);
+  const [w, theirs] = [reopen(run, A, 'book-a')!, reopen(run, B, 'book-a')!];
+  const id = last(w);
+  await merges(w);
+  detail(run, `A runs ${id} into the chapter above`);
+  if (looks) { await rest(run); await look(theirs); }
+  assert.equal(theirs.meta.chapterOrder.includes(id), !looks, 'whether B still has the chapter');
+  await merges(theirs);
+  if (!looks) await tick(run, A);
+  await undo(theirs);
+  detail(run, 'B runs its last one into the chapter above, and takes that back');
+  await settle(run);
+};
+// app/undo.js:240 writes the chapter again, whose words the other device has in the one above by now. No word is lost
+test('Both-Act-On-One-Chapter-Doubles: two devices run one chapter into the one above, not having heard of each other, and one of them takes that back', limit, () =>
+  fails(['Doubled-Words'], bothActOnOne(false), null));
+test('twin: it had heard', limit, () => clean(bothActOnOne(true), null));
