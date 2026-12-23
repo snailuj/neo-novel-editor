@@ -1,0 +1,122 @@
+// The one door for user edits in live mode. Whatever produced a change (keys,
+// the browser's own editing, drag and drop), it is redone as a balanced edit
+// before it reaches the document.
+
+import { EditorSelection, EditorState, Transaction, type TransactionSpec } from '@codemirror/state';
+import { defects } from './balance.ts';
+import { chain } from './chain.ts';
+import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
+import { parseModel, type Model } from './model.ts';
+import { insertPlain } from './paste.ts';
+import { applyChanges } from './patch.ts';
+import { pendingWrap } from './marks.ts';
+import { modelField, pending, revealed, trusted } from './state.ts';
+import { nextUnit } from './units.ts';
+
+/** True when a range removes only markup, so the eye would see nothing go. */
+function onlyMarkup(model: Model, from: number, to: number): boolean {
+  if (model.blocks.some((b) => b.from >= from && b.to <= to)) return false;
+  return model.runs.every((run) => {
+    const a = Math.max(from, run.from);
+    const b = Math.min(to, run.to);
+    if (b <= a) return true;
+    const unit = nextUnit(model, run, a);
+    return !unit || unit.from >= b;
+  });
+}
+
+function route(model: Model, from: number, to: number, text: string, tr: Transaction): Edit {
+  if (text === "") {
+    // A delete that would only eat hidden markup means what Backspace means.
+    if (onlyMarkup(model, from, to)) return tr.isUserEvent("delete.forward") ? deleteForward(model, from) : backspace(model, to);
+    return deleteRange(model, from, to);
+  }
+  if (text === "\n" && !tr.isUserEvent("input.paste")) {
+    if (from === to) return splitBlock(model, from);
+    const cleared = deleteRange(model, from, to);
+    const next = parseModel(applyChanges(model.source, cleared.changes));
+    return chain(model, cleared, splitBlock(next, cleared.cursor));
+  }
+  if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);
+  return insertText(model, from, to, text, pendingWrap(model, from, tr.startState.field(pending)));
+}
+
+interface Raw {
+  from: number;
+  to: number;
+  text: string;
+}
+
+function rawChanges(tr: Transaction): Raw[] {
+  const out: Raw[] = [];
+  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, text: insert.sliceString(0, insert.length, "\n") }));
+  return out;
+}
+
+/** Several changes at once (a drag that moves text) are redone last first. */
+function reroute(model: Model, raw: Raw[], tr: Transaction): Edit {
+  let edit: Edit = { changes: [], cursor: 0 };
+  let current = model;
+  for (const change of raw.reverse()) {
+    const next = route(current, change.from, change.to, change.text, tr);
+    edit = chain(model, edit, next);
+    current = parseModel(applyChanges(model.source, edit.changes));
+  }
+  return edit;
+}
+
+const unchanged = (edit: Edit, raw: Raw[]): boolean =>
+  edit.changes.length === raw.length && edit.changes.every((c, i) => c.from === raw[i]!.from && c.to === raw[i]!.to && c.insert === raw[i]!.text);
+
+/** Whether an edit can be kept: it may not leave the tags worse than before. */
+export function sound(source: string, edit: Edit): boolean {
+  const touchesTags = edit.changes.some((c) => /[<>]/.test(c.insert) || /[<>]/.test(source.slice(c.from, c.to)));
+  if (!touchesTags || defects(applyChanges(source, edit.changes)) <= defects(source)) return true;
+  console.warn("hne: refused an edit that would have unbalanced the note", edit.changes);
+  return false;
+}
+
+/** An empty cursor keeps to the note's text and blocks: not the head or the tail. */
+function withinNote(state: EditorState, pos: number): number {
+  const { runs, blocks } = state.field(modelField);
+  const first = Math.min(runs[0]?.task?.from ?? runs[0]?.from ?? Infinity, blocks[0]?.from ?? Infinity);
+  const last = Math.max(runs.at(-1)?.to ?? -Infinity, blocks.at(-1)?.to ?? -Infinity);
+  return first > last ? pos : Math.min(Math.max(pos, first), last);
+}
+
+/** A cursor in front of a checkbox's text belongs at the start of the text. */
+function pastCheckbox(state: EditorState, pos: number): number {
+  const run = state.field(modelField).runs.find((r) => r.task && r.task.from <= pos && pos < r.from);
+  return run ? run.from : pos;
+}
+
+function guardSelection(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
+  const range = tr.newSelection.main;
+  if (!tr.selection || !range.empty) return tr;
+  const moved = pastCheckbox(tr.state, withinNote(tr.state, range.head));
+  return moved === range.head ? tr : [tr, { selection: EditorSelection.cursor(moved), sequential: true }];
+}
+
+function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
+  if (!tr.docChanged) return guardSelection(tr);
+  const user = tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move");
+  if (!user || tr.annotation(trusted)) return tr;
+  const raw = rawChanges(tr);
+  const open = tr.startState.field(revealed);
+  if (open && raw.every((c) => c.from >= open.from && c.to <= open.to)) return tr;
+  const model = tr.startState.field(modelField);
+  const first = raw[0]!;
+  const edit = raw.length === 1 ? route(model, first.from, first.to, first.text, tr) : reroute(model, raw.slice(), tr);
+  if (unchanged(edit, raw)) return tr;
+  if (!sound(model.source, edit)) return [];
+  return {
+    changes: edit.changes,
+    selection: { anchor: edit.cursor },
+    effects: tr.effects,
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: true,
+    annotations: trusted.of(true),
+  };
+}
+
+export const editFilter = EditorState.transactionFilter.of(filter);

@@ -1,0 +1,129 @@
+// Linking to another note: "[[" while typing, or the link command over text.
+
+import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { isolateHistory } from '@codemirror/commands';
+import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { sound } from './filter.ts';
+import { noteHost, type NoteRef } from './host.ts';
+import { escapeAttr, escapeText } from './markup.ts';
+import { addMark, enclosing, MARKS } from './marks.ts';
+import { Patch } from './patch.ts';
+import { modelField, trusted } from './state.ts';
+import { runAt, snap } from './units.ts';
+
+const setTarget = StateEffect.define<{ from: number; to: number }>();
+
+/** The selection a link is being chosen for. */
+const linkTarget = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(target, tr) {
+    for (const effect of tr.effects) if (effect.is(setTarget)) return effect.value;
+    return tr.docChanged || tr.selection ? null : target;
+  },
+});
+
+function send(view: EditorView, patch: Patch, cursor: number): void {
+  const changes = patch.changes();
+  if (!sound(patch.source, { changes, cursor })) return;
+  view.dispatch({
+    changes,
+    selection: { anchor: cursor },
+    userEvent: "input.complete",
+    annotations: [trusted.of(true), isolateHistory.of("full")],
+  });
+}
+
+const open = (href: string): string => `<a href="${escapeAttr(href)}">`;
+
+/** Makes the selected text a link. */
+export function linkRange(view: EditorView, a: number, b: number, href: string): void {
+  const model = view.state.field(modelField);
+  const from = snap(model, a, -1);
+  const to = snap(model, b, 1);
+  const patch = new Patch(model.source);
+  for (const run of model.runs) {
+    const start = Math.max(from, run.from);
+    const end = Math.min(to, run.to);
+    if (end > start && !run.pre) addMark(model, patch, run, start, end, MARKS.link, open(href));
+  }
+  send(view, patch, patch.map(to, -1));
+}
+
+/** Replaces the "[[query" behind the cursor with a whole link. */
+function insertLink(view: EditorView, from: number, to: number, note: NoteRef): void {
+  const patch = new Patch(view.state.sliceDoc());
+  const link = `${open(note.href)}${escapeText(note.title)}</a>`;
+  patch.delete(from, to);
+  patch.insert(from, link);
+  send(view, patch, from + link.length);
+}
+
+async function options(context: CompletionContext, query: string, apply: (view: EditorView, note: NoteRef) => void): Promise<Completion[]> {
+  const notes = await context.state.facet(noteHost).suggestNotes(query.replace(/&lt;/g, "<").replace(/&amp;/g, "&"));
+  return notes.map((note) => ({
+    label: note.title,
+    ...(note.detail === undefined ? {} : { detail: note.detail }),
+    apply: (view: EditorView) => apply(view, note),
+  }));
+}
+
+async function source(context: CompletionContext): Promise<CompletionResult | null> {
+  const model = context.state.field(modelField, false);
+  if (!model || context.state.readOnly) return null;
+  const target = context.state.field(linkTarget);
+  if (target) {
+    const query = context.state.sliceDoc(target.from, target.to).replace(/<[^>]*>/g, "");
+    const list = await options(context, query, (view, note) => linkRange(view, target.from, target.to, note.href));
+    return { from: context.pos, options: list, filter: false };
+  }
+  const typed = context.matchBefore(/\[\[[^[\]<>\n]*/);
+  if (!typed) return null;
+  const run = runAt(model, context.pos);
+  if (!run || run.pre || typed.from < run.from || enclosing(run, context.pos, MARKS.link)) return null;
+  const list = await options(context, typed.text.slice(2), (view, note) => insertLink(view, typed.from, view.state.selection.main.head, note));
+  return { from: typed.from + 2, options: list, filter: false };
+}
+
+/** The link command with no link under the cursor. */
+export function startLink(view: EditorView, from: number, to: number): boolean {
+  if (from === to) {
+    view.dispatch({ changes: { from, insert: "[[" }, selection: { anchor: from + 2 }, userEvent: "input.type" });
+  } else view.dispatch({ effects: setTarget.of({ from, to }) });
+  return startCompletion(view);
+}
+
+const linkAt = (node: EventTarget | null): string | null => {
+  const from = node instanceof Element ? node : (node as Node | null)?.parentElement;
+  return from?.closest("[data-href]")?.getAttribute("data-href") ?? null;
+};
+
+/** A press opens the link, as in reading; one that ends a drag has selected its words instead. */
+function follow(event: MouseEvent, view: EditorView): boolean {
+  const href = linkAt(event.target);
+  const modified = event.ctrlKey || event.metaKey || event.button === 1;
+  if (href === null || event.button > 1 || (!modified && !view.state.selection.main.empty)) return false;
+  event.preventDefault();
+  view.state.facet(noteHost).openLink(href, modified);
+  return true;
+}
+
+/** Opens the link the cursor is in. */
+function followAtCursor(view: EditorView): boolean {
+  const { head } = view.state.selection.main;
+  const model = view.state.field(modelField, false);
+  const run = model && runAt(model, head);
+  const link = run && enclosing(run, head, MARKS.link);
+  const href = link?.attrs["href"];
+  if (href === undefined) return false;
+  view.state.facet(noteHost).openLink(href, false);
+  return true;
+}
+
+/** Always present, in HTML view too, so a list still being fetched when the view changes finds its state. */
+export const linkState: Extension = [linkTarget, autocompletion({ override: [source], icons: false })];
+
+export const links: Extension = [
+  Prec.highest(keymap.of([{ key: "Mod-Enter", run: followAtCursor }])),
+  EditorView.domEventHandlers({ click: follow, auxclick: follow }),
+];

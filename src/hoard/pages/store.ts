@@ -1,5 +1,5 @@
-// Pages as files, on the main side. The library has two folders at its root, wiki/ and
-// sources/, and a page is one .html file in either (subfolders allowed); its title is
+// Pages as files, on the main side. The library has a folder at its root for
+// each tree (identity.ts), and a page is one .html file in one (subfolders allowed); its title is
 // its file name without .html. Every reader (search, the companion, review, the git
 // layer) lists and reads pages here.
 //
@@ -8,18 +8,20 @@
 // caller read (the rule pages.edit keeps), so a change that arrived from another device
 // is never written over. Every refusal is logged; every request names its page by an id
 // that identity.ts has checked, so no path leaves its tree.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
 import type { HoardRenameV1 } from '../../generated/hoard-rename-v1.js';
+import { isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
+import { movedNote, readdress } from '../../librarian/note-address.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
-import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
+import { fileAbove, folderLinkProblem, folderLinkText, writeWhole } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
-import { editsFor, rewriteHtml, type Retarget, type WindowEdit } from './rewrite.ts';
+import { editsFor, rewriteHtml, type Retarget, type Rewritten, type WindowEdit } from './rewrite.ts';
 import { Titles } from './titles.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
@@ -82,6 +84,8 @@ export interface Renamed {
   rewrittenLinks: number;
   /** Links to the page that markup splits, which could not be rewritten and were left. */
   skipped: number;
+  /** An ordinary HTML note's heading still reads as the old title: it is the writer's words, so it was left. */
+  headingLeft: boolean;
   deferred: ChapterEdits[];
 }
 
@@ -91,6 +95,9 @@ const JOURNAL = '.neo/pages/.rename.json';
 const RECORD = '.neo/pages/renames.json';
 const RECORD_LENGTH = 50;
 const CHAPTER = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/;
+// Folders at the library's root whose notes keep the links they have: NEO's own copies, and
+// a vault's superseded pages, which stay as they were.
+const LEFT_AS_THEY_ARE = new Set(['Backups', 'Exports', '_deprecated', 'node_modules']);
 const sidecarOf = (id: string) => `.neo/pages/${id}.json`;
 const readNow = (file: string): string | null => {
   try {
@@ -103,6 +110,21 @@ const sameFile = (a: string, b: string) => {
   const [x, y] = [statSync(a), statSync(b)];
   return x.ino === y.ino && x.dev === y.dev;
 };
+
+/** Whether a path in the library is outside the trees, the books and the folders whose notes are left alone. */
+function isElsewhere(rel: string): boolean {
+  const steps = rel.split('/');
+  const top = steps[0]!;
+  return steps.every((s) => s !== '' && !s.startsWith('.') && !s.includes('\\')) && !(TREES as readonly string[]).includes(top)
+    && !top.startsWith('book-') && !LEFT_AS_THEY_ARE.has(top);
+}
+
+/** One file's links to a renamed page changed: a note's addresses of it, then the [[links]] `retarget` answers for. */
+function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null }): Rewritten {
+  const byAddress = isHtmlNote(html) ? readdress(rel, html, r.id, r.newId) : { html, changed: 0 };
+  const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget) : { html: byAddress.html, rewritten: 0, skipped: 0 };
+  return { ...out, rewritten: out.rewritten + byAddress.changed };
+}
 
 export class PageStore {
   protected readonly o: PageStoreOptions;
@@ -343,10 +365,10 @@ export class PageStore {
   /**
    * Renames or moves a page inside its tree, and rewrites every link that resolves to it
    * ([[Old]], [[Old|alias]], [[Old#^id]], [[Old#Heading]], and the embed ![[Old]]) to the
-   * new title, in pages of both trees and in the chapters of every NEO book. Which links
+   * new title, in pages of every tree and in the chapters of every NEO book. Which links
    * resolve to it is decided as titles.ts decides, so a wiki page shadowing a source of
    * the same title takes its links and the source's rename touches none. A new title held
-   * in the other tree is refused, since taking it would move that page's links.
+   * in another tree is refused, since taking it would move that page's links.
    *
    * The chapters of `openBookId` are not written, since the window saves its own copy of
    * them; their edits come back in `deferred`. Everything else is one commit credited to
@@ -368,11 +390,11 @@ export class PageStore {
       // a repeat of a rename that finished, say a request sent again: the page is already there
       if (id !== idOf(to) && !existsSync(this.file(from)) && existsSync(this.file(to)) && this.#lastRenameOf(id) === idOf(to)) {
         this.o.log('info', 'pages.rename.done-already', { from: id, to: idOf(to) });
-        return { id: idOf(to), from: id, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] };
+        return { id: idOf(to), from: id, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
       }
       if (id === idOf(to)) {
         if (!existsSync(this.file(from))) throw new PageRefused('missing', `${id} is not a page`);
-        return { id, from: id, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] };
+        return { id, from: id, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
       }
       return this.#finish(await this.#plan(from, to), openBookId, start, who);
     })));
@@ -437,7 +459,9 @@ export class PageStore {
     if (!from) return plan.from;
     if (!to || to.tree !== from.tree) return plan.to;
     const chapter = (rel: string) => CHAPTER.test(rel) && !rel.split('/').includes('..');
-    return plan.files.find((rel) => !chapter(rel) && !page(rel)) ?? null;
+    const elsewhere = (rel: string) => rel.endsWith('.html') && isElsewhere(rel)
+      && !(rel.includes('/') && folderLinkProblem(this.o.library(), rel.slice(0, rel.indexOf('/')), path.join(this.o.library(), ...rel.split('/'))));
+    return plan.files.find((rel) => !chapter(rel) && !page(rel) && !elsewhere(rel)) ?? null;
   }
 
   // Checks the request and finds the files that hold a link to rewrite. Writes nothing.
@@ -472,30 +496,35 @@ export class PageStore {
       if (existsSync(there) && !(existsSync(here) && sameFile(here, there))) throw new PageRefused('taken', `${theirs} is left over from an earlier page of that name`);
     }
     const plan: HoardRenameV1 = { version: 1, from: id, to: newId, files: [], at: new Date().toISOString() };
-    if (newTitle === oldTitle) return plan;
-
-    // A wiki page takes the links of a source of its title, so a new title the other tree
+    // A wiki page takes the links of a source of its title, so a new title another tree
     // holds would re-point that page's links without anyone asking.
     if (key(newTitle) !== key(oldTitle)) {
-      const held = index.taken(to.tree === 'wiki' ? 'sources' : 'wiki', newTitle);
-      if (held) throw new PageRefused('other-tree', `${JSON.stringify(newTitle)} is already a page in the other tree (${held.id}), and taking it would move that page's links`);
+      const held = index.elsewhere(to.tree, newTitle);
+      if (held) throw new PageRefused('other-tree', `${JSON.stringify(newTitle)} is already a page in another tree (${held.id}), and taking it would move that page's links`);
     }
     // Links reach the page only if it is the one their title resolves to.
-    if (index.resolve(oldTitle)?.id !== id) {
-      this.o.log('info', 'pages.rename: another page holds this title, so no link is rewritten', { id, holder: index.resolve(oldTitle)?.id });
-      return plan;
-    }
-    const retarget = this.#retarget(oldTitle, newTitle);
+    const holder = index.resolve(oldTitle)?.id;
+    if (newTitle !== oldTitle && holder !== id) this.o.log('info', 'pages.rename: another page holds this title, so no link is rewritten', { id, holder });
+    const retarget = newTitle !== oldTitle && holder === id ? this.#retarget(oldTitle, newTitle) : null;
+    plan.titles = retarget !== null;
+    const files = await this.#filesToRewrite(id, newId, retarget);
+    plan.files = files.map((rel) => (rel === id ? newId : rel)).sort();
+    return plan;
+  }
+
+  // The files whose links a rename changes, from one walk of the library: those whose
+  // [[links]] `retarget` changes (none when it is null), and the ordinary HTML notes that
+  // link to the page by its address, which a rename and a move both change.
+  async #filesToRewrite(id: string, newId: string, retarget: Retarget | null): Promise<string[]> {
     const files: string[] = [];
     for await (const rel of this.#linkFiles()) {
       const html = await readFile(path.join(this.o.library(), rel), 'utf8').catch(() => null);
-      if (html === null || !html.includes('[[')) continue;
-      const out = rewriteHtml(html, retarget);
-      if (out.rewritten) files.push(rel === id ? newId : rel);
+      if (html === null) continue;
+      const out = relink(rel, html, { id, newId, retarget });
+      if (out.rewritten) files.push(rel);
       if (out.skipped) this.o.log('warn', `pages.rename: ${out.skipped} link(s) in ${rel} are split by markup, so they are left`, { id });
     }
-    plan.files = files.sort();
-    return plan;
+    return files;
   }
 
   #retarget(oldTitle: string, newTitle: string): Retarget {
@@ -503,9 +532,27 @@ export class PageStore {
     return (target) => (key(target) === wanted ? newTitle : null);
   }
 
-  /** Every page file and every chapter file that can hold a link, as paths relative to the library. */
+  // Ordinary HTML notes the library keeps outside the trees (an index at its root, a folder
+  // of daily notes), which can link to a page by its address.
+  async *#notesElsewhere(rel: string): AsyncGenerator<string> {
+    const dir = path.join(this.o.library(), ...rel.split('/'));
+    const found = await readdir(dir, { withFileTypes: true }).catch((err: unknown) => {
+      this.o.log('warn', `pages: ${dir} does not list, so its links are not looked at`, String(err));
+      return [];
+    });
+    for (const d of found) {
+      const at = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isFile() ? !d.name.endsWith('.html') : !d.isDirectory()) continue;
+      if (!isElsewhere(at)) continue;
+      if (d.isDirectory()) yield* this.#notesElsewhere(at);
+      else yield at;
+    }
+  }
+
+  /** Every page file, chapter file and note outside the trees that can hold a link, as paths relative to the library. */
   async *#linkFiles(): AsyncGenerator<string> {
     for await (const page of this.entries()) yield page.id;
+    yield* this.#notesElsewhere('');
     const library = this.o.library();
     const books = await readdir(library, { withFileTypes: true }).catch(() => []);
     for (const book of books.filter((d) => d.isDirectory() && d.name.startsWith('book-')).map((d) => d.name).sort()) {
@@ -544,6 +591,38 @@ export class PageStore {
     if (dst && !sameFile(from, to)) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
     await this.#writer.move(from, to);
     return true;
+  }
+
+  // Moves the page itself. An ordinary HTML note's own addresses are relative to its folder,
+  // so one that changes folder is written whole at its new place before the old file goes: a
+  // run stopped between the two leaves both, and the next finds the new one as it should be.
+  async #movePage(plan: HoardRenameV1): Promise<void> {
+    const { tree } = parseId(plan.from);
+    const [from, to] = [this.file(parseId(plan.from)), this.file(parseId(plan.to))];
+    const html = readNow(from);
+    const changesFolder = path.posix.dirname(plan.from) !== path.posix.dirname(plan.to);
+    if (html !== null && isHtmlNote(html) && changesFolder && !(existsSync(to) && sameFile(from, to))) {
+      this.#contained(tree, from);
+      this.#contained(tree, to);
+      const next = movedNote(html, plan.from, plan.to);
+      const there = readNow(to);
+      if (there !== null && there !== next) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
+      if (there === null) writeWhole(to, next);
+      rmSync(from);
+      return;
+    }
+    await this.#moveFile(from, to, tree);
+    const now = readNow(to);
+    if (now === null || changesFolder || !isHtmlNote(now)) return;
+    const next = movedNote(now, plan.from, plan.to);
+    if (next !== now) writeWhole(to, next);
+  }
+
+  // Whether a renamed note's heading still reads as its old title.
+  #headingLeft(plan: HoardRenameV1): boolean {
+    const [was, is] = [titleOf(plan.from), titleOf(plan.to)];
+    const html = was === is ? null : readNow(this.file(parseId(plan.to)));
+    return html !== null && isHtmlNote(html) && noteBlocks(html).find((b) => b.kind === 'h1')?.text.trim() === was;
   }
 
   // Carries out a plan, however much of it an earlier run did, and commits it as the author's.
@@ -622,11 +701,11 @@ export class PageStore {
     const library = this.o.library();
     const abs = (rel: string) => path.join(library, ...rel.split('/'));
     const step = this.o.onStep;
-    const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] };
+    const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
     step?.('journal', JOURNAL);
     await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
     step?.('move', plan.from);
-    if (plan.from !== plan.to && await this.#moveFile(abs(plan.from), abs(plan.to), parseId(plan.from).tree)) this.o.log('debug', 'pages.rename: moved', { from: plan.from, to: plan.to });
+    if (plan.from !== plan.to) await this.#movePage(plan);
     const [sideFrom, sideTo] = [abs(sidecarOf(plan.from)), abs(sidecarOf(plan.to))];
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
     if (plan.from !== plan.to && existsSync(sideFrom)) {
@@ -639,7 +718,9 @@ export class PageStore {
       step?.('marks', marksFrom);
       await this.#moveFile(marksFrom, marksTo, '.neo/marks');
     }
-    const retarget = this.#retarget(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));
+    result.headingLeft = this.#headingLeft(plan);
+    const byTitle = this.#retarget(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));
+    const links = { id: plan.from, newId: plan.to, retarget: plan.titles === false ? null : byTitle };
     for (const rel of plan.files) {
       const html = await readFile(abs(rel), 'utf8').catch(() => null);
       if (html === null) {
@@ -648,11 +729,11 @@ export class PageStore {
       }
       const chapter = CHAPTER.exec(rel);
       if (chapter && chapter[1] === openBookId) {
-        const edits = editsFor(html, retarget);
+        const edits = editsFor(html, byTitle);
         if (edits.length) result.deferred.push({ bookId: chapter[1], chId: chapter[2]!, edits });
         continue;
       }
-      const out = rewriteHtml(html, retarget);
+      const out = relink(rel, html, links);
       result.skipped += out.skipped;
       if (out.html === html) continue;
       step?.('rewrite', rel);

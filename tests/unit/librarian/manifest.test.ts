@@ -49,6 +49,11 @@ test('the hashed body ignores frontmatter', () => {
   assert.equal(bodySha(DOC), bodySha(other));
 });
 
+test('a manifest that records a note turned into HTML loads', () => {
+  const line = '{"src": "lore/Quay.md", "dest": "lore/Quay.html", "method": "html"}\n';
+  assert.equal(parseManifest(line)[0]?.method, 'html');
+});
+
 test('append and load round trip', () => {
   const rec: ManifestRecordV1 = {
     src: 'old-vault/a.md', dest: 'writing/a.md', method: 'verbatim',

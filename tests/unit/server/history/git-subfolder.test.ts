@@ -12,6 +12,7 @@ import { GitLayer, resolveSettings } from '../../../../server/history/layer.ts';
 import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
 import { createGit } from '../../../../server/history/runner.ts';
 import { ATTRIBUTES, attributeLines, keepHistory } from '../../../../server/history/start.ts';
+import { TREES } from '../../../../src/hoard/pages/identity.ts';
 import { isolateGitConfig, tempDir } from './git-support.ts';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
@@ -65,6 +66,27 @@ test('a commit with a list of paths in a subfolder library takes those paths and
   assert.equal(made?.files, 1);
   assert.deepEqual(run('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean), ['library/' + chapter]);
   assert.match(run('status', '--porcelain'), / M library\/library\.json/);
+});
+
+test('during a merge of the larger repo a commit is refused, and the index is left as it was', async (t) => {
+  const { repo, git, write, run, top } = subfolder(t);
+  const save = () => commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
+  await save();
+  run('checkout', '-q', '-b', 'away');
+  write('away.txt', 'someone else\'s', top);
+  run('add', 'away.txt');
+  run('commit', '-q', '-m', 'away');
+  run('checkout', '-q', '-');
+  write('library.json', '{"shelves":["a"]}');
+  assert.equal((await save())?.files, 1, 'outside a merge the library is committed');
+  run('merge', '-q', '--no-commit', '--no-ff', 'away');
+  write(chapter, '<p>One, edited.</p>');
+  const before = [run('rev-parse', 'HEAD'), run('status', '--porcelain')];
+  await assert.rejects(save(), /A merge is in progress/);
+  assert.deepEqual([run('rev-parse', 'HEAD'), run('status', '--porcelain')], before);
+  assert.equal(before[1], 'A  away.txt\n M library/' + chapter + '\n');
+  run('merge', '--abort');
+  assert.equal((await save())?.files, 1, 'once the merge is gone the edit is committed');
 });
 
 test('the gate sees library-relative names, and a path it holds is left out of the commit', async (t) => {
@@ -151,8 +173,7 @@ test('head, show, changed and blame take and give names relative to the library 
 test('the attribute lines carry the library prefix so a global attributes file matches root-relative names', () => {
   assert.deepEqual(attributeLines('library/'), [
     'library/book-*/chapters/*.html diff=neochapter merge=neochapter -text',
-    'library/wiki/**/*.html diff=neochapter merge=neochapter -text',
-    'library/sources/**/*.html diff=neochapter merge=neochapter -text',
+    ...TREES.map((tree) => `library/${tree}/**/*.html diff=neochapter merge=neochapter -text`),
   ]);
   assert.equal(attributeLines('')[0], 'book-*/chapters/*.html diff=neochapter merge=neochapter -text');
 });
