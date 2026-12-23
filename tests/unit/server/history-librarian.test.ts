@@ -5,10 +5,11 @@
 // commit; and a device write that lands on an edit's page before the edit's commit is never
 // committed as the librarian's.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
+import { RECORD } from '../../../src/librarian/blame-text.ts';
 import { commits, git, NEW, openWithHistory } from './history-support.ts';
 import { tempHoard } from './hoard.ts';
 
@@ -70,6 +71,27 @@ test('blame of a page below the clone\'s top names the librarian\'s line and the
   });
   const lines = await lib.history.blame({ page: 'wiki/Page.html' });
   assert.deepEqual(lines.map((l) => l.who), ['author', 'librarian']);
+});
+
+// The record of a Markdown conversion is at the clone's top and names its files from there,
+// as blame does, wherever in the clone the library is.
+test('blame of a converted note below the clone\'s top gives each line to whoever the record names', async (t) => {
+  const h = tempHoard(t);
+  const put = (rel: string, text: string) => {
+    mkdirSync(path.dirname(path.join(h.repo, rel)), { recursive: true });
+    writeFileSync(path.join(h.repo, rel), text);
+  };
+  put('library/lore/Tide.md', 'Hers.\n\nThe librarian\'s.\n');
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'Markdown');
+  rmSync(path.join(h.repo, 'library/lore/Tide.md'));
+  put('library/lore/Tide.html', '<!doctype html>\n<title>Tide</title>\n<body>\n<p>Hers.</p>\n<p>The librarian\'s.</p>\n</body>\n');
+  put(RECORD, `${JSON.stringify({ path: 'library/lore/Tide.html', from: 'library/lore/Tide.md', owners: [[4, 4, 'Ada'], [5, 5, 'librarian']] })}\n`);
+  git(h.repo, 'add', '-A');
+  git(h.repo, '-c', 'user.name=Librarian', '-c', 'user.email=librarian@neo-hoard.invalid', 'commit', '-q', '-m', 'HTML');
+  const lib = await openWithHistory(t, h);
+  const lines = (await lib.history.blame({ page: 'lore/Tide.html' })).filter((l) => l.html.startsWith('<p>'));
+  assert.deepEqual(lines.map((l) => [l.html, l.who]), [['<p>Hers.</p>', 'author'], ['<p>The librarian\'s.</p>', 'librarian']]);
 });
 
 test('a device write that lands on the edited page before the edit commits is left for the author', async (t) => {

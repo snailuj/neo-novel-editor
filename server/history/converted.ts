@@ -5,18 +5,18 @@ import type { Git } from './runner.ts';
 
 export { RECORD, type Converted };
 
-async function pagesOf(git: Git, library: string, commit: string): Promise<ConvertedPages> {
+async function pagesOf(git: Git, top: string, commit: string): Promise<ConvertedPages> {
   const [{ stdout: record }, { stdout: before }] = await Promise.all([
-    git.run(library, ['show', `${commit}:${RECORD}`]),
-    git.run(library, ['ls-tree', '-r', '-z', '--name-only', `${commit}^`]),
+    git.run(top, ['show', `${commit}:${RECORD}`]),
+    git.run(top, ['ls-tree', '-r', '-z', '--name-only', `${commit}^`]),
   ]);
   return convertedPages(record, before);
 }
 
-/** Reads the record of those of `commits` that wrote one: as a rule one, or none in a library that was never Markdown. */
-export async function convertedBy(git: Git, library: string, commits: ReadonlySet<string>): Promise<Converted> {
+/** Reads, at the repository's top, the record of those of `commits` that wrote one: as a rule one, or none in a library that was never Markdown. */
+export async function convertedBy(git: Git, top: string, commits: ReadonlySet<string>): Promise<Converted> {
   // full history: a merge that kept one branch's record would hide the other's commit
-  const { stdout } = await git.run(library, ['log', '--full-history', '--format=%H', '--', RECORD]);
+  const { stdout } = await git.run(top, ['log', '--full-history', '--format=%H', '--', RECORD]);
   const wrote = stdout.split('\n').filter((commit) => commits.has(commit));
-  return converted(new Map(await Promise.all(wrote.map(async (commit) => [commit, await pagesOf(git, library, commit)] as const))));
+  return converted(new Map(await Promise.all(wrote.map(async (commit) => [commit, await pagesOf(git, top, commit)] as const))));
 }

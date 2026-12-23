@@ -14,6 +14,11 @@ export interface BlameOptions {
   /** A file holding the chapter attributes line, used as git's attributes file. */
   attributesFile: string;
   textconv: { command: string; env?: Record<string, string> };
+  /**
+   * The repository's top, where the record of a Markdown conversion is and which its paths
+   * start from, as blame's do. Default the library, for one that is a repository of its own.
+   */
+  top?: string;
 }
 
 // textconv's cache is a commit under refs/notes/textconv; it is NEO's, not the writer's,
@@ -62,5 +67,5 @@ async function blameFile(git: Git, library: string, file: string, options: Blame
     'blame', '--line-porcelain', '--', file,
   ], { env: { ...CACHE_IDENTITY, ...options.textconv.env } });
   const lines = parseLinePorcelain(stdout, options.librarian.email);
-  return afterConversion(lines, await convertedBy(git, library, new Set(lines.map((l) => l.commit))));
+  return afterConversion(lines, await convertedBy(git, options.top ?? library, new Set(lines.map((l) => l.commit))));
 }
