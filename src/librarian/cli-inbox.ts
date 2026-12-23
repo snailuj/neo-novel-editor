@@ -6,7 +6,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import path from 'node:path';
 import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp } from './cli-filing.ts';
 import { git } from './cli-git.ts';
-import { lastCommitTimes } from './cli-history.ts';
+import { conversionsIn, lastCommitTimes, noteAuthors } from './cli-history.ts';
 import { fileSha, loadManifest } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
 import * as clock from './inbox/clock.ts';
@@ -116,12 +116,12 @@ function viewInput({ root, layout, scheme }: Context): facts.ViewInput {
 function dossiers(context: Context): (rel: string) => Record<string, unknown> {
   let view: facts.View | null = null;
   const { root } = context;
+  const made = conversionsIn(root);
   return (rel) => {
     const bytes = readFileSync(path.join(root, rel));
     view ??= facts.buildView(viewInput(context));
-    const authors = git(root, 'log', '--format=%an', '--', rel).split('\n').filter(Boolean);
     return facts.dossier(view, rel, {
-      bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), authors: [...new Set(authors)],
+      bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), authors: noteAuthors(root, made, rel),
       // a sheet is still owed for a note with a bad byte
       text: facts.isNotePath(rel) ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) : null,
     });

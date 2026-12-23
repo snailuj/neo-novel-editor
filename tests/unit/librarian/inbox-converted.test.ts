@@ -103,3 +103,58 @@ test('a record in the very first commit converted nothing', (t) => {
   v.commit();
   assert.deepEqual(v.rows(), { 'inbox/Tide.html': ['ready', LONG_AGO] });
 });
+
+const authorsOf = (v: ReturnType<typeof vault>, rel: string) => {
+  const got = v.run('inbox', 'facts', '--path', rel);
+  assert.equal(got.code, 0, got.err);
+  return (JSON.parse(got.out) as Record<string, { commit_authors: string[] }>)[rel]!.commit_authors;
+};
+
+test('facts lists who wrote the note before its conversion and after, and not who converted it', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.md', 'The tide.\n');
+  v.commit('Ann');
+  v.write('inbox/Tide.md', 'The tide turns.\n');
+  v.commit('Bea');
+  v.convert(['inbox/Tide.md']);
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html'), ['Bea', 'Ann']);
+  v.write('inbox/Tide.html', html('<p>More.</p>'));
+  v.commit('Cal', justNow());
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html'), ['Cal', 'Bea', 'Ann']);
+});
+
+test('whoever converted a note is listed where they also wrote it', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.md', 'The tide.\n');
+  v.commit('Ann');
+  v.write('inbox/Tide.md', 'The tide turns.\n');
+  v.commit(LIBRARIAN);
+  v.convert(['inbox/Tide.md']);
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html'), [LIBRARIAN, 'Ann']);
+});
+
+test('facts does not credit a converted note with a new one under its old name', (t) => {
+  const v = vault(t);
+  v.write('inbox/Untitled.md', 'First.\n');
+  v.commit('Ann');
+  v.convert(['inbox/Untitled.md']);
+  v.write('inbox/Untitled.md', 'Second.\n');
+  v.commit('Dee', justNow());
+  assert.deepEqual(authorsOf(v, 'inbox/Untitled.html'), ['Ann']);
+});
+
+test('words written elsewhere before the conversion, and merged after it, are still their writer\'s', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.md', 'The tide.\n');
+  v.commit('Ann');
+  v.git(['checkout', '-qb', 'away']);
+  v.write('inbox/Tide.md', 'The tide turns.\n');
+  v.commit('Bea');
+  v.git(['checkout', '-q', '-']);
+  v.convert(['inbox/Tide.md']);
+  // Bea's words go into the page as the branches are joined; whoever joins them wrote none
+  v.git(['merge', '-q', '--no-commit', '-s', 'ours', 'away']);
+  v.write('inbox/Tide.html', html('<p>The tide turns.</p>'));
+  v.commit('Mo', justNow());
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html').filter((who) => who !== 'Mo'), ['Bea', 'Ann']);
+});

@@ -38,6 +38,19 @@ export function readConversion(root: string, commit: string, there: string): Con
 
 const isFileNow = (root: string, rel: string) => existsSync(path.join(root, rel)) && statSync(path.join(root, rel)).isFile();
 
+/** What a commit converted, by the record it wrote; nothing for one that wrote none. Each record is read once. */
+export function conversionsIn(root: string): (commit: string) => ConvertedPages {
+  let wrote: Set<string> | undefined;
+  const read = new Map<string, ConvertedPages>();
+  return (commit) => {
+    wrote ??= new Set(git(root, 'log', '--format=%H', '--', RECORD).split('\n'));
+    if (!wrote.has(commit)) return new Map();
+    let pages = read.get(commit);
+    if (!pages) read.set(commit, pages = readConversion(root, commit, git(root, 'ls-tree', '-r', '-z', '--name-only', `${commit}^`)));
+    return pages;
+  };
+}
+
 /** Committer time of the newest commit that touched each note under `dir`: the first time a name is seen, newest first. */
 export function lastCommitTimes(root: string, dir: string): Map<string, number> {
   const times = new Map<string, number>();
@@ -58,4 +71,19 @@ export function lastCommitTimes(root: string, dir: string): Map<string, number> 
     if (before !== undefined && before > (times.get(page) ?? 0)) times.set(page, before);
   }
   return times;
+}
+
+/** The authors of a note's history, newest first, on through the file it was converted from. */
+export function noteAuthors(root: string, made: ReturnType<typeof conversionsIn>, rel: string): string[] {
+  const history = (...args: string[]) => git(root, 'log', '--format=%H%x00%P%x00%an', ...args).split('\n').filter(Boolean).map((line) => {
+    const [commit, parents, author] = line.split('\0') as [string, string, string];
+    // a first commit had nothing before it to convert
+    return { commit, author, from: parents ? made(commit).get(rel)?.from : undefined };
+  });
+  const own = history('--', rel);
+  const hop = own.find((c) => c.from !== undefined);
+  // every branch that wrote the old file counts, unless a new note now has its name
+  const before = hop === undefined ? []
+    : history('--full-history', '--no-merges', isFileNow(root, hop.from!) ? `${hop.commit}^` : 'HEAD', '--', hop.from!);
+  return [...new Set([...own, ...before].filter((c) => c.from === undefined && c.author).map((c) => c.author))];
 }

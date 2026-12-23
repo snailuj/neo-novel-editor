@@ -3,9 +3,9 @@
 // uncommitted line has nobody's protection. `> [!human]` markers protect as well. A git
 // failure is an error: falling back to the markers alone would report the author's lines.
 import path from 'node:path';
-import { afterConversion, converted, type ConvertedPages, parseLinePorcelain, RECORD, type Traced } from './blame-text.ts';
+import { afterConversion, converted, parseLinePorcelain } from './blame-text.ts';
 import { git } from './cli-git.ts';
-import { readConversion } from './cli-history.ts';
+import { conversionsIn } from './cli-history.ts';
 import { bodyOffset, split } from './frontmatter.ts';
 import { noteSources } from './html-note.ts';
 import { getLogger } from './log.ts';
@@ -43,20 +43,6 @@ function authorLines(raw: string, relpath: string, text: string, blamed: readonl
   });
 }
 
-/** The record of each commit that wrote it, read when a blame first names that commit. */
-function conversions(root: string): (lines: readonly Traced[]) => ReturnType<typeof converted> {
-  let wrote: Set<string> | undefined;
-  const read = new Map<string, ConvertedPages>();
-  return (lines) => {
-    wrote ??= new Set(git(root, 'log', '--format=%H', '--', RECORD).split('\n'));
-    for (const { commit } of lines) {
-      if (!wrote.has(commit) || read.has(commit)) continue;
-      read.set(commit, readConversion(root, commit, git(root, 'ls-tree', '-r', '-z', '--name-only', `${commit}^`)));
-    }
-    return converted(read);
-  };
-}
-
 /**
  * The author's lines of a page, whole-file lines from 1, for checkVault's `protectedLines`;
  * undefined with no librarian named, which leaves the markers to decide.
@@ -67,7 +53,7 @@ export function blameOwnership(root: string, librarian: string | undefined): ((r
   // as in the app: a folder inside a bigger repository has no history of its own
   if (git(root, 'rev-parse', '--show-prefix').trim()) throw new Error(`${root} is not the top of its git repository`);
   const tracked = new Set(git(root, 'ls-files', '-z').split('\0'));
-  const record = conversions(root);
+  const made = conversionsIn(root);
   return (relpath, text) => {
     const offset = bodyOffset(text);
     const marked = [...humanSpanLines(split(text).body)].map((n) => n + offset);
@@ -75,7 +61,7 @@ export function blameOwnership(root: string, librarian: string | undefined): ((r
     log.info(`lint: blame ${relpath}`);
     // no textconv: the lint reads the file, so blame counts the file's own lines
     const blamed = parseLinePorcelain(git(root, 'blame', '--line-porcelain', '--no-textconv', '--', relpath), librarian);
-    const owned = afterConversion(blamed, record(blamed));
+    const owned = afterConversion(blamed, converted(new Map(blamed.map(({ commit }) => [commit, made(commit)]))));
     return new Set([...marked, ...authorLines(readExact(path.join(root, relpath)), relpath, text, owned)]);
   };
 }
