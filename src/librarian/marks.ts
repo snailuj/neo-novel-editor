@@ -77,10 +77,22 @@ function stickyMatch(pattern: RegExp, text: string, at: number): RegExpExecArray
   return pattern.exec(text);
 }
 
-/** str.find(sub, start, end): the whole of sub must lie before end. */
-function findBefore(text: string, sub: string, start: number, end: number): number {
-  const at = text.indexOf(sub, start);
-  return at >= 0 && at + sub.length <= end ? at : -1;
+/**
+ * str.find(sub, start, end) over one text: the whole of sub must lie before end. The last
+ * place found for each sub is kept and answers for every start up to it, so a run of
+ * openers with no closer reads the text once and not once for each.
+ */
+function finder(text: string): (sub: string, start: number, end: number) => number {
+  const last = new Map<string, { from: number; at: number }>();
+  return (sub, start, end) => {
+    let known = last.get(sub);
+    if (!known || start < known.from || start > known.at) {
+      const at = text.indexOf(sub, start);
+      known = { from: start, at: at < 0 ? Infinity : at };
+      last.set(sub, known);
+    }
+    return known.at + sub.length <= end ? known.at : -1;
+  };
 }
 
 /**
@@ -136,13 +148,14 @@ export const paragraphBreaks = (text: string): number[] => [...text.matchAll(PAR
  * crosses, both read from Markdown unless the caller has read them from its own kind of
  * file. At each `{` the prefix is matched, then the sigil, then the closer is searched for no
  * further than the next paragraph break. A parsed mark resumes the scan at its end, so an
- * inner mark is never revisited. O(n * L) at worst, L the longest paragraph, and O(n) on
- * text whose braces are ordinary prose.
+ * inner mark is never revisited. O(n log n) at worst: each closer is looked for once over
+ * the text (finder), and each candidate finds its paragraph and line by bisection.
  */
 // Breaks come from the raw text: the mask blanks a line of inline code to spaces,
 // which would read as a phantom blank line and cut a mark wrapping over it.
 function* scan(text: string, masked = codeMask(text), breaks = paragraphBreaks(text)): Generator<Mark | Malformed> {
   const lineOf = lineCounter(masked);
+  const findBefore = finder(masked);
   const end = masked.length;
   let pos = 0;
   for (;;) {
@@ -164,14 +177,14 @@ function* scan(text: string, masked = codeMask(text), breaks = paragraphBreaks(t
     const body = j + 2;
     let arrow = -1;
     if (kind === 'substitution') {
-      arrow = findBefore(masked, ARROW, body, limit);
+      arrow = findBefore(ARROW, body, limit);
       if (arrow < 0) {
         yield { lineno: lineOf(i), opener: `{${sigil}`, pos: i };
         pos = i + 1;
         continue;
       }
     }
-    const close = findBefore(masked, CLOSERS[kind], arrow >= 0 ? arrow + 2 : body, limit);
+    const close = findBefore(CLOSERS[kind], arrow >= 0 ? arrow + 2 : body, limit);
     if (close < 0) {
       yield { lineno: lineOf(i), opener: `{${sigil}`, pos: i };
       pos = i + 1;

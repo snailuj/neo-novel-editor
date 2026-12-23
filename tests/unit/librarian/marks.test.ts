@@ -321,3 +321,37 @@ test('a long paragraph of unclosed openers is scanned in bounded time', () => {
   assert.equal(malformed(text).length, 2000);
   assert.ok(performance.now() - start < 2000, `took ${performance.now() - start} ms`);
 });
+
+/** Texts made of the given pieces, the same ones on every run. */
+function* madeOf(pieces: readonly string[], count: number, most: number): Generator<string> {
+  let seed = 11;
+  const under = (n: number) => { seed = (Math.imul(seed, 48271) >>> 0) % 0x7fffffff; return seed % n; };
+  for (let i = 0; i < count; i++) yield Array.from({ length: 1 + under(most) }, () => pieces[under(pieces.length)]!).join('');
+}
+
+test('a text of many paragraphs has the marks of each paragraph read alone', () => {
+  const pieces = ['{++', '++}', '{--', '--}', '{~~', '~>', '~~}', '{author="Quill"++', 'a ', 'b '];
+  const paragraphs = [...madeOf(pieces, 4000, 9)];
+  let found = 0;
+  let open = 0;
+  for (let i = 0; i < paragraphs.length; i += 8) {
+    const group = paragraphs.slice(i, i + 8);
+    const alone = group.flatMap((p) => findMarks(p).map((m) => p.slice(m.start, m.end)));
+    const text = group.join('\n\n');
+    assert.deepEqual(findMarks(text).map((m) => text.slice(m.start, m.end)), alone, text);
+    assert.deepEqual(malformed(text).length, group.flatMap((p) => malformed(p)).length, text);
+    found += alone.length;
+    open += malformed(text).length;
+  }
+  assert.ok(found > 500 && open > 500, `${found} marks and ${open} left open`);
+});
+
+test('openers with no closer are read once, not once more for each', () => {
+  const SIZE = 2 ** 18;
+  for (const text of ['{++ a\n\n'.repeat(SIZE / 7), '{++ '.repeat(SIZE / 4), '{~~a '.repeat(SIZE / 5), '{~~a~>b '.repeat(SIZE / 8)]) {
+    const start = performance.now();
+    assert.equal(findMarks(text).length, 0);
+    // a search from each opener to the end takes from 4 to 35 seconds
+    assert.ok(performance.now() - start < 1500, `${text.slice(0, 8)}: ${Math.round(performance.now() - start)} ms`);
+  }
+});
