@@ -131,7 +131,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   const element = el('div', 'hoard-typed-cards');
   const heading = el('h4', 'hoard-pane-marks-title');
   heading.tabIndex = -1;
-  const status = el('p', 'hoard-status');
+  const status = el('p', 'hoard-typed-said');
   status.setAttribute('role', 'status');
   const list = el('div', 'hoard-list');
   const onward = el('p', 'hoard-typed-onward');
@@ -181,7 +181,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   };
 
   const problemLine = (text: string) => {
-    const p = el('p', 'hoard-alert hoard-typed-problem', text);
+    const p = el('p', 'hoard-typed-problem', text);
     p.setAttribute('role', 'alert');
     return p;
   };

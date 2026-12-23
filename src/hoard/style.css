@@ -255,8 +255,9 @@ del.hoard-typed + .hoard-typed-sign + ins.hoard-typed, .hoard-typed-sign + .hoar
 .hoard-typed-cards > :is(h4, .hoard-typed-onward) { margin-inline: 12px; }
 .hoard-typed-cards > h4 { margin-block-end: 8px; }
 /* said aloud only: the heading's count and the line with Undo already show it */
-.hoard-typed-cards > .hoard-status { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.hoard-typed-problem { margin-block-end: 12px; padding-inline-start: 9px; border-inline-start: 3px solid var(--red); color: inherit; }
+.hoard-typed-said { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hoard-typed-problem { margin: 0 12px 12px; padding-inline-start: 9px; border-inline-start: 3px solid var(--red); font-size: 12px; }
+.hoard-typed-problem:empty { display: none; }
 .hoard-typed-cards .hoard-typed-card.sticky { font-size: 12px; }
 .hoard-typed-cards .hoard-typed-card.sticky .hoard-quote { font-size: 12px; font-weight: 600; color: inherit; cursor: default; text-transform: none; letter-spacing: 0; }
 .hoard-typed-cards .hoard-typed-card.sticky :is(.hoard-who, .hoard-typed-change del, .s-actions button) { font-size: 12px; color: color-mix(in srgb, currentColor 80%, transparent); }

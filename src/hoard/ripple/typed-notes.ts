@@ -31,7 +31,7 @@ export function startTypedNotes(neo: Pick<NeoApiV4, 'invoke'>, o: {
   refresh.textContent = 'Refresh';
   refresh.setAttribute('aria-label', 'Refresh the notes with suggestions');
   head.append(heading, refresh);
-  const alert = el('p', 'hoard-alert');
+  const alert = el('p', 'hoard-typed-problem');
   alert.setAttribute('role', 'alert');
   const list = el('ul', 'hoard-search-list');
   element.append(head, alert, list);

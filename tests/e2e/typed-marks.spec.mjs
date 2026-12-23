@@ -47,7 +47,7 @@ const file = (library, id = NOTE) => pageFile(library, id);
 const card = (page, title) => page.locator(CARDS, { has: page.locator('.hoard-quote', { hasText: title }) });
 /** What the reader sees on a line: its words that are not hidden. */
 const seen = (page, line) => page.locator(LINES).nth(line).evaluate((p) => p.innerText);
-const status = (page) => page.locator('.hoard-typed-cards .hoard-status');
+const status = (page) => page.locator('.hoard-typed-said');
 
 async function withNote(run, options = {}) {
   const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { ...extra, ...options.extra } });
@@ -199,7 +199,7 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     const before = file(library);
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
-    await expect(page.locator('.hoard-typed-problem')).toContainText('This cannot be declined here');
+    await expect(page.locator('.hoard-typed-cards .hoard-typed-problem')).toContainText('This cannot be declined here');
     await expect.poll(focused).toEqual(['sticky hoard-mark hoard-typed-card', 'Insert, 1 of 1']);
     expect(file(library)).toBe(before);
     await page.keyboard.press('Tab');
@@ -207,7 +207,7 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     await page.keyboard.press('Enter');
     await expect.poll(() => file(library)).toContain('<p>A <strong>red flag</strong> is flown.</p>');
     await expect(page.locator(CARDS)).toHaveCount(0);
-    await expect(page.locator('.hoard-typed-problem')).toHaveCount(0);
+    await expect(page.locator('.hoard-typed-cards .hoard-typed-problem')).toHaveCount(0);
 
     // none left: the next note that has some is one press away
     await expect(page.getByRole('button', { name: 'Next note: Lantern (1)' })).toBeFocused();
@@ -235,12 +235,12 @@ test('a note changed elsewhere keeps that change, and one changed in the same pl
     const theirs = settled.replace(`{${BY}++The bell rings`, `{${BY}++The gong rings`);
     await elsewhere(theirs);
     await card(page, 'Insert paragraph').getByRole('button', { name: /^Accept/ }).click();
-    await expect(page.locator('.hoard-typed-problem')).toContainText('changed somewhere else');
+    await expect(page.locator('.hoard-typed-cards .hoard-typed-problem')).toContainText('changed somewhere else');
     expect(file(library)).toBe(theirs);
     await expect(card(page, 'Insert paragraph').locator('.hoard-typed-change')).toHaveText('The gong rings at every tide.');
     await card(page, 'Insert paragraph').getByRole('button', { name: /^Accept/ }).click();
     await expect.poll(() => file(library)).toBe(theirs.replace(`{${BY}++The gong rings at <em>every</em> tide.++}`, 'The gong rings at <em>every</em> tide.'));
-    await expect(page.locator('.hoard-typed-problem')).toHaveCount(0);
+    await expect(page.locator('.hoard-typed-cards .hoard-typed-problem')).toHaveCount(0);
   });
 });
 
@@ -294,11 +294,11 @@ test('a list that does not read says so and how to try again, and keeps the note
       });
     });
     await notes.getByRole('button', { name: /^Refresh/ }).click();
-    await expect(notes.locator('.hoard-alert')).toContainText(/could not be read: .*The disk is asleep\..* Choose Refresh to try again/);
+    await expect(notes.locator('.hoard-typed-problem')).toContainText(/could not be read: .*The disk is asleep\..* Choose Refresh to try again/);
     await expect(notes.locator('li')).toHaveCount(2);
     await fixture.app.evaluate(() => { globalThis.broken = false; });
     await notes.getByRole('button', { name: /^Refresh/ }).click();
-    await expect(notes.locator('.hoard-alert')).toHaveText('');
+    await expect(notes.locator('.hoard-typed-problem')).toHaveText('');
     await expect(notes.locator('li')).toHaveCount(2);
   });
 });
