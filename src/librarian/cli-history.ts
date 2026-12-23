@@ -87,3 +87,16 @@ export function noteAuthors(root: string, made: ReturnType<typeof conversionsIn>
     : history('--full-history', '--no-merges', isFileNow(root, hop.from!) ? `${hop.commit}^` : 'HEAD', '--', hop.from!);
   return [...new Set([...own, ...before].filter((c) => c.from === undefined && c.author).map((c) => c.author))];
 }
+
+/** Committer time of a note's first commit, through its renames and the file it was converted from. */
+export function firstCommit(root: string, made: ReturnType<typeof conversionsIn>, rel: string, rev = 'HEAD'): string | undefined {
+  for (const { head, changes } of logged(root, '%H %P', '--follow', rev, '--', rel)) {
+    const [commit, parent] = head.split(' ') as [string, string];
+    const [status, ...names] = changes[0] ?? [''];
+    const from = parent ? made(commit).get(names.at(-1)!)?.from : undefined;
+    if (from !== undefined) return firstCommit(root, made, from, `${commit}^`);
+    // --follow also pairs a new file with one it resembles, which is another note
+    if (status.startsWith('C')) break;
+  }
+  return git(root, 'log', '--follow', '--diff-filter=A', '--format=%ct', rev, '--', rel).trim().split('\n').at(-1) || undefined;
+}

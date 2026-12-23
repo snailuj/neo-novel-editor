@@ -6,7 +6,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import path from 'node:path';
 import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp } from './cli-filing.ts';
 import { git } from './cli-git.ts';
-import { conversionsIn, lastCommitTimes, noteAuthors } from './cli-history.ts';
+import { conversionsIn, firstCommit, lastCommitTimes, noteAuthors } from './cli-history.ts';
 import { fileSha, loadManifest } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
 import * as clock from './inbox/clock.ts';
@@ -185,7 +185,7 @@ function filingProbe(context: Context): FilingProbe {
     sha: (rel) => fileSha(at(rel)),
     uncommitted: (rel) => dirtyPaths(root, rel).size > 0,
     created: (rel) => {
-      const added = git(root, 'log', '--follow', '--diff-filter=A', '--format=%ct', '--', rel).trim().split('\n').at(-1);
+      const added = firstCommit(root, conversionsIn(root), rel);
       return added ? new Date(Number(added) * 1000).toISOString().slice(0, 10) : null;
     },
     vault: () => viewInput(context),

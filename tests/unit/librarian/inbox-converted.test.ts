@@ -158,3 +158,40 @@ test('words written elsewhere before the conversion, and merged after it, are st
   v.commit('Mo', justNow());
   assert.deepEqual(authorsOf(v, 'inbox/Tide.html').filter((who) => who !== 'Mo'), ['Bea', 'Ann']);
 });
+
+const FIELDS = JSON.stringify({ type: 'writing', draft_status: 'pantsing', role: ['writer'], provenance: { author: 'Ann' } });
+
+/** The `created` that filing the note would stamp. */
+function createdOf(v: ReturnType<typeof vault>, rel: string) {
+  const got = v.run('inbox', 'file', '--path', rel, '--dest', 'writing/quay/Filed.html', '--fields', FIELDS, '--dry-run');
+  return /<meta name="created" content="([^"]*)">/.exec(got.out)?.[1] ?? got.err;
+}
+
+test('created is the day the Markdown note was first committed, through renames on both sides', (t) => {
+  const v = vault(t);
+  v.write('inbox/Spring.md', 'The tide at spring, and at neap, and at the turn of each.\n');
+  v.commit('Ann', '2026-01-02T03:04:05Z');
+  v.git(['mv', 'inbox/Spring.md', 'inbox/Tide.md']);
+  v.commit('Ann', '2026-02-03T03:04:05Z');
+  v.convert(['inbox/Tide.md'], '2026-03-04T03:04:05Z');
+  assert.equal(createdOf(v, 'inbox/Tide.html'), '2026-01-02');
+  v.git(['mv', 'inbox/Tide.html', 'inbox/Neap.html']);
+  v.commit('Ann', '2026-04-05T03:04:05Z');
+  assert.equal(createdOf(v, 'inbox/Neap.html'), '2026-01-02');
+});
+
+test('a note that was never Markdown keeps its own date', (t) => {
+  const v = vault(t);
+  v.write('inbox/Old.md', 'Old.\n');
+  v.commit('Ann', '2026-01-02T03:04:05Z');
+  v.convert(['inbox/Old.md'], '2026-02-03T03:04:05Z');
+  // long enough that git does not take it for a copy of the other page
+  const words = Array.from({ length: 12 }, (_, i) => `<p>Harbour light number ${i} was seen from the quay.</p>`).join('\n');
+  v.write('inbox/New.html', html(words));
+  v.commit('Ann', '2026-03-04T03:04:05Z');
+  assert.equal(createdOf(v, 'inbox/New.html'), '2026-03-04');
+  // a short one git does take for a copy; a copy is another note, so it gets no Markdown note's date
+  v.write('inbox/Short.html', html('<p>Words of inbox/Old.md!</p>'));
+  v.commit('Ann', '2026-04-05T03:04:05Z');
+  assert.match(createdOf(v, 'inbox/Short.html'), /^2026-0[234]-/);
+});
