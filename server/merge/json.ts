@@ -76,10 +76,13 @@ function mergeValue(b: Json | undefined, s: Json | undefined, o: Json | undefine
   }
   const [rb, rs, ro] = [b === undefined ? new Map<string, Json>() : records(b), records(s), records(o)];
   if (rb && rs && ro) {
+    // A record one side removed and the other changed is no plain removal: mergeValue judges it,
+    // or where the server's list stands on a clash, the changed one stays, as if just added.
+    const torn = [...rb].filter(([id, r]) => (!rs.has(id) && ro.has(id) && !same(r, ro.get(id))) || (!ro.has(id) && rs.has(id) && !same(r, rs.get(id)))).map(([id]) => id);
+    if (run.serverStands) for (const id of torn) rb.delete(id);
     const { ids, orderDropped } = mergeIds([...rb.keys()], [...rs.keys()], [...ro.keys()]);
-    // A record one side removed and the other changed is no plain removal: mergeValue judges it.
-    const torn = [...rb].some(([id, r]) => (!rs.has(id) && ro.has(id) && !same(r, ro.get(id))) || (!ro.has(id) && rs.has(id) && !same(r, rs.get(id))));
-    if (!orderDropped && !torn) return ids.map((id) => mergeValue(rb.get(id), rs.get(id), ro.get(id), run, [...key, id]) as Json);
+    if (run.serverStands && orderDropped) run.kept.push({ kind: 'value', key, server: [...rs.keys()], offline: [...ro.keys()] });
+    if (run.serverStands || (!orderDropped && torn.length === 0)) return ids.map((id) => mergeValue(rb.get(id), rs.get(id), ro.get(id), run, [...key, id]) as Json);
   }
   if (isFlatList(b) && isFlatList(s) && isFlatList(o)) {
     const merged = mergeLists(b, s, o, (x) => JSON.stringify(x));

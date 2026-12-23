@@ -70,6 +70,20 @@ test('where the server stands, every clash keeps its value and hands back the of
   assert.equal(run([1], [2], [3]), null, 'a file that is one value');
 });
 
+test('where the server stands, a list of records still merges record by record, and an edit outlives a delete', () => {
+  const L = (...l: string[]) => l.map((x) => ({ id: x[0], text: x.slice(1) }));
+  const run = (b: string[], s: string[], o: string[]) => {
+    const r = mergeJsonText(...([b, s, o].map((l) => JSON.stringify({ notes: { c1: L(...l) } })) as [string, string, string]), { serverStands: true })!;
+    return [JSON.parse(r.text).notes.c1.map((x: { id: string; text: string }) => x.id + x.text), r.kept];
+  };
+  const kept = (server: string[], offline: string[]) => [{ kind: 'value', key: ['notes', 'c1'], server, offline }];
+  assert.deepEqual(run(['aold', 'bkeep'], ['bkeep'], ['aold and new', 'bkeep', 'cadded']), [['aold and new', 'bkeep', 'cadded'], []], 'deleted there, edited here');
+  assert.deepEqual(run(['aold', 'bkeep'], ['aserver', 'bkeep'], ['bkeep', 'cadded']), [['aserver', 'bkeep', 'cadded'], []], 'edited there, deleted here');
+  assert.deepEqual(run(['a1', 'b2'], ['aserver', 'b2'], ['aoffline', 'b2', 'cadded']), [['aserver', 'b2', 'cadded'], [{ kind: 'value', key: ['notes', 'c1', 'a', 'text'], server: 'server', offline: 'offline' }]]);
+  assert.deepEqual(run(['a1', 'b2', 'c3'], ['b2', 'c3', 'a1'], ['b2', 'a1', 'c3', 'dnew']), [['b2', 'c3', 'dnew', 'a1'], kept(['b', 'c', 'a'], ['b', 'a', 'c', 'd'])], 'an order that is dropped');
+  assert.deepEqual(run(['a1', 'b2'], ['a1'], ['b2']), [[], []], 'a delete on each side');
+});
+
 test('text keeps the server copy\'s indent, trailing newline and key order, with offline-only keys after', () => {
   const base = '{\n  "b": 1,\n  "a": 1\n}';
   const server = '{\n    "b": 2,\n    "a": 1\n}\n';
