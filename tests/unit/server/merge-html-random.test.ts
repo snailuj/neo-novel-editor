@@ -1,16 +1,19 @@
 // Rule: whatever the two sides did, the merged page holds every server change, holds nothing
-// twice that no side doubled, and every offline change is in the page or in a suggestion that
-// finds its place there -- or the merge is refused. Checked on every small list of paragraphs
-// and on random longer ones. It counts paragraphs by their words and knows nothing of how the
-// merge finds changes.
+// twice that no side doubled, and once the writer accepts every suggestion each word the offline
+// side put in is there too and none is there more often than the two sides made it -- or the
+// merge is refused. Checked on every small list of paragraphs and on random longer ones. It
+// counts words and knows nothing of how the merge finds changes; merge-accept-random.test.ts
+// does the same for paragraphs of prose.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mergeHtml } from '../../../server/merge/html.ts';
 import { paragraphTexts } from '../../../src/hoard/html.ts';
 import { locate } from '../../../src/hoard/marks/anchor.ts';
+import { acceptAll } from './accept.ts';
 
 const html = (list: readonly string[]) => list.map((w) => (w.startsWith('#') ? `<h2>${w}</h2>` : w.startsWith('/') ? `<p><i>${w.slice(1)}</i></p>` : `<p>${w}</p>`)).join('');
 const plain = (list: readonly string[]) => list.map((w) => w.replace(/^\//, '').trim());
+const words = (list: readonly string[]) => list.flatMap((l) => l.split(/\s+/).filter((w) => w !== ''));
 const count = (list: readonly string[]) => { const m = new Map<string, number>(); for (const x of list) m.set(x, (m.get(x) ?? 0) + 1); return (x: string) => m.get(x) ?? 0; };
 
 interface Seen { clean: number; suggested: number; refused: number }
@@ -25,28 +28,32 @@ function check(base: string[], server: string[], offline: string[], seen: Seen):
   const paragraphs = paragraphTexts(text);
   const all = `${label} gives ${merged} and ${JSON.stringify(r.suggestions.map((x) => [x.kind, x.anchor.exact, x.proposed]))}`;
   const [B, S, O, M] = [plain(base), plain(server), plain(offline), merged].map(count);
-  const put = count(r.suggestions.flatMap((x) => (x.proposed === undefined ? [] : [x.proposed.trim()])));
-  const out = count(r.suggestions.flatMap((x) => (x.kind === 'insertion' ? [] : [x.anchor.exact])));
   for (const w of new Set(plain([...base, ...server, ...offline]).filter((x) => x !== ''))) {
     const [b, s, o, m] = [B(w), S(w), O(w), M(w)];
     // The page: the server's count, moved only by an offline change to a paragraph the server left alone.
     assert.ok(m === s || (s === b && m >= Math.min(b, o) && m <= Math.max(b, o)), `${all}: ${w} stands ${m} times`);
-    if (o > b) assert.ok(m + put(w) >= o - b + Math.min(b, s), `${all}: the offline ${w} is neither in the page nor proposed`);
-    if (o === 0 && b === 1 && s === 1) assert.ok(s - m + out(w) >= 1, `${all}: the offline side took out ${w}, and nothing says so`);
   }
-  // Only words the offline side holds are proposed.
   for (const x of r.suggestions) {
-    if (x.proposed !== undefined) assert.ok(O(x.proposed.trim()) > 0, all);
     const at = locate(paragraphs, x.anchor);
     assert.ok(at !== null && at.pIdx === x.pIdx && at.off === x.anchor.off, `${all}: ${x.kind} on ${x.pIdx} is found at ${JSON.stringify(at)}`);
   }
-  // Nothing dropped unsaid: with no suggestion and the server's page as it was, the server did it all already.
-  if (r.suggestions.length === 0 && text === html(server) && offline.join() !== base.join()) {
-    const words = (l: string[]) => plain(l).filter((w) => w !== '');
-    for (const w of words(offline)) if (O(w) > B(w)) assert.ok(S(w) >= O(w) - B(w) + Math.min(B(w), S(w)), `${all}: dropped unsaid`);
-    const once = words(base).filter((w) => B(w) === 1 && S(w) === 1 && O(w) === 1);
-    const before = (l: string[], x: string, y: string) => plain(l).indexOf(x) < plain(l).indexOf(y);
-    for (const x of once) for (const y of once) if (before(base, x, y) && before(offline, y, x)) assert.ok(before(server, y, x), `${all}: the offline side put ${y} before ${x}, and nothing says so`);
+  assert.equal(new Set(r.suggestions.map((x) => x.pIdx)).size, r.suggestions.length, `${all}: two suggestions on one paragraph`);
+  // The page once every suggestion is accepted.
+  const taken = acceptAll(paragraphs, r.suggestions);
+  // Among one-letter paragraphs an insertion can lose its place once its neighbours change; its card still holds the words.
+  assert.ok(taken.stranded.every((x) => x.kind === 'insertion'), all);
+  const headings = [...text.matchAll(/<h2>(.*?)<\/h2>/g)].map((m) => m[1]);
+  const T = count(words([...taken.paragraphs, ...taken.stranded.map((x) => x.proposed ?? ''), ...headings.filter((h) => !paragraphs.includes(h))]));
+  const [Bw, Sw, Ow] = [plain(base), plain(server), plain(offline)].map((l) => count(words(l)));
+  for (const w of new Set(words(plain([...base, ...server, ...offline])))) {
+    const [b, s, o, n] = [Bw(w), Sw(w), Ow(w), T(w)];
+    const accepted = `${all}: once accepted, ${w} stands ${n} times in ${taken.paragraphs}`;
+    assert.ok(n <= Math.max(b, s, o, s + o - b), accepted);
+    if (o > b) assert.ok(n >= o - b + Math.min(b, s), accepted);
+    if (s > b) assert.ok(n >= s - b + Math.min(b, o), accepted);
+  }
+  for (const w of new Set(plain(base).filter((x) => x !== ''))) {
+    if (Ow(w) === 0 && Bw(w) === 1 && Sw(w) === 1 && S(w) === 1) assert.equal(T(w), 0, `${all}: the offline side took out ${w}, and nothing says so`);
   }
 }
 

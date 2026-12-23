@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
 import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
-import { newMark } from '../../../src/hoard/marks/model.ts';
+import { newMark, transition } from '../../../src/hoard/marks/model.ts';
 import { openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor, startServer } from './support.ts';
 
@@ -97,6 +97,52 @@ test('a clash keeps the server words and makes the offline ones a suggestion, li
   assert.deepEqual(await tree.put(CH, Buffer.from(clashing), save), r);
   assert.equal(marksOnDisk(h).length, 2);
   await tree.close();
+});
+
+test('saves of one device that types on after a clash keep to one suggestion for a paragraph, whatever happened to it meanwhile', async (t) => {
+  const says = (one: string) => base.replace('One.', `One. ${one}`);
+  const inbox = (h: Hoard) => marksOnDisk(h).map((m) => [m.state, m.proposed]);
+  const start = async () => {
+    const h = tempHoard(t);
+    const { tree, v0 } = await twoSides(h);
+    let version = v0;
+    let n = 0;
+    const type = async (text: string, device = 'laptop') => { version = (await tree.put(CH, Buffer.from(text), { ifMatch: version, saveId: `${device}-${n += 1}`, device })).sent!; };
+    const answer = async (state: 'accepted' | 'rejected', page?: string) => {
+      const { version: at, bytes } = await tree.read(MARKS);
+      const data = JSON.parse(bytes.toString());
+      data.marks[0] = transition(data.marks[0], state, 'author', '2026-12-24T00:00:00.000Z');
+      await tree.put(MARKS, Buffer.from(JSON.stringify(data)), { ifMatch: at });
+      if (page !== undefined) await tree.put(CH, Buffer.from(page), { ifMatch: (await tree.read(CH)).version });
+    };
+    return { h, tree, type, answer };
+  };
+
+  const a = await start();
+  for (const text of ['It', 'It rained', 'It rained all', 'It rained all day.']) await a.type(says(text));
+  assert.deepEqual(inbox(a.h), [['open', ' It rained all day.']]);
+  assert.equal(onDisk(a.h, CH), server);
+  assert.equal(JSON.parse(onDisk(a.h, REPORT)).entries.length, 1, 'the report lists it when it is made');
+  await a.type(`${says('It rained all day.')}<p>Five.</p>`);
+  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['open', ' It rained all day.']], `${server}<p>Five.</p>`], 'typed elsewhere, it stays');
+  await a.type(`${base}<p>Five.</p>`);
+  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['rejected', ' It rained all day.']], `${server}<p>Five.</p>`], 'taken out again');
+  await a.tree.close();
+
+  const b = await start();
+  await b.type(says('It rained.'));
+  const taken = server.replace('One, server.', 'One, server. It rained.');
+  await b.answer('accepted', taken);
+  await b.type(says('It rained. Hard.'));
+  assert.deepEqual([inbox(b.h), onDisk(b.h, CH)], [[['accepted', ' It rained.'], ['open', ' Hard.']], taken], 'accepted on another device meanwhile');
+  await b.tree.close();
+
+  const c = await start();
+  await c.type(says('It rained.'));
+  await c.answer('rejected');
+  await c.type(`${says('It rained.')}<p>Five.</p>`);
+  assert.deepEqual([inbox(c.h), onDisk(c.h, CH)], [[['rejected', ' It rained.']], `${server}<p>Five.</p>`], 'turned down, it does not come back');
+  await c.tree.close();
 });
 
 test('a clash that changes no words of the page is still in, and its id is remembered', async (t) => {
@@ -347,7 +393,7 @@ test('a save whose file write failed is saved when sent again, never answered as
 // run finishes with no stop. Then it restarts, another device deletes the offline words (which
 // brings a plain save back to its base), and the save is sent again.
 test('a stop at any step of a save loses nothing and applies nothing twice when it is sent again', async (t) => {
-  for (const kind of ['merged', 'clash', 'plain'] as const) {
+  for (const kind of ['merged', 'clash', 'typed on', 'plain'] as const) {
     const seen = { landed: 0, notLanded: 0 };
     let finished = false;
     for (let stop = 1; !finished; stop += 1) {
@@ -365,17 +411,22 @@ test('a stop at any step of a save loses nothing and applies nothing twice when 
         const { tree } = await openTestTree(h, undefined, { writeFile });
         const v0 = (await tree.put(CH, Buffer.from(base), NEW)).version;
         if (kind !== 'plain') await tree.put(CH, Buffer.from(server), { ifMatch: v0 });
-        const mine = kind === 'clash' ? clashing : offline;
+        let mine = kind === 'plain' || kind === 'merged' ? offline : clashing;
+        let save = { ifMatch: v0, saveId: 'a' };
+        if (kind === 'typed on') {
+          const first = await tree.put(CH, Buffer.from(mine), save);
+          mine = clashing.replace('One, offline', 'One, offline and on').replace('Four, offline', 'Four, offline too');
+          save = { ifMatch: first.sent!, saveId: 'b' };
+        }
         writes = 0;
-        const save = { ifMatch: v0, saveId: 'a' };
         finished = await tree.put(CH, Buffer.from(mine), save).then(() => true, (e: Error) => { assert.equal(e.message, 'server stopped'); return false; });
         const { tree: reopened } = await openTestTree(h);
         const label = `${kind}, stopped ${when} write ${stop}`;
         const now = onDisk(h, CH);
-        const want = kind === 'plain' ? offline : both;
+        const want = kind === 'plain' ? offline : kind === 'typed on' ? both.replace('Four, offline', 'Four, offline too') : both;
         if (now === want) {
           seen.landed += 1;
-          const undone = now.replace('Four, offline', 'Four');
+          const undone = now.replace(/Four, offline( too)?/, 'Four');
           await reopened.put(CH, Buffer.from(undone), { ifMatch: (await reopened.read(CH)).version });
           await reopened.put(CH, Buffer.from(mine), save);
           assert.equal(onDisk(h, CH), undone, `${label}: the other device's delete stands`);
@@ -384,8 +435,8 @@ test('a stop at any step of a save loses nothing and applies nothing twice when 
           await reopened.put(CH, Buffer.from(mine), save);
           assert.equal(onDisk(h, CH), want, `${label}: the save is in`);
         }
-        if (kind === 'clash') {
-          assert.deepEqual(marksOnDisk(h).map((m) => m.proposed), ['One, offline.'], `${label}: one suggestion`);
+        if (kind === 'clash' || kind === 'typed on') {
+          assert.deepEqual(marksOnDisk(h).map((m) => m.proposed), [kind === 'clash' ? 'One, offline.' : 'One, offline and on.'], `${label}: one suggestion`);
           assert.equal(JSON.parse(onDisk(h, REPORT)).entries.length, 1, `${label}: one line in the report`);
         }
         await reopened.close();

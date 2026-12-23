@@ -1,17 +1,19 @@
-// Rule: every suggestion of a save is in the sidecar once, whatever was there stays, and a
-// sidecar that is not one is never written over. What one act of the writer left on both sides
+// Rule: every suggestion of a save is in the sidecar once, whatever else was there stays, one
+// that takes the place of others leaves a single open mark, and a sidecar that is not one is
+// never written over. What one act of the writer left on both sides
 // under two ids is there once after a merge.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateHoardMarksV1 } from '../../../src/generated/validators.cjs';
 import type { Suggestion } from '../../../server/merge/html.ts';
 import { mergeJsonText } from '../../../server/merge/json.ts';
-import { addSuggestions, isMarksPath, joinRepeats, marksPathFor } from '../../../server/merge/marks.ts';
+import { addSuggestions, isMarksPath, joinRepeats, marksPathFor, waitingMarks } from '../../../server/merge/marks.ts';
 import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
 import { newMark, reply, transition } from '../../../src/hoard/marks/model.ts';
 
 const anchor = { exact: '', prefix: 'One.', suffix: '', pIdx: 0, off: 4, commit: null };
-const insert = (proposed: string, pIdx = 0): Suggestion => ({ kind: 'insertion', pIdx, anchor: { ...anchor, pIdx }, proposed });
+const insert = (proposed: string, pIdx = 0, replaces: string[] = []): Suggestion => ({ kind: 'insertion', pIdx, anchor: { ...anchor, pIdx }, proposed, replaces });
+const add = (to: Buffer | null, suggestions: Suggestion[], by = ctx, settled: string[] = []) => addSuggestions(to, { suggestions, settled }, by);
 const ctx = { path: 'book-b1/chapters/c1.html', id: 's1', device: 'laptop', head: 'b'.repeat(40), at: '2026-12-24T10:00:00.000Z' };
 const ids = (r: { bytes: Buffer } | null) => JSON.parse(r!.bytes.toString()).marks.map((m: { id: string }) => m.id);
 
@@ -23,7 +25,7 @@ test('a chapter, a wiki page and a sources page each name their sidecar, and oth
 });
 
 test('suggestions become open marks of the author, and the same words proposed twice are two', () => {
-  const r = addSuggestions(null, [insert(' * * *'), insert(' * * *'), { kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 } }], ctx);
+  const r = add(null, [insert(' * * *'), insert(' * * *'), { kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 }, replaces: [] }]);
   const data = JSON.parse(r!.bytes.toString());
   assert.ok(validateHoardMarksV1(data));
   assert.equal(new Set(r!.ids).size, 3);
@@ -31,16 +33,47 @@ test('suggestions become open marks of the author, and the same words proposed t
   assert.deepEqual(data.marks.map((m: any) => [m.kind, m.state, m.created.who, m.anchor.commit, m.proposed]), [['insertion', 'open', 'author', ctx.head, ' * * *'], ['insertion', 'open', 'author', ctx.head, ' * * *'], ['deletion', 'open', 'author', ctx.head, undefined]]);
 });
 
-test('the same save adds nothing twice though its paragraphs moved, and another save of the same words adds its own', () => {
-  const one = addSuggestions(null, [insert('Two.')], ctx)!;
-  assert.equal(addSuggestions(one.bytes, [insert(' Two.', 3)], ctx)!.bytes, one.bytes, 'byte for byte, so nothing is written');
-  assert.deepEqual(ids(addSuggestions(one.bytes, [insert('Two.'), insert('Three.')], ctx)).length, 2);
-  assert.equal(ids(addSuggestions(one.bytes, [insert('Two.')], { ...ctx, id: 's2' })).length, 2);
+test('the same save adds nothing twice, and another save of the same words adds its own', () => {
+  const one = add(null, [insert('Two.')])!;
+  assert.equal(add(one.bytes, [insert('Two.')])!.bytes, one.bytes, 'byte for byte, so nothing is written');
+  assert.equal(add(one.bytes, [])!.made.length, 0);
+  assert.equal(ids(add(one.bytes, [insert('Two.'), insert('Three.')])).length, 2);
+  assert.equal(ids(add(one.bytes, [insert('Two.')], { ...ctx, id: 's2' })).length, 2);
+  // Stopped between the sidecar and the page, and by the time it is sent again the page has moved.
+  const moved = add(one.bytes, [insert(' Two.', 3)])!;
+  assert.deepEqual(open(moved), [[one.ids[0], ' Two.', 3]]);
+});
+
+const states = (r: { bytes: Buffer } | null) => (JSON.parse(r!.bytes.toString()).marks as Mark[]).map((m) => [m.id, m.state]);
+const open = (r: { bytes: Buffer } | null) => (JSON.parse(r!.bytes.toString()).marks as Mark[]).filter((m) => m.state === 'open').map((m) => [m.id, m.proposed, m.anchor.pIdx]);
+test('a suggestion that takes the place of others goes into the first of them, with what was said about it, and closes the rest', () => {
+  const two = add(null, [insert(' Two.'), insert(' Three.')])!;
+  const [first, second] = two.ids;
+  const data = JSON.parse(two.bytes.toString());
+  data.marks[0] = reply(data.marks[0], { id: 'e-said', who: 'librarian', at: ctx.at, body: 'Really?' });
+  const said = Buffer.from(JSON.stringify(data));
+  const next = add(said, [insert(' Two and three.', 2, two.ids)], { ...ctx, id: 's2' })!;
+  assert.deepEqual([next.ids, next.made], [[first], []]);
+  assert.deepEqual(states(next), [[first, 'open'], [second, 'rejected']]);
+  assert.deepEqual(open(next), [[first, ' Two and three.', 2]]);
+  assert.deepEqual(JSON.parse(next.bytes.toString()).marks[0].thread, data.marks[0].thread);
+  assert.deepEqual(states(add(said, [], { ...ctx, id: 's2' }, [first])), [[first, 'rejected'], [second, 'open']], 'settled');
+  const deleted: Suggestion = { kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 }, replaces: [first] };
+  assert.equal('proposed' in JSON.parse(add(said, [deleted], { ...ctx, id: 's2' })!.bytes.toString()).marks[0], false);
+});
+
+test('only marks the writer has not answered wait', () => {
+  const two = add(null, [insert(' Two.'), insert(' Three.')])!;
+  const data = JSON.parse(two.bytes.toString());
+  data.marks[0] = transition(data.marks[0], 'accepted', 'author', ctx.at);
+  assert.deepEqual(waitingMarks(Buffer.from(JSON.stringify(data)), [...two.ids, 'm-none']).map((m) => m.id), [two.ids[1]]);
+  assert.deepEqual(waitingMarks(two.bytes, [two.ids[0]]).map((m) => m.id), [two.ids[0]]);
+  assert.deepEqual([null, Buffer.from('{oops')].flatMap((x) => waitingMarks(x, two.ids)), []);
 });
 
 test('a sidecar that does not read as one, or words too long for a mark, are refused', () => {
-  for (const bad of ['{oops', '{"version":1}', '{"version":2,"marks":[]}']) assert.equal(addSuggestions(Buffer.from(bad), [insert('Two.')], ctx), null);
-  assert.equal(addSuggestions(null, [insert('x'.repeat(20001))], ctx), null);
+  for (const bad of ['{oops', '{"version":1}', '{"version":2,"marks":[]}']) assert.equal(add(Buffer.from(bad), [insert('Two.')]), null);
+  assert.equal(add(null, [insert('x'.repeat(20001))]), null);
 });
 
 // A librarian op made offline runs twice, once on the device and once on the server, and each

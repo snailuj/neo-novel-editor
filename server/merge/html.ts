@@ -2,9 +2,15 @@
 // block, the unit tools/git/neo-lines.js gives git's merge driver. Blocks are compared
 // whole, markup included; a block repeats another when the words are the same, whatever the
 // markup. The merge runs on latin1 text, so every byte of a block comes out as it went in.
+//
+// Where the two sides clash the server's paragraphs stand, and what the offline side did
+// becomes at most one suggestion on each of them: the paragraph with the offline words merged
+// in, never the offline paragraph in place of one the device has not seen.
 import { paragraphTexts, textOf } from '../../src/hoard/html.ts';
-import { anchorAt, anchorPoint, type Anchor } from '../../src/hoard/marks/anchor.ts';
-import { merge3, type Clash, type Merge3 } from './sequence.ts';
+import { anchorAt, anchorPoint, CONTEXT, locate, type Anchor } from '../../src/hoard/marks/anchor.ts';
+import { kin, type Pair, type Worded } from './kin.ts';
+import { hunks, merge3, untouched, type Hunk, type Merge3 } from './sequence.ts';
+import { mergeWords } from './words.ts';
 
 const TAG = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi;
 const LINED = /^(?:p|div|h[1-6]|blockquote)$/i;
@@ -44,151 +50,297 @@ export function blocks(html: string): string[] {
 }
 
 const utf8 = (latin1: string) => Buffer.from(latin1, 'latin1').toString('utf8');
+const wordsOf = (text: string) => text.replace(/\u200b/g, '').split(/\s+/).filter((w) => w !== '');
+const sameWords = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
 
-/** A block's words, spaces folded; for one with no words (an image, an empty line), its markup. */
-function words(block: string): string {
-  const html = utf8(block);
-  return textOf(html).replace(/\s+/g, ' ').trim() || html.trim();
+interface Block {
+  html: string;
+  /** For a block with no words (an image, a rule), its markup is its one word. */
+  words: string[];
+  /** One paragraph and nothing else, with words or empty: the only block a mark can sit in. */
+  plain: boolean;
+  /** What the paragraph's tags hold that its words do not show, such as a footnote's text (data-note). */
+  hidden: string;
 }
 
-/** A change to one paragraph of the merged page that waits for the writer. */
-export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string }
-
-/** The inner HTML of a block that is one paragraph and nothing else; null for any other block, where no mark can sit. */
-function paragraph(block: string): string | null {
-  const m = /^\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>\s*$/i.exec(block);
-  return m === null || /<\/?p[\s>]/i.test(m[1]) ? null : utf8(m[1]);
+/** Attributes that only style a paragraph's words or say how they behave. */
+const STYLING = /^(?:class|style|id|dir|lang|contenteditable|spellcheck|href|target|rel)$/i;
+function hiddenIn(html: string): string {
+  const out: string[] = [];
+  for (const [, inside] of html.matchAll(/<[a-z][a-z0-9-]*((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi)) {
+    for (const [, name, value] of inside.matchAll(/([^\s=/"'>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) if (!STYLING.test(name)) out.push(`${name}=${value ?? ''}`);
+  }
+  return out.join('\n');
 }
-/** A paragraph's words as a mark proposes them: on one line, as the editor puts them in. */
-const oneLine = (inner: string) => textOf(inner.replace(/<br\b[^>]*>/gi, '\n')).replace(/\s*[\r\n]\s*/g, ' ').trim();
-/** A paragraph that holds nothing at all, not even an image: there is nothing in it to keep. */
-const isBlank = (block: string) => oneLine(paragraph(block) ?? 'x') === '' && !/<(?!\/?(?:p|br|span)\b)/i.test(block);
+
+function read(html: string): Block {
+  const m = /^\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>\s*$/i.exec(html);
+  const inner = m === null || /<\/?p[\s>]/i.test(m[1]) ? null : utf8(m[1]);
+  const words = wordsOf(textOf((inner ?? utf8(html)).replace(/<br\b[^>]*>/gi, ' ')));
+  const bare = inner !== null && !/<(?!\/?(?:p|br|span)\b)/i.test(inner);
+  if (words.length === 0 && !bare) return { html, words: [utf8(html).trim()], plain: false, hidden: '' };
+  return { html, words, plain: inner !== null, hidden: inner === null ? '' : hiddenIn(inner) };
+}
+
+/** What the writer has been asked to make of paragraph `pIdx` of the server's page: `words`, by these marks. At -1 are the marks whose paragraph is gone. */
+export interface Pending { pIdx: number; words: string[]; marks: string[] }
+/** A change to one paragraph of the merged page that waits for the writer; it takes the place of the marks in `replaces`. */
+export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; replaces: string[] }
+export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[] }
 
 /** Thrown where an offline change cannot be put in a mark. */
 class Unkeepable extends Error {}
 
-/**
- * The offline changes that clash, as suggestions on the merged page. Every paragraph the
- * offline side wrote there is proposed, unless the server wrote the same one at that place,
- * and every one it took out that still stands is proposed for deletion. A paragraph moved in
- * a clash is both. A mark sits in a paragraph and carries words only, so a change to a heading
- * or a list, or to markup alone, throws.
- */
-function suggest(base: string[], server: string[], offline: string[], { merged, place, placeOfServer, clashes }: Merge3<string>): Suggestion[] {
-  // Where each block's paragraphs start in the page, counted as the window counts them.
-  const texts = merged.map((block) => paragraphTexts(utf8(block)));
-  const page = texts.flat();
-  const whole = paragraphTexts(utf8(merged.join('')));
-  if (whole.length !== page.length || whole.some((t, i) => t !== page[i])) throw new Unkeepable();
-  const starts: number[] = [];
-  let before = 0;
-  for (const t of texts) { starts.push(before); before += t.length; }
+const worded = (blocks: readonly Block[], changes: ReadonlyArray<{ start: number; end: number }>): Worded[] => changes
+  .flatMap(({ start, end }) => blocks.slice(start, end).map((b, turn) => ({ index: start + turn, words: b.words, turn: start + turn })));
+/** Pairs of base blocks a side's changes took out and the ones they put in that come from them. */
+function pairsOf(base: readonly Block[], side: readonly Block[], changes: readonly Hunk<Block>[]): Pair[] {
+  // A block put in stands at the turn of the base block its change would have it follow.
+  const items = changes.flatMap((h) => h.items.map((b, k) => ({ index: h.at + k, words: b.words, turn: h.start + k })));
+  return kin(worded(base, changes), items);
+}
+const listed = (pairs: readonly Pair[], by: 0 | 1) => {
+  const out = new Map<number, number[]>();
+  for (const pair of pairs) { const list = out.get(pair[by]); if (list) list.push(pair[1 - by]); else out.set(pair[by], [pair[1 - by]]); }
+  return out;
+};
 
-  const baseWords = base.map(words);
-  const mergedWords = merged.map(words);
-  const once = (list: string[], text: string) => list.indexOf(text) !== -1 && list.indexOf(text) === list.lastIndexOf(text);
-  const out: Suggestion[] = [];
-  const taken = new Set<number>();
+/** What the clashes ask of the merged page, by block: the words each block should come to, and the paragraphs to put before and after it. */
+interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; after: Map<number, string[]> }
 
-  /**
-   * The merged block that stands for base block `i`: itself, wherever the server moved it to, or
-   * what the server made of it. That is the block of the server's change that shares the most
-   * words with it, or the one at its own turn where the change kept the number of blocks.
-   */
-  const standsFor = (i: number, clash: Clash<string>): number => {
-    if (place[i] !== -1) return place[i];
-    if (once(baseWords, baseWords[i]) && once(mergedWords, baseWords[i])) return mergedWords.indexOf(baseWords[i]);
-    const hunk = clash.near.find((h) => h.start <= i && i < h.end);
-    if (hunk === undefined) return -1;
-    const was = new Set(baseWords[i].split(' '));
-    const shared = hunk.items.map((block) => new Set(words(block).split(' ').filter((w) => was.has(w))).size);
-    const most = Math.max(0, ...shared);
-    const turn = hunk.items.length === hunk.end - hunk.start ? i - hunk.start : -1;
-    const k = most > 0 && shared[turn] !== most ? shared.indexOf(most) : turn;
-    return k === -1 ? -1 : placeOfServer[hunk.at + k];
+function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], ofOffline: readonly Pair[], m: Merge3<Block>): Asked {
+  const asked: Asked = { words: new Map(), before: new Map(), after: new Map() };
+  const tookOut = new Set<number>();
+  for (const c of m.clashes) for (let i = c.start; i < c.end; i += 1) tookOut.add(i);
+
+  // Each base block and what stands for it on each side: itself, or what it was made into.
+  const ofServer = pairsOf(base, server, m.hunks);
+  const standing = (changes: readonly Hunk<Block>[], pairs: readonly Pair[]) => {
+    const out = listed(pairs, 0);
+    for (const [b, x] of untouched(base.length, changes).entries()) if (x !== -1) out.set(b, [x]);
+    return out;
   };
-  /** Proposes a new paragraph at the end of the nearest paragraph at or before merged block `at`, or at the top of the page. */
-  const insertAfter = (at: number, text: string) => {
-    if (page.length === 0) throw new Unkeepable();
-    let pIdx = -1;
-    for (let i = at; i >= 0 && pIdx === -1; i -= 1) if (texts[i].length > 0) pIdx = starts[i] + texts[i].length - 1;
-    const point = pIdx === -1 ? { pIdx: 0, off: 0 } : { pIdx, off: page[pIdx].length };
-    // Accepting puts the words inside that paragraph, so a space keeps them apart from its own.
-    const there = page[point.pIdx];
-    const before = point.off > 0 && !/\s$/.test(there) ? ' ' : '';
-    const after = point.off === 0 && there !== '' ? ' ' : '';
-    out.push({ kind: 'insertion', pIdx: point.pIdx, anchor: anchorPoint(page, point), proposed: `${before}${text}${after}` });
-  };
+  const allOffline = hunks(base.map((b) => b.html), offline, offline.map((b) => b.html));
+  const serverFor = standing(m.hunks, ofServer);
+  const offlineFor = standing(allOffline, ofOffline);
+  const [baseOfServer, baseOfOffline] = [listed(ofServer, 1), listed(ofOffline, 1)];
 
-  // A paragraph both sides wrote at one place is in already: `agreed` holds where. One that
-  // is new on one side and was only moved there by the other is not the same change, and no more
-  // new copies agree than the server made.
-  const count = (list: string[]) => { const m = new Map<string, number>(); for (const x of list) m.set(words(x), (m.get(words(x)) ?? 0) + 1); return m; };
-  const [inBase, inServer, inOffline] = [base, server, offline].map(count);
-  const added = (side: Map<string, number>, text: string) => Math.max(0, (side.get(text) ?? 0) - (inBase.get(text) ?? 0));
-  const newAgreed = new Map<string, number>();
-  const agreed = new Set<number>();
-  const isIn = clashes.map((clash) => {
-    const servers = clash.near.flatMap((h) => h.items.map((block, k) => ({ block, at: placeOfServer[h.at + k] })));
-    return clash.items.map((block) => {
-      const text = words(block);
-      const same = servers.find((x) => !agreed.has(x.at) && words(x.block) === text);
-      const news = added(inServer, text);
-      if (same === undefined || (news > 0) !== (added(inOffline, text) > 0)) return false;
-      if (news > 0) {
-        const n = (newAgreed.get(text) ?? 0) + 1;
-        if (n > news) return false;
-        newAgreed.set(text, n);
-      }
-      if (same.block.trim() !== block.trim()) throw new Unkeepable(); // the same words, in other markup
-      agreed.add(same.at);
-      return true;
+  /** The merged block an offline one's words are in, for what comes after it. */
+  const standsAt = new Map<number, number>();
+  const puts = new Set<number>(); // offline blocks to put in whole
+  const seen = new Set<number>();
+  for (const first of tookOut) {
+    if (seen.has(first) || base[first].words.length === 0) continue;
+    // A paragraph split or joined on either side brings the others that share its words.
+    const [bs, vs, os] = [new Set([first]), new Set<number>(), new Set<number>()];
+    for (const b of bs) {
+      seen.add(b);
+      for (const v of serverFor.get(b) ?? []) { vs.add(v); for (const other of baseOfServer.get(v) ?? []) bs.add(other); }
+      for (const o of offlineFor.get(b) ?? []) { os.add(o); for (const other of baseOfOffline.get(o) ?? []) bs.add(other); }
+    }
+    const [was, theirs, mine] = [[...bs].map((i) => base[i]), [...vs].map((i) => server[i]), [...os].map((i) => offline[i])];
+    inOrder(bs, was); inOrder(vs, theirs); inOrder(os, mine);
+    const theirAt = [...vs].sort((p, q) => p - q);
+    const mineAt = [...os].sort((p, q) => p - q);
+    if (theirAt.length > 0) for (const o of mineAt) standsAt.set(o, m.placeOfServer[theirAt[theirAt.length - 1]]);
+    group(was, theirs, mine, theirAt, mineAt);
+  }
+
+  function group(was: Block[], theirs: Block[], mine: Block[], theirAt: number[], mineAt: number[]): void {
+    const [b, v, o] = [was, theirs, mine].map((side) => side.flatMap((x) => x.words));
+    const [hb, hv, ho] = [was, theirs, mine].map((side) => side.map((x) => x.hidden).filter((h) => h !== '').join('\n'));
+    const markup = (side: Block[]) => side.map((x) => x.html.trim()).join('');
+    if (mine.length > 0 && sameWords(b, o)) {
+      // Not a word changed: moved, split or joined, which a mark cannot say, or its markup changed.
+      if (was.length === mine.length && markup(was) !== markup(mine) && markup(theirs) !== markup(mine)) throw new Unkeepable();
+      return;
+    }
+    if (mine.length === 0) {
+      // Taken out offline. What the server changed meanwhile the device never saw, so that stays.
+      if (theirs.length === 0 || !sameWords(b, v) || hb !== hv) return;
+      if (theirs.some((x) => !x.plain)) throw new Unkeepable();
+      for (const at of theirAt) asked.words.set(m.placeOfServer[at], []);
+      return;
+    }
+    if ([...was, ...theirs, ...mine].some((x) => !x.plain) || (ho !== hb && ho !== hv)) throw new Unkeepable();
+    if (theirs.length === 0) {
+      // Edited offline and taken out on the server: the edit outlives that.
+      const old = new Set(was.map((x) => x.words.join(' ')));
+      mine.forEach((x, k) => { if (!old.has(x.words.join(' '))) puts.add(mineAt[k]); });
+      return;
+    }
+    if (sameWords(v, o)) {
+      if (theirs.length === mine.length && markup(theirs) !== markup(mine)) throw new Unkeepable();
+      return;
+    }
+    const merged = mergeWords(b, theirs.flatMap((x, k) => x.words.map((word) => ({ word, owner: theirAt[k] }))), o);
+    const [cb, cv, co, cm] = [b, v, o, merged.map((p) => p.word)].map(count);
+    for (const w of new Set([...v, ...o])) if (cm(w) > Math.max(cv(w), co(w), cv(w) + co(w) - cb(w))) throw new Unkeepable();
+    theirs.forEach((x, k) => {
+      const words = merged.filter((p) => p.owner === theirAt[k]).map((p) => p.word);
+      if (!sameWords(words, x.words)) asked.words.set(m.placeOfServer[theirAt[k]], words);
     });
-  });
+  }
 
-  for (const [n, clash] of clashes.entries()) {
-    let at = -1; // the merged block the last change sat on, for what is inserted after it
-    for (let i = clash.start - 1; i >= 0 && at === -1; i -= 1) at = place[i];
-    const size = Math.max(clash.end - clash.start, clash.items.length);
-    for (let k = 0; k < size; k += 1) {
-      const i = clash.start + k < clash.end ? clash.start + k : -1;
-      const block = k < clash.items.length && !isIn[n][k] ? clash.items[k] : null;
-      const text = oneLine(block === null ? '' : paragraph(block) ?? '');
-      if (block !== null && text === '' && !isBlank(block)) throw new Unkeepable();
-      if (i !== -1 && block !== null && words(block) === baseWords[i]) {
-        if (block.trim() !== base[i].trim()) throw new Unkeepable(); // markup alone
-        continue;
-      }
-      const target = i === -1 ? -1 : standsFor(i, clash);
-      if (target === -1 || agreed.has(target) || taken.has(target)) {
-        if (target !== -1) at = target;
-        if (text !== '') insertAfter(at, text);
-        continue;
-      }
-      taken.add(target);
-      at = target;
-      if (paragraph(merged[target]) === null) throw new Unkeepable();
-      const pIdx = starts[target];
-      const there = page[pIdx];
-      if (text === '') { if (there !== '') out.push({ kind: 'deletion', pIdx, anchor: anchorAt(page, { pIdx, off: 0, len: 0 }) }); }
-      else if (there === '') out.push({ kind: 'insertion', pIdx, anchor: anchorPoint(page, { pIdx, off: 0 }), proposed: text });
-      else out.push({ kind: 'substitution', pIdx, anchor: anchorAt(page, { pIdx, off: 0, len: 0 }), proposed: text });
+  // What is new offline goes in after the block it follows, unless the server put the same in there.
+  const agreed = new Set<number>();
+  for (const c of m.clashes) {
+    const news = c.near.flatMap((h) => h.items.map((_, k) => h.at + k)).filter((v) => !baseOfServer.has(v));
+    for (const [k, x] of c.items.entries()) {
+      const o = c.at + k;
+      if (baseOfOffline.has(o) || x.words.length === 0) continue;
+      const v = news.find((i) => !agreed.has(i) && sameWords(server[i].words, x.words));
+      if (v === undefined) { puts.add(o); continue; }
+      if (server[v].html.trim() !== x.html.trim()) throw new Unkeepable(); // the same words, in other markup
+      agreed.add(v);
+      standsAt.set(o, m.placeOfServer[v]);
     }
   }
-  return out;
+  // A block left alone offline stands where the server's version of it does.
+  const alone = untouched(base.length, allOffline);
+  for (const [b, o] of alone.entries()) {
+    const theirs = o === -1 ? [] : serverFor.get(b) ?? [];
+    if (theirs.length > 0) standsAt.set(o, m.placeOfServer[Math.max(...theirs)]);
+  }
+  let at = -1;
+  for (const [o, x] of offline.entries()) {
+    if (m.placeOfOffline[o] !== -1) at = m.placeOfOffline[o]; else at = standsAt.get(o) ?? at;
+    if (!puts.has(o)) continue;
+    if (!x.plain || x.hidden !== '') throw new Unkeepable();
+    // An empty paragraph the offline side wrote in takes the words; else the nearest paragraph above, or the first.
+    const empty = m.merged[at + 1];
+    const wroteIn = empty?.plain && empty.words.length === 0 && m.place.indexOf(at + 1) !== -1 && tookOut.has(m.place.indexOf(at + 1));
+    let host = wroteIn ? at + 1 : at;
+    while (host >= 0 && !m.merged[host].plain) host -= 1;
+    const [side, where] = host >= 0 ? [asked.after, host] : [asked.before, m.merged.findIndex((b) => b.plain)];
+    if (where === -1) throw new Unkeepable();
+    const there = side.get(where);
+    if (there) there.push(...x.words); else side.set(where, [...x.words]);
+  }
+  return asked;
 }
+
+function inOrder(indexes: Set<number>, blocks: Block[]): void {
+  const order = [...indexes].map((index, k) => ({ index, block: blocks[k] })).sort((p, q) => p.index - q.index);
+  order.forEach(({ block }, k) => { blocks[k] = block; });
+}
+function count(words: readonly string[]): (w: string) => number {
+  const m = new Map<string, number>();
+  for (const w of words) m.set(w, (m.get(w) ?? 0) + 1);
+  return (w) => m.get(w) ?? 0;
+}
+
+/** A mark's place, worked out from the paragraphs around it alone: a slice of the whole page's text would keep all of it in memory. */
+function around(page: readonly string[], pIdx: number, make: (near: readonly string[], pIdx: number) => Anchor): Anchor {
+  const from = Math.max(0, pIdx - CONTEXT - 1); // each paragraph is at least a line break of context
+  return { ...make(page.slice(from, pIdx + CONTEXT + 2), pIdx - from), pIdx };
+}
+
+/** The change that makes paragraph `pIdx` say `words`, as the smallest mark that can: null when it says them already. */
+function suggestion(page: readonly string[], pIdx: number, now: Block, words: readonly string[]): Omit<Suggestion, 'replaces'> | null {
+  if (sameWords(now.words, words)) return null;
+  const there = page[pIdx];
+  const n = now.words.length;
+  const point = (off: number) => around(page, pIdx, (near, i) => anchorPoint(near, { pIdx: i, off }));
+  const whole = () => around(page, pIdx, (near, i) => anchorAt(near, { pIdx: i, off: 0, len: 0 }));
+  // Accepting puts the words inside that paragraph, so a space keeps them apart from its own.
+  if (sameWords(now.words, words.slice(0, n))) {
+    const gap = n === 0 || /\s$/.test(there) ? '' : ' ';
+    return { kind: 'insertion', pIdx, anchor: point(there.length), proposed: `${gap}${words.slice(n).join(' ')}` };
+  }
+  if (n < words.length && sameWords(now.words, words.slice(-n))) return { kind: 'insertion', pIdx, anchor: point(0), proposed: `${words.slice(0, -n).join(' ')} ` };
+  if (words.length === 0) return { kind: 'deletion', pIdx, anchor: whole() };
+  if (now.hidden !== '') throw new Unkeepable(); // taking it would take out the footnote too
+  return { kind: 'substitution', pIdx, anchor: whole(), proposed: words.join(' ') };
+}
+
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
  * The page with both sides' changes. Where they clash the server's paragraphs stand and the
  * offline changes come back as suggestions; null when one of those cannot be a suggestion.
+ *
+ * `pending` holds what the device's own open suggestions ask for, when `base` is a page it
+ * sent and not one the server had. The merge then runs on the server's page as if they were
+ * taken, for `base` has those words, and what comes of them stays in the suggestions.
  */
-export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer): { bytes: Buffer; suggestions: Suggestion[] } | null {
-  const [b, s, o] = [base, server, offline].map((page) => blocks(page.toString('latin1')));
-  const merge = merge3(b, s, o, (block) => block, words);
+export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer, pending: readonly Pending[] = []): MergedPage | null {
+  const [b, s, o] = [base, server, offline].map((page) => blocks(page.toString('latin1')).map(read));
   try {
-    return { bytes: Buffer.from(merge.merged.join(''), 'latin1'), suggestions: suggest(b, s, o, merge) };
+    return mergeBlocks(b, s, o, pending);
   } catch (e) {
     if (e instanceof Unkeepable) return null;
     throw e;
   }
+}
+
+function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: readonly Pending[]): MergedPage {
+  const waiting = new Map<number, Pending>();
+  if (pending.length > 0) {
+    const { starts } = paragraphs(server);
+    const at = new Map(starts.flatMap((p, i) => (server[i].plain ? [[p, i] as const] : [])));
+    for (const p of pending) { const i = at.get(p.pIdx); if (i !== undefined) waiting.set(i, p); }
+  }
+  const asIfTaken = server.map((block, i) => {
+    const p = waiting.get(i);
+    return p === undefined ? block : { ...block, words: p.words, html: Buffer.from(`<p>${escape(p.words.join(' '))}</p>`).toString('latin1') };
+  });
+  const key = (x: Block) => x.html;
+  const ofOffline = pairsOf(base, offline, hunks(base.map(key), offline, offline.map(key)));
+  const m = merge3(base, asIfTaken, offline, key, { text: (x) => x.words.join(' '), held: new Set(waiting.keys()), kin: ofOffline });
+  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, ofOffline, m) : { words: new Map(), before: new Map(), after: new Map() };
+
+  const merged = [...m.merged];
+  const marksOn = new Map<number, string[]>();
+  for (const [i, p] of waiting) { merged[m.placeOfServer[i]] = server[i]; marksOn.set(m.placeOfServer[i], p.marks); }
+  const suggestions: Suggestion[] = [];
+  const settled = pending.filter((p) => p.pIdx === -1).flatMap((p) => p.marks);
+  const touched = [...new Set([...asked.words.keys(), ...asked.before.keys(), ...asked.after.keys()])].sort((p, q) => p - q);
+  if (touched.length > 0) {
+    const { page, starts } = paragraphs(merged);
+    for (const i of touched) {
+      const words = [...(asked.before.get(i) ?? []), ...(asked.words.get(i) ?? m.merged[i].words), ...(asked.after.get(i) ?? [])];
+      const made = suggestion(page, starts[i], merged[i], words);
+      const old = marksOn.get(i) ?? [];
+      if (made === null) settled.push(...old); else suggestions.push({ ...made, replaces: old });
+    }
+  }
+  return { bytes: Buffer.from(merged.map(key).join(''), 'latin1'), suggestions, settled };
+}
+
+/** The page's paragraphs as the window counts them, and where each block's start. */
+function paragraphs(list: readonly Block[]): { page: string[]; starts: number[] } {
+  const texts = list.map((block) => paragraphTexts(utf8(block.html)));
+  const page = texts.flat();
+  const whole = paragraphTexts(utf8(list.map((block) => block.html).join('')));
+  if (whole.length !== page.length || whole.some((t, i) => t !== page[i])) throw new Unkeepable();
+  const starts: number[] = [];
+  let before = 0;
+  for (const t of texts) { starts.push(before); before += t.length; }
+  return { page, starts };
+}
+
+/** What these open suggestions ask of the page, one entry for a paragraph; the ones that have lost their place go by their words. */
+export function pendingOn(page: Buffer, marks: ReadonlyArray<{ id: string; kind: string; anchor: Anchor; proposed?: string }>): Pending[] {
+  const texts = paragraphTexts(page.toString('utf8'));
+  const out = new Map<number, Pending>();
+  for (const mark of marks) {
+    const quote = wordsOf(mark.anchor.exact);
+    let pIdx = locate(texts, mark.anchor)?.pIdx ?? -1;
+    if (pIdx === -1 && quote.length > 0) {
+      const [pair] = kin([{ index: 0, words: quote, turn: mark.anchor.pIdx }], texts.map((t, index) => ({ index, words: wordsOf(t), turn: index })));
+      pIdx = pair?.[1] ?? -1;
+    }
+    if (pIdx === -1 && quote.length === 0 && texts.length > 0) pIdx = Math.min(mark.anchor.pIdx, texts.length - 1);
+    // The paragraph it would take out is gone: left open, the mark would find the next one that says the same.
+    if (pIdx === -1 && mark.kind === 'deletion') out.set(-1, { pIdx: -1, words: [], marks: [...(out.get(-1)?.marks ?? []), mark.id] });
+    if (pIdx === -1) continue;
+    const entry = out.get(pIdx) ?? { pIdx, words: wordsOf(texts[pIdx]), marks: [] };
+    const added = wordsOf(mark.proposed ?? '');
+    if (quote.length === 0) entry.words = mark.anchor.off === 0 && wordsOf(texts[pIdx]).length > 0 ? [...added, ...entry.words] : [...entry.words, ...added];
+    else entry.words = mergeWords(quote, entry.words.map((word) => ({ word, owner: 0 })), added).map((p) => p.word);
+    entry.marks.push(mark.id);
+    out.set(pIdx, entry);
+  }
+  return [...out.values()];
 }

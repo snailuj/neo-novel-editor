@@ -43,7 +43,7 @@ test('an item both sides added, took out or moved is a clash, however far apart;
 
 test('items that say the same are judged by the given text, not the key', () => {
   const words = (x: string) => x.toLowerCase();
-  assert.equal(merge3(['p', 'q', 'r'], ['A', 'p', 'q', 'r'], ['p', 'q', 'r', 'a'], id, words).clashes.length, 1);
+  assert.equal(merge3(['p', 'q', 'r'], ['A', 'p', 'q', 'r'], ['p', 'q', 'r', 'a'], id, { text: words }).clashes.length, 1);
 });
 
 test('a clash leaves the other offline changes in, takes the rest of a move with it, and says where each side stands', () => {

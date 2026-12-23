@@ -21,43 +21,72 @@ export const NO_MARKS = '{"version":1,"marks":[]}';
 
 /** `id` is the id of the save (Idempotency-Key). */
 export interface SuggestionContext { path: string; id: string; device: string; head: string | null; at: string }
+/** What a merge asks of the page's marks: see MergedPage. */
+export interface MarkChanges { suggestions: Suggestion[]; settled: string[] }
 
-/**
- * The sidecar with these suggestions after its marks, and each one's mark id; null when the
- * sidecar there, or the one it would become, does not read as the schema says.
- *
- * A mark's id comes from the save and from what is proposed, never from where it lands. The
- * sidecar is written before the page, so a save sent again after a crash between the two may
- * meet a page that has changed: it must add what is new then, and nothing twice.
- */
-export function addSuggestions(sidecar: Buffer | null, suggestions: Suggestion[], ctx: SuggestionContext): { bytes: Buffer; ids: string[] } | null {
-  let data: HoardMarksV1;
+const waits = (m: Mark) => m.state === 'open' || m.state === 'flagged';
+
+function readMarks(sidecar: Buffer | null): HoardMarksV1 | null {
   try {
-    data = JSON.parse(sidecar?.toString('utf8') ?? NO_MARKS);
+    const data = JSON.parse(sidecar?.toString('utf8') ?? NO_MARKS);
+    return validateHoardMarksV1(data) ? data : null;
   } catch {
     return null;
   }
-  if (!validateHoardMarksV1(data)) return null;
-  const have = new Set(data.marks.map((m) => m.id));
+}
+
+/** Those of these marks that still wait for the writer, for pendingOn. */
+export function waitingMarks(sidecar: Buffer | null, ids: readonly string[]): Mark[] {
+  const wanted = new Set(ids);
+  return readMarks(sidecar)?.marks.filter((m) => wanted.has(m.id) && waits(m)) ?? [];
+}
+
+/**
+ * The sidecar with these suggestions in it, the id of each one's mark and the ids that are
+ * new; null when the sidecar there, or the one it would become, does not read as the schema says.
+ *
+ * A suggestion that takes the place of older marks goes into the first of them, so what was
+ * said about it stays. The others, and a mark that asks for nothing any more, are closed as
+ * rejected and not taken out, since another device may be answering them.
+ *
+ * A new mark's id comes from the save. The sidecar is written before the page, so a save sent
+ * again after a crash between the two finds the marks it made and writes them again, not more.
+ */
+export function addSuggestions(sidecar: Buffer | null, { suggestions, settled }: MarkChanges, ctx: SuggestionContext): { bytes: Buffer; ids: string[]; made: string[] } | null {
+  const data = readMarks(sidecar);
+  if (data === null) return null;
+  const stem = `m-merge-${createHash('sha256').update(JSON.stringify([ctx.path, ctx.id])).digest('hex').slice(0, 24)}`;
   const on = ctx.device === '' ? '' : ` on ${ctx.device.slice(0, 100)}`;
-  const added: Mark[] = [];
+  const marks = new Map(data.marks.map((m) => [m.id, m]));
+  const close = (id: string) => {
+    const m = marks.get(id);
+    if (m && waits(m)) marks.set(id, { ...m, state: 'rejected', history: [...m.history, { state: 'rejected', who: 'author', at: ctx.at }] });
+  };
+
+  const ofThisSave = new Set([...marks.values()].filter((m) => m.id.startsWith(`${stem}-`)).map((m) => m.id));
   const ids: string[] = [];
-  const seen = new Map<string, number>();
+  const made: string[] = [];
+  let nth = 0;
+  const nextId = () => { for (;;) { nth += 1; const id = `${stem}-${nth}`; const m = marks.get(id); if (m === undefined || waits(m)) return id; } };
   for (const s of suggestions) {
-    const what = JSON.stringify([ctx.path, ctx.id, s.kind, s.kind === 'deletion' ? s.anchor.exact : s.proposed?.trim()]);
-    const nth = (seen.get(what) ?? 0) + 1; // the same words proposed twice are two marks
-    seen.set(what, nth);
-    const id = `m-merge-${createHash('sha256').update(`${nth} ${what}`).digest('hex').slice(0, 24)}`;
-    ids.push(id);
-    if (have.has(id)) continue;
-    added.push(newMark({
-      id, kind: s.kind, anchor: { ...s.anchor, commit: ctx.head }, proposed: s.proposed, who: 'author', at: ctx.at,
+    const [first, ...others] = s.replaces.filter((id) => marks.has(id));
+    others.forEach(close);
+    const id = first ?? nextId();
+    const anchor = { ...s.anchor, commit: ctx.head };
+    const { proposed: _before, ...old } = marks.get(id) ?? newMark({
+      id, kind: s.kind, anchor, proposed: s.proposed, who: 'author', at: ctx.at,
       body: `Kept from an edit${on} that clashed with a newer copy.`,
-    }));
+    });
+    marks.set(id, { ...old, kind: s.kind, anchor, ...(s.proposed === undefined ? {} : { proposed: s.proposed }) });
+    ids.push(id);
+    if (first === undefined) made.push(id);
+    ofThisSave.delete(id);
   }
-  if (added.length === 0 && sidecar !== null) return { bytes: sidecar, ids };
-  const out: HoardMarksV1 = { ...data, marks: [...data.marks, ...added] };
-  return validateHoardMarksV1(out) ? { bytes: Buffer.from(`${JSON.stringify(out, null, 2)}\n`), ids } : null;
+  for (const id of [...settled, ...ofThisSave]) close(id);
+
+  const out: HoardMarksV1 = { ...data, marks: [...marks.values()] };
+  if (sidecar !== null && JSON.stringify(out) === JSON.stringify(data)) return { bytes: sidecar, ids, made };
+  return validateHoardMarksV1(out) ? { bytes: Buffer.from(`${JSON.stringify(out, null, 2)}\n`), ids, made } : null;
 }
 
 /** `offline` with each entry the server also gained since `base` replaced by the server's copy of it, one for one. */

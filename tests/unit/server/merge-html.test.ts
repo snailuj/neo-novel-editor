@@ -1,8 +1,10 @@
-// Rule: an HTML merge holds every change of the server, and every offline change stands in the
-// page or in a suggestion on it, or the merge is refused.
+// Rule: an HTML merge holds every change of the server, and every word written offline stands in
+// the page or in a suggestion on it, at most one to a paragraph, or the merge is refused.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blocks, mergeHtml } from '../../../server/merge/html.ts';
+import { blocks, mergeHtml, pendingOn } from '../../../server/merge/html.ts';
+import { paragraphTexts } from '../../../src/hoard/html.ts';
+import { acceptAll } from './accept.ts';
 
 const run = (b: string, s: string, o: string) => mergeHtml(Buffer.from(b), Buffer.from(s), Buffer.from(o));
 /** The merged page and each suggestion as [kind, the paragraph it sits on, what it proposes]; null when refused. */
@@ -38,27 +40,86 @@ test('one paragraph edited on both sides keeps the server words and suggests the
 });
 
 test('paragraphs added on both sides at one place are both kept, the offline ones as suggestions in their order', () => {
-  assert.deepEqual(merge(base, `${base}<p>Six, server.</p>`, `${base}<p>Six, offline.</p><p>Seven.</p>`), [`${base}<p>Six, server.</p>`, ['insertion', 4, ' Six, offline.'], ['insertion', 4, ' Seven.']]);
+  assert.deepEqual(merge(base, `${base}<p>Six, server.</p>`, `${base}<p>Six, offline.</p><p>Seven.</p>`), [`${base}<p>Six, server.</p>`, ['insertion', 4, ' Six, offline. Seven.']]);
   assert.deepEqual(merge(base, `<p>Zero.</p>${base}`, `<p>0</p>${base}`), [`<p>Zero.</p>${base}`, ['insertion', 0, '0 ']], 'at the top of the page');
+  const both = run(page('Anna sat.', 'Bob ran.'), page('Anna sat.', 'Bob ran fast.'), page('Anna sat.', 'Bob ran.', 'O1.', 'O2.', 'O3.'))!;
+  assert.deepEqual(acceptAll(paragraphTexts(both.bytes.toString()), both.suggestions).paragraphs, ['Anna sat.', 'Bob ran fast. O1. O2. O3.'], 'they read in the order they were written');
 });
 
-test('an offline edit is suggested on the paragraph the server made of it or moved it to, and after its place where the server deleted it', () => {
+test('an offline edit is suggested on the paragraph the server made of it or moved it to, with the words it was given there, and after its place where the server deleted it', () => {
   const offline = with2('<p>Two, offline.</p>');
-  assert.deepEqual(merge(base, with2('<p>New here.</p><p>Two or so. Two.</p>'), offline)?.slice(1), [['substitution', 2, 'Two, offline.']]);
+  assert.deepEqual(merge(base, with2('<p>New here.</p><p>Two or so. Two.</p>'), offline)?.slice(1), [['substitution', 2, 'Two or so. Two, offline.']]);
   assert.deepEqual(merge(base, page('One.', 'Three.', 'Four.', 'Two.', 'Five.'), offline)?.slice(1), [['substitution', 3, 'Two, offline.']]);
   assert.deepEqual(merge(base, with2(''), offline), [with2(''), ['insertion', 0, ' Two, offline.']]);
 });
 
-test('an offline delete, split or move in a clash is suggested', () => {
-  const server = with2('<p>Two, server.</p>');
-  assert.deepEqual(merge(base, server, with2('')), [server, ['deletion', 1]]);
-  assert.deepEqual(merge(base, server, with2('<p>Two</p><p>and a half.</p>')), [server, ['substitution', 1, 'Two'], ['insertion', 1, ' and a half.']]);
-  assert.deepEqual(merge(base, server, page('One.', 'Three.', 'Four.', 'Two.', 'Five.')), [server, ['deletion', 1], ['insertion', 3, ' Two.']]);
+test('a suggestion holds the changes of both sides to one paragraph, and the offline words where both changed the same ones', () => {
+  const was = page('The storm broke over the harbour. She watched the light go out.');
+  assert.deepEqual(
+    merge(was, was.replace('broke', 'broke at last'), was.replace('light go out.', 'lamp go out, and swore.'))?.slice(1),
+    [['substitution', 0, 'The storm broke at last over the harbour. She watched the lamp go out, and swore.']],
+  );
+  assert.deepEqual(merge(page('He ran quickly home.'), page('He ran fast home.'), page('He ran slowly home.'))?.slice(1), [['substitution', 0, 'He ran slowly home.']]);
+  assert.deepEqual(merge(base, with2('<p>Two, server.</p>'), with2('<p>Two. More.</p>'))?.slice(1), [['insertion', 1, ' More.']], 'words added after the server\'s are only an insertion');
 });
 
-test('two offline edits to paragraphs the server joined are two suggestions that can both be taken', () => {
+test('an offline edit goes to the paragraph with its words, whatever else changed around it, and never takes the place of another', () => {
+  const was = page('Anna sat down.', 'Bob ran home.', 'Cat slept late.');
+  const edited = page('Anna sat down.', 'Bob ran home, singing.', 'Cat slept late.');
+  const wanted = [['substitution', 'Bob ran straight home.', 'Bob ran straight home, singing.']];
+  const target = (server: string, offline = edited) => run(was, server, offline)!.suggestions.map((x) => [x.kind, x.anchor.exact, x.proposed]);
+  assert.deepEqual(target(page('Anna sat down.', 'A new scene opens.', 'Bob ran straight home.', 'Cat slept late.')), wanted);
+  assert.deepEqual(target(page('Anna sat down.', 'Bob ran straight home.', 'A new scene opens.', 'Cat slept late.')), wanted);
+  assert.deepEqual(target(page('Bob ran straight home.', 'Anna sat down.', 'Cat slept late.')), wanted);
+  assert.deepEqual(target(page('Anna sat down.', 'A new scene opens.', 'Cat slept late.')), [['insertion', '', ' Bob ran home, singing.']], 'replaced by the server, it goes in after its place');
+  assert.deepEqual(target(page('Anna sat down.', 'A new scene opens.', 'Cat slept late.'), page('Anna sat down.', 'Cat slept late.')), [], 'the device never saw what it would take out');
+});
+
+test('an offline delete, split or move in a clash proposes nothing that would take out server words, and leaves the server order', () => {
+  const server = with2('<p>Two, server.</p>');
+  assert.deepEqual(merge(base, server, with2('')), [server], 'the device never saw what the server made of it');
+  assert.deepEqual(merge(base, with2('<p>Two.</p><p>New.</p>'), with2('')), [with2('<p>Two.</p><p>New.</p>'), ['deletion', 1]]);
+  assert.deepEqual(merge(base, server, with2('<p>Two</p><p>and a half.</p>'))?.slice(1), [['substitution', 1, 'Two and a half.']]);
+  assert.deepEqual(merge(base, server, page('One.', 'Three.', 'Four.', 'Two.', 'Five.')), [server]);
+  assert.deepEqual(merge(base, server, page('One.', 'Three.', 'Four.', 'Two, moved.', 'Five.'))?.slice(1), [['substitution', 1, 'Two, moved.']], 'moved and edited, it is offered where the server has it, once');
+});
+
+test('two offline edits to paragraphs the server joined are one suggestion with both', () => {
   const server = page('One.', 'Two. Three.', 'Four.', 'Five.');
-  assert.deepEqual(merge(base, server, page('One.', 'Two, offline.', 'Three, offline.', 'Four.', 'Five.')), [server, ['substitution', 1, 'Two, offline.'], ['insertion', 1, ' Three, offline.']]);
+  assert.deepEqual(merge(base, server, page('One.', 'Two, offline.', 'Three, offline.', 'Four.', 'Five.')), [server, ['substitution', 1, 'Two, offline. Three, offline.']]);
+});
+
+const note = (text: string) => `<span class="fn" data-note="${text}" contenteditable="false">\u200b</span>`;
+test('a clash that would lose the text of a footnote refuses the merge, and words beside one are still suggested', () => {
+  const rain = (words: string, fn = '') => page('One.', `${words}${fn}`);
+  assert.equal(merge(rain('Rain.'), rain('Rain fell.'), rain('Rain.', note('New'))), null, 'a new footnote');
+  assert.equal(merge(rain('Rain.', note('A')), rain('Rain fell.', note('A')), rain('Rain.', note('B'))), null, 'one rewritten');
+  assert.equal(merge(rain('Rain.', note('A')), rain('Hard rain.', note('A')), rain('Soft rain.', note('A'))), null, 'one the suggestion would write over');
+  assert.equal(merge(rain('Rain.'), rain('Rain fell.'), `${rain('Rain.')}<p>New.${note('N')}</p>`), null, 'one in a new paragraph');
+  assert.deepEqual(merge(rain('Rain.'), rain('Rain.', note('S')), rain('Rain. More.')), [rain('Rain.', note('S')), ['insertion', 1, ' More.']]);
+  assert.deepEqual(merge(rain('Rain.'), rain('Rain fell.'), rain('Rain.').replace('One.', `One.${note('N')}`))?.length, undefined, 'the paragraphs touch, so this clashes too');
+  assert.deepEqual(merge(base, base.replace('Five', 'Five, server'), base.replace('One.', `One.${note('N')}`)), [base.replace('Five', 'Five, server').replace('One.', `One.${note('N')}`)], 'clear of the server it goes in');
+});
+
+test('typing on after a clash changes the suggestion there is, and settles it when its words are taken out again', () => {
+  const server = with2('<p>Two, server.</p>');
+  const first = with2('<p>Two. More.</p>');
+  const one = run(base, server, first)!.suggestions[0];
+  const waits = pendingOn(Buffer.from(server), [{ id: 'm-1', ...one }]);
+  const next = (offline: string, on = server) => { const r = mergeHtml(Buffer.from(first), Buffer.from(on), Buffer.from(offline), waits)!; return [r.bytes.toString() === on, r.suggestions.map((x) => [x.pIdx, x.proposed, x.replaces]), r.settled]; };
+  assert.deepEqual(next(with2('<p>Two. More still.</p>')), [true, [[1, ' More still.', ['m-1']]], []]);
+  assert.deepEqual(next(with2('<p>Two. More.</p><p>And on.</p>')), [true, [[1, ' More. And on.', ['m-1']]], []]);
+  assert.deepEqual(next(with2('<p>Two.</p>')), [true, [], ['m-1']]);
+  assert.deepEqual(next(first.replace('Five.', 'Five, offline.')), [false, [], []], 'an edit elsewhere goes in and leaves it be');
+});
+
+test('a long run of paragraphs changed on both sides merges in seconds, not minutes', () => {
+  const many = (extra: string) => Array.from({ length: 3000 }, (_, i) => `<p>${'the storm broke over the old harbour and she watched the light go out '.repeat(3)}${i}${extra}</p>`).join('');
+  const started = performance.now();
+  const r = run(many(''), many(' server'), many(' offline'))!;
+  assert.equal(r.suggestions.length, 3000);
+  assert.ok(r.suggestions.every((x, i) => x.pIdx === i && x.proposed === ' offline'), 'each on its own paragraph');
+  assert.ok(performance.now() - started < 10000);
 });
 
 test('a change both sides made alike at one place needs no suggestion', () => {
@@ -67,7 +128,7 @@ test('a change both sides made alike at one place needs no suggestion', () => {
   assert.deepEqual(merge(base, with2(''), with2('').replace('Five', 'Five, offline')), [with2('').replace('Five', 'Five, offline')]);
   const moved = page('One.', 'Three.', 'Four.', 'Two.', 'Five.');
   assert.deepEqual(merge(base, moved, moved), [moved]);
-  assert.deepEqual(merge(base, `${base}<p>Six.</p>`, `${base}<p>Six.</p><p>Seven.</p>`), [`${base}<p>Six.</p>`, ['insertion', 4, ' Seven.']], 'typed on after a save that was let go of');
+  assert.deepEqual(merge(base, `${base}<p>Six.</p>`, `${base}<p>Six.</p><p>Seven.</p>`), [`${base}<p>Six.</p>`, ['insertion', 5, ' Seven.']], 'typed on after a save that was let go of');
 });
 
 test('a clashing change no mark can carry refuses the merge: a heading, a list, an image, or markup alone', () => {
@@ -84,7 +145,7 @@ test('a clashing change no mark can carry refuses the merge: a heading, a list, 
 
 test('a clash over an empty line or a line break inside a paragraph keeps the words', () => {
   const server = with2('<p></p>');
-  assert.deepEqual(merge(base, server, with2('<p>Two<br>lines.</p>')), [server, ['insertion', 1, 'Two lines.']]);
-  assert.deepEqual(merge(base, with2('<p>Two, server.</p>'), with2('<p><br></p>')), [with2('<p>Two, server.</p>'), ['deletion', 1]]);
+  assert.deepEqual(merge(base, server, with2('<p>Two<br>lines.</p>')), [server, ['insertion', 0, ' Two lines.']]);
+  assert.deepEqual(merge(base, with2('<p>Two, server.</p>'), with2('<p><br></p>')), [with2('<p>Two, server.</p>')]);
   assert.deepEqual(merge(base, with2('<p>Two.</p><p>Server.</p>'), with2('<p>Two.</p><p></p>')), [with2('<p>Two.</p><p>Server.</p>')], 'an empty line holds nothing to keep');
 });

@@ -17,8 +17,11 @@ import path from 'node:path';
 import type { SyncDir, WriteDurable } from './durable.ts';
 import type { Log } from './log.ts';
 
-/** One save: `sent` is the version of the bytes sent on `base` (null for a create), `saved` what the file then held. */
-export interface SaveRecord { id: string; device: string; base: string | null; sent: string; saved: string }
+/**
+ * One save: `sent` is the version of the bytes sent on `base` (null for a create), `saved` what the file then held.
+ * `marks` are the suggestions that hold words of `sent` the file does not.
+ */
+export interface SaveRecord { id: string; device: string; base: string | null; sent: string; saved: string; marks?: string[] }
 interface Pending extends SaveRecord { path: string }
 
 /** Records kept of each file for each device. */
@@ -28,12 +31,15 @@ const MARKER = 'save-pending.json';
 function isRecord(x: unknown): x is SaveRecord {
   const r = x as SaveRecord | null;
   return typeof r === 'object' && r !== null && [r.id, r.device, r.sent, r.saved].every((v) => typeof v === 'string')
-    && (r.base === null || typeof r.base === 'string');
+    && (r.base === null || typeof r.base === 'string')
+    && (r.marks === undefined || (Array.isArray(r.marks) && r.marks.every((id) => typeof id === 'string')));
 }
 
 export interface Saves {
   /** The save of `p` with this id, if it is known to have landed. */
   find(p: string, id: string): Promise<SaveRecord | null>;
+  /** The marks that hold what the file lacks of the bytes this device sent as `version`: it bases its next save on those while it types on. */
+  marksOf(p: string, device: string, version: string): Promise<string[]>;
   /** Records a save that writes nothing: the file already holds what it came to. */
   add(p: string, record: SaveRecord): Promise<void>;
   /** Writes the marker before the file is written. */
@@ -103,6 +109,10 @@ export function openSaves(stateDir: string, write: WriteDurable, sync: SyncDir, 
   return {
     async find(p, id) {
       return (await load(p)).find((r) => r.id === id) ?? null;
+    },
+
+    async marksOf(p, device, version) {
+      return (await load(p)).findLast((r) => r.device === device && r.sent === version && r.saved !== version)?.marks ?? [];
     },
 
     add: append,
