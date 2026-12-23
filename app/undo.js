@@ -260,8 +260,9 @@ async function saveUndone(bookId) {
   };
   // resurrect any chapter files the action may have deleted, all at once: one
   // refused must not keep the others waiting
+  // (one not loaded here was never deleted, and has no body to write)
   let refused = false;
-  await Promise.all(book.chapterOrder.map((chId) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>')
+  await Promise.all(book.chapterOrder.filter((c) => !chapterUnloaded(bookId, c)).map((chId) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>')
     .catch((err) => { refused = true; log(err); })));
   // (a list that can't be written now stays queued, and is tried again)
   const list = here() ? darlings : before.darlings;
