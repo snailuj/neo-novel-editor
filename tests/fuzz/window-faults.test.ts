@@ -626,3 +626,31 @@ const bothActOnOne = (looks: boolean): Script => async (run) => {
 test('Both-Act-On-One-Chapter-Doubles: two devices run one chapter into the one above, not having heard of each other, and one of them takes that back', limit, () =>
   fails(['Doubled-Words'], bothActOnOne(false), null));
 test('twin: it had heard', limit, () => clean(bothActOnOne(true), null));
+
+/** A splits a chapter and sends it; B hears of the list, and of the new file or not; A takes the split back and sends that, and B, not having heard, types in the chapter. */
+const typedBeforeItCame = (came: boolean): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  for (const p of await sharedBook(run, A, 'book-a', 2)) await adds(run, A, p);
+  await rest(run);
+  const [w, theirs] = [reopen(run, A, 'book-a')!, reopen(run, B, 'book-a')!];
+  const made = await splits(w);
+  await tick(run, A);
+  const p = chapterPath('book-a', made);
+  if (!came) B.link.wall = { path: p, on: 'get', answer: () => ({ status: 503, body: '<h1>Not now</h1>' }) };
+  await tick(run, B);
+  await look(theirs);
+  B.link.wall = null;
+  assert.ok(theirs.meta.chapterOrder.includes(made), 'B shows the chapter');
+  assert.equal(readText(fileOf(B, p)) !== null, came, 'whether B has its file');
+  await undo(w);
+  await tick(run, A);
+  await typeIn(theirs, made, `${theirs.pages.get(made) ?? ''}<p>${mintFor(run, 'B')()}</p>`);
+  detail(run, `A takes the split back, and B types in ${made}`);
+  await settle(run);
+};
+// src/store/sync/engine.ts:406 lists a chapter again only over a file this device has on record; one sent as new is accepted, and :541 leaves out what the list names as taken out
+test('Typed-Before-Its-File-Came-Stays-Hidden: a split is taken back while the other device types in the new chapter, whose file it never got', limit, () =>
+  fails(['Hidden-Words', 'Unlisted-Chapter'], typedBeforeItCame(false), null));
+test('twin: the file had come, and what was typed is listed again', limit, () =>
+  limited('Late-Write-In-An-Undone-Split-Doubles', typedBeforeItCame(true)));
