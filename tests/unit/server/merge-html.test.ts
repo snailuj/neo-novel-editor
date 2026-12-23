@@ -84,6 +84,18 @@ test('an offline delete, split or move in a clash proposes nothing that would ta
   assert.deepEqual(merge(base, server, page('One.', 'Three.', 'Four.', 'Two, moved.', 'Five.'))?.slice(1), [['substitution', 1, 'Two, moved.']], 'moved and edited, it is offered where the server has it, once');
 });
 
+test('a move the server order overrules is handed back, and one that goes in or that the server made too is not', () => {
+  const server = with2('<p>Two, server.</p>');
+  const moved = (s: string, o: string) => run(base, s, o)!.moved.map((x) => [x.pIdx, x.text]);
+  assert.deepEqual(moved(server, page('One.', 'Three.', 'Four.', 'Two.', 'Five.')), [[1, 'Two, server.']]);
+  assert.deepEqual(moved(server, page('One.', 'Three.', 'Four.', 'Two, moved.', 'Five.')), [[1, 'Two, server.']]);
+  assert.deepEqual(moved(server, page('One.', 'Two, offline.', 'Three.', 'Four.', 'Five.')), [], 'edited in place');
+  assert.deepEqual(moved(server, page('One.', 'Two.', 'Three.', 'Five.', 'Four.')), [], 'it goes in');
+  const both = page('One.', 'Three.', 'Four.', 'Two.', 'Five.');
+  assert.deepEqual(moved(both, both), []);
+  assert.deepEqual(moved(with2(''), both), [], 'taken out on the server');
+});
+
 test('two offline edits to paragraphs the server joined are one suggestion with both', () => {
   const server = page('One.', 'Two. Three.', 'Four.', 'Five.');
   assert.deepEqual(merge(base, server, page('One.', 'Two, offline.', 'Three, offline.', 'Four.', 'Five.')), [server, ['substitution', 1, 'Two, offline. Three, offline.']]);

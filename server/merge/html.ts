@@ -88,7 +88,8 @@ function read(html: string): Block {
 export interface Pending { pIdx: number; words: string[]; marks: string[]; lead?: number }
 /** A change to one paragraph of the merged page that waits for the writer; it takes the place of the marks in `replaces`. */
 export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; replaces: string[] }
-export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[] }
+export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[]; /** Paragraphs the offline side moved in a clash, where the server's order stands. */ moved: Moved[] }
+export interface Moved { pIdx: number; text: string }
 
 /** Thrown where an offline change cannot be put in a mark. */
 class Unkeepable extends Error {}
@@ -108,10 +109,10 @@ const listed = (pairs: readonly Pair[], by: 0 | 1) => {
 };
 
 /** What the clashes ask of the merged page, by block: the words each block should come to, and the paragraphs to put before and after it. */
-interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; after: Map<number, string[]> }
+interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; after: Map<number, string[]>; /** Blocks the offline side wants elsewhere. */ moved: number[] }
 
 function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], ofOffline: readonly Pair[], m: Merge3<Block>, toDelete: Map<string, number>): Asked {
-  const asked: Asked = { words: new Map(), before: new Map(), after: new Map() };
+  const asked: Asked = { words: new Map(), before: new Map(), after: new Map(), moved: [] };
   const tookOut = new Set<number>();
   for (const c of m.clashes) for (let i = c.start; i < c.end; i += 1) tookOut.add(i);
 
@@ -196,6 +197,15 @@ function ask(base: readonly Block[], server: readonly Block[], offline: readonly
       agreed.add(v);
       standsAt.set(o, m.placeOfServer[v]);
     }
+  }
+  // Taken out in one change and put in by another, a block was moved; a mark cannot say so, and the caller reports it.
+  const changeOf = new Map(allOffline.flatMap((h) => h.items.map((_, k) => [h.at + k, h] as const)));
+  for (const [b, o] of ofOffline) {
+    const h = changeOf.get(o)!;
+    const v = Math.max(-1, ...(serverFor.get(b) ?? []));
+    const at = v === -1 ? -1 : m.placeOfServer[v];
+    if (!tookOut.has(b) || (b >= h.start && b < h.end) || at === -1) continue;
+    if (!sameWords(m.merged[at - 1]?.words ?? [], offline[o - 1]?.words ?? []) && !asked.moved.includes(at)) asked.moved.push(at);
   }
   // A block left alone offline stands where the server's version of it does.
   const alone = untouched(base.length, allOffline);
@@ -293,7 +303,7 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: 
   const ofOffline = pairsOf(base, offline, hunks(base.map(key), offline, offline.map(key)));
   const m = merge3(base, asIfTaken, offline, key, { text: (x) => x.words.join(' '), held: new Set(waiting.keys()), kin: ofOffline });
   const toDelete = new Map([...waiting].flatMap(([i, p]) => (p.words.length === 0 ? [[server[i].words.join(' '), m.placeOfServer[i]] as const] : [])));
-  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, ofOffline, m, toDelete) : { words: new Map(), before: new Map(), after: new Map() };
+  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, ofOffline, m, toDelete) : { words: new Map(), before: new Map(), after: new Map(), moved: [] };
 
   const merged = [...m.merged];
   const marksOn = new Map<number, string[]>();
@@ -301,8 +311,10 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: 
   const suggestions: Suggestion[] = [];
   const settled = pending.filter((p) => p.pIdx === -1).flatMap((p) => p.marks);
   const touched = [...new Set([...asked.words.keys(), ...asked.before.keys(), ...asked.after.keys()])].sort((p, q) => p - q);
-  if (touched.length > 0) {
+  const moved: Moved[] = [];
+  if (touched.length > 0 || asked.moved.length > 0) {
     const { page, starts } = paragraphs(merged);
+    for (const i of asked.moved) moved.push({ pIdx: starts[i], text: page[starts[i]] ?? '' });
     for (const i of touched) {
       const words = [...(asked.before.get(i) ?? []), ...(asked.words.get(i) ?? m.merged[i].words), ...(asked.after.get(i) ?? [])];
       const made = suggestion(page, starts[i], merged[i], words);
@@ -310,7 +322,7 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: 
       if (made === null) settled.push(...old); else suggestions.push({ ...made, replaces: old });
     }
   }
-  return { bytes: Buffer.from(merged.map(key).join(''), 'latin1'), suggestions, settled };
+  return { bytes: Buffer.from(merged.map(key).join(''), 'latin1'), suggestions, settled, moved };
 }
 
 /** The page's paragraphs as the window counts them, and where each block's start. */

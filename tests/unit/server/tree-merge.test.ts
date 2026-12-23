@@ -159,6 +159,18 @@ test('saves of one device that types on after a clash keep to one suggestion for
   await d.tree.close();
 });
 
+test('a move that a clash leaves out is in the report, once', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h);
+  const save = { ifMatch: v0, saveId: 'a', device: 'laptop' };
+  const bytes = Buffer.from('<p>Two.</p><p>Three.</p><p>One.</p><p>Four.</p>');
+  await tree.put(CH, bytes, save);
+  await tree.put(CH, bytes, save);
+  assert.equal(onDisk(h, CH), server);
+  assert.deepEqual(JSON.parse(onDisk(h, REPORT)).entries.map((e: { kept: unknown }) => e.kept), [[{ kind: 'move', pIdx: 0, text: 'One, server.' }]]);
+  await tree.close();
+});
+
 test('a clash that changes no words of the page is still in, and its id is remembered', async (t) => {
   const h = tempHoard(t);
   const { tree, v0 } = await twoSides(h);

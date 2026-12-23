@@ -1,5 +1,5 @@
 // The sync report, a library file that lists what a merge could not take from an offline
-// write, so nothing is dropped unsaid: the suggestions it made, and the values of book.json
+// write, so nothing is dropped unsaid: the suggestions it made, the paragraphs it left unmoved, and the values of book.json
 // where the server's stood.
 export const REPORT_PATH = '.neo/sync-report.json';
 export const REPORT_CAP = 500;
@@ -7,6 +7,8 @@ export const REPORT_CAP = 500;
 export type Kept =
   /** A mark in the sidecar `marks`, on paragraph `pIdx` when it was made. */
   | { kind: 'suggestion'; marks: string; id: string; pIdx: number }
+  /** A paragraph the offline side moved in a clash. It stays where the server has it, at `pIdx` then. */
+  | { kind: 'move'; pIdx: number; text: string }
   /** One value both sides changed: the server's stands, the offline one is only here. An absent side was deleted. */
   | { kind: 'value'; key: string[]; server?: unknown; offline?: unknown };
 /** `id` is the id of the save (Idempotency-Key). */

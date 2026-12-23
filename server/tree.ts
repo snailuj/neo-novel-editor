@@ -303,6 +303,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         waiting = [...waiting.filter((id) => !replaced.has(id)), ...added.ids];
         kept = merged.suggestions.flatMap((s, i) => (added.made.includes(added.ids[i]) ? [{ kind: 'suggestion' as const, marks: marksPath, id: added.ids[i], pIdx: s.pIdx }] : []));
       }
+      kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })));
     } else {
       const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: joinRepeats } : {};
       const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), how);
