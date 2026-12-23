@@ -90,3 +90,13 @@ test('a closed mark whose words are gone is not stale: an accepted change remove
   assert.deepEqual(drawChapter('c1', [transition(sub, 'accepted', 'librarian', at)], after).stale, []);
   assert.deepEqual(drawChapter('c1', [transition(sub, 'rejected', 'author', at)], after).stale, []);
 });
+
+test('Card-Shows-The-Whole-Change: a suggestion\'s label holds every word it takes out and puts in', () => {
+  const [old, fresh] = ['the old tide '.repeat(40), 'the new tide '.repeat(40)];
+  for (const kind of ['substitution', 'insertion', 'deletion'] as const) {
+    const anchor = kind === 'insertion' ? anchorPoint([old], { pIdx: 0, off: 0 }) : anchorAt([old], { pIdx: 0, off: 0, len: old.length });
+    const said = label(newMark({ id: 'm-long1', kind, anchor, proposed: kind === 'deletion' ? undefined : fresh, who: 'author', at }));
+    if (kind !== 'insertion') assert.ok(said.includes(old), kind);
+    if (kind !== 'deletion') assert.ok(said.includes(fresh), kind);
+  }
+});

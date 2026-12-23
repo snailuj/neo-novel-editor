@@ -64,16 +64,17 @@ export function orderForList(marks: readonly Mark[], drawn: Drawn): Mark[] {
 }
 
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-const quoted = (text: string) => `“${clip(text)}”`;
+const quoted = (text: string) => `“${text}”`;
 
-// What a card says its mark is about: a note's words, or the change a suggestion asks.
+// What a card says its mark is about: a note's words, or the change a suggestion asks. A
+// suggestion is given whole, since the writer accepts or rejects it on what the card says.
 export function label(mark: Mark): string {
   const proposed = mark.proposed ?? '';
   switch (mark.kind) {
     case 'insertion': return `Insert ${quoted(proposed)}`;
     case 'deletion': return `Delete ${quoted(mark.anchor.exact)}`;
     case 'substitution': return `Replace ${quoted(mark.anchor.exact)} with ${quoted(proposed)}`;
-    default: return quoted(mark.anchor.exact);
+    default: return quoted(clip(mark.anchor.exact));
   }
 }
 
