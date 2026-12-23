@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomStep, weightsWithout } from './lib/actions.ts';
 import { newRun, worldOf, type Run } from './lib/run.ts';
-import { shrink, type Played } from './lib/shrink.ts';
+import { playHistory, shapeOf, shrink, stretchOf, type Played } from './lib/shrink.ts';
 import { stepFree, type FreeOp } from './lib/steps-free.ts';
+import { runHistory } from './sync-history.ts';
 
 const limit = { timeout: 180_000 };
 async function run<T>(seed: number, fn: (r: Run) => Promise<T>): Promise<T> {
@@ -41,4 +42,27 @@ test('a stretch that fails is cut down to the things that make it, whatever else
     ({ ops: [...ops], steps: [], violations: [], classes: new Set(needs(ops) ? ['Lost-Words'] : ['Doubled-Words']) });
   const least = await shrink(1, await play(1), 'Lost-Words', play);
   assert.deepEqual(least.ops.map((op) => op.seed), [4, 17]);
+});
+
+test('a history ends with the stretch asked for, and played with all its own things it is the same history', limit, async () => {
+  const plain = (steps: string[]) => steps.map((s) => s.replace(/\d{4}-\d\d-\d\dT[\d-]+Z/g, '')).join('\n');
+  let seed = 1;
+  let whole = await runHistory(seed);
+  while (whole.stretches.length < 2 || whole.stretches[1].length < 4) whole = await runHistory(seed += 1);
+  const play = playHistory(1);
+  const own = await play(seed);
+  assert.deepEqual(own.ops, whole.stretches[1]);
+  assert.ok(plain(whole.steps).startsWith(plain(own.steps.slice(0, -2))), 'the same as far as the stretch');
+  assert.equal(plain((await play(seed, own.ops)).steps), plain(own.steps));
+  const less = await play(seed, own.ops.slice(0, 1));
+  const at = own.steps.findLastIndex((line) => / a free stretch in /.test(line));
+  assert.equal(plain(less.steps.slice(0, at)), plain(own.steps.slice(0, at)));
+  assert.ok(less.steps[at].length < own.steps[at].length, 'the stretch does less');
+});
+
+test('a violation is laid at the stretch its settle ended, and at none when another step came between', () => {
+  const steps = ['1. settle', '2. a free stretch in 2 windows on book-a', '3. settle', '4. A tick', '5. settle', '6. a free stretch in 2 windows on book-b', '7. settle'];
+  assert.deepEqual([3, 5, 7].map((n) => stretchOf(steps, `Lost-Words step ${n}: wA1q`)), [0, null, 1]);
+  assert.equal(shapeOf('Lost-Words step 3: wA1q, written to book-a/chapters/cB12.html'), shapeOf('Lost-Words step 9: wB20s, written to book-b/chapters/c1.html'));
+  assert.notEqual(shapeOf('Lost-Words step 3: wA1q, written to book-a/chapters/c1.html'), shapeOf('Lost-Words step 3: wA1q, written to book-a/darlings.json'));
 });

@@ -54,7 +54,7 @@ const report = (r) => [
 
 /** Appends the seed's line and, when it failed, its steps. */
 function keep(out, r) {
-  const { steps, ...line } = r;
+  const { steps, stretches: _played, ...line } = r;
   fs.appendFileSync(out, `${JSON.stringify({ ...line, steps: steps.length })}\n`);
   if (r.ok) return;
   const dir = `${out.replace(/\.jsonl$/, '')}-failures`;

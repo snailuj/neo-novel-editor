@@ -222,6 +222,18 @@ async function comesToAnEnd(run: Run): Promise<void> {
   }
 }
 
+async function replays(run: Run, book: BookId, ops: readonly FreeOp[]): Promise<void> {
+  for (const op of ops) await does({ run, d: run.world.all.find(({ name }) => name === op.d)!, book }, op);
+}
+async function plays(run: Run, book: BookId, length: number, done: FreeOp[]): Promise<void> {
+  const { all } = run.world;
+  let [d] = all;
+  for (let n = 0; n < length; n += 1) {
+    if (run.rng.chance(0.45)) d = run.rng.pick(all.filter((one) => one !== d));
+    await nextThings({ run, d, book }, done);
+  }
+}
+
 /** `ops`: the things to do, for a stretch that is replayed. */
 export interface FreeStep { length?: number; book?: BookId; ops?: readonly FreeOp[] }
 
@@ -231,6 +243,9 @@ export async function stepFree(run: Run, o: FreeStep = {}): Promise<FreeOp[]> {
   const [A] = all;
   const book = o.book ?? run.rng.pick(BOOKS);
   const done: FreeOp[] = [];
+  const { replay, rng: whole } = run;
+  const ops = o.ops ?? (replay?.nth === run.stretches.length ? replay.ops : undefined);
+  run.stretches.push(done);
   await endStuck(run);
   say(run, `a free stretch in ${all.length} windows on ${book}`);
   if (!await restWithBook(run, A, book)) return done;
@@ -238,14 +253,11 @@ export async function stepFree(run: Run, o: FreeStep = {}): Promise<FreeOp[]> {
   await rest(run);
   for (const d of all) if (!run.windows.get(`${d.name}/${book}`) || run.rng.chance(0.7)) reopen(run, d, book);
   const length = o.length ?? 12 + run.rng.int(30);
+  // its own numbers: what comes after it is drawn the same, whatever is left out of it
+  run.rng = rng(whole.int(2 ** 31));
   try {
-    for (const op of o.ops ?? []) await does({ run, d: all.find(({ name }) => name === op.d)!, book }, op);
-    let d = A;
-    for (let n = 0; !o.ops && n < length; n += 1) {
-      if (run.rng.chance(0.45)) d = run.rng.pick(all.filter((one) => one !== d));
-      await nextThings({ run, d, book }, done);
-    }
-  } finally { await comesToAnEnd(run); }
+    await (ops ? replays(run, book, ops) : plays(run, book, length, done));
+  } finally { run.rng = whole; await comesToAnEnd(run); }
   run.events.freeStretches += 1;
   if (all.length > 2) run.events.freeThirds += 1;
   await settle(run);

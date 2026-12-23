@@ -8,6 +8,7 @@ import type { ListTallies } from './lib/list-tallies.ts';
 import type { Counts } from './lib/oracle.ts';
 import { createFile, newRun, newTallies, worldOf, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
+import type { FreeOp } from './lib/steps-free.ts';
 import type { World } from './lib/world.ts';
 
 export interface Events extends ListTallies {
@@ -28,6 +29,8 @@ export interface Events extends ListTallies {
 export interface Result {
   seed: number;
   steps: string[];
+  /** What each free stretch did. */
+  stretches: FreeOp[][];
   ok: boolean;
   violations: string[];
   /** Words doubled by a cause that will not be fixed: they fail nothing. */
@@ -50,7 +53,12 @@ export const EVENT_KINDS: readonly string[] = [
 ];
 
 /** `without`: kinds of random step that never come up. */
-export interface Options { stepTimeoutMs?: number; without?: readonly string[] }
+export interface Options {
+  stepTimeoutMs?: number;
+  without?: readonly string[];
+  /** The history ends with its `nth` free stretch, counted from 0, which does `ops` where they are given. */
+  stretch?: { nth: number; ops?: readonly FreeOp[] };
+}
 
 const NO_COUNTS: Counts = { written: 0, removed: 0, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, anchorOnly: 0, duplicatedOnPage: 0, keptInOrigin: 0 };
 
@@ -62,7 +70,7 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 }
 
 /** Some shared files to clash over, then random steps with settle points among them. */
-async function drive(run: Run, limit: number, weights: ReturnType<typeof weightsWithout>): Promise<void> {
+async function drive(run: Run, limit: number, weights: ReturnType<typeof weightsWithout>, nth = Infinity): Promise<void> {
   const total = 30 + run.rng.int(51);
   const shared = new Set(Array.from({ length: 4 + run.rng.int(5) }, () => run.rng.pick(PATHS)));
   for (const p of shared) await within(limit, createFile(run, run.world.devices.A, p));
@@ -70,6 +78,7 @@ async function drive(run: Run, limit: number, weights: ReturnType<typeof weights
   const from = run.steps.length;
   const settles = new Set(Array.from({ length: run.rng.int(4) }, () => from + 3 + run.rng.int(total - from - 6)));
   while (run.steps.length < total - 1) {
+    if (run.stretches.length > nth) return;
     await within(limit, settles.has(run.steps.length) ? settle(run) : randomStep(run, weights));
   }
   await within(limit, settle(run));
@@ -91,15 +100,16 @@ function tallyStruck(struck: string[]): Record<string, number> {
   return out;
 }
 
-export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without = [] }: Options = {}): Promise<Result> {
+export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without = [], stretch }: Options = {}): Promise<Result> {
   const started = performance.now();
   const weights = weightsWithout(without);
   const run = await newRun(seed, worldOf(seed));
+  if (stretch?.ops) run.replay = { nth: stretch.nth, ops: stretch.ops };
   const { world, found } = run;
   let events: Events;
   let struck: Record<string, number>;
   try {
-    await drive(run, stepTimeoutMs, weights);
+    await drive(run, stepTimeoutMs, weights, stretch?.nth);
   } catch (err) {
     found.violations.push(`Stopped step ${run.steps.length}: threw ${err instanceof Error ? err.stack : String(err)}`);
   } finally {
@@ -110,7 +120,7 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without
     await within(stepTimeoutMs, world.close()).catch((err: Error) => found.violations.push(`Stopped closing: ${err.message}`));
   }
   return {
-    seed, steps: run.steps, ok: found.violations.length === 0, violations: found.violations, limits: limitReport(run.limits),
+    seed, steps: run.steps, stretches: run.stretches, ok: found.violations.length === 0, violations: found.violations, limits: limitReport(run.limits),
     counts: found.counts ?? NO_COUNTS, kept: found.kept, drawn: run.drawn, events, struck, ms: Math.round(performance.now() - started),
   };
 }

@@ -15,6 +15,7 @@ import type { Seen } from './violations.ts';
 import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
 import { dies } from './window-leave.ts';
 import { openWorld, type Device, type World, type WorldOptions } from './world.ts';
+import type { FreeOp } from './steps-free.ts';
 
 /** How often each thing happened in a history. */
 export interface Tallies extends ListTallies {
@@ -63,6 +64,9 @@ export interface Run {
   twins: Map<string, string>;
   /** The devices that put each word in Darlings. */
   aside: Map<string, Set<string>>;
+  /** What each free stretch so far did, and the one to be played with other things in it. */
+  stretches: FreeOp[][];
+  replay: { nth: number; ops: readonly FreeOp[] } | null;
 }
 
 /** The world of a seeded history: one in four has a third device. */
@@ -75,7 +79,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(),
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), stretches: [], replay: null,
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
