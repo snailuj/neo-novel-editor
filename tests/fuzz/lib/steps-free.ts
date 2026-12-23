@@ -253,7 +253,7 @@ export async function stepFree(run: Run, o: FreeStep = {}): Promise<FreeOp[]> {
   await rest(run);
   for (const d of all) if (!run.windows.get(`${d.name}/${book}`) || run.rng.chance(0.7)) reopen(run, d, book);
   const length = o.length ?? 12 + run.rng.int(30);
-  // its own numbers: what comes after it is drawn the same, whatever is left out of it
+  // its own numbers: played again from its list, which draws none, it leaves the history's where they were
   run.rng = rng(whole.int(2 ** 31));
   try {
     await (ops ? replays(run, book, ops) : plays(run, book, length, done));

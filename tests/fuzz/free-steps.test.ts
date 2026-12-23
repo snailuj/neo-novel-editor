@@ -66,3 +66,9 @@ test('a violation is laid at the stretch its settle ended, and at none when anot
   assert.equal(shapeOf('Lost-Words step 3: wA1q, written to book-a/chapters/cB12.html'), shapeOf('Lost-Words step 9: wB20s, written to book-b/chapters/c1.html'));
   assert.notEqual(shapeOf('Lost-Words step 3: wA1q, written to book-a/chapters/c1.html'), shapeOf('Lost-Words step 3: wA1q, written to book-a/darlings.json'));
 });
+
+test('a stretch played again from its list leaves the numbers of the history where it left them the first time', limit, async () => {
+  const [ops, next] = await run(5, async (r) => [await stepFree(r, { length: 20 }), r.rng.int(2 ** 31)] as const);
+  assert.ok(ops.length > 5);
+  assert.equal(await run(5, async (r) => { await stepFree(r, { length: 20, ops }); return r.rng.int(2 ** 31); }), next);
+});
