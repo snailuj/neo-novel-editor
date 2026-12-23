@@ -103,8 +103,9 @@ function startMarks(host: NeoMainHost, layer: GitLayer): MarkStore {
     log: host.log.bind(host),
   });
   host.handle('marks.list', (payload) => {
-    const { page, bookId } = checked('marks.list', validateHoardMarksListV1, payload);
-    return page !== undefined ? store.list(page) : store.listBook(bookId as string);
+    const { page, bookId, stamp } = checked('marks.list', validateHoardMarksListV1, payload);
+    if (page !== undefined) return store.list(page);
+    return stamp !== undefined && store.unchangedSince(bookId as string, stamp) ? { unchanged: true } : store.listBook(bookId as string);
   });
   host.handle('marks.add', (payload) => store.add(targeted(checked('marks.add', validateHoardMarksAddV1, payload)), 'author'));
   host.handle('marks.reply', (payload) => store.reply(targeted(checked('marks.reply', validateHoardMarksReplyV1, payload)), 'author'));

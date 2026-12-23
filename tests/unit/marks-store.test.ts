@@ -120,7 +120,7 @@ test('resolving and reopening are recorded; a move the mark cannot make changes 
 
 test('listing reads every chapter of a book and writes nothing', async (t) => {
   const { library, store, wrote, file } = storeFor(t);
-  assert.deepEqual(await store.listBook('book-fox-1'), { chapters: {}, unreadable: [] });
+  assert.deepEqual(await store.listBook('book-fox-1'), { chapters: {}, unreadable: [], stamp: '' });
   assert.equal(existsSync(path.join(library, '.neo')), false, 'a book with no marks makes no folder');
   await store.add({ ...ids, kind: 'comment', anchor, body: 'One.' }, 'author');
   await store.add({ bookId: 'book-fox-1', chId: 'c2', kind: 'highlight', anchor }, 'author');
@@ -133,6 +133,26 @@ test('listing reads every chapter of a book and writes nothing', async (t) => {
   assert.deepEqual(listed.unreadable, []);
   assert.equal(statSync(file).mtimeMs, stamp);
   assert.deepEqual(wrote, []);
+});
+
+test('Stamp-Follows-The-Files: the stamp holds while no marks file of the book changes, and moves when one is written, added or taken away', async (t) => {
+  const { library, store, file } = storeFor(t);
+  const steps: [string, () => unknown][] = [
+    ['added', () => store.add({ ...ids, kind: 'comment', anchor, body: 'One.' }, 'author')],
+    ['a second chapter', () => store.add({ bookId: 'book-fox-1', chId: 'c2', kind: 'highlight', anchor }, 'author')],
+    ['written by sync', () => writeFileSync(file, readFileSync(file, 'utf8').replace('One.', 'Won.'))],
+    ['taken away', () => rmSync(file)],
+  ];
+  for (const [what, step] of steps) {
+    const { stamp } = await store.listBook('book-fox-1');
+    assert.equal(store.unchangedSince('book-fox-1', stamp), true, `before: ${what}`);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    await step();
+    assert.equal(store.unchangedSince('book-fox-1', stamp), false, what);
+  }
+  const { stamp } = await store.listBook('book-fox-1');
+  writeFileSync(path.join(library, '.neo', 'book-fox-1', 'chapters', 'c1.json.tmp'), '{"torn');
+  assert.equal(store.unchangedSince('book-fox-1', stamp), true, 'a file half written under another name is not a marks file');
 });
 
 // Page marks: the same marks, on a page named by its id (<tree>/<path>) instead of a chapter.

@@ -19,7 +19,7 @@ import { linksIn } from '../wiki/links.ts';
 import { anchorAt } from './anchor.ts';
 import { drawChapter, label, markAt, NAMES, orderForList, type Drawn, type Place } from './view.ts';
 
-interface Listed { chapters: Record<string, Mark[]>; unreadable: string[] }
+interface Listed { chapters: Record<string, Mark[]>; unreadable: string[]; stamp: string }
 interface Composing { place: Place; anchor: Omit<Mark['anchor'], 'commit'> }
 interface Item {
   root: HTMLDivElement;
@@ -50,6 +50,7 @@ export interface MarksExtension {
 const REDRAW_MS = 300;
 const BLAME_EVERY_MS = 15_000;
 const STATUS_MS = 4_000;
+const LOOK_EVERY_MS = 5_000;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -105,6 +106,9 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
   let bookId: string | null = null;
   let marks: Record<string, Mark[]> = {};
   let unreadable = new Set<string>();
+  let stamp = '';
+  // a read of the files that started before the last answer to an action is dropped
+  let generation = 0;
   const drawn = new Map<string, Drawn>();
   let here: Place | null = null;
   let active: string | null = null;
@@ -306,10 +310,14 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     for (const [id, item] of items) {
       if (!ordered.some((m) => m.id === id)) { item.root.remove(); items.delete(id); }
     }
-    // moving a box that holds the focus would take the focus from it: reorder only when
-    // the order really changed
+    // moving a box that holds the focus would take the focus from it: the others are put
+    // in order around it
     const now = [...list.children];
-    if (now.length !== wanted.length || now.some((node, i) => node !== wanted[i])) list.replaceChildren(...wanted);
+    if (now.length !== wanted.length || now.some((node, i) => node !== wanted[i])) {
+      const still = wanted.findIndex((node) => node.contains(document.activeElement));
+      if (still < 0) list.replaceChildren(...wanted);
+      else { wanted[still].before(...wanted.slice(0, still)); wanted[still].after(...wanted.slice(still + 1)); }
+    }
     empty.hidden = wanted.length > 0 || !bookId || (chId !== null && unreadable.has(chId));
     if (chId && unreadable.has(chId)) {
       warn('This chapter\'s comments file could not be read, so it is left untouched and no comment can be added here. neo-errors.log names the file; mend or move it, then open the book again.');
@@ -356,6 +364,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   // ---- actions -------------------------------------------------------------------
   const settle = (chId: string, answer: { marks: Mark[] }) => {
+    generation += 1;
     marks[chId] = answer.marks;
     unreadable.delete(chId);
     redraw(chId);
@@ -363,20 +372,30 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     render();
   };
 
-  // After a refusal the file may hold what another device wrote: read it again.
-  const relist = async () => {
+  // The marks read again from their files, if any changed: every few seconds, and after a
+  // refusal, when a file may hold what another device wrote. Left for the next look while an
+  // action is out, whose answer is newer than what this would read.
+  const look = async () => {
     if (!bookId) return;
-    const forBook = bookId;
+    const [forBook, asked] = [bookId, generation];
     try {
-      const listed = await neo.invoke('marks.list', { bookId }) as Listed;
-      if (bookId !== forBook) return;
-      marks = listed.chapters;
-      unreadable = new Set(listed.unreadable);
+      const listed = await neo.invoke('marks.list', { bookId, stamp }) as Listed | { unchanged: true };
+      if (bookId !== forBook || generation !== asked || 'unchanged' in listed) return;
+      if (here && unreadable.has(here.chId) && !listed.unreadable.includes(here.chId)) warn('');
+      take(listed);
       redrawAll();
     } catch (err) {
       console.debug('hoard: marks.list', err);
     }
   };
+  const take = (listed: Listed) => {
+    marks = listed.chapters;
+    unreadable = new Set(listed.unreadable);
+    stamp = listed.stamp;
+  };
+  setInterval(() => { if (!document.hidden && busy.size === 0 && !submitting) look(); }, LOOK_EVERY_MS);
+  window.addEventListener('focus', () => { if (busy.size === 0 && !submitting) look(); });
+  const relist = () => { stamp = ''; return look(); };
 
   function goTo(id: string) {
     const span = here ? drawn.get(here.chId)?.found.get(id) : null;
@@ -501,6 +520,8 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     bookId = null;
     marks = {};
     unreadable = new Set();
+    stamp = '';
+    generation += 1;
     drawn.clear();
     blame.clear();
     busy.clear();
@@ -519,8 +540,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     try {
       const listed = await neo.invoke('marks.list', { bookId: opened }) as Listed;
       if (bookId !== opened) return;
-      marks = listed.chapters;
-      unreadable = new Set(listed.unreadable);
+      take(listed);
     } catch (err) {
       warn(`This book's comments could not be read: ${message(err)}. Open the book again to retry.`);
     }

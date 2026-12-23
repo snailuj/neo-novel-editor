@@ -9,7 +9,7 @@
 // crash leaves the old file or the new one. Actions on one file wait for each other.
 // A file that does not read as the schema says is reported and left alone: no action
 // writes over it until someone mends it. Reading never writes.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } from '../../generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
@@ -63,6 +63,8 @@ export interface Listed {
   chapters: Record<string, Mark[]>;
   /** Chapters whose sidecar is there but does not read; the log says why. */
   unreadable: string[];
+  /** Changes whenever one of the book's marks files does. */
+  stamp: string;
 }
 
 export class MarkFileError extends Error {
@@ -88,6 +90,14 @@ export function pageSidecarPath(library: string, page: string): string {
 const fileOf = (library: string, target: MarkTarget) =>
   isPage(target) ? pageSidecarPath(library, target.page) : sidecarPath(library, target.bookId, target.chId);
 
+function stampOf(dir: string): string {
+  const files = (existsSync(dir) ? readdirSync(dir).sort() : []).flatMap((name) => {
+    const at = name.endsWith('.json') ? statSync(path.join(dir, name), { throwIfNoEntry: false }) : undefined;
+    return at ? [`${name}:${at.ino}:${at.mtimeMs}:${at.size}`] : [];
+  });
+  return files.join('|');
+}
+
 function randomId(prefix: 'm' | 'e'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -100,10 +110,16 @@ export class MarkStore {
     this.#o = options;
   }
 
+  /** Whether the book's marks files are as they were when a listBook answer took this stamp. */
+  unchangedSince(bookId: string, stamp: string): boolean {
+    return stampOf(chaptersDir(this.#o.library(), bookId)) === stamp;
+  }
+
   /** Every chapter's marks in a book. A page is read with list(). */
   async listBook(bookId: string): Promise<Listed> {
     const dir = chaptersDir(this.#o.library(), bookId);
-    const out: Listed = { chapters: {}, unreadable: [] };
+    const stamp = stampOf(dir); // taken first: a change while the files are read shows in the next stamp
+    const out: Listed = { chapters: {}, unreadable: [], stamp };
     if (!existsSync(dir)) return out;
     for (const name of readdirSync(dir).sort()) {
       if (!name.endsWith('.json')) continue;
