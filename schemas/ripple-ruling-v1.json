@@ -29,12 +29,13 @@
         "id": { "type": "string", "pattern": "^j-[0-9a-f]{12}$" },
         "at": { "$ref": "#/definitions/at" },
         "state": { "description": "open: no packet yet. packeted: waiting for the judge. judged: the judge's proposals are in the log. skipped: the author set it aside.", "enum": ["open", "packeted", "judged", "skipped"] },
-        "origin": { "description": "What made the job: an import, a change in git, the author's Ripple This Page, or an earlier ripple.", "enum": ["imported", "changed", "asked", "ripple"] },
+        "origin": { "description": "What made the job: an import, a change in git, the author's Ripple This Page, a scan that found names the page does not link, or an earlier ripple.", "enum": ["imported", "changed", "asked", "scanned", "ripple"] },
         "source": { "$ref": "#/definitions/page" },
         "source_hash": { "$ref": "#/definitions/sha256" },
         "commit": { "description": "The library's HEAD when the job was made, where the quotes are checked.", "$ref": "#/definitions/commit" },
         "hop": { "$ref": "#/definitions/hop" },
         "parent": { "description": "The proposal whose change made this job.", "type": "string", "pattern": "^r-[0-9a-f]{12}$" },
+        "names": { "description": "The pages a scanned page names and does not link, by id, sorted.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+\\.html$" } },
         "problem": { "description": "Why the judge's answer could not be taken, while it cannot.", "type": "string", "maxLength": 2000 }
       }
     },

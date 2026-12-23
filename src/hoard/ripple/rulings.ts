@@ -40,9 +40,9 @@ const short = (text: string) => createHash('sha256').update(text).digest('hex').
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
-/** A job's id: the same page's text at the same hop, from the same parent, is one job. */
-export function jobId(source: { page: string }, sourceHash: string, hop: number, parent?: string): string {
-  return `j-${short(['job', source.page, sourceHash, String(hop), parent ?? ''].join('\0'))}`;
+/** A job's id: the same page's text at the same hop, from the same parent and for the same names, is one job. */
+export function jobId(source: { page: string }, sourceHash: string, hop: number, parent?: string, names: readonly string[] = []): string {
+  return `j-${short(['job', source.page, sourceHash, String(hop), parent ?? '', ...names].join('\0'))}`;
 }
 
 /** A proposal's id: one answer file read twice yields the same ids. */

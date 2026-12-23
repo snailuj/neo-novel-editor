@@ -20,6 +20,21 @@ A run never removes something you typed inside a table. It leaves the table alon
 - `--map OLD=NEW` leads links to a new name. `--map-pipe OLD=NEW` does so and keeps the old words. `--map-file FILE` reads `OLD -> NEW` lines.
 - `--scope librarian` or `--scope author` limits it to one writer's lines.
 
+## Ripple without the app
+
+`npm run ripple -- COMMAND --vault DIR` finds what needs a judge and reads the judge's answers, for a job on a clock. It changes no page and commits nothing. Each proposal waits in the app's Ripple window for you.
+
+- `scan` lists the notes that name a page they do not link, where that page was made after the note was last rippled. It uses no model.
+- `scan --ask` writes a packet for each of them. `--limit N` stops after N; the rest are found again next time.
+- `run --librarian EMAIL` does what Run Ripple does: it writes a packet for each page changed since the last run and reads the answers that have come in. EMAIL is the librarian's address in git.
+- `status` lists the packets that wait, with the file each answer goes in.
+
+A word that three or more notes write in small letters counts as a name only where you chose its capital, so "frost" in a sentence is not the page Frost.
+
+`.neo/ripple/seen.jsonl` names the notes rippled before Neo kept its own log, and the ones to leave alone, one on a line: `{"page": "sources/Letter.html", "at": "2026-01-20T00:00:00Z"}` or `{"page": "sources/Memo.html", "skip": true}`.
+
+The library needs its whole history, because the age of a page comes from git. A shallow clone is refused.
+
 ## The inbox
 
 - `inbox status` says which notes are ready, settling or kept.
