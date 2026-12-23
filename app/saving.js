@@ -266,9 +266,10 @@ const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html
 const deleteChapterFile = (bookId, chId, known = []) => {
   const key = bookId + '/' + chId;
   const open = () => book && book.id === bookId;
-  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(() => {
-    if (open() && book.chapterOrder.includes(chId)) return false;
-    return window.neo.deleteChapter(bookId, chId, [...known, diskKnown[key], open() ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
+  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(async () => {
+    if (open() && book.chapterOrder.includes(chId)) return;
+    await window.neo.deleteChapter(bookId, chId, [...known, diskKnown[key], open() ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
+    knowDisk(bookId, chId, ''); // so a refused save of the chapter put back counts as unsaved
   });
   chapterChain[key] = p;
   return p.finally(() => { if (chapterChain[key] === p) delete chapterChain[key]; });
