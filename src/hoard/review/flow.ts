@@ -26,13 +26,13 @@ export interface ReviewedPage {
    * place of bookId and chId; null for a key that is not one. Absent, every key is a chapter.
    */
   target?(key: string): { page: string } | null;
-  /** The page's paragraphs as they read now, or null when it is not shown. */
-  paragraphs(chId: string): string[] | null;
+  /** The paragraphs a suggestion of this page is applied to, as they read now, or null when they are not shown. */
+  paragraphs(chId: string, mark?: Mark): string[] | null;
   marksOf(chId: string): Mark[];
   isLibrarians(chId: string): boolean;
   /** Each resolves with why the change was not made, or null once it is. */
   applyAsLibrarian(chId: string, place: Place, expected: string, text: string): Promise<string | null>;
-  applyAsWriter(chId: string, place: Place, expected: string, text: string): Promise<string | null>;
+  applyAsWriter(chId: string, place: Place, expected: string, text: string, mark: Mark): Promise<string | null>;
   /** Takes the main half's answer for a page: its marks as the file now holds them. */
   settle(chId: string, answer: { marks: Mark[] }): void;
   tell(text: string): void;
@@ -71,28 +71,40 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     page.tell('The librarian accepted your suggestion.');
   }
 
-  // The writer's own decision on a suggestion: accept (applied as theirs) or withdraw.
+  // Suggestions whose change is on the page while their card could not be closed. Accepting
+  // one again closes the card and must not make the change twice.
+  const applied = new Set<string>();
+
+  // On a librarian's page the writer takes back what they asked for; on their own page they turn it down.
+  const rejects = (chId: string, mark: Mark | undefined) => mark?.created.who !== 'author' || !page.isLibrarians(chId);
+
+  // The writer's own decision on a suggestion: accept (applied as theirs), or withdraw or reject.
   async function decide(chId: string, markId: string, state: 'accepted' | 'rejected') {
     const at = aim(chId);
     if (!at) return;
+    const mark = find(chId, markId);
+    const drop = rejects(chId, mark) ? 'reject' : 'withdraw';
     try {
-      if (state === 'accepted') {
-        const mark = find(chId, markId);
-        const paragraphs = page.paragraphs(chId);
+      if (state === 'accepted' && !applied.has(markId)) {
+        const paragraphs = page.paragraphs(chId, mark);
         const span = mark && paragraphs ? reviewSuggestion(mark, [mark], paragraphs, { get: () => 'any' }) : null;
-        if (!span || span.verdict !== 'accept') {
-          page.warn('The words this suggestion changes are no longer on the page, so it cannot be applied. Withdraw it, or suggest the change again.');
+        if (!mark || !span || span.verdict !== 'accept') {
+          page.warn(`The words this suggestion changes are no longer on the page, so it cannot be applied. Copy what you want to keep from its card, then ${drop} it.`);
           return;
         }
-        const refused = await page.applyAsWriter(chId, span.place, span.expected, span.text);
+        const refused = await page.applyAsWriter(chId, span.place, span.expected, span.text, mark);
         if (refused) { page.warn(`The change could not be applied: ${refused}. Try again.`); return; }
+        applied.add(markId);
       }
       if (!same(aim(chId), at)) return;
       page.settle(chId, await neo.invoke('marks.state', { ...at, markId, state }) as { marks: Mark[] });
+      applied.delete(markId);
       page.warn('');
-      page.tell(state === 'accepted' ? 'Change applied, as yours.' : 'Suggestion withdrawn; its words stay in its card.');
+      page.tell(state === 'accepted' ? 'Change applied, as yours.' : `Suggestion ${drop === 'reject' ? 'rejected' : 'withdrawn'}; its words stay in its card.`);
     } catch (err) {
-      page.warn(`The suggestion was not changed: ${message(err)}. The list now shows it as the file holds it.`);
+      page.warn(applied.has(markId)
+        ? `The change is on the page, but its card could not be closed: ${message(err)}. Accept it again to close it; the change is not made twice.`
+        : `The suggestion was not changed: ${message(err)}. The list now shows it as the file holds it.`);
       page.relist();
     }
   }
@@ -109,7 +121,7 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
   /** The buttons a waiting suggestion's card offers. */
   function cardActions(mark: Mark, chId: string): CardAction[] {
     if (!isSuggestion(mark.kind) || (mark.state !== 'open' && mark.state !== 'flagged')) return [];
-    const drop = { label: mark.created.who === 'author' ? 'Withdraw' : 'Reject', run: () => decide(chId, mark.id, 'rejected') };
+    const drop = { label: rejects(chId, mark) ? 'Reject' : 'Withdraw', run: () => decide(chId, mark.id, 'rejected') };
     if (mark.state === 'flagged') return [{ label: 'Accept anyway', run: () => decide(chId, mark.id, 'accepted') }, drop];
     if (page.isLibrarians(chId)) return [{ label: 'Ask the librarian', run: () => askAgain(chId, mark.id) }, drop];
     return [{ label: 'Accept', run: () => decide(chId, mark.id, 'accepted') }, drop];
