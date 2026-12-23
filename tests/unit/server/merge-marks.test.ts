@@ -78,7 +78,7 @@ test('a reply or a change of state that ran in both places counts once', () => {
   const [s, o] = [[T(6), 'e-there'], [T(1), 'e-here']].map(([at, id]) => transition(said(m, id, 'Because.', at), 'resolved', 'author', at));
   assert.deepEqual(merged(sidecar(m), sidecar(s), sidecar(o)), [s]);
   assert.deepEqual(told(merged(sidecar(m), sidecar(s), sidecar(said(o, 'e-more', 'Because.')))), [['m-one1', 'resolved', 'Why?', 'Because.', 'Because.']], 'said twice here, once there');
-  const once = said(m, 'e-old', 'Because.');
+  const once = said(m, 'e-first', 'Because.');
   assert.deepEqual(told(merged(sidecar(once), sidecar(said(once, 'e-there', 'Oh.')), sidecar(said(once, 'e-here', 'Because.')))), [['m-one1', 'open', 'Why?', 'Because.', 'Oh.', 'Because.']], 'the same words as an old reply are a new one');
 });
 
