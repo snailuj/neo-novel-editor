@@ -173,6 +173,16 @@ test('relink --apply writes the HTML notes in scope, and a second run finds noth
   assert.deepEqual([again.code, again.out], [0, 'librarian relink: nothing to rewrite\n']);
 });
 
+test('lint judges the links of a converted index page', () => {
+  const page = html('<p>[[Old Gate]]</p>');
+  const root = vault({
+    'lore/Storm Gate.html': html('<p>It hums.</p>', '<meta name="aliases" content="Old Gate">\n'),
+    'INDEX.html': page, 'Other.html': page,
+  });
+  const lk1 = run(['lint', '--vault', root]).out.split('\n').filter((line) => line.includes('LK1'));
+  assert.deepEqual(lk1, ['INDEX.html:5: LK1 alias-only link [[Old Gate]] -> Storm Gate']);
+});
+
 test('relink --apply reports what waits in Markdown notes, leaves it, and exits 1', () => {
   const root = vault({ "lore/Mirel'o.md": MIRELO, 'lore/X.md': `${HEAD}See [[mirelo]].\n`, 'lore/Y.html': html('<p>[[mirelo]]</p>') });
   const got = run(['relink', '--vault', root, '--apply']);

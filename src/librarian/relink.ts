@@ -25,13 +25,13 @@ import { UsageError } from './command.ts';
 import {
   FrontmatterError, FrontmatterIntegrityError, isMapping, loadYaml, locateFrontmatter, split, terminator,
 } from './frontmatter.ts';
-import { type Occurrence, key, occurrences, pageName, withoutExtension } from './links.ts';
+import { type Occurrence, key, occurrences, pageName } from './links.ts';
 import { getLogger } from './log.ts';
 import { PageIndex } from './page-index.ts';
 import { PyDate, pyLstrip, pyStrip, splitlines } from './py.ts';
 import { HOARD_LAYOUT, type Layout, startsWithAny } from './scheme.ts';
 import { humanSpanLines } from './spans.ts';
-import { type Note, zoneOf } from './vault.ts';
+import { type Note, isIndexPage, zoneOf } from './vault.ts';
 
 const log = getLogger('librarian.relink');
 
@@ -410,8 +410,7 @@ export interface Report {
 }
 
 function inScope(relpath: string, layout: Layout): boolean {
-  // the index page under either extension: a converted library's is INDEX.html
-  if (withoutExtension(relpath) === withoutExtension(layout.indexPage)) return true;
+  if (isIndexPage(relpath, layout)) return true;
   return zoneOf(relpath, layout) === 'librarian' && !startsWithAny(relpath, layout.captureDirs);
 }
 

@@ -15,7 +15,7 @@ import { PageIndex } from './page-index.ts';
 import { byCodePoint, casefold, isPySpace, pyLstrip, pySplit, pyStr, pyStrip, splitlines } from './py.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Layout, type Scheme, startsWithAny } from './scheme.ts';
 import { humanSpanLines } from './spans.ts';
-import { type Note, zoneOf } from './vault.ts';
+import { type Note, isIndexPage, zoneOf } from './vault.ts';
 
 export { humanSpanLines };
 
@@ -366,7 +366,7 @@ function checkIndex(relpath: string, text: string, protectedLines?: Set<number>)
 export function checkNote(relpath: string, text: string, options: CheckOptions = {}): string[] {
   const { index, protectedLines, scheme = DEFAULT_SCHEME, layout = HOARD_LAYOUT } = options;
   if (zoneOf(relpath, layout) !== 'librarian') {
-    return relpath === layout.indexPage ? checkIndex(relpath, text, protectedLines) : [];
+    return isIndexPage(relpath, layout) ? checkIndex(relpath, text, protectedLines) : [];
   }
   // Capture space with no structure; the librarian empties it.
   if (startsWithAny(relpath, layout.captureDirs)) return [];
@@ -473,7 +473,7 @@ export function asAccepted(relpath: string, text: string): string {
 export function checkAliasLinks(relpath: string, text: string, index: PageIndex,
   options: { protectedLines?: Set<number>; layout?: Layout } = {}): string[] {
   const { protectedLines, layout = HOARD_LAYOUT } = options;
-  if (relpath !== layout.indexPage
+  if (!isIndexPage(relpath, layout)
     && (zoneOf(relpath, layout) !== 'librarian' || startsWithAny(relpath, layout.captureDirs))) return [];
   const authorBody = startsWithAny(relpath, layout.authorBodyDirs);
   const offset = bodyOffset(text);
@@ -586,7 +586,7 @@ export function checkVault(notes: readonly Note[], options: VaultOptions = {}): 
     ];
     let found = judge();
     // Proving ownership is slow, so it is asked only of a page it could change the findings of.
-    if (protectedLines && (startsWithAny(relpath, layout.librarianAuthoredDirs) || relpath === layout.indexPage)
+    if (protectedLines && (startsWithAny(relpath, layout.librarianAuthoredDirs) || isIndexPage(relpath, layout))
       && found.some((f) => OWNED_RULES.test(f))) found = judge(protectedLines(relpath, text));
     findings.push(...found);
   }

@@ -23,12 +23,16 @@ function inToolDirectory(relpath: string): boolean {
   return relpath.split('/').slice(0, -1).some((part) => part.startsWith('.') || part === 'node_modules');
 }
 
+/** Whether a file is the index page, under either extension: a converted library's is INDEX.html. */
+export const isIndexPage = (relpath: string, layout: Layout): boolean =>
+  /\.(?:md|html)$/.test(relpath) && withoutExtension(relpath) === withoutExtension(layout.indexPage);
+
 // An HTML file is a note only where the librarian keeps notes: anywhere else, or in a
 // folder whose name starts with _ (sources/_originals/, say), it is a saved web page or a
 // tool's output.
 function isHtmlNotePath(relpath: string, layout: Layout): boolean {
   if (!relpath.endsWith('.html')) return false;
-  return withoutExtension(relpath) === withoutExtension(layout.indexPage)
+  return isIndexPage(relpath, layout)
     || (startsWithAny(relpath, layout.librarianDirs) && !relpath.split('/').slice(0, -1).some((part) => part.startsWith('_')));
 }
 
