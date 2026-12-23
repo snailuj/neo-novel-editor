@@ -342,14 +342,24 @@ async function takeBack(redo, own) {
   const tellAside = () => toast(t('Words you wrote since went to Darlings, so nothing is lost'), 8000);
   if (plan.displaced.length) tellAside();
 
-  // The saves. A chapter this undo leaves as it was isn't written: the other device may have changed
-  // it since, unseen here. (One not loaded here was never changed, and has no body to write.)
+  // The saves. A chapter this undo leaves as it was isn't written, unless a save of it is owed: the
+  // other device may have changed it since, unseen here. (One not loaded here has no body to write.)
   const saves = book.chapterOrder
-    .filter((c) => !chapterUnloaded(bookId, c) && !(forward.chapterOrder.includes(c) && forward.chapterHTML[c] === chapterHTML[c]))
+    .filter((c) => !chapterUnloaded(bookId, c) && !(forward.chapterOrder.includes(c) && forward.chapterHTML[c] === chapterHTML[c] && savedHTML[c] === chapterHTML[c]))
     .map((c) => persistChapter(c, chapterHTML[c] || '<p><br></p>'));
   writeSidecar(bookId, 'stickies', stickies).catch(() => {}); // stays queued, and is tried again
   const landed = (await Promise.allSettled(saves)).every((r) => r.status === 'fulfilled'); // a refusal is told and logged by saveRefused
-  if (!landed || !book || book.id !== bookId) return true; // leaving the book saves its list
+  if (!landed) {
+    window.neo.logError('undo: a chapter was not saved, so Darlings, book.json and the chapter files stay as they are for now: ' + bookId);
+    return true;
+  }
+  if (!book || book.id !== bookId) { // the writer has left the book, which saved its list
+    if (taken.size) {
+      const list = await window.neo.readJSON(bookId, 'darlings', []);
+      await window.neo.writeJSON(bookId, 'darlings', list.filter((d) => !taken.has(sidecarKey(d))));
+    }
+    return true;
+  }
   if (taken.size) {
     darlings = darlings.filter((d) => !taken.has(sidecarKey(d)));
     if (currentTab === 'darlings') renderDarlings();
