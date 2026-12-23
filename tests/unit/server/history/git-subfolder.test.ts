@@ -12,7 +12,6 @@ import { GitLayer, resolveSettings } from '../../../../server/history/layer.ts';
 import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
 import { createGit } from '../../../../server/history/runner.ts';
 import { ATTRIBUTES, attributeLines, keepHistory } from '../../../../server/history/start.ts';
-import { TREES } from '../../../../src/hoard/pages/identity.ts';
 import { isolateGitConfig, tempDir } from './git-support.ts';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
@@ -173,7 +172,12 @@ test('head, show, changed and blame take and give names relative to the library 
 test('the attribute lines carry the library prefix so a global attributes file matches root-relative names', () => {
   assert.deepEqual(attributeLines('library/'), [
     'library/book-*/chapters/*.html diff=neochapter merge=neochapter -text',
-    ...TREES.map((tree) => `library/${tree}/**/*.html diff=neochapter merge=neochapter -text`),
+    'library/wiki/**/*.html diff=neochapter merge=neochapter -text',
+    'library/lore/**/*.html diff=neochapter merge=neochapter -text',
+    'library/projects/**/*.html diff=neochapter merge=neochapter -text',
+    'library/sources/**/*.html diff=neochapter merge=neochapter -text',
+    'library/writing/**/*.html diff=neochapter merge=neochapter -text',
+    'library/inbox/**/*.html diff=neochapter merge=neochapter -text',
   ]);
   assert.equal(attributeLines('')[0], 'book-*/chapters/*.html diff=neochapter merge=neochapter -text');
 });
