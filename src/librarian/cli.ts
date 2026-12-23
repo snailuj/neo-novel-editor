@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { runGit, runGitBytes } from './cli-git.ts';
 import { inboxCommands } from './cli-inbox.ts';
 import { loadManifest, manifestCommands } from './cli-manifest.ts';
+import { blameOwnership } from './cli-owners.ts';
 import { propertyCommands } from './cli-props.ts';
 import { relinkCommands } from './cli-relink.ts';
 import { tableCommands } from './cli-tables.ts';
@@ -44,7 +45,7 @@ const processIo: Io = {
 
 
 const SPECS: Record<string, Spec> = {
-  lint: {},
+  lint: { values: ['--librarian'] },
   dangling: { values: ['--match'] },
   quotes: {},
   verify: {},
@@ -142,7 +143,8 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
         const { notes, attachments } = readVault(root, layout);
         const logFile = path.join(root, layout.logPath);
         const logText = existsSync(logFile) ? readText(logFile) : '';
-        return lint.checkVault(notes, { attachments, scheme, layout, logText });
+        const protectedLines = blameOwnership(root, args.values.get('--librarian'));
+        return lint.checkVault(notes, { attachments, scheme, layout, logText, protectedLines });
       });
       findings.forEach(print);
       // Informational findings print but never fail the check.

@@ -37,3 +37,5 @@ A filing that is cut short is finished by running the same command again.
 ## Checks
 
 `lint`, `dangling`, `quotes`, `verify`, `duplicates` and `check` only report.
+
+In a git repository, `lint --librarian EMAIL` reads `git blame` and does not apply the dash, wrapping and inline field rules to lines the author committed. Without it, only `> [!human]` marks protect the author's lines.

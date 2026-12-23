@@ -330,17 +330,29 @@ function blockMarkdown(b: NoteBlock, opensCallout: boolean): string {
   return b.kind === 'p' || b.kind === 'quote' ? quote + words : `${quote}${'#'.repeat(Number(b.kind[1]))} ${words}`;
 }
 
-/** The blocks as Markdown lines, a table row's cells on one, each with where it starts in the file. */
-function bodyLines(html: string): { at: number; line: string }[] {
-  const out: { at: number; line: string }[] = [];
+/** Where a line of Markdown comes from: where its words start in the file, and where they end. */
+interface Source { at: number; end: number; line: string }
+
+/** The blocks as Markdown lines, a table row's cells on one, each with where it sits in the file. */
+function bodyLines(html: string): Source[] {
+  const out: Source[] = [];
   let before: NoteBlock | null = null;
   for (const b of noteBlocks(html)) {
     const line = blockMarkdown(b, !!b.callout && before?.callout !== b.callout);
-    if (b.row !== -1 && before?.row === b.row) out.at(-1)!.line += line.slice(1);
-    else out.push({ at: b.start, line });
+    const last = out.at(-1);
+    if (last && b.row !== -1 && before?.row === b.row) {
+      last.line += line.slice(1);
+      last.end = b.end;
+    } else out.push({ at: b.start, end: b.end, line });
     before = b;
   }
   return out;
+}
+
+/** The Markdown a note stands for, and for each of its lines the file's lines it holds the words of, from 0. */
+export interface NoteSources {
+  text: string;
+  lines: [first: number, last: number][];
 }
 
 /**
@@ -349,7 +361,7 @@ function bodyLines(html: string): { at: number; line: string }[] {
  * leaves no room for that (its head and first words share a line, say) comes out packed,
  * a block to a line.
  */
-export function noteMarkdown(html: string): string {
+export function noteSources(html: string): NoteSources {
   const front = yamlLines(html);
   const body = bodyLines(html);
   const starts = [0];
@@ -358,18 +370,35 @@ export function noteMarkdown(html: string): string {
   const lastFront = Math.max(0, ...front.map((p) => lineOf(p.at)));
   const firstBody = body.length ? lineOf(body[0]!.at) : starts.length;
   const roomy = front.every((p) => lineOf(p.at) > 0) && firstBody - lastFront > 1;
-  if (front.length && !roomy) return `---\n${front.map((p) => p.line).join('\n')}\n---\n${body.map((b) => b.line).join('\n')}\n`;
-  const lines = starts.map(() => '');
-  const put = ({ at, line }: { at: number; line: string }) => {
-    const n = lineOf(at);
-    lines[n] = lines[n] ? `${lines[n]} ${line}` : line;
-  };
-  for (const p of front) lines[lineOf(p.at)] = lines[lineOf(p.at)] ? `${lines[lineOf(p.at)]}\n${p.line}` : p.line;
-  for (const b of body) put(b);
-  if (front.length) {
-    lines[0] = '---';
-    lines[firstBody - 1] = '---';
-    if (!body.length) lines.push(''); // the closing --- is only read as one with a line after it
+  const span = ({ at, end }: Source): [number, number] => [lineOf(at), lineOf(Math.max(at, end - 1))];
+  if (front.length && !roomy) {
+    const heads = front.map((p): [number, number] => [lineOf(p.at), lineOf(p.at)]);
+    return {
+      text: `---\n${front.map((p) => p.line).join('\n')}\n---\n${body.map((b) => b.line).join('\n')}\n`,
+      lines: [[0, 0], ...heads, [0, 0], ...body.map(span)],
+    };
   }
-  return lines.join('\n');
+  const out = starts.map((_, i) => ({ line: '', from: [i, i] as [number, number] }));
+  for (const p of front) {
+    const slot = out[lineOf(p.at)]!;
+    slot.line = slot.line ? `${slot.line}\n${p.line}` : p.line;
+  }
+  for (const b of body) {
+    const [first, last] = span(b);
+    const slot = out[first]!;
+    slot.line = slot.line ? `${slot.line} ${b.line}` : b.line;
+    slot.from = [first, Math.max(last, slot.from[1])];
+  }
+  if (front.length) {
+    out[0]!.line = '---';
+    out[firstBody - 1]!.line = '---';
+    if (!body.length) out.push({ line: '', from: [0, 0] }); // the closing --- is only read as one with a line after it
+  }
+  return {
+    text: out.map((slot) => slot.line).join('\n'),
+    // a slot holding two properties is two lines of the text
+    lines: out.flatMap((slot) => slot.line.split('\n').map(() => slot.from)),
+  };
 }
+
+export const noteMarkdown = (html: string): string => noteSources(html).text;

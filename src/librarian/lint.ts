@@ -37,6 +37,8 @@ export const TC2_MESSAGE = "TC2 nested CriticMarkup mark, INFORMATIONAL (the inn
 /** A file BD3 was asked to judge whose frontmatter will not parse: a check that could not run. */
 export const FM11_MESSAGE = 'FM11 frontmatter would not parse, so BD3 could not run:';
 const INFORMATIONAL = ['INFORMATIONAL'];
+/** The findings that depend on whose a line is: the voice rules, and LK1's "author bytes". */
+const OWNED_RULES = /: (?:BD[123]|LK1) /u;
 // A list item at any indent: a bullet, or `N.` / `N)`. Python's \d is any decimal digit.
 const LIST_ITEM = /^\s*(?:[-*+]|\p{Nd}+[.)])(?:\s|$)/u;
 /** Structural line openers that are not prose and cannot sit inside a paragraph. */
@@ -577,12 +579,16 @@ export function checkVault(notes: readonly Note[], options: VaultOptions = {}): 
   log.info(`lint: indexed ${notes.length} notes for link resolution`);
   const findings: string[] = [];
   for (const [relpath, text] of notes) {
-    const owned = protectedLines
-      && (startsWithAny(relpath, layout.librarianAuthoredDirs) || relpath === layout.indexPage)
-      ? protectedLines(relpath, text) : undefined;
-    findings.push(...checkNote(relpath, text, { index, protectedLines: owned, scheme, layout }));
-    findings.push(...checkGhostLinks(relpath, text, index, layout));
-    findings.push(...checkAliasLinks(relpath, text, index, { protectedLines: owned, layout }));
+    const judge = (owned?: Set<number>) => [
+      ...checkNote(relpath, text, { index, protectedLines: owned, scheme, layout }),
+      ...checkGhostLinks(relpath, text, index, layout),
+      ...checkAliasLinks(relpath, text, index, { protectedLines: owned, layout }),
+    ];
+    let found = judge();
+    // Proving ownership is slow, so it is asked only of a page it could change the findings of.
+    if (protectedLines && (startsWithAny(relpath, layout.librarianAuthoredDirs) || relpath === layout.indexPage)
+      && found.some((f) => OWNED_RULES.test(f))) found = judge(protectedLines(relpath, text));
+    findings.push(...found);
   }
   findings.push(...checkCollisions(index, layout));
   findings.push(...checkSpeakerLadder(notes, logText, scheme, layout));
