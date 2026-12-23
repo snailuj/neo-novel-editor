@@ -243,6 +243,25 @@ test('undo of a delete in a window that has not seen the other device split anot
   await stays(id, ACTIONS.split.gives);
 });
 
+// The merge's save finds words this window never saw and keeps them as a chapter of their own. That chapter is not the merge's doing.
+test('undo of a merge that met words this window had not seen, the book closed on the other device: the words go to Darlings', async () => {
+  const id = await openInBoth();
+  await a.page.evaluate(() => { refreshing = true; }); // a's window takes nothing in for now
+  await typeAfter(b, 'Bravo line', ' Unseen words.');
+  await expect.poll(() => onDisk(a.library, id)).toContain('Alpha line. Bravo line. Unseen words.');
+  await b.page.evaluate(() => backToShelf()); // else b's own window sets them aside
+  await ACTIONS.merge.by(a);
+  await a.page.evaluate(() => flushAllSaves());
+  await expect.poll(() => onPage(a)).toEqual(['Alpha line. Bravo line. Charlie line.', 'Alpha line. Bravo line. Unseen words.', 'Delta line.']);
+  await a.page.evaluate(() => structuralUndo());
+  expect(await darlingsOf(a)).toEqual(['Alpha line.\n\nBravo line. Unseen words.']); // before b's window can set them aside
+  await a.page.evaluate(() => { refreshing = false; });
+  await expect.poll(() => onDisk(b.library, id)).toEqual(BEFORE);
+  await b.page.evaluate((bookId) => openBook(bookId), id);
+  await stays(id, BEFORE);
+  for (const d of [a, b]) expect(await darlingsOf(d)).toEqual(['Alpha line.\n\nBravo line. Unseen words.']);
+});
+
 test('undo of a split after the other device wrote in the new chapter: its words go to Darlings, and the chapter goes from both', async () => {
   const id = await openInBoth();
   await ACTIONS.split.by(a);

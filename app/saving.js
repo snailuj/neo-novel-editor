@@ -377,6 +377,7 @@ function twinChapterTitle(title) {
 async function keepOtherDeviceVersion(bookId, chId, disk) {
   const twinId = 'ch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
   if (book && book.id === bookId) {
+    sealUndo(undoStack[undoStack.length - 1]); // this chapter is no part of the last action: undoing that sets its words aside
     const idx = book.chapterOrder.indexOf(chId);
     book.chapterOrder.splice(idx < 0 ? book.chapterOrder.length : idx + 1, 0, twinId);
     book.chapterTitles = book.chapterTitles || {};
