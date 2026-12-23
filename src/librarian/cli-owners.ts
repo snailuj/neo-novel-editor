@@ -3,8 +3,9 @@
 // uncommitted line has nobody's protection. `> [!human]` markers protect as well. A git
 // failure is an error: falling back to the markers alone would report the author's lines.
 import path from 'node:path';
-import { afterConversion, converted, type ConvertedPages, convertedPages, parseLinePorcelain, RECORD, type Traced } from './blame-text.ts';
+import { afterConversion, converted, type ConvertedPages, parseLinePorcelain, RECORD, type Traced } from './blame-text.ts';
 import { git } from './cli-git.ts';
+import { readConversion } from './cli-history.ts';
 import { bodyOffset, split } from './frontmatter.ts';
 import { noteSources } from './html-note.ts';
 import { getLogger } from './log.ts';
@@ -50,8 +51,7 @@ function conversions(root: string): (lines: readonly Traced[]) => ReturnType<typ
     wrote ??= new Set(git(root, 'log', '--format=%H', '--', RECORD).split('\n'));
     for (const { commit } of lines) {
       if (!wrote.has(commit) || read.has(commit)) continue;
-      read.set(commit, convertedPages(git(root, 'show', `${commit}:${RECORD}`),
-        git(root, 'ls-tree', '-r', '-z', '--name-only', `${commit}^`)));
+      read.set(commit, readConversion(root, commit, git(root, 'ls-tree', '-r', '-z', '--name-only', `${commit}^`)));
     }
     return converted(read);
   };

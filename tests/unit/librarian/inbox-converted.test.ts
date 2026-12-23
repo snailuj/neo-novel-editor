@@ -1,0 +1,105 @@
+// Rule: a commit that converted a note is not an event in that note's life, and the note's
+// history goes on in the file it came from. All names and words are made up.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { type TestContext, test } from 'node:test';
+import { main } from '../../../src/librarian/cli.ts';
+import { isolateGitConfig, tempDir } from '../git-support.ts';
+
+const RECORD = '_meta/infra/docs/ownership/html-conversion.jsonl';
+const LIBRARIAN = 'Crispus';
+const html = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>A note</title>\n<body>\n${body}\n</body>\n`;
+/** A minute or so before now: well inside the quiet window. */
+const justNow = () => new Date(Math.floor(Date.now() / 1000 - 60) * 1000).toISOString().replace('.000', '');
+const LONG_AGO = '2026-01-02T03:04:05Z';
+
+function vault(t: TestContext) {
+  isolateGitConfig(t, null);
+  const root = tempDir(t, 'inbox-converted-');
+  const git = (args: string[], who = 'Ann', at = LONG_AGO) => execFileSync('git', ['-C', root, ...args], {
+    encoding: 'utf8', stdio: 'pipe',
+    env: {
+      ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at, GIT_AUTHOR_NAME: who, GIT_COMMITTER_NAME: who,
+      GIT_AUTHOR_EMAIL: `${who.toLowerCase()}@example.com`, GIT_COMMITTER_EMAIL: `${who.toLowerCase()}@example.com`,
+    },
+  });
+  const write = (rel: string, text: string) => {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  };
+  const commit = (who?: string, at?: string) => {
+    git(['add', '-A']);
+    git(['commit', '-qm', 'words'], who, at);
+  };
+  /** As a converter does it: each X.md gone, X.html there, and the record replaced by this commit's rows. */
+  const convert = (notes: string[], at = justNow()) => {
+    const rows = notes.map((from) => {
+      const page = from.replace(/\.md$/, '.html');
+      rmSync(path.join(root, from));
+      write(page, html(`<p>Words of ${from}.</p>`));
+      return JSON.stringify({ path: page, from, owners: [[5, 5, 'Ann']] });
+    });
+    write(RECORD, `${rows.join('\n')}\n`);
+    commit(LIBRARIAN, at);
+  };
+  const run = (...argv: string[]) => {
+    let out = '';
+    let err = '';
+    const code = main([...argv, '--vault', root], { stdout: (s) => { out += s; }, stderr: (s) => { err += s; }, env: {}, cwd: root });
+    return { code, out, err };
+  };
+  const rows = () => {
+    const got = run('inbox', 'status', '--json');
+    assert.equal(got.code, 0, got.err);
+    return Object.fromEntries((JSON.parse(got.out) as { path: string; state: string; last_commit: string }[]).map((r) => [r.path, [r.state, r.last_commit]]));
+  };
+  git(['init', '-q']);
+  return { root, git, write, commit, convert, run, rows };
+}
+
+test('a conversion is no edit: each note keeps the clock of the file it came from', (t) => {
+  const v = vault(t);
+  for (const name of ['Tide', 'Buoy', 'Rope']) v.write(`inbox/${name}.md`, `The ${name}.\n`);
+  v.commit();
+  const at = justNow();
+  // the same commit mends a link in a note it does not convert, which is an edit of that one
+  v.write('inbox/Rope.md', 'The Rope, mended.\n');
+  v.convert(['inbox/Tide.md'], at);
+  // a later conversion replaces the record with its own rows
+  v.convert(['inbox/Buoy.md'], at);
+  assert.deepEqual(v.rows(), {
+    'inbox/Buoy.html': ['ready', LONG_AGO], 'inbox/Rope.md': ['settling', at], 'inbox/Tide.html': ['ready', LONG_AGO],
+  });
+});
+
+test('a later commit on the page is an edit', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.md', 'The tide.\n');
+  v.commit();
+  v.convert(['inbox/Tide.md']);
+  const at = justNow();
+  v.write('inbox/Tide.html', html('<p>More on the tide.</p>'));
+  v.commit('Ann', at);
+  assert.deepEqual(v.rows(), { 'inbox/Tide.html': ['settling', at] });
+});
+
+test('a new note under the old name is not the converted note going on', (t) => {
+  const v = vault(t);
+  v.write('inbox/Untitled.md', 'First.\n');
+  v.commit();
+  v.convert(['inbox/Untitled.md']);
+  const at = justNow();
+  v.write('inbox/Untitled.md', 'Second.\n');
+  v.commit('Ann', at);
+  assert.deepEqual(v.rows(), { 'inbox/Untitled.html': ['ready', LONG_AGO], 'inbox/Untitled.md': ['settling', at] });
+});
+
+test('a record in the very first commit converted nothing', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.html', html('<p>The tide.</p>'));
+  v.write(RECORD, `${JSON.stringify({ path: 'inbox/Tide.html', from: 'inbox/Tide.md', owners: [] })}\n`);
+  v.commit();
+  assert.deepEqual(v.rows(), { 'inbox/Tide.html': ['ready', LONG_AGO] });
+});

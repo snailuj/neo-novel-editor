@@ -51,7 +51,8 @@ export function parseLinePorcelain(text: string, librarianEmail: string): Traced
 /** One line of JSON for each page: {"path", "from", "owners": [[first line, last line, owner, ...], ...]}. */
 export const RECORD = '_meta/infra/docs/ownership/html-conversion.jsonl';
 
-export type ConvertedPages = Map<string, [first: number, last: number, owner: string][]>;
+/** Each page a commit converted: the file it came from, and the record's owners of its lines. */
+export type ConvertedPages = Map<string, { from: string; owners: [first: number, last: number, owner: string][] }>;
 
 /**
  * The pages one commit converted, from its record and the names in its parent
@@ -63,7 +64,7 @@ export function convertedPages(record: string, parentTree: string): ConvertedPag
   for (const row of record.split('\n')) {
     if (!row.trim()) continue;
     const { path, from, owners } = JSON.parse(row) as { path: string; from: string; owners: [number, number, string][] };
-    if (!there.has(path) && there.has(from)) pages.set(path, owners);
+    if (!there.has(path) && there.has(from)) pages.set(path, { from, owners });
   }
   return pages;
 }
@@ -72,7 +73,7 @@ export function convertedPages(record: string, parentTree: string): ConvertedPag
 export type Converted = (commit: string, file: string, line: number) => string | undefined;
 
 export function converted(byCommit: ReadonlyMap<string, ConvertedPages>): Converted {
-  return (commit, file, line) => byCommit.get(commit)?.get(file)?.find(([first, last]) => first <= line && line <= last)?.[2];
+  return (commit, file, line) => byCommit.get(commit)?.get(file)?.owners.find(([first, last]) => first <= line && line <= last)?.[2];
 }
 
 /** Blame's lines, each that the librarian's converting commit wrote given back to whoever the record names. */

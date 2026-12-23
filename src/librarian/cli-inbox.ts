@@ -6,6 +6,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import path from 'node:path';
 import { type Filing, DERIVED, carryOut, commandFor, cutShort, drawUp } from './cli-filing.ts';
 import { git } from './cli-git.ts';
+import { lastCommitTimes } from './cli-history.ts';
 import { fileSha, loadManifest } from './cli-manifest.ts';
 import type { Command, Context } from './command.ts';
 import * as clock from './inbox/clock.ts';
@@ -35,18 +36,6 @@ function filesUnder(root: string, dir = ''): string[] {
     if (entry.isDirectory()) return filesUnder(root, rel);
     return isFile(path.join(root, rel)) ? [rel] : [];
   });
-}
-
-/** Committer time of the newest commit touching each inbox path: the first time a path is seen, newest first. */
-function lastCommitTimes(root: string): Map<string, number> {
-  const times = new Map<string, number>();
-  let current = 0;
-  for (const token of git(root, 'log', '-z', '--format=@@%ct', '--name-only', '--no-renames', '--', clock.INBOX).split('\0')) {
-    const name = token.replace(/^\n/, '');
-    if (/^@@\d+$/.test(name)) current = Number(name.slice(2));
-    else if (name && !times.has(name)) times.set(name, current);
-  }
-  return times;
 }
 
 /** The paths under `under` with uncommitted or untracked bytes. */
@@ -110,7 +99,7 @@ function noteText(root: string, rel: string): string {
 function statusRows(root: string, quietHours: number, now: Date): clock.Row[] {
   const media: facts.MediaProbe = { isFile, size: (f) => statSync(f).size, sha: (f) => mediaSha(root, f) };
   return clock.statusRows(filesUnder(root, 'inbox').sort(), {
-    now, quietHours, committed: lastCommitTimes(root), dirty: dirtyPaths(root, clock.INBOX), decisions: decisions(root),
+    now, quietHours, committed: lastCommitTimes(root, clock.INBOX), dirty: dirtyPaths(root, clock.INBOX), decisions: decisions(root),
   }, {
     text: (rel) => noteText(root, rel),
     sha: (rel) => fileSha(path.join(root, rel)),

@@ -1,0 +1,61 @@
+// What git's log says happened to a note. A commit that converted a note from Markdown to
+// HTML is not an event in that note's life: its history goes on in the file it came from.
+// Which commit converted what is read from the record that commit wrote, never guessed
+// from names, and a later conversion replaces the record, so it is read at each commit.
+import { existsSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { type ConvertedPages, convertedPages, RECORD } from './blame-text.ts';
+import { git } from './cli-git.ts';
+
+export interface Logged {
+  /** The commit's line, as `format` prints it. */
+  head: string;
+  /** What it changed: the status, then the names, the one the commit left last. */
+  changes: [status: string, ...names: string[]][];
+}
+
+/** `git log --name-status`, read from its NUL-separated form. */
+export function logged(root: string, format: string, ...rest: string[]): Logged[] {
+  const tokens = git(root, 'log', '-z', `--format=@@${format}`, '--name-status', ...rest).split('\0');
+  const commits: Logged[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!.replace(/^\n/, '');
+    if (token.startsWith('@@')) commits.push({ head: token.slice(2), changes: [] });
+    else if (token) {
+      // a rename or a copy names the file it came from too
+      const names = /^[RC]/.test(token) ? 2 : 1;
+      commits.at(-1)!.changes.push([token, ...tokens.slice(i + 1, i + 1 + names)]);
+      i += names;
+    }
+  }
+  return commits;
+}
+
+/** The pages `commit` converted, by the record it wrote and `there`, the names its parent held. */
+export function readConversion(root: string, commit: string, there: string): ConvertedPages {
+  return convertedPages(git(root, 'show', `${commit}:${RECORD}`), there);
+}
+
+const isFileNow = (root: string, rel: string) => existsSync(path.join(root, rel)) && statSync(path.join(root, rel)).isFile();
+
+/** Committer time of the newest commit that touched each note under `dir`: the first time a name is seen, newest first. */
+export function lastCommitTimes(root: string, dir: string): Map<string, number> {
+  const times = new Map<string, number>();
+  const cameFrom = new Map<string, { from: string; commit: string }>();
+  for (const { head, changes } of logged(root, '%H %ct', '--no-renames', '--', dir, RECORD)) {
+    const [commit, time] = head.split(' ') as [string, string];
+    // what the commit did not add was there before it, so one reading of the record is enough
+    const pages: ConvertedPages = changes.some(([status, name]) => name === RECORD && status !== 'D')
+      ? readConversion(root, commit, changes.filter(([status]) => status !== 'A').map(([, name]) => name).join('\0'))
+      : new Map();
+    const converting = new Set([...pages].flatMap(([page, { from }]) => [page, from]));
+    for (const [, name] of changes) if (!times.has(name!) && !converting.has(name!)) times.set(name!, Number(time));
+    for (const [page, { from }] of pages) if (!cameFrom.has(page)) cameFrom.set(page, { from, commit });
+  }
+  for (const [page, { from, commit }] of cameFrom) {
+    // a file at the old name now is another note: only what went before the conversion is this one's
+    const before = isFileNow(root, from) ? Number(git(root, 'log', '-1', '--format=%ct', `${commit}^`, '--', from)) : times.get(from);
+    if (before !== undefined && before > (times.get(page) ?? 0)) times.set(page, before);
+  }
+  return times;
+}
