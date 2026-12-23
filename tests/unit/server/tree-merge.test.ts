@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
 import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
+import { newMark } from '../../../src/hoard/marks/model.ts';
 import { openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor, startServer } from './support.ts';
 
@@ -139,6 +140,16 @@ test('comments a device made while a clash added suggestions are all kept, a pag
     assert.deepEqual(marksOnDisk(h).map((m) => m.id.replace(/^m-merge-.*/, 'suggestion')), [...(first ? [] : ['c-first']), 'suggestion', 'c-mine']);
     await tree.close();
   }
+});
+
+test('a sidecar sent as a file does not add again the comment its queued op made on the server', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  const make = (...ids: string[]) => Buffer.from(JSON.stringify({ version: 1, marks: ids.map((id) => newMark({ id, kind: 'comment', who: 'author', at: '2026-12-24T10:00:00.000Z', body: id === 'm-other' ? 'Else?' : 'Why?', anchor: { exact: 'One.', prefix: '', suffix: '', pIdx: 0, off: 0, commit: null } })) }));
+  await tree.put(MARKS, make('m-server'), NEW);
+  await tree.put(MARKS, make('m-local', 'm-other'), { ...NEW, saveId: 'a' });
+  assert.deepEqual(marksOnDisk(h).map((m) => m.id), ['m-server', 'm-other']);
+  await tree.close();
 });
 
 test('a value of book.json both sides changed keeps the server\'s, and the report holds the offline one', async (t) => {

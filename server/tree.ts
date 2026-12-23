@@ -10,8 +10,8 @@ import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { BOOK_RULES } from './merge/book.ts';
 import { mergeHtml } from './merge/html.ts';
-import { mergeJsonText } from './merge/json.ts';
-import { addSuggestions, isMarksPath, marksPathFor, NO_MARKS } from './merge/marks.ts';
+import { mergeJsonText, type MergeOptions } from './merge/json.ts';
+import { addSuggestions, isMarksPath, joinRepeats, marksPathFor, NO_MARKS } from './merge/marks.ts';
 import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { openSaves } from './saves.ts';
@@ -295,7 +295,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         kept = merged.suggestions.map((s, i) => ({ kind: 'suggestion', marks: marksPath, id: added.ids[i], pIdx: s.pIdx }));
       }
     } else {
-      const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : {});
+      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: joinRepeats } : {};
+      const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), how);
       if (merged === null) throw refuse('both sides changed one value');
       bytes = Buffer.from(merged.text, 'utf8');
       kept = merged.kept;

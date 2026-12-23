@@ -52,6 +52,8 @@ export interface MergeOptions {
   rules?: ReadonlyMap<string, Rule>;
   /** On a clash the server's value stands and the offline one goes in `kept`, instead of no merge at all. */
   serverStands?: boolean;
+  /** Runs on the three parsed values, base, server and offline, before they are merged. */
+  prepare?: (sides: [Json, Json, Json]) => [Json, Json, Json];
 }
 interface Run { rules: ReadonlyMap<string, Rule>; serverStands: boolean; kept: Kept[] }
 
@@ -92,11 +94,12 @@ function mergeValue(b: Json | undefined, s: Json | undefined, o: Json | undefine
  * Merges three JSON texts, laid out as the server's copy is; null when the two sides clash or
  * one of the texts does not parse. `kept` holds each offline value that is not in the result.
  */
-export function mergeJsonText(base: string, server: string, offline: string, { rules = NO_RULES, serverStands = false }: MergeOptions = {}): { text: string; kept: Kept[] } | null {
+export function mergeJsonText(base: string, server: string, offline: string, { rules = NO_RULES, serverStands = false, prepare = (sides) => sides }: MergeOptions = {}): { text: string; kept: Kept[] } | null {
   const run: Run = { rules, serverStands, kept: [] };
   let value: Json | undefined;
   try {
-    value = mergeValue(JSON.parse(base), JSON.parse(server), JSON.parse(offline), run, []);
+    const [b, s, o] = prepare([JSON.parse(base), JSON.parse(server), JSON.parse(offline)]);
+    value = mergeValue(b, s, o, run, []);
   } catch (e) {
     if (e instanceof Clash || e instanceof SyntaxError) return null;
     throw e;
