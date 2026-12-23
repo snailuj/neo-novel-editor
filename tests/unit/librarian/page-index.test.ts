@@ -139,6 +139,7 @@ test('notes skip dot-directories, derived output and the test fixture tree', () 
   assert.ok(!includeNote('_meta/infra/tools/tests/fixtures/f/lore/X.md', HOARD_LAYOUT));
   assert.ok(!includeNote('_meta/infra/derived/x.md', HOARD_LAYOUT));
   assert.ok(!includeNote('lore/x.canvas', HOARD_LAYOUT));
+  assert.ok(!includeNote('_meta/tool/node_modules/pkg/README.md', HOARD_LAYOUT)); // an installed package's own
 });
 
 test('attachments are the non-markdown files of the librarian zones, dotfiles left out', () => {
@@ -147,6 +148,7 @@ test('attachments are the non-markdown files of the librarian zones, dotfiles le
   assert.ok(!includeAttachment('sources/note.md', HOARD_LAYOUT));
   assert.ok(!includeAttachment('_meta/x.png', HOARD_LAYOUT));
   assert.ok(!includeAttachment('lore/.cache/x.png', HOARD_LAYOUT));
+  assert.ok(!includeAttachment('writing/node_modules/pkg/x.png', HOARD_LAYOUT));
 });
 
 test("an inline citation's target survives a table-escaped pipe", () => {

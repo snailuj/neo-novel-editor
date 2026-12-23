@@ -3,6 +3,7 @@
 // everything in place and changes nothing.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { TREES } from '../pages/identity.ts';
 import { commitAll, type Committed, type Identity } from './commit.ts';
 import { repoState } from './repo.ts';
 import type { Git } from './runner.ts';
@@ -26,13 +27,12 @@ export const IGNORED = [
 
 /**
  * The attribute lines: diff and merge a paragraph per line, never touch line ends, for a
- * book's chapters and for every page of either tree (at any depth). Each line is added
+ * book's chapters and for every page of every tree (at any depth). Each line is added
  * to .gitattributes on its own, so a library started before pages gets the page lines.
  */
 export const ATTRIBUTE_LINES: readonly string[] = [
   'book-*/chapters/*.html diff=neochapter merge=neochapter -text',
-  'wiki/**/*.html diff=neochapter merge=neochapter -text',
-  'sources/**/*.html diff=neochapter merge=neochapter -text',
+  ...TREES.map((tree) => `${tree}/**/*.html diff=neochapter merge=neochapter -text`),
 ];
 
 /** The lines as a file's text, without the final newline: the attributes file blame names. */

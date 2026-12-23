@@ -18,6 +18,7 @@
 // The ids are set as attributes after the browser's edit, which the undo stack does not
 // record, so after an undo or redo they are worked out again from the lines as they are.
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
+import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -175,7 +176,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.before(mode);
 
   const lines = () => [...body.querySelectorAll<HTMLElement>(':scope > p')];
-  const editable = () => !!o.page() && !o.cannotWrite();
+  // an ordinary HTML note has an editor of its own (note-edit.ts)
+  const isNote = () => isHtmlNote(o.page()?.html ?? '');
+  const editable = () => !!o.page() && !o.cannotWrite() && !isNote();
   const suggesting = () => {
     const page = o.page();
     return !!page && o.isLibrarians(page.id) && !direct.has(page.id);
@@ -192,7 +195,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     const on = editable();
     body.contentEditable = on ? 'true' : 'false';
     body.setAttribute('aria-label', on ? 'Page text, editable' : 'Page text');
-    if (!on && body.contains(document.activeElement)) pane.wide(false);
+    if (!on && !isNote() && body.contains(document.activeElement)) pane.wide(false);
     mode.hidden = !on || !page || !o.isLibrarians(page.id);
     if (mode.hidden || !page) return;
     const isDirect = direct.has(page.id);
@@ -482,7 +485,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   body.addEventListener('keydown', () => { if (editable()) pane.wide(true); });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   pane.root.addEventListener('focusout', (e) => {
-    if (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget)) pane.wide(false);
+    if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
   });
   window.addEventListener('blur', () => { if (timer) flush(); });
 

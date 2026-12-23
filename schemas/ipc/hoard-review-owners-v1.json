@@ -12,11 +12,11 @@
       "description": "Page ids, <tree>/<path>, to be asked about.",
       "type": "array",
       "maxItems": 10000,
-      "items": { "type": "string", "pattern": "^(wiki|sources)/.+$" }
+      "items": { "type": "string", "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+$" }
     },
     "tree": {
       "description": "Every librarian page in this tree.",
-      "enum": ["wiki", "sources"]
+      "enum": ["wiki", "lore", "projects", "sources", "writing", "inbox"]
     }
   }
 }

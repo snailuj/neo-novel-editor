@@ -3,6 +3,8 @@
 // writer asks: Plugins > Run Ripple, Plugins > Ripple This Page, or a button here.
 // The section is drawn when it is shown or after a run, never while the writer types.
 // A proposal's buttons stay hidden until its card is hovered or holds the focus.
+// Below them are the notes that have suggestions typed in their text (typed-notes.ts).
+import { startTypedNotes } from './typed-notes.ts';
 
 interface Overview {
   packets: string;
@@ -52,6 +54,8 @@ export async function rippleThisPage(neo: Pick<NeoApiV4, 'invoke'>, currentPage:
 export function startRipple(neo: NeoApiV4, o: {
   /** The id of the page open in the side pane, or null when none is (a chapter of a book is no page). */
   currentPage: () => string | null;
+  /** A note opened in the side pane at its first typed suggestion. */
+  openNote: (id: string) => Promise<void>;
 }) {
   const pane = neo.addPane({ id: 'ripple', title: 'Ripple', side: true });
   const root = pane.element;
@@ -65,7 +69,12 @@ export function startRipple(neo: NeoApiV4, o: {
   const alert = el('p', 'hoard-alert');
   alert.setAttribute('role', 'alert');
   const list = el('div', 'hoard-ripple-list');
-  root.append(head, status, alert, list);
+  // the section says nothing waits only while no note has suggestions either
+  const nothing = el('p', 'hoard-wiki-empty');
+  const typed = startTypedNotes(neo, { open: o.openNote, drawn: () => showNothing() });
+  const showNothing = () => { nothing.hidden = !!list.childElementCount || !typed.element.hidden || !nothing.textContent; };
+  nothing.hidden = true;
+  root.append(head, status, alert, list, nothing, typed.element);
 
   let busy = false;
   const say = (text: string, bad = false) => {
@@ -104,6 +113,7 @@ export function startRipple(neo: NeoApiV4, o: {
   };
 
   const draw = async () => {
+    typed.draw();
     let view: Overview;
     try {
       view = await neo.invoke('ripple.overview') as Overview;
@@ -133,11 +143,10 @@ export function startRipple(neo: NeoApiV4, o: {
       list.append(el('h4', 'hoard-ripple-group', `Set aside (${deferred.length})`));
       for (const p of deferred) list.append(card(p));
     }
-    if (!waiting.length && !proposed.length && !deferred.length) {
-      list.append(el('p', 'hoard-wiki-empty', view.applied || view.rejected
-        ? `Nothing waits. ${view.applied} applied and ${view.rejected} rejected so far.`
-        : 'Nothing waits. Run Ripple after importing or changing pages, or use Ripple This Page.'));
-    }
+    nothing.textContent = view.applied || view.rejected
+      ? `Nothing waits. ${view.applied} applied and ${view.rejected} rejected so far.`
+      : 'Nothing waits. Run Ripple after importing or changing pages, or use Ripple This Page.';
+    showNothing();
   };
 
   const decide = async (id: string, decision: 'apply' | 'reject' | 'defer') => {
@@ -192,5 +201,5 @@ export function startRipple(neo: NeoApiV4, o: {
   neo.addCommand('ripple-page', ripplePage);
   neo.on('book-open', () => draw());
 
-  return { run, ripplePage, draw, decide };
+  return { run, ripplePage, draw, drawNotes: typed.draw, decide };
 }
