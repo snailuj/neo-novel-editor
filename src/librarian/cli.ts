@@ -8,7 +8,7 @@
 // JSON lines. Exit: 0 clean, 1 findings, 2 usage, 3 error (and check's 2 for a changed
 // source). HOARD_TIMING=1 times each command on stderr.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
@@ -26,7 +26,7 @@ import { type LogRecord, getLogger, setLogSink } from './log.ts';
 import * as mf from './manifest.ts';
 import * as quotes from './quotes.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Scheme, schemeFrom } from './scheme.ts';
-import { readText, readVault } from './vault-fs.ts';
+import { readLog, readText, readVault } from './vault-fs.ts';
 
 export type { Io } from './command.ts';
 
@@ -47,7 +47,7 @@ const processIo: Io = {
 const SPECS: Record<string, Spec> = {
   lint: { values: ['--librarian'] },
   dangling: { values: ['--match'] },
-  quotes: {},
+  quotes: { values: ['--librarian'] },
   verify: {},
   duplicates: {},
   check: { values: ['--src', '--src-file'], required: ['--src'] },
@@ -141,8 +141,7 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
     case 'lint': {
       const findings = timed('lint', () => {
         const { notes, attachments } = readVault(root, layout);
-        const logFile = path.join(root, layout.logPath);
-        const logText = existsSync(logFile) ? readText(logFile) : '';
+        const logText = readLog(root, layout);
         const protectedLines = blameOwnership(root, args.values.get('--librarian'));
         return lint.checkVault(notes, { attachments, scheme, layout, logText, protectedLines });
       });
@@ -162,7 +161,8 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
       return items.some((d) => d.near) ? 1 : 0;
     }
     case 'quotes': {
-      const findings = timed('quotes', () => quotes.checkVault(readVault(root, layout).notes, { layout }));
+      const protectedLines = blameOwnership(root, args.values.get('--librarian'));
+      const findings = timed('quotes', () => quotes.checkVault(readVault(root, layout).notes, { layout, protectedLines }));
       findings.forEach(print);
       return quotes.fails(findings) ? 1 : 0;
     }
@@ -232,6 +232,7 @@ export function main(argv: readonly string[], io: Io = processIo): number {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+// Node gives this file's real path, so the path it was run by is followed through any link too.
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.exitCode = main(process.argv.slice(2));
 }

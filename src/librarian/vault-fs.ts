@@ -28,6 +28,14 @@ export function readText(file: string): string {
   return decodeText(readFileSync(file));
 }
 
+/** The whole operation log: the log file, then every line still waiting in a file of its own. */
+export function readLog(root: string, layout: Layout): string {
+  const dir = path.join(root, layout.logDir);
+  const waiting = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.md')).sort() : [];
+  return [path.join(root, layout.logPath), ...waiting.map((name) => path.join(dir, name))]
+    .filter((file) => existsSync(file)).map(readText).join('\n');
+}
+
 /** A file's text exactly as it is, line ends included, for one that is to be written back. */
 export function readExact(file: string): string {
   return UTF8.decode(readFileSync(file));

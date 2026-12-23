@@ -24,4 +24,5 @@ export const LIBRARY_LAYOUT: Layout = Object.freeze({
   indexPage: '.neo/none.md',
   manifestPath: '.neo/manifest.jsonl',
   logPath: '.neo/none.md',
+  logDir: '.neo/none/',
 }) as Layout;

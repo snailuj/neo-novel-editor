@@ -10,10 +10,14 @@
 // same writer as a patch of blocks, as the writer's, and then handed to the librarian to
 // read (saved); on the librarian's pages it opens the suggest composer here.
 //
+// Suggestions typed in an ordinary HTML note itself are another thing: they are the note's
+// text, and have cards of their own above these (typed-cards.ts).
+//
 // The lines are the pane's own, so the marks are drawn with CSS highlights of the
 // plugin's own (hoard-pane-*), not the host's, which mark the open book only. Nothing
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
+import type { Settled } from '../../librarian/typed-marks.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -23,6 +27,8 @@ import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import { anchorAt, anchorPoint } from './anchor.ts';
 import { isSuggestion } from './model.ts';
+import { changeNote } from './note-change.ts';
+import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
@@ -88,7 +94,7 @@ function pointIn(lines: Element[], node: Node, offset: number): { pIdx: number; 
   return { pIdx, off: before.toString().length };
 }
 
-export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Pages; saved?: (change: PageSaved) => void }) {
+export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
   let page: ShownPage | null = null;
   let marks: Mark[] = [];
   let unreadable = false;
@@ -376,6 +382,12 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
       written = from === to ? { ok: true } : await edit(id, from, to, 'author');
     }
     if (!written.ok) return { why: refusal(written) };
+    wrote(id, from, to);
+    return { html: to };
+  }
+
+  // The note's file has just gone from one text to the other, as the writer's.
+  function wrote(id: string, from: string, to: string) {
     if (page?.id === id && page.html !== to) {
       page.html = to;
       // its comments and suggestions are placed by the lines as they now read
@@ -383,8 +395,30 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
       redraw();
     }
     if (from !== to) o.saved?.({ page: id, before: from, after: to });
-    return { html: to };
   }
+
+  // A suggestion typed in an ordinary HTML note settled or put back, as the writer's.
+  async function changeTyped(id: string, shown: string, change: (html: string) => Settled): Promise<TypedChange> {
+    const why = cannotWrite();
+    if (why) return { why, moved: false };
+    const done = await changeNote<Written>({
+      read: async () => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null,
+      write: (before, after) => edit(id, before, after, 'author'),
+    }, shown, change);
+    if ('to' in done) wrote(id, done.from, done.to);
+    if (!('unwritten' in done)) return done;
+    const { moved, unwritten } = done;
+    if (!unwritten || unwritten.ok) return { moved, why: REFUSED.missing! };
+    return { moved, why: unwritten.reason === 'stale' ? 'the note was being changed somewhere else at the same time' : refusal(unwritten) };
+  }
+
+  const typed = startTypedCards(neo, pane, {
+    page: () => page,
+    editing: () => notes.editing(),
+    change: changeTyped,
+    changed: () => o.typedChanged?.(),
+  });
+  section.prepend(typed.element);
 
   const flow = reviewFlow(neo, o.pages, {
     bookId: () => null,
@@ -588,6 +622,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     changed: (on) => {
       addButton.hidden = on;
       suggestButton.hidden = on || !page || !librarians.has(page.id);
+      typed.draw();
       if (on) stopComposing();
     },
     tell: (text) => { status.textContent = text; },
@@ -599,6 +634,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (librarians.delete(from)) librarians.add(to);
     editing.renamed(from, to);
     notes.renamed(from, to);
+    typed.renamed(from, to);
     if (page?.id === from) page.id = to;
   });
 
@@ -609,6 +645,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (!samePage) ownerKnown = false;
     editing.shown();
     notes.shown();
+    typed.shown();
     stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
@@ -628,7 +665,9 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     /** What was typed in the page, saved now. */
     flush: async () => { await editing.flush(); await notes.flush(); },
     reload: load,
+    /** A note opened with the focus on the first suggestion typed in it. */
+    openSuggestions: typed.openAt,
     /** For tests and the console. */
-    state: () => structuredClone({ page: page && { id: page.id }, marks, stale: drawn?.stale ?? [], editing: editing.state(), note: notes.state() }),
+    state: () => structuredClone({ page: page && { id: page.id }, marks, stale: drawn?.stale ?? [], editing: editing.state(), note: notes.state(), typed: typed.state() }),
   };
 }

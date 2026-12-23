@@ -9,6 +9,8 @@
 // (wiki/pane-tree.ts) lists the stored pages to open, make, rename and move; the trail
 // follows a rename.
 //
+// Suggestions typed in an ordinary HTML note are drawn as suggestions (marks/typed-lines.ts).
+//
 // The pane reads a page through the main half, from its file, so it shows the page as last
 // saved, kept to its paragraphs, their wiki classes and NEO's inline formatting
 // (pageBlocks). A real link or image on the page is a locked chip in the text, kept as
@@ -17,6 +19,7 @@
 // It never takes the focus from the manuscript: only a click or a key inside the pane moves
 // the focus, and then it stays in the pane.
 import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
+import { drawTyped } from '../marks/typed-lines.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { PageHistory } from './history.ts';
 import { linksIn } from './links.ts';
@@ -275,7 +278,7 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     resolver = pages;
     title.textContent = page.title;
     CSS.highlights?.delete(FOUND);
-    body.replaceChildren(...[...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
+    const lines = [...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
       const line = el('p', 'hoard-wiki-line');
       for (const name of source.classList) if (BLOCK_CLASS.test(name)) line.classList.add(name);
       for (const key of BLOCK_DATA) {
@@ -284,7 +287,9 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
       }
       copyInline(source, line, pages, line.classList.contains('wiki-code'));
       return line;
-    }));
+    });
+    if (isHtmlNote(page.html)) drawTyped(lines, page.html);
+    body.replaceChildren(...lines);
   };
 
   // Shows the trail's current page, once it has read; a later request wins.

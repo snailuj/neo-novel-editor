@@ -22,13 +22,13 @@ function host(library: string) {
   return { fake: fake as unknown as NeoMainHost, call, handlers, logs };
 }
 
-test('the five channels list, read, write, create and rename pages', async (t) => {
+test('the channels list, read, write, create and rename pages, and list the notes with typed suggestions', async (t) => {
   const { library, put, get } = pagesLibrary(t);
   put('wiki/Tide.html', '<p>one</p>');
   put('sources/Notes.html', '<p>[[Tide]]</p>');
   const h = host(library);
   startPages(h.fake, undefined);
-  assert.deepEqual([...h.handlers.keys()].sort(), ['pages.create', 'pages.list', 'pages.read', 'pages.rename', 'pages.write']);
+  assert.deepEqual([...h.handlers.keys()].sort(), ['pages.create', 'pages.list', 'pages.read', 'pages.rename', 'pages.typed', 'pages.write']);
 
   const listed = (await h.call('pages.list')) as { id: string }[];
   assert.deepEqual(listed.map((p) => p.id), ['sources/Notes.html', 'wiki/Tide.html']);
@@ -41,6 +41,9 @@ test('the five channels list, read, write, create and rename pages', async (t) =
   assert.equal(renamed.id, 'wiki/Surf.html');
   assert.equal(renamed.rewrittenFiles, 1);
   assert.equal(get('sources/Notes.html'), '<p>[[Surf]]</p>');
+  assert.deepEqual(await h.call('pages.typed'), []);
+  put('lore/Quay.html', '<!doctype html>\n<p>{++a++}</p>\n');
+  assert.deepEqual(await h.call('pages.typed'), [{ id: 'lore/Quay.html', title: 'Quay', count: 1 }]);
 });
 
 test('a malformed request is rejected before the store sees it', async (t) => {

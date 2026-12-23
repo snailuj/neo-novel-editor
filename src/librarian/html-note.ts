@@ -61,8 +61,11 @@ export interface NoteBlock {
   row: number;
 }
 
-// Attribute values are read as values, so a > inside one does not end the tag.
-const TAG = /<!--[\s\S]*?(?:-->|$)|<!doctype[^>]*>|<(\/?)([a-z][a-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+// Attribute values are read as values, so a > inside one does not end the tag, nor does a
+// quote inside an unquoted one (title=it's) open another. That value is taken whole, by
+// the lookahead, so a tag with no end is not tried again at each of its `=`. As in a
+// browser, `<!` and `<?` open a comment that ends at the next `>`, or with the file.
+const TAG = /<!--[\s\S]*?(?:-->|$)|<[!?][^>]*(?:>|$)|<(\/?)([a-z][a-z0-9-]*)((?:[^>"'=]|"[^"]*"|'[^']*'|=(?=(?<bare>\s*[^\s"'>][^\s>]*)?)\k<bare>)*)>/gi;
 const BLOCK = new Set(['html', 'head', 'body', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'blockquote', 'pre', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'div', 'section', 'article',
   'header', 'footer', 'nav', 'main', 'aside', 'figure', 'figcaption', 'details', 'summary', 'address', 'hr']);
@@ -125,40 +128,51 @@ function pastSilent(html: string, tag: string, from: number): number {
   return close.exec(html) ? close.lastIndex : html.length;
 }
 
-/** Each tag that opens in the note, with where its attributes begin; none in a comment, a script or a style. */
-export function* openTags(html: string): Generator<{ at: number; attrs: string }> {
+/** One piece of a note's markup: a tag, or whole a comment, a doctype ('' for its tag) or a silent element. */
+export interface Markup {
+  at: number;
+  end: number;
+  tag: string;
+  closes: boolean;
+  attrs: string;
+  silent: boolean;
+  /** It parts the words before it from those after. */
+  block: boolean;
+}
+
+/** The note's markup in order; what lies between two pieces is words. */
+export function* markup(html: string): Generator<Markup> {
   const tags = new RegExp(TAG.source, TAG.flags);
   for (let m = tags.exec(html); m; m = tags.exec(html)) {
-    const tag = m[2]?.toLowerCase();
-    if (tag === undefined || m[1]) continue;
-    yield { at: m.index + 1 + tag.length, attrs: m[3] ?? '' };
-    if (SILENT.has(tag)) tags.lastIndex = pastSilent(html, tag, tags.lastIndex);
+    const tag = m[2]?.toLowerCase() ?? '';
+    const closes = !!m[1];
+    const silent = !closes && SILENT.has(tag);
+    if (silent) tags.lastIndex = pastSilent(html, tag, tags.lastIndex);
+    yield { at: m.index, end: tags.lastIndex, tag, closes, attrs: m[3] ?? '', silent, block: !tag || silent || BLOCK.has(tag) };
   }
+}
+
+/** Each tag that opens in the note, with where its attributes begin; none in a comment, a script or a style. */
+export function* openTags(html: string): Generator<{ at: number; attrs: string }> {
+  for (const m of markup(html)) if (m.tag && !m.closes) yield { at: m.at + 1 + m.tag.length, attrs: m.attrs };
 }
 
 /** The note's blocks in order: each run of words that no block tag parts. */
 export function noteBlocks(html: string): NoteBlock[] {
   const blocks: NoteBlock[] = [];
   const stack: Open[] = [];
-  const tags = new RegExp(TAG.source, TAG.flags);
   let from = 0;
   const cut = (to: number, next: number) => {
     const block = blockFrom(html, from, to, stack);
     if (block) blocks.push(block);
     from = next;
   };
-  for (let m = tags.exec(html); m; m = tags.exec(html)) {
-    const tag = m[2]?.toLowerCase();
-    if (tag === undefined) { cut(m.index, tags.lastIndex); continue; } // a comment or the doctype
-    if (!m[1] && SILENT.has(tag)) {
-      cut(m.index, pastSilent(html, tag, tags.lastIndex));
-      tags.lastIndex = from;
-      continue;
-    }
-    if (!BLOCK.has(tag)) continue;
-    cut(m.index, tags.lastIndex);
-    if (m[1]) leave(stack, tag);
-    else enter(stack, tag, m[3] ?? '', m.index);
+  for (const m of markup(html)) {
+    if (!m.block) continue;
+    cut(m.at, m.end);
+    if (!m.tag || m.silent) continue;
+    if (m.closes) leave(stack, m.tag);
+    else enter(stack, m.tag, m.attrs, m.at);
   }
   cut(html.length, html.length);
   return blocks;
