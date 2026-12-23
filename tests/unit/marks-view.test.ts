@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import type { Mark } from '../../src/generated/hoard-marks-v1.js';
 import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { newMark, transition } from '../../src/hoard/marks/model.ts';
-import { drawChapter, label, markAt, orderForList } from '../../src/hoard/marks/view.ts';
+import { drawChapter, isIn, label, markAt, orderForList, straysOf } from '../../src/hoard/marks/view.ts';
 
 const at = '2026-10-15T21:00:00.000Z';
 const text = ['The tide came in at dusk.', 'Mara counted the boats twice.'];
@@ -99,4 +99,25 @@ test('Card-Shows-The-Whole-Change: a suggestion\'s label holds every word it tak
     if (kind !== 'insertion') assert.ok(said.includes(old), kind);
     if (kind !== 'deletion') assert.ok(said.includes(fresh), kind);
   }
+});
+
+test('Gone-Chapter-Keeps-Its-Marks: the waiting marks of chapters the book does not list are found, and only those', () => {
+  const waiting = mark('m-wait1', { pIdx: 0, off: 4, len: 4 }, 'deletion');
+  const flagged = transition(mark('m-flag1', { pIdx: 0, off: 4, len: 4 }, 'deletion'), 'flagged', 'librarian', at);
+  const closed = transition(mark('m-done1', { pIdx: 0, off: 4, len: 4 }), 'resolved', 'author', at);
+  const marks = { c1: [mark('m-here1', { pIdx: 1, off: 0, len: 4 })], c2: [waiting, closed, flagged] };
+  assert.deepEqual(straysOf(marks, ['c1']).map((m) => m.id), ['m-wait1', 'm-flag1']);
+  assert.deepEqual(straysOf(marks, ['c1', 'c2']), []);
+  assert.deepEqual(straysOf(marks, null), [], 'with no book open nothing is gone');
+});
+
+test('Gone-Chapter-Keeps-Its-Marks: a mark is in another chapter when enough of what stood around it is there too', () => {
+  const quote = mark('m-move1', { pIdx: 1, off: 17, len: 5 });
+  const point = newMark({ id: 'm-move2', kind: 'insertion', anchor: anchorPoint(text, { pIdx: 1, off: text[1].length }), proposed: ' Then again.', who: 'author', at });
+  assert.equal(quote.anchor.exact, 'boats');
+  const merged = ['The harbour was still.', ...text];
+  assert.ok(isIn(quote, merged));
+  assert.ok(isIn(point, merged));
+  assert.equal(isIn(quote, ['Two boats lay on the sand.']), false, 'the same word elsewhere is not enough');
+  assert.equal(isIn(point, ['Nothing of it.']), false);
 });

@@ -6,7 +6,7 @@
 // An insertion has no words, so it is drawn on the letter after its point, or the one
 // before at a paragraph's end.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { locate, type Span } from './anchor.ts';
+import { agreement, locate, type Span } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 
 export const NAMES = ['comment', 'highlight', 'suggestion', 'insertion', 'flagged'] as const;
@@ -55,6 +55,25 @@ export function drawChapter(chId: string, marks: readonly Mark[], paragraphs: re
     if (at) drawn.places[name].push({ chId, pIdx: span.pIdx, off: at.off, len: at.len });
   }
   return drawn;
+}
+
+/**
+ * The marks still waiting in the files of chapters the book no longer lists; none while no
+ * book is open. A chapter that is listed but not loaded is not gone.
+ */
+export function straysOf(marks: Readonly<Record<string, readonly Mark[]>>, chapterOrder: readonly string[] | null): Mark[] {
+  if (!chapterOrder) return [];
+  const listed = new Set(chapterOrder);
+  return Object.keys(marks).filter((chId) => !listed.has(chId)).flatMap((chId) => marks[chId].filter((m) => drawnUnder(m) !== null));
+}
+
+/** Letters of a mark's quote and surroundings that must read the same in another chapter to say its words are there now. */
+const SURE = 20;
+
+/** Whether these paragraphs, of another chapter than the mark's own, hold the words it was made on. */
+export function isIn(mark: Mark, paragraphs: readonly string[]): boolean {
+  const span = locate(paragraphs, mark.anchor);
+  return span !== null && agreement(paragraphs, mark.anchor, span) >= SURE;
 }
 
 // In page order; a stale mark sits where it was made.

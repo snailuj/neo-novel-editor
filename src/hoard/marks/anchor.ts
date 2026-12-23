@@ -127,3 +127,10 @@ export function locate(paragraphs: readonly string[], anchor: Anchor): Span | nu
   });
   return best === null ? null : (best as { span: Span }).span;
 }
+
+/** How much of an anchor, in letters, still reads the same around a span it was found at. */
+export function agreement(paragraphs: readonly string[], anchor: Anchor, span: Span): number {
+  const start = starts(paragraphs)[span.pIdx] + span.off;
+  const found = context(paragraphs.join('\n'), start, start + span.len);
+  return span.len + sharedEnd(found.prefix, anchor.prefix) + sharedStart(found.suffix, anchor.suffix);
+}
