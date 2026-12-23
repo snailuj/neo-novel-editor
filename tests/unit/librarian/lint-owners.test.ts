@@ -1,5 +1,5 @@
-// Rule: with --librarian, lint asks git blame whose each line of a librarian page is, and
-// the voice rules leave the author's lines alone. Every line number here is counted by
+// Rule: with --librarian, lint and quotes ask git blame whose each line of a librarian page
+// is: the voice rules leave the author's lines alone, and a page may quote only those of its own. Every line number here is counted by
 // hand. All names and words are made up.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -181,7 +181,7 @@ test('only a page with something to excuse is blamed', (t) => {
   write('lore/Clean.md', `${HEAD}Nothing wrong.\n`);
   write('lore/Dashed.md', `${HEAD}A ${DASH} dash.\n`);
   commit('author');
-  const blamed = lint().err.split('\n').filter((line) => line.includes('lint: blame'));
+  const blamed = lint().err.split('\n').filter((line) => line.includes('git blame'));
   assert.equal(blamed.length, 1);
   assert.match(blamed[0]!, /lore\/Dashed\.md/);
 });
@@ -267,4 +267,17 @@ test('a conversion whose record a merge did not keep still speaks for its pages'
   git(['rm', '-q', 'lore/Flow.md']);
   commit('librarian');
   assert.deepEqual(lint().lines, []);
+});
+
+test('a page may quote its own author lines, and never its own librarian lines', (t) => {
+  const { write, append, commit, run } = repo(t);
+  write('lore/X.md', `${HEAD}The tide keeps its own ledger.\n`);
+  commit('author');
+  append('lore/X.md', '\n- "The tide keeps its own ledger" ([[X]] -- Ada)\n- "salt remembers every harbour" ([[X]] -- Ada)\n\nIt says salt remembers every harbour.\n');
+  commit('librarian');
+  const dead = (excerpt: string, line: number) => `lore/X.md:${line}: QV1 quotation not found in [[X]]: "${excerpt}"`;
+  const told = run('quotes', '--librarian', LIBRARIAN);
+  assert.deepEqual([told.code, told.lines], [1, [dead('salt remembers every harbour', 13)]]);
+  // without the option the markers alone say what is hers, and there are none
+  assert.deepEqual(run('quotes').lines, [dead('The tide keeps its own ledger', 12), dead('salt remembers every harbour', 13)]);
 });

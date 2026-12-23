@@ -47,7 +47,7 @@ const processIo: Io = {
 const SPECS: Record<string, Spec> = {
   lint: { values: ['--librarian'] },
   dangling: { values: ['--match'] },
-  quotes: {},
+  quotes: { values: ['--librarian'] },
   verify: {},
   duplicates: {},
   check: { values: ['--src', '--src-file'], required: ['--src'] },
@@ -161,7 +161,8 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
       return items.some((d) => d.near) ? 1 : 0;
     }
     case 'quotes': {
-      const findings = timed('quotes', () => quotes.checkVault(readVault(root, layout).notes, { layout }));
+      const protectedLines = blameOwnership(root, args.values.get('--librarian'));
+      const findings = timed('quotes', () => quotes.checkVault(readVault(root, layout).notes, { layout, protectedLines }));
       findings.forEach(print);
       return quotes.fails(findings) ? 1 : 0;
     }
