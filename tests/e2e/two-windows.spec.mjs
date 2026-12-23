@@ -243,24 +243,58 @@ test('undo of a delete in a window that has not seen the other device split anot
   await stays(id, ACTIONS.split.gives);
 });
 
-// The merge's save finds words this window never saw and keeps them as a chapter of their own. That chapter is not the merge's doing.
-test('undo of a merge that met words this window had not seen, the book closed on the other device: the words go to Darlings', async () => {
-  const id = await openInBoth();
-  await a.page.evaluate(() => { refreshing = true; }); // a's window takes nothing in for now
-  await typeAfter(b, 'Bravo line', ' Unseen words.');
-  await expect.poll(() => onDisk(a.library, id)).toContain('Alpha line. Bravo line. Unseen words.');
-  await b.page.evaluate(() => backToShelf()); // else b's own window sets them aside
-  await ACTIONS.merge.by(a);
-  await a.page.evaluate(() => flushAllSaves());
-  await expect.poll(() => onPage(a)).toEqual(['Alpha line. Bravo line. Charlie line.', 'Alpha line. Bravo line. Unseen words.', 'Delta line.']);
-  await a.page.evaluate(() => structuralUndo());
-  expect(await darlingsOf(a)).toEqual(['Alpha line.\n\nBravo line. Unseen words.']); // before b's window can set them aside
-  await a.page.evaluate(() => { refreshing = false; });
-  await expect.poll(() => onDisk(b.library, id)).toEqual(BEFORE);
-  await b.page.evaluate((bookId) => openBook(bookId), id);
-  await stays(id, BEFORE);
-  for (const d of [a, b]) expect(await darlingsOf(d)).toEqual(['Alpha line.\n\nBravo line. Unseen words.']);
-});
+// Rule: undo and redo never delete a chapter file whose words this window has not read or written. Such words go to Darlings.
+const lookAgain = (d) => d.page.evaluate(() => { refreshing = false; });
+for (const [name, act, comeTo, words] of [
+  // the merge's own save finds the words and keeps them as a chapter of their own
+  ['undo of a merge', async (id) => {
+    await typeAfter(b, 'Bravo line', ' Unseen words.');
+    await expect.poll(() => onDisk(a.library, id)).toContain('Alpha line. Bravo line. Unseen words.');
+    await b.page.evaluate(() => backToShelf());
+    await ACTIONS.merge.by(a);
+    await a.page.evaluate(() => flushAllSaves());
+    await expect.poll(() => onPage(a)).toContain('Alpha line. Bravo line. Unseen words.');
+    await a.page.evaluate(() => structuralUndo());
+  }, BEFORE, 'Bravo line. Unseen words.'],
+  // the words are in the new chapter's file, and the window still shows the chapter as it made it
+  ['undo of a split', async (id) => {
+    await lookAgain(a);
+    await ACTIONS.split.by(a);
+    await settled(id, ACTIONS.split.gives);
+    await a.page.evaluate(() => { refreshing = true; });
+    await typeAfter(b, 'Bravo line', ' Unseen words.');
+    await expect.poll(() => onDisk(a.library, id)).toContain('Bravo line. Unseen words.');
+    await b.page.evaluate(() => backToShelf());
+    expect(await onPage(a)).toEqual(ACTIONS.split.gives);
+    await a.page.evaluate(() => structuralUndo());
+  }, ACTIONS.split.undone, 'Bravo line. Unseen words.'],
+  // the undo's own save finds the other device's new chapter and takes it in
+  ['undo then redo of a delete', async (id) => {
+    await lookAgain(a);
+    await ACTIONS.delete.by(a);
+    await settled(id, ACTIONS.delete.gives);
+    await a.page.evaluate(() => { refreshing = true; });
+    await b.page.evaluate(() => { const c = createChapterAt(2); chapterHTML[c] = '<p>Unseen words.</p>'; return persistChapter(c).then(() => saveMeta()).then(() => backToShelf()); });
+    await expect.poll(() => onDisk(a.library, id)).toContain('Unseen words.');
+    await a.page.evaluate(() => { refreshing = false; return structuralUndo(); });
+    expect(await onPage(a)).toContain('Unseen words.');
+    await a.page.evaluate(() => structuralRedo());
+  }, ACTIONS.delete.gives, 'Unseen words.'],
+]) {
+  test(`${name}, over words from the other device this window has not shown, the book closed there: they go to Darlings`, async () => {
+    const id = await openInBoth();
+    await a.page.evaluate(() => { refreshing = true; }); // a's window takes nothing in for now
+    await act(id);
+    const kept = async (d) => (await darlingsOf(d)).filter((t) => t.replace(/\s+/g, ' ').endsWith(words)).length;
+    expect(await kept(a)).toBe(1); // before b's window can set them aside
+    await lookAgain(a);
+    await expect.poll(() => onDisk(b.library, id)).toEqual(comeTo);
+    await b.page.evaluate((bookId) => openBook(bookId), id);
+    await stays(id, comeTo);
+    for (const d of [a, b]) expect(await kept(d)).toBe(1);
+    for (const library of [a.library, b.library, server.library]) expect(await chapterFiles(library, id)).toBe(comeTo.length);
+  });
+}
 
 test('undo of a split after the other device wrote in the new chapter: its words go to Darlings, and the chapter goes from both', async () => {
   const id = await openInBoth();
