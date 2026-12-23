@@ -78,6 +78,8 @@ test('a reply or a change of state that ran in both places counts once', () => {
   const [s, o] = [[T(6), 'e-there'], [T(1), 'e-here']].map(([at, id]) => transition(said(m, id, 'Because.', at), 'resolved', 'author', at));
   assert.deepEqual(merged(sidecar(m), sidecar(s), sidecar(o)), [s]);
   assert.deepEqual(told(merged(sidecar(m), sidecar(s), sidecar(said(o, 'e-more', 'Because.')))), [['m-one1', 'resolved', 'Why?', 'Because.', 'Because.']], 'said twice here, once there');
+  const once = said(m, 'e-old', 'Because.');
+  assert.deepEqual(told(merged(sidecar(once), sidecar(said(once, 'e-there', 'Oh.')), sidecar(said(once, 'e-here', 'Because.')))), [['m-one1', 'open', 'Why?', 'Because.', 'Oh.', 'Because.']], 'the same words as an old reply are a new one');
 });
 
 test('comments that are not the same one both stay', () => {
@@ -87,4 +89,9 @@ test('comments that are not the same one both stay', () => {
   assert.equal(merged(NONE, sidecar(comment('m-k111', 'Why?')), sidecar(here, comment('m-local2', 'Why?')))!.length, 2, 'one there answers for one here');
   const old = comment('m-old1', 'Why?');
   assert.equal(merged(sidecar(old), sidecar(old), sidecar(old, here))!.length, 2, 'the same words said again later are a new comment');
+});
+
+test('a file that is not a marks sidecar merges as any JSON does', () => {
+  const bad = [{ version: 1 }, { version: 1, a: 1 }, { version: 1, b: 2 }].map((v) => JSON.stringify(v));
+  assert.equal(mergeJsonText(bad[0], bad[1], bad[2], { prepare: joinRepeats })!.text, '{"version":1,"a":1,"b":2}');
 });
