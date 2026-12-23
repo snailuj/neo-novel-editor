@@ -285,6 +285,29 @@ test('the pieces of a mark cover it, line by line, at the words each line shows'
   ]);
 });
 
+test('the pieces of thousands of marks are read in one pass over the note, in one paragraph and in many', () => {
+  const COUNT = 4000;
+  for (const body of ['<p>one {++two++}</p>\n'.repeat(COUNT), `<p>${'one {++two++} '.repeat(COUNT)}</p>`]) {
+    const html = note(body);
+    const marks = typedMarks(html);
+    let read = 0;
+    const pieces = typedPieces(html, marks, (part) => { read += part.length; return textOf(part); });
+    assert.equal(pieces.length, COUNT * 3);
+    assert.ok(read <= html.length, `${read} characters read of ${html.length}`);
+  }
+});
+
+test('the pieces are placed by the text as the reader given reads it, a raw closer before a later tag included', () => {
+  // as a browser reads them: `<<}` is text, and caf&eacute; is four letters
+  const browser = (html: string) => html.replace(/<\/?[a-z][^>]*>/g, '').replaceAll('&eacute;', '\u00e9');
+  const shown = (body: string) => {
+    const html = note(body);
+    return typedPieces(html, typedMarks(html), browser).map((p) => [p.part, p.off, p.text]);
+  };
+  assert.deepEqual(shown('<p>x {>>q<<} and <em>b</em></p>'), [['sign', 2, '{>>'], ['note', 5, 'q'], ['sign', 6, '<<}']]);
+  assert.deepEqual(shown('<p>caf&eacute; {++b&eacute;++}</p>'), [['sign', 5, '{++'], ['now', 8, 'b\u00e9'], ['sign', 10, '++}']]);
+});
+
 test('a highlight and a comment are drawn as such', () => {
   const html = note('<p>{==a==}{&gt;&gt;q&lt;&lt;}</p>');
   assert.deepEqual(typedPieces(html, typedMarks(html)).map((p) => [p.part, p.off, p.len]), [
@@ -299,4 +322,6 @@ test('the words of a mark read as they would on the page, a new item without its
   assert.deepEqual(words('<ul>\n<li>a{++</li>\n<li>b++}</li>\n</ul>'), { was: '', now: 'b', note: '' });
   assert.deepEqual(words('<p>{==a==}</p>'), { was: 'a', now: '', note: '' });
   assert.deepEqual(words('<p>{&gt;&gt;q&lt;&lt;}</p>'), { was: '', now: '', note: 'q' });
+  const html = note('<p>{==a==}</p>');
+  assert.equal(typedWords(html, only(html), (part) => `${part}!`).was, 'a!', 'as the reader given reads them');
 });

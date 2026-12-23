@@ -47,6 +47,7 @@ export interface TypedPiece {
   line: number;
   off: number;
   len: number;
+  text: string;
   /** Its signs and attributes, the words that stand, the words asked for, highlighted words, or a comment. */
   part: 'sign' | 'was' | 'now' | 'mark' | 'note';
 }
@@ -158,24 +159,41 @@ function partsOf(html: string, mark: TypedMark): { part: TypedPiece['part']; spa
   return out;
 }
 
+/** Reads a fragment's text. The window has a better one than textOf: its own parser knows every entity. */
+export type ReadText = (html: string) => string;
+
 /** The words of a mark as a reader sees them: those that stand, those asked for and a comment's; '' for none. */
-export function typedWords(html: string, mark: TypedMark): { was: string; now: string; note: string } {
+export function typedWords(html: string, mark: TypedMark, read: ReadText = textOf): { was: string; now: string; note: string } {
   const said = { was: '', now: '', note: '' };
   for (const { part, span } of partsOf(html, mark)) {
-    if (part !== 'sign') said[part === 'mark' ? 'was' : part] = textOf(html.slice(...span)).trim();
+    if (part !== 'sign') said[part === 'mark' ? 'was' : part] = read(html.slice(...span)).trim();
   }
   return said;
 }
 
-/** Where each mark's signs and words stand on the note's lines, in order. */
-export function typedPieces(html: string, marks: readonly TypedMark[]): TypedPiece[] {
-  const lines = noteBlocks(html);
-  return marks.flatMap((mark, n) => partsOf(html, mark).flatMap(({ part, span }) => lines.flatMap((line, i) => {
-    const [from, to] = [Math.max(span[0], line.start), Math.min(span[1], line.end)];
-    if (from >= to) return [];
-    const len = textOf(html.slice(from, to)).length;
-    return len ? [{ mark: n, line: i, off: textOf(html.slice(line.start, from)).length, len, part }] : [];
-  })));
+/** Where each mark's signs and words stand on the note's lines, in order; the marks are in order too. */
+export function typedPieces(html: string, marks: readonly TypedMark[], read: ReadText = textOf): TypedPiece[] {
+  const pieces: TypedPiece[] = [];
+  const parts = marks.flatMap((mark, n) => partsOf(html, mark).map((p) => ({ ...p, mark: n })));
+  let next = 0;
+  for (const [line, { start, end }] of noteBlocks(html).entries()) {
+    // the line's text is read up to `at`, and comes to `off` characters
+    let [at, off] = [start, 0];
+    for (; next < parts.length; next++) {
+      const { mark, part, span } = parts[next]!;
+      const [from, to] = [Math.max(span[0], start), Math.min(span[1], end)];
+      if (from < to) {
+        off += read(html.slice(at, from)).length;
+        const text = read(html.slice(from, to));
+        if (text) pieces.push({ mark, line, off, len: text.length, text, part });
+        off += text.length;
+        at = to;
+      }
+      // the rest of this one is on a later line
+      if (span[1] > end) break;
+    }
+  }
+  return pieces;
 }
 
 // ---- settling ----------------------------------------------------------------------------
@@ -223,15 +241,26 @@ function unpaired(html: string): number {
   return count + open.length;
 }
 
+/** The place of the first of the tags that is so, when every one after it is so too; their number for none. */
+function firstWhere(tags: readonly Markup[], so: (tag: Markup) => boolean): number {
+  let [from, to] = [0, tags.length];
+  while (from < to) {
+    const mid = (from + to) >> 1;
+    if (so(tags[mid]!)) to = mid;
+    else from = mid + 1;
+  }
+  return from;
+}
+
 interface Box { tag: string; from: number; to: number }
 
 /** The blocks that hold the span and nothing else, the innermost first. */
 function blocksAround(html: string, tags: readonly Markup[], start: number, end: number): Box[] {
   const found: Box[] = [];
   let [from, to] = [start, end];
-  let i = tags.findLastIndex((t) => t.end <= start);
-  let j = tags.findIndex((t) => t.at >= end);
-  for (; i >= 0 && j >= 0 && j < tags.length; i--, j++) {
+  let i = firstWhere(tags, (t) => t.end > start) - 1;
+  let j = firstWhere(tags, (t) => t.at >= end);
+  for (; i >= 0 && j < tags.length; i--, j++) {
     const [open, close] = [tags[i]!, tags[j]!];
     const pair = !open.closes && close.closes && open.tag === close.tag && (!open.block || REMOVABLE.has(open.tag));
     if (!pair || html.slice(open.end, from).trim() || html.slice(to, close.at).trim()) break;
