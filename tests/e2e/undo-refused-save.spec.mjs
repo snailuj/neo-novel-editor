@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
 // Rule: after Ctrl+Z on a structural action, whichever single save is refused or
 // slow, the page shows exactly the chapters the book lists, and once the lock
@@ -34,6 +34,13 @@ const AFTER_MERGE_BRAVO = {
   'ch-three': 'Echo line.',
 };
 
+const AFTER_RESTORE = {
+  'ch-one': 'Alpha line. Bravo line.',
+  'ch-two': 'Charlie line. Delta line.',
+  'ch-three': 'Echo line.',
+  'ch-added': 'Foxtrot line. Typed after.',
+};
+
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const bookDir = (fixture, bookId) => path.join(fixture.profile, 'documents', 'NEO Library', bookId);
 const readChapterWords = async (fixture, bookId, chId) =>
@@ -54,6 +61,9 @@ const seed = (page) => page.evaluate(async (chapters) => {
   await openBook(meta.id);
   return meta.id;
 }, SEED);
+
+const errorLog = (fixture) =>
+  readFile(path.join(fixture.profile, 'documents', 'NEO Library', 'neo-errors.log'), 'utf8').catch(() => '');
 
 const pageIds = (page) => page.evaluate(() => [...document.querySelectorAll('.chapter')].map((s) => s.dataset.id));
 const listedIds = (page) => page.evaluate(() => [...book.chapterOrder]);
@@ -81,6 +91,27 @@ async function merge(page) {
   await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
   await expect.poll(() => listedIds(page)).toEqual(['ch-one', 'ch-three']);
+}
+
+async function remove(page) {
+  await page.evaluate(() => deleteChapterToDarlings('ch-two'));
+  await expect.poll(() => listedIds(page)).toEqual(['ch-one', 'ch-three']);
+}
+
+// a chapter added after a snapshot, which restoring the whole book takes out
+async function restore(page) {
+  await page.evaluate(async () => {
+    const { snap } = await takeSnapshot('k');
+    book.chapterOrder.push('ch-added');
+    chapterHTML['ch-added'] = '<p>Foxtrot line.</p>';
+    await persistChapter('ch-added');
+    await saveMeta();
+    renderChapters();
+    switchTab('darlings'); // where snapshots are shown
+    await showSnapshot(snap.name);
+    await restoreSnapshot(null);
+  });
+  await expect.poll(() => listedIds(page)).toEqual(IDS);
 }
 
 // In the main process: every write to one file of the book is refused until
@@ -123,16 +154,80 @@ const holdReplies = (fixture, channel, first) => fixture.app.evaluate(({ ipcMain
 const held = (fixture) => fixture.app.evaluate(() => globalThis.__held);
 const release = (fixture) => fixture.app.evaluate(() => globalThis.__release());
 
+// What goes wrong in a case. `before` runs ahead of the action, `settle` waits
+// for the action, `arm` starts the trouble, `happened` waits until it has
+// struck, `clear` ends it, and `after` checks what else it left behind.
+const nothing = {
+  before: async () => {},
+  settle: ({ page }) => flush(page),
+  arm: async () => {},
+  happened: async () => {},
+  clear: async () => {},
+  after: async () => {},
+};
+const locked = (file) => ({
+  ...nothing,
+  arm: (fixture) => lock(fixture, file),
+  happened: (fixture) => expect.poll(() => refused(fixture)).toBeGreaterThan(0),
+  clear: async (fixture) => {
+    await fixture.page.waitForTimeout(1000); // the typing's own save is refused too
+    await unlock(fixture);
+  },
+  after: async (fixture) => expect(await errorLog(fixture), 'the refusal is logged').toContain('[renderer] undo: '),
+});
+const slowSaves = {
+  ...nothing,
+  arm: (fixture) => holdReplies(fixture, 'chapter:write', false),
+  happened: (fixture) => expect.poll(() => held(fixture)).toBeGreaterThan(0),
+  clear: release,
+};
+// the merge waits on book.json's answer, so its delete of ch-two comes after the undo
+const lateDelete = {
+  ...nothing,
+  before: (fixture) => holdReplies(fixture, 'book:writeMeta', true),
+  settle: (fixture) => expect.poll(() => held(fixture)).toBe(1),
+  happened: async (fixture, bookId) => {
+    await expect.poll(async () => (await onDisk(fixture, bookId)).order).toEqual(IDS);
+    await expect.poll(() => pageIds(fixture.page)).toEqual(IDS);
+  },
+  clear: async (fixture, bookId) => {
+    await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toContain(TYPED.trim());
+    await release(fixture);
+    await fixture.page.waitForTimeout(500); // the merge goes on to its delete
+  },
+};
+
+// every seeded line is still in a chapter book.json lists
+async function everyLineListed(fixture, bookId) {
+  await fixture.page.waitForTimeout(300); // the rest of the undo's saves
+  const listed = Object.values((await onDisk(fixture, bookId)).files).join(' ');
+  for (const line of Object.values(SEED).join('').match(/[A-Z]\w+ line\./g)) expect.soft(listed).toContain(line);
+}
+
+// the book as a second launch of the same profile opens it
+async function reopened(fixture, bookId) {
+  const { profile } = fixture;
+  await fixture.close({ remove: false });
+  const again = await launchProfile(profile);
+  await again.page.evaluate((id) => openBook(id), bookId);
+  const bodies = await again.page.evaluate(() => [...document.querySelectorAll('.chapter')]
+    .map((s) => [s.dataset.id, s.querySelector('.chapter-body').innerHTML]));
+  return { again, files: Object.fromEntries(bodies.map(([id, html]) => [id, words(html)])) };
+}
+
+// `takes`: the chapter whose file the action deletes. `whole`: every seeded line
+// stays in a listed chapter on disk for as long as the lock holds.
 const CASES = [
-  { name: "a split undone with the first chapter's file locked", act: split, lock: 'chapters/ch-one.html', at: 'Bravo line.', files: AFTER_SPLIT, reopen: true },
-  { name: 'a split undone with book.json locked', act: split, lock: 'book.json', at: 'Bravo line.', files: AFTER_SPLIT },
-  { name: "a merge undone with the put-back chapter's file locked", act: merge, lock: 'chapters/ch-two.html', at: 'Delta line.', files: AFTER_MERGE_DELTA },
-  { name: "a merge undone with the chapter above's file locked", act: merge, lock: 'chapters/ch-one.html', at: 'Bravo line.', files: AFTER_MERGE_BRAVO },
-  { name: 'a split undone while chapter saves are slow', act: split, slow: 'chapter:write', at: 'Bravo line.', files: AFTER_SPLIT },
-  // the merge waits on book.json's answer, so its delete of ch-two comes after the undo
-  { name: "a merge undone before the merge's own delete has run", act: merge, lateDelete: true, at: 'Delta line.', files: AFTER_MERGE_DELTA },
-  { name: 'a split undone with nothing locked', act: split, at: 'Bravo line.', files: AFTER_SPLIT },
-  { name: 'a merge undone with nothing locked', act: merge, at: 'Delta line.', files: AFTER_MERGE_DELTA },
+  { name: "a split undone with the first chapter's file locked", act: split, trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_SPLIT, reopen: true, whole: true },
+  { name: 'a split undone with book.json locked', act: split, trouble: locked('book.json'), at: 'Bravo line.', files: AFTER_SPLIT },
+  { name: "a merge undone with the put-back chapter's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Delta line.', files: AFTER_MERGE_DELTA },
+  { name: "a merge undone with the chapter above's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_MERGE_BRAVO },
+  { name: 'a deleted chapter undone with its file locked', act: remove, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Delta line.', files: AFTER_MERGE_DELTA },
+  { name: "a restored snapshot undone with the put-back chapter's file locked", act: restore, takes: 'ch-added', trouble: locked('chapters/ch-added.html'), at: 'Foxtrot line.', files: AFTER_RESTORE },
+  { name: 'a split undone while chapter saves are slow', act: split, trouble: slowSaves, at: 'Bravo line.', files: AFTER_SPLIT },
+  { name: "a merge undone before the merge's own delete has run", act: merge, trouble: lateDelete, at: 'Delta line.', files: AFTER_MERGE_DELTA },
+  { name: 'a split undone with nothing locked', act: split, trouble: nothing, at: 'Bravo line.', files: AFTER_SPLIT },
+  { name: 'a merge undone with nothing locked', act: merge, takes: 'ch-two', trouble: nothing, at: 'Delta line.', files: AFTER_MERGE_DELTA },
 ];
 
 for (const c of CASES) {
@@ -141,51 +236,82 @@ for (const c of CASES) {
     try {
       const { page } = fixture;
       const bookId = await seed(page);
-      if (c.lateDelete) await holdReplies(fixture, 'book:writeMeta', true);
+      const order = Object.keys(c.files);
+      await c.trouble.before(fixture);
       await c.act(page);
-      if (c.lateDelete) await expect.poll(() => held(fixture)).toBe(1);
-      else await flush(page);
-      if (c.lock) await lock(fixture, c.lock);
-      if (c.slow) await holdReplies(fixture, c.slow, false);
+      await c.trouble.settle(fixture);
+      if (c.takes) await expect.poll(() => readChapterWords(fixture, bookId, c.takes)).toBe('NO FILE');
+      await c.trouble.arm(fixture);
 
       await page.keyboard.press('ControlOrMeta+z');
-      // wait for the trouble to have happened, so no case passes without it
-      if (c.lock) await expect.poll(() => refused(fixture)).toBeGreaterThan(0);
-      if (c.slow) await expect.poll(() => held(fixture)).toBeGreaterThan(0);
-      if (c.lateDelete) {
-        await expect.poll(async () => (await onDisk(fixture, bookId)).order).toEqual(IDS);
-        await expect.poll(() => pageIds(page)).toEqual(IDS);
-      }
+      // wait for the trouble to have struck, so no case passes without it
+      await c.trouble.happened(fixture, bookId);
+      if (c.whole) await everyLineListed(fixture, bookId);
+      await expect(paragraph(page, c.at), 'the page shows the paragraph to type in').toHaveCount(1);
       await paragraph(page, c.at).click();
       await page.keyboard.press('End');
       await page.keyboard.type(TYPED);
 
-      expect.soft(await listedIds(page), 'chapters the book lists').toEqual(IDS);
-      expect.soft(await pageIds(page), 'chapters on the page').toEqual(IDS);
+      expect.soft(await listedIds(page), 'chapters the book lists').toEqual(order);
+      expect.soft(await pageIds(page), 'chapters on the page').toEqual(order);
 
-      if (c.lock) {
-        await page.waitForTimeout(1000); // the typing's own save is refused too
-        await unlock(fixture);
-      }
-      if (c.slow) await release(fixture);
-      if (c.lateDelete) {
-        const chId = c.at === 'Delta line.' ? 'ch-two' : 'ch-one';
-        await expect.poll(() => readChapterWords(fixture, bookId, chId)).toContain(TYPED.trim());
-        await release(fixture);
-        await page.waitForTimeout(500); // the merge goes on to its delete
-      }
+      await c.trouble.clear(fixture, bookId);
       await flush(page);
-      expect(await onDisk(fixture, bookId)).toEqual({ order: IDS, files: c.files, titles: [] });
+      expect(await onDisk(fixture, bookId)).toEqual({ order, files: c.files, titles: [] });
+      await c.trouble.after(fixture);
 
       if (c.reopen) {
-        const { profile } = fixture;
-        await fixture.close({ remove: false });
-        fixture = await launchProfile(profile);
-        await fixture.page.evaluate((id) => openBook(id), bookId);
-        const bodies = await fixture.page.evaluate(() => [...document.querySelectorAll('.chapter')]
-          .map((s) => [s.dataset.id, s.querySelector('.chapter-body').innerHTML]));
-        expect(Object.fromEntries(bodies.map(([id, html]) => [id, words(html)]))).toEqual(c.files);
+        const second = await reopened(fixture, bookId);
+        fixture = second.again;
+        expect(second.files).toEqual(c.files);
       }
     } finally { await fixture.close(); }
   });
 }
+
+test('another book opened while an undo saves gets none of it', async () => {
+  const fixture = await launchProfile();
+  try {
+    const { page } = fixture;
+    const other = await page.evaluate(async () => {
+      const meta = await neo.createBook({ title: 'Other synthetic book', author: 'Test author' });
+      meta.chapterOrder = ['ch-other'];
+      await neo.writeBookMeta(meta.id, meta);
+      await neo.writeChapter(meta.id, 'ch-other', '<p>Foxtrot line.</p>');
+      await neo.writeJSON(meta.id, 'darlings', [{ id: 'd-other', text: 'Other darling.', html: '<p>Other darling.</p>' }]);
+      await neo.writeJSON(meta.id, 'stickies', [{ id: 's-other', chapterId: 'ch-other', text: 'Other comment.' }]);
+      return meta.id;
+    });
+    const bookId = await seed(page);
+    await page.evaluate(async () => {
+      darlings.push({ id: 'd-kept', text: 'Kept darling.', html: '<p>Kept darling.</p>' });
+      stickies.push({ id: 's-kept', chapterId: 'ch-two', text: 'Kept comment.' });
+      await writeSidecar(book.id, 'darlings', darlings);
+      await writeSidecar(book.id, 'stickies', stickies);
+    });
+    await remove(page);
+    await flush(page);
+    const ids = async (id, name) => JSON.parse(await readFile(path.join(bookDir(fixture, id), name + '.json'), 'utf8')).map((e) => e.id);
+    // the delete put the chapter's words in Darlings and took its comment
+    expect(await ids(bookId, 'darlings')).toHaveLength(2);
+    expect(await ids(bookId, 'stickies')).toEqual([]);
+
+    await holdReplies(fixture, 'chapter:write', false);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => held(fixture)).toBeGreaterThan(0);
+    await page.evaluate(async (id) => { await backToShelf(); await openBook(id); }, other);
+    await release(fixture);
+    await expect.poll(() => ids(bookId, 'darlings')).toEqual(['d-kept']);
+    await expect.poll(() => ids(bookId, 'stickies')).toEqual(['s-kept']);
+    await flush(page);
+
+    expect(await ids(other, 'darlings')).toEqual(['d-other']);
+    expect(await ids(other, 'stickies')).toEqual(['s-other']);
+    expect(await readdir(path.join(bookDir(fixture, other), 'chapters'))).toEqual(['ch-other.html']);
+    expect((await onDisk(fixture, bookId)).files).toEqual({
+      'ch-one': 'Alpha line. Bravo line.',
+      'ch-two': 'Charlie line. Delta line.',
+      'ch-three': 'Echo line.',
+    });
+  } finally { await fixture.close(); }
+});
