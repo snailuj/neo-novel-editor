@@ -32,11 +32,16 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
         throw err;
       }
     },
-    async remove(file) {
+    async remove(file, base) {
       const p = rel(file);
       const current = tree.version(p);
       if (current === null) return;
-      await tree.remove(p, current, who());
+      try {
+        await tree.remove(p, base === undefined ? current : await tree.hash(Buffer.from(base)), who());
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
+        throw err;
+      }
       noteWrite(p, null);
     },
     async move(from, to) {

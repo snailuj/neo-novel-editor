@@ -8,7 +8,7 @@
 // caller read (the rule pages.edit keeps), so a change that arrived from another device
 // is never written over. Every refusal is logged; every request names its page by an id
 // that identity.ts has checked, so no path leaves its tree.
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
@@ -18,7 +18,7 @@ import { key } from '../../librarian/links.ts';
 import { movedNote, readdress } from '../../librarian/note-address.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
-import { fileAbove, folderLinkProblem, folderLinkText, writeWhole } from '../files.ts';
+import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
 import { editsFor, rewriteHtml, type Retarget, type Rewritten, type WindowEdit } from './rewrite.ts';
@@ -596,26 +596,40 @@ export class PageStore {
   // Moves the page itself. An ordinary HTML note's own addresses are relative to its folder,
   // so one that changes folder is written whole at its new place before the old file goes: a
   // run stopped between the two leaves both, and the next finds the new one as it should be.
+  // Each step names the bytes it was worked out on, so words another device saves in the note
+  // meanwhile are read and taken along, never removed or written over.
   async #movePage(plan: HoardRenameV1): Promise<void> {
     const { tree } = parseId(plan.from);
     const [from, to] = [this.file(parseId(plan.from)), this.file(parseId(plan.to))];
-    const html = readNow(from);
     const changesFolder = path.posix.dirname(plan.from) !== path.posix.dirname(plan.to);
-    if (html !== null && isHtmlNote(html) && changesFolder && !(existsSync(to) && sameFile(from, to))) {
-      this.#contained(tree, from);
-      this.#contained(tree, to);
-      const next = movedNote(html, plan.from, plan.to);
-      const there = readNow(to);
-      if (there !== null && there !== next) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
-      if (there === null) writeWhole(to, next);
-      rmSync(from);
-      return;
+    let made: string | null = null;
+    const step = async (): Promise<void> => {
+      const html = readNow(from);
+      if (html !== null && isHtmlNote(html) && changesFolder && !(existsSync(to) && sameFile(from, to))) {
+        this.#contained(tree, from);
+        this.#contained(tree, to);
+        const next = movedNote(html, plan.from, plan.to);
+        const there = readNow(to);
+        if (there !== null && there !== next && there !== made) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
+        if (there !== next) await this.#writer.write(to, next, there);
+        made = next;
+        await this.#writer.remove(from, html);
+        return;
+      }
+      await this.#moveFile(from, to, tree);
+      const now = readNow(to);
+      if (now === null || changesFolder || !isHtmlNote(now)) return;
+      const next = movedNote(now, plan.from, plan.to);
+      if (next !== now) await this.#writer.write(to, next, now);
+    };
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await step();
+      } catch (err) {
+        if (!(err instanceof StaleWrite) || attempt >= 5) throw err;
+        this.o.log('info', 'pages.rename.stale: the note changed while it moved, so it is read again', { from: plan.from, to: plan.to, attempt });
+      }
     }
-    await this.#moveFile(from, to, tree);
-    const now = readNow(to);
-    if (now === null || changesFolder || !isHtmlNote(now)) return;
-    const next = movedNote(now, plan.from, plan.to);
-    if (next !== now) writeWhole(to, next);
   }
 
   // Whether a renamed note's heading still reads as its old title.
