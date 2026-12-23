@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { noteBlocks, textOf } from '../../../src/librarian/html-note.ts';
-import { settleTyped, typedMarks, typedPieces, type Settled, type TypedMark, type Verdict } from '../../../src/librarian/typed-marks.ts';
+import { settleTyped, typedMarks, typedPieces, typedWords, type Settled, type TypedMark, type Verdict } from '../../../src/librarian/typed-marks.ts';
 
 const note = (body: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n<title>Harbour</title>\n${head}<body>\n<h1>Harbour</h1>\n\n${body}\n</body>\n`;
 const BY = 'author="Quill" date="2026-11-02T08:15:00Z" ripple="rp_1"';
@@ -229,4 +229,13 @@ test('a highlight and a comment are drawn as such', () => {
   assert.deepEqual(typedPieces(html, typedMarks(html)).map((p) => [p.part, p.off, p.len]), [
     ['sign', 0, 3], ['mark', 3, 1], ['sign', 4, 3], ['sign', 7, 3], ['note', 10, 1], ['sign', 11, 3],
   ]);
+});
+
+test('the words of a mark read as they would on the page, a new item without its dash', () => {
+  const words = (body: string) => { const html = note(body); return typedWords(html, only(html)); };
+  assert.deepEqual(words('<p>a {~~old &amp; <em>wet</em>~&gt; new ~~}</p>'), { was: 'old & wet', now: 'new', note: '' });
+  assert.deepEqual(words('<p>{++- <a href="A.html">b</a>++}</p>'), { was: '', now: 'b', note: '' });
+  assert.deepEqual(words('<ul>\n<li>a{++</li>\n<li>b++}</li>\n</ul>'), { was: '', now: 'b', note: '' });
+  assert.deepEqual(words('<p>{==a==}</p>'), { was: 'a', now: '', note: '' });
+  assert.deepEqual(words('<p>{&gt;&gt;q&lt;&lt;}</p>'), { was: '', now: '', note: 'q' });
 });

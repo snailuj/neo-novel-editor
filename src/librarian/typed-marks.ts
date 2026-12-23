@@ -126,8 +126,7 @@ export function typedMarks(html: string): TypedMark[] {
   const found = marksInWords(words.text, words.breaks);
   if (!found.length) return [];
   const tags = [...markup(html)];
-  // a span runs from the end of the sign before it to the start of the one after, tags included
-  const span = (s: Mark['authorSpan']): Span | null => s && [words.to[s[0] - 1]!, words.from[s[1]]!];
+  const span = (s: Mark['authorSpan']): Span | null => s && [words.from[s[0]]!, words.from[s[1]]!];
   return found.map((m) => {
     const [start, end] = [words.from[m.start]!, words.to[m.end - 1]!];
     const kind = m.kind === 'ai' ? 'insertion' : m.kind;
@@ -157,6 +156,15 @@ function partsOf(html: string, mark: TypedMark): { part: TypedPiece['part']; spa
   add('note', mark.note);
   out.push({ part: 'sign', span: [at, mark.end] });
   return out;
+}
+
+/** The words of a mark as a reader sees them: those that stand, those asked for and a comment's; '' for none. */
+export function typedWords(html: string, mark: TypedMark): { was: string; now: string; note: string } {
+  const said = { was: '', now: '', note: '' };
+  for (const { part, span } of partsOf(html, mark)) {
+    if (part !== 'sign') said[part === 'mark' ? 'was' : part] = textOf(html.slice(...span)).trim();
+  }
+  return said;
 }
 
 /** Where each mark's signs and words stand on the note's lines, in order. */
