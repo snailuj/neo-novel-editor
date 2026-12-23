@@ -303,6 +303,9 @@ function keepIn(order: string[], other: string[], stays: (id: string) => boolean
 function takeIn(w: Win, id: string, html: string): void {
   w.pages.set(id, html);
   w.disk.set(id, html);
+  // one let go before its save, and back since, owes nothing any more (app/vim.js:406)
+  w.unsaved.delete(id);
+  for (const word of wordsIn(html)) w.fresh.delete(word);
   w.readAt.set(id, readNow(w.run.gone, pathOf(w, id)));
 }
 

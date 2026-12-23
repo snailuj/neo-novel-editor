@@ -7,11 +7,11 @@ import { halves } from './lib/content.ts';
 import { cameBack, newGone, owedFaults, remoteMerged, wrote } from './lib/gone.ts';
 import { classify, listFaults, moveWords, newLedger, note, type Files } from './lib/oracle.ts';
 import { clean, type Script } from './lib/play.ts';
-import { fileOf, newRun, readText, writeText } from './lib/run.ts';
-import { settle } from './lib/settle.ts';
+import { fileOf, mintFor, newRun, readText, writeText } from './lib/run.ts';
+import { rest, settle } from './lib/settle.ts';
 import { addChapter, restoreChapter, sharedBook, tick } from './lib/steps-list.ts';
 import { stepStale, stepWindow, type StaleStep } from './lib/steps-window.ts';
-import { addBlank, chaptersIn, deleteChapter, look, mergeUp, moveTo, reopen, retitle, savePlace, split, typeIn, undo, windowOn } from './lib/window.ts';
+import { addBlank, chaptersIn, deleteChapter, look, mergeUp, moveTo, reopen, retitle, savePlace, split, typeAhead, typeIn, undo, windowOn } from './lib/window.ts';
 
 const limit = { timeout: 120_000 };
 const files = (o: Record<string, string>): Files => new Map(Object.entries(o).map(([p, text]) => [p, Buffer.from(text)]));
@@ -191,5 +191,28 @@ test('a chapter added or moved in a window, and a new title, reach all of three 
     await listed(run);
     assert.deepEqual(run.world.all.map((d) => d.name), ['A', 'B', 'C']);
     assert.deepEqual([...run.world.problems, ...run.world.tally.realOffline], []);
+  } finally { await run.world.close(); }
+});
+
+test('a chapter let go with words not saved yet, and back by the other device, is what the disk holds: the window owes nothing', limit, async () => {
+  const run = await newRun(1);
+  try {
+    const { A, B } = run.world.devices;
+    run.steps.push('1. A has a book open that B has too');
+    const [, p] = await sharedBook(run, A, 'book-a', 2);
+    await settle(run);
+    const w = reopen(run, A, 'book-a')!;
+    const id = w.meta.chapterOrder[1];
+    typeAhead(w, id, `${w.pages.get(id)}<p>${mintFor(run, 'A')()}</p>`);
+    assert.ok(w.unsaved.has(id) && w.fresh.size === 1);
+    await deleteChapter(w, id);
+    await rest(run);
+    await restoreChapter(run, B, p, 'same');
+    await rest(run);
+    await look(w);
+    assert.equal(w.pages.get(id), readText(fileOf(A, p)));
+    assert.deepEqual([w.unsaved.has(id), w.fresh.size], [false, 0]);
+    // and it can be opened again
+    reopen(run, A, 'book-a');
   } finally { await run.world.close(); }
 });
