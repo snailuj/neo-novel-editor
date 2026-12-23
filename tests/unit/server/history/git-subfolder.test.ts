@@ -12,7 +12,6 @@ import { GitLayer, resolveSettings } from '../../../../server/history/layer.ts';
 import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
 import { createGit } from '../../../../server/history/runner.ts';
 import { ATTRIBUTES, attributeLines, keepHistory } from '../../../../server/history/start.ts';
-import { TREES } from '../../../../src/hoard/pages/identity.ts';
 import { isolateGitConfig, tempDir } from './git-support.ts';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
@@ -88,6 +87,41 @@ test('during a merge of the larger repo a commit is refused, and the index is le
   run('merge', '--abort');
   assert.equal((await save())?.files, 1, 'once the merge is gone the edit is committed');
 });
+
+// Rule: a commit that cannot be made stages nothing. What is staged when a stopped operation
+// is aborted goes back to HEAD, so an accepted write staged then would be undone.
+for (const [operation, headFile, others] of [['merge', 'MERGE_HEAD', 'away'], ['cherry-pick', 'CHERRY_PICK_HEAD', 'away'], ['revert', 'REVERT_HEAD', 'HEAD~1']]) {
+  test(`a commit while a ${operation} is stopped stages nothing, so aborting it undoes no write to the library`, async (t) => {
+    const { repo, git, write, run, top } = subfolder(t);
+    const save = () => commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
+    const notes = (text: string) => { write('notes.txt', text, top); run('add', 'notes.txt'); run('commit', '-q', '-m', text.trim()); };
+    const read = (rel: string) => readFileSync(path.join(repo.library, rel), 'utf8');
+    await save();
+    notes('base\n');
+    run('checkout', '-q', '-b', 'away');
+    notes('away\n');
+    run('checkout', '-q', '-');
+    notes('one\n');
+    notes('two\n');
+    assert.throws(() => execFileSync('git', [operation, others], { cwd: top, stdio: 'pipe' }), `the ${operation} must stop on a conflict`);
+    assert.ok(existsSync(path.join(top, '.git', headFile)), 'the baseline is stopped');
+    assert.match(readFileSync(path.join(top, 'notes.txt'), 'utf8'), /^<<<<<<< /m, 'the baseline holds conflict markers');
+
+    write(chapter, '<p>Accepted.</p>');
+    write('wiki/new.html', '<p>New.</p>');
+    const state = () => [run('rev-parse', 'HEAD'), run('ls-files', '--stage'), run('status', '--porcelain')];
+    const before = state();
+    await assert.rejects(save(), new RegExp(`A ${operation} is in progress`));
+    assert.deepEqual(state(), before);
+
+    run(operation, '--abort');
+    assert.equal(existsSync(path.join(top, '.git', headFile)), false);
+    assert.equal(read(chapter), '<p>Accepted.</p>');
+    assert.equal(read('wiki/new.html'), '<p>New.</p>');
+    assert.equal((await save())?.files, 2);
+    assert.deepEqual(run('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean), [`library/${chapter}`, 'library/wiki/new.html']);
+  });
+}
 
 test('the gate sees library-relative names, and a path it holds is left out of the commit', async (t) => {
   const { repo, git, write, run } = subfolder(t);
@@ -173,7 +207,12 @@ test('head, show, changed and blame take and give names relative to the library 
 test('the attribute lines carry the library prefix so a global attributes file matches root-relative names', () => {
   assert.deepEqual(attributeLines('library/'), [
     'library/book-*/chapters/*.html diff=neochapter merge=neochapter -text',
-    ...TREES.map((tree) => `library/${tree}/**/*.html diff=neochapter merge=neochapter -text`),
+    'library/wiki/**/*.html diff=neochapter merge=neochapter -text',
+    'library/lore/**/*.html diff=neochapter merge=neochapter -text',
+    'library/projects/**/*.html diff=neochapter merge=neochapter -text',
+    'library/sources/**/*.html diff=neochapter merge=neochapter -text',
+    'library/writing/**/*.html diff=neochapter merge=neochapter -text',
+    'library/inbox/**/*.html diff=neochapter merge=neochapter -text',
   ]);
   assert.equal(attributeLines('')[0], 'book-*/chapters/*.html diff=neochapter merge=neochapter -text');
 });

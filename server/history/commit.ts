@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Gate } from './gate.ts';
-import { excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type RepoLike } from './pathspec.ts';
+import { excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';
 
 export interface Identity {
@@ -99,13 +99,30 @@ function identityEnv(who: Who, options: CommitOptions): Record<string, string> {
   };
 }
 
-/** A merge is made in the work tree and not yet committed. Read from disk: a commit that finds nothing runs no extra git. */
-function mergeInProgress(top: string): boolean {
+const STOPPED = [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const;
+
+/** What is stopped or not yet committed in the work tree. Read from disk: a commit that finds nothing runs no extra git. */
+function inProgress(top: string): (typeof STOPPED)[number][1] | undefined {
   const dotGit = path.join(top, '.git');
   // in a linked work tree .git is a file that names the folder
   const linked = statSync(dotGit, { throwIfNoEntry: false })?.isFile();
   const dir = linked ? path.resolve(top, readFileSync(dotGit, 'utf8').replace(/^gitdir:/, '').trim()) : dotGit;
-  return existsSync(path.join(dir, 'MERGE_HEAD'));
+  return STOPPED.find(([file]) => existsSync(path.join(dir, file)))?.[1];
+}
+
+/**
+ * Whether the commit must take all that is staged: git commits a merge or a cherry-pick whole
+ * or not at all. Throws where that would take in more than was asked for: files outside a
+ * library that is a folder of a larger repository, or beside the paths named. It is asked
+ * before anything is staged, because aborting the operation puts what is staged back to HEAD,
+ * and the library's writes with it; so a revert is refused in a larger repository too.
+ */
+function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | undefined): boolean {
+  const operation = inProgress(top);
+  if (!operation) return false;
+  const whole = operation !== 'revert';
+  if (prefix !== '' || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
+  return whole;
 }
 
 /**
@@ -113,15 +130,13 @@ function mergeInProgress(top: string): boolean {
  * Add, diff and commit all carry the same pathspecs, rooted at the top of the work tree
  * under the library's prefix, so a file staged outside the library by anyone else is never
  * committed here, and the commit holds what was staged and judged, no more. The one
- * exception is a merge in a library that is its own repository: git commits a merge whole
- * or not at all, so all that is staged is judged and committed. In a library that is a
- * folder of a larger repository that would take in files outside it, so it is refused.
+ * exception is a merge or a cherry-pick (commitsWhole): all that is staged is judged and
+ * committed, or the commit is refused before it stages anything.
  */
 export async function commitAll(git: Git, where: RepoLike, options: CommitOptions): Promise<Committed | null> {
   const repo = toRepo(where);
   const { library } = repo;
-  const merging = mergeInProgress(repo.top);
-  if (merging && repo.prefix !== '') throw new Error(`A merge is in progress in ${repo.top}, and git commits a merge whole, files outside the library included; nothing is committed until it is finished or aborted.`);
+  const whole = commitsWhole(repo, options.paths);
   const leftOut = booksWithOwnRepo(library);
   const { gate } = options;
   // Only a librarian edit blocks; every other commit warns. A refused edit's files wait
@@ -137,7 +152,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     ...(options.exclude ?? []).map((p) => excludeSpec(repo, p)),
   ];
   await git.run(library, ['add', '-A', ...scope]);
-  const taken = merging && !options.paths ? [] : scope;
+  const taken = whole ? [] : scope;
   const { stdout: staged } = await git.run(library, ['diff', '--cached', '--name-only', '-z', ...taken]);
   const names = libraryNames(repo, staged.split('\0').filter(Boolean), options.log);
   if (!names.length) return null;

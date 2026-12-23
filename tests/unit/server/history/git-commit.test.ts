@@ -2,7 +2,7 @@
 // from git config, the librarian's the one in the plugin settings; with no identity
 // there is no commit, never a guessed one; an unchanged library makes no commit.
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { commitAll } from '../../../../server/history/commit.ts';
@@ -171,4 +171,51 @@ test('a settled merge in a linked work tree is committed whole too', async (t) =
   const made = await commitAll(git, linked, { who: 'author', reason: 'idle', librarian });
   assert.equal(made?.files, 1);
   assert.equal((await git.run(linked, ['show', '-s', '--format=%P', 'HEAD'])).stdout.trim().split(' ').length, 2);
+});
+
+test('a cherry-pick stopped on a conflict and settled is committed whole; a commit of named paths meanwhile stages nothing', async (t) => {
+  isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
+  const { library, git, write } = tempLibrary(t);
+  await git.run(library, ['init', '-q']);
+  const save = (paths?: string[]) => commitAll(git, library, { who: 'author', reason: 'idle', librarian, paths });
+  write('wiki/a.html', '<p>Base.</p>');
+  await save();
+  await git.run(library, ['checkout', '-q', '-b', 'away']);
+  write('wiki/a.html', '<p>Away.</p>');
+  write('wiki/away.html', '<p>Away.</p>');
+  await save();
+  await git.run(library, ['checkout', '-q', '-']);
+  write('wiki/a.html', '<p>Here.</p>');
+  await save();
+  await assert.rejects(git.run(library, ['cherry-pick', 'away']), 'the cherry-pick must stop on a conflict');
+  const stopped = path.join(library, '.git', 'CHERRY_PICK_HEAD');
+  assert.ok(existsSync(stopped), 'the baseline is stopped');
+
+  write('wiki/a.html', '<p>Settled.</p>');
+  write('wiki/new.html', '<p>New.</p>');
+  const index = async () => (await git.run(library, ['ls-files', '--stage'])).stdout;
+  const before = await index();
+  await assert.rejects(save(['wiki/new.html']), /A cherry-pick is in progress/);
+  assert.equal(await index(), before);
+
+  assert.equal((await save())?.files, 3);
+  assert.equal(existsSync(stopped), false);
+  assert.equal((await git.run(library, ['status', '--porcelain'])).stdout, '');
+  assert.equal((await git.run(library, ['show', 'HEAD:wiki/a.html'])).stdout, '<p>Settled.</p>');
+});
+
+test('a revert stopped in a library that is its own repository is still committed', async (t) => {
+  isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
+  const { library, git, write } = tempLibrary(t);
+  await git.run(library, ['init', '-q']);
+  const save = () => commitAll(git, library, { who: 'author', reason: 'idle', librarian });
+  for (const text of ['Base.', 'One.', 'Two.']) {
+    write('wiki/a.html', `<p>${text}</p>`);
+    await save();
+  }
+  await assert.rejects(git.run(library, ['revert', 'HEAD~1']), 'the revert must stop on a conflict');
+  assert.ok(existsSync(path.join(library, '.git', 'REVERT_HEAD')), 'the baseline is stopped');
+  write('wiki/a.html', '<p>Settled.</p>');
+  assert.equal((await save())?.files, 1);
+  assert.equal((await git.run(library, ['status', '--porcelain'])).stdout, '');
 });
