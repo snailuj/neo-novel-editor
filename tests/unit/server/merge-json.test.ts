@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { mergeJsonText, type Rule } from '../../../server/merge/json.ts';
 
 const merge = (b: unknown, s: unknown, o: unknown, rules?: ReadonlyMap<string, Rule>) => {
-  const merged = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), rules);
+  const merged = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), { rules });
   return merged === null ? null : JSON.parse(merged.text);
 };
 const order = (...ids: string[]) => ({ chapterOrder: ids });
@@ -44,6 +44,30 @@ test('a list of ids merges where the changes stand apart, and is refused whole o
   assert.equal(merge(order('c1', 'c2', 'c3'), order('c2', 'c3', 'c1'), order('c2', 'c1', 'c3', 'c9')), null, 'and one side adding a chapter as well');
   assert.equal(merge({ s: [{ id: 1 }] }, { s: [{ id: 1 }, { id: 2 }] }, { s: [{ id: 0 }, { id: 1 }] }), null, 'a list of objects is one value');
   assert.equal(merge({}, { l: ['a'] }, { l: ['b'] }), null, 'a list added on both sides');
+});
+
+test('a list of records with ids merges record by record, replies included, and refuses a real clash', () => {
+  const mark = (id: string, over: object = {}) => ({ id, state: 'open', thread: [{ id: `${id}-0`, body: 'x' }], ...over });
+  const reply = (id: string, ...more: string[]) => ({ thread: [{ id: `${id}-0`, body: 'x' }, ...more.map((m) => ({ id: m, body: m }))] });
+  const marks = (...list: object[]) => ({ version: 1, marks: list });
+  assert.deepEqual(merge(marks(mark('a')), marks(mark('a'), mark('s')), marks(mark('o'), mark('a'))), marks(mark('o'), mark('a'), mark('s')));
+  assert.deepEqual(merge(marks(mark('a')), marks(mark('a', reply('a', 'r1'))), marks(mark('a', reply('a', 'r2')))), marks(mark('a', reply('a', 'r1', 'r2'))));
+  assert.deepEqual(merge(marks(mark('a'), mark('b')), marks(mark('a')), marks(mark('a', { state: 'resolved' }), mark('b'))), marks(mark('a', { state: 'resolved' })));
+  assert.equal(merge(marks(mark('a')), marks(mark('a', { state: 'accepted' })), marks(mark('a', { state: 'rejected' }))), null);
+  assert.equal(merge(marks(mark('a')), marks(), marks(mark('a', { state: 'resolved' }))), null, 'removed against changed');
+  assert.equal(merge(marks(mark('a')), marks(mark('a', { state: 'resolved' })), marks()), null, 'changed against removed');
+  assert.equal(merge(marks(mark('a'), mark('b'), mark('c')), marks(mark('b'), mark('c'), mark('a')), marks(mark('b'), mark('a'), mark('c'))), null, 'an order that would be dropped');
+  assert.equal(merge(marks(mark('a')), marks(mark('a'), mark('s')), marks(mark('a'), mark('o'), mark('o'))), null, 'an id used twice');
+});
+
+test('where the server stands, every clash keeps its value and hands back the offline one, and the rest merges', () => {
+  const run = (b: unknown, s: unknown, o: unknown) => { const r = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), { serverStands: true }); return r && [JSON.parse(r.text), r.kept]; };
+  const value = (key: string[], sides: object) => ({ kind: 'value', key, ...sides });
+  assert.deepEqual(run({ t: 1, n: { a: 1 } }, { t: 2, n: { a: 2 } }, { t: 3, n: { a: 3, b: 1 } }), [{ t: 2, n: { a: 2, b: 1 } }, [value(['t'], { server: 2, offline: 3 }), value(['n', 'a'], { server: 2, offline: 3 })]]);
+  assert.deepEqual(run({ t: 1 }, {}, { t: 3 }), [{}, [value(['t'], { offline: 3 })]]);
+  assert.deepEqual(run({ t: 1 }, { t: 3 }, {}), [{ t: 3 }, [value(['t'], { server: 3 })]]);
+  assert.deepEqual(run({ l: [{ id: 'x', text: 'a' }] }, { l: [{ id: 'x', text: 'b' }] }, { l: [{ id: 'x', text: 'c' }] }), [{ l: [{ id: 'x', text: 'b' }] }, [value(['l', 'x', 'text'], { server: 'b', offline: 'c' })]]);
+  assert.equal(run([1], [2], [3]), null, 'a file that is one value');
 });
 
 test('text keeps the server copy\'s indent, trailing newline and key order, with offline-only keys after', () => {

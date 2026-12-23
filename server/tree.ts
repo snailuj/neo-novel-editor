@@ -11,6 +11,7 @@ import type { Log } from './log.ts';
 import { BOOK_RULES } from './merge/book.ts';
 import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText } from './merge/json.ts';
+import { addSuggestions, isMarksPath, marksPathFor, NO_MARKS } from './merge/marks.ts';
 import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { openSaves } from './saves.ts';
@@ -242,6 +243,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
   }
 
+  /** True when `p` is live, or could be made beside what is. */
+  const hasRoom = (p: string): boolean => Boolean(index.get(p)?.version) || conflict(p) === null;
+
   /** Adds to the sync report; the caller holds the queue. */
   async function report(entry: ReportEntry): Promise<void> {
     const old = await readLocked(REPORT_PATH);
@@ -254,10 +258,14 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
 
   /**
    * The bytes and version of an offline write merged into the server's copy, for a write whose
-   * base is stale. Whatever cannot be merged safely is refused as stale with nothing written,
-   * so the writer keeps its copy.
+   * base is stale. Where the two clash the server's copy stands, and the offline side goes in
+   * the page's marks as suggestions, or for book.json in the sync report. What cannot be kept
+   * that way is refused as stale with nothing written, so the writer keeps its copy.
+   *
+   * The marks and the report are written here, before the file: a stop in between leaves the
+   * save unanswered and its suggestions known by their ids, so sending it again adds nothing twice.
    */
-  async function merge(p: string, baseVersion: string, current: string, offline: Buffer, offlineVersion: string, by: { device: string; id: string }): Promise<{ bytes: Buffer; version: string }> {
+  async function merge(p: string, baseVersion: string | null, current: string, offline: Buffer, offlineVersion: string, by: { device: string; id: string }): Promise<{ bytes: Buffer; version: string }> {
     const started = performance.now();
     const refuse = (reason: string) => {
       log('warn', 'merge.refused', { path: p, reason, base: baseVersion, current });
@@ -265,24 +273,38 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     };
     const kind = mergeKind(p);
     if (kind === null) throw refuse('not a file type that merges');
-    const base = await git.readBlob(baseVersion);
+    const base = baseVersion === null ? Buffer.from(NO_MARKS) : await git.readBlob(baseVersion);
     if (base === null) throw refuse('base not in the object store');
     const server = await readLocked(p);
     if (server === null) throw refuse('server copy missing on disk');
-    let bytes: Buffer | null;
+    let bytes: Buffer;
     let kept: Kept[] = [];
-    if (kind === 'html') bytes = mergeHtml(base, server, offline);
-    else {
-      const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), isBookJson(p) ? BOOK_RULES : undefined);
-      bytes = merged === null ? null : Buffer.from(merged.text, 'utf8');
-      kept = merged?.kept ?? [];
+    const at = new Date().toISOString();
+    let marks: { path: string; bytes: Buffer } | null = null;
+    if (kind === 'html') {
+      const merged = mergeHtml(base, server, offline);
+      if (merged === null) throw refuse('a clashing change is not to the words of a paragraph');
+      bytes = merged.bytes;
+      if (merged.suggestions.length > 0) {
+        const marksPath = marksPathFor(p);
+        if (marksPath === null || !hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
+        const old = await readLocked(marksPath);
+        const added = addSuggestions(old, merged.suggestions, { path: p, ...by, head: await git.head(), at });
+        if (added === null) throw refuse('the marks sidecar would not read as the schema says');
+        if (added.bytes !== old) marks = { path: marksPath, bytes: added.bytes };
+        kept = merged.suggestions.map((s, i) => ({ kind: 'suggestion', marks: marksPath, id: added.ids[i], pIdx: s.pIdx }));
+      }
+    } else {
+      const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : {});
+      if (merged === null) throw refuse('both sides changed one value');
+      bytes = Buffer.from(merged.text, 'utf8');
+      kept = merged.kept;
     }
-    if (bytes === null) throw refuse('the changes of the two sides are not clearly apart');
-    if (kept.length > 0 && !index.get(REPORT_PATH)?.version && conflict(REPORT_PATH)) throw refuse('there is no room for the sync report');
-    // Before the file, so nothing is dropped unsaid if the server stops in between.
-    if (kept.length > 0) await report({ at: new Date().toISOString(), path: p, ...by, kept });
+    if (kept.length > 0 && !hasRoom(REPORT_PATH)) throw refuse('there is no room for the sync report');
+    if (marks !== null) await writeLocked(marks.path, marks.bytes, await git.hashBytes(marks.bytes), 'merge.marks');
+    if (kept.length > 0) await report({ at, path: p, ...by, kept });
     const version = await git.hashBytes(bytes);
-    log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, ms: Math.round(performance.now() - started) });
+    log('info', 'merge', { path: p, kind, base: baseVersion, server: current, offline: offlineVersion, merged: version, kept: kept.length, ms: Math.round(performance.now() - started) });
     return { bytes, version };
   }
 
@@ -340,7 +362,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       const sent = await git.hashBytes(bytes);
       const base = ifMatch ?? null;
       const answer = (version: string): PutResult => ({ version, seq, sent, ...(version === sent ? {} : { merged: true }) });
-      return enqueue(saveId !== undefined && isBookJson(p) ? [p, REPORT_PATH] : [p], async () => {
+      return enqueue(saveId === undefined ? [p] : [p, REPORT_PATH, marksPathFor(p) ?? p], async () => {
         const current = index.get(p)?.version ?? null;
         const done = saveId === undefined ? null : await saves.find(p, saveId);
         if (done !== null) {
@@ -353,11 +375,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if (current === sent) {
           // Nothing to write, whatever the base.
         } else if (current !== null) {
-          if (ifNoneMatch === '*') throw stale(current);
-          if (ifMatch === undefined) throw needsPrecondition();
-          if (ifMatch !== current) {
+          // Two devices, or a clash here, can each make a page's first marks: those merge from none.
+          const bothMade = ifNoneMatch === '*' && isMarksPath(p);
+          if (ifNoneMatch === '*' && !bothMade) throw stale(current);
+          if (ifMatch === undefined && !bothMade) throw needsPrecondition();
+          if (base !== current) {
             if (saveId === undefined) throw stale(current);
-            write = await merge(p, ifMatch, current, bytes, sent, { device, id: saveId });
+            write = await merge(p, base, current, bytes, sent, { device, id: saveId });
           }
         } else {
           if (ifMatch !== undefined) throw stale(null);

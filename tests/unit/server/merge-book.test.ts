@@ -2,11 +2,12 @@
 // and never refuses the file for the keys that every save touches.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOOK_RULES, mergeIds } from '../../../server/merge/book.ts';
+import { BOOK_RULES } from '../../../server/merge/book.ts';
+import { mergeIds } from '../../../server/merge/ids.ts';
 import { mergeJsonText } from '../../../server/merge/json.ts';
 
 const merge = (b: object, s: object, o: object) => {
-  const merged = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), BOOK_RULES);
+  const merged = mergeJsonText(JSON.stringify(b), JSON.stringify(s), JSON.stringify(o), { rules: BOOK_RULES, serverStands: true });
   return merged === null ? null : JSON.parse(merged.text);
 };
 const run = (b: string, s: string, o: string) => mergeIds([...b], [...s], [...o]).ids.join('');
@@ -57,5 +58,5 @@ test('removals on both sides join, and an empty list of them goes', () => {
   const book = (chapterOrder: string[], removedChapters?: string[]) => ({ chapterOrder, ...(removedChapters ? { removedChapters } : {}) });
   assert.deepEqual(merge(book(['1', '2', '3']), book(['1', '3'], ['2']), book(['1', '2'], ['3'])), book(['1'], ['2', '3']));
   assert.deepEqual(merge(book(['1'], ['2', '3']), book(['1', '2'], ['3']), book(['1', '3'], ['2'])), book(['1', '2', '3']));
-  assert.deepEqual(merge(book(['1']), book([]), book(['1', '1'])), null, 'a list that repeats an id has no rule');
+  assert.deepEqual(merge(book(['1']), book(['1', '1', '2', '2']), book(['1', '3', '3'])), book(['1', '2', '3']), 'an id a list repeats counts once');
 });

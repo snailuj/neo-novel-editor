@@ -1,9 +1,9 @@
 // Rule: a three-way merge of two lists applies both sides' changes only where an unchanged
-// item stands between them and no changed item is a repeat. Everything else gives null.
+// item stands between them and no item was changed by both. Everything else is a clash.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { mergeLists } from '../../../server/merge/sequence.ts';
+import { merge3, mergeLists } from '../../../server/merge/sequence.ts';
 
 const id = (s: string) => s;
 /** The merged list as a string, or null when it is refused. */
@@ -32,18 +32,28 @@ test('changes that overlap, meet at an edge or are the same change are refused',
   assert.equal(run('', 'X', 'Y'), null, 'nothing unchanged to stand between');
 });
 
-test('a changed item that is a repeat anywhere is refused', () => {
-  assert.equal(run('a*bcd', 'a*b*cd', 'X*bcd'), null, 'a second scene break');
-  assert.equal(run('*a*bcd', 'a*bcd', '*a*bcX'), null, 'one of two scene breaks deleted');
+test('an item both sides added, took out or moved is a clash, however far apart; one only one side changed is not', () => {
+  assert.equal(run('*a*bcd', 'a*bcd', '*abcd'), null, 'each side deletes another of two scene breaks');
+  assert.equal(run('*ab*', 'ab*', '*ab'), null, 'each side deletes one of two, and both would go');
   assert.equal(run('abcde', 'Xabcde', 'abcdeX'), null, 'the same new item added at two places');
   assert.equal(run('abcdef', 'bacdef', 'bcdefa'), null, 'one item moved to two places');
-  assert.equal(run('*ab*', 'ab*', '*ab'), null, 'each side deletes one of two, and both would go');
-  assert.equal(run('*a*bcd', 'X*a*bcd', '*a*bcY'), 'X*a*bcY', 'repeats neither side touched do not matter');
+  assert.equal(run('a*bcd', 'a*b*cd', 'X*bcd'), 'X*b*cd', 'a second scene break from one side');
+  assert.equal(run('*a*bcd', 'a*bcd', '*a*bcX'), 'a*bcX', 'one of two scene breaks deleted by one side');
 });
 
-test('repeats are judged by the given text, not the key', () => {
+test('items that say the same are judged by the given text, not the key', () => {
   const words = (x: string) => x.toLowerCase();
-  assert.equal(mergeLists(['p', 'q', 'r'], ['A', 'p', 'q', 'r'], ['p', 'q', 'r', 'a'], id, words), null);
+  assert.equal(merge3(['p', 'q', 'r'], ['A', 'p', 'q', 'r'], ['p', 'q', 'r', 'a'], id, words).clashes.length, 1);
+});
+
+test('a clash leaves the other offline changes in, takes the rest of a move with it, and says where each side stands', () => {
+  const m = merge3([...'abcdefgh'], [...'aBcdefgh'], [...'aXcdeFgh'], id);
+  assert.equal(m.merged.join(''), 'aBcdeFgh');
+  assert.deepEqual(m.clashes, [{ start: 1, end: 2, items: ['X'], at: 1, near: [{ start: 1, end: 2, items: ['B'], at: 1 }] }]);
+  assert.deepEqual([m.place, m.placeOfServer], [[0, -1, 2, 3, 4, -1, 6, 7], [0, 1, 2, 3, 4, -1, 6, 7]]);
+  const moved = merge3([...'abcdefgh'], [...'aBcdefgh'], [...'acdefgbh'], id);
+  assert.equal(moved.merged.join(''), 'aBcdefgh', 'b was edited by the server and moved offline: it must not stand twice');
+  assert.equal(moved.clashes.length, 2);
 });
 
 /** Every list of up to `max` items of `alphabet`. */

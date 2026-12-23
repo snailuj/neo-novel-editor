@@ -1,50 +1,18 @@
 // How book.json merges where both sides changed one of the keys below. Every save touches
 // these, so without rules of their own two devices could never both save a book. None of them
 // can lose words: ids are unique, and the rest is bookkeeping the app works out again.
+import { mergeIds } from './ids.ts';
 import type { Json, Rule } from './json.ts';
-import { mergeLists } from './sequence.ts';
 
 /** The server's value stands. */
 const keepServer: Rule = (_base, server) => ({ value: server });
 
-const isIds = (v: Json | undefined): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string') && new Set(v).size === v.length;
-
-/**
- * Lists of unique ids. An id either side added is in, one either side removed is out, so no
- * chapter is ever dropped from a book by a merge. Where both sides moved ids and the moves
- * are not clearly apart, the server's order stands, and `orderDropped` says so when the
- * offline order was another. An added id follows the id it followed
- * on its own side, the server's before the offline side's at one place.
- */
-export function mergeIds(base: string[], server: string[], offline: string[]): { ids: string[]; orderDropped: boolean } {
-  const [b, s, o] = [base, server, offline].map((ids) => new Set(ids));
-  const stays = (id: string) => b.has(id) && s.has(id) && o.has(id);
-  const kept = server.filter(stays);
-  const theirs = offline.filter(stays);
-  const both = mergeLists(base.filter(stays), kept, theirs, (id) => id);
-  const out = both ?? [...kept];
-  const orderDropped = both === null && theirs.some((id, i) => id !== kept[i]);
-  const placed = new Set(out);
-  const place = (ids: string[], skip: ReadonlySet<string>) => {
-    let at = 0;
-    for (const id of ids) {
-      if (placed.has(id)) { at = out.indexOf(id) + 1; continue; }
-      if (b.has(id)) continue; // removed by the other side
-      while (at < out.length && skip.has(out[at])) at += 1;
-      out.splice(at, 0, id);
-      placed.add(id);
-      at += 1;
-    }
-  };
-  place(server, new Set());
-  place(offline, new Set(server.filter((id) => !b.has(id))));
-  return { ids: out, orderDropped };
-}
+const isIds = (v: Json | undefined): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
 const idList = (whenEmpty: Json | undefined, ordered: boolean): Rule => (base, server, offline) => {
   const lists = [base, server, offline].map((v) => (v === undefined ? [] : v));
   if (!lists.every(isIds)) return null;
-  const { ids, orderDropped } = mergeIds(lists[0], lists[1], lists[2]);
+  const { ids, orderDropped } = mergeIds(...(lists.map((l) => [...new Set(l)]) as [string[], string[], string[]]));
   return { value: ids.length === 0 ? whenEmpty : ids, dropped: ordered && orderDropped };
 };
 

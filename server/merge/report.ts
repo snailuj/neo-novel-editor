@@ -1,10 +1,14 @@
 // The sync report, a library file that lists what a merge could not take from an offline
-// write, so nothing is dropped unsaid. Today that is one thing: a chapter order.
+// write, so nothing is dropped unsaid: the suggestions it made, and the values of book.json
+// where the server's stood.
 export const REPORT_PATH = '.neo/sync-report.json';
 export const REPORT_CAP = 500;
 
-/** One value both sides changed: the server's stands, the offline one is only here. */
-export interface Kept { kind: 'value'; key: string[]; server: unknown; offline: unknown }
+export type Kept =
+  /** A mark in the sidecar `marks`, on paragraph `pIdx` when it was made. */
+  | { kind: 'suggestion'; marks: string; id: string; pIdx: number }
+  /** One value both sides changed: the server's stands, the offline one is only here. An absent side was deleted. */
+  | { kind: 'value'; key: string[]; server?: unknown; offline?: unknown };
 /** `id` is the id of the save (Idempotency-Key). */
 export interface ReportEntry { at: string; path: string; device: string; id: string; kept: Kept[] }
 
