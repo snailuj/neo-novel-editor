@@ -127,18 +127,21 @@ function lineCounter(text: string): (pos: number) => number {
   };
 }
 
+/** Where the text's paragraphs break, which no mark crosses. */
+export const paragraphBreaks = (text: string): number[] => [...text.matchAll(PARAGRAPH_BREAK)].map((m) => m.index);
+
 /**
- * One left-to-right pass yielding marks and malformed candidates in document order. At
- * each `{` the prefix is matched, then the sigil, then the closer is searched for no
+ * One left-to-right pass yielding marks and malformed candidates in document order.
+ * `masked` is the text with its code blanked and `breaks` the sorted offsets no mark
+ * crosses, both read from Markdown unless the caller has read them from its own kind of
+ * file. At each `{` the prefix is matched, then the sigil, then the closer is searched for no
  * further than the next paragraph break. A parsed mark resumes the scan at its end, so an
  * inner mark is never revisited. O(n * L) at worst, L the longest paragraph, and O(n) on
  * text whose braces are ordinary prose.
  */
-function* scan(text: string): Generator<Mark | Malformed> {
-  const masked = codeMask(text);
-  // Breaks come from the raw text: the mask blanks a line of inline code to spaces,
-  // which would read as a phantom blank line and cut a mark wrapping over it.
-  const breaks = [...text.matchAll(PARAGRAPH_BREAK)].map((m) => m.index);
+// Breaks come from the raw text: the mask blanks a line of inline code to spaces,
+// which would read as a phantom blank line and cut a mark wrapping over it.
+function* scan(text: string, masked = codeMask(text), breaks = paragraphBreaks(text)): Generator<Mark | Malformed> {
   const lineOf = lineCounter(masked);
   const end = masked.length;
   let pos = 0;
@@ -239,6 +242,11 @@ function isMark(item: Mark | Malformed): item is Mark {
 /** Every well-formed mark in the text, in document order. */
 export function findMarks(text: string): Mark[] {
   return [...scan(text)].filter(isMark);
+}
+
+/** Every well-formed mark in words read out of another kind of file: none of them is code, and no mark crosses a break. */
+export function marksInWords(words: string, breaks: number[]): Mark[] {
+  return [...scan(words, words, breaks)].filter(isMark);
 }
 
 /** Every candidate mark that does not parse, in document order. */
