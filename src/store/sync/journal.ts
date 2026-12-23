@@ -33,9 +33,10 @@ export type SeenVersion = Pick<Ver, 'version' | 'id' | 'by' | 'seq'>;
  * Its bytes are kept beside the journal under that id. Until a final answer it is the only save of
  * its path that goes out. `upTo`: the entry whose bytes it holds. `seq`: a server seq at which the
  * file was at `base`; null when that is not known. `over`: the version of an earlier save on the
- * same base that was given up with no final answer, for this one with newer text.
+ * same base that was given up with no final answer, for this one with newer text. `refused`: every
+ * try so far was refused, so nothing of it is on the server; not noted for a try cut off by a crash.
  */
-export interface OpenSave { key: string; version: string; base: string | null; upTo: number; seq: number | null; over?: string }
+export interface OpenSave { key: string; version: string; base: string | null; upTo: number; seq: number | null; over?: string; refused?: true }
 type Sending = OpenSave & { sending: string; id: number };
 /** The open save of a path ended with nothing written on the server. */
 type Unsent = { unsent: string };
@@ -110,7 +111,7 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       if (line.upTo !== undefined) close(line.ver, line.upTo);
     } else if ('sending' in line) {
       next = Math.max(next, line.id + 1);
-      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo, seq: line.seq ?? null, ...(line.over === undefined ? {} : { over: line.over }) });
+      saves.set(line.sending, { key: line.key, version: line.version, base: line.base, upTo: line.upTo, seq: line.seq ?? null, ...(line.over === undefined ? {} : { over: line.over }), ...(line.refused ? { refused: true } : {}) });
     } else if ('unsent' in line) {
       saves.delete(line.unsent);
     } else if ('next' in line) next = Math.max(next, line.next);
