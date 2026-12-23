@@ -23,22 +23,20 @@ export const clashesOf = (d: Device): Files => readFiles(path.join(d.root, '.neo
 /** Everything a round could move: both copies and the server's seq. */
 function fingerprint(run: Run): string {
   const hash = createHash('sha1').update(String(run.world.serverSeq()));
-  for (const d of Object.values(run.world.devices)) {
+  for (const d of run.world.all) {
     for (const [p, bytes] of [...copyOf(d)].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${d.name}\0${p}\0${bytes.byteLength}\0`).update(bytes);
   }
   return hash.digest('hex');
 }
 
-/** Ticks A and B in turn, both online; false when eight rounds do not bring them to rest. */
+/** Ticks the devices in turn, all online; false when eight rounds do not bring them to rest. */
 export async function rest(run: Run): Promise<boolean> {
-  const { A, B } = run.world.devices;
-  A.link.online = true;
-  B.link.online = true;
+  const { all } = run.world;
+  for (const d of all) d.link.online = true;
   for (let before = fingerprint(run), round = 0; round < ROUNDS; round += 1) {
-    await A.sync.tick();
-    await B.sync.tick();
+    for (const d of all) await d.sync.tick();
     const after = fingerprint(run);
-    if (after === before && [A, B].every((d) => d.sync.pending().length === 0 && d.ops.pending() === 0)) {
+    if (after === before && all.every((d) => d.sync.pending().length === 0 && d.ops.pending() === 0)) {
       allAlike(run.gone, { origin: false });
       return true;
     }
@@ -48,23 +46,24 @@ export async function rest(run: Run): Promise<boolean> {
 }
 
 async function check(run: Run): Promise<void> {
-  const { A, B } = run.world.devices;
+  const { all } = run.world;
   const { found } = run;
+  const aside = all.map(clashesOf);
   const step = run.steps.length;
   const server = await run.world.serverFiles();
   for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
-  for (const difference of divergences(server, { A: copyOf(A), B: copyOf(B) })) found.violations.push(`Diverged step ${step}: ${difference}`);
-  const verdict = classify(run.ledger, server, [clashesOf(A), clashesOf(B)], run.world.origin.files());
+  for (const difference of divergences(server, Object.fromEntries(all.map((d) => [d.name, copyOf(d)])))) found.violations.push(`Diverged step ${step}: ${difference}`);
+  const verdict = classify(run.ledger, server, aside, run.world.origin.files());
   settleLedger(run.ledger, server);
   Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) ?? run.twins.get(word) ?? null });
   wordViolations(found, step, verdict, proposedDeletions(server));
-  hiddenViolations(found, step, hiddenWords(run.ledger, server, [clashesOf(A), clashesOf(B)]));
+  hiddenViolations(found, step, hiddenWords(run.ledger, server, aside));
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
   if (run.world.syncStatus().state === 'ok') remoteMerged(run.gone);
   found.violations.push(...cameBack(run.gone, step, server));
   settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
   allAlike(run.gone, { origin: true });
-  markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));
+  markViolations(found, step, classifyMarks(run.marks, server, aside));
   found.counts = verdict.counts;
   found.kept = splitKept(verdict.deviceOnly, run.world.keptCopies());
 }
@@ -76,7 +75,7 @@ async function check(run: Run): Promise<void> {
 export async function settle(run: Run): Promise<void> {
   await endStuck(run);
   say(run, 'settle');
-  const devices = Object.values(run.world.devices);
+  const devices = run.world.all;
   const first = await rest(run);
   await run.world.sync();
   const second = await rest(run);

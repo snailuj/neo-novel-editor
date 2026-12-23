@@ -28,7 +28,9 @@ const KINDS = [
   'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded', 'undoesStopped',
   'pagesBothChanged', 'closedOverRefusals', 'heldAtOpen', 'refusedActions', 'redone',
   // long stretches in both windows with no settle
-  'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults',
+  'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowAdds', 'windowMoves', 'windowTitles',
+  // of those: a thing done while a call is on its way, one call that fails time after time, a pull with no send, and a long break with the app open
+  'freeMeanwhile', 'freeRepeats', 'freePulls', 'freeBreaks', 'freeThirds',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;

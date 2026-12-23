@@ -20,7 +20,7 @@ type Pages = Map<string, string>;
 
 /** What ⌘Z puts back (app/undo.js captureStructure, :145). `after` is the state the action itself left, until something is typed. */
 interface Put { chapters: string[]; notes: string[] }
-export interface Snap { label: 'split' | 'merge' | 'delete'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act; /** For a redo: the chapters and the notes the undo had put back, which is all that this may take out. */ put?: Put }
+export interface Snap { label: 'split' | 'merge' | 'delete' | 'move'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act; /** For a redo: the chapters and the notes the undo had put back, which is all that this may take out. */ put?: Put }
 
 export interface Win {
   run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
@@ -223,17 +223,18 @@ function addTwin(w: Win, id: string, disk: string, mine: string): string {
   detail(w.run, `the other version of ${id} becomes ${twin}`);
   return twin;
 }
+const othersThan = ({ run, d }: Win): Device[] => run.world.all.filter((one) => one !== d);
 /** Notes a twin of `id`, when both devices typed in it at once: the other's file has more than the version kept, or gets it before its writer hears of the twin. */
 function noteTwin(w: Win, id: string, twin: string, { disk, mine }: { disk: string; mine: string }): void {
   const { run, d } = w;
-  const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
+  const others = othersThan(w);
   const [p, theirs] = [pathOf(w, id), new Set(wordsIn(disk))];
   // typed here in this chapter: a word that came by a merge or an undo is no writing in it
   const typed = wordsIn(mine).some((x) => x.startsWith(`w${d.name}`) && !theirs.has(x) && !run.ledger.moved.has(x) && run.ledger.written.get(x) === p);
-  if (!typed || !run.gone.writers.get(p)?.has(other.name)) return;
-  const wroteOn = wordsIn(diskText(other, p) ?? '').some((x) => x.startsWith(`w${other.name}`) && !theirs.has(x));
+  if (!typed || !others.some(({ name }) => run.gone.writers.get(p)?.has(name))) return;
+  const wroteOn = others.some((other) => wordsIn(diskText(other, p) ?? '').some((x) => x.startsWith(`w${other.name}`) && !theirs.has(x)));
   const shows = ({ order, text }: Copy) => order.includes(twin) || text(twin) !== null;
-  acted(run.limits, { name: 'Twin-Chapter-Doubles-What-Is-Written-On', p, page: disk, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: [] }, wroteOn);
+  acted(run.limits, { name: 'Twin-Chapter-Doubles-What-Is-Written-On', p, page: disk, step: run.steps.length, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, wroteOn);
 }
 /** app/saving.js worthKeeping, :359. */
 const worthKeeping = (w: Win, id: string, disk: string, mine: string) => wordsBeyond(disk, mine) && ![...w.pages].some(([c, text]) => c !== id && text === disk);
@@ -419,13 +420,13 @@ function edits(w: Win, id: string): void {
 /** Notes a split or a merge of `id`: with writing of the other device's in the chapter that the page lacks, now or by the time its writer hears of it, what it doubles is a known limit. */
 function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Act {
   const { run, d } = w;
-  const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
+  const others = othersThan(w);
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
-  const file = path.join(other.root, ...p.split('/'));
-  const changed = changedByOther(run.gone, run.ledger, { p, page, readAt: w.readAt.get(id), by: d.name }, { name: other.name, file });
+  const held = { p, page, readAt: w.readAt.get(id), by: d.name };
+  const changed = others.some((other) => changedByOther(run.gone, run.ledger, held, { name: other.name, file: path.join(other.root, ...p.split('/')) }));
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
-  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: [] }, changed);
+  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, changed);
 }
 
 /** What the writer sees: the chapters, and the page of each. */
@@ -485,6 +486,30 @@ export async function stick(w: Win, id: string, text: string): Promise<boolean> 
   for (const word of wordsIn(text)) w.fresh.add(word);
   w.run.chapters += 1;
   return setStickies(w, [...w.sides.stickies.now, { id: `s-${w.run.chapters}`, chapterId: id, text }]);
+}
+
+/** A new chapter, blank, at `at` (app/vim.js createChapterAt, :377): its page, then the list. No undo takes it back by itself. */
+export async function addBlank(w: Win, at: number): Promise<string> {
+  const made = newChapterId(w);
+  w.meta.chapterOrder.splice(at, 0, made);
+  edits(w, made);
+  await persist(w, made, BLANK);
+  await saveMeta(w);
+  w.screen = null;
+  return made;
+}
+/** The chapter goes to `at` in the list without it (app/cards.js moveChapterCard, :1254). */
+export async function moveTo(w: Win, id: string, at: number): Promise<void> {
+  snapshot(w, 'move');
+  const order = w.meta.chapterOrder.filter((c) => c !== id);
+  order.splice(at, 0, id);
+  w.meta.chapterOrder = order;
+  await saveMeta(w);
+}
+/** The book gets another title, which is saved a moment later (app/saving.js scheduleMetaSave, :440). */
+export async function retitle(w: Win, title: string): Promise<void> {
+  w.meta.title = title;
+  await saveMeta(w);
 }
 
 /**
@@ -714,5 +739,6 @@ export const chaptersIn = (w: Win): string[] => w.meta.chapterOrder.filter((id) 
 /** The window of `who` on the book `p` belongs to is opened again after a write of its own. */
 export function wroteItself(run: Run, who: string, p: string): void {
   const book = chapterIn(p)?.book ?? (p.endsWith('/book.json') ? p.split('/')[0] : null);
-  if (book !== null && (who === 'A' || who === 'B')) reopen(run, run.world.devices[who], book);
+  const d = run.world.all.find(({ name }) => name === who);
+  if (book !== null && d) reopen(run, d, book);
 }

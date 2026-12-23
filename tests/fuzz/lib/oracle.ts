@@ -5,7 +5,7 @@
 export type Files = Map<string, Buffer>;
 
 /** `w`, the writer, a counter and one letter. The letter ends it, so no word is a prefix of another. */
-const WORD = /w[ABO]\d+[a-z]/g;
+const WORD = /w[ABCO]\d+[a-z]/g;
 /** The other writer's words, who works in a clone of the server's remote. */
 const isOthers = (word: string) => word.startsWith('wO');
 

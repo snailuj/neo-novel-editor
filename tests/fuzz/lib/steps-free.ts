@@ -1,17 +1,17 @@
-// A long stretch with no settle and no script: both devices have one book open, and whatever a
+// A long stretch with no settle and no script: every device has one book open, and whatever a
 // writer, the disks, the line and the clock do comes in any order. What it finds, nobody led it to.
 import { BOOKS, chapterPath } from './books.ts';
 import { halves } from './content.ts';
 import { failOnce, healDisks, lockFile, unreadable } from './device-disk.ts';
 import type { FaultKind } from './faults.ts';
 import { wordsIn } from './oracle.ts';
-import { crash, detail, fileOf, mintFor, runTick, say, type Run } from './run.ts';
+import { crash, detail, duringCall, fileOf, mintFor, runTick, say, type Run } from './run.ts';
 import { LONG_WAIT_MS, rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { restWithBook, sharedBook, type BookId } from './steps-list.ts';
 import { acts, putsBack, takesBack, typesAhead } from './steps-trouble.ts';
 import { closes } from './window-leave.ts';
-import { chaptersIn, footnoteOut, look, pageOf, reopen, savePlace, shown, sigOf, stick, typeIn, windowOn, type Win } from './window.ts';
+import { addBlank, chaptersIn, footnoteOut, look, moveTo, pageOf, reopen, retitle, savePlace, shown, sigOf, stick, typeIn, windowOn, type Win } from './window.ts';
 import { rng } from './rng.ts';
 import type { Device, Name } from './world.ts';
 
@@ -41,6 +41,27 @@ const WINDOW: Record<string, { weight: number; can(w: Win): boolean; do: Doing }
   merge: { weight: 7, can: (w) => !w.screen && mergeable(w).length > 0, async do(w) { await acts(w, 'merge', w.run.rng.pick(mergeable(w))); w.run.events.windowMerges += 1; } },
   delete: { weight: 3, can: (w) => !w.screen && chaptersIn(w).length > 1, async do(w) { await acts(w, 'delete', w.run.rng.pick(listedHere(w))); w.run.events.windowDeletes += 1; } },
   darlings: { weight: 5, can: (w) => !w.screen && chaptersIn(w).length > 1, do: (w) => acts(w, 'darlings', w.run.rng.pick(listedHere(w))) },
+  add: { weight: 5, can: (w) => !w.screen && w.meta.chapterOrder.length < 7, do: async (w) => {
+    const at = w.run.rng.int(w.meta.chapterOrder.length + 1);
+    detail(w.run, `${w.d.name} adds ${await addBlank(w, at)}, blank, at ${at}`);
+    w.run.events.windowAdds += 1;
+  } },
+  move: { weight: 4, can: (w) => !w.screen && w.meta.chapterOrder.length > 1, do: async (w) => {
+    const { rng: r, events } = w.run;
+    const id = r.pick(w.meta.chapterOrder);
+    // to any place but its own
+    const at = (w.meta.chapterOrder.indexOf(id) + 1 + r.int(w.meta.chapterOrder.length - 1)) % w.meta.chapterOrder.length;
+    await moveTo(w, id, at);
+    events.windowMoves += 1;
+    detail(w.run, `${w.d.name} moves ${id} to ${at} and holds ${w.meta.chapterOrder.join()}`);
+  } },
+  title: { weight: 2, can: () => true, do: async (w) => {
+    // written after what the title says already: typed over, its words would be gone by the writer's own hand
+    const title = `${String(w.meta.title ?? '').replace(/ No\. \d+$/, '')} No. ${w.run.rng.int(1000)}`;
+    await retitle(w, title);
+    w.run.events.windowTitles += 1;
+    detail(w.run, `${w.d.name} calls the book ${title}`);
+  } },
   undo: { weight: 13, can: (w) => w.undo.length > 0, async do(w) { await takesBack(w); w.run.events.windowUndoes += 1; } },
   redo: { weight: 16, can: (w) => w.redo.length > 0, do: putsBack },
   stick: { weight: 3, can: (w) => listedHere(w).length > 0, do: async (w) => {
@@ -61,6 +82,11 @@ const splittable = (w: Win) => listedHere(w).filter((id) => lastPart(w, id) && h
 const mergeable = (w: Win) => listedHere(w).filter((id) => { const at = w.meta.chapterOrder.indexOf(id); return at > 0 && !w.unloaded.has(w.meta.chapterOrder[at - 1]); });
 
 interface Place { run: Run; d: Device; book: BookId }
+/** One thing a writer does in the window, if it has the book open. */
+async function inWindow({ run, d, book }: Place): Promise<void> {
+  const w = windowOn(run, d, book);
+  if (w) await WINDOW[run.rng.weighted(weigh(WINDOW, (x) => x.can(w)))].do(w);
+}
 const anyFile = ({ run, d, book }: Place): string => {
   const ids = windowOn(run, d, book)?.meta.chapterOrder ?? [];
   return run.rng.pick([`${book}/book.json`, `${book}/darlings.json`, `${book}/stickies.json`, ...ids.map((id) => chapterPath(book, id)), ...ids.map((id) => chapterPath(book, id))]);
@@ -86,6 +112,38 @@ async function sends({ run, d }: Place, whole: boolean): Promise<void> {
 const WORLD: Record<string, { weight: number; do(at: Place): unknown }> = {
   tick: { weight: 34, do: (at) => sends(at, true) },
   send: { weight: 16, do: (at) => sends(at, false) },
+  pull: { weight: 5, async do({ run, d }) { detail(run, `${d.name} pulls`); await d.sync.pull(); run.events.freePulls += 1; } },
+  meanwhile: { weight: 12, async do(at) {
+    const { run, d } = at;
+    if (!d.link.online || d.link.fault) return;
+    const [on, phase] = [run.rng.pick(['put', 'put', 'get', 'remove'] as const), run.rng.pick(['before', 'after'] as const)];
+    const who = run.rng.chance(0.6) ? d : run.rng.pick(run.world.all);
+    detail(run, `${d.name} ticks, and ${phase === 'before' ? 'as it asks' : 'before it hears the answer'} to ${on} a file`);
+    const met = await duringCall(run, d, { on, phase }, () => runTick(run, d, run.rng.chance(0.6)), () => inWindow({ ...at, d: who }));
+    if (met) run.events.freeMeanwhile += 1;
+  } },
+  again: { weight: 5, do(at) {
+    const { run, d } = at;
+    if (d.link.again) return;
+    const kind = run.rng.pick(['drop-before', 'drop-after'] as const);
+    const [on, path, left] = [run.rng.pick(['put', 'put', 'get', 'remove'] as const), anyFile(at), 3 + run.rng.int(6)];
+    d.link.again = { kind, on, path, left };
+    run.events.freeRepeats += 1;
+    detail(run, `${d.name}'s next ${left} calls to ${on} ${path} meet ${kind}`);
+  } },
+  break: { weight: 4, async do({ run, book }) {
+    const half = 60_000 * (6 + run.rng.int(20));
+    detail(run, `${half / 30_000} minutes pass with the apps open`);
+    for (let n = 0; n < 2; n += 1) {
+      run.world.passTime(half);
+      for (const d of run.world.all) {
+        if (d.link.online) await runTick(run, d, run.rng.chance(0.6));
+        const w = windowOn(run, d, book);
+        if (w && run.rng.chance(0.7)) await look(w);
+      }
+    }
+    run.events.freeBreaks += 1;
+  } },
   line: { weight: 5, do({ run, d }) { d.link.online = !d.link.online; detail(run, `${d.name} goes ${d.link.online ? 'online' : 'offline'}`); } },
   wall: { weight: 7, do(at) {
     const { run, d } = at;
@@ -158,7 +216,7 @@ async function nextThings(at: Place, done: FreeOp[]): Promise<void> {
 /** The disks and the line are well again, and the app's next flush, 20 seconds later, puts down what each window still owes. */
 async function comesToAnEnd(run: Run): Promise<void> {
   healDisks();
-  for (const d of Object.values(run.world.devices)) Object.assign(d.link, { online: true, wall: null, fault: null, cut: false });
+  for (const d of run.world.all) Object.assign(d.link, { online: true, wall: null, fault: null, again: null, cut: false });
   for (const w of [...run.windows.values()]) {
     if (w.unsaved.size || w.sides.darlings.pending || w.sides.stickies.pending || sigOf(w.meta) !== w.savedSig) await savePlace(w);
   }
@@ -167,27 +225,29 @@ async function comesToAnEnd(run: Run): Promise<void> {
 /** `ops`: the things to do, for a stretch that is replayed. */
 export interface FreeStep { length?: number; book?: BookId; ops?: readonly FreeOp[] }
 
-/** Both windows on two shared chapters at least, then the stretch, then a settle; what was done. */
+/** Every device's window on two shared chapters at least, then the stretch, then a settle; what was done. */
 export async function stepFree(run: Run, o: FreeStep = {}): Promise<FreeOp[]> {
-  const { A, B } = run.world.devices;
+  const { all } = run.world;
+  const [A] = all;
   const book = o.book ?? run.rng.pick(BOOKS);
   const done: FreeOp[] = [];
   await endStuck(run);
-  say(run, `a free stretch in both windows on ${book}`);
+  say(run, `a free stretch in ${all.length} windows on ${book}`);
   if (!await restWithBook(run, A, book)) return done;
   await sharedBook(run, A, book, 2);
   await rest(run);
-  for (const d of [A, B]) if (!run.windows.get(`${d.name}/${book}`) || run.rng.chance(0.7)) reopen(run, d, book);
+  for (const d of all) if (!run.windows.get(`${d.name}/${book}`) || run.rng.chance(0.7)) reopen(run, d, book);
   const length = o.length ?? 12 + run.rng.int(30);
   try {
-    for (const op of o.ops ?? []) await does({ run, d: run.world.devices[op.d], book }, op);
+    for (const op of o.ops ?? []) await does({ run, d: all.find(({ name }) => name === op.d)!, book }, op);
     let d = A;
     for (let n = 0; !o.ops && n < length; n += 1) {
-      if (run.rng.chance(0.45)) d = d === A ? B : A;
+      if (run.rng.chance(0.45)) d = run.rng.pick(all.filter((one) => one !== d));
       await nextThings({ run, d, book }, done);
     }
   } finally { await comesToAnEnd(run); }
   run.events.freeStretches += 1;
+  if (all.length > 2) run.events.freeThirds += 1;
   await settle(run);
   return done;
 }

@@ -49,8 +49,8 @@ export interface Act {
   name: keyof typeof LATE; p: string; page: string; step: number;
   /** How many chapters had been written by then. */
   writes: number;
-  /** The other device, and whether a copy of the book shows this was done. */
-  other: string; shows(copy: Copy): boolean;
+  /** The other devices, and whether a copy of the book shows this was done. */
+  others: string[]; shows(copy: Copy): boolean;
   /** What the limit has covered of it: once at most between two settles, and `covered` while it does. */
   covers: Limited[]; covered?: boolean;
   /** Every copy has met since: only a window that has not looked can still lack it. */
@@ -110,7 +110,7 @@ export function acted(limits: Limits, act: Act, changed: boolean): Act {
 
 /** `who` is about to write in the chapter `p`, with `copy` before them: a split or a merge of it which that does not show is now one of a changed chapter. */
 export function writtenIn(limits: Limits, p: string, who: string, copy: Copy, inWindow = false): void {
-  for (const act of limits.acts) if (act.p === p && act.other === who && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
+  for (const act of limits.acts) if (act.p === p && act.others.includes(who) && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
 }
 
 /** The limit does not cover this one, whoever writes in the chapter. */
@@ -145,10 +145,11 @@ export function accounts(limits: Limits, word: string, excess: number): boolean 
   return true;
 }
 
+const wroteSince = (gone: Gone, p: string, who: string, writes: number): boolean => (gone.edits.get(p)?.get(who) ?? 0) > writes;
 /** A hint for whoever traces a word doubled: the chapter it stood in was split or merged first and written in after by the other device, which had heard of it, with no settle between. It excuses nothing. */
 export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string | null {
-  const act = acts.find(({ p, page, writes, other, covered, met, name }) => !covered && name !== 'Twin-Chapter-Doubles-What-Is-Written-On' && !met && wordsIn(page).includes(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
-  return act ? `${act.other} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
+  const act = acts.find(({ p, page, writes, others, covered, met, name }) => !covered && name !== 'Twin-Chapter-Doubles-What-Is-Written-On' && !met && wordsIn(page).includes(word) && others.some((who) => wroteSince(gone, p, who, writes)));
+  return act ? `${act.others.filter((who) => wroteSince(gone, act.p, who, act.writes)).join()} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
 }
 
 /** A settle is over: every copy has met, so what no window writes from an older page is doubled by none of the actions before it. `doubled` are the words that still stand twice. */

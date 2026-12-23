@@ -21,7 +21,7 @@ export interface UndoStep {
   /** False leaves out what the other device does, and nothing else. */
   meets?: boolean;
   /** What the window did, and takes back; or for unseen words, how the chapter goes. */
-  action?: Snap['label'];
+  action?: Exclude<Snap['label'], 'move'>;
   /** The writer types between the action and its undo, before anything arrives. */
   typed?: boolean;
   /** For words over which an action is undone: they are a sticky note, and not on a page. */
@@ -68,7 +68,7 @@ export async function opened(run: Run, d: Device, book: BookId): Promise<Win> {
   return reopen(run, d, book)!;
 }
 
-async function acts(w: Win, how: Snap['label'], id: string): Promise<void> {
+async function acts(w: Win, how: Exclude<Snap['label'], 'move'>, id: string): Promise<void> {
   if (how === 'split') { await splits(w, id); return; }
   detail(w.run, `${w.d.name} ${how === 'merge' ? 'runs' : 'deletes'} ${id}${how === 'merge' ? ' into the chapter above it' : ''}`);
   await (how === 'merge' ? mergeUp : deleteChapter)(w, id);

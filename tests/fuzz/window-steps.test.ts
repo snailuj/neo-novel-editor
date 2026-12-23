@@ -11,7 +11,7 @@ import { fileOf, newRun, readText, writeText } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import { addChapter, restoreChapter, sharedBook, tick } from './lib/steps-list.ts';
 import { stepStale, stepWindow, type StaleStep } from './lib/steps-window.ts';
-import { chaptersIn, deleteChapter, look, mergeUp, reopen, savePlace, split, typeIn, windowOn } from './lib/window.ts';
+import { addBlank, chaptersIn, deleteChapter, look, mergeUp, moveTo, reopen, retitle, savePlace, split, typeIn, undo, windowOn } from './lib/window.ts';
 
 const limit = { timeout: 120_000 };
 const files = (o: Record<string, string>): Files => new Map(Object.entries(o).map(([p, text]) => [p, Buffer.from(text)]));
@@ -161,4 +161,35 @@ test('a save that finds library.json deleted has it back from its spare, and one
       assert.equal(run.world.problems.length, torn ? 1 : 0, run.world.problems.join());
     } finally { await run.world.close(); }
   }
+});
+
+/** A chapter added, one moved and the title in one device's window, then the move taken back, with the other two devices to hear of each. */
+const listed: Script = async (run) => {
+  const { A } = run.world.devices;
+  run.steps.push('1. A has a book open that B and C have too');
+  await sharedBook(run, A, 'book-a', 2);
+  await settle(run);
+  const w = reopen(run, A, 'book-a')!;
+  const [first, second] = w.meta.chapterOrder;
+  const heard = async (what: string, order: string[]) => {
+    await settle(run);
+    for (const d of run.world.all) assert.deepEqual(JSON.parse(readText(fileOf(d, 'book-a/book.json'))!).chapterOrder.slice(0, order.length), order, `${d.name}: ${what}`);
+  };
+  const made = await addBlank(w, 1);
+  await heard('added', [first, made, second]);
+  await moveTo(w, made, 0);
+  await heard('moved', [made, first, second]);
+  await undo(w);
+  await heard('moved back', [first, made, second]);
+  await retitle(w, 'Another');
+  await settle(run);
+  for (const d of run.world.all) assert.equal(JSON.parse(readText(fileOf(d, 'book-a/book.json'))!).title, 'Another', d.name);
+};
+test('a chapter added or moved in a window, and a new title, reach all of three devices, and the move is taken back', limit, async () => {
+  const run = await newRun(1, { three: true });
+  try {
+    await listed(run);
+    assert.deepEqual(run.world.all.map((d) => d.name), ['A', 'B', 'C']);
+    assert.deepEqual([...run.world.problems, ...run.world.tally.realOffline], []);
+  } finally { await run.world.close(); }
 });

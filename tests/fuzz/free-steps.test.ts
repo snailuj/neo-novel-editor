@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomStep, weightsWithout } from './lib/actions.ts';
-import { newRun, type Run } from './lib/run.ts';
+import { newRun, worldOf, type Run } from './lib/run.ts';
 import { shrink, type Played } from './lib/shrink.ts';
 import { stepFree, type FreeOp } from './lib/steps-free.ts';
 
 const limit = { timeout: 180_000 };
 async function run<T>(seed: number, fn: (r: Run) => Promise<T>): Promise<T> {
-  const r = await newRun(seed);
+  const r = await newRun(seed, worldOf(seed));
   try { return await fn(r); } finally { await r.world.close(); }
 }
 const free = (seed: number) => run(seed, async (r) => { await stepFree(r, { length: 40 }); return { said: r.steps, events: { ...r.events }, problems: [...r.world.problems, ...r.world.tally.realOffline] }; });
@@ -21,10 +21,10 @@ test('one seed gives one stretch, with no failure it did not ask for', limit, as
   assert.deepEqual(one.problems, []);
 });
 
-test('six stretches reach every kind of thing there is in one', limit, async () => {
+test('ten stretches reach every kind of thing there is in one', limit, async () => {
   const seen: Record<string, number> = {};
-  for (const seed of [1, 2, 3, 4, 5, 6]) for (const [k, n] of Object.entries((await free(seed)).events)) seen[k] = (seen[k] ?? 0) + n;
-  for (const k of ['freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowTyping', 'windowAhead', 'windowLooks', 'windowSaves', 'windowSplits', 'windowMerges', 'windowDeletes', 'windowDarlings', 'windowUndoes', 'windowRedoes', 'windowCloses']) assert.ok(seen[k] > 0, `${k} never came up`);
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) for (const [k, n] of Object.entries((await free(seed)).events)) seen[k] = (seen[k] ?? 0) + n;
+  for (const k of ['freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'freeMeanwhile', 'freeRepeats', 'freePulls', 'freeBreaks', 'freeThirds', 'windowAdds', 'windowMoves', 'windowTitles', 'windowTyping', 'windowAhead', 'windowLooks', 'windowSaves', 'windowSplits', 'windowMerges', 'windowDeletes', 'windowDarlings', 'windowUndoes', 'windowRedoes', 'windowCloses']) assert.ok(seen[k] > 0, `${k} never came up`);
 });
 
 test('a kind of step that is switched off never comes up, and one that does not exist is refused', limit, async () => {

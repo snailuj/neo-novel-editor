@@ -1,5 +1,5 @@
 // One history's world: a server with its history on a fake clock, in a fresh hoard, and two
-// devices that reach it through the fault wrapper.
+// devices, or three, that reach it through the fault wrapper.
 import fs from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
@@ -22,7 +22,7 @@ import { lastKept, newBases, watched, writeRecord, type KeptCopy, type WriteReco
 import { startingBooks } from './books.ts';
 import { newLife, within, type DiskFault, type Life } from './disk.ts';
 
-export type Name = 'A' | 'B';
+export type Name = 'A' | 'B' | 'C';
 export interface Device { name: Name; root: string; link: Link; sync: Sync; ops: LibrarianOps }
 
 /** A server op stopped part way: `reached` once it gets there, `release` to let it go on. */
@@ -50,9 +50,13 @@ const EXPECTED_OPS_LOG = /^\S+ (?:ran here only:|queued at \S+ (?:was refused by
 export const expected = (source: string, message: string): boolean =>
   source === 'sync clash' || (source === 'sync ops' && EXPECTED_OPS_LOG.test(message));
 
+/** A device's own line about a file whose call the harness lost again and again. */
+export const isRepeated = ({ repeated }: Link, message: string): boolean =>
+  /: harness: the (?:reply|request) was lost$/.test(message) && repeated.has(message.slice(0, message.indexOf(' ')));
+
 /** A device's own line about a write the harness failed, or about the file it walled off. */
 const askedFor = (link: Link, message: string): boolean =>
-  message.includes('harness: injected') || (link.wall !== null && (link.wall.path === null ? /^\S+ could not be synced/.test(message) : message.startsWith(`${link.wall.path} `)));
+  isRepeated(link, message) || message.includes('harness: injected') || (link.wall !== null && (link.wall.path === null ? /^\S+ could not be synced/.test(message) : message.startsWith(`${link.wall.path} `)));
 
 /** Whether something between device and server answers the puts of `p`. */
 const putWall = ({ wall }: Link, p: string): boolean => wall !== null && (wall.on ?? 'put') === 'put' && (wall.path ?? p) === p;
@@ -157,7 +161,9 @@ export function readFiles(dir: string, skip: readonly string[] = []): Files {
 export type StuckMode = 'abort-fails' | 'by-hand';
 
 export interface World {
-  devices: Record<Name, Device>;
+  devices: Record<'A' | 'B', Device>;
+  /** Those two, and the third where there is one: only a free stretch has it do anything but tick and look. */
+  all: Device[];
   origin: Origin;
   /** The server's clone. */
   repo: string;
@@ -205,8 +211,8 @@ export interface World {
   close(): Promise<void>;
 }
 
-/** `saveIds` false: the server is one from before the save ids, which hears none. */
-export interface WorldOptions { saveIds?: boolean }
+/** `saveIds` false: the server is one from before the save ids, which hears none. `three`: there is a third device. */
+export interface WorldOptions { saveIds?: boolean; three?: boolean }
 
 /** The server as one from before the save ids: it hears none. A client that looks for word of them in the answers finds none there either. */
 const withoutIds = (r: Remote): Remote => ({
@@ -218,7 +224,7 @@ const withoutIds = (r: Remote): Remote => ({
   },
 });
 
-export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<World> {
+export async function openWorld({ saveIds = true, three = false }: WorldOptions = {}): Promise<World> {
   const cleanups: (() => void)[] = [];
   const t = { after: (fn: () => void) => { cleanups.push(fn); } };
   const hoard = tempHoard(t);
@@ -295,8 +301,10 @@ export async function openWorld({ saveIds = true }: WorldOptions = {}): Promise<
     await host.library.history.drained();
   });
 
+  const devices = { A: device('A'), B: device('B') };
   const world: World = {
-    devices: { A: device('A'), B: device('B') },
+    devices,
+    all: [devices.A, devices.B, ...(three ? [device('C')] : [])],
     origin,
     repo: hoard.repo,
     url: () => `http://127.0.0.1:${host.port}`,

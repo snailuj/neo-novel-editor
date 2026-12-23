@@ -1,4 +1,4 @@
-// One seeded random history of two devices and a server, checked at each settle point for
+// One seeded random history of two devices, or three, and a server, checked at each settle point for
 // convergence and lost words. The same seed gives the same steps.
 import { randomStep, weightsWithout } from './lib/actions.ts';
 import type { KeptSplit } from './lib/clashes.ts';
@@ -6,7 +6,7 @@ import { PATHS } from './lib/content.ts';
 import { limitReport, type LimitReport } from './lib/limits.ts';
 import type { ListTallies } from './lib/list-tallies.ts';
 import type { Counts } from './lib/oracle.ts';
-import { createFile, newRun, newTallies, type Run } from './lib/run.ts';
+import { createFile, newRun, newTallies, worldOf, type Run } from './lib/run.ts';
 import { settle } from './lib/settle.ts';
 import type { World } from './lib/world.ts';
 
@@ -77,7 +77,7 @@ async function drive(run: Run, limit: number, weights: ReturnType<typeof weights
 
 function eventsOf(run: Run, world: World): Events {
   const { tally } = world;
-  const clashRecords = Object.values(world.devices).reduce((n, d) => n + d.sync.clashes().length, 0);
+  const clashRecords = world.all.reduce((n, d) => n + d.sync.clashes().length, 0);
   return {
     walled: tally.walled, merged: tally.merged, stale: tally.stale, mergeRefused: tally.mergeRefused, clashRecords,
     serverMerged: tally.serverMerged, lostMerged: tally.lostMerged, diskInMerge: world.struckInMerge(),
@@ -94,7 +94,7 @@ function tallyStruck(struck: string[]): Record<string, number> {
 export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without = [] }: Options = {}): Promise<Result> {
   const started = performance.now();
   const weights = weightsWithout(without);
-  const run = await newRun(seed);
+  const run = await newRun(seed, worldOf(seed));
   const { world, found } = run;
   let events: Events;
   let struck: Record<string, number>;

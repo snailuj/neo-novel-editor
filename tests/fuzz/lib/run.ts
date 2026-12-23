@@ -14,7 +14,7 @@ import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
 import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
 import { dies } from './window-leave.ts';
-import { openWorld, type Device, type Name, type World, type WorldOptions } from './world.ts';
+import { openWorld, type Device, type World, type WorldOptions } from './world.ts';
 
 /** How often each thing happened in a history. */
 export interface Tallies extends ListTallies {
@@ -65,18 +65,21 @@ export interface Run {
   aside: Map<string, Set<string>>;
 }
 
+/** The world of a seeded history: one in four has a third device. */
+export const worldOf = (seed: number): WorldOptions => ({ three: rng(seed ^ 0x3c3c3c).chance(0.25) });
+
 export async function newRun(seed: number, options?: WorldOptions): Promise<Run> {
   const world = await openWorld(options);
   // each device starts with the library's books
-  for (const d of Object.values(world.devices)) await d.sync.tick();
+  for (const d of world.all) await d.sync.tick();
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
     marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
   };
-  run.gone.onEdit = (p, who) => { if (who === 'A' || who === 'B') writtenIn(run.limits, p, who, copyOn(world.devices[who], chapterIn(p)!.book)); };
-  for (const d of Object.values(world.devices)) for (const book of BOOKS) reopenWindow(run, d, book);
+  run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
+  for (const d of world.all) for (const book of BOOKS) reopenWindow(run, d, book);
   return run;
 }
 
@@ -142,7 +145,7 @@ export async function viaStore(run: Run, d: Device, p: string): Promise<void> {
   detail(run, `${said} ${p}`);
 }
 
-export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick<Name>(['A', 'B'])];
+export const anyDevice = (run: Run): Device => run.world.devices[run.rng.pick(['A', 'B'] as const)];
 
 export function crash(run: Run, d: Device): void {
   for (const w of [...run.windows.values()]) if (w.d === d) dies(w);

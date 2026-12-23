@@ -148,7 +148,7 @@ const staleAfterEdit = (run: Run, m: Meeting) => staleSave(run, m, async () => {
 });
 
 /** The window does a thing and takes it back, with a pull between and time passing before and after. */
-async function undone(run: Run, m: Meeting, how: Snap['label']): Promise<boolean> {
+async function undone(run: Run, m: Meeting, how: Exclude<Snap['label'], 'move'>): Promise<boolean> {
   const w = await shared(run, m);
   await act(w, how);
   await tick(run, m.d);

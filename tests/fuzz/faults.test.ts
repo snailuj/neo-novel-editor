@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SyncOffline, type Remote } from '../../src/store/sync/remote.ts';
 import { DeviceCrash, faultyRemote, newLink, newTally, orCrash } from './lib/faults.ts';
+import { isRepeated } from './lib/world.ts';
 
 function fake(reply: unknown = { ok: true, version: 'v2', seq: 7 }) {
   const calls: string[] = [];
@@ -188,4 +189,29 @@ test('a pause can be aimed at an op or a get, and then lets a put by', async () 
     assert.deepEqual(held, on === 'op' ? ['marks.add', 'put'] : ['b.md', 'put', 'op'], on);
     assert.equal(link.pause, null);
   }
+});
+
+test("one file's call fails as often as was asked, whatever else the device calls between, and then gets through", async () => {
+  for (const [kind, reached] of [['drop-before', 0], ['drop-after', 3]] as const) {
+    const { calls, link, remote } = wrapped();
+    link.again = { kind, on: 'put', path: 'a.md', left: 3 };
+    for (let n = 0; n < 3; n += 1) {
+      await assert.rejects(put(remote), SyncOffline);
+      await remote.get('a.md');
+      await remote.put('b.md', new Uint8Array([9]), null);
+    }
+    assert.equal(calls.length - 6, reached, kind);
+    assert.equal(link.again, null);
+    await put(remote);
+    assert.equal(calls.at(-1), 'put');
+  }
+});
+
+test('a line about a lost call is looked for only from a file whose call was lost again and again', async () => {
+  const { link, remote } = wrapped();
+  const said = (p: string, why = 'the reply was lost') => `${p} could not be synced, so its edit waits for the next try: harness: ${why}`;
+  assert.equal(isRepeated(link, said('a.md')), false, 'nothing has been struck');
+  link.again = { kind: 'drop-after', on: 'put', path: 'a.md', left: 3 };
+  await assert.rejects(put(remote), SyncOffline);
+  assert.deepEqual([said('a.md'), said('b.md'), said('a.md', 'offline')].map((line) => isRepeated(link, line)), [true, false, false]);
 });

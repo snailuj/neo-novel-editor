@@ -24,6 +24,10 @@ export interface Link {
   online: boolean;
   /** Strikes the call that comes `after` further calls, once; with `on` or `path`, only calls of that name or about that file count. */
   fault: { kind: FaultKind; after: number; on?: CallName; path?: string; answer?: Answer; cut?: true } | null;
+  /** One file's call that fails time after time, however many ticks that takes: `left` more times. */
+  again: { kind: 'drop-before' | 'drop-after'; on: CallName; path: string; left: number } | null;
+  /** The files whose calls `again` has struck: the app says so once one has failed three times running. */
+  repeated: Set<string>;
   /** The line went with the call a `cut` fault struck: no other call gets through until the tick is over. */
   cut: boolean;
   /**
@@ -72,11 +76,22 @@ export interface Tally {
 /** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
-export const newLink = (): Link => ({ online: true, cut: false, fault: null, wall: null, pause: null, died: null });
+export const newLink = (): Link => ({ online: true, cut: false, fault: null, again: null, repeated: new Set(), wall: null, pause: null, died: null });
 export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0, requests: 0 });
 
+/** Whether the call that goes on failing is this one. */
+function strikeAgain(link: Link, name: CallName, what: string | undefined): NonNullable<Link['fault']> | null {
+  const { again } = link;
+  if (!again || again.on !== name || again.path !== what) return null;
+  again.left -= 1;
+  link.repeated.add(again.path);
+  if (again.left === 0) link.again = null;
+  return { kind: again.kind, after: 0 };
+}
 /** The fault that strikes this call, if any. */
 function strike(link: Link, name: CallName, what: string | undefined): NonNullable<Link['fault']> | null {
+  const again = strikeAgain(link, name, what);
+  if (again) return again;
   const fault = link.fault;
   if (!fault || (fault.on ?? name) !== name || (fault.path !== undefined && fault.path !== what)) return null;
   if (fault.after > 0) { fault.after -= 1; return null; }

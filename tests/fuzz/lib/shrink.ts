@@ -1,7 +1,7 @@
 // Cuts a free stretch that fails down to the few things that make it fail. A history is one
 // stretch on a fresh world; things are left out in ever smaller pieces while the same class of
 // violation still comes.
-import { newRun } from './run.ts';
+import { newRun, worldOf } from './run.ts';
 import { stepFree, type FreeOp } from './steps-free.ts';
 import { classOf } from './violations.ts';
 
@@ -9,7 +9,7 @@ export interface Played { ops: FreeOp[]; steps: string[]; violations: string[]; 
 
 /** One stretch by itself: drawn from the seed, or these things. */
 export async function playStretch(seed: number, ops?: readonly FreeOp[], length?: number): Promise<Played> {
-  const run = await newRun(seed);
+  const run = await newRun(seed, worldOf(seed));
   let done: FreeOp[] = [];
   try {
     try { done = await stepFree(run, { book: 'book-a', length, ops }); } catch (err) { run.found.violations.push(`Stopped: ${(err as Error).stack}`); }
