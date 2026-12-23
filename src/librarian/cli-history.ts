@@ -43,7 +43,8 @@ export function conversionsIn(root: string): (commit: string) => ConvertedPages 
   let wrote: Set<string> | undefined;
   const read = new Map<string, ConvertedPages>();
   return (commit) => {
-    wrote ??= new Set(git(root, 'log', '--format=%H', '--', RECORD).split('\n'));
+    // every branch's record counts, the one a merge dropped included
+    wrote ??= new Set(git(root, 'log', '--full-history', '--format=%H', '--', RECORD).split('\n'));
     if (!wrote.has(commit)) return new Map();
     let pages = read.get(commit);
     if (!pages) read.set(commit, pages = readConversion(root, commit, git(root, 'ls-tree', '-r', '-z', '--name-only', `${commit}^`)));

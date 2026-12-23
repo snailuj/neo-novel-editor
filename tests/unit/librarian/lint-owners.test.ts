@@ -226,3 +226,30 @@ test('an empty address is refused, and no other command takes the option', (t) =
   assert.equal(other.code, 2);
   assert.match(other.err, /unrecognized arguments: --librarian/);
 });
+
+// Two machines each convert a note; the record is one file, so joining them keeps one side's.
+test('a conversion whose record a merge did not keep still speaks for its pages', (t) => {
+  const { root, write, git, commit, lint } = repo(t);
+  const page = (words: string) => [
+    '<!doctype html>', '<meta name="type" content="subject">', '<meta name="provenance.generator" content="some-model">',
+    '<body>', '<blockquote data-callout="librarian">An agent has contributed to this file.</blockquote>', `<p>${words}</p>`, '',
+  ].join('\n');
+  const convert = (name: string) => {
+    rmSync(path.join(root, `lore/${name}.md`));
+    write(`lore/${name}.html`, page(`${name} is hers ${DASH} dash.`));
+    write(RECORD, `${JSON.stringify({ path: `lore/${name}.html`, from: `lore/${name}.md`, owners: [[6, 6, 'Ada']] })}\n`);
+    commit('librarian');
+  };
+  write('lore/Ebb.md', 'Ebb.\n');
+  write('lore/Flow.md', 'Flow.\n');
+  commit('author');
+  git(['checkout', '-qb', 'away']);
+  convert('Flow');
+  git(['checkout', '-q', '-']);
+  convert('Ebb');
+  git(['merge', '-q', '--no-commit', '-s', 'ours', 'away']);
+  git(['checkout', 'away', '--', 'lore/Flow.html']);
+  git(['rm', '-q', 'lore/Flow.md']);
+  commit('librarian');
+  assert.deepEqual(lint().lines, []);
+});
