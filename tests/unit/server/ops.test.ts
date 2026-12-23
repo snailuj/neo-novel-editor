@@ -360,3 +360,16 @@ test('Ops-Write-Through-The-Tree: an ordinary HTML note moved to another folder,
   assert.deepEqual(['lore/Tide.html', 'lore/Ebb.html'].map((p) => changed.get(p)), [null, null]);
   for (const p of ['lore/Sea/Tide.html', 'lore/Low Water.html']) assert.ok(changed.get(p), `${p} is in the changes`);
 });
+
+test('pages.typed counts the suggestions typed in notes, and is a read: a key sent with it is not kept', async (t) => {
+  const { op, h } = await started(t);
+  await op('pages.create', { tree: 'lore', path: 'Tide.html', html: note('Tide', '<p>It {++slowly++} turns.</p>') });
+  const first = await op('pages.typed', null, 'typed-1');
+  assert.deepEqual(first.json.result, [{ id: 'lore/Tide.html', title: 'Tide', count: 1 }]);
+  await op('pages.create', { tree: 'lore', path: 'Ebb.html', html: note('Ebb', '<p>{--Then--} it stops.</p>') }, 'make-1');
+  const again = await op('pages.typed', null, 'typed-1');
+  assert.equal(again.json.replayed, undefined);
+  assert.deepEqual(again.json.result.map((n: { id: string }) => n.id), ['lore/Ebb.html', 'lore/Tide.html']);
+  const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
+  assert.ok(!kept.includes('typed-1') && kept.includes('make-1'), kept);
+});
