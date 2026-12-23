@@ -17,24 +17,29 @@ export function zoneOf(relpath: string, layout: Layout): Zone {
 }
 
 // A dot-directory is tooling, not vault: .git, .venv and the like carry READMEs and
-// licences that would otherwise contest link keys with the vault's own notes.
-function inDotDirectory(relpath: string): boolean {
-  return relpath.split('/').slice(0, -1).some((part) => part.startsWith('.'));
+// licences that would otherwise contest link keys with the vault's own notes. So does a
+// folder of installed packages.
+function inToolDirectory(relpath: string): boolean {
+  return relpath.split('/').slice(0, -1).some((part) => part.startsWith('.') || part === 'node_modules');
 }
+
+/** Whether a file is the index page, under either extension: a converted library's is INDEX.html. */
+export const isIndexPage = (relpath: string, layout: Layout): boolean =>
+  /\.(?:md|html)$/.test(relpath) && withoutExtension(relpath) === withoutExtension(layout.indexPage);
 
 // An HTML file is a note only where the librarian keeps notes: anywhere else, or in a
 // folder whose name starts with _ (sources/_originals/, say), it is a saved web page or a
 // tool's output.
 function isHtmlNotePath(relpath: string, layout: Layout): boolean {
   if (!relpath.endsWith('.html')) return false;
-  return withoutExtension(relpath) === withoutExtension(layout.indexPage)
+  return isIndexPage(relpath, layout)
     || (startsWithAny(relpath, layout.librarianDirs) && !relpath.split('/').slice(0, -1).some((part) => part.startsWith('_')));
 }
 
-/** Whether a file is a note the checks read: Markdown or an HTML note, outside dot-directories and skip dirs. */
+/** Whether a file is a note the checks read: Markdown or an HTML note, outside tools' folders and skip dirs. */
 export function includeNote(relpath: string, layout: Layout): boolean {
   return (relpath.endsWith('.md') || isHtmlNotePath(relpath, layout))
-    && !inDotDirectory(relpath) && !startsWithAny(relpath, layout.skipDirs);
+    && !inToolDirectory(relpath) && !startsWithAny(relpath, layout.skipDirs);
 }
 
 /**
@@ -46,7 +51,7 @@ export function includeAttachment(relpath: string, layout: Layout): boolean {
   const name = relpath.slice(relpath.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
   const suffix = dot > 0 ? name.slice(dot) : '';
-  return suffix !== '.md' && !isHtmlNotePath(relpath, layout) && !name.startsWith('.') && !inDotDirectory(relpath)
+  return suffix !== '.md' && !isHtmlNotePath(relpath, layout) && !name.startsWith('.') && !inToolDirectory(relpath)
     && startsWithAny(relpath, layout.librarianDirs) && !startsWithAny(relpath, layout.skipDirs);
 }
 

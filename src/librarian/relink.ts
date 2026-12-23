@@ -1,7 +1,8 @@
 // Deterministic repair of wikilinks that only an alias answers, and target swaps for
-// renames and merges. Ported from hoard's relink.py, planning and report only: nothing
-// here writes a file (Relink-Reports-Only). The importer and the wiki's rename take
-// rewriteText's new text in memory.
+// renames and merges. Ported from hoard's relink.py. This is the Markdown half, planning
+// and report only: nothing here writes a file, and a Markdown note is never rewritten on
+// disk. HTML notes are rewritten by relink-html.ts and written by cli-relink.ts. The
+// importer and the wiki's rename take rewriteText's new text in memory.
 //
 // Obsidian resolves a wikilink by basename or path and never by alias, so a vault can
 // hold links that look resolved to lint and are dead in the product. The forms:
@@ -20,6 +21,7 @@
 // must still swap); a target that resolves by basename is never touched; an alias that
 // would lead outside the librarian zone (a ghost in `_deprecated/`) or is contested is
 // left for a human.
+import { UsageError } from './command.ts';
 import {
   FrontmatterError, FrontmatterIntegrityError, isMapping, loadYaml, locateFrontmatter, split, terminator,
 } from './frontmatter.ts';
@@ -29,7 +31,7 @@ import { PageIndex } from './page-index.ts';
 import { PyDate, pyLstrip, pyStrip, splitlines } from './py.ts';
 import { HOARD_LAYOUT, type Layout, startsWithAny } from './scheme.ts';
 import { humanSpanLines } from './spans.ts';
-import { type Note, zoneOf } from './vault.ts';
+import { type Note, isIndexPage, zoneOf } from './vault.ts';
 
 const log = getLogger('librarian.relink');
 
@@ -39,10 +41,11 @@ function nfc(s: string): string {
   return s.normalize('NFC');
 }
 
-/** Where a mapped name goes, and whether the written name stays as display. */
+/** Where a mapped name goes, and what a bare body link to it shows: the written name (`pipe`), a short name (`display`), or the new one. */
 export interface Target {
   name: string;
   pipe: boolean;
+  display?: string;
 }
 
 /** OLD name as written (NFC) to its target, in the order the map was given. */
@@ -76,21 +79,23 @@ export function rewriteLink(o: Occurrence, index: PageIndex, mapping: LinkMap, m
   inTable = false, layout: Layout = HOARD_LAYOUT): string | null {
   const pipe = inTable ? '\\|' : '|';
   const target = mapping.get(nfc(o.target));
-  if (target) {
-    let display = o.display;
-    if (target.pipe && o.where === 'body' && !display) {
-      // The same rendered text the alias branch pins: an anchored link read as its
-      // heading, not as its written target.
-      display = pipe + rendered(o);
-    }
-    return `${o.embed}[[${target.name}${o.anchor}${display}]]`;
-  }
+  if (target) return `${o.embed}[[${target.name}${o.anchor}${mappedDisplay(o, target, pipe)}]]`;
   if (mapOnly || index.resolve(o.target) !== null) return null;
   const page = index.resolveAlias(o.target);
   if (page === null || zoneOf(page.relpath, layout) !== 'librarian') return null;
   let display = o.display;
   if (o.where === 'body' && !display) display = pipe + rendered(o);
   return `${o.embed}[[${pageName(page.relpath)}${o.anchor}${display}]]`;
+}
+
+/** The display half of a mapped link, its pipe included. */
+function mappedDisplay(o: Occurrence, { name, pipe: keep, display }: Target, pipe: string): string {
+  if (o.where !== 'body' || o.display) return o.display;
+  const anchored = o.anchor.startsWith('#');
+  if (display !== undefined && !o.anchor && !o.embed && display !== name) return pipe + display;
+  // The same rendered text the alias branch pins: an anchored link read as its
+  // heading, not as its written target.
+  return keep || (display !== undefined && anchored) ? pipe + rendered(o) : '';
 }
 
 /**
@@ -108,15 +113,23 @@ function requote(value: string, quote: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
-/** `text` with each span replaced, rebuilt from slices, never a search and replace. */
-function splice(text: string, edits: [[number, number], string][]): string {
+/** `text` with each span replaced, rebuilt from slices, never a search and replace. Throws where two spans overlap, which would write bytes twice. */
+export function splice(text: string, edits: [[number, number], string][]): string {
   let out = '';
   let at = 0;
   for (const [[start, end], next] of [...edits].sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1])) {
+    if (start < at) throw new Error(`relink: two edits overlap at ${start}; nothing written -- report it, and edit that link by hand`);
     out += text.slice(at, start) + next;
     at = end;
   }
   return out + text.slice(at);
+}
+
+/** One note rewritten: the new text, every rewrite made, and notes for what was left alone and why. */
+export interface Rewritten {
+  text: string;
+  rewrites: Rewrite[];
+  notes: string[];
 }
 
 export interface RewriteOptions {
@@ -143,7 +156,7 @@ export interface RewriteOptions {
 export function rewriteText(relpath: string, text: string, index: PageIndex, mapping: LinkMap,
   owners: ReadonlySet<Owner> | null = null, mapOnly = false,
   { layout = HOARD_LAYOUT, protectedLines }: RewriteOptions = {},
-): { text: string; rewrites: Rewrite[]; notes: string[] } {
+): Rewritten {
   const lines = splitlines(text, true);
   const close = locateFrontmatter(lines);
   const bodyStart = close !== null ? close + 1 : 0;
@@ -288,41 +301,74 @@ function partition(text: string, sep: string): [string, boolean, string] {
 
 /**
  * `OLD=NEW` pairs (swap) and (pipe), plus the text of a map file of `OLD -> NEW` lines
- * (swap; blank and `#` lines ignored), which the caller reads. Keys are NFC; a duplicate
- * OLD with a different NEW is an error, because one run must be unambiguous. Throws
- * RangeError where hoard raises ValueError.
+ * (swap; blank and `#` lines ignored), which the caller reads, where `OLD -> NEW | SHORT`
+ * gives a bare link the short name. Keys are NFC; a duplicate OLD with a different NEW is
+ * an error, because one run must be unambiguous. Throws RangeError where hoard raises
+ * ValueError, and UsageError for entries that go in a circle, naming them by `fileName`.
+ * A chain of entries comes back with each OLD led to its end, so that one run finishes it.
  */
 export function parseMap(swaps: readonly string[] | null, pipes: readonly string[] | null,
-  fileText: string | null = null): LinkMap {
+  fileText: string | null = null, fileName = 'map file'): LinkMap {
   const mapping: LinkMap = new Map();
+  const sources = new Map<string, string>();
 
-  const put = (rawOld: string, rawNew: string, pipe: boolean) => {
+  const put = (source: string, rawOld: string, rawNew: string, pipe: boolean, rawShort?: string) => {
     const old = nfc(pyStrip(rawOld));
     const name = nfc(pyStrip(rawNew));
     if (!old || !name) throw new RangeError(`map: empty name in '${old}=${name}'`);
+    const display = rawShort === undefined ? undefined : nfc(pyStrip(rawShort));
+    if (display === '') throw new RangeError(`map: empty display text for '${old}'`);
     const held = mapping.get(old);
-    if (held && (held.name !== name || held.pipe !== pipe)) {
+    if (held && (held.name !== name || held.pipe !== pipe || held.display !== display)) {
       throw new RangeError(`map: '${old}' is mapped twice, to '${held.name}' and '${name}'`);
     }
-    if (!held) mapping.set(old, { name, pipe });
+    if (held) return;
+    mapping.set(old, display === undefined ? { name, pipe } : { name, pipe, display });
+    sources.set(old, source);
   };
 
   for (const [pairs, pipe] of [[swaps ?? [], false], [pipes ?? [], true]] as const) {
     for (const pair of pairs) {
       const [old, found, name] = partition(pair, '=');
       if (!found) throw new RangeError(`map: expected OLD=NEW, got '${pair}'`);
-      put(old, name, pipe);
+      put(`${pipe ? '--map-pipe' : '--map'} ${pair}`, old, name, pipe);
     }
   }
   if (fileText !== null) {
-    for (const line of splitlines(fileText)) {
+    for (const [i, line] of splitlines(fileText).entries()) {
       if (!pyStrip(line) || pyLstrip(line).startsWith('#')) continue;
-      const [old, found, name] = partition(line, '->');
+      const [old, found, rest] = partition(line, '->');
       if (!found) throw new RangeError(`map file: expected 'OLD -> NEW', got '${line}'`);
-      put(old, name, false);
+      const [name, bar, short] = partition(rest, '|');
+      put(`${fileName}:${i + 1}`, old, name, false, bar ? short : undefined);
     }
   }
-  return mapping;
+  return new Map([...mapping.keys()].map((old) => [old, followed(mapping, old, sources)]));
+}
+
+/**
+ * Where `start` ends up once every later entry has had its turn, and what a bare link to it
+ * then reads as: the same as a run for each entry would have left.
+ */
+function followed(mapping: LinkMap, start: string, sources: ReadonlyMap<string, string>): Target {
+  const first = mapping.get(start)!;
+  let name = first.name;
+  let shown = first.display ?? name;
+  const seen = [start];
+  // a name mapped to itself ends the chain: validateMap says what is wrong with it
+  for (let next = mapping.get(name); next && next.name !== name; next = mapping.get(name)) {
+    if (seen.includes(name)) throw circle(seen.slice(seen.indexOf(name)), sources);
+    seen.push(name);
+    if (!next.pipe && shown === name) shown = next.display ?? next.name;
+    name = next.name;
+  }
+  if (name === first.name) return first;
+  return first.pipe || shown === name ? { name, pipe: first.pipe } : { name, pipe: false, display: shown };
+}
+
+function circle(names: readonly string[], sources: ReadonlyMap<string, string>): UsageError {
+  const path = [...names, names[0]!].map((n) => `'${n}'`).join(' -> ');
+  return new UsageError(`map: ${path} goes in a circle (${names.map((n) => sources.get(n)).join('; ')}): take one of these entries out`);
 }
 
 /**
@@ -364,13 +410,15 @@ export interface Report {
 }
 
 function inScope(relpath: string, layout: Layout): boolean {
-  if (relpath === layout.indexPage) return true;
+  if (isIndexPage(relpath, layout)) return true;
   return zoneOf(relpath, layout) === 'librarian' && !startsWithAny(relpath, layout.captureDirs);
 }
 
 export interface PlanOptions extends RewriteOptions {
   /** Non-Markdown files, which are link keys too. */
   attachments?: Iterable<string>;
+  /** The rewriter of an HTML note (relink-html.ts), which works on the file and not on `notes`' Markdown form. */
+  html?: (relpath: string) => Rewritten;
 }
 
 /**
@@ -380,7 +428,7 @@ export interface PlanOptions extends RewriteOptions {
  * RangeError for a map that fails validation, or mapOnly with no map.
  */
 export function plan(notes: readonly Note[], mapping: LinkMap, scope: Scope, mapOnly = false,
-  { attachments = [], layout = HOARD_LAYOUT, protectedLines }: PlanOptions = {}): Report {
+  { attachments = [], layout = HOARD_LAYOUT, protectedLines, html }: PlanOptions = {}): Report {
   if (mapOnly && !mapping.size) throw new RangeError('relink: --map-only needs at least one --map entry');
   if (!Object.hasOwn(SCOPES, scope)) throw new RangeError(`relink: unknown scope '${scope}'`);
   const owners = SCOPES[scope];
@@ -388,9 +436,14 @@ export function plan(notes: readonly Note[], mapping: LinkMap, scope: Scope, map
   const { errors, notes: mapNotes } = validateMap(mapping, index);
   if (errors.length) throw new RangeError(errors.join('; '));
   const report: Report = { rewrites: [], notes: [...mapNotes], texts: {} };
+  const rewrite = (relpath: string, text: string): Rewritten | null => {
+    if (!relpath.endsWith('.html')) return rewriteText(relpath, text, index, mapping, owners, mapOnly, { layout, protectedLines });
+    if (!html) log.info(`relink: ${relpath} is an HTML note and no HTML rewriter was given; left out`);
+    return html?.(relpath) ?? null;
+  };
   for (const [relpath, text] of notes) {
-    if (!inScope(relpath, layout)) continue;
-    const result = rewriteText(relpath, text, index, mapping, owners, mapOnly, { layout, protectedLines });
+    const result = inScope(relpath, layout) ? rewrite(relpath, text) : null;
+    if (!result) continue;
     report.notes.push(...result.notes);
     if (result.rewrites.length) {
       report.rewrites.push(...result.rewrites);

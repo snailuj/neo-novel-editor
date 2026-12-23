@@ -1,12 +1,14 @@
-// The addresses in an ordinary HTML note: every href, src and poster of its tags, changed
-// one at a time with every other byte kept. A note's links are relative to its own folder,
+// The addresses in an ordinary HTML note: every href, src, srcset and poster of its tags and
+// the data of an <object>, changed one at a time. A note's links are relative to its own folder,
 // so a page renamed or moved changes the addresses other notes have for it, and a note
 // moved to another folder changes its own. The words of a link are never changed: they are
 // the writer's. Works on text, as html-note.ts does. Pure.
-import { decode, escapeAttr, escapeHtml, openTags } from './html-note.ts';
+import { addressStep, decode, escapeAttr, escapeHtml, openTags } from './html-note.ts';
 
 const ATTRIBUTE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
-const ADDRESSES = new Set(['href', 'src', 'poster']);
+const ADDRESSES = new Set(['href', 'src', 'srcset', 'poster']);
+/** One part of a srcset: an address, then its descriptor. A comma with no space after it is the address's own. */
+const CANDIDATE = /([^\s,](?:\S*[^\s,])?)(\s[^,]*)?/g;
 /** An address that does not depend on where the note is: another site, a root path, a place in the note itself. */
 const FIXED = /^(?:[a-z][a-z0-9+.-]*:|[/#?]|$)/i;
 
@@ -21,18 +23,25 @@ function mapAddresses(html: string, fn: (address: string) => string | null): Rea
   let out = '';
   let from = 0;
   let changed = 0;
+  const one = (address: string) => {
+    const now = FIXED.test(address) ? null : fn(address);
+    if (now === null || now === address) return address;
+    changed++;
+    return now;
+  };
   for (const { at, attrs } of openTags(html)) {
+    const object = html.slice(html.lastIndexOf('<', at - 1) + 1, at).toLowerCase() === 'object';
     for (const m of attrs.matchAll(ATTRIBUTE)) {
       const [, name, equals, value] = m as unknown as [string, string, string, string];
-      if (!ADDRESSES.has(name.toLowerCase())) continue;
+      const attribute = name.toLowerCase();
+      if (!ADDRESSES.has(attribute) && !(object && attribute === 'data')) continue;
       const quoted = value[0] === '"' || value[0] === "'";
       const was = decode(quoted ? value.slice(1, -1) : value);
-      const now = FIXED.test(was) ? null : fn(was);
-      if (now === null || now === was) continue;
+      const now = attribute === 'srcset' ? was.replace(CANDIDATE, (_, address: string, rest = '') => one(address) + rest) : one(was);
+      if (now === was) continue;
       const start = at + m.index + name.length + equals.length;
       out += html.slice(from, start) + (value[0] === "'" ? `'${escapeAttr(now).replace(/'/g, '&#39;')}'` : `"${escapeAttr(now)}"`);
       from = start + value.length;
-      changed++;
     }
   }
   return { html: out + html.slice(from), changed };
@@ -52,7 +61,7 @@ function parts(address: string): [file: string, tail: string] {
   return end === -1 ? [address, ''] : [address.slice(0, end), address.slice(end)];
 }
 
-const written = (id: string) => id.split('/').map(encodeURIComponent);
+const written = (id: string) => id.split('/').map(addressStep);
 
 /** Where an address in the note at `at` leads, as steps from the library, each as it is written; steps that leave the library stay in front as `..`. */
 function stepsTo(at: string, file: string): string[] {

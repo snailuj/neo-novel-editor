@@ -15,7 +15,7 @@ import { PageIndex } from './page-index.ts';
 import { byCodePoint, casefold, isPySpace, pyLstrip, pySplit, pyStr, pyStrip, splitlines } from './py.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Layout, type Scheme, startsWithAny } from './scheme.ts';
 import { humanSpanLines } from './spans.ts';
-import { type Note, zoneOf } from './vault.ts';
+import { type Note, isIndexPage, zoneOf } from './vault.ts';
 
 export { humanSpanLines };
 
@@ -37,6 +37,8 @@ export const TC2_MESSAGE = "TC2 nested CriticMarkup mark, INFORMATIONAL (the inn
 /** A file BD3 was asked to judge whose frontmatter will not parse: a check that could not run. */
 export const FM11_MESSAGE = 'FM11 frontmatter would not parse, so BD3 could not run:';
 const INFORMATIONAL = ['INFORMATIONAL'];
+/** The findings that depend on whose a line is: the voice rules, and LK1's "author bytes". */
+const OWNED_RULES = /: (?:BD[123]|LK1) /u;
 // A list item at any indent: a bullet, or `N.` / `N)`. Python's \d is any decimal digit.
 const LIST_ITEM = /^\s*(?:[-*+]|\p{Nd}+[.)])(?:\s|$)/u;
 /** Structural line openers that are not prose and cannot sit inside a paragraph. */
@@ -364,7 +366,7 @@ function checkIndex(relpath: string, text: string, protectedLines?: Set<number>)
 export function checkNote(relpath: string, text: string, options: CheckOptions = {}): string[] {
   const { index, protectedLines, scheme = DEFAULT_SCHEME, layout = HOARD_LAYOUT } = options;
   if (zoneOf(relpath, layout) !== 'librarian') {
-    return relpath === layout.indexPage ? checkIndex(relpath, text, protectedLines) : [];
+    return isIndexPage(relpath, layout) ? checkIndex(relpath, text, protectedLines) : [];
   }
   // Capture space with no structure; the librarian empties it.
   if (startsWithAny(relpath, layout.captureDirs)) return [];
@@ -471,7 +473,7 @@ export function asAccepted(relpath: string, text: string): string {
 export function checkAliasLinks(relpath: string, text: string, index: PageIndex,
   options: { protectedLines?: Set<number>; layout?: Layout } = {}): string[] {
   const { protectedLines, layout = HOARD_LAYOUT } = options;
-  if (relpath !== layout.indexPage
+  if (!isIndexPage(relpath, layout)
     && (zoneOf(relpath, layout) !== 'librarian' || startsWithAny(relpath, layout.captureDirs))) return [];
   const authorBody = startsWithAny(relpath, layout.authorBodyDirs);
   const offset = bodyOffset(text);
@@ -539,6 +541,7 @@ export function checkGhostLinks(relpath: string, text: string, index: PageIndex,
 export function checkSpeakerLadder(notes: readonly Note[], logText: string,
   scheme: Scheme = DEFAULT_SCHEME, layout: Layout = HOARD_LAYOUT): string[] {
   const stems = new Set(splitlines(logText).flatMap(pySplit).map((w) => casefold(pyStrip(w, '[]*`,;:."\'()'))));
+  const whole = casefold(logText);
   const flagged: string[] = [];
   for (const [relpath, text] of notes) {
     let fm: Frontmatter | null;
@@ -557,7 +560,8 @@ export function checkSpeakerLadder(notes: readonly Note[], logText: string,
       && v.split(',').map((p) => pyStrip(p)).includes(scheme.unattributed));
     if (!unattributed) continue;
     const stem = casefold(pageName(relpath));
-    if (![...stems].some((word) => word.includes(stem))) {
+    // a name with spaces is never inside one word
+    if (!(stem.includes(' ') ? whole.includes(stem) : [...stems].some((word) => word.includes(stem)))) {
       flagged.push(`${relpath}: CS2 provenance.author ${scheme.unattributed} with no ${layout.logPath} line recording the ladder check`);
     }
   }
@@ -575,12 +579,16 @@ export function checkVault(notes: readonly Note[], options: VaultOptions = {}): 
   log.info(`lint: indexed ${notes.length} notes for link resolution`);
   const findings: string[] = [];
   for (const [relpath, text] of notes) {
-    const owned = protectedLines
-      && (startsWithAny(relpath, layout.librarianAuthoredDirs) || relpath === layout.indexPage)
-      ? protectedLines(relpath, text) : undefined;
-    findings.push(...checkNote(relpath, text, { index, protectedLines: owned, scheme, layout }));
-    findings.push(...checkGhostLinks(relpath, text, index, layout));
-    findings.push(...checkAliasLinks(relpath, text, index, { protectedLines: owned, layout }));
+    const judge = (owned?: Set<number>) => [
+      ...checkNote(relpath, text, { index, protectedLines: owned, scheme, layout }),
+      ...checkGhostLinks(relpath, text, index, layout),
+      ...checkAliasLinks(relpath, text, index, { protectedLines: owned, layout }),
+    ];
+    let found = judge();
+    // Proving ownership is slow, so it is asked only of a page it could change the findings of.
+    if (protectedLines && (startsWithAny(relpath, layout.librarianAuthoredDirs) || isIndexPage(relpath, layout))
+      && found.some((f) => OWNED_RULES.test(f))) found = judge(protectedLines(relpath, text));
+    findings.push(...found);
   }
   findings.push(...checkCollisions(index, layout));
   findings.push(...checkSpeakerLadder(notes, logText, scheme, layout));
