@@ -95,6 +95,16 @@ test('suggestions are drawn without their signs, and neither a line\'s text nor 
   });
 });
 
+test('a line with a raw closer before a tag, or an entity by name, is drawn as the rest are', async () => {
+  const lines = '<p>The buoy {>>Red?<<} is <em>new</em>.</p>\n<p>The caf&eacute; {++ros&eacute; ++}opens {--late--}.</p>';
+  await withNote(async ({ page }) => {
+    expect(await seen(page, 0)).toBe('The buoy Red? is new.');
+    expect(await seen(page, 1)).toBe('The caf\u00e9 ros\u00e9 opens late.');
+    await expect(page.locator(`${LINES} ins`)).toHaveText(['ros\u00e9 ']);
+    await expect(card(page, 'Insert').locator('.hoard-typed-change')).toHaveText('ros\u00e9');
+  }, { open: 'lore/Buoy.html', cards: 3, extra: { 'lore/Buoy.html': `<!doctype html>\n<title>Buoy</title>\n<body>\n${lines}\n</body>\n` } });
+});
+
 test('accept and decline each change only the suggestion\'s own bytes, as the writer\'s, and Undo brings it back', async () => {
   await withNote(async ({ page, library }) => {
     await card(page, 'Replace').getByRole('button', { name: /^Accept: replace/ }).click();

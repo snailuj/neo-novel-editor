@@ -16,10 +16,11 @@
 // While the note is being edited its cards are hidden: the suggestions are then in the text
 // the writer types in.
 import { isHtmlNote } from '../../librarian/html-note.ts';
-import { settleTyped, typedMarks, typedWords, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
+import { settleTyped, typedMarks, typedWords, type ReadText, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
 import { noteAfter, type TypedNote } from '../pages/typed.ts';
 import type { NoteSaved } from '../wiki/note-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import { readText } from './typed-lines.ts';
 
 // ---- a card's words ------------------------------------------------------------------------
 
@@ -57,15 +58,15 @@ function highlightBefore(marks: readonly TypedMark[], i: number): TypedMark | nu
   return null;
 }
 
-/** What the card of the note's i-th suggestion says. */
-export function cardOf(html: string, marks: readonly TypedMark[], i: number): TypedCard {
+/** What the card of the note's i-th suggestion says, its words read as `read` does. */
+export function cardOf(html: string, marks: readonly TypedMark[], i: number, read?: ReadText): TypedCard {
   const mark = marks[i]!;
   const about = mark.kind === 'comment' ? highlightBefore(marks, i) : null;
-  const on = about ? ` on “${clip(typedWords(html, about).was, 60)}”` : '';
+  const on = about ? ` on “${clip(typedWords(html, about, read).was, 60)}”` : '';
   return {
     title: `${VERB[mark.kind]}${NOUN[mark.of]}${on}`,
     by: [mark.author || 'No name given', mark.date && dated(mark.date)].filter(Boolean).join(' · '),
-    ...typedWords(html, mark),
+    ...typedWords(html, mark, read),
     actions: mark.kind === 'highlight' || mark.kind === 'comment' ? DISMISS : CHOICES,
   };
 }
@@ -152,7 +153,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   };
 
   const cardNode = (html: string, i: number): HTMLElement => {
-    const card = cardOf(html, marks, i);
+    const card = cardOf(html, marks, i, readText);
     const root = el('div', 'sticky hoard-mark hoard-typed-card');
     root.tabIndex = -1;
     root.setAttribute('role', 'group');

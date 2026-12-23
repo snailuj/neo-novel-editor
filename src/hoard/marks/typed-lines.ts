@@ -3,7 +3,6 @@
 // hold them hidden. Only the pane's own lines are wrapped, and no text is added or taken
 // out, so a line's textContent, which comments are placed by, is what it was; the note's
 // file is never read back from here.
-import { noteBlocks, textOf } from '../../librarian/html-note.ts';
 import { typedMarks, typedPieces, type TypedMark, type TypedPiece } from '../../librarian/typed-marks.ts';
 
 const PARTS: Record<TypedPiece['part'], { tag: 'span' | 'del' | 'ins' | 'mark'; className: string }> = {
@@ -13,6 +12,14 @@ const PARTS: Record<TypedPiece['part'], { tag: 'span' | 'del' | 'ins' | 'mark'; 
   mark: { tag: 'mark', className: 'hoard-typed' },
   note: { tag: 'span', className: 'hoard-typed hoard-typed-aside' },
 };
+
+/** A fragment's text as the window reads it, which is how the pane's lines were drawn. Nothing in it runs or loads. */
+export function readText(html: string): string {
+  if (!/[<&]/.test(html)) return html;
+  const inert = document.createElement('template');
+  inert.innerHTML = html;
+  return inert.content.textContent ?? '';
+}
 
 /** Wraps len characters of the line's text from off, each stretch of text in a wrapper of its own. */
 function wrap(line: Element, off: number, len: number, wrapper: () => HTMLElement): void {
@@ -49,13 +56,14 @@ function markAdded(line: HTMLElement, mark: TypedMark, pieces: readonly TypedPie
 export function drawTyped(lines: readonly HTMLElement[], html: string): void {
   const marks = typedMarks(html);
   if (!marks.length) return;
-  const blocks = noteBlocks(html);
-  // a line that shows other text than its block's (an entity this file does not know) is left as it is
-  const same = lines.map((line, i) => line.textContent === textOf(blocks[i]?.inner ?? ''));
-  if (same.includes(false)) console.warn('hoard: typed suggestions: some lines read otherwise than their file, so theirs are not drawn');
-  const byLine = Map.groupBy(typedPieces(html, marks).filter((p) => same[p.line]), (p) => p.line);
+  const byLine = Map.groupBy(typedPieces(html, marks, readText), (p) => p.line);
   for (const [i, pieces] of byLine) {
-    const line = lines[i]!;
+    const line = lines[i];
+    const text = line?.textContent ?? '';
+    if (!line || !pieces.every((p) => text.startsWith(p.text, p.off))) {
+      console.warn('hoard: typed suggestions: a line reads otherwise than its file, so its suggestions are not drawn', { line: i });
+      continue;
+    }
     for (const [n, own] of Map.groupBy(pieces, (p) => p.mark)) markAdded(line, marks[n]!, own);
     for (const { off, len, part, mark } of pieces) {
       wrap(line, off, len, () => {
