@@ -88,8 +88,8 @@ test('blame counts the file\'s own lines, whatever textconv the repository names
   commit('author');
   append('lore/X.md', `\nIts ${DASH} dash.\n`);
   write('.gitattributes', '*.md diff=shorter\n');
-  git(['config', 'diff.shorter.textconv', 'sed 1d']);
   commit('librarian');
+  git(['config', '--global', 'diff.shorter.textconv', 'sed 1d']);
   assert.deepEqual(lint().lines, [`lore/X.md:12: ${BD2}`]);
 });
 
@@ -154,9 +154,9 @@ test('lines still match when the lint counts more of them than git', (t) => {
   commit('author');
   append('lore/X.md', 'One\rtwo\u2028three\r\n\r\n');
   commit('librarian');
-  append('lore/X.md', `Hers ${DASH} dash.\r\n\r\n`);
+  append('lore/X.md', `Hers ${DASH} dash.\r\n`);
   commit('author');
-  append('lore/X.md', `Its ${DASH} dash.\r\n`);
+  append('lore/X.md', `\r\nIts ${DASH} dash.\r\n`);
   commit('librarian');
   const its = [`lore/X.md:16: ${BD2}`, `lore/X.md:10: ${BD3}`];
   assert.deepEqual(run('lint').lines, [`lore/X.md:14: ${BD2}`, ...its]);
