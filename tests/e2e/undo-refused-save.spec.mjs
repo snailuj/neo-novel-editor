@@ -206,6 +206,12 @@ async function everyLineListed(fixture, bookId) {
   for (const line of Object.values(SEED).join('').match(/[A-Z]\w+ line\./g)) expect.soft(listed).toContain(line);
 }
 
+// Darlings still holds the words an undo took back out of it
+async function stillInDarlings(fixture, bookId, line) {
+  await fixture.page.waitForTimeout(300); // the rest of the undo's saves
+  expect.soft(await readFile(path.join(bookDir(fixture, bookId), 'darlings.json'), 'utf8')).toContain(line);
+}
+
 // the book as a second launch of the same profile opens it
 async function reopened(fixture, bookId) {
   const { profile } = fixture;
@@ -218,13 +224,14 @@ async function reopened(fixture, bookId) {
 }
 
 // `takes`: the chapter whose file the action deletes. `whole`: every seeded line
-// stays in a listed chapter on disk for as long as the lock holds.
+// stays in a listed chapter on disk for as long as the lock holds. `darling`:
+// a line that stays in Darlings on disk for as long, its chapter having no file.
 const CASES = [
   { name: "a split undone with the first chapter's file locked", act: split, trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_SPLIT, reopen: true, whole: true },
   { name: 'a split undone with book.json locked', act: split, trouble: locked('book.json'), at: 'Bravo line.', files: AFTER_SPLIT },
   { name: "a merge undone with the put-back chapter's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Echo line.', files: AFTER_MERGE_ECHO },
   { name: "a merge undone with the chapter above's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_MERGE_BRAVO },
-  { name: 'a deleted chapter undone with its file locked', act: remove, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Echo line.', files: AFTER_MERGE_ECHO },
+  { name: 'a deleted chapter undone with its file locked', act: remove, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Echo line.', files: AFTER_MERGE_ECHO, darling: 'Charlie line.' },
   { name: "a restored snapshot undone with the put-back chapter's file locked", act: restore, takes: 'ch-added', trouble: locked('chapters/ch-added.html'), at: 'Echo line.', files: AFTER_RESTORE },
   { name: 'a split undone while chapter saves are slow', act: split, trouble: slowSaves, at: 'Bravo line.', files: AFTER_SPLIT },
   { name: "a merge undone before the merge's own delete has run", act: merge, trouble: lateDelete, at: 'Delta line.', files: AFTER_MERGE_DELTA },
@@ -249,6 +256,7 @@ for (const c of CASES) {
       // wait for the trouble to have struck, so no case passes without it
       await c.trouble.happened(fixture, bookId);
       if (c.whole) await everyLineListed(fixture, bookId);
+      if (c.darling) await stillInDarlings(fixture, bookId, c.darling);
       await expect(paragraph(page, c.at), 'the page shows the paragraph to type in').toHaveCount(1);
       await paragraph(page, c.at).click();
       await page.keyboard.press('End');
