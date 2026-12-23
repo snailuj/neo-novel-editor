@@ -9,7 +9,7 @@ import { main } from '../../../src/librarian/cli.ts';
 import { isolateGitConfig, tempDir } from '../git-support.ts';
 
 const RECORD = '_meta/infra/docs/ownership/html-conversion.jsonl';
-const LIBRARIAN = 'Crispus';
+const LIBRARIAN = 'Librarian';
 const html = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>A note</title>\n<body>\n${body}\n</body>\n`;
 /** A minute or so before now: well inside the quiet window. */
 const justNow = () => new Date(Math.floor(Date.now() / 1000 - 60) * 1000).toISOString().replace('.000', '');
@@ -96,14 +96,6 @@ test('a new note under the old name is not the converted note going on', (t) => 
   assert.deepEqual(v.rows(), { 'inbox/Untitled.html': ['ready', LONG_AGO], 'inbox/Untitled.md': ['settling', at] });
 });
 
-test('a record in the very first commit converted nothing', (t) => {
-  const v = vault(t);
-  v.write('inbox/Tide.html', html('<p>The tide.</p>'));
-  v.write(RECORD, `${JSON.stringify({ path: 'inbox/Tide.html', from: 'inbox/Tide.md', owners: [] })}\n`);
-  v.commit();
-  assert.deepEqual(v.rows(), { 'inbox/Tide.html': ['ready', LONG_AGO] });
-});
-
 const authorsOf = (v: ReturnType<typeof vault>, rel: string) => {
   const got = v.run('inbox', 'facts', '--path', rel);
   assert.equal(got.code, 0, got.err);
@@ -143,7 +135,7 @@ test('facts does not credit a converted note with a new one under its old name',
   assert.deepEqual(authorsOf(v, 'inbox/Untitled.html'), ['Ann']);
 });
 
-test('words written elsewhere before the conversion, and merged after it, are still their writer\'s', (t) => {
+test('words written elsewhere before the conversion, and joined after it, are still their writer\'s', (t) => {
   const v = vault(t);
   v.write('inbox/Tide.md', 'The tide.\n');
   v.commit('Ann');
@@ -152,11 +144,9 @@ test('words written elsewhere before the conversion, and merged after it, are st
   v.commit('Bea');
   v.git(['checkout', '-q', '-']);
   v.convert(['inbox/Tide.md']);
-  // Bea's words go into the page as the branches are joined; whoever joins them wrote none
-  v.git(['merge', '-q', '--no-commit', '-s', 'ours', 'away']);
-  v.write('inbox/Tide.html', html('<p>The tide turns.</p>'));
-  v.commit('Mo', justNow());
-  assert.deepEqual(authorsOf(v, 'inbox/Tide.html').filter((who) => who !== 'Mo'), ['Bea', 'Ann']);
+  // whoever joins the branches wrote none of it
+  v.git(['merge', '-q', '-s', 'ours', '-m', 'join', 'away'], 'Mo', justNow());
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html'), ['Bea', 'Ann']);
 });
 
 const FIELDS = JSON.stringify({ type: 'writing', draft_status: 'pantsing', role: ['writer'], provenance: { author: 'Ann' } });
@@ -194,4 +184,26 @@ test('a note that was never Markdown keeps its own date', (t) => {
   v.write('inbox/Short.html', html('<p>Words of inbox/Old.md!</p>'));
   v.commit('Ann', '2026-04-05T03:04:05Z');
   assert.match(createdOf(v, 'inbox/Short.html'), /^2026-0[234]-/);
+});
+
+test('a note given the old name later lends the converted one no date', (t) => {
+  const v = vault(t);
+  v.write('inbox/Older.md', 'An older note about the lighthouse keeper and the winter stores.\n');
+  v.commit('Ann', '2025-01-02T03:04:05Z');
+  v.write('inbox/Untitled.md', 'First.\n');
+  v.commit('Ann', '2026-01-02T03:04:05Z');
+  v.convert(['inbox/Untitled.md'], '2026-02-03T03:04:05Z');
+  v.git(['mv', 'inbox/Older.md', 'inbox/Untitled.md']);
+  v.commit('Ann', '2026-03-04T03:04:05Z');
+  assert.equal(createdOf(v, 'inbox/Untitled.html'), '2026-01-02');
+});
+
+test('a record in the very first commit converted nothing', (t) => {
+  const v = vault(t);
+  v.write('inbox/Tide.html', html('<p>The tide.</p>'));
+  v.write(RECORD, `${JSON.stringify({ path: 'inbox/Tide.html', from: 'inbox/Tide.md', owners: [] })}\n`);
+  v.commit();
+  assert.deepEqual(v.rows(), { 'inbox/Tide.html': ['ready', LONG_AGO] });
+  assert.deepEqual(authorsOf(v, 'inbox/Tide.html'), ['Ann']);
+  assert.equal(createdOf(v, 'inbox/Tide.html'), '2026-01-02');
 });

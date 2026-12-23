@@ -15,7 +15,8 @@ async function pagesOf(git: Git, library: string, commit: string): Promise<Conve
 
 /** Reads the record of those of `commits` that wrote one: as a rule one, or none in a library that was never Markdown. */
 export async function convertedBy(git: Git, library: string, commits: ReadonlySet<string>): Promise<Converted> {
-  const { stdout } = await git.run(library, ['log', '--format=%H', '--', RECORD]);
+  // full history: a merge that kept one branch's record would hide the other's commit
+  const { stdout } = await git.run(library, ['log', '--full-history', '--format=%H', '--', RECORD]);
   const wrote = stdout.split('\n').filter((commit) => commits.has(commit));
   return converted(new Map(await Promise.all(wrote.map(async (commit) => [commit, await pagesOf(git, library, commit)] as const))));
 }

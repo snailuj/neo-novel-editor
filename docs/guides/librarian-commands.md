@@ -27,6 +27,8 @@ A run never removes something you typed inside a table. It leaves the table alon
 - `inbox file --path P --dest D --fields JSON` files a note: it moves it, writes its new properties, keeps the old ones, and records where it came from. `--fix-links` also changes the links that lead to it. `--dry-run` shows the page and writes nothing.
 - `ambient tick` writes a work order of what is ready, for whoever files next.
 
+A commit that converted a note to HTML is not counted as an edit of it: its clock, its authors and its `created` date go on from the Markdown file.
+
 A filing that is cut short is finished by running the same command again.
 
 ## Records and properties

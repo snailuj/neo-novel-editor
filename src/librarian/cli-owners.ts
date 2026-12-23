@@ -52,6 +52,8 @@ export function blameOwnership(root: string, librarian: string | undefined): ((r
   if (!librarian) throw new Error("--librarian needs an email address: the librarian's");
   // as in the app: a folder inside a bigger repository has no history of its own
   if (git(root, 'rev-parse', '--show-prefix').trim()) throw new Error(`${root} is not the top of its git repository`);
+  // a shallow clone credits every older line to its first commit, whoever that was
+  if (git(root, 'rev-parse', '--is-shallow-repository').trim() === 'true') throw new Error(`${root} is a shallow clone: fetch its whole history first`);
   const tracked = new Set(git(root, 'ls-files', '-z').split('\0'));
   const made = conversionsIn(root);
   return (relpath, text) => {

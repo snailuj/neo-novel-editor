@@ -60,3 +60,21 @@ test('a record changed later changes no one\'s lines', async (t) => {
   await commit('librarian');
   assert.deepEqual(await who(), [['<p>Hers.</p>', 'author'], ['<p>The librarian\'s, once more.</p>', 'librarian']]);
 });
+
+// Two machines each convert a note; the record is one file, so joining them keeps one side's.
+test('a record that a merge did not keep still speaks for its pages', async (t) => {
+  const { who, write, commit, git, library } = await converted(t);
+  const other = 'lore/Ebb.html';
+  await git.run(library, ['checkout', '-q', '-b', 'away', 'HEAD^']);
+  write(other.replace('.html', '.md'), 'Ebb.\n');
+  await commit('author');
+  rmSync(path.join(library, other.replace('.html', '.md')));
+  write(other, page('Ebb.'));
+  write(RECORD, `${JSON.stringify({ path: other, from: other.replace('.html', '.md'), owners: [[4, 4, 'Ada']] })}\n`);
+  await commit('librarian');
+  await git.run(library, ['checkout', '-q', '-']);
+  await git.run(library, ['-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', 'merge', '-q', '--no-commit', '-s', 'ours', 'away']);
+  await git.run(library, ['checkout', 'away', '--', other]);
+  await commit('librarian');
+  assert.deepEqual(await who(other), [['<p>Ebb.</p>', 'author']]);
+});

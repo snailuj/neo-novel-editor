@@ -12,7 +12,7 @@ import { isolateGitConfig, tempDir } from '../git-support.ts';
 const DASH = '\u2014';
 const LIBRARIAN = 'librarian@example.com';
 const RECORD = '_meta/infra/docs/ownership/html-conversion.jsonl';
-const WHO = { author: ['Ada', 'ada@example.com'], librarian: ['Crispus', LIBRARIAN] } as const;
+const WHO = { author: ['Ada', 'ada@example.com'], librarian: ['Librarian', LIBRARIAN] } as const;
 
 /** Nine lines: a librarian page starts its own words on line 10. */
 const HEAD = '---\ntype: subject\nprovenance:\n  generator: some-model\n---\n# X\n\n> [!librarian] An agent has contributed to this file.\n\n';
@@ -203,6 +203,21 @@ test('a folder inside another repository is not taken for one of its own', (t) =
     { stdout: () => {}, stderr: (s) => { err += s; }, env: {}, cwd: root });
   assert.equal(code, 3);
   assert.match(err, /is not the top of its git repository/);
+});
+
+test('a shallow clone is an error: it credits older lines to whoever made its first commit', (t) => {
+  const { root, write, commit } = repo(t);
+  write('lore/X.md', `${HEAD}A ${DASH} dash.\n`);
+  commit('librarian');
+  write('notes.txt', 'Hers.');
+  commit('author');
+  const shallow = path.join(tempDir(t, 'lint-shallow-'), 'clone');
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow], { stdio: 'pipe' });
+  let err = '';
+  const code = main(['lint', '--librarian', LIBRARIAN, '--vault', shallow],
+    { stdout: () => {}, stderr: (text) => { err += text; }, env: {}, cwd: root });
+  assert.equal(code, 3);
+  assert.match(err, /is a shallow clone: fetch its whole history first/);
 });
 
 test('a blame that fails is an error, not a fall back to the markers', (t) => {
