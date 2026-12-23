@@ -26,7 +26,7 @@ import { type LogRecord, getLogger, setLogSink } from './log.ts';
 import * as mf from './manifest.ts';
 import * as quotes from './quotes.ts';
 import { DEFAULT_SCHEME, HOARD_LAYOUT, type Scheme, schemeFrom } from './scheme.ts';
-import { readText, readVault } from './vault-fs.ts';
+import { readLog, readText, readVault } from './vault-fs.ts';
 
 export type { Io } from './command.ts';
 
@@ -141,8 +141,7 @@ function run({ args, io, root, layout, scheme, print }: Context): number {
     case 'lint': {
       const findings = timed('lint', () => {
         const { notes, attachments } = readVault(root, layout);
-        const logFile = path.join(root, layout.logPath);
-        const logText = existsSync(logFile) ? readText(logFile) : '';
+        const logText = readLog(root, layout);
         const protectedLines = blameOwnership(root, args.values.get('--librarian'));
         return lint.checkVault(notes, { attachments, scheme, layout, logText, protectedLines });
       });
