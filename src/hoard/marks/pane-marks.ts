@@ -17,6 +17,7 @@
 // plugin's own (hoard-pane-*), not the host's, which mark the open book only. Nothing
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
+import type { Settled } from '../../librarian/typed-marks.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -26,7 +27,8 @@ import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import { anchorAt, anchorPoint } from './anchor.ts';
 import { isSuggestion } from './model.ts';
-import { startTypedCards } from './typed-cards.ts';
+import { changeNote } from './note-change.ts';
+import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
@@ -380,6 +382,12 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
       written = from === to ? { ok: true } : await edit(id, from, to, 'author');
     }
     if (!written.ok) return { why: refusal(written) };
+    wrote(id, from, to);
+    return { html: to };
+  }
+
+  // The note's file has just gone from one text to the other, as the writer's.
+  function wrote(id: string, from: string, to: string) {
     if (page?.id === id && page.html !== to) {
       page.html = to;
       // its comments and suggestions are placed by the lines as they now read
@@ -387,13 +395,27 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
       redraw();
     }
     if (from !== to) o.saved?.({ page: id, before: from, after: to });
-    return { html: to };
+  }
+
+  // A suggestion typed in an ordinary HTML note settled or put back, as the writer's.
+  async function changeTyped(id: string, shown: string, change: (html: string) => Settled): Promise<TypedChange> {
+    const why = cannotWrite();
+    if (why) return { why, moved: false };
+    const done = await changeNote<Written>({
+      read: async () => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null,
+      write: (before, after) => edit(id, before, after, 'author'),
+    }, shown, change);
+    if ('to' in done) wrote(id, done.from, done.to);
+    if (!('unwritten' in done)) return done;
+    const { moved, unwritten } = done;
+    if (!unwritten || unwritten.ok) return { moved, why: REFUSED.missing! };
+    return { moved, why: unwritten.reason === 'stale' ? 'the note was being changed somewhere else at the same time' : refusal(unwritten) };
   }
 
   const typed = startTypedCards(neo, pane, {
     page: () => page,
     editing: () => notes.editing(),
-    save: saveNote,
+    change: changeTyped,
     changed: () => o.typedChanged?.(),
   });
   section.prepend(typed.element);

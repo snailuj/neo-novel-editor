@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { typedMarks } from '../../src/librarian/typed-marks.ts';
-import { cardOf, refusal } from '../../src/hoard/marks/typed-cards.ts';
+import { cardOf, refusal, undoRefusal } from '../../src/hoard/marks/typed-cards.ts';
 
 const cards = (body: string) => {
   const html = `<!doctype html>\n<body>\n${body}\n</body>\n`;
@@ -48,10 +48,16 @@ test('each comment has a card of its own, which names the highlighted words it f
 
 test('a refusal says why it cannot be done and what to do instead', () => {
   for (const verdict of ['accept', 'decline'] as const) {
-    for (const why of ['stale', 'formatting', 'list'] as const) {
+    for (const why of ['stale', 'several'] as const) assert.match(refusal(why, verdict), /changed somewhere else.*nothing was changed.*shown again as it is now/);
+    for (const why of ['formatting', 'list'] as const) {
       const said = refusal(why, verdict);
-      assert.match(said, why === 'stale' ? /shown again as it is now/ : /Edit this note/, said);
-      if (why !== 'stale') assert.match(said, verdict === 'accept' ? /cannot be accepted.*decline it/ : /cannot be declined.*accept it/, said);
+      assert.match(said, /Edit this note/, said);
+      assert.match(said, verdict === 'accept' ? /cannot be accepted.*decline it/ : /cannot be declined.*accept it/, said);
     }
   }
+});
+
+test('an undo that cannot be done says why, and that nothing was changed', () => {
+  assert.match(undoRefusal('stale'), /have changed since.*nothing was changed/);
+  assert.match(undoRefusal('several'), /more than once.*nothing was changed/);
 });

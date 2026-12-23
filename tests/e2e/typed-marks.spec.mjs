@@ -254,6 +254,41 @@ test('a note changed elsewhere keeps that change, and one changed in the same pl
   });
 });
 
+test('settling and Undo in a note changed elsewhere touch the suggestion chosen and no words written there', async () => {
+  const mark = (n, words) => `{author="Quill" ripple="rp_${n}"++${words}++}`;
+  const body = (...paragraphs) => `<!doctype html>\n<title>Tides</title>\n<body>\n${paragraphs.map((p) => `<p>${p}</p>`).join('\n\n')}\n</body>\n`;
+  const [one, two] = [mark(1, 'one'), mark(2, 'two')];
+  const id = 'lore/Tides.html';
+  await withNote(async ({ page, library }) => {
+    const elsewhere = (text) => writeFile(path.join(library, ...id.split('/')), text);
+    const problem = page.locator('.hoard-typed-cards .hoard-typed-problem');
+    const undo = page.getByRole('button', { name: 'Undo' });
+    // the two suggestions are alike but for a number, and words come in right before the first
+    await elsewhere(body(`Kept words. ${one}`, two, 'The bell rings.'));
+    await card(page, 'Insert paragraph').first().getByRole('button', { name: /^Decline/ }).click();
+    await expect.poll(() => file(library, id)).toBe(body('Kept words. ', two, 'The bell rings.'));
+    await expect(page.locator(CARDS)).toHaveCount(1);
+    await expect(page.locator(LINES).first()).toHaveText('Kept words.');
+
+    // changed again, in another place: the suggestion goes back to its own
+    await elsewhere(body('Kept words. ', two, 'The bell is still.'));
+    await undo.click();
+    await expect.poll(() => file(library, id)).toBe(body(`Kept words. ${one}`, two, 'The bell is still.'));
+    await expect(page.locator(CARDS)).toHaveCount(2);
+    await expect(undo).toHaveCount(0);
+
+    // and changed where it was: it is not put back, and the note is shown as it is now
+    await card(page, 'Insert').first().getByRole('button', { name: /^Accept/ }).click();
+    await expect.poll(() => file(library, id)).toBe(body('Kept words. one', two, 'The bell is still.'));
+    const theirs = body('Kept words. Won', two, 'The bell is still.');
+    await elsewhere(theirs);
+    await undo.click();
+    await expect(problem).toContainText('have changed since');
+    await expect(page.locator(LINES).first()).toHaveText('Kept words. Won');
+    expect(file(library, id)).toBe(theirs);
+  }, { open: id, cards: 2, extra: { [id]: body(one, two, 'The bell rings.') } });
+});
+
 test('the cards stand aside while the note is typed in, and show the words the writer left', async () => {
   await withNote(async ({ page, library }) => {
     await page.getByRole('button', { name: 'Edit this note' }).click();

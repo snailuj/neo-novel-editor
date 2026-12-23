@@ -36,8 +36,8 @@ export interface TypedMark {
   of: 'words' | 'paragraph' | 'item' | 'heading';
 }
 
-/** Why a mark was not settled: it is not where it was read, or the note's formatting or lists would not pair up. */
-export type Unsettled = 'stale' | 'formatting' | 'list';
+/** Why a mark was not settled: it is not where it was read, or is there more than once, or the note's formatting or lists would not pair up. */
+export type Unsettled = 'stale' | 'several' | 'formatting' | 'list';
 export type Settled = { html: string } | { why: Unsettled };
 
 /** A run of a mark's text on one line (noteBlocks) of the note, placed by the text the line shows. */
@@ -342,4 +342,17 @@ export function settleTyped(html: string, mark: TypedMark, verdict: Verdict): Se
   const next = replaced(html, found, keep, verdict === 'accept');
   // a tag that opens in the mark may be ended blocks away, out of the run of words judged above
   return next === null || unpaired(next) > unpaired(html) ? { why: 'formatting' } : { html: next };
+}
+
+/**
+ * A mark of one text of the note settled in a later one. It is known there by its bytes, so
+ * it is refused when they are there no more, or were in either text more than once: the one
+ * left may not be the one meant.
+ */
+export function settleInLater(html: string, mark: TypedMark, marks: readonly TypedMark[], verdict: Verdict): Settled {
+  const same = (m: TypedMark) => m.raw === mark.raw;
+  const now = typedMarks(html).filter(same);
+  if (!now.length) return { why: 'stale' };
+  if (now.length > 1 || marks.filter(same).length > 1) return { why: 'several' };
+  return settleTyped(html, now[0]!, verdict);
 }

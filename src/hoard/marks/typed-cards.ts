@@ -1,7 +1,7 @@
 // A card in the wiki pane for each suggestion typed in the note shown (typed-lines.ts draws
 // them on its lines): what it changes, who made it and when, and Accept and Decline, or
 // Dismiss for a highlight or a comment. Settling one changes the note's file through the
-// pane's own save (pane-marks.ts, saveNote), as the writer's change.
+// pane's own save (pane-marks.ts, changeTyped), as the writer's change.
 //
 // Rules:
 // - One-At-A-Time: nothing more is settled until the last one is saved, and a key held down
@@ -11,15 +11,16 @@
 //   moved only while the writer is still here;
 // - Every-Choice-Can-Be-Undone: the last one leaves a line in its place with Undo, kept for
 //   each note until NEO closes;
-// - Nothing-Is-Written-Over: a suggestion that is no longer in the file as it was read is
-//   not settled, and the note is shown again as it is now.
+// - Nothing-Is-Written-Over: in a file changed since it was shown, a suggestion is settled
+//   or put back only where its own bytes say, once, that it stands (note-change.ts);
+//   otherwise nothing is written, and the note is shown again as it is now.
 // While the note is being edited its cards are hidden: the suggestions are then in the text
 // the writer types in.
 import { isHtmlNote } from '../../librarian/html-note.ts';
-import { settleTyped, typedMarks, typedWords, type ReadText, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
+import { settleInLater, settleTyped, typedMarks, typedWords, type ReadText, type Settled, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
 import { noteAfter, type TypedNote } from '../pages/typed.ts';
-import type { NoteSaved } from '../wiki/note-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import { takenBack } from './note-change.ts';
 import { readText } from './typed-lines.ts';
 
 // ---- a card's words ------------------------------------------------------------------------
@@ -71,12 +72,21 @@ export function cardOf(html: string, marks: readonly TypedMark[], i: number, rea
   };
 }
 
+const SHOWN_AGAIN = 'so nothing was changed. The note is shown again as it is now.';
+
 /** Why a suggestion was not settled, and what the writer can do instead. */
 export function refusal(why: Unsettled, verdict: Verdict): string {
-  if (why === 'stale') return 'The note has changed, and this suggestion is no longer where it was, so nothing was changed. The note is shown again as it is now.';
+  if (why === 'stale') return `The note was changed somewhere else, and this suggestion is no longer in it as it was, ${SHOWN_AGAIN}`;
+  if (why === 'several') return `The note was changed somewhere else, and more than one suggestion in it reads just like this one, ${SHOWN_AGAIN} Choose again.`;
   const [cannot, other] = verdict === 'accept' ? ['accepted', 'decline'] : ['declined', 'accept'];
   const cuts = why === 'formatting' ? 'one end of it is inside bold, italic or a link and the other is outside' : 'it starts in one list and ends in another';
   return `This cannot be ${cannot} here: ${cuts}. Choose Edit this note to change the words by hand, or ${other} it.`;
+}
+
+/** Why a suggestion was not put back. */
+export function undoRefusal(why: Unsettled): string {
+  if (why === 'several') return 'The words this suggestion was in are now in the note more than once, so there is no telling where it goes back, and nothing was changed.';
+  return 'The words this suggestion was in, or those beside them, have changed since, so it was not put back and nothing was changed.';
 }
 
 const suggestions = (n: number) => (n === 1 ? '1 suggestion' : `${n} suggestions`);
@@ -88,6 +98,9 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /** One choice made, with the note's text on either side of it. */
 interface Settling { at: number; label: string; before: string; after: string }
+
+/** What became of a change: the two texts on either side of it, or why it was not made; `moved` when the file is no longer the text shown. */
+export type TypedChange = { from: string; to: string } | ({ moved: boolean } & ({ refused: Unsettled } | { why: string }));
 
 interface Pane {
   root: HTMLDivElement;
@@ -101,8 +114,8 @@ export interface TypedOptions {
   page(): ShownPage | null;
   /** Whether the note shown is being typed in. */
   editing(): boolean;
-  /** The note written as the writer's, from what it was to what it is. */
-  save(id: string, before: string, after: string): Promise<NoteSaved>;
+  /** The note changed as the writer's: `make` gives its new text from the one shown, or from the file's own when that has changed since. */
+  change(id: string, shown: string, make: (html: string) => Settled): Promise<TypedChange>;
   /** A suggestion was settled or put back, so the notes' counts have changed. */
   changed(): void;
 }
@@ -256,22 +269,21 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   }
 
   // ---- settling --------------------------------------------------------------------------
-  /** Saves the note from one text to another; what stood in the way, or null. */
-  async function write(id: string, before: string, after: string): Promise<string | null> {
+  /** Changes the note's file: the two texts on either side of the change, or what stood in the way. */
+  async function write(id: string, shown: string, make: (html: string) => Settled, says: (why: Unsettled) => string): Promise<{ from: string; to: string } | { why: string }> {
     busy = true;
     markBusy();
     try {
-      const save = o.save(id, before, after);
+      const changing = o.change(id, shown, make);
       // the pane shows no other page until this one is written
-      saving = save.catch(() => {});
-      const saved = await save;
-      if ('html' in saved) return null;
-      if (!('conflict' in saved)) return `Nothing was changed: ${saved.why}. Try again.`;
-      await pane.reload();
-      return 'The note was changed somewhere else, in the same place, so nothing was changed here. It is shown as it is now.';
+      saving = changing.catch(() => {});
+      const done = await changing;
+      if ('to' in done) return done;
+      if (done.moved) await pane.reload();
+      return { why: 'refused' in done ? says(done.refused) : `Nothing was changed: ${done.why}. Try again.` };
     } catch (err) {
       console.warn('hoard: typed suggestions: a choice did not save', err);
-      return `Nothing was changed: ${message(err)}. Try again.`;
+      return { why: `Nothing was changed: ${message(err)}. Try again.` };
     } finally {
       busy = false;
     }
@@ -297,26 +309,36 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     const { id, html } = page;
     const label = `${choice.done}: ${inWords(cardOf(html, marks, at))}`;
     const top = list.getBoundingClientRect().top;
-    const change = settleTyped(html, mark, choice.verdict);
-    const why = 'why' in change ? refusal(change.why, choice.verdict) : await write(id, html, change.html);
-    if (why === null && 'html' in change) {
-      settled.set(id, [...settled.get(id) ?? [], { at, label, before: html, after: change.html }]);
+    const shown = marks;
+    const { verdict } = choice;
+    const written = await write(id, html,
+      (now) => (now === html ? settleTyped(now, mark, verdict) : settleInLater(now, mark, shown, verdict)),
+      (why) => refusal(why, verdict));
+    let place = at;
+    if ('to' in written) {
+      const { from, to } = written;
+      // another device may have added or settled some before it
+      if (from !== html) place = typedMarks(from).findIndex((m) => m.raw === mark.raw);
+      settled.set(id, [...settled.get(id) ?? [], { at: place, label, before: from, after: to }]);
       o.changed();
     }
-    const done = conclude(id, at, top, why, choice.label, () => `${choice.done}. ${marks.length ? `${suggestions(marks.length)} left.` : 'None left in this note.'}`);
+    const why = 'why' in written ? written.why : null;
+    const done = conclude(id, place, top, why, choice.label, () => `${choice.done}. ${marks.length ? `${suggestions(marks.length)} left.` : 'None left in this note.'}`);
     if (done && !marks.length) await findNext(id);
   }
 
   async function undo() {
-    const id = o.page()?.id;
+    const page = o.page();
     const last = made().at(-1);
-    if (busy || !id || !last) return;
+    if (busy || !page || !last) return;
+    const { id, html } = page;
     const top = list.getBoundingClientRect().top;
-    const why = await write(id, last.after, last.before);
-    if (why === null) {
+    const written = await write(id, html, (now) => takenBack(now, last), undoRefusal);
+    if ('to' in written) {
       settled.set(id, (settled.get(id) ?? []).slice(0, -1));
       o.changed();
     }
+    const why = 'why' in written ? written.why : null;
     conclude(id, last.at, top, why, '', () => `Put back. ${suggestions(marks.length)} in the text.`);
   }
 
