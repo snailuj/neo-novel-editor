@@ -34,12 +34,14 @@ const AFTER_MERGE_BRAVO = {
   'ch-three': 'Echo line.',
 };
 
-const AFTER_RESTORE = {
+// typed away from the chapter put back: typing in it would make it unsaved by
+// itself, and hide a refused write that was booked as saved
+const AFTER_MERGE_ECHO = {
   'ch-one': 'Alpha line. Bravo line.',
   'ch-two': 'Charlie line. Delta line.',
-  'ch-three': 'Echo line.',
-  'ch-added': 'Foxtrot line. Typed after.',
+  'ch-three': 'Echo line. Typed after.',
 };
+const AFTER_RESTORE = { ...AFTER_MERGE_ECHO, 'ch-added': 'Foxtrot line.' };
 
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const bookDir = (fixture, bookId) => path.join(fixture.profile, 'documents', 'NEO Library', bookId);
@@ -220,10 +222,10 @@ async function reopened(fixture, bookId) {
 const CASES = [
   { name: "a split undone with the first chapter's file locked", act: split, trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_SPLIT, reopen: true, whole: true },
   { name: 'a split undone with book.json locked', act: split, trouble: locked('book.json'), at: 'Bravo line.', files: AFTER_SPLIT },
-  { name: "a merge undone with the put-back chapter's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Delta line.', files: AFTER_MERGE_DELTA },
+  { name: "a merge undone with the put-back chapter's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Echo line.', files: AFTER_MERGE_ECHO },
   { name: "a merge undone with the chapter above's file locked", act: merge, takes: 'ch-two', trouble: locked('chapters/ch-one.html'), at: 'Bravo line.', files: AFTER_MERGE_BRAVO },
-  { name: 'a deleted chapter undone with its file locked', act: remove, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Delta line.', files: AFTER_MERGE_DELTA },
-  { name: "a restored snapshot undone with the put-back chapter's file locked", act: restore, takes: 'ch-added', trouble: locked('chapters/ch-added.html'), at: 'Foxtrot line.', files: AFTER_RESTORE },
+  { name: 'a deleted chapter undone with its file locked', act: remove, takes: 'ch-two', trouble: locked('chapters/ch-two.html'), at: 'Echo line.', files: AFTER_MERGE_ECHO },
+  { name: "a restored snapshot undone with the put-back chapter's file locked", act: restore, takes: 'ch-added', trouble: locked('chapters/ch-added.html'), at: 'Echo line.', files: AFTER_RESTORE },
   { name: 'a split undone while chapter saves are slow', act: split, trouble: slowSaves, at: 'Bravo line.', files: AFTER_SPLIT },
   { name: "a merge undone before the merge's own delete has run", act: merge, trouble: lateDelete, at: 'Delta line.', files: AFTER_MERGE_DELTA },
   { name: 'a split undone with nothing locked', act: split, trouble: nothing, at: 'Bravo line.', files: AFTER_SPLIT },
