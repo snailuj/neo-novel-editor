@@ -1,0 +1,236 @@
+// Live mode's picture of the source: markup hidden or swapped for what it
+// means. A StateField, because only a field may replace line breaks and make
+// block decorations.
+
+import { RangeSet, StateField, type EditorState, type Extension, type Range as Ranged, type Transaction } from '@codemirror/state';
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import { noteHost, type NoteHost } from './host.ts';
+import { isBare, type Elem, type Model, type Run } from './model.ts';
+import { modelField, revealed } from './state.ts';
+import { pieces } from './units.ts';
+import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
+
+interface Picture {
+  deco: DecorationSet;
+  /** What the cursor steps over as one thing. */
+  atomic: DecorationSet;
+}
+
+interface Build {
+  model: Model;
+  source: string;
+  host: NoteHost;
+  deco: Ranged<Decoration>[];
+  atomic: Ranged<Decoration>[];
+}
+
+const hidden = Decoration.replace({});
+
+function swap(build: Build, from: number, to: number, deco: Decoration): void {
+  if (to <= from) return;
+  build.deco.push(deco.range(from, to));
+  build.atomic.push(deco.range(from, to));
+}
+
+const MARKS: Record<string, string> = {
+  strong: "hne-strong", b: "hne-strong", em: "hne-em", i: "hne-em", code: "hne-code", kbd: "hne-code", samp: "hne-code",
+  s: "hne-strike", del: "hne-strike", strike: "hne-strike", u: "hne-underline", ins: "hne-underline", mark: "hne-mark",
+  sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
+};
+
+/** True for hrefs that name another site or a scheme, which are never "missing notes". */
+const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
+
+function markFor(elem: Elem, host: NoteHost): Decoration | null {
+  const name = MARKS[elem.tag];
+  if (!name) return null;
+  if (elem.tag !== "a") return Decoration.mark({ class: name });
+  const href = elem.attrs["href"];
+  if (href === undefined) return null;
+  const missing = !isExternal(href) && !host.linkExists(href);
+  return Decoration.mark({
+    class: missing ? `${name} hne-link-missing` : name,
+    attributes: { "data-href": href, title: href },
+  });
+}
+
+/** The checkbox holding a position, looked up when it is clicked. */
+const checkboxAt = (model: Model, pos: number): Elem | undefined =>
+  model.elements.find((e) => e.tag === "input" && e.from <= pos && pos < e.to);
+
+function checkbox(input: Elem): Decoration {
+  return Decoration.replace({ widget: new CheckboxWidget("checked" in input.attrs, checkboxAt, (v) => v.state.field(modelField)) });
+}
+
+function drawPieces(build: Build, run: Run): void {
+  for (const piece of pieces(build.model, run)) {
+    const text = build.source.slice(piece.from, piece.to);
+    if (piece.kind === "tag" || piece.kind === "hidden") swap(build, piece.from, piece.to, hidden);
+    else if (piece.kind === "entity") swap(build, piece.from, piece.to, Decoration.replace({ widget: entityWidget(text) }));
+    else if (piece.kind === "space") swap(build, piece.from, piece.to, Decoration.replace({ widget: new TextWidget(" ", "hne-space") }));
+    else if (piece.kind === "break") swap(build, piece.from, piece.from + 1, hidden);
+    else drawAtom(build, piece.elem!);
+  }
+}
+
+function drawAtom(build: Build, elem: Elem): void {
+  if (elem.tag === "br") swap(build, elem.from, elem.to, Decoration.replace({ widget: new BreakWidget() }));
+  else if (elem.tag === "wbr") swap(build, elem.from, elem.to, hidden);
+  else if (elem.tag === "input" && elem.attrs["type"]?.toLowerCase() === "checkbox") swap(build, elem.from, elem.to, checkbox(elem));
+  else swap(build, elem.from, elem.to, Decoration.replace({ widget: new InlineWidget(build.source.slice(elem.from, elem.to)) }));
+}
+
+function ancestors(elem: Elem): Elem[] {
+  const out: Elem[] = [];
+  for (let e = elem.parent; e; e = e.parent) out.push(e);
+  return out;
+}
+
+/** Class and attributes of the line a run is shown on. */
+function lineFor(run: Run): Decoration {
+  const block = run.block;
+  const around = ancestors(block);
+  const classes = [`hne-line hne-${isBare(block) ? "p" : block.tag === "figcaption" ? "caption" : block.tag}`];
+  const attributes: Record<string, string> = {};
+  const quotes = around.filter((e) => e.tag === "blockquote").length + (block.tag === "blockquote" ? 1 : 0);
+  if (quotes) classes.push("hne-quote");
+  const li = block.tag === "li" ? block : around.find((e) => e.tag === "li");
+  if (li) {
+    const depth = around.filter((e) => e.tag === "ul" || e.tag === "ol").length;
+    attributes["style"] = `--hne-depth:${Math.max(1, depth)}`;
+    classes.push("hne-item");
+    const first = block === li && li.parent && run.from === firstContent(run);
+    if (first) {
+      if (run.task) classes.push("hne-task-item");
+      else if (li.parent!.tag === "ol") {
+        classes.push("hne-number");
+        const index = li.parent!.children.filter((c) => c.tag === "li").indexOf(li);
+        attributes["data-number"] = String(Number(li.parent!.attrs["start"] ?? 1) + index);
+      } else classes.push("hne-bullet");
+    }
+  }
+  return Decoration.line({ class: classes.join(" "), attributes });
+}
+
+/** Where a block's own first run starts, to tell it from a run after a nested list. */
+function firstContent(run: Run): number {
+  const nested = run.block.children.find((c) => c.role === "flow" || c.role === "block" || c.role === "text");
+  return nested && nested.from < run.from ? -1 : run.from;
+}
+
+/**
+ * Where a run's line starts. CodeMirror cannot measure an empty line between
+ * two block widgets, so an empty run's line also takes the last character of
+ * the open tag before it, hidden.
+ */
+function lineStart(run: Run): number {
+  const start = run.task ? run.task.from : run.from;
+  return start === run.to && start > 0 ? start - 1 : start;
+}
+
+function drawRun(build: Build, run: Run): void {
+  const start = lineStart(run);
+  if (!run.task && start < run.from && run.from === run.to) build.deco.push(hidden.range(start, run.from));
+  const line = lineFor(run);
+  build.deco.push(line.range(start));
+  if (run.pre) {
+    for (let i = build.source.indexOf("\n", run.from); i >= 0 && i < run.to; i = build.source.indexOf("\n", i + 1)) {
+      build.deco.push(line.range(i + 1));
+    }
+  }
+  if (run.task) swap(build, run.task.from, run.from, checkbox(run.task));
+  for (const elem of run.inlines) {
+    if (elem.role !== "inline" || elem.isVoid || elem.closeFrom <= elem.openTo) continue;
+    const mark = markFor(elem, build.host);
+    if (mark) build.deco.push(mark.range(elem.openTo, elem.closeFrom));
+  }
+  drawPieces(build, run);
+}
+
+interface Item {
+  from: number;
+  to: number;
+  run?: Run;
+  block?: Elem;
+}
+
+function drawGap(build: Build, from: number, before: Item | null, after: Item | null): void {
+  const to = !after ? build.source.length : after.run ? lineStart(after.run) : after.from;
+  if (to <= from) return;
+  const widget = before === null && from === 0 ? new HeadWidget(build.model.title, build.model.meta) : new GapWidget();
+  // Exclusive where a run touches, so the cursor can sit at the run's edge.
+  const gap = Decoration.replace({ widget, block: true, inclusiveStart: !before?.run, inclusiveEnd: !after?.run });
+  build.deco.push(gap.range(from, to));
+  // The cursor steps to where the text starts, past any tag character the next line hides.
+  build.atomic.push(gap.range(from, after ? after.from : to));
+}
+
+/** A revealed block shows as lines of source. */
+function drawSource(build: Build, item: Item): void {
+  const line = Decoration.line({ class: "hne-line hne-source-block" });
+  build.deco.push(line.range(item.from));
+  for (let i = build.source.indexOf("\n", item.from); i >= 0 && i < item.to; i = build.source.indexOf("\n", i + 1)) {
+    build.deco.push(line.range(i + 1));
+  }
+}
+
+function picture(state: EditorState): Picture {
+  const model = state.field(modelField);
+  const build: Build = { model, source: model.source, host: state.facet(noteHost), deco: [], atomic: [] };
+  const open = state.field(revealed);
+  const items: Item[] = [
+    ...model.runs.map((run) => ({ from: run.task ? run.task.from : run.from, to: run.to, run })),
+    ...model.blocks.map((block) => ({ from: block.from, to: block.to, block })),
+  ].sort((a, b) => a.from - b.from || a.to - b.to);
+  let at = 0;
+  let before: Item | null = null;
+  for (const item of items) {
+    if (item.from < at) continue;
+    const shownAsSource = item.block && open && open.from < item.block.to && open.to > item.block.from;
+    if (shownAsSource) item.run = { from: item.from, to: item.to, block: item.block!, pre: true, task: null, inlines: [] };
+    drawGap(build, at, before, item);
+    if (shownAsSource) drawSource(build, item);
+    else if (item.run) drawRun(build, item.run);
+    else {
+      const widget = new BlockWidget(build.source.slice(item.from, item.to), item.block!.tag);
+      swap(build, item.from, item.to, Decoration.replace({ widget, block: true }));
+    }
+    before = item;
+    at = item.to;
+  }
+  drawGap(build, at, before, null);
+  return { deco: Decoration.set(build.deco, true), atomic: Decoration.set(build.atomic, true) };
+}
+
+/** The picture with just one run drawn again; everything else only moves. */
+function redraw(value: Picture, tr: Transaction, run: Run): Picture {
+  const model = tr.state.field(modelField);
+  const build: Build = { model, source: model.source, host: tr.state.facet(noteHost), deco: [], atomic: [] };
+  drawRun(build, run);
+  const start = lineStart(run);
+  const update = (set: DecorationSet, add: Ranged<Decoration>[]) =>
+    set.map(tr.changes).update({ filterFrom: start, filterTo: run.to, filter: (from, to) => from < start || to > run.to, add, sort: true });
+  return { deco: update(value.deco, build.deco), atomic: update(value.atomic, build.atomic) };
+}
+
+const pictureField = StateField.define<Picture>({
+  create: picture,
+  update(value, tr) {
+    const same = tr.startState.field(revealed, false) === tr.state.field(revealed, false) && tr.startState.facet(noteHost) === tr.state.facet(noteHost);
+    if (!tr.docChanged && same) return value;
+    const { edited } = tr.state.field(modelField);
+    return same && edited ? redraw(value, tr, edited) : picture(tr.state);
+  },
+  provide: (field) => [
+    EditorView.decorations.from(field, (v) => v.deco),
+    EditorView.atomicRanges.of((view) => view.state.field(field, false)?.atomic ?? RangeSet.empty),
+  ],
+});
+
+export const decorations: Extension = pictureField;
+
+/** The two sets on screen, for checking one way of building them against another. */
+export const pictureOf = (state: EditorState): DecorationSet[] => {
+  const value = state.field(pictureField);
+  return [value.deco, value.atomic];
+};

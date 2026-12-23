@@ -2,7 +2,7 @@
 // - the first run sets the cursor and makes no job;
 // - each new page-imported or page-updated line is a hop-0 job for that page, in either
 //   tree; an attachment, a book import and a page that is gone make none;
-// - each page under wiki/ or sources/ that the author's commits changed in words is
+// - each page under any tree but inbox/ that the author's commits changed in words is
 //   exactly one hop-0 job; the librarian's commits, changes of formatting alone and
 //   files that are not pages are not;
 // - the same words make the same job once; a page's later state in one run wins;
@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { reconcile, sourceHash, wordsOf, type ReconcileInput } from '../../src/hoard/ripple/reconcile.ts';
+import { TREES } from '../../src/hoard/pages/identity.ts';
 import { fold, type RippleCursor, type RippleJob } from '../../src/hoard/ripple/rulings.ts';
 
 const AT = '2026-10-16T12:00:00.000Z';
@@ -73,11 +74,11 @@ test('every page the author changed in words, in either tree, is exactly one job
     seen.push(under);
     return under === 'wiki/'
       ? [HARBOUR, 'wiki/Quay.html', 'wiki/New.html', 'wiki/notes.txt', 'wiki/Removed.html'].map((rel) => ({ rel, byAuthor: true }))
-      : [{ rel: LIGHT, byAuthor: true }, { rel: LIGHT, byAuthor: true }, { rel: 'sources/Mill.html', byAuthor: false }];
+      : under !== 'sources/' ? [] : [{ rel: LIGHT, byAuthor: true }, { rel: LIGHT, byAuthor: true }, { rel: 'sources/Mill.html', byAuthor: false }];
   };
   const all = [...pages, { id: 'wiki/Quay.html', title: 'Quay' }, { id: 'wiki/New.html', title: 'New' }, { id: 'sources/Mill.html', title: 'Mill' }];
   const done = await reconcile(input({ state: stateOf(cursor(A, 0)), head: B, changed, commits, pages: all }));
-  assert.deepEqual(seen, ['wiki/', 'sources/']);
+  assert.deepEqual(seen, TREES.filter((tree) => tree !== 'inbox').map((tree) => `${tree}/`), 'every tree but the inbox, whose notes are not filed yet');
   assert.deepEqual(done.made.map((j) => [j.origin, j.source.page, j.hop, j.commit]), [['changed', 'wiki/New.html', 0, B], ['changed', LIGHT, 0, B]]);
   assert.equal(done.made[1]!.source_hash, sourceHash('<p>The keeper <i>left</i>.</p>'), 'the hash is of the words');
   assert.deepEqual(done.records.at(-1), cursor(B, 0));

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkFiles } from '../../../../server/history/gate.ts';
 import { LIBRARY_LAYOUT } from '../../../../server/history/layout.ts';
+import { TREES } from '../../../../src/hoard/pages/identity.ts';
 import { HOARD_LAYOUT } from '../../../../src/librarian/scheme.ts';
 
 const page = (frontmatter: unknown) => JSON.stringify({
@@ -22,7 +23,7 @@ const hoard = HOARD_LAYOUT as unknown as Record<string, unknown>;
 
 test('Gate-Own-Layout: the library layout shares no folder list or name with the hoard vault layout', () => {
   for (const [k, v] of Object.entries(LIBRARY_LAYOUT)) assert.notEqual(v, hoard[k], `${k} is hoard's own`);
-  assert.deepEqual(LIBRARY_LAYOUT.librarianDirs, ['wiki/', 'sources/']);
+  assert.deepEqual(LIBRARY_LAYOUT.librarianDirs, TREES.map((tree) => `${tree}/`), 'every tree of the library, and nothing else, is judged');
   for (const k of ['asIsDirs', 'skipDirs', 'authorBodyDirs', 'librarianAuthoredDirs', 'captureDirs', 'markDirs'] as const) {
     assert.deepEqual(LIBRARY_LAYOUT[k], [], `${k} holds a folder the library has no rule for`);
   }

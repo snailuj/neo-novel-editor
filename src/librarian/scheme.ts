@@ -86,6 +86,8 @@ export interface Layout {
   manifestPath: string;
   /** Where the command line reads the operation log CS2 searches. */
   logPath: string;
+  /** Log lines not yet folded into logPath, one small file each. */
+  logDir: string;
 }
 
 /** Hoard's vault, as vault.py and lint.py laid it out at dac7cb3. */
@@ -102,6 +104,7 @@ export const HOARD_LAYOUT: Layout = Object.freeze({
   indexPage: 'INDEX.md',
   manifestPath: '_meta/MANIFEST.jsonl',
   logPath: '_meta/LOG.md',
+  logDir: '_meta/log.d/',
 }) as Layout;
 
 export function startsWithAny(text: string, prefixes: readonly string[]): boolean {

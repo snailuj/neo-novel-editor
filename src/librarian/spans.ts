@@ -13,9 +13,9 @@ export const LIBRARIAN_OPENER = marker('librarian');
 
 /**
  * Body lines, from 1, inside a `> [!human]` span: author bytes filed onto a librarian
- * page. The rules that judge librarian prose leave them alone. Hoard's commit gate can
- * also prove ownership from git history; until that rule is ported, these markers are
- * the whole of it, as they were for lint's fallback.
+ * page. The rules that judge librarian prose leave them alone. Lint's --librarian adds
+ * the lines git blame gives the author (cli-owners.ts); without it these markers are
+ * the whole of it.
  */
 export function humanSpanLines(body: string): Set<number> {
   const lines = new Set<number>();

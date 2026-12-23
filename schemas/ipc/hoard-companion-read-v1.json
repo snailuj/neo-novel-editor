@@ -42,7 +42,7 @@
     "page": {
       "description": "A page's id, <tree>/<path>, in place of bookId and chId.",
       "type": "string",
-      "pattern": "^(wiki|sources)/.+$"
+      "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+$"
     },
     "before": {
       "type": "string",

@@ -15,12 +15,15 @@
 // (marks/pane-marks.ts). Search (search/window.ts) looks through every book and the wiki
 // from a Search section beside the book. The librarian reads each chapter the writer
 // leaves and comments on the wiki pages its new words name (companion/window.ts). Ripple
-// (ripple/window.ts) lists what waits for its judge and the judge's proposals to rule on.
+// (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
+// the notes that have suggestions typed in them, whose cards are in the pane
+// (marks/typed-cards.ts).
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
+import type { Listed } from './wiki/tree.ts';
 import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
@@ -55,12 +58,13 @@ NeoPlugins.register({
     const marks = startMarks(neo, { follow: (target) => { wiki.follow(target); } });
     const wiki = startWiki(neo);
     const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
-    const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<{ id: string; tree: string; title: string }[]> });
+    const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
       pages: wiki.links,
       saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),
+      typedChanged: () => { ripple.drawNotes(); },
     });
-    const ripple = startRipple(neo, { currentPage: () => wiki.pane.currentPage() });
+    const ripple = startRipple(neo, { currentPage: () => wiki.pane.currentPage(), openNote: (id) => paneMarks.openSuggestions(id) });
     Object.defineProperty(window, 'hoard', { value: Object.freeze({ ping, blame, gitStatus, marks, wiki, paneMarks, search, companion, ripple }) });
   },
 });

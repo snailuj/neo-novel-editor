@@ -12,9 +12,11 @@
 // caret, or the one picked in the Comments section, and name the page it links to by its
 // page id (`wiki/People/Name.html`). The comment's link opens its page through the marks
 // section's follow, not here.
+import { byPreference } from '../pages/identity.ts';
 import type { Mark } from '../../generated/hoard-marks-v1.js';
 import { reported } from './finding.ts';
 import type { WikiPage } from './mentions.ts';
+import type { Listed } from '../wiki/tree.ts';
 
 const STATUS_MS = 4_000;
 
@@ -35,8 +37,8 @@ interface MarksView {
 
 export function startCompanion(neo: NeoApiV4, o: {
   marks: MarksView;
-  /** Every page of both trees, as the page store lists them. */
-  pages: () => Promise<{ id: string; tree: string; title: string }[]>;
+  /** Every page of every tree, as the page store lists them. */
+  pages: () => Promise<Pick<Listed, 'id' | 'tree' | 'title'>[]>;
 }) {
   const pending = new Map<string, Pending>();
   let here: string | null = null;
@@ -102,13 +104,13 @@ export function startCompanion(neo: NeoApiV4, o: {
   });
 
   // The librarian's finding at the caret, or picked in the Comments section, and its page.
-  // A title in both trees is the wiki page, as a link resolves it.
+  // A title in two trees is the page a link reaches.
   const finding = async (): Promise<{ bookId: string; chId: string; mark: Mark; page: { id: string; title: string } } | null> => {
     const { bookId, marks, active, here: at } = o.marks.state();
     const mark = active && at ? marks[at.chId]?.find((m) => m.id === active) : undefined;
     if (!bookId || !at || !mark) return null;
     const listed = await o.pages();
-    const pages: WikiPage[] = [...listed.filter((p) => p.tree === 'wiki'), ...listed.filter((p) => p.tree !== 'wiki')]
+    const pages: WikiPage[] = [...listed].sort(byPreference)
       .map((p) => ({ id: p.id, title: p.title, aliases: [], pantsing: false }));
     const [id] = reported([mark], pages);
     const page = pages.find((p) => p.id === id);

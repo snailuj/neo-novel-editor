@@ -3,7 +3,7 @@
 //
 // - A claim on the librarian's words is written over them, inside a librarian commit
 //   pair. A claim on words the author wrote (by blame, or anywhere on a page that is the
-//   author's, which every page under sources/ is) becomes the librarian's suggestion for
+//   author's, which every page of an author's tree is) becomes the librarian's suggestion for
 //   the author to take or leave: the author's words are never written over (hoard's
 //   spans rule, read from blame).
 // - A topic adds its line to a page of the librarian's, or comments it onto one of the
@@ -16,7 +16,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Mark, MarkAnchor } from '../../generated/hoard-marks-v1.js';
 import type { BlameLine } from '../../../server/history/blame.ts';
-import { paragraphHtml, paragraphTexts, textOf } from '../html.ts';
+import { appendParagraph, isHtmlNote, linkTo } from '../../librarian/html-note.ts';
+import { WIKILINK } from '../../librarian/links.ts';
+import { blameParagraphs } from '../../../server/history/align.ts';
+import { paragraphHtml, paragraphTexts, replaceInner, textOf } from '../html.ts';
 import { anchorAt } from '../marks/anchor.ts';
 import { inline } from '../wiki/inline.ts';
 import { plainText, quoteIn } from './contract.ts';
@@ -44,7 +47,7 @@ export interface PlanInput {
   source: string;
   /** A page's file as it is now. */
   html(page: RipplePage): Promise<string | null>;
-  /** Who wrote each paragraph of a page; [] with no history. */
+  /** Who wrote each line of a page's file; [] with no history. */
   blame(page: RipplePage): Promise<BlameLine[]>;
   /** A page's marks now. */
   marks(page: RipplePage): Promise<Mark[]>;
@@ -60,16 +63,37 @@ export function escapeText(text: string): string {
 
 const count = (hay: string, needle: string) => (needle ? hay.split(needle).length - 1 : 0);
 
-const P = /<p(?:\s[^>]*)?>[\s\S]*?<\/p>/gi;
+/**
+ * A line of the librarian's Markdown as the page writes one. NEO's pages keep a [[link]]
+ * as its words; an ordinary HTML note holds a real link to the page, where there is one.
+ */
+function inlineFor(page: RipplePage, html: string, text: string, library: PageLibrary): string {
+  return isHtmlNote(html) ? noteInline(page.id, text, library) : inline(text).html;
+}
 
-/** The page with paragraph pIdx's inner HTML replaced. */
-export function replaceInner(html: string, pIdx: number, inner: string): string {
-  let n = 0;
-  return html.replace(P, (whole) => {
-    if (n++ !== pIdx) return whole;
-    const open = whole.slice(0, whole.indexOf('>') + 1);
-    return `${open}${inner}</p>`;
-  });
+/** A line of Markdown as an ordinary HTML note at `id` writes it, its [[links]] real ones. */
+export function noteInline(id: string, text: string, library: PageLibrary): string {
+  const made = inline(text).html;
+  return made.split(/(<code>[\s\S]*?<\/code>)/).map((part) => (part.startsWith('<code>') ? part : part.replace(WIKILINK, (whole, ...rest) => {
+    const link = rest.at(-1) as { target: string; anchor?: string; display?: string };
+    const target = findPage(library, textOf(link.target).trim());
+    if (!target) return whole;
+    const shown = textOf(link.display ?? '').replace(/^\\?\|/, '') || target.title;
+    return linkTo(id, target.id, shown, textOf(link.anchor ?? ''));
+  }))).join('');
+}
+
+/**
+ * Whether the page's paragraph is the author's to change: on a page of the author's, or
+ * written or touched by the author (by blame). With a history, a paragraph blame cannot
+ * place is the author's too.
+ */
+async function authorsOwn(page: RipplePage, html: string, pIdx: number, input: PlanInput): Promise<boolean> {
+  if (page.owner === 'author') return true;
+  const blame = await input.blame(page);
+  if (!blame.length) return false;
+  const blamed = blameParagraphs(blame)[pIdx];
+  return !blamed || blamed.text !== paragraphTexts(html)[pIdx] || blamed.line.who !== 'librarian';
 }
 
 const quoted = (q: string) => `“${q}”`;
@@ -93,16 +117,13 @@ async function claim(p: RippleProposal, input: PlanInput): Promise<Plan> {
   const suggested = marks.some((m) => waitingMine(m) && m.anchor.exact === anchor && (m.proposed ?? '') === text);
   if (suggested) return { type: 'done', outcome: 'suggested', delta: 'The suggestion is already on the page.', page };
   if (!hits.length) {
-    if (text && paras.some((t) => t.includes(text))) return { type: 'done', outcome: 'written', delta: 'The new words are already on the page.', page };
+    if (text && paras.some((t) => t.includes(text) || plainText(t).includes(plainText(text)))) return { type: 'done', outcome: 'written', delta: 'The new words are already on the page.', page };
     return { type: 'defer', delta: 'The words the claim rewrites are no longer on the page.' };
   }
   if (hits.length > 1) return { type: 'defer', delta: 'The words the claim rewrites are on the page more than once, so it is not clear which to change.' };
   if (!quoteIn(p.quote ?? '', input.source)) return { type: 'defer', delta: 'The quote is not in the source as it stood.' };
   const pIdx = hits[0]!;
   const off = paras[pIdx]!.indexOf(anchor);
-  const blame = await input.blame(page);
-  const line = blame[pIdx];
-  const authors = page.owner === 'author' || (blame.length > 0 && line?.who !== 'librarian');
   const suggestion = (delta?: string): Plan => ({
     type: 'mark', page, outcome: 'suggested', delta,
     mark: {
@@ -112,12 +133,13 @@ async function claim(p: RippleProposal, input: PlanInput): Promise<Plan> {
       body: `${from(p)}: ${p.reason}\n\n${quoted(p.quote ?? '')}`,
     },
   });
-  if (authors) return suggestion();
+  if (await authorsOwn(page, html, pIdx, input)) return suggestion();
   const inner = paragraphHtml(html)[pIdx] ?? '';
   const escaped = escapeText(anchor);
   let next: string | null = null;
-  if (count(inner, escaped) === 1) next = inner.replace(escaped, () => inline(text).html);
-  else if (textOf(inner) === anchor && !/<(?!br\b)[^>]+>/i.test(inner)) next = inline(text).html;
+  const words = inlineFor(page, html, text, input.library);
+  if (count(inner, escaped) === 1) next = inner.replace(escaped, () => words);
+  else if (textOf(inner) === anchor && !/<(?!br\b)[^>]+>/i.test(inner)) next = words;
   if (next === null) return suggestion('The words carry formatting the librarian cannot rewrite cleanly, so the change waits as a suggestion.');
   return { type: 'write', page, before: html, html: replaceInner(html, pIdx, next || '<br>'), outcome: 'written' };
 }
@@ -144,6 +166,7 @@ async function topic(p: RippleProposal, input: PlanInput): Promise<Plan> {
     if (!paras[last]) return { type: 'defer', delta: `The page ${page.title} is empty, so there is nowhere to comment.` };
     return { type: 'mark', page, outcome: 'commented', mark: { kind: 'comment', anchor: withoutCommit(anchorAt(paras, { pIdx: last, off: 0, len: 0 })), body } };
   }
+  if (isHtmlNote(html)) return { type: 'write', page, before: html, html: appendParagraph(html, inlineFor(page, html, line, input.library)), outcome: 'written' };
   const id = input.newBlockId?.() ?? randomBytes(3).toString('hex');
   const added = `<p data-block="${id}">${inline(line).html || '<br>'}</p>`;
   const kept = /^<p[^>]*><br><\/p>$/i.test(html.trim()) ? '' : html;
