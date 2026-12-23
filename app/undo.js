@@ -170,102 +170,158 @@ function snapshotStructure(label, opts) {
   redoStack = []; // a new action: what was undone before it can't come back over it
   setTimeout(() => { snap.armed = true; }, 30);
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
+  return snap;
 }
 
-async function structuralUndo(fromRedo) {
-  const snap = undoStack.pop();
-  if (!snap || !book) return;
-  sealUndo(snap); // nothing typed since: the state now is the action's own
-  const forward = captureStructure(fromRedo ? 'undo of a redo' : 'redo'); // the state this undo leaves, for Redo
-  const after = snap.after;
-  // Chapter by chapter: one the action changed and nothing touched since
-  // goes back; one only typed in since keeps its words; one both changed
-  // goes back too, and the words written into it since go to Darlings, so
-  // the undo never takes away writing that came after it.
-  const restored = { ...snap.chapterHTML };
-  const displaced = [];
-  for (const chId of new Set([...Object.keys(chapterHTML), ...Object.keys(after.chapterHTML)])) {
-    const cur = chapterHTML[chId];
-    const was = after.chapterHTML[chId];
-    if (cur === undefined || cur === was) continue;
-    const textOf = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
-    if (snap.chapterHTML[chId] !== undefined && snap.chapterHTML[chId] === was) {
-      restored[chId] = cur; // the action left this chapter alone
-    } else if (textOf(cur) && wordsBeyond(cur, restored[chId] || '')) {
-      displaced.push({ chId, html: cur });
-    }
+// The other device's words are in the book now. What was done here before them is not taken back
+// over them, nor put back: undo starts afresh from here.
+function undoAfresh() {
+  undoStack = [];
+  redoStack = [];
+  if (breakRun > 0) { breakRun = 0; resetNativeUndo(); } // ⌘Z in the text would reach the engine, which never saw that change
+}
+
+// A list (comments, Darlings) that came in from the other device. What it added or took out there is
+// so in every step here too, as if it had always been, so an undo leaves it alone. (The other
+// device also sets a page aside by itself when a chapter gets shorter; that must not end the undo.)
+// An entry changed there has words an undo could put back the old way: undo starts afresh.
+function undoTakesInList(name, was, now) {
+  const before = new Map(was.map((e) => [sidecarKey(e), JSON.stringify(e)]));
+  if (now.some((e) => before.has(sidecarKey(e)) && before.get(sidecarKey(e)) !== JSON.stringify(e))) { undoAfresh(); return; }
+  for (const snap of [...undoStack, ...redoStack]) {
+    snap[name] = mergeSidecar(was, snap[name], now, name === 'darlings');
+    if (snap.after) snap.after[name] = mergeSidecar(was, snap.after[name], now, name === 'darlings');
   }
-  // an action that only changed what a chapter is moved the story's count
-  // with no word written or cut, and so does taking it back (#436)
-  const kindNow = book.chapterKinds || {};
-  const kindsOnly = [...new Set([...Object.keys(kindNow), ...Object.keys(snap.chapterKinds || {})])].some((c) => kindNow[c] !== (snap.chapterKinds || {})[c])
-    && book.chapterOrder.length === snap.chapterOrder.length
-    && book.chapterOrder.every((c, i) => c === snap.chapterOrder[i])
-    && Object.keys(chapterHTML).length === Object.keys(restored).length
-    && Object.keys(restored).every((c) => restored[c] === chapterHTML[c]);
-  book.chapterOrder = snap.chapterOrder;
-  book.chapterKinds = snap.chapterKinds;
-  chapterHTML = restored;
+}
+
+// One undo or redo at a time: each is decided on the book the one before it left.
+let undoTurn = Promise.resolve();
+function inUndoTurn(redo, own) {
+  undoTurn = undoTurn.then(() => takeBack(redo, own)).catch((err) => {
+    console.error(err);
+    window.neo.logError((redo ? 'redo: ' : 'undo: ') + (err && err.stack || err));
+    return false;
+  });
+  return undoTurn;
+}
+// Both resolve to whether the book was changed. `own` is for an action that takes itself back: that
+// one and no other, with no look at the disk first.
+const structuralUndo = (own) => inUndoTurn(false, own);
+// Redo of an undo made outside the engine's own history: the state the undo
+// left is put back the way an undo puts one back, so it can be undone again
+const structuralRedo = () => inUndoTurn(true);
+
+const sidecarKey = (e) => (e && e.id) || JSON.stringify(e);
+
+// Puts entries at the top of Darlings and says whether the disk took them; if not, they come out again
+async function putInDarlings(bookId, entries) {
+  const key = bookId + '/darlings';
+  const waiting = !!sidecarPending[key];
+  darlings = [...entries, ...darlings];
+  try {
+    await writeSidecar(bookId, 'darlings', darlings);
+    return true;
+  } catch { // logged by runSidecar
+    if (book && book.id === bookId) darlings = darlings.filter((d) => !entries.includes(d));
+    if (waiting && book && book.id === bookId) sidecarPending[key] = { bookId, name: 'darlings', data: darlings, inFlight: false };
+    else delete sidecarPending[key];
+    return false;
+  }
+}
+
+// Chapter by chapter: one the action changed and nothing touched since goes back; one only typed in
+// since keeps its words; one both changed goes back too, and the words written into it since go to
+// Darlings, so the undo never takes away writing that came after it.
+function planTakeBack(snap) {
+  const chapters = { ...snap.chapterHTML };
+  const displaced = [];
+  const was = snap.after.chapterHTML;
+  const textOf = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+  for (const [chId, cur] of Object.entries(chapterHTML)) {
+    if (cur === undefined || cur === was[chId]) continue;
+    if (snap.chapterHTML[chId] !== undefined && snap.chapterHTML[chId] === was[chId]) chapters[chId] = cur; // the action left this chapter alone
+    else if (textOf(cur) && wordsBeyond(cur, chapters[chId] || '')) displaced.push({ chId, html: cur });
+  }
+  return { chapters, displaced };
+}
+
+// The step is decided and shown in one go; only then is anything saved. So a file the disk refuses
+// cannot leave the book half undone: what was refused is tried again with the next saves, like any
+// other. No word leaves its place on disk before the place it goes to has it: Darlings are added to
+// first, then come the chapters, and only then are Darlings and chapter files taken away.
+async function takeBack(redo, own) {
+  const top = () => (redo ? redoStack : undoStack).at(-1);
+  const snap = top();
+  if (!snap || !book || (own && own !== snap)) return false;
   const bookId = book.id;
-  const gone = forward.chapterOrder.filter((c) => !snap.chapterOrder.includes(c) && !chapterUnloaded(bookId, c));
-  for (const chId of gone) { clearTimeout(saveTimers[chId]); delete saveTimers[chId]; } // as in deleteChapterQuiet
-  if (kindsOnly) wordsFromDisk();
-  const label = (chId) => (forward.chapterTitles[chId] ? forward.chapterTitles[chId] : t('Chapter {n}', { n: Math.max(1, snap.chapterOrder.indexOf(chId) + 1) }));
-  const setAside = ({ chId, html }) => {
+  if (!own) await lookBeforeUndo(); // takes in what the other device wrote, and then there is nothing to undo
+  const label = (chId) => ((book.chapterTitles || {})[chId] || t('Chapter {n}', { n: Math.max(1, snap.chapterOrder.indexOf(chId) + 1) }));
+  const asDarling = ({ chId, html }) => {
     const holder = document.createElement('div');
     holder.innerHTML = html;
-    darlings.unshift({
+    return {
       id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       html,
       text: [...holder.children].map((p) => p.textContent).join('\n\n').slice(0, 2000),
       chapterId: chId,
       chapterLabel: label(chId),
       date: new Date().toISOString()
-    });
+    };
   };
-  displaced.forEach(setAside);
+  const aside = {}; // chapter -> its text now in Darlings
+  const broughtBack = new Set(); // entries the action took out of Darlings
+  let plan;
+  let nextDarlings;
+  for (;;) { // again after each save: the writer may have typed meanwhile
+    if (!book || book.id !== bookId || top() !== snap) return false;
+    sealUndo(snap); // nothing typed since: the state now is the action's own
+    plan = planTakeBack(snap);
+    // lists likewise: what the action changed goes back, anything added or
+    // removed since stays that way (the displaced text included)
+    nextDarlings = mergeSidecar(snap.after.darlings, snap.darlings, darlings, true);
+    const here = new Set(darlings.map(sidecarKey));
+    const back = nextDarlings.filter((d) => !here.has(sidecarKey(d)));
+    const displaced = plan.displaced.filter(({ chId, html }) => aside[chId] !== html);
+    if (!back.length && !displaced.length) break;
+    if (!(await putInDarlings(bookId, [...displaced.map(asDarling), ...back]))) {
+      toast(t('NEO couldn’t save to Darlings, so the book stays as it is'), 8000);
+      return false;
+    }
+    for (const d of back) broughtBack.add(sidecarKey(d));
+    for (const { chId, html } of displaced) aside[chId] = html;
+  }
+
+  // Nothing waits from here until the book is on the page as it was
+  (redo ? redoStack : undoStack).pop();
+  const forward = captureStructure(redo ? 'undo of a redo' : 'redo'); // the state this undo leaves, for Redo
+  forward.darlings = forward.darlings.filter((d) => !broughtBack.has(sidecarKey(d)));
+  const staying = new Set(nextDarlings.map(sidecarKey));
+  const taken = new Set(darlings.map(sidecarKey).filter((k) => !staying.has(k))); // go from Darlings once the chapters have their words
+  // an action that only changed what a chapter is moved the story's count
+  // with no word written or cut, and so does taking it back (#436)
+  const kindNow = book.chapterKinds || {};
+  const kindsOnly = [...new Set([...Object.keys(kindNow), ...Object.keys(snap.chapterKinds || {})])].some((c) => kindNow[c] !== (snap.chapterKinds || {})[c])
+    && book.chapterOrder.length === snap.chapterOrder.length
+    && book.chapterOrder.every((c, i) => c === snap.chapterOrder[i])
+    && Object.keys(chapterHTML).length === Object.keys(plan.chapters).length
+    && Object.keys(plan.chapters).every((c) => plan.chapters[c] === chapterHTML[c]);
+  const gone = book.chapterOrder.filter((c) => !snap.chapterOrder.includes(c) && !chapterUnloaded(bookId, c));
+  const known = {}; // what this window knows each of their files to hold
+  for (const chId of gone) {
+    clearTimeout(saveTimers[chId]); // as in deleteChapterQuiet
+    delete saveTimers[chId];
+    known[chId] = [diskKnown[bookId + '/' + chId], savedHTML[chId], chapterHTML[chId]].filter((h) => typeof h === 'string');
+  }
+  book.chapterOrder = snap.chapterOrder;
+  book.chapterKinds = snap.chapterKinds;
+  chapterHTML = plan.chapters;
+  if (kindsOnly) wordsFromDisk();
   book.chapterTitles = snap.chapterTitles;
   book.chapterNotes = snap.chapterNotes;
   book.sectionNotes = snap.sectionNotes;
   book.looseCards = snap.looseCards || [];
   book.sceneNotes = snap.sceneNotes || {};
-  // lists likewise: what the action changed goes back, anything added or
-  // removed since stays that way (the displaced text above included)
-  darlings = mergeSidecar(after.darlings, snap.darlings, darlings, true);
-  stickies = mergeSidecar(after.stickies, snap.stickies, stickies, false);
-  // sealed before the saves below: one of them can take in another device's
-  // chapter, which is no part of this undo for a redo to take out
-  sealUndo(forward);
-  // resurrect any chapter files the action may have deleted
-  // (one not loaded here was never deleted, and has no body to write)
-  // One this undo leaves as it was isn't written: the other device may have split it since, unseen here.
-  for (const chId of book.chapterOrder) {
-    if (chapterUnloaded(book.id, chId)) continue;
-    if (forward.chapterOrder.includes(chId) && forward.chapterHTML[chId] === chapterHTML[chId]) continue;
-    await persistChapter(chId, chapterHTML[chId] || '<p><br></p>');
-  }
-  // A chapter file goes only if it holds what this window last read or wrote
-  // there. What another device has put there since goes to Darlings first.
-  const unread = [];
-  for (const chId of gone) {
-    const key = bookId + '/' + chId;
-    await (chapterChain[key] || Promise.resolve()).catch(() => {}); // a save of ours still on its way
-    if (!book || book.id !== bookId) return;
-    try {
-      const html = await window.neo.readChapter(bookId, chId);
-      if (html === diskKnown[key] || html === savedHTML[chId] || !wordsBeyond(html, forward.chapterHTML[chId])) continue;
-      displaced.push({ chId, html });
-      setAside({ chId, html });
-    } catch (err) {
-      if (storeErrorCode(err) !== 'not_found') { logChapterNotRead('undo', bookId, chId, err); unread.push(chId); }
-    }
-  }
-  // (a list that can't be written now stays queued, and is tried again)
-  await writeSidecar(book.id, 'darlings', darlings).catch(() => {});
-  await writeSidecar(book.id, 'stickies', stickies).catch(() => {});
-  await saveMeta();
-  // the files of chapters this takes out of the book go too, as in a delete
-  for (const chId of gone) if (book && book.id === bookId && !unread.includes(chId)) await deleteChapterFile(bookId, chId);
+  stickies = mergeSidecar(snap.after.stickies, snap.stickies, stickies, false);
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
   renderChapters();
   renderStickies();
@@ -273,28 +329,55 @@ async function structuralUndo(fromRedo) {
   if (currentTab === 'outline') { renderOutline(snap.outlineFocus || undefined); sidePaneForTab('outline'); }
   updateCounters();
   restoreCaret(snap.caret); // back to work, no announcement
-  if (snap.rejoin) {
-    const was = { ...chapterHTML };
-    rejoinAtCaret(); // the undo's own doing, so part of what a redo starts from
-    for (const c of Object.keys(chapterHTML)) if (chapterHTML[c] !== was[c]) forward.after.chapterHTML[c] = chapterHTML[c];
-  }
+  if (snap.rejoin) rejoinAtCaret(); // the undo's own doing, so part of what a redo starts from
   resetNativeUndo();
+  // what this undo took back can be put back: ⇧⌘Z (Ctrl+Shift+Z, or Ctrl+Y)
+  sealUndo(forward);
+  forward.after.darlings = JSON.parse(JSON.stringify(nextDarlings));
+  const other = redo ? undoStack : redoStack;
+  other.push(forward);
+  if (other.length > UNDO_DEPTH) other.shift();
   // an undo that sets writing aside says where it went (#377): a chapter that
   // went back looks, to the writer, like words that vanished
-  if (displaced.length) toast(t('Words you wrote since went to Darlings, so nothing is lost'), 8000);
-  // what this undo took back can be put back: ⇧⌘Z (Ctrl+Shift+Z, or Ctrl+Y)
-  (fromRedo ? undoStack : redoStack).push(forward);
-  if (undoStack.length > UNDO_DEPTH) undoStack.shift();
-  if (redoStack.length > UNDO_DEPTH) redoStack.shift();
-}
+  const tellAside = () => toast(t('Words you wrote since went to Darlings, so nothing is lost'), 8000);
+  if (plan.displaced.length) tellAside();
 
-// Redo of an undo made outside the engine's own history: the state the undo
-// left is put back the way an undo puts one back, so it can be undone again
-async function structuralRedo() {
-  const snap = redoStack.pop();
-  if (!snap || !book) return;
-  undoStack.push(snap);
-  await structuralUndo(true);
+  // The saves. A chapter this undo leaves as it was isn't written: the other device may have changed
+  // it since, unseen here. (One not loaded here was never changed, and has no body to write.)
+  const saves = book.chapterOrder
+    .filter((c) => !chapterUnloaded(bookId, c) && !(forward.chapterOrder.includes(c) && forward.chapterHTML[c] === chapterHTML[c]))
+    .map((c) => persistChapter(c, chapterHTML[c] || '<p><br></p>'));
+  writeSidecar(bookId, 'stickies', stickies).catch(() => {}); // stays queued, and is tried again
+  const landed = (await Promise.allSettled(saves)).every((r) => r.status === 'fulfilled'); // a refusal is told and logged by saveRefused
+  if (!landed || !book || book.id !== bookId) return true; // leaving the book saves its list
+  if (taken.size) {
+    darlings = darlings.filter((d) => !taken.has(sidecarKey(d)));
+    if (currentTab === 'darlings') renderDarlings();
+    await writeSidecar(bookId, 'darlings', darlings).catch(() => {});
+  }
+  try { await saveMeta(); } catch (err) {
+    window.neo.logError('undo: book.json not saved, no chapter file deleted: ' + (err && err.message || err));
+    return true;
+  }
+  // The files of chapters this takes out of the book go too, as in a delete. What another device
+  // has put in one since the look goes to Darlings first.
+  for (const chId of gone) {
+    try {
+      let html = null;
+      try { html = await window.neo.readChapter(bookId, chId); } catch (err) { if (storeErrorCode(err) !== 'not_found') throw err; }
+      if (!book || book.id !== bookId) return true;
+      if (html !== null && !known[chId].includes(html) && wordsBeyond(html, forward.chapterHTML[chId])) {
+        if (!(await putInDarlings(bookId, [asDarling({ chId, html })]))) continue;
+        known[chId].push(html);
+        if (currentTab === 'darlings') renderDarlings();
+        tellAside();
+      }
+      await deleteChapterFile(bookId, chId, known[chId]);
+    } catch (err) {
+      window.neo.logError('undo: the file of ' + bookId + '/' + chId + ' stays: ' + (err && err.message || err));
+    }
+  }
+  return true;
 }
 
 // after undoing a double-Enter break, close the split the gesture made:

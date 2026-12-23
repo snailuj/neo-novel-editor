@@ -104,7 +104,7 @@ function windowFor(store: FsStore, bookId: string) {
     bookWordCount: () => 0, sprint: null, wordMode: 'book', refreshOpenAux: async () => {}, flushAux: none, flushStickiesSave: none, flushSidecars: none,
     bookMetaCache: { clear: none, set: none }, shelfExport: false, library: { shelves: [], hintShown: true }, libraryGeneration: 0, libraryWritesPending: 0, lastHereActivity: 0,
     onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a !== b, mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
-    undoStack: [], redoStack: [], sealUndo() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
+    undoStack: [], redoStack: [], undoAfresh() {}, undoTakesInList() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
     chapterTitles: {}, chapterKind: () => 'chapter',
     showWindowTitle: none, forgetSnapshots: none, forgetSpelling: none, applyBright: none, spEditorMode: none, migrateDarlingAnchors: none, reconcileMarks: none,
     switchTab: none, isScript: () => false, vimRest: none, requestAnimationFrame: none, KHELP: 'Ctrl', spReportState: none, writeLibrary: async () => {},
