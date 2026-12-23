@@ -259,13 +259,19 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
-// The way a chapter's file goes. Not while the book lists the chapter again (an
-// undo got there first). The disk is known empty from before the call, so a
-// rewrite that's refused still counts as unsaved.
+// The way a chapter's file goes: in its turn among the chapter's writes, and not
+// if the book lists the chapter again by then (an undo got there first). The disk
+// is known empty after it, so a refused write of the chapter counts as unsaved.
 function deleteChapterFile(bookId, chId) {
-  if (book && book.id === bookId && book.chapterOrder.includes(chId)) return Promise.resolve();
-  knowDisk(bookId, chId, '');
-  return window.neo.deleteChapter(bookId, chId);
+  const key = bookId + '/' + chId;
+  const run = async () => {
+    if (book && book.id === bookId && book.chapterOrder.includes(chId)) return;
+    await window.neo.deleteChapter(bookId, chId);
+    knowDisk(bookId, chId, '');
+  };
+  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
+  chapterChain[key] = p;
+  return p.finally(() => { if (chapterChain[key] === p) delete chapterChain[key]; });
 }
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};

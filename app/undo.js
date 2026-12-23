@@ -247,12 +247,11 @@ async function structuralUndo(fromRedo) {
   (fromRedo ? undoStack : redoStack).push(forward);
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
   if (redoStack.length > UNDO_DEPTH) redoStack.shift();
-  await saveUndone(book.id, forward.darlings);
+  await saveUndone(book.id);
 }
 
-// What an undo owes the disk, once the page already shows it. `wasDarlings` is
-// the list from before the undo.
-async function saveUndone(bookId, wasDarlings) {
+// What an undo owes the disk, once the page already shows it
+async function saveUndone(bookId) {
   const before = { darlings, stickies }; // this book's, if the writer leaves it meanwhile
   const here = () => !!book && book.id === bookId;
   const log = (err) => {
@@ -267,12 +266,12 @@ async function saveUndone(bookId, wasDarlings) {
   // (a list that can't be written now stays queued, and is tried again)
   const list = here() ? darlings : before.darlings;
   // with a chapter refused, Darlings may be the only file that holds its words:
-  // what the undo took out of the list stays on disk until the list's next save
-  const held = refused ? wasDarlings.filter((d) => !list.some((x) => x.id === d.id)) : [];
+  // what's in it on disk stays, until the list's next save
+  const held = refused ? JSON.parse(sidecarBase[bookId + '/darlings'] || '[]').filter((d) => !list.some((x) => x.id === d.id)) : [];
   await writeSidecar(bookId, 'darlings', [...list, ...held]).catch(() => {});
   await writeSidecar(bookId, 'stickies', here() ? stickies : before.stickies).catch(() => {});
-  // book.json keeps listing a chapter until its words are where they're going;
-  // a later flush writes it
+  // book.json doesn't let a chapter go in the same moment a save was refused:
+  // a later save of it, or a flush, writes the list
   if (here() && !refused) await saveMeta().catch(log);
 }
 

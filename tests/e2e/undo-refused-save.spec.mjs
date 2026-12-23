@@ -279,6 +279,76 @@ for (const c of CASES) {
   });
 }
 
+// The second undo's own list never held what the first one took out of it
+test('two deletes undone under one lock leave the words in Darlings', async () => {
+  const fixture = await launchProfile();
+  try {
+    const { page } = fixture;
+    const bookId = await seed(page);
+    await remove(page);
+    await page.evaluate(() => deleteChapterToDarlings('ch-three'));
+    await expect.poll(() => listedIds(page)).toEqual(['ch-one']);
+    await flush(page);
+    await expect.poll(() => readChapterWords(fixture, bookId, 'ch-three')).toBe('NO FILE');
+    await lock(fixture, 'chapters/ch-three.html');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => refused(fixture)).toBeGreaterThan(0);
+    await stillInDarlings(fixture, bookId, 'Echo line.');
+    const once = await refused(fixture);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => refused(fixture)).toBeGreaterThan(once);
+    await stillInDarlings(fixture, bookId, 'Echo line.');
+    await unlock(fixture);
+    await flush(page);
+    expect(await onDisk(fixture, bookId)).toEqual({
+      order: IDS,
+      files: { 'ch-one': 'Alpha line. Bravo line.', 'ch-two': 'Charlie line. Delta line.', 'ch-three': 'Echo line.' },
+      titles: [],
+    });
+  } finally { await fixture.close(); }
+});
+
+// The file stays when its delete is refused: what it holds is still this
+// device's own text, not another's
+test("a merge undone after the file's delete was refused makes no extra chapter", async () => {
+  const fixture = await launchProfile();
+  try {
+    const { page } = fixture;
+    const bookId = await seed(page);
+    await fixture.app.evaluate(() => {
+      const fs = process.mainModule.require('fs');
+      const { unlinkSync } = fs;
+      globalThis.__refused = 0;
+      fs.unlinkSync = (p, ...rest) => {
+        if (!String(p).replace(/\\/g, '/').endsWith('/chapters/ch-two.html')) return unlinkSync(p, ...rest);
+        globalThis.__refused++;
+        throw Object.assign(new Error('EPERM: locked'), { code: 'EPERM' });
+      };
+    });
+    // a word cut just before the merge is still in the file
+    await page.evaluate(() => {
+      const body = document.querySelector('.chapter[data-id="ch-two"] .chapter-body');
+      body.querySelector('p').textContent = 'line.';
+      syncChapter(body, 'ch-two');
+    });
+    await paragraph(page, 'Delta line.').click();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => refused(fixture)).toBeGreaterThan(0);
+    expect(await readChapterWords(fixture, bookId, 'ch-two')).toBe('Charlie line. Delta line.');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => listedIds(page)).toHaveLength(3);
+    await page.waitForTimeout(300); // the undo's saves
+    await flush(page);
+    expect(await onDisk(fixture, bookId)).toEqual({
+      order: IDS,
+      files: { 'ch-one': 'Alpha line. Bravo line.', 'ch-two': 'line. Delta line.', 'ch-three': 'Echo line.' },
+      titles: [],
+    });
+  } finally { await fixture.close(); }
+});
+
 test('another book opened while an undo saves gets none of it', async () => {
   const fixture = await launchProfile();
   try {
