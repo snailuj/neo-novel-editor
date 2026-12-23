@@ -76,6 +76,16 @@ test('nothing is read in code, a tag, a comment, the title or the head, and what
   assert.equal(mark.raw, '{++read <code>++}</code> me++}');
 });
 
+test('nothing is read in a tag whose unquoted value holds a quote, nor in a declaration or an instruction', () => {
+  for (const hidden of ['<a title=it\'s href="{++x++}">k</a>', '<a title=5" href="{++x++}">k</a>', '<![CDATA[{++x++}]]>', '<?php {++x++} ?>', '<!entity {++x++}>']) {
+    for (const [before, after] of [['', ''], ["the tide's ", " isn't 5\" or 6\""]]) {
+      assert.equal(only(note(`<p>${before}${hidden}${after} {++read++}</p>`)).raw, '{++read++}', hidden);
+    }
+  }
+  // the words of such a link are still the note's
+  assert.equal(only(note("<p><a title=it's href=A.html>{++x++}</a></p>")).raw, '{++x++}');
+});
+
 test('the first closer wins, a mark crosses items but not a paragraph or a blank line, and one sign cut by a tag is no sign', () => {
   assert.equal(only(note('<p>{++a {++b++} c++}</p>')).raw, '{++a {++b++}');
   for (const words of ['<p>{++a</p>\n<p>b++}</p>', '<li>{++a</li>\n\n<li>b++}</li>', '<p>{+<em>+a++}</em></p>', '<p>{~~a~~}</p>', '<td>{++a</td><td>b++}</td>']) {

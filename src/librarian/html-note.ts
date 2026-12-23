@@ -61,8 +61,11 @@ export interface NoteBlock {
   row: number;
 }
 
-// Attribute values are read as values, so a > inside one does not end the tag.
-const TAG = /<!--[\s\S]*?(?:-->|$)|<!doctype[^>]*>|<(\/?)([a-z][a-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+// Attribute values are read as values, so a > inside one does not end the tag, nor does a
+// quote inside an unquoted one (title=it's) open another. That value is taken whole, by
+// the lookahead, so a tag with no end is not tried again at each of its `=`. As in a
+// browser, `<!` and `<?` open a comment that ends at the next `>`, or with the file.
+const TAG = /<!--[\s\S]*?(?:-->|$)|<[!?][^>]*(?:>|$)|<(\/?)([a-z][a-z0-9-]*)((?:[^>"'=]|"[^"]*"|'[^']*'|=(?=(?<bare>\s*[^\s"'>][^\s>]*)?)\k<bare>)*)>/gi;
 const BLOCK = new Set(['html', 'head', 'body', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'blockquote', 'pre', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'div', 'section', 'article',
   'header', 'footer', 'nav', 'main', 'aside', 'figure', 'figcaption', 'details', 'summary', 'address', 'hr']);
