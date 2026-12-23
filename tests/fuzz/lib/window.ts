@@ -10,7 +10,7 @@ import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { isInjected, unreadable } from './device-disk.ts';
 import { wrote } from './gone.ts';
-import { acted, bar, changedByOther, readNow, takenBack, undoneSplit, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
+import { acted, bar, changedByOther, readNow, takenBack, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
 import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoLists, writeSide, flushSides, type Lists, type SideName, type Sides } from './window-sides.ts';
@@ -36,7 +36,7 @@ export interface Win {
   unloaded: Set<string>;
   /** Words typed here that no save has put on the disk yet. */
   fresh: Set<string>;
-  /** What the writer sees and types on, while that is not the book the window holds: an undo that a refused save stopped had changed the book, and never drew it (app/undo.js, :233-241). */
+  /** What the writer sees and types on, while that is not the book the window holds: an undo that a refused save stopped had changed the book, and never drew it (app/undo.js, :236-247). */
   screen: { order: string[]; pages: Pages } | null;
   /** Every chapter it has ever seen listed, which it tells the store with each save. */
   known: Set<string>;
@@ -249,7 +249,12 @@ async function putPage(w: Win, id: string, html: string): Promise<void> {
   for (const word of wordsIn(html)) w.fresh.delete(word);
 }
 /** False when the disk refused it. */
-export const persist = (w: Win, id: string, html: string): Promise<boolean> => attempt(w, `the save of ${id}`, () => putPage(w, id, html));
+export async function persist(w: Win, id: string, html: string): Promise<boolean> {
+  if (await attempt(w, `the save of ${id}`, () => putPage(w, id, html))) return true;
+  // app/saving.js:347 books it as what the disk was last known to hold: a chapter put back whole is that text, so no flush tries it again
+  if (w.disk.get(id) === html) w.unsaved.delete(id);
+  return false;
+}
 
 /** app/core.js loadChapter, :63: null when there is no file yet; one that cannot be read is not loaded, and null too. */
 async function readChapter(w: Win, id: string): Promise<string | null> {
@@ -356,6 +361,8 @@ export async function look(w: Win): Promise<void> {
   const incoming: Pages = new Map();
   for (const id of read.chapterOrder) if (!w.pages.has(id)) incoming.set(id, await readNew(w, id));
   const lists = await readSides(w);
+  // what comes in was written after the window's last action (app/saving.js)
+  seal(w);
   if (sigOf(read) !== w.savedSig) restructure(w, read, incoming, new Set(Object.keys(await w.store.chapterStamps(w.book))));
   for (const id of read.chapterOrder) w.known.add(id);
   await takeInSides(w, lists);
@@ -380,7 +387,7 @@ const capture = (w: Win, label: Snap['label']): Snap => ({ label, order: [...w.m
 function seal(w: Win, top = w.undo.at(-1)): void {
   if (top) top.after ??= { pages: new Map(w.pages), lists: listsOf(w) };
 }
-/** The writer types, anywhere: the last action is sealed, and nothing can be put back over this (app/undo.js, :321). */
+/** The writer types, anywhere: the last action is sealed, and nothing can be put back over this (app/undo.js, :331). */
 export function input(w: Win): void {
   seal(w);
   w.redo = [];
@@ -614,21 +621,29 @@ function noteTurn(w: Win, snap: Snap, forward: Snap, again: boolean): void {
   if (again) { if (snap.act) forward.act = noteAct(w, chapterIn(snap.act.p)!.id, snap.act.name, snap.act.shows); return; }
   forward.act = snap.act;
   if (snap.act) takenBack(w.run.limits, snap.act);
-  if (snap.label === 'merge') for (const id of snap.order) if (!w.pages.has(id) && w.d.link.removing === pathOf(w, id)) w.run.limits.crossed.add(pathOf(w, id));
   if (snap.label !== 'split') return;
   for (const id of w.meta.chapterOrder.filter((c) => !snap.order.includes(c))) {
-    undoneSplit(w.run.limits, pathOf(w, id), w.pages.get(id)!);
     // its words are whole again in the chapter above, as after a merge
     forward.turned = noteAct(w, id, 'Undone-Split-Of-A-Changed-Chapter-Doubles', ({ order }) => !order.includes(id));
   }
 }
 
-/** Every page of the old structure is written, then Darlings, then the list (app/undo.js, :233-239). False when a refused save stopped it: nothing after that is done. */
-async function writeBack(w: Win): Promise<boolean> {
-  for (const id of w.meta.chapterOrder) if (!w.unloaded.has(id) && !await persist(w, id, w.pages.get(id) || BLANK)) return false;
-  // a list the disk refuses stays owed (:237)
+/** Each page the undo changes is written, then Darlings and the notes, then the list, and then the files of the chapters it takes out go (app/undo.js, :237-247). False when a refusal stopped it: nothing after that is done. */
+async function writeBack(w: Win, forward: Snap, gone: string[]): Promise<boolean> {
+  for (const id of w.meta.chapterOrder) {
+    // one it leaves as it was is not written (:239)
+    if (w.unloaded.has(id) || (forward.order.includes(id) && forward.pages.get(id) === w.pages.get(id))) continue;
+    if (!await persist(w, id, w.pages.get(id) || BLANK)) return false;
+  }
+  // a list the disk refuses stays owed (:243)
   for (const name of ['darlings', 'stickies'] as const) await writeSide(w, name);
-  return await saveMeta(w) !== 'refused';
+  if (await saveMeta(w) === 'refused') return false;
+  while (gone.length) {
+    noteUnseen(w, pathOf(w, gone[0]), forward.pages.get(gone[0]) ?? '', 'deleted');
+    if (!await attempt(w, `the delete of ${gone[0]}`, () => deleteFile(w, gone[0]))) return false;
+    gone.shift();
+  }
+  return true;
 }
 
 /** app/undo.js structuralUndo, :175. `again`: a redo, which puts back what an undo left. */
@@ -641,12 +656,15 @@ async function turnBack(w: Win, snap: Snap, again: boolean): Promise<void> {
   accountForUndo(w, snap.order, pages, displaced);
   toDarlings(w, displaced);
   forward.put = { chapters: snap.order, notes: undoLists(w, snap.after!.lists, snap.lists) };
-  // a file the undo does not list again stays where it is
   w.meta.chapterOrder = [...snap.order];
   w.pages = new Map([...pages].filter(([id]) => snap.order.includes(id)));
   if (again) accountForRedo(w, before, snap.put!);
-  for (const id of snap.order) if (!w.unloaded.has(id)) w.unsaved.add(id);
-  if (!await writeBack(w)) {
+  // :210, with no save of theirs left waiting
+  const gone = before.order.filter((id) => !snap.order.includes(id) && !w.unloaded.has(id));
+  for (const id of gone) w.unsaved.delete(id);
+  for (const id of snap.order) if (!w.unloaded.has(id) && w.pages.get(id) !== w.disk.get(id)) w.unsaved.add(id);
+  if (!await writeBack(w, forward, gone)) {
+    for (const id of gone) leftBehind(w, id);
     w.screen = before;
     w.run.events.undoesStopped += 1;
     detail(w.run, 'which stops it there, with the page as it was');
@@ -661,7 +679,7 @@ export async function undo(w: Win): Promise<Snap['label']> {
   await turnBack(w, snap, false);
   return snap.label;
 }
-/** app/undo.js structuralRedo, :262. */
+/** app/undo.js structuralRedo, :269. */
 export async function redo(w: Win): Promise<Snap['label']> {
   const snap = w.redo.pop()!;
   await turnBack(w, snap, true);

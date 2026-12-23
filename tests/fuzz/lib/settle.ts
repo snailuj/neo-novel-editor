@@ -61,7 +61,7 @@ async function check(run: Run): Promise<void> {
   hiddenViolations(found, step, hiddenWords(run.ledger, server, [clashesOf(A), clashesOf(B)]));
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
   if (run.world.syncStatus().state === 'ok') remoteMerged(run.gone);
-  found.violations.push(...cameBack(run.gone, step, server, run.limits.mayReturn));
+  found.violations.push(...cameBack(run.gone, step, server));
   settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
   allAlike(run.gone, { origin: true });
   markViolations(found, step, classifyMarks(run.marks, server, [clashesOf(A), clashesOf(B)]));

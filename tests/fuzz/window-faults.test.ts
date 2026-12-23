@@ -120,9 +120,9 @@ const undoesUnlooked = ({ looks, splits: does }: { looks: boolean; splits: boole
   if (w.undo.length) { await undo(w); detail(run, 'B takes its delete back'); }
   await settle(run);
 };
-// app/undo.js:235 saves every chapter of the book, and one the action left alone goes down as the window last had it, over the shorter page
+// was Doubled-Words. app/undo.js:239 leaves out a page the undo does not change
 test('Undo-Writes-Old-Pages: a window that has not looked undoes something else, and the chapter the other device split is whole again beside its second half', limit, () =>
-  fails(['Doubled-Words'], undoesUnlooked({ looks: false, splits: true }), null));
+  clean(undoesUnlooked({ looks: false, splits: true }), null));
 test('twin: the window has looked, or nothing was split', limit, async () => {
   await clean(undoesUnlooked({ looks: true, splits: true }), null);
   await clean(undoesUnlooked({ looks: false, splits: false }), null);
@@ -187,15 +187,16 @@ test('a word doubled in a chapter that was split fails when the other device wro
   }
 });
 
-/** The files as the fault before the fix left them: the chapter a split made is in the list again. */
-async function relists(run: Run, id: string): Promise<void> {
+/** What the undo took out is put back by a fault: the chapter a split made has its file, and is in the list. */
+async function relists(run: Run, id: string, text: string): Promise<void> {
   const { A } = run.world.devices;
   const list = fileOf(A, 'book-a/book.json');
   await A.sync.write([''], () => {
+    writeText(fileOf(A, chapterPath('book-a', id)), text);
     const book = JSON.parse(readText(list)!) as { chapterOrder: string[]; removedChapters?: string[] };
     writeText(list, JSON.stringify({ ...book, chapterOrder: [...book.chapterOrder, id], removedChapters: book.removedChapters?.filter((c) => c !== id) }));
   });
-  detail(run, `${id} is planted in the list`);
+  detail(run, `${id} is planted, its file and in the list`);
 }
 
 test('an undone split stays undone, and one that comes back fails though the chapter was changed when it was split', limit, async () => {
@@ -205,11 +206,14 @@ test('an undone split stays undone, and one that comes back fails though the cha
       const made = last(w);
       if (settles) await settle(w.run);
       assert.ok(w.undo.length, 'the window still has its history');
+      const text = w.pages.get(made)!;
       await undo(w);
-      if (comesBack) await relists(w.run, made);
+      assert.equal(readText(fileOf(w.d, chapterPath('book-a', made))), null, 'the undo deleted the file');
+      if (comesBack) await relists(w.run, made, text);
     } }), null);
-    // after a settle the undo may also meet Undo-Reverts-The-Other-Device (round-five.test.ts), which is not what is asked here
-    assert.deepEqual(out.classes.filter((c) => c !== 'Lost-Words'), comesBack ? ['Doubled-Words', 'Undone-Chapter-Listed'] : [], out.said);
+    // after a settle the undo sends the page it takes back to Darlings, so its words may stand once more
+    const doubles = settles ? [] : ['Doubled-Words'];
+    assert.deepEqual(out.classes, comesBack ? [...doubles, 'Undone-Chapter-Listed'] : [], out.said);
     assert.deepEqual(out.limits, settles ? [SPLIT] : [], out.said);
   }
 });
@@ -370,15 +374,15 @@ test('twin: the file came with the list, or nothing was written in the chapter',
   await clean(putBackBeforeItCame({ typed: false, cut: true }), null);
 });
 
-/** An action, and its undo while the disk refuses the save of the first chapter once; then the writer types on, or closes the book. */
-const undoRefused = ({ does, refused = true, then }: { does: (w: Win) => Promise<unknown>; refused?: boolean; then(w: Win): Promise<unknown> }): Script => async (run) => {
+/** An action, and its undo while the disk refuses the save of a chapter it changes once; then the writer types on, or closes the book. */
+const undoRefused = ({ does, page, refused = true, then }: { does: (w: Win) => Promise<unknown>; page: number; refused?: boolean; then(w: Win): Promise<unknown> }): Script => async (run) => {
   const { A } = run.world.devices;
   run.steps.push('1. A has a book open');
   for (const p of await sharedBook(run, A, 'book-a', 2)) await adds(run, A, p);
   await rest(run);
   const w = reopen(run, A, 'book-a')!;
   await does(w);
-  const lock = refused ? failOnce(fileOf(A, pages(w)[0]), 'rename', 'EBUSY') : null;
+  const lock = refused ? failOnce(fileOf(A, chapterPath('book-a', w.undo.at(-1)!.order.at(page)!)), 'rename', 'EBUSY') : null;
   detail(run, 'A undoes it');
   await undo(w);
   if (lock) assert.equal(lock.stopped(), 1, 'the disk refused a save of the undo');
@@ -389,16 +393,21 @@ const undoRefused = ({ does, refused = true, then }: { does: (w: Win) => Promise
 };
 const typesOn = (which: number) => async (w: Win) => { typesAhead(w, [...shown(w).order].at(which)!); await savePlace(w); };
 const typesAndUndoesClosed = async (w: Win) => { await splits(w); typesAhead(w, last(w)); };
+/** The action, and every copy has heard of it: one that had not would bring the file back. */
+const heard = (does: (w: Win) => Promise<unknown>) => async (w: Win) => { await does(w); await rest(w.run); };
 const refusals = [
-  { why: 'a split, and the second half is in no list once the first is typed in', does: splits, then: typesOn(-2), gives: ['Hidden-Words'] },
-  { why: 'a merge, and the chapter that came back stands in the one above too', does: merges, then: typesOn(-1), gives: ['Doubled-Words'] },
-  { why: 'a split, and what is typed in the chapter the page still shows is saved nowhere', does: splits, then: typesOn(-1), gives: ['Lost-Words', 'Unlisted-Chapter'] },
-  { why: 'a split written in since, and the words that go to Darlings are never saved there', does: typesAndUndoesClosed, then: closes, gives: ['Lost-Words'] },
+  { why: 'a split, and the second half is in no list once the first is typed in', does: splits, page: -1, then: typesOn(-2), gives: ['Hidden-Words'] },
+  { why: 'a merge, and the chapter that came back stands in the one above too', does: merges, page: 0, then: typesOn(-1), gives: ['Doubled-Words'] },
+  { why: 'a split, and what is typed in the chapter the page still shows is saved nowhere', does: splits, page: -1, then: typesOn(-1), gives: ['Lost-Words'] },
+  { why: 'a split written in since, and the words that go to Darlings are never saved there', does: typesAndUndoesClosed, page: -1, then: closes, gives: ['Lost-Words'] },
+  // app/saving.js:347 books the chapter as what the disk held before the delete, which is its whole text: no flush writes it, and no Unsaved/ keeps it (:292)
+  { why: 'a delete, and the chapter put back is never written again', does: heard(deletes), page: -1, then: closes, gives: ['Lost-Words', 'Missing-Chapter'], name: 'Put-Back-Chapter-Never-Written' },
+  { why: 'a merge, and the chapter put back is never written, while the page above is saved without its words', does: heard(merges), page: 0, then: closes, gives: ['Lost-Words', 'Missing-Chapter'], name: 'Put-Back-Chapter-Never-Written' },
 ];
-// app/undo.js:235 awaits each save with no catch, so one refused ends the undo with the book changed and the page not drawn, Darlings not written, and no redo
-for (const { why, does, then, gives } of refusals) {
-  test(`Refused-Save-Stops-An-Undo-Half-Way: ${why}`, limit, () => fails(gives, undoRefused({ does, then }), null));
-  test(`twin: ${why.split(',')[0]} is undone with no save refused`, limit, () => clean(undoRefused({ does, then, refused: false }), null));
+// app/undo.js:240 awaits each save with no catch, so one refused ends the undo with the book changed and the page not drawn, Darlings not written, and no redo
+for (const { why, does, page, then, gives, name = 'Refused-Save-Stops-An-Undo-Half-Way' } of refusals) {
+  test(`${name}: ${why}`, limit, () => fails(gives, undoRefused({ does, page, then }), null));
+  test(`twin: ${why.split(',')[0]} is undone with no save refused`, limit, () => clean(undoRefused({ does, page, then, refused: false }), null));
 }
 
 /** B writes at the end of a chapter and A at its start; A saves over B's words, which become a chapter of their own, and B writes on or not. */
@@ -429,9 +438,9 @@ const undoesPastTwin = (undoes: boolean): Script => story({ theirs: typesIn(0), 
   if (undoes) await undo(w);
   await savePlace(w);
 } });
-// app/undo.js:208 puts the old order back, and the chapter keepOtherDeviceVersion (app/saving.js:377) put in since counts as the action's own
+// app/undo.js:208 puts the old order back, and the chapter keepOtherDeviceVersion (app/saving.js:377) put in since counts as the action's own; :247 then deletes its file
 test('Undo-Takes-Out-Their-Version: an action whose save kept the other device\'s version as a chapter is undone, and that chapter goes with it', limit, () =>
-  fails(['Hidden-Words'], undoesPastTwin(true), null));
+  fails(['Lost-Words'], undoesPastTwin(true), null));
 test('twin: the action stands', limit, () => clean(undoesPastTwin(false), null));
 
 /** A undoes a merge; B's note is on A's disk, and a new chapter of B's makes A's window look as the undo saves its list, or there is none. Then A does it again. */
@@ -455,9 +464,9 @@ const redoesOver = (held: boolean): Script => async (run) => {
   detail(run, 'A undoes the merge and does it again');
   await settle(run);
 };
-// app/undo.js:254 seals the redo once every save of the undo is over, so what a look brought in meanwhile counts as the undo's own
+// app/undo.js:261 seals the redo once every save of the undo is over, so what a look brought in meanwhile counts as the undo's own
 test('Redo-Takes-Out-What-Came-In-During-The-Undo: a note and a chapter arrive by the look the undo\'s own save made', limit, () =>
-  fails(['Hidden-Words', 'Lost-Words', 'Unlisted-Chapter'], redoesOver(true), null));
+  fails(['Lost-Words'], redoesOver(true), null));
 test('twin: nothing held the undo\'s save back', limit, () => clean(redoesOver(false), null));
 
 /** The disk refuses a list beside the book for a while; the window closes before it is well again. */

@@ -1,5 +1,5 @@
-// What the writers made of each chapter: the ones deleted, and the ones an undone split left on
-// the disk. Neither may come back into a list unless somebody wrote in it or put it back, or the
+// What the writers made of each chapter: the ones deleted, and the ones the undo of a split took
+// out. Neither may come back into a list unless somebody wrote in it or put it back, or the
 // other device had changed it before it could hear of the delete.
 import { chapterIn } from './books.ts';
 import { isListed, removedIn, type Files, type ListFault } from './oracle.ts';
@@ -55,21 +55,20 @@ export function remoteMerged(gone: Gone): void {
   for (const [p, who] of gone.deleted) if (who === 'O') gone.deleted.set(p, MERGED);
 }
 
-/** The faults that are none: a file an undone split or a refused delete left, which its list names as taken out. */
+/** The faults that are none: a file a refused save or delete left, which its list names as taken out. */
 export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): ListFault[] => faults.filter((f) =>
-  !(f.name === 'Unlisted-Chapter' && [gone.undone, gone.left].some((all) => all.has(`${f.book}/chapters/${f.chapter}.html`)) && removedIn(server, f.book).includes(f.chapter)));
+  !(f.name === 'Unlisted-Chapter' && gone.left.has(`${f.book}/chapters/${f.chapter}.html`) && removedIn(server, f.book).includes(f.chapter)));
 
-/** The chapters that came back into a list by themselves, but for the ones a known limit lets return; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
-export function cameBack(gone: Gone, step: number, server: Files, mayReturn: ReadonlySet<string> = new Set()): string[] {
+/** The chapters that came back into a list by themselves; each is told of once. One the remote's writer deleted went nowhere while the server has not merged that. */
+export function cameBack(gone: Gone, step: number, server: Files): string[] {
   const back = [
     ...[...gone.deleted].filter(([, who]) => who !== 'O').map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
-    ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was left by a split that was undone' })),
+    ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was taken out by the undo of a split' })),
   ];
   return back.flatMap(({ p, name, why }) => {
     const { book, id } = chapterIn(p)!;
     if (gone.told.has(p) || !isListed(server, book, id)) return [];
     gone.told.add(p);
-    if (mayReturn.has(p)) return [];
     return [`${name} step ${step}: ${p} ${why}, nobody has touched it since, and the list names it`];
   });
 }

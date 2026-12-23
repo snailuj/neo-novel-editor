@@ -65,14 +65,15 @@ test('a chapter the remote\'s writer deleted has to stay out only once the serve
   assert.deepEqual(cameBack(gone, 2, back).map((v) => v.split(' ')[0]), ['Deleted-Chapter-Back']);
 });
 
-test('the file an undone split leaves may be in no list only while the list names it as taken out', () => {
+test('a file may be in no list only when a refused save or delete left it and the list names it as taken out: the undo of a split deletes its own', () => {
   const gone = newGone();
   wrote(gone, C2, 'A', 'undone split');
   const owed = (server: Files) => owedFaults(gone, server, listFaults(server)).map((f) => f.name);
-  assert.deepEqual(owed(files({ [C2]: '', 'b/book.json': book([], ['c2']) })), []);
+  const named = files({ [C2]: '', 'b/book.json': book([], ['c2']) });
+  assert.deepEqual(owed(named), ['Unlisted-Chapter']);
+  gone.left.add(C2);
+  assert.deepEqual(owed(named), []);
   assert.deepEqual(owed(files({ [C2]: '', 'b/book.json': book([]) })), ['Unlisted-Chapter']);
-  wrote(gone, C2, 'B', 'edit');
-  assert.deepEqual(owed(files({ [C2]: '', 'b/book.json': book([], ['c2']) })), ['Unlisted-Chapter']);
 });
 
 const stale = (o: StaleStep): Script => (run) => stepStale(run, { d: run.world.devices.A, book: 'book-a', ...o });

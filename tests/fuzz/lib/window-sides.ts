@@ -77,7 +77,7 @@ export async function readSides(w: Win): Promise<Partial<Lists>> {
   return found;
 }
 
-/** app/saving.js refreshFromDisk, :1392-1407: the lists found are taken in, and what was changed here goes with them. */
+/** app/saving.js refreshFromDisk, :1394-1409: the lists found are taken in, and what was changed here goes with them. */
 export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> {
   for (const name of SIDES) {
     const [side, remote] = [w.sides[name], found[name]];
@@ -129,7 +129,7 @@ export async function repoint(w: Win, from: string, to: string): Promise<void> {
 
 const timesIn = (text: string, word: string): number => wordsIn(text).filter((x) => x === word).length;
 
-/** The lists an undo leaves (app/undo.js, :229-230): `after` is what its action left, `was` what stood before it. Returns the words of the notes it put back. */
+/** The lists an undo leaves (app/undo.js, :232-233): `after` is what its action left, `was` what stood before it. Returns the words of the notes it put back. */
 export function undoLists(w: Win, after: Lists, was: Lists): string[] {
   let notes: string[] = [];
   for (const name of SIDES) {
