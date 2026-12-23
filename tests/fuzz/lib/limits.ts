@@ -5,7 +5,8 @@
 // acts, and the write the second; the oracle excuses the words the chapter had when it was split
 // or merged, up to the next settle, and no others. A settle does not make every window look, so
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
-// A split taken back is a merge of the chapter it made.
+// A split taken back is a merge of the chapter it made. A twin, the other device's version kept as
+// a chapter of its own, is a copy of what the other device goes on writing after.
 import { readText } from './books.ts';
 import type { Gone } from './gone.ts';
 import { wordsIn, type Ledger } from './oracle.ts';
@@ -16,10 +17,14 @@ const LIMITS = [
   // it wrote after that, and could not see it yet
   'Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles',
   'Undone-Split-Of-A-Changed-Chapter-Doubles', 'Late-Write-In-An-Undone-Split-Doubles',
+  // both devices typed in one chapter at once, and the other wrote on in it after the version of its that was kept as a chapter
+  'Twin-Chapter-Doubles-What-Is-Written-On',
 ] as const;
 export type LimitName = (typeof LIMITS)[number];
+/** The limits taken back: a doubling under one named here fails its history again. */
+const TAKEN_BACK: ReadonlySet<LimitName> = new Set<LimitName>([]);
 /** What a split or a merge is called when the write that doubles it came later. */
-const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles', 'Undone-Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-An-Undone-Split-Doubles' } as const;
+const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles', 'Undone-Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-An-Undone-Split-Doubles', 'Twin-Chapter-Doubles-What-Is-Written-On': 'Twin-Chapter-Doubles-What-Is-Written-On' } as const;
 const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
 
 /** One action of a window that the limit covers. */
@@ -39,7 +44,7 @@ export interface Limits {
 /** A book as someone has it before them: its list, and the text of each chapter. */
 export interface Copy { order: string[]; text(id: string): string | null }
 
-/** One split or merge of the chapter `p`, whose page was `page`. */
+/** One split or merge of the chapter `p`, whose page was `page`; or one twin made of it, whose text that is. */
 export interface Act {
   name: keyof typeof LATE; p: string; page: string; step: number;
   /** How many chapters had been written by then. */
@@ -134,7 +139,7 @@ function uncover(limits: Limits, action: Limited): void {
 /** Whether a limit accounts for a word standing `excess` times too many. One it accounted for before may not stand more often since. */
 export function accounts(limits: Limits, word: string, excess: number): boolean {
   const action = limits.marks.get(word);
-  if (!action) return excess <= (limits.held.get(word)?.excess ?? 0);
+  if (!action || TAKEN_BACK.has(action.name)) return excess <= (limits.held.get(word)?.excess ?? 0);
   limits.held.set(word, { action, excess });
   limits.found[action.name].add(word);
   return true;
@@ -142,7 +147,7 @@ export function accounts(limits: Limits, word: string, excess: number): boolean 
 
 /** A hint for whoever traces a word doubled: the chapter it stood in was split or merged first and written in after by the other device, which had heard of it, with no settle between. It excuses nothing. */
 export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string | null {
-  const act = acts.find(({ p, page, writes, other, covered, met }) => !covered && !met && wordsIn(page).includes(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
+  const act = acts.find(({ p, page, writes, other, covered, met, name }) => !covered && name !== 'Twin-Chapter-Doubles-What-Is-Written-On' && !met && wordsIn(page).includes(word) && (gone.edits.get(p)?.get(other) ?? 0) > writes);
   return act ? `${act.other} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
 }
 

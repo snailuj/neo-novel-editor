@@ -216,11 +216,24 @@ function addTwin(w: Win, id: string, disk: string, mine: string): string {
   copyWords(w.run.ledger, new Set(wordsIn(disk).filter((x) => both.has(x))));
   wrote(w.run.gone, pathOf(w, twin), w.d.name, 'edit');
   for (const x of wordsIn(disk)) w.run.twins.set(x, `${twin} was made of another version of ${pathOf(w, id)} that holds it, at step ${w.run.steps.length}`);
+  noteTwin(w, id, twin, { disk, mine });
   w.pages.set(twin, disk);
   w.unsaved.add(twin);
   w.run.events.windowTwins += 1;
   detail(w.run, `the other version of ${id} becomes ${twin}`);
   return twin;
+}
+/** Notes a twin of `id`, when both devices typed in it at once: the other's file has more than the version kept, or gets it before its writer hears of the twin. */
+function noteTwin(w: Win, id: string, twin: string, { disk, mine }: { disk: string; mine: string }): void {
+  const { run, d } = w;
+  const other = d === run.world.devices.A ? run.world.devices.B : run.world.devices.A;
+  const [p, theirs] = [pathOf(w, id), new Set(wordsIn(disk))];
+  // typed here in this chapter: a word that came by a merge or an undo is no writing in it
+  const typed = wordsIn(mine).some((x) => x.startsWith(`w${d.name}`) && !theirs.has(x) && !run.ledger.moved.has(x) && run.ledger.written.get(x) === p);
+  if (!typed || !run.gone.writers.get(p)?.has(other.name)) return;
+  const wroteOn = wordsIn(diskText(other, p) ?? '').some((x) => x.startsWith(`w${other.name}`) && !theirs.has(x));
+  const shows = ({ order, text }: Copy) => order.includes(twin) || text(twin) !== null;
+  acted(run.limits, { name: 'Twin-Chapter-Doubles-What-Is-Written-On', p, page: disk, step: run.steps.length, writes: run.gone.writes, other: other.name, shows, covers: [] }, wroteOn);
 }
 /** app/saving.js worthKeeping, :359. */
 const worthKeeping = (w: Win, id: string, disk: string, mine: string) => wordsBeyond(disk, mine) && ![...w.pages].some(([c, text]) => c !== id && text === disk);
@@ -251,7 +264,7 @@ async function putPage(w: Win, id: string, html: string): Promise<void> {
 /** False when the disk refused it. */
 export async function persist(w: Win, id: string, html: string): Promise<boolean> {
   if (await attempt(w, `the save of ${id}`, () => putPage(w, id, html))) return true;
-  // app/saving.js:347 books it as what the disk was last known to hold: a chapter put back whole is that text, so no flush tries it again
+  // app/saving.js:348 books it as what the disk was last known to hold: a chapter put back whole is that text, so no flush tries it again
   if (w.disk.get(id) === html) w.unsaved.delete(id);
   return false;
 }

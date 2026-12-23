@@ -21,6 +21,7 @@ import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
 const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'] as const;
+const TWIN = 'Twin-Chapter-Doubles-What-Is-Written-On';
 const [SPLIT_LATE, MERGE_LATE] = ['Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles'] as const;
 const pages = (w: Win) => chaptersIn(w).map((id) => chapterPath(w.book, id));
 const adds = async (run: Run, d: Device, p: string) =>
@@ -400,7 +401,7 @@ const refusals = [
   { why: 'a merge, and the chapter that came back stands in the one above too', does: merges, page: 0, then: typesOn(-1), gives: ['Doubled-Words'] },
   { why: 'a split, and what is typed in the chapter the page still shows is saved nowhere', does: splits, page: -1, then: typesOn(-1), gives: ['Lost-Words'] },
   { why: 'a split written in since, and the words that go to Darlings are never saved there', does: typesAndUndoesClosed, page: -1, then: closes, gives: ['Lost-Words'] },
-  // app/saving.js:347 books the chapter as what the disk held before the delete, which is its whole text: no flush writes it, and no Unsaved/ keeps it (:292)
+  // app/saving.js:348 books the chapter as what the disk held before the delete, which is its whole text: no flush writes it, and no Unsaved/ keeps it (:292)
   { why: 'a delete, and the chapter put back is never written again', does: heard(deletes), page: -1, then: closes, gives: ['Lost-Words', 'Missing-Chapter'], name: 'Put-Back-Chapter-Never-Written' },
   { why: 'a merge, and the chapter put back is never written, while the page above is saved without its words', does: heard(merges), page: 0, then: closes, gives: ['Lost-Words', 'Missing-Chapter'], name: 'Put-Back-Chapter-Never-Written' },
 ];
@@ -411,7 +412,7 @@ for (const { why, does, page, then, gives, name = 'Refused-Save-Stops-An-Undo-Ha
 }
 
 /** B writes at the end of a chapter and A at its start; A saves over B's words, which become a chapter of their own, and B writes on or not. */
-const writesOnAfterTwin = (on: boolean): Script => async (run) => {
+const writesOnAfterTwin = ({ on = true, then = async () => {} }: { on?: boolean; then?(w: Win, theirs: string): Promise<void> }): Script => async (run) => {
   const { A, B } = run.world.devices;
   run.steps.push('1. A has a book open that B has too');
   await sharedBook(run, A, 'book-a', 2);
@@ -419,17 +420,56 @@ const writesOnAfterTwin = (on: boolean): Script => async (run) => {
   await typesIn(-1)(run, w);
   await tick(run, B);
   await tick(run, A);
+  const theirs = wordsIn(readText(fileOf(A, pages(w).at(-1)!))!).at(-1)!;
   typeAhead(w, last(w), `<p>${mintFor(run, 'A')()}</p>${w.pages.get(last(w))!}`);
   // on after the words that A's save takes out of the chapter
   if (on) await typesIn(-1)(run, w);
   await savePlace(w);
   assert.equal(run.events.windowTwins, 1, 'their version became a chapter');
+  await then(w, theirs);
   await tick(run, B);
   await settle(run);
 };
-test('Twin-Chapter-Doubles-What-Is-Written-On: the other device writes on in a chapter whose version was just kept as a chapter of its own', limit, () =>
-  fails(['Doubled-Words'], writesOnAfterTwin(true), null));
-test('twin: it wrote no more', limit, () => clean(writesOnAfterTwin(false), null));
+test(`${TWIN}, a known limit: the other device writes on in a chapter whose version was just kept as a chapter of its own`, limit, () => limited(TWIN, writesOnAfterTwin({})));
+test('and when it writes on after that, not having heard of it', limit, () =>
+  limited(TWIN, writesOnAfterTwin({ on: false, then: async (w) => { await typesIn(-2)(w.run, w); } })));
+test('twin: it wrote no more', limit, () => clean(writesOnAfterTwin({ on: false }), null));
+test(`${TWIN} covers their version alone: a word doubled in the chapter above fails, and one of theirs doubled when they wrote no more`, limit, async () => {
+  for (const [on, which] of [[true, 'above'], [false, 'theirs']] as const) {
+    let word = '';
+    const out = await doubled(() => word, writesOnAfterTwin({ on, then: async (w, theirs) => {
+      word = which === 'above' ? wordOf(w, 0) : theirs;
+      await plants(w.run, pages(w)[0], word);
+    } }));
+    assert.deepEqual(out.limits, on ? [TWIN] : []);
+  }
+});
+test(`${TWIN} is for two who type at once: a word doubled over a twin that a merge made fails, though the other device wrote on`, limit, async () => {
+  let word = '';
+  const out = await doubled(() => word, story({ theirs: typesIn(0), pulled: true, mine: async (w) => {
+    word = wordsIn(readText(fileOf(w.d, pages(w)[0]))!).at(-1)!;
+    await typesIn(0)(w.run, w);
+    await merges(w);
+    assert.equal(w.run.events.windowTwins, 1, 'their version became a chapter');
+    await plants(w.run, pages(w)[0], word);
+  } }));
+  assert.deepEqual(out.limits, []);
+});
+test(`a word lost under ${TWIN} fails, though the limit covers it`, limit, async () => {
+  let word = '';
+  const out = await played(writesOnAfterTwin({ then: async (w, theirs) => {
+    word = theirs;
+    const { A, B } = w.run.world.devices;
+    assert.ok(w.run.limits.marks.has(word), 'the limit covers it');
+    for (const d of [A, B]) for (const p of pages(w)) {
+      const text = readText(fileOf(d, p));
+      if (text?.includes(word)) await d.sync.write([''], () => writeText(fileOf(d, p), text.replaceAll(word, '')));
+    }
+    detail(w.run, `${word} is taken out of every page by nobody`);
+  } }), null);
+  assert.ok(out.classes.includes('Lost-Words'), out.said);
+  assert.match(out.said, new RegExp(`Lost-Words step \\d+: ${word},`));
+});
 
 /** A runs a chapter into the one above, where B's words are unseen: that save keeps B's version as a chapter of its own. A takes the merge back, or not. */
 const undoesPastTwin = (undoes: boolean): Script => story({ theirs: typesIn(0), pulled: true, mine: async (w) => {
