@@ -864,6 +864,12 @@ test('the speaker ladder logs a skipped page', () => {
   assert.ok(warned(records, 'speaker ladder skipped'));
 });
 
+test('CS2 finds the log line of a page whose name has spaces', () => {
+  const page: [string, string] = ['sources/Low Tide Talk.md', '---\nprovenance:\n  author: Unattributed\n---\nText.\n'];
+  assert.deepEqual(checkSpeakerLadder([page], '- 2026-01-01 checked [[low tide talk]]: no name found\n'), []);
+  assert.equal(checkSpeakerLadder([page], '- 2026-01-01 checked [[Low Tide]], then [[Talk]]\n').length, 1);
+});
+
 test('FM2 is a finding and the parse failure is logged', () => {
   const { result, records } = captureLogs(() => check('lore/x.md', MALFORMED));
   assert.ok(has(result, 'FM2'));

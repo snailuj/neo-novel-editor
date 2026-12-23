@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { TREES } from '../../src/hoard/pages/identity.ts';
 import { ATTRIBUTES, IGNORED, keepHistory } from '../../src/hoard/git/start.ts';
 import { isolateGitConfig, log, tempLibrary } from './git-support.ts';
 
@@ -59,10 +60,10 @@ test('a library inside another repository is refused and left alone', async (t) 
   assert.throws(() => read(library, '.gitignore'), /ENOENT/);
 });
 
-// Rule: every page file, in either tree and at any depth, takes the chapter diff and merge
+// Rule: every page file, in every tree and at any depth, takes the chapter diff and merge
 // driver, in a new library and in one whose attributes file predates pages.
 const OLD_LINE = 'book-*/chapters/*.html diff=neochapter merge=neochapter -text';
-const PAGE_FILES = ['wiki/Harbour.html', 'wiki/People/Harbour.html', 'sources/Notes/Deep/Log.html', 'book-fox-1/chapters/c1.html'];
+const PAGE_FILES = [...TREES.flatMap((tree) => [`${tree}/Harbour.html`, `${tree}/People/Deep/Harbour.html`]), 'book-fox-1/chapters/c1.html'];
 
 async function attrsOf(git: ReturnType<typeof tempLibrary>['git'], library: string, file: string) {
   const { stdout } = await git.run(library, ['check-attr', 'diff', 'merge', 'text', '--', file]);
@@ -85,6 +86,6 @@ test('a library started before pages gets the page lines added once, with its ow
   await keepHistory(git, library, { librarian });
   const lines = read(library, '.gitattributes').split('\n').filter(Boolean);
   assert.deepEqual(lines.slice(0, 2), ['*.png binary', OLD_LINE]);
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 2 + TREES.length, 'one line for each tree, once');
   assert.deepEqual(await attrsOf(git, library, 'sources/Log.html'), ['diff: neochapter', 'merge: neochapter', 'text: unset']);
 });

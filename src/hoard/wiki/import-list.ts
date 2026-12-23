@@ -15,7 +15,7 @@
 //
 // Pure: the list's text is handed in, and nothing is read from the disk.
 import path from 'node:path';
-import type { Tree } from '../pages/identity.ts';
+import type { ImportTree } from '../pages/identity.ts';
 
 export interface ListEntry {
   /** The list's line the entry is on, counting from 1. */
@@ -28,7 +28,7 @@ export interface ListEntry {
   /** The folder of its tree the page goes in, `/` between folders, or null for the default. */
   folder: string | null;
   /** The tree the page goes to. */
-  to: Tree;
+  to: ImportTree;
   /** The start of the file's SHA-256 that a line range was read against, or null. */
   sha: string | null;
   /** Further folders to find attachments in: the list's, shared by every entry. */
@@ -53,7 +53,7 @@ const LINES = /^L(\d+)-L(\d+)(?:@([0-9a-f]{8,64}))?$/i;
 const TO = /^to:(.*)$/i;
 const IMAGES = /^images from:(.*)$/i;
 
-const SOURCES: Tree = 'sources';
+const SOURCES: ImportTree = 'sources';
 
 /** True for a section that names a line range, `L12-L40`, rather than a heading. */
 export function lineRange(section: string): { start: number; end: number } | null {
@@ -68,7 +68,7 @@ function oneTitle(line: number, what: string, title: string): string {
   return title;
 }
 
-function treeOf(line: number, word: string): Tree {
+function treeOf(line: number, word: string): ImportTree {
   const t = word.trim().toLowerCase();
   if (t !== 'sources' && t !== 'wiki') throw new ListError(`line ${line}: a page goes to sources or wiki, not "${word.trim()}"`);
   return t;
@@ -85,7 +85,7 @@ function placed(line: number, text: string): { name: string; folder: string | nu
   return { name, folder: parts.join('/') };
 }
 
-function entry(line: number, text: string, dir: string, dest: Tree = SOURCES, lookIn: string[] = []): ListEntry {
+function entry(line: number, text: string, dir: string, dest: ImportTree = SOURCES, lookIn: string[] = []): ListEntry {
   const arrow = text.indexOf('->');
   const target = (arrow < 0 ? text : text.slice(0, arrow)).trim();
   const { name, folder } = arrow < 0 ? { name: null, folder: null } : placed(line, text.slice(arrow + 2));

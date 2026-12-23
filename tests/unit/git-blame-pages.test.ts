@@ -51,6 +51,7 @@ test('blame of a page through the layer is the same, and a block written since t
     await layer.drained();
   });
   await layer.open();
+  await layer.drained(); // opening commits what is pending, which must not take in the next words
   write(PAGES[0]!, '<p data-block="a">One.</p><p data-block="b">Two, as the librarian has it.</p><p data-block="c">Three.</p>');
   const lines = await layer.blame({ page: PAGES[0]! });
   assert.deepEqual(lines.map((l) => l.who), ['author', 'librarian', 'uncommitted']);

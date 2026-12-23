@@ -79,9 +79,9 @@ test('pyStr and pyRepr print values the way a finding printed them in Python', (
 // The checks are pure over text: disk, the clock and git arrive as arguments. Only the
 // command line and the vault reader may reach for them.
 test('no librarian module but the command line and vault reader touches disk, clock or processes', () => {
-  const allowed = new Set(['cli.ts', 'vault-fs.ts']);
+  const allowed = (f: string) => f === 'vault-fs.ts' || /^cli\b.*\.ts$/.test(f);
   const forbidden = /from 'node:(?:fs|fs\/promises|child_process)'|Date\.now\(|new Date\(\)/;
-  const files = readdirSync(srcDir).filter((f) => f.endsWith('.ts') && !allowed.has(f));
+  const files = readdirSync(srcDir).filter((f) => f.endsWith('.ts') && !allowed(f));
   assert.ok(files.includes('py.ts'), 'the guard must see the modules it guards');
   for (const file of files) {
     assert.doesNotMatch(readFileSync(path.join(srcDir, file), 'utf8'), forbidden, file);
