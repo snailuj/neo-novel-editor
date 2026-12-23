@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createSyncedStore } from '../../../src/store/synced-store.ts';
 import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
+import { harness } from './support.ts';
 import { device, faulty, type Device, type Faulty } from './sync-support.ts';
 
 // book.json and library.json are the only places that name a book's chapters and the library's
@@ -365,5 +367,28 @@ test('a chapter taken out while its own save is on the way is in the list again 
     agreed(a, b);
     assert.deepEqual(order(a), ['c1', 'c2'], by);
     assert.match(b.read(chapter('c2'))!, /more of b/);
+  }
+});
+
+test('a chapter deleted here before its file has arrived is in the book again once it has, and one that had arrived stays out', async (t) => {
+  for (const arrived of [false, true]) {
+    const { a, b, clock } = await pair(t, ['c1']);
+    const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+    await a.write(chapter('c2'), '<p>the second half</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+    if (!arrived) b.faults.push({ kind: 'drop', call: 'get', path: chapter('c2'), times: 3 });
+    await b.sync.tick();
+    assert.equal(b.read(chapter('c2')) !== null, arrived);
+    const meta = (await store.readBookMeta('book-a'))!;
+    assert.deepEqual(meta.chapterOrder, ['c1', 'c2']);
+    const without = { ...meta, chapterOrder: ['c1'], removedChapters: ['c2'] };
+    await store.writeBookMeta('book-a', without, ['c1', 'c2']);
+    await store.deleteChapter('book-a', 'c2', []);
+    await settle(b, a);
+    await store.writeBookMeta('book-a', { ...without, title: 'B' }, ['c1', 'c2']); // the window still names it
+    for (let i = 0; i < 2; i += 1) { await settle(b, a); clock.at += 11 * 60_000; }
+    await settle(b, a);
+    assert.deepEqual([order(b), b.read(chapter('c2'))], [order(a), a.read(chapter('c2'))]);
+    assert.deepEqual(order(a), arrived ? ['c1'] : ['c1', 'c2']);
+    assert.equal(a.read(chapter('c2')), arrived ? null : '<p>the second half</p>');
   }
 });

@@ -1311,6 +1311,8 @@ async function refreshFromDisk() {
     }
 
     // Then decide it all in one go: nothing waits from here to the page.
+    // What comes in was written after the last action here, so an undo of that leaves it alone.
+    sealUndo(undoStack[undoStack.length - 1]);
     let restructured = false;
     // the days as this device counted them, and as the other one did (#345)
     const today = todayStr();

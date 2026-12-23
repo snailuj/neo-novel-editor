@@ -206,6 +206,9 @@ async function structuralUndo(fromRedo) {
   book.chapterOrder = snap.chapterOrder;
   book.chapterKinds = snap.chapterKinds;
   chapterHTML = restored;
+  const bookId = book.id;
+  const gone = forward.chapterOrder.filter((c) => !snap.chapterOrder.includes(c) && !chapterUnloaded(bookId, c));
+  for (const chId of gone) { clearTimeout(saveTimers[chId]); delete saveTimers[chId]; } // as in deleteChapterQuiet
   if (kindsOnly) wordsFromDisk();
   for (const { chId, html } of displaced) {
     const holder = document.createElement('div');
@@ -230,14 +233,18 @@ async function structuralUndo(fromRedo) {
   stickies = mergeSidecar(after.stickies, snap.stickies, stickies, false);
   // resurrect any chapter files the action may have deleted
   // (one not loaded here was never deleted, and has no body to write)
+  // One this undo leaves as it was isn't written: the other device may have split it since, unseen here.
   for (const chId of book.chapterOrder) {
     if (chapterUnloaded(book.id, chId)) continue;
+    if (forward.chapterOrder.includes(chId) && forward.chapterHTML[chId] === chapterHTML[chId]) continue;
     await persistChapter(chId, chapterHTML[chId] || '<p><br></p>');
   }
   // (a list that can't be written now stays queued, and is tried again)
   await writeSidecar(book.id, 'darlings', darlings).catch(() => {});
   await writeSidecar(book.id, 'stickies', stickies).catch(() => {});
   await saveMeta();
+  // the files of chapters this takes out of the book go too, as in a delete
+  for (const chId of gone) if (book && book.id === bookId) await deleteChapterFile(bookId, chId);
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
   renderChapters();
   renderStickies();
