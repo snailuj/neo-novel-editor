@@ -377,7 +377,7 @@ async function importChaptersIntoBook(results, beforeId) {
     });
   }
   if (!adding.length || !book || book.id !== bookId) return 0;
-  snapshotStructure('chapters imported');
+  const step = snapshotStructure('chapters imported');
   let at = beforeId ? book.chapterOrder.indexOf(beforeId) : -1;
   if (at < 0) at = book.chapterOrder.length;
   const ids = [];
@@ -392,7 +392,7 @@ async function importChaptersIntoBook(results, beforeId) {
   } catch (err) {
     window.neo.logError('import chapters: ' + (err && err.message || err));
     for (const chId of ids) delete chapterHTML[chId];
-    undoStack.pop();
+    undoStack = undoStack.filter((s) => s !== step);
     toast(t('Couldn’t import the chapters: {error}', { error: String(err && err.message || err) }), 6000);
     return 0;
   }
