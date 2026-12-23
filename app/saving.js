@@ -259,6 +259,14 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
+// The way a chapter's file goes. Not while the book lists the chapter again (an
+// undo got there first). The disk is known empty from before the call, so a
+// rewrite that's refused still counts as unsaved.
+function deleteChapterFile(bookId, chId) {
+  if (book && book.id === bookId && book.chapterOrder.includes(chId)) return Promise.resolve();
+  knowDisk(bookId, chId, '');
+  return window.neo.deleteChapter(bookId, chId);
+}
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
 function persistChapter(chId, html) {
@@ -1075,7 +1083,7 @@ async function restoreSnapshot(chId) {
   for (const c of chId ? [chId] : book.chapterOrder) await persistChapter(c);
   await saveMeta();
   // chapters added since: out of the book, their words in the snapshot just taken
-  for (const c of gone) { delete chapterHTML[c]; await window.neo.deleteChapter(book.id, c); }
+  for (const c of gone) { delete chapterHTML[c]; await deleteChapterFile(book.id, c); }
   showDarlingsAgain();
   switchTab('manuscript');
   renderChapters();
