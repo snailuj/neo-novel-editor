@@ -6,10 +6,11 @@ import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
+import type { Web } from './web.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools }
+export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; web?: Web }
 
-interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
+export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
 const tooLarge = (limit: number) => new ApiError('too_large', 413, `the body is over the ${limit} byte limit`);
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
@@ -117,6 +118,13 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
 }
 
+/** The API under `/v1` is matched first; every other path is the page's, when there is one. */
+function dispatch(tree: Tree, { hoard, web }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
+  const pathname = (req.url ?? '/').split('?')[0];
+  if (web && !pathname.startsWith('/v1/')) return web.answer(req.method ?? 'GET', pathname);
+  return route(tree, hoard, req, limit);
+}
+
 function send(res: ServerResponse, reply: Reply): void {
   const body = reply.bytes ?? Buffer.from(JSON.stringify(reply.json));
   res.writeHead(reply.status, {
@@ -128,11 +136,12 @@ function send(res: ServerResponse, reply: Reply): void {
   res.end(body);
 }
 
-export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard }: HttpOptions): Server {
+export function createServer(tree: Tree, options: HttpOptions): Server {
+  const { log, bodyLimit = 50 * 1024 * 1024 } = options;
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    route(tree, hoard, req, bodyLimit).then((reply) => reply, (e: unknown) => {
+    dispatch(tree, options, req, bodyLimit).then((reply) => reply, (e: unknown) => {
       if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };

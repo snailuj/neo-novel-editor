@@ -3,6 +3,7 @@ import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { openHoardTools, type HoardTools, type HoardToolsOptions } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
+import { openWeb } from '../../../server/web.ts';
 import type { Tree } from '../../../server/tree.ts';
 import { openTestTree, type Hoard, type LogLine } from './hoard.ts';
 
@@ -56,14 +57,15 @@ export function clientFor(server: Server, device = 'test-device'): Client {
   };
 }
 
-export interface StartOptions { bodyLimit?: number; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log'> }
+export interface StartOptions { bodyLimit?: number; web?: string; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log'> }
 
-/** `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. */
+/** `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. `web` is a built page folder. */
 export async function startServer(t: Cleanup, hoard: Hoard, options: StartOptions = {}): Promise<{ tree: Tree; client: Client; server: Server; lines: LogLine[]; tools?: HoardTools }> {
   const { tree, lines } = await openTestTree(hoard);
   const log = (level: string, msg: string, data?: Record<string, unknown>) => { lines.push({ level, msg, ...data }); };
   const tools = options.hoardTools ? await openHoardTools({ repo: hoard.repo, state: hoard.state, log, ...options.hoardTools }) : undefined;
-  const server = createServer(tree, { log, bodyLimit: options.bodyLimit, hoard: tools });
+  const web = options.web === undefined ? undefined : await openWeb(options.web, log);
+  const server = createServer(tree, { log, bodyLimit: options.bodyLimit, hoard: tools, web });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tools?.close(); await tree.close(); });
   return { tree, client: clientFor(server), server, lines, tools };
