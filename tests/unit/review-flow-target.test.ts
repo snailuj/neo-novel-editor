@@ -18,6 +18,7 @@ function setup(shown: Partial<ReviewedPage>) {
   const page: ReviewedPage = {
     bookId: () => null,
     paragraphs: () => TEXT,
+    letters: () => TEXT,
     marksOf: () => [mark],
     isLibrarians: () => true,
     applyAsLibrarian: async () => null,

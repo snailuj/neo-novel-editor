@@ -16,9 +16,13 @@
 //   waiting   has the paragraphs it would replace  Accept, Reject
 //   waiting   reads as the card asks there         Close card, which leaves the page alone
 //   waiting   has neither                          Add as new paragraph, Reject
-//   waiting   has its change, but the card could   Close card, Reject
-//             not be closed
+//   waiting   has neither, but still has what this  Close card, Reject
+//             window put there for the card, which
+//             could not be closed then
 //   answered  any                                  Open again, which leaves the page alone
+//
+// So a change that went off the page again, by an undo or because the chapter could not be
+// saved and was read from its file, is offered again.
 //
 // The page goes to its file before its card is closed. Close card is for a page whose file
 // reads as the card asks (marks/store.ts), and a server opens the card again when its own copy
@@ -55,6 +59,8 @@ export interface ReviewedPage {
   target?(key: string): { page: string } | null;
   /** The page's paragraphs as they read now, or null when they are not shown. */
   paragraphs(chId: string): string[] | null;
+  /** Each paragraph a change could have gone to, as a card is held against it (marks/swap.ts). */
+  letters(): readonly string[];
   marksOf(chId: string): Mark[];
   isLibrarians(chId: string): boolean;
   stands(chId: string, mark: Mark): Stands;
@@ -87,9 +93,26 @@ const waits = (mark: Mark) => mark.state === 'open' || mark.state === 'flagged';
 type Does = 'change' | 'add' | 'nothing';
 
 export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, page: ReviewedPage) {
-  // Suggestions whose change this window put on the page and whose card it could not close, by the words they asked for.
-  const unclosed = new Map<string, string>();
-  const isUnclosed = (mark: Mark) => unclosed.get(mark.id) === JSON.stringify(askedBy(mark));
+  // Suggestions whose change this window put on the page and whose card it could not close: the
+  // words they asked for, and how often the page had each paragraph the change took out or put in.
+  const unclosed = new Map<string, { asked: string; was: Map<string, [before: number, after: number]> }>();
+  const counts = (list: readonly string[]) => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map<string, number>());
+  const changes = (before: readonly string[], after: readonly string[]) => {
+    const [b, a] = [counts(before), counts(after)];
+    return new Map([...b.keys(), ...a.keys()].map((t) => [t, [b.get(t) ?? 0, a.get(t) ?? 0]] as [string, [number, number]]).filter(([, [x, y]]) => x !== y));
+  };
+  /** Whether that change is still on the page, which it is not once every one of those paragraphs is back as it was. */
+  const isUnclosed = (mark: Mark) => {
+    const made = unclosed.get(mark.id);
+    if (made?.asked !== JSON.stringify(askedBy(mark))) return false;
+    const now = counts(page.letters());
+    return [...made.was].some(([t, [before, after]]) => (after > before ? (now.get(t) ?? 0) > before : (now.get(t) ?? 0) < before));
+  };
+  /** What a waiting card's page is, for its buttons: `put` when it has neither version where it should, but what this window put there. */
+  const now = (chId: string, mark: Mark): Stands | 'put' => {
+    const stands = page.stands(chId, mark);
+    return (isSwap(mark) ? stands === null : true) && isUnclosed(mark) ? 'put' : stands;
+  };
 
   const find = (chId: string, markId: string) => page.marksOf(chId).find((m) => m.id === markId);
   // Where a request for this page goes: its page id, or the open book's chapter; null when neither is shown.
@@ -162,8 +185,12 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
       const mark = await current(chId, shown, verb);
       if (!mark) return;
       if (does !== 'nothing') {
+        const before = page.letters();
         if (!await make(chId, mark, does, drop)) return;
-        unclosed.set(mark.id, JSON.stringify(asked));
+        unclosed.set(mark.id, { asked: JSON.stringify(asked), was: changes(before, page.letters()) });
+      } else if (state === 'accepted' && !['done', 'put'].includes(String(now(chId, mark)))) {
+        page.warn('The change of this suggestion is no longer on the page, so its card stays open. Look at it again, then choose.');
+        return;
       }
       // Read before the save, after which the page may be another.
       const on = state === 'accepted' && does === 'nothing' && isSwap(mark) && page.stands(chId, mark) === 'done' ? { on: page.standsOn(chId, mark) } : {};
@@ -225,9 +252,9 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     if (!waits(mark)) return ofLibrarians && mark.state === 'accepted' ? [] : [{ label: 'Open again', run: () => openAgain(chId, mark) }];
     const accept = (label: string, does: Does) => ({ label, run: () => decide(chId, mark, 'accepted', does) });
     const drop = { label: rejects(chId, mark) ? 'Reject' : 'Withdraw', run: () => decide(chId, mark, 'rejected') };
-    if (isUnclosed(mark)) return [accept('Close card', 'nothing'), drop];
+    const stands = now(chId, mark);
+    if (stands === 'put') return [accept('Close card', 'nothing'), drop];
     if (isSwap(mark)) {
-      const stands = page.stands(chId, mark);
       if (stands === 'done') return [accept('Close card', 'nothing')];
       if (stands === 'same') return [accept('Accept', 'change'), drop];
       return mark.swap.card.length > 0 ? [accept(mark.swap.card.length > 1 ? 'Add as new paragraphs' : 'Add as new paragraph', 'add'), drop] : [drop];
@@ -239,10 +266,10 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
 
   /** What a waiting card says of the page where that decides what its buttons do; '' for nothing to say. */
   function cardNote(mark: Mark, chId: string): string {
-    if (waits(mark) && isUnclosed(mark)) return 'Its change was put on the page; only the card is still open.';
-    if (!isSwap(mark) || !waits(mark)) return '';
-    const stands = page.stands(chId, mark);
-    if (stands === 'same') return '';
+    if (!waits(mark)) return '';
+    const stands = now(chId, mark);
+    if (stands === 'put') return 'Its change was put on the page; only the card is still open.';
+    if (!isSwap(mark) || stands === 'same') return '';
     if (stands === 'done') return 'The page reads like this already.';
     const { page: { length }, card } = mark.swap;
     const [these, have, are] = length > 1 ? ['paragraphs', 'have', 'are'] : ['paragraph', 'has', 'is'];

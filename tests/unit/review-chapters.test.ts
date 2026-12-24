@@ -217,15 +217,45 @@ test('Only-What-Is-Shown: Add puts the words in after the caret\'s paragraph, ta
   assert.deepEqual([lost.page(), lost.state()], [changed, 'open']);
 });
 
+/** A mark, the page, the button that makes its change, whether the page then reads as the card asks where it asked, and where the caret is. */
+const CHANGES: [Mark, string[], string, boolean?, number?][] = [
+  [swap(1, 1, ['Yes, both.']), PAGE, 'Accept', true],
+  [swap(1, 1, []), PAGE, 'Accept'],
+  [swap(1, 1, ['Yes, both.']), without(1), 'Add as new paragraph', true],
+  [swap(1, 1, ['Yes, both.']), without(1), 'Add as new paragraph', false, 2],
+  [words('insertion', ' sharp'), PAGE, 'Accept'],
+  [words('substitution', 'dawn'), PAGE, 'Accept'],
+];
+
+test('Offers-What-The-Page-Reads: a change that is off the page again is offered again, and its card cannot be closed for it', async () => {
+  for (const [mark, page, name, , caret] of CHANGES) {
+    for (const cannot of ['save', 'close'] as const) {
+      const s = setup(mark, { page: [...page], caret });
+      const offered = [s.labels(), s.note()];
+      if (cannot === 'save') s.cannotSave(true); else s.fail(1);
+      await s.press(name);
+      const close = s.button('Close card');
+      s.cannotSave(false);
+      s.become([...page.slice(0, -1), 'And typed on.']); // an undo, or the old file read again
+      assert.deepEqual([s.labels(), s.note()], offered, `${mark.kind}, ${cannot}`);
+      await close();
+      assert.deepEqual([s.state(), s.page().at(-1)], ['open', 'And typed on.']);
+      assert.match(s.said.warn, /no longer on the page.*stays open/);
+      await s.press(name);
+      assert.deepEqual([s.state(), s.edits()], ['accepted', 2]);
+    }
+  }
+});
+
 test('Made-Once: when the card could not be closed it says so, and its button then only closes it', async () => {
-  for (const [mark, page, name] of [[swap(1, 1, ['Yes, both.']), PAGE, 'Accept'], [swap(1, 1, []), PAGE, 'Accept'], [swap(1, 1, ['Yes, both.']), without(1), 'Add as new paragraph'], [words('insertion', ' sharp'), PAGE, 'Accept']] as const) {
-    const s = setup(mark, { page: [...page] });
+  for (const [mark, page, name, reads, caret] of CHANGES) {
+    const s = setup(mark, { page: [...page], caret });
     s.fail(2);
     await s.press(name);
     const after = s.page();
     assert.match(s.said.warn, /on the page.*disk is full.*Close card/);
-    assert.deepEqual([s.labels(), s.relisted(), s.state()], [['Close card', 'Reject'], 1, 'open']);
-    assert.match(s.note(), /only the card is still open/);
+    assert.deepEqual([s.labels(), s.relisted(), s.state()], [reads ? ['Close card'] : ['Close card', 'Reject'], 1, 'open']);
+    assert.match(s.note(), reads ? /reads like this already/ : /only the card is still open/);
     await s.press('Close card');
     await s.press('Close card');
     assert.deepEqual([s.page(), s.edits(), s.state(), s.said.warn], [after, 1, 'accepted', '']);
@@ -319,11 +349,11 @@ test('Refusal-Keeps-The-Card: a change the page does not take leaves the card op
 });
 
 test('Page-Before-Card: while the page cannot be saved its card stays open, and closes once it can', async () => {
-  for (const [mark, page, name] of [[swap(1, 1, ['No.']), PAGE, 'Accept'], [swap(1, 1, ['No.']), without(1), 'Add as new paragraph'], [words('deletion'), PAGE, 'Accept']] as const) {
-    const s = setup(mark, { page: [...page] });
+  for (const [mark, page, name, reads, caret] of CHANGES) {
+    const s = setup(mark, { page: [...page], caret });
     s.cannotSave(true);
     await s.press(name);
-    assert.deepEqual([s.edits(), s.state(), s.sent, s.labels()], [1, 'open', [], ['Close card', 'Reject']]);
+    assert.deepEqual([s.edits(), s.state(), s.sent, s.labels()], [1, 'open', [], reads ? ['Close card'] : ['Close card', 'Reject']]);
     assert.match(s.said.warn, /on the page.*disk is full.*Close card/);
     s.cannotSave(false);
     await s.press('Close card');

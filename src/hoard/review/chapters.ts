@@ -47,6 +47,7 @@ export function reviewChapters(neo: Pick<NeoApiV6, 'invoke' | 'replace' | 'repla
   const flow = reviewFlow(neo, () => ({ get: () => 'any' }), {
     bookId: () => marks.where()?.bookId ?? null,
     paragraphs: (home) => [...marks.textOf(home).paragraphs()],
+    letters: () => (neo.book()?.chapterOrder ?? []).flatMap((chId) => marks.textOf(chId).letters().exact),
     marksOf: (home) => marks.marksOf(home),
     isLibrarians: () => false,
     applyAsLibrarian: async () => 'a chapter is the writer\'s',

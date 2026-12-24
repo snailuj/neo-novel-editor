@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { newMark } from '../../src/hoard/marks/model.ts';
@@ -209,6 +209,32 @@ test('a footnote Accept would take out is on the card, and one added since keeps
     await expect(f.card(bare.id).getByRole('button', { name: 'Add as new paragraph', exact: true })).toBeVisible();
     await press(f.card(shown.id), 'Accept');
     await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept.']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a change whose card could not be closed, and that an undo took off the page, is offered again', async () => {
+  const f = await open();
+  const { page } = f;
+  const inTheWay = path.join(f.profile, 'documents', 'NEO Library', '.neo', f.bookId, 'chapters', `${FIRST}.json.tmp`);
+  try {
+    const mark = rewrite('m-again01', ONE, 1, 'Mara slept.');
+    const card = f.card(mark.id);
+    await f.arrives(FIRST, mark);
+    await expect(card).toBeVisible({ timeout: 12_000 });
+    await mkdir(inTheWay); // the marks file cannot be written
+    await press(card, 'Accept');
+    await expect(page.locator('.hoard-marks')).toContainText('its card could not be closed');
+    expect(await textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept.']);
+    await expect(card.getByRole('button', { name: 'Close card', exact: true })).toBeVisible();
+    await undo(page);
+    await expect(card.getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Close card', exact: true })).toHaveCount(0);
+    await rm(inTheWay, { recursive: true });
+    await press(card, 'Accept');
+    await expect.poll(() => f.stateOf(FIRST, mark.id)).toBe('accepted');
+    expect(await textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept.']);
   } finally {
     await f.close();
   }
