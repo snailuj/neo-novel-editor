@@ -6,7 +6,7 @@ import { classCounts } from './violations.ts';
 import { EVENT_KINDS, type Result } from '../sync-history.ts';
 
 /** A result as it is filed: its steps are counted. A file from before a field was added lacks it. */
-export type Filed = Partial<Omit<Result, 'steps'>> & Pick<Result, 'seed' | 'ok' | 'violations' | 'ms'>;
+export type Filed = Partial<Omit<Result, 'steps'>> & Pick<Result, 'seed' | 'ok' | 'violations' | 'ms'> & { without?: string[] };
 
 /** From here on every kind is expected to come up. */
 export const WHOLE_BATCH = 200;

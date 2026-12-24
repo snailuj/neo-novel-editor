@@ -52,10 +52,10 @@ const report = (r) => [
   `counts ${JSON.stringify(r.counts)}`, `kept on a device only ${JSON.stringify(r.kept)}`, `steps ${JSON.stringify(r.drawn)}`, `events ${JSON.stringify(r.events)}`, `struck ${JSON.stringify(r.struck)}`,
 ].join('\n');
 
-/** Appends the seed's line and, when it failed, its steps. */
-function keep(out, r) {
+/** Appends the seed's line, with what it was run without so that it can be run again, and, when it failed, its steps. */
+function keep(out, r, without) {
   const { steps, stretches: _played, ...line } = r;
-  fs.appendFileSync(out, `${JSON.stringify({ ...line, steps: steps.length })}\n`);
+  fs.appendFileSync(out, `${JSON.stringify({ ...line, without, steps: steps.length })}\n`);
   if (r.ok) return;
   const dir = `${out.replace(/\.jsonl$/, '')}-failures`;
   fs.mkdirSync(dir, { recursive: true });
@@ -105,7 +105,7 @@ async function batch({ from, count, jobs, out, withoutMerges, without }) {
   let ran = 0;
   let badSoFar = 0;
   const onResult = (r) => {
-    keep(out, r);
+    keep(out, r, without);
     ran += 1;
     if (!r.ok) { badSoFar += 1; console.log(`seed ${r.seed} FAILED: ${r.violations[0].split('\n')[0]}`); }
     if (ran % PROGRESS_EVERY === 0) console.log(`${ran}/${total} run, ${badSoFar} failed, ${seconds(performance.now() - started)}`);
