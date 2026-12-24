@@ -4,7 +4,7 @@ import {
   IDS, words, bookDir, readChapterWords, onDisk, seed, flush, listedIds, merge, holdReplies, held, release,
 } from '../support/undo-words.mjs';
 import path from 'node:path';
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
 // The writer's words get lost: each test here is one rule that holds whichever
 // way the app is left, undone or refused while its saves are still going.
@@ -176,5 +176,242 @@ for (const c of [
     await release(fixture);
     expect(await restored(page), 'the restore ends without an error').toBe('done');
     await c.after(fixture, bookId, other);
+  }));
+}
+
+// Rule: Ctrl+Z, or leaving the book, while a delete waits on the disk ends the
+// delete: nothing more leaves the book, Darlings keeps no copy of what an undo
+// put back, and nothing says it was removed.
+
+const listen = (page) => page.evaluate(() => {
+  window.__told = [];
+  const hint = document.querySelector('#hint');
+  new MutationObserver(() => window.__told.push(hint.textContent)).observe(hint, { childList: true });
+});
+const toldRemoved = (page) => page.evaluate(() => window.__told.filter((m) => m.includes('removed')).length);
+const darlingsOnDisk = async (fixture, bookId) =>
+  JSON.parse(await readFile(path.join(bookDir(fixture, bookId), 'darlings.json'), 'utf8').catch(() => '[]')).map((d) => words(d.html));
+const setChapter = (page, chId, html) => page.evaluate(async ({ chId, html }) => {
+  chapterHTML[chId] = html;
+  await persistChapter(chId);
+  renderChapters();
+}, { chId, html });
+
+// the delete from the chapter menu and the outline's list
+const menuDelete = (page) => page.evaluate(() => {
+  window.__delete = deleteChapterToDarlings('ch-two').then(() => 'done', (err) => String(err));
+});
+// the Delete key on picked cards, on the outline shown as cards
+const showCards = (page) => page.evaluate(() => {
+  library.features = { ...library.features, cards: true };
+  library.outlineView = 'cards';
+  switchTab('outline');
+});
+const cardsDelete = (keys) => (page) => page.evaluate((keys) => {
+  cardSel = new Set(keys);
+  window.__delete = deleteSelectedCards().then(() => 'done', (err) => String(err));
+}, keys);
+const finished = (page) => page.evaluate(() => window.__delete);
+
+const untouched = async (fixture, bookId) => {
+  await fixture.page.waitForTimeout(300); // the rest of the undo's saves
+  await flush(fixture.page);
+  expect(await onDisk(fixture, bookId)).toEqual({
+    order: IDS,
+    files: { 'ch-one': 'Alpha line. Bravo line.', 'ch-two': WORDS_TWO, 'ch-three': 'Echo line.' },
+    titles: [],
+  });
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+  expect(await fixture.page.evaluate(() => darlings.length), 'and none in the window').toBe(0);
+  expect(await toldRemoved(fixture.page), 'nothing says it was removed').toBe(0);
+};
+const undo = async (fixture) => {
+  await fixture.page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => listedIds(fixture.page)).toEqual(IDS);
+};
+
+const notes = (page, bookId) => page.evaluate((id) => neo.writeAux(id, 'notes-ch-two', '<p>Note line.</p>'), bookId);
+for (const c of [
+  { name: 'undone while darlings.json is unanswered', hold: 'json:write' },
+  { name: 'undone while its notes page is read', hold: 'aux:read', before: notes },
+  {
+    // no words of its own, so the first darlings.json is the notes page's
+    name: 'undone while its notes page goes to Darlings', hold: 'json:write',
+    before: async (page, bookId) => { await setChapter(page, 'ch-two', '<p><br></p>'); await notes(page, bookId); },
+    after: async (fixture, bookId) => {
+      await flush(fixture.page);
+      expect((await onDisk(fixture, bookId)).order).toEqual(IDS);
+      expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+      expect(await toldRemoved(fixture.page)).toBe(0);
+    },
+  },
+  { name: "undone while book.json's save is unanswered", hold: 'book:writeMeta' },
+]) {
+  test(`a chapter delete ${c.name}`, withBook(async ({ fixture, page, bookId }) => {
+    await c.before?.(page, bookId);
+    await listen(page);
+    await holdReplies(fixture, c.hold, true);
+    await menuDelete(page);
+    await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+    await undo(fixture);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    await (c.after || untouched)(fixture, bookId);
+  }));
+}
+
+for (const c of [
+  { name: 'left for the shelf', leave: toShelf },
+  { name: 'left for another book', leave: async (page, other) => { await toShelf(page); await page.evaluate((id) => openBook(id), other); } },
+]) {
+  test(`a chapter delete ${c.name} while darlings.json is unanswered`, withBook(async ({ fixture, page, bookId }) => {
+    const other = await otherBook(page);
+    await listen(page);
+    await holdReplies(fixture, 'json:write', true);
+    await menuDelete(page);
+    await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+    await c.leave(page, other);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    await page.waitForTimeout(300);
+    expect((await onDisk(fixture, bookId)).order).toEqual(IDS);
+    expect(await readChapterWords(fixture, bookId, 'ch-two')).toBe(WORDS_TWO);
+    expect((await onDisk(fixture, other)).files).toEqual({ 'ch-other': 'Foxtrot line.' });
+    expect(await toldRemoved(page)).toBe(0);
+  }));
+}
+
+test('a chapter delete left alone while darlings.json is unanswered goes through', withBook(async ({ fixture, page, bookId }) => {
+  await listen(page);
+  await holdReplies(fixture, 'json:write', true);
+  await menuDelete(page);
+  await expect.poll(() => held(fixture)).toBe(1);
+  await release(fixture);
+  expect(await finished(page)).toBe('done');
+  await flush(page);
+  expect((await onDisk(fixture, bookId)).order).toEqual(['ch-one', 'ch-three']);
+  expect(await readChapterWords(fixture, bookId, 'ch-two')).toBe('NO FILE');
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([WORDS_TWO]);
+  expect(await toldRemoved(page)).toBe(1);
+}));
+
+// Each card kind has its own delete, and each writes Darlings before the page
+// lets go: two of a kind, so the delete has a next step to stop
+const SPLIT_ONE = '<p>Alpha line.</p><p class="scene-break">***</p><p>Bravo line.</p><p class="scene-break">***</p><p>Golf line.</p>';
+const LOOSE = [{ id: 'lc-one', html: '<p>Hotel line.</p>', text: '' }, { id: 'lc-two', html: '<p>India line.</p>', text: '' }];
+for (const c of [
+  { name: 'chapter cards', keys: ['c|ch-two', 'c|ch-three'] },
+  { name: 'section cards', keys: ['s|ch-one|1|', 's|ch-one|2|'], one: SPLIT_ONE },
+  { name: 'loose cards', keys: ['l|lc-one', 'l|lc-two'], loose: LOOSE },
+  { name: 'a section and a loose card', keys: ['s|ch-one|1|', 'l|lc-one'], one: SPLIT_ONE, loose: LOOSE },
+]) {
+  test(`a delete of ${c.name} undone while darlings.json is unanswered`, withBook(async ({ fixture, page, bookId }) => {
+    if (c.one) await setChapter(page, 'ch-one', c.one);
+    if (c.loose) await page.evaluate(async (loose) => { book.looseCards = loose; await saveMeta(); }, c.loose);
+    await showCards(page);
+    await listen(page);
+    await holdReplies(fixture, 'json:write', true);
+    await cardsDelete(c.keys)(page);
+    await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+    await undo(fixture);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    await page.waitForTimeout(300);
+    await flush(page);
+    const disk = await onDisk(fixture, bookId);
+    expect(disk.order).toEqual(IDS);
+    expect(disk.files).toEqual({
+      'ch-one': c.one ? 'Alpha line. *** Bravo line. *** Golf line.' : 'Alpha line. Bravo line.',
+      'ch-two': WORDS_TWO,
+      'ch-three': 'Echo line.',
+    });
+    expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+    expect(await page.evaluate(() => (book.looseCards || []).map((x) => x.id))).toEqual(c.loose ? ['lc-one', 'lc-two'] : []);
+    expect(await toldRemoved(page)).toBe(0);
+  }));
+}
+
+const SCRIPT = '<p class="sp-heading">INT. ROOM - DAY</p><p>Juliet line.</p><p class="sp-heading">EXT. YARD - DAY</p><p>Kilo line.</p>';
+test('a delete of scene cards undone while darlings.json is unanswered', withBook(async ({ fixture, page }) => {
+  const scriptId = await page.evaluate(async (html) => {
+    const meta = await neo.createBook({ title: 'Synthetic script', author: 'Test author' });
+    Object.assign(meta, { format: 'screenplay', chapterOrder: ['ch-script'] });
+    await neo.writeBookMeta(meta.id, meta);
+    await neo.writeChapter(meta.id, 'ch-script', html);
+    await openBook(meta.id);
+    switchTab('outline');
+    return meta.id;
+  }, SCRIPT);
+  const whole = 'INT. ROOM - DAY Juliet line. EXT. YARD - DAY Kilo line.';
+  const keys = await page.evaluate(() => selectableCells().filter((x) => x.dataset.kind === 'scene').map(cardKey));
+  expect(keys, 'two scene cards').toHaveLength(2);
+  await listen(page);
+  await holdReplies(fixture, 'json:write', true);
+  await cardsDelete(keys)(page);
+  await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => page.evaluate(() => darlings.length)).toBe(0);
+  await release(fixture);
+  expect(await finished(page)).toBe('done');
+  await page.waitForTimeout(300);
+  await flush(page);
+  expect(await readChapterWords(fixture, scriptId, 'ch-script')).toBe(whole);
+  expect(words(await page.locator('.chapter-body').innerHTML())).toBe(whole);
+  expect(await darlingsOnDisk(fixture, scriptId)).toEqual([]);
+  expect(await toldRemoved(page)).toBe(0);
+}));
+
+// A refused write that answers only after the undo: the delete takes back its
+// own entry and no other. In the main process, the next darlings.json write is
+// refused once release() is called.
+const holdRefusal = (fixture) => fixture.app.evaluate(({ ipcMain }) => {
+  const original = ipcMain._invokeHandlers.get('json:write');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  globalThis.__release = release;
+  globalThis.__held = 0;
+  ipcMain.removeHandler('json:write');
+  ipcMain.handle('json:write', async (...args) => {
+    if (globalThis.__held++) return original(...args);
+    await gate;
+    throw new Error('EPERM: locked');
+  });
+});
+const withOldDarling = (page) => page.evaluate(async () => {
+  darlings.push({ id: 'd-old', html: '<p>Old line.</p>', text: 'Old line.' });
+  await writeSidecar(book.id, 'darlings', darlings);
+});
+const toScript = (page) => page.evaluate(async (html) => {
+  const meta = await neo.createBook({ title: 'Synthetic script', author: 'Test author' });
+  Object.assign(meta, { format: 'screenplay', chapterOrder: ['ch-script'] });
+  await neo.writeBookMeta(meta.id, meta);
+  await neo.writeChapter(meta.id, 'ch-script', html);
+  await openBook(meta.id);
+  return meta.id;
+}, SCRIPT);
+const keyOf = (page, kind) => page.evaluate((kind) => cardKey(selectableCells().find((x) => x.dataset.kind === kind)), kind);
+
+for (const c of [
+  { name: 'section', keys: async () => ['s|ch-one|1|'], before: (page) => setChapter(page, 'ch-one', SPLIT_ONE) },
+  { name: 'loose', keys: async () => ['l|lc-one'], before: (page) => page.evaluate(async (loose) => { book.looseCards = loose; await saveMeta(); }, LOOSE) },
+  { name: 'scene', keys: async (page) => [await keyOf(page, 'scene')], before: toScript },
+]) {
+  test(`a delete of a ${c.name} card undone before darlings.json refuses it leaves the other darlings`, withBook(async ({ fixture, page, bookId }) => {
+    const shown = (await c.before(page)) || bookId;
+    await showCards(page);
+    await withOldDarling(page);
+    await holdRefusal(fixture);
+    await listen(page);
+    await cardsDelete(await c.keys(page))(page);
+    await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => page.evaluate(() => darlings.map((d) => d.id))).toEqual(['d-old']);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    await page.waitForTimeout(300);
+    await flush(page);
+    expect(await page.evaluate(() => darlings.map((d) => d.id))).toEqual(['d-old']);
+    expect(await darlingsOnDisk(fixture, shown)).toEqual(['Old line.']);
+    expect(await page.evaluate(() => window.__told.filter((m) => m.includes('Darlings')).length), 'no notice about a delete that is over').toBe(0);
   }));
 }

@@ -271,10 +271,28 @@ async function deleteChapterToDarlings(chId, quiet = false) {
   // one not loaded here is refused before anything goes to Darlings (deleteChapterQuiet says so)
   if (chapterUnloaded(book.id, chId)) return deleteChapterQuiet(chId);
   if (!quiet) snapshotStructure('chapter delete');
+  const overtaken = undoWatch();
   const kind = chapterKind(chId);
   const name = chapterName(chId);
-  const index = book.chapterOrder.indexOf(chId);
   const text = chapterText(chId).trim();
+  const noted = await chapterToDarlings(chId, text, overtaken);
+  if (noted === null) return;
+  if (currentChapterId === chId) currentChapterId = null;
+  await deleteChapterQuiet(chId);
+  if (quiet || overtaken()) return;
+  if (text) {
+    toast(kind === 'chapter'
+      ? t('Chapter removed — its words are in Darlings, or {key} to undo', { key: KZ })
+      : t('{name} removed — its words are in Darlings, or {key} to undo', { name, key: KZ }));
+  } else if (noted) {
+    toast(t('Chapter removed — its notes are in Darlings, or {key} to undo', { key: KZ }));
+  }
+}
+
+// A leaving chapter's words and notes page go to Darlings, saved there before
+// the chapter goes. Answers whether notes went, or null once Ctrl+Z or leaving
+// the book has overtaken the delete (see undoWatch).
+async function chapterToDarlings(chId, text, overtaken) {
   if (text) {
     const bodyEl = document.querySelector(`.chapter[data-id="${chId}"] .chapter-body`);
     darlings.push({
@@ -286,18 +304,13 @@ async function deleteChapterToDarlings(chId, quiet = false) {
       date: new Date().toISOString()
     });
     await writeSidecar(book.id, 'darlings', darlings);
+    if (overtaken()) return null;
   }
-  const noted = isStory(chId) && await notesPageToDarlings(chId, kind === 'chapter' ? t('deleted Chapter {n}', { n: chapterNumber(chId) }) : name);
+  const label = chapterKind(chId) === 'chapter' ? t('deleted Chapter {n}', { n: chapterNumber(chId) }) : chapterName(chId);
+  const noted = isStory(chId) && await notesPageToDarlings(chId, label, overtaken);
+  if (overtaken()) return null;
   if (noted) await writeSidecar(book.id, 'darlings', darlings);
-  if (currentChapterId === chId) currentChapterId = null;
-  await deleteChapterQuiet(chId);
-  if (text && !quiet) {
-    toast(kind === 'chapter'
-      ? t('Chapter removed — its words are in Darlings, or {key} to undo', { key: KZ })
-      : t('{name} removed — its words are in Darlings, or {key} to undo', { name, key: KZ }));
-  } else if (noted && !quiet) {
-    toast(t('Chapter removed — its notes are in Darlings, or {key} to undo', { key: KZ }));
-  }
+  return overtaken() ? null : noted;
 }
 
 // Right-click a chapter's box in the Chapters pane, its heading, or its

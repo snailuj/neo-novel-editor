@@ -1194,22 +1194,15 @@ async function deleteSceneToDarlings(cell, quiet = false) {
   for (const n of nodes) holder.appendChild(n.cloneNode(true));
   const text = nodes.map((n) => n.textContent).join('\n').trim();
   if (text) {
-    darlings.unshift({
+    const entry = {
       id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       html: captureBody(holder),
       text: text.slice(0, 2000),
       chapterId: chId,
       chapterLabel: sc.s.p.textContent.trim() || t('Scene'),
       date: new Date().toISOString()
-    });
-    try {
-      await writeSidecar(book.id, 'darlings', darlings);
-    } catch {
-      darlings.shift();
-      toast(t('NEO couldn’t save to Darlings, so the scene stays where it was'));
-      return;
-    }
-    renderDarlings();
+    };
+    if (!(await darlingFirst(entry, t('NEO couldn’t save to Darlings, so the scene stays where it was')))) return;
   }
   for (const n of nodes) n.remove();
   if (!body.querySelector('p')) body.innerHTML = '<p><br></p>';
