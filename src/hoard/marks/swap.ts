@@ -2,7 +2,7 @@
 // paragraphs it would replace count as there only when they are the same letter for letter: no
 // paragraph is ever taken for one of them because its words are like theirs.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { letters } from '../html.ts';
+import { lettersAndNotes, paragraphHtml, textOf } from '../html.ts';
 import { CONTEXT } from './anchor.ts';
 
 export type SwapMark = Pick<Mark, 'anchor'> & { swap: NonNullable<Mark['swap']> };
@@ -13,9 +13,34 @@ export interface Aim {
   count: number;
 }
 
-/** Letters of a neighbour that must read as they did, and of a run with no such neighbour that stands once on the page. */
-const ONE_SIDE = 8;
+/** A page's paragraphs as a card is held against them. */
+export interface PageLetters {
+  /** Each with its line breaks and footnotes, which a card must have as the page has them. */
+  exact: readonly string[];
+  /** Each as an anchor's surroundings quote it: words alone. */
+  plain: readonly string[];
+}
+
+const flat = (text: string) => text.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+export const pageLetters = (paragraphs: readonly string[]): PageLetters => ({ exact: paragraphs.map(lettersAndNotes), plain: paragraphs.map((html) => flat(textOf(html))) });
+
+/** A neighbour shorter than this says little, so the one beyond it must read as it did too. */
+const SHORT = 8;
+/** Letters of a run that stands once on the page and needs no neighbour. */
 const ALONE = 40;
+
+/** How much of what stood on one side must still be there: the whole neighbour, as far as the anchor quotes it. */
+function neighbour(quoted: string, fromEnd: boolean): number {
+  const parts = fromEnd ? quoted.split('\n').reverse() : quoted.split('\n');
+  let need = 0;
+  let words = 0;
+  for (const part of parts) {
+    need += part.length + 1;
+    words += part.length;
+    if (words >= SHORT) break;
+  }
+  return Math.min(need - 1, quoted.length);
+}
 
 /** Where the page has these paragraphs in a row. */
 function runs(page: readonly string[], list: readonly string[]): number[] {
@@ -30,14 +55,15 @@ function shared(a: string, b: string, fromEnd: boolean): number {
   return n;
 }
 
-/** `page` is each paragraph's letters (html.ts). Null when the page has neither version. */
-export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | null {
-  const [was, card] = [swap.page.map(letters), swap.card.map(letters)];
+/** Null when the page has neither version. */
+export function aim({ exact: page, plain }: PageLetters, { anchor, swap }: SwapMark): Aim | null {
+  const [was, card] = [swap.page.map(lettersAndNotes), swap.card.map(lettersAndNotes)];
+  const [prefix, suffix] = [flat(anchor.prefix), flat(anchor.suffix)];
   // How much of what stood around it still does, as the anchor has it.
   const around = (at: number, count: number) => {
-    const before = `${page.slice(Math.max(0, at - CONTEXT), at).join('\n')}${at > 0 && count > 0 ? '\n' : ''}`; // an insertion's anchor is at the end of a paragraph
-    const after = `${at + count < page.length ? '\n' : ''}${page.slice(at + count, at + count + CONTEXT).join('\n')}`;
-    return [shared(before, letters(anchor.prefix), true), shared(after, letters(anchor.suffix), false)] as const;
+    const before = `${plain.slice(Math.max(0, at - CONTEXT), at).join('\n')}${at > 0 && count > 0 ? '\n' : ''}`; // an insertion's anchor is at the end of a paragraph
+    const after = `${at + count < page.length ? '\n' : ''}${plain.slice(at + count, at + count + CONTEXT).join('\n')}`;
+    return [shared(before, prefix, true), shared(after, suffix, false)] as const;
   };
   const best = (places: readonly number[], count: number) => {
     const scored = places.map((at) => { const [p, s] = around(at, count); return { at, score: p + s, far: Math.abs(at - anchor.pIdx) }; });
@@ -45,11 +71,11 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
   };
 
   if (was.length === 0) {
-    const after = swap.after == null ? -1 : best(runs(page, [letters(swap.after)]).map((i) => i + 1), 0);
+    const after = swap.after == null ? -1 : best(runs(page, [lettersAndNotes(swap.after)]).map((i) => i + 1), 0);
     if (after === undefined) return null;
     const at = after === -1 ? 0 : after;
     // The same words may have followed when the card was made, and then they are not the card's.
-    const next = letters(anchor.suffix).replace(/^\n/, '');
+    const next = suffix.replace(/^\n/, '');
     const others = next !== '' && card.join('\n').slice(0, next.length) === next.slice(0, card.join('\n').length);
     return { how: !others && card.every((t, k) => page[at + k] === t) ? 'done' : 'same', at, count: 0 };
   }
@@ -57,9 +83,9 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
   const places = runs(page, was);
   const isTheOne = (at: number) => {
     const [p, s] = around(at, was.length);
-    const [prefix, suffix] = [letters(anchor.prefix), letters(anchor.suffix)];
-    const before = prefix === '' ? at === 0 : p >= Math.min(ONE_SIDE, prefix.length);
-    const after = suffix === '' ? at + was.length === page.length : s >= Math.min(ONE_SIDE, suffix.length);
+    const before = prefix === '' ? at === 0 : p >= neighbour(prefix, true);
+    // The anchor quotes what follows the first paragraph, which of several is the second.
+    const after = was.length === 1 && (suffix === '' ? at + 1 === page.length : s >= neighbour(suffix, false));
     return before || after || (places.length === 1 && was.join('').length >= ALONE);
   };
   const same = best(places.filter(isTheOne), was.length);
@@ -67,7 +93,7 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
   // The card's own words count as in the page only where they were asked for: elsewhere they may be others' words that read the same.
   const there = runs(page, card).filter((at) => {
     const [p, s] = around(at, card.length);
-    const [whole, end] = [letters(anchor.prefix), was.length === 1 ? letters(anchor.suffix) : ''];
+    const [whole, end] = [prefix, was.length === 1 ? suffix : ''];
     return (whole !== '' && p === whole.length) || (end !== '' && s === end.length) || (at === anchor.pIdx && (whole === '' || end === ''));
   });
   const done = best(there, card.length);
@@ -75,6 +101,9 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
 }
 
 export const isSwap = <M extends Mark>(mark: M): mark is M & SwapMark => mark.swap !== undefined;
+
+/** Whether a page's file reads as the card asks already. */
+export const hasSwap = (html: string, mark: Mark): boolean => isSwap(mark) && aim(pageLetters(paragraphHtml(html)), mark)?.how === 'done';
 
 const BLOCK_IDS = /(\sdata-(?:block|alias)=)"([^"]*)"/g;
 const idsOf = (html: string) => [...html.matchAll(BLOCK_IDS)].flatMap((m) => m[2].split(/\s+/)).filter(Boolean);
@@ -98,7 +127,7 @@ const P = /<p(?:\s[^>]*)?>[\s\S]*?<\/p>/gi;
  */
 export function swapIn(html: string, mark: SwapMark, atEnd = false): string | null {
   const all = [...html.matchAll(P)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-  const found = atEnd ? { how: 'same', at: all.length, count: 0 } : aim(all.map((p) => letters(html.slice(p.start, p.end))), mark);
+  const found = atEnd ? { how: 'same', at: all.length, count: 0 } : aim(pageLetters(all.map((p) => html.slice(p.start, p.end))), mark);
   if (found?.how !== 'same') return null;
   const gone = all.slice(found.at, found.at + found.count);
   const between = (i: number) => (all[i] && all[i + 1] ? html.slice(all[i].end, all[i + 1].start) : '');

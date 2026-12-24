@@ -6,10 +6,10 @@
 // An insertion has no words, so it is drawn on the letter after its point, or the one
 // before at a paragraph's end. One that swaps whole paragraphs is drawn on all of those.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { letters } from '../html.ts';
+import { lettersAndNotes } from '../html.ts';
 import { agreement, locate, type Span } from './anchor.ts';
 import { isSuggestion } from './model.ts';
-import { aim, isSwap, type SwapMark } from './swap.ts';
+import { aim, isSwap, type PageLetters, type SwapMark } from './swap.ts';
 
 export const NAMES = ['comment', 'highlight', 'suggestion', 'insertion', 'flagged'] as const;
 export type DrawName = (typeof NAMES)[number];
@@ -27,8 +27,8 @@ export interface Drawn {
 export interface PageText {
   /** Each one's textContent. */
   paragraphs(): readonly string[];
-  /** Each one's letters (html.ts). */
-  letters(): readonly string[];
+  /** The same, as a card of a clash is held against them. */
+  letters(): PageLetters;
 }
 
 const drawnUnder = (mark: Mark): DrawName | null => {
@@ -110,7 +110,7 @@ const quoted = (text: string) => `“${text}”`;
 // What a card says its mark is about: a note's words, or the change a suggestion asks. A
 // suggestion is given whole, since the writer accepts or rejects it on what the card says.
 export function label(mark: Mark): string {
-  const whole = (list: readonly string[]) => list.map(letters).join('\n');
+  const whole = (list: readonly string[]) => list.map(lettersAndNotes).join('\n');
   const [was, proposed] = isSwap(mark) ? [whole(mark.swap.page), whole(mark.swap.card)] : [mark.anchor.exact, mark.proposed ?? ''];
   switch (mark.kind) {
     case 'insertion': return `Insert ${quoted(proposed)}`;

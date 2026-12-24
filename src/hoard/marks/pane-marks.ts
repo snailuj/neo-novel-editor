@@ -18,7 +18,6 @@
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import type { Settled } from '../../librarian/typed-marks.ts';
-import { letters } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -29,7 +28,7 @@ import type { ShownPage } from '../wiki/pane.ts';
 import { anchorAt, anchorPoint, locate } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
-import { aim, isSwap, swapIn } from './swap.ts';
+import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
@@ -234,7 +233,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   };
 
   const redraw = () => {
-    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: () => lines().map((line) => letters(line.innerHTML)) }) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: () => pageLetters(lines().map((line) => line.innerHTML)) }) : null;
     paint();
     render();
   };

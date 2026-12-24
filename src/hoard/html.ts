@@ -7,7 +7,7 @@
 // the page's own serialiser, which escapes only &, <, > and the no-break space, so the
 // short list of named entities is all a chapter holds; any other stays as written.
 
-import { isHtmlNote, linkedText, noteBlocks, replaceBlock, textOf } from '../librarian/html-note.ts';
+import { escapeHtml, isHtmlNote, linkedText, noteBlocks, replaceBlock, textOf } from '../librarian/html-note.ts';
 
 export { textOf };
 
@@ -22,6 +22,11 @@ export interface Piece {
 
 /** The text of a paragraph's HTML for comparing two letter for letter: a line break in it counts, and a no-break space is a space. */
 export const letters = (html: string): string => textOf(html.replace(/<br\b[^>]*>/gi, '\n')).replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+
+const NOTE = /<span\b(?=(?:[^>"]|"[^"]*")*\sclass="(?:[^"]*\s)?fn(?:\s[^"]*)?")(?:[^>"]|"[^"]*")*?\sdata-note="([^"]*)"(?:[^>"]|"[^"]*")*>/gi;
+
+/** Those letters with each footnote's own words where its number stands, which the paragraph's text does not have. */
+export const lettersAndNotes = (html: string): string => letters(html.replace(NOTE, (tag, note: string) => `${tag} [note: ${escapeHtml(textOf(note.replace(/</g, '&lt;')))}]`));
 
 /** Each paragraph of the file, in order: every <p> of NEO's own, every block of a note. */
 export function pieces(html: string): Piece[] {

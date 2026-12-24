@@ -22,10 +22,10 @@ import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import { alignBlame } from '../git/align.ts';
 import type { BlameLine } from '../git/blame.ts';
 import { claim, submitKey } from '../keys.ts';
-import { letters } from '../html.ts';
 import { linksIn } from '../wiki/links.ts';
 import { anchorAt } from './anchor.ts';
 import { isSuggestion } from './model.ts';
+import { pageLetters } from './swap.ts';
 import { drawChapter, isIn, label, markAt, NAMES, orderForList, straysOf, type Drawn, type PageText, type Place } from './view.ts';
 
 interface Listed { chapters: Record<string, Mark[]>; unreadable: string[]; stamp: string }
@@ -193,7 +193,7 @@ export function startMarks(neo: NeoApiV6, o: { follow?: (target: string) => void
     };
     return {
       paragraphs: once(() => neo.chapter(chId)?.paragraphs ?? []),
-      letters: once(() => (neo.paragraphHTML(chId) ?? []).map(letters)),
+      letters: once(() => pageLetters(neo.paragraphHTML(chId) ?? [])),
     };
   };
 

@@ -8,11 +8,12 @@ import type { Mark } from '../../src/generated/hoard-marks-v1.js';
 import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { newMark, transition } from '../../src/hoard/marks/model.ts';
 import { drawChapter, isIn, label, markAt, orderForList, straysOf } from '../../src/hoard/marks/view.ts';
+import { pageLetters } from '../../src/hoard/marks/swap.ts';
 
 const at = '2026-10-15T21:00:00.000Z';
 const text = ['The tide came in at dusk.', 'Mara counted the boats twice.'];
 /** A page of plain paragraphs, as the window reads it. */
-const read = (list: readonly string[]) => ({ paragraphs: () => list, letters: () => list });
+const read = (list: readonly string[]) => ({ paragraphs: () => list, letters: () => pageLetters(list) });
 const mark = (id: string, place: { pIdx: number; off: number; len: number }, kind: Mark['kind'] = 'comment'): Mark =>
   newMark({ id, kind, anchor: anchorAt(text, place), body: kind === 'comment' ? 'Note.' : undefined, who: 'author', at });
 
@@ -134,6 +135,12 @@ const swap = (page: readonly string[], pIdx: number, count: number, card: readon
     proposed: card.length === 0 ? undefined : card.join('\n'),
   }),
   swap: { page: page.slice(pIdx, pIdx + count).map((t) => `<p>${t}</p>`), card: card.map((t) => `<p>${t}</p>`), ...(count === 0 ? { after: `<p>${page[pIdx]}</p>` } : {}) },
+});
+
+test('a card says which footnotes it takes out and puts in', () => {
+  const noted = (note: string) => `<p>She slept.<span class="fn" data-note="${note}" contenteditable="false"></span></p>`;
+  const card: Mark = { ...swap(['She slept.'], 0, 1, ['She slept on.']), swap: { page: [noted('Or so &quot;she&quot; said.')], card: ['<p>She slept on.</p>'] } };
+  assert.equal(label(card), 'Replace \u201cShe slept. [note: Or so "she" said.]\u201d\nwith \u201cShe slept on.\u201d');
 });
 
 test('a card of whole paragraphs is drawn on all of them, and says all it takes out and puts in', () => {

@@ -3,12 +3,13 @@
 // - Only-The-Exact: the paragraphs it would replace are found only when they read as the
 //   card shows them, letter for letter, and in a row;
 // - The-Right-One: a short line that reads the same elsewhere is not taken for its own;
+// - Notes-Count: a footnote is part of the paragraph, though its number is all that shows;
 // - Nothing-Else-Moves: swapIn changes those paragraphs and no other byte.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { paragraphHtml } from '../../src/hoard/html.ts';
 import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
-import { aim, swapIn, type SwapMark } from '../../src/hoard/marks/swap.ts';
+import { aim as aimAt, hasSwap, pageLetters, swapIn, type SwapMark } from '../../src/hoard/marks/swap.ts';
 
 const PAGE = ['"Did you see them go?" she asked.', 'Yes.', 'He wrote it down in the long book.', '"And was it you who told them?"', 'Yes.', 'Nobody spoke after that.'];
 const p = (text: string) => `<p>${text}</p>`;
@@ -16,7 +17,9 @@ const card = (pIdx: number, count: number, put: string[], page = PAGE): SwapMark
   anchor: count === 0 ? anchorPoint(page, { pIdx, off: page[pIdx].length }) : anchorAt(page, { pIdx, off: 0, len: 0 }),
   swap: { page: page.slice(pIdx, pIdx + count).map(p), card: put.map(p), ...(count === 0 ? { after: p(page[pIdx]) } : {}) },
 });
+const aim = (page: readonly string[], mark: SwapMark) => aimAt(pageLetters(page), mark);
 const without = (...gone: number[]) => PAGE.filter((_, i) => !gone.includes(i));
+const without_ = (list: readonly string[], i: number) => list.filter((_, k) => k !== i);
 const change = (i: number, text: string) => PAGE.map((t, k) => (k === i ? text : t));
 
 test('Only-The-Exact: every run of paragraphs is found where it stands, and not once a letter of it changed or a paragraph came between', () => {
@@ -46,6 +49,34 @@ test('The-Right-One: a short line is its own by a neighbour still as it was, whe
   assert.deepEqual(aim(['One.', 'The tide came in at dusk, and Mara counted the boats.', 'Two.'], long), { how: 'same', at: 1, count: 1 }, 'a long one that stands once is that one');
 });
 
+test('The-Right-One: a twin is not taken for it because a few letters beside it are alike', () => {
+  const page = ['He saw it and said nothing.', 'Yes.', 'Rain.', 'She felt it and said nothing.', 'Yes.', 'Wind.'];
+  const first = card(1, 1, ['No.'], page);
+  assert.equal(aim(page.toSpliced(1, 2, 'Never.', 'Hail.'), first), null, 'the other one follows another paragraph, which only ends alike');
+  assert.deepEqual(aim(page.toSpliced(2, 1, 'Hail.'), first), { how: 'same', at: 1, count: 1 });
+  // a neighbour of a few letters says little, so the one beyond it must be as it was too
+  const short = ['A long way from here.', 'So.', 'Yes.', 'So he went.', 'B long way from there!', 'So.', 'Yes.', 'So she came.'];
+  assert.equal(aim(without_(short, 2), card(2, 1, ['No.'], short)), null);
+});
+
+test('between blank lines a short paragraph is found', () => {
+  const html = ['One.', '<br>', 'Yes.', '<br>', 'Two.'];
+  const texts = ['One.', '', 'Yes.', '', 'Two.'];
+  const mark: SwapMark = { anchor: anchorAt(texts, { pIdx: 2, off: 0, len: 0 }), swap: { page: [p('Yes.')], card: [p('No.')] } };
+  assert.deepEqual(aim(html, mark), { how: 'same', at: 2, count: 1 });
+});
+
+test('Notes-Count: a paragraph whose footnote came, went or changed is not the one shown', () => {
+  const fn = (note: string) => `He wrote it down.<span class="fn" data-note="${note}" contenteditable="false"></span>`;
+  const page = (inner: string) => [PAGE[0], inner, PAGE[3]];
+  const texts = page('He wrote it down.');
+  for (const [shown, others] of [[fn('Or &quot;so&quot; <i> &amp; on'), [fn('Or so'), 'He wrote it down.']], ['He wrote it down.', [fn('New')]]] as const) {
+    const mark: SwapMark = { anchor: anchorAt(texts, { pIdx: 1, off: 0, len: 0 }), swap: { page: [p(shown)], card: [p('x')] } };
+    assert.equal(aim(page(shown), mark)?.how, 'same');
+    for (const other of others) assert.equal(aim(page(other), mark), null, `${other} for ${shown}`);
+  }
+});
+
 test('a card that puts paragraphs in goes after the one it was made after, and nowhere when that has changed', () => {
   const mark = card(2, 0, ['She waited.', 'He did not look up.']);
   assert.deepEqual(aim(PAGE, mark), { how: 'same', at: 3, count: 0 });
@@ -64,6 +95,11 @@ test('Nothing-Else-Moves: the file has the card\'s paragraphs in their place, an
           if (at + count > PAGE.length) continue;
           const after = swapIn(html, card(at, count, put));
           assert.ok(after !== null);
+          if (put.length > 0) {
+            assert.ok(hasSwap(after, card(at, count, put) as never), 'the page has the change');
+            assert.equal(swapIn(after, card(at, count, put)), null, 'and it is not made twice');
+          }
+          assert.ok(!hasSwap(html, card(at, count, put) as never));
           const from = count === 0 ? at + 1 : at;
           assert.deepEqual(paragraphHtml(after), [...PAGE.slice(0, from), ...put, ...PAGE.slice(from + count)]);
           const all = [...html.matchAll(/<p .*?<\/p>/g)].map((m) => [m.index, m.index + m[0].length]);

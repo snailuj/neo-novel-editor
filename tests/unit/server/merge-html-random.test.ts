@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { mergeHtml } from '../../../server/merge/html.ts';
 import { letters } from '../../../src/hoard/html.ts';
 import { aim } from '../../../src/hoard/marks/swap.ts';
-import { acceptAll, lettersOf } from './accept.ts';
+import { asPage, acceptAll, lettersOf } from './accept.ts';
 import { change, prose, random } from './prose.ts';
 
 /** MERGE_PAGES=200000 runs more of them. */
@@ -52,7 +52,7 @@ export function check(base: string[], server: string[], offline: string[], seen:
   }
   const used = new Set<number>();
   for (const x of r.suggestions) {
-    const at = aim(now, x);
+    const at = aim(asPage(now), x);
     if (x.swap.page.length > 0) {
       assert.deepEqual(now.slice(x.pIdx, x.pIdx + x.swap.page.length), x.swap.page.map(letters), all);
       assert.deepEqual([at?.how, at?.count], ['same', x.swap.page.length], all);
