@@ -1125,6 +1125,46 @@ function wordRanges(p, at) {
   return out;
 }
 
+// The whole book as the snapshot had it, in one step, with no save between.
+// Chapters added since leave the window here, not once the saves are done, so
+// that an undo meanwhile puts them back with their words. Answers those whose
+// files are to go.
+function putBookBack(meta, byId) {
+  const gone = [];
+  for (const c of book.chapterOrder.filter((x) => !meta.chapterOrder.includes(x))) {
+    // (refused by restoreSnapshot already; a chapter not loaded here is never deleted)
+    if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
+    delete chapterHTML[c];
+    gone.push(c);
+  }
+  book.chapterOrder = [...meta.chapterOrder];
+  for (const c of book.chapterOrder) {
+    chapterHTML[c] = byId[c];
+    if ((meta.chapterTitles || {})[c] !== undefined) book.chapterTitles[c] = meta.chapterTitles[c]; else delete book.chapterTitles[c];
+    if ((meta.chapterKinds || {})[c] !== undefined) book.chapterKinds[c] = meta.chapterKinds[c]; else delete book.chapterKinds[c];
+  }
+  return gone;
+}
+
+// The restore's saves, then the files of the chapters it took out. false once it
+// has been undone or its book closed: the rest is no longer this restore's to do.
+async function saveRestored(chIds, gone, overtaken) {
+  const bookId = book.id;
+  for (const c of chIds) {
+    // one taken out of the book meanwhile has nothing to write: a save would
+    // bring its file back empty
+    if (chapterHTML[c] !== undefined) await persistChapter(c);
+    if (overtaken()) return false;
+  }
+  await saveMeta();
+  // chapters added since: out of the book, their words in the snapshot just taken
+  for (const c of gone) {
+    if (overtaken()) return false;
+    await deleteChapterFile(bookId, c);
+  }
+  return !overtaken();
+}
+
 // A chapter (chId) or the whole book (null) as the shown snapshot had it.
 // The book as it stands is snapshotted first, and ⌘Z undoes the restore.
 async function restoreSnapshot(chId) {
@@ -1133,6 +1173,7 @@ async function restoreSnapshot(chId) {
   // the snapshot of the book as it is now, taken first, could not hold a
   // chapter not loaded here, so nothing is restored while one is
   if (refuseNotLoaded(book.chapterOrder)) return;
+  const bookId = book.id;
   try {
     await takeSnapshot('r');
   } catch (err) {
@@ -1140,9 +1181,11 @@ async function restoreSnapshot(chId) {
     toast(t('NEO couldn’t snapshot the book as it is now, so nothing was changed.'), 6000);
     return;
   }
+  if (!book || book.id !== bookId) return;
   const { meta, chapters, snap } = shown;
   const byId = Object.fromEntries(chapters.map((c) => [c.chId, c.html]));
   snapshotStructure('snapshot');
+  const overtaken = undoWatch();
   book.chapterTitles = book.chapterTitles || {};
   book.chapterKinds = book.chapterKinds || {};
   let gone = [];
@@ -1156,24 +1199,10 @@ async function restoreSnapshot(chId) {
     }
     chapterHTML[chId] = byId[chId];
   } else {
-    gone = book.chapterOrder.filter((c) => !meta.chapterOrder.includes(c));
-    book.chapterOrder = [...meta.chapterOrder];
-    for (const c of book.chapterOrder) {
-      chapterHTML[c] = byId[c];
-      if ((meta.chapterTitles || {})[c] !== undefined) book.chapterTitles[c] = meta.chapterTitles[c]; else delete book.chapterTitles[c];
-      if ((meta.chapterKinds || {})[c] !== undefined) book.chapterKinds[c] = meta.chapterKinds[c]; else delete book.chapterKinds[c];
-    }
+    gone = putBookBack(meta, byId);
   }
   wordCache = {};
-  for (const c of chId ? [chId] : book.chapterOrder) await persistChapter(c);
-  await saveMeta();
-  // chapters added since: out of the book, their words in the snapshot just taken
-  for (const c of gone) {
-    // (refused above already; and a chapter not loaded here is never deleted)
-    if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
-    delete chapterHTML[c];
-    await deleteChapterFile(book.id, c);
-  }
+  if (!(await saveRestored(chId ? [chId] : book.chapterOrder, gone, overtaken))) return;
   showDarlingsAgain();
   switchTab('manuscript');
   renderChapters();

@@ -172,9 +172,20 @@ function snapshotStructure(label, opts) {
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
 }
 
+// Counts structural undos, redos included. An action still waiting on the disk
+// asks its watch before it goes on: it must not finish what the writer has just
+// taken back, nor carry on into a book that has been closed.
+let undoCount = 0;
+function undoWatch() {
+  const bookId = book && book.id;
+  const at = undoCount;
+  return () => !book || book.id !== bookId || undoCount !== at;
+}
+
 async function structuralUndo(fromRedo) {
   const snap = undoStack.pop();
   if (!snap || !book) return;
+  undoCount++;
   sealUndo(snap); // nothing typed since: the state now is the action's own
   const forward = captureStructure(fromRedo ? 'undo of a redo' : 'redo'); // the state this undo leaves, for Redo
   const after = snap.after;
