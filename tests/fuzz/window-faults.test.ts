@@ -192,6 +192,28 @@ for (const { why, does, mine, name } of unheardChanges) {
   });
 }
 
+/** B runs the last chapter into the one above it and sends that; A splits the one above, having heard of it or not. */
+const mergesAndSends = async (w: Win) => { await merges(w); await tick(w.run, w.d); };
+/** The same merge, taken back before it was sent: the file held what the server has, and A had not heard of B's. */
+const doesTheSameThenSplits = async (w: Win) => {
+  const above = chapterPath(w.book, chaptersIn(w)[0]);
+  await merges(w);
+  assert.equal(readText(fileOf(w.d, above)), w.run.gone.heard.text('server', above), 'the file is the server\'s, by chance');
+  assert.equal(await undo(w), 'merge');
+  await splits0(w);
+};
+test('Unheard-Change-Not-Counted: a device that made the same change itself, unsent, has not heard of the other\'s', limit, async () => {
+  const out = await played(unheard({ does: mergesAndSends, mine: doesTheSameThenSplits, heard: false }), null);
+  assert.deepEqual(out.classes, [], out.said);
+  assert.ok(out.limits.includes(SPLIT), out.limits.join());
+});
+test('twin: it had heard of the merge: clean, and a word doubled there fails', limit, async () => {
+  await clean(unheard({ does: mergesAndSends, mine: splits0, heard: true }), null);
+  let word = '';
+  const out = await doubled(() => word, unheard({ does: mergesAndSends, mine: async (w) => { word = wordOf(w, 0); await splits0(w); }, heard: true, then: (w) => plants(w.run, pages(w)[0], word) }));
+  assert.deepEqual(out.limits, []);
+});
+
 /** Puts a word on the page `p` once more, as a fault would: no writer did it. */
 async function plants(run: Run, p: string, word: string): Promise<void> {
   const { A } = run.world.devices;
