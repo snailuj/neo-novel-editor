@@ -8,7 +8,8 @@
 // - Ops-Retry-Applies-Once: an op sent again with the same Idempotency-Key, even after the
 //   server restarts, is not applied again and answers what it answered first.
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -324,6 +325,86 @@ test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothin
   const [librarian] = commits(h.repo);
   assert.deepEqual(librarian.files, [`library/${OURS}`]);
   assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), 'Librarian');
+});
+
+// Rule: Ops-Refuse-A-Stopped-Clone: while a rebase, merge, cherry-pick or revert is stopped in
+// the clone, every op answers as a device's save does, 503 rebase_in_progress, reads no page,
+// writes nothing and keeps no answer; once it is ended, the same ops under the same keys run.
+// The server's own pull is no such stop: an op sent during one waits for it.
+const STOPS = ['rebase', 'merge', 'cherry-pick', 'revert'] as const;
+/** Stops `operation` on a conflict in THEIRS, with git itself and behind the server's back; the function returned aborts it. */
+function stopOn(h: ReturnType<typeof tempHoard>, operation: (typeof STOPS)[number]): () => void {
+  const file = path.join(h.repo, 'library', THEIRS);
+  const commit = (text: string) => { writeFileSync(file, text); git(h.repo, 'commit', '-q', '-a', '-m', text); };
+  const main = git(h.repo, 'symbolic-ref', '--short', 'HEAD').trim();
+  git(h.repo, 'checkout', '-q', '-b', 'side');
+  commit('side');
+  git(h.repo, 'checkout', '-q', main);
+  commit('between');
+  commit('main');
+  assert.throws(() => execFileSync('git', [operation, operation === 'revert' ? 'HEAD~1' : 'side'], { cwd: h.repo, stdio: 'pipe' }));
+  assert.match(readFileSync(file, 'utf8'), /^<<<<<<< /m, `the baseline: the ${operation} stopped on a conflict`);
+  return () => { git(h.repo, operation, '--abort'); };
+}
+
+for (const operation of STOPS) {
+  test(`Ops-Refuse-A-Stopped-Clone: every op is refused while a ${operation} is stopped, and runs under its key once that is aborted`, async (t) => {
+    const { h, lib, library, op } = await started(t);
+    const channels = (await openOps(library, { log: () => {}, state: tempDir(t, 'neo-keys-') })).channels;
+    const edit = { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' };
+    const mark = { page: OURS, kind: 'comment', anchor: { exact: 'quay', prefix: 'The ', suffix: ' is old.', pIdx: 0, off: 4 }, body: 'Which quay?' };
+    const abort = stopOn(h, operation);
+    const [seq, head, disk] = [library.tree.currentSeq(), git(h.repo, 'rev-parse', 'HEAD'), filesUnder(lib).map((f) => readFileSync(path.join(lib, f), 'utf8'))];
+    const save = await library.tree.put(OURS, Buffer.from('typed'), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }).catch((err: unknown) => err as { code: string; status: number; message: string });
+    assert.ok('code' in save && channels.length > 20, 'the baseline: a device\'s save is refused');
+    for (const [channel, payload, key] of [...channels.map((c) => [c, null, undefined] as const), ['pages.edit', edit, 'edit-1'] as const, ['marks.add', mark, 'mark-1'] as const]) {
+      const { status, json } = await op(channel, payload, key);
+      assert.deepEqual([channel, status, json.code, json.message], [channel, save.status, save.code, save.message]);
+    }
+    assert.deepEqual(filesUnder(lib).map((f) => readFileSync(path.join(lib, f), 'utf8')), disk, 'no file changed');
+    assert.deepEqual([library.tree.currentSeq(), git(h.repo, 'rev-parse', 'HEAD')], [seq, head], 'nothing was counted or committed');
+
+    abort();
+    for (const [channel, payload, key] of [['pages.edit', edit, 'edit-1'], ['marks.add', mark, 'mark-1']] as const) {
+      const ran = await op(channel, payload, key);
+      assert.deepEqual([ran.status, ran.json.replayed], [200, undefined], JSON.stringify(ran.json));
+    }
+    assert.equal(readFileSync(path.join(lib, OURS), 'utf8'), AFTER);
+  });
+}
+
+test('Ops-Refuse-A-Stopped-Clone: an edit whose commit meets a merge that stopped meanwhile answers 503, not a server fault', async (t) => {
+  const { h, library, op } = await started(t);
+  const put = library.tree.put.bind(library.tree);
+  let sent = false;
+  library.tree.put = async (...args) => {
+    const done = await put(...args);
+    if (!sent) writeFileSync(path.join(h.repo, '.git', 'MERGE_HEAD'), git(h.repo, 'rev-parse', 'HEAD'));
+    sent = true;
+    return done;
+  };
+  const { status, json } = await op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' }, 'edit-1');
+  assert.ok(sent, 'the baseline: the merge stopped after the edit was written');
+  assert.deepEqual([status, json.code], [503, 'rebase_in_progress']);
+});
+
+test('Ops-Refuse-A-Stopped-Clone: an op sent during the server\'s own pull waits for it and runs', async (t) => {
+  const { h, library, op } = await started(t);
+  let end!: () => void;
+  const rebase = path.join(h.repo, '.git', 'rebase-merge');
+  const pull = library.tree.exclusive(async () => {
+    mkdirSync(rebase);
+    await new Promise<void>((resolve) => { end = resolve; });
+    rmSync(rebase, { recursive: true });
+  });
+  while (!existsSync(rebase)) await new Promise((resolve) => setImmediate(resolve));
+  let answered = false;
+  const read = op('pages.read', { id: OURS }).then((r) => { answered = true; return r; });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(answered, false, 'the baseline: the read waits');
+  end();
+  await pull;
+  assert.equal((await read).json.result?.html, BEFORE);
 });
 
 test('Keys-Keep-Final-Answers: a page save refused as stale is not kept, so its retry under the key saves once the page is back', async (t) => {

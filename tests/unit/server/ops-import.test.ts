@@ -10,7 +10,7 @@
 //   Ripple's cursor first, so the next run makes jobs for the imported pages.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -20,7 +20,7 @@ import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
-import { filesUnder, opDone, stuckAfter } from './ops-support.ts';
+import { filesUnder, opDone, stopMerge, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const write = (file: string, text: string) => {
@@ -481,27 +481,16 @@ test('One-Key-One-Op: a key a short op used cannot start a long op, nor the othe
   assert.deepEqual([short.status, short.json.code], [422, 'key_reused']);
 });
 
-// Rule Long-Op-Key-Runs-Again-When-It-Can-Pass, for a merge stopped by hand in the clone: git
-// refuses the import's commit, and the import finishes under its key once the merge is gone.
-test('Long-Op-Key-Runs-Again-When-It-Can-Pass: an import a stopped merge refuses finishes under its key once the merge is gone', async (t) => {
-  const clean = await started(t);
-  assert.equal((await importAll(clean)).status, 200);
-  assert.equal((await clean.op('ripple.run', {})).status, 200);
+// Rule Long-Op-Key-Runs-Again-When-It-Can-Pass, for a merge stopped by hand in the clone: the
+// import is refused before a job starts, and runs under its key once the merge is gone.
+test('Long-Op-Key-Runs-Again-When-It-Can-Pass: an import a stopped merge refuses runs under its key once the merge is gone', async (t) => {
   const s = await started(t);
-  const mergeHead = path.join(s.h.repo, '.git', 'MERGE_HEAD');
-  writeFileSync(mergeHead, `${git(s.h.repo, 'rev-parse', 'HEAD').trim()}\n`);
-  const head = git(s.h.repo, 'rev-parse', 'HEAD');
+  const lift = stopMerge(s.h.repo);
   const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
-  const first = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
-  const refused = await jobEnd(s, first.json.job.id);
-  assert.deepEqual([refused.state, refused.error?.code], ['failed', 'import_stopped'], JSON.stringify(refused));
-  assert.match(refused.error.message, /A merge is in progress/);
-  assert.equal(git(s.h.repo, 'rev-parse', 'HEAD'), head, 'nothing was committed');
-  assert.equal(git(s.h.repo, 'diff', '--cached', '--name-only'), '', 'and nothing was staged into the merge');
-  rmSync(mergeHead);
+  const refused = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+  lift();
   const again = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
-  assert.notEqual(again.json.job.id, first.json.job.id, 'the key runs the import again');
+  assert.deepEqual([again.status, again.json.replayed], [202, undefined], JSON.stringify(again.json));
   assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
-  assert.equal((await s.op('ripple.run', {})).status, 200);
-  assert.deepEqual(footprint(s.lib, s.h.repo), footprint(clean.lib, clean.h.repo));
 });

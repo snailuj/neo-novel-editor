@@ -99,26 +99,34 @@ function identityEnv(who: Who, options: CommitOptions): Record<string, string> {
   };
 }
 
-const STOPPED = [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const;
+/** What git keeps in its folder while an operation that writes a commit is stopped, or made and not yet committed. */
+const UNCOMMITTED = [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const;
+/** A rebase comes first: it goes on after a cherry-pick made while it is stopped. */
+const STOPPED = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ...UNCOMMITTED] as const;
+type Operation = (typeof STOPPED)[number][1];
 
-/** What is stopped or not yet committed in the work tree. Read from disk: a commit that finds nothing runs no extra git. */
-function inProgress(top: string): (typeof STOPPED)[number][1] | undefined {
+/** Read from disk, so it runs no git. A state that cannot be read throws: it never counts as none. */
+function find(top: string, states: readonly (readonly [string, Operation])[]): Operation | undefined {
   const dotGit = path.join(top, '.git');
   // in a linked work tree .git is a file that names the folder
   const linked = statSync(dotGit, { throwIfNoEntry: false })?.isFile();
   const dir = linked ? path.resolve(top, readFileSync(dotGit, 'utf8').replace(/^gitdir:/, '').trim()) : dotGit;
-  return STOPPED.find(([file]) => existsSync(path.join(dir, file)))?.[1];
+  return states.find(([name]) => statSync(path.join(dir, name), { throwIfNoEntry: false }) !== undefined)?.[1];
 }
+
+/** The rebase, merge, cherry-pick or revert that is stopped in a work tree, whose files may hold conflict markers until it ends. */
+export const stoppedOperation = (top: string): Operation | undefined => find(top, STOPPED);
 
 /**
  * Whether the commit must take all that is staged: git commits a merge or a cherry-pick whole
  * or not at all. Throws where that would take in more than was asked for: files outside a
  * library that is a folder of a larger repository, or beside the paths named. It is asked
  * before anything is staged, because aborting the operation puts what is staged back to HEAD,
- * and the library's writes with it; so a revert is refused in a larger repository too.
+ * and the library's writes with it; so a revert is refused in a larger repository too. A
+ * rebase is left out: git makes a partial commit during one, and history.ts refuses it.
  */
 function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | undefined): boolean {
-  const operation = inProgress(top);
+  const operation = find(top, UNCOMMITTED);
   if (!operation) return false;
   const whole = operation !== 'revert';
   if (prefix !== '' || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
