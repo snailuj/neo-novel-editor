@@ -385,9 +385,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           return answer(current as string);
         }
         const given = { bytes, version: sent };
-        if (saveId !== undefined && isMarksPath(p) && current !== sent) {
+        // Not for a marks file the device makes, whose page may be on its way still: a library that
+        // comes to an empty server brings its answered cards with it.
+        if (saveId !== undefined && isMarksPath(p) && base !== null && current !== sent) {
           const page = async (at: string) => (index.get(at)?.version == null ? null : readLocked(at));
-          const kept = await keepUnread(p, bytes, base === null ? null : await git.readBlob(base), page);
+          const kept = await keepUnread(p, bytes, await git.readBlob(base), page);
           if (kept !== bytes) {
             Object.assign(given, { bytes: kept, version: await git.hashBytes(kept) });
             log('info', 'marks.kept_open', { path: p, id: saveId, sent, taken: given.version, note: 'a card was closed over a page the server does not have' });

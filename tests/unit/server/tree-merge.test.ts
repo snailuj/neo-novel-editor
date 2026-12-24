@@ -182,6 +182,16 @@ test('a card closed because the page reads as it asks stays open until the serve
   await tree.close();
 });
 
+test('a library that comes to an empty server keeps its closed cards closed, whichever file lands first', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await twoSides(h, 'book-b2/chapters/c1.html');
+  const card = newMark({ id: 'm-older1', kind: 'substitution', anchor: { exact: 'One.', prefix: '', suffix: '\nTwo.', pIdx: 0, off: 0, commit: null }, proposed: 'One, mine.', who: 'author', at: '2026-12-04T00:00:00.000Z' });
+  const closed = transition({ ...card, swap: { page: ['<p>One.</p>'], card: ['<p>One, mine.</p>'] } }, 'accepted', 'author', '2026-12-04T00:00:00.000Z', 'c1');
+  const r = await tree.put(MARKS, Buffer.from(JSON.stringify({ version: 1, marks: [closed] })), { ...NEW, device: 'laptop', saveId: 'first' });
+  assert.deepEqual([r.merged, marksOnDisk(h)[0].state], [undefined, 'accepted']);
+  await tree.close();
+});
+
 test('an answer from another device and the words typed meanwhile are both kept, whichever saves land first', async (t) => {
   const line = (two: string, ...more: string[]) => [`One is here.`, two, 'Three ends.', ...more].map((x) => `<p>${x}</p>`).join('');
   for (const state of ['accepted', 'rejected'] as const) {
