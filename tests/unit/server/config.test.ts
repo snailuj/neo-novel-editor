@@ -17,7 +17,7 @@ const refuses = (p: Promise<unknown>, pattern: RegExp) => assert.rejects(p, (e: 
 test('flags, environment and defaults combine, with flags winning over the environment', async (t) => {
   const h = tempHoard(t);
   const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_PORT: '9000', NEO_SERVER_HOST: '100.64.0.5' };
-  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', web: BUILT });
+  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', web: BUILT, allowHosts: [] });
   const flags = await parseConfig(['--port', '9100', '--library', 'shelf/', '--host', '127.0.0.2', '--repo', h.repo, '--state', h.state], { NEO_SERVER_PORT: '1' });
   assert.deepEqual([flags.port, flags.library, flags.host], [9100, 'shelf', '127.0.0.2']);
   const defaults = await parseConfig([], { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state });
@@ -72,4 +72,14 @@ test('the page folder is --web, then NEO_SERVER_WEB, then web/www beside the cod
   assert.equal((await parseConfig([], base)).web, BUILT);
   assert.equal((await parseConfig([], { ...base, NEO_SERVER_WEB: path.join(h.root, 'env') })).web, path.join(h.root, 'env'));
   assert.equal((await parseConfig(['--web', 'built/page'], { ...base, NEO_SERVER_WEB: path.join(h.root, 'env') })).web, path.resolve('built/page'));
+});
+
+test('the other names the server answers to are every --allow-host, else NEO_SERVER_ALLOW_HOSTS, as comma lists', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state };
+  const env = { ...base, NEO_SERVER_ALLOW_HOSTS: ' Books.Example.org ,, shelf.example.org,' };
+  assert.deepEqual((await parseConfig([], env)).allowHosts, ['books.example.org', 'shelf.example.org']);
+  assert.deepEqual((await parseConfig(['--allow-host', 'a.example', '--allow-host', 'B.example,c.example'], env)).allowHosts, ['a.example', 'b.example', 'c.example']);
+  // a name that could never match a Host is refused instead of kept
+  for (const name of ['books.example.org:8417', 'http://books.example.org', 'two words']) await refuses(parseConfig(['--allow-host', name], base), /bare names/);
 });

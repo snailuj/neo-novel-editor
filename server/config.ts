@@ -9,7 +9,7 @@ import { isWorkTree, topLevel } from './git.ts';
 import { checkPath } from './paths.ts';
 import { assertOutsideRepo } from './state.ts';
 
-export interface Config { repo: string; library: string; host: string; port: number; state: string; uv: string; web: string }
+export interface Config { repo: string; library: string; host: string; port: number; state: string; uv: string; web: string; allowHosts: string[] }
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -47,6 +47,14 @@ function libraryName(name: string): string {
   }
 }
 
+/** The names of comma lists, lowercased. One with a port or a scheme could never match a Host. */
+function hostNames(flagged: readonly string[] | undefined, fromEnv = ''): string[] {
+  const names = (flagged ?? [fromEnv]).flatMap((list) => list.split(',')).map((name) => name.trim().toLowerCase()).filter(Boolean);
+  const bad = names.find((name) => !/^[a-z0-9._-]+$/.test(name));
+  if (bad !== undefined) throw new ConfigError(`--allow-host takes bare names, without a port or a scheme, not ${JSON.stringify(bad)}`);
+  return names;
+}
+
 /** The clone must be a git work tree, and the state folder must lie outside it. */
 async function checkFolders(repo: string, state: string): Promise<void> {
   if (!(await stat(repo).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`repo ${repo} does not exist`);
@@ -64,7 +72,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
     flags = parseArgs({
       args: [...argv],
       options: {
-        repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' },
+        repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
       },
       strict: true,
     }).values;
@@ -81,5 +89,6 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const state = path.resolve(stateArg);
   await checkFolders(repo, state);
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
-  return { repo, library, host, port, state, web, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv' };
+  const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
+  return { repo, library, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv' };
 }

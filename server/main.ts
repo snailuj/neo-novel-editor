@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const tree = await openTree({ repo: config.repo, library: config.library, state: config.state, log });
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
   const web = await openWeb(config.web, log);
-  const server = createServer(tree, { log, hoard, web });
+  const server = createServer(tree, { log, hoard, web, guard: { bindHost: config.host, allowHosts: config.allowHosts } });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);

@@ -1,14 +1,12 @@
 // Rule: the server answers a page request only with a file it indexed in the built folder when
 // it started, and it never turns a request path into a path on disk.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { tempHoard, type Hoard } from './hoard.ts';
-import { startServer } from './support.ts';
+import { launch, startServer } from './support.ts';
 
 /** A made-up build, with a file beside it that no request may reach. */
 function build(hoard: Hoard, files: Record<string, string | Buffer>): string {
@@ -162,25 +160,8 @@ test('a page allows its own inline scripts by their hashes and no others, and on
   assert.equal((await client.call('GET', '/a.js')).headers['content-security-policy'], undefined);
 });
 
-const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
-
-/** The real entry point on a free port; resolves with its address once it listens. */
-async function launch(t: { after(fn: () => void): void }, args: string[]): Promise<string> {
-  const child = spawn(process.execPath, [MAIN, '--port', '0', ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(() => { child.kill('SIGKILL'); });
-  let out = '';
-  return new Promise((resolve, reject) => {
-    child.stdout.on('data', (chunk: Buffer) => {
-      out += chunk.toString('utf8');
-      const line = out.split('\n').slice(0, -1).map((l) => JSON.parse(l)).find((l) => l.msg === 'listening');
-      if (line) resolve(`http://127.0.0.1:${line.address.port}`);
-    });
-    child.once('exit', (code) => reject(new Error(`the server stopped with ${code}: ${out}`)));
-  });
-}
-
 test('the started server serves the folder named by --web', async (t) => {
   const h = tempHoard(t);
-  const url = await launch(t, ['--repo', h.repo, '--state', h.state, '--web', build(h, PAGES)]);
-  assert.equal(await (await fetch(`${url}/`)).text(), '<p>shelf</p>');
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--web', build(h, PAGES)]);
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), '<p>shelf</p>');
 });

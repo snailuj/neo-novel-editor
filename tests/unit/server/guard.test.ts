@@ -5,10 +5,11 @@ import { existsSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:net';
 import path from 'node:path';
+import { request } from 'node:http';
 import { test } from 'node:test';
 import { refusal, type GuardOptions } from '../../../server/guard.ts';
 import { tempHoard } from './hoard.ts';
-import { startServer } from './support.ts';
+import { launch, startServer } from './support.ts';
 
 type Headers = Record<string, string>;
 type Case = [note: string, expected: string | null, headers: Headers, extra?: { method?: string; toPage?: boolean } & GuardOptions];
@@ -114,4 +115,17 @@ test('through the server a refused request changes nothing, and the same request
 
   assert.equal((await move({ Origin: `http://${here}` })).status, 200);
   assert.equal(tree.currentSeq(), before + 1);
+});
+
+/** fetch writes the Host itself, so this asks with node:http. */
+function statusAs(port: number, host: string): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path: '/v1/state', headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+  });
+}
+
+test('the started server answers to the names it was given, and to no other of the kind', async (t) => {
+  const h = tempHoard(t);
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', 'books.example.org']);
+  assert.deepEqual([await statusAs(port, 'books.example.org'), await statusAs(port, 'other.example.org')], [200, 421]);
 });

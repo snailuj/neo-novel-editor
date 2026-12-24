@@ -1,6 +1,8 @@
 // Shared by the server's tests: a started server and a tiny HTTP client.
+import { spawn } from 'node:child_process';
 import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { openHoardTools, type HoardTools, type HoardToolsOptions } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
 import { openWeb } from '../../../server/web.ts';
@@ -69,4 +71,21 @@ export async function startServer(t: Cleanup, hoard: Hoard, options: StartOption
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tools?.close(); await tree.close(); });
   return { tree, client: clientFor(server), server, lines, tools };
+}
+
+const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
+
+/** The real entry point on a free loopback port; resolves with its port once it listens. */
+export function launch(t: Cleanup, args: string[]): Promise<number> {
+  const child = spawn(process.execPath, [MAIN, '--port', '0', ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { child.kill('SIGKILL'); });
+  let out = '';
+  return new Promise((resolve, reject) => {
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+      const line = out.split('\n').slice(0, -1).map((l) => JSON.parse(l)).find((l) => l.msg === 'listening');
+      if (line) resolve(line.address.port);
+    });
+    child.once('exit', (code) => reject(new Error(`the server stopped with ${code}: ${out}`)));
+  });
 }
