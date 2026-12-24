@@ -13,6 +13,10 @@ export interface Aim {
   count: number;
 }
 
+/** Letters of a neighbour that must read as they did, and of a run with no such neighbour that stands once on the page. */
+const ONE_SIDE = 8;
+const ALONE = 40;
+
 /** Where the page has these paragraphs in a row. */
 function runs(page: readonly string[], list: readonly string[]): number[] {
   const out: number[] = [];
@@ -49,7 +53,16 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
     const others = next !== '' && card.join('\n').slice(0, next.length) === next.slice(0, card.join('\n').length);
     return { how: !others && card.every((t, k) => page[at + k] === t) ? 'done' : 'same', at, count: 0 };
   }
-  const same = best(runs(page, was), was.length);
+  // A short line reads the same in many places, so what stands around it must say that this is the one: a neighbour still as it was, or there being no other as long.
+  const places = runs(page, was);
+  const isTheOne = (at: number) => {
+    const [p, s] = around(at, was.length);
+    const [prefix, suffix] = [letters(anchor.prefix), letters(anchor.suffix)];
+    const before = prefix === '' ? at === 0 : p >= Math.min(ONE_SIDE, prefix.length);
+    const after = suffix === '' ? at + was.length === page.length : s >= Math.min(ONE_SIDE, suffix.length);
+    return before || after || (places.length === 1 && was.join('').length >= ALONE);
+  };
+  const same = best(places.filter(isTheOne), was.length);
   if (same !== undefined) return { how: 'same', at: same, count: was.length };
   // The card's own words count as in the page only where they were asked for: elsewhere they may be others' words that read the same.
   const there = runs(page, card).filter((at) => {
@@ -59,6 +72,44 @@ export function aim(page: readonly string[], { anchor, swap }: SwapMark): Aim | 
   });
   const done = best(there, card.length);
   return done === undefined ? null : { how: 'done', at: done, count: card.length };
+}
+
+export const isSwap = <M extends Mark>(mark: M): mark is M & SwapMark => mark.swap !== undefined;
+
+const BLOCK_IDS = /(\sdata-(?:block|alias)=)"([^"]*)"/g;
+const idsOf = (html: string) => [...html.matchAll(BLOCK_IDS)].flatMap((m) => m[2].split(/\s+/)).filter(Boolean);
+
+/** Paragraphs without the block ids the rest of the page has: an id names one paragraph. */
+function withoutTaken(paragraphs: readonly string[], rest: string): string[] {
+  const taken = new Set(idsOf(rest));
+  return paragraphs.map((p) => p.replace(/^<p[^>]*>/i, (open) => open.replace(BLOCK_IDS, (_all, attr: string, ids: string) => {
+    const free = ids.split(/\s+/).filter((id) => id && !taken.has(id));
+    for (const id of free) taken.add(id);
+    return free.length > 0 ? `${attr}"${free.join(' ')}"` : '';
+  })));
+}
+
+const P = /<p(?:\s[^>]*)?>[\s\S]*?<\/p>/gi;
+
+/**
+ * A page file's HTML with the card's paragraphs in place of the ones they replace, every
+ * other byte kept, or null where the page does not have those in a row. With `atEnd` they go
+ * in after the last paragraph, and none go.
+ */
+export function swapIn(html: string, mark: SwapMark, atEnd = false): string | null {
+  const all = [...html.matchAll(P)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  const found = atEnd ? { how: 'same', at: all.length, count: 0 } : aim(all.map((p) => letters(html.slice(p.start, p.end))), mark);
+  if (found?.how !== 'same') return null;
+  const gone = all.slice(found.at, found.at + found.count);
+  const between = (i: number) => (all[i] && all[i + 1] ? html.slice(all[i].end, all[i + 1].start) : '');
+  for (let i = found.at; i < found.at + found.count - 1; i += 1) if (between(i).trim() !== '') return null;
+  const gap = /^\s*$/.test(between(0)) ? between(0) : ''; // what the file has between two paragraphs, such as a new line
+  const card = withoutTaken(mark.swap.card, gone.length > 0 ? html.slice(0, gone[0].start) + html.slice(gone.at(-1)!.end) : html);
+  const put = (from: number, to: number, text: string) => html.slice(0, from) + text + html.slice(to);
+  if (gone.length > 0 && card.length > 0) return put(gone[0].start, gone.at(-1)!.end, card.join(gap));
+  if (gone.length > 0) return put(gone[0].start, gone.at(-1)!.end + (/^\s*/.exec(html.slice(gone.at(-1)!.end))![0].length), '');
+  if (found.at > 0) return put(all[found.at - 1].end, all[found.at - 1].end, card.map((p) => gap + p).join(''));
+  return all.length > 0 ? put(all[0].start, all[0].start, card.map((p) => p + gap).join('')) : `${html}${card.join('')}`;
 }
 
 /** The page's paragraphs once the card's stand there. */

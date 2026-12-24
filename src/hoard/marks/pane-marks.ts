@@ -18,6 +18,7 @@
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
 import type { Settled } from '../../librarian/typed-marks.ts';
+import { letters } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -25,9 +26,10 @@ import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
-import { anchorAt, anchorPoint } from './anchor.ts';
+import { anchorAt, anchorPoint, locate } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
+import { aim, isSwap, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
@@ -178,6 +180,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     root.classList.toggle('resolved', closed);
     root.classList.toggle('waiting', isSuggestion(mark.kind) && !closed);
     root.append(el('div', 's-ch hoard-quote', `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : mark.state === 'flagged' ? ' · flagged' : ''}`));
+    root.append(el('p', 'hoard-note', flow.cardNote(mark, page!.id)));
     const thread = el('div', 'hoard-thread');
     for (const entry of mark.thread) {
       const p = el('p', 'hoard-entry');
@@ -231,7 +234,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   };
 
   const redraw = () => {
-    drawn = page ? drawChapter(page.id, marks, paragraphs()) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: () => lines().map((line) => letters(line.innerHTML)) }) : null;
     paint();
     render();
   };
@@ -314,7 +317,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   const edit = (id: string, before: string, after: string, as: 'librarian' | 'author') => neo.invoke('pages.edit', { page: id, before, after, as }) as Promise<Written>;
 
   // The page written with one change, as whose it is; resolves with why not, or null.
-  async function write(id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author'): Promise<string | null> {
+  const write = (id: string, at: Spot, expected: string, text: string, as: 'librarian' | 'author') => rewrite(id, (html) => editPage(html, at, expected, text), as);
+  async function rewrite(id: string, change: (html: string) => string | null, as: 'librarian' | 'author'): Promise<string | null> {
     // what is being typed in a note goes first, so the change is made to the note as it stands
     const was = page?.html;
     await notes.flush();
@@ -323,7 +327,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (why) return why;
     const shown = page!;
     if (shown.id !== id) return 'another page is shown';
-    const after = editPage(shown.html, at, expected, text);
+    const after = change(shown.html);
     if (after === null) return REFUSED.words;
     const written = await edit(id, shown.html, after, as);
     if (written.ok || written.reason === 'stale') await pane.reload();
@@ -428,7 +432,18 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     marksOf: (id) => (page?.id === id ? marks : []),
     isLibrarians: (id) => librarians.has(id),
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
-    applyAsWriter: (id, at, expected, text) => write(id, at, expected, text, 'author'),
+    stands: (id, mark) => {
+      if (page?.id !== id) return null;
+      if (isSwap(mark)) return aim(lines().map((line) => letters(line.innerHTML)), mark)?.how ?? null;
+      return locate(paragraphs(), mark.anchor) ? 'same' : null;
+    },
+    addsAt: 'at the end of the page',
+    applyAsWriter: async (id, mark) => {
+      if (isSwap(mark)) return rewrite(id, (html) => swapIn(html, mark), 'author');
+      const at = locate(paragraphs(), mark.anchor);
+      return at ? write(id, at, mark.anchor.exact, mark.proposed ?? '', 'author') : REFUSED.words!;
+    },
+    add: async (id, mark) => (isSwap(mark) ? rewrite(id, (html) => swapIn(html, mark, true), 'author') : REFUSED.words!),
     fresh: load,
     settle: (id, answer) => {
       if (page?.id !== id) return;

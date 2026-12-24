@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "The writer changes a mark's state from the window, version 1: resolves or reopens a comment or highlight, or accepts or withdraws (rejected) a suggestion, or opens one again whose change they undid. Flagging is the librarian's (hoard-review-verdict-v1). The mark's life decides which changes are allowed.",
+  "description": "The writer changes a mark's state from the window, version 1: resolves or reopens a comment or highlight, or accepts or withdraws (rejected) a suggestion, or opens an answered one again. Flagging is the librarian's (hoard-review-verdict-v1). The mark's life decides which changes are allowed.",
   "type": "object",
   "additionalProperties": false,
   "oneOf": [
@@ -50,6 +50,16 @@
         },
         "proposed": {
           "type": "string"
+        },
+        "swap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["page", "card"],
+          "properties": {
+            "page": { "type": "array", "items": { "type": "string" } },
+            "card": { "type": "array", "items": { "type": "string" } },
+            "after": { "oneOf": [{ "type": "string" }, { "type": "null" }] }
+          }
         }
       }
     }

@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   caretAt, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, paneSettled, readMarks, selectIn, VELL,
 } from '../support/pane-page.mjs';
+import { mergeHtml } from '../../server/merge/html.ts';
+import { addSuggestions } from '../../server/merge/marks.ts';
 
 // The wiki pane edits and marks a stored page (wiki/Vell.html) beside another book. Rules:
 // a change is made on a copy of the page and only its paragraph's bytes change; on the
@@ -94,6 +96,61 @@ test('a refused change leaves the page as it was', async () => {
     expect(pageFile(library)).toBe(bad);
     expect(pageAuthors(library)).not.toContain('Librarian');
     await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces west.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+// Rule: a clash of whole paragraphs is accepted into the page's file with its formatting,
+// every other byte kept; a page that no longer reads as the card shows is left alone, and
+// the card's paragraphs can be added at its end; a card answered can be opened again.
+test('a clash on a page is accepted whole, opened again, and added where the page has changed', async () => {
+  const page0 = (first, second) => `<p data-block="b1">${first}</p><p data-block="b2">${second}</p><p data-block="b3">Tom&#39;s  boat.</p>\n`;
+  const server = page0('The harbour of Vell faces east.', 'Its keeper rows at noon.');
+  const merged = mergeHtml(
+    Buffer.from(page0('The harbour of Vell faces west.', 'Its keeper rows at dawn.')),
+    Buffer.from(server),
+    Buffer.from(page0('The harbour of <i>Vell</i> faces south.', 'Its keeper rows at dusk &amp; dawn.')),
+  );
+  const made = addSuggestions(null, merged, { path: VELL, id: 'save-1', device: 'laptop', head: null, at: '2026-12-23T09:00:00.000Z' });
+  const { fixture, page, library } = await pageBeside(merged.bytes.toString(), { extra: { '.neo/marks/wiki/Vell.html.json': made.bytes.toString() } });
+  try {
+    const marks = readMarks(library);
+    expect(marks).toHaveLength(2);
+    expect(pageFile(library)).toBe(server);
+    const card = (i) => page.locator(`.hoard-pane-marks .hoard-mark[data-mark="${marks[i].id}"]`);
+    const press = (i, name) => card(i).getByRole('button', { name, exact: true }).click({ force: true });
+    const stateOf = (i) => readMarks(library).find((m) => m.id === marks[i].id).state;
+
+    await press(0, 'Accept');
+    const first = server.replace('The harbour of Vell faces east.', 'The harbour of <i>Vell</i> faces south.');
+    await expect.poll(() => stateOf(0)).toBe('accepted');
+    expect(pageFile(library)).toBe(first);
+    await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces south.');
+    await expect(card(0).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+
+    // open again: the page has the card's words, so there is only the card to close
+    await press(0, 'Open again');
+    await expect.poll(() => stateOf(0)).toBe('open');
+    await expect(card(0)).toContainText('The page reads like this already.');
+    await press(0, 'Close card');
+    await expect.poll(() => stateOf(0)).toBe('accepted');
+    expect(pageFile(library)).toBe(first);
+
+    // the writer rewrites the second paragraph, so the other card replaces nothing
+    await caretAt(page, 'Its keeper rows at noon.');
+    await page.keyboard.type(' Or later.');
+    await expect.poll(() => pageFile(library), { timeout: 10_000 }).toContain('at noon. Or later.');
+    const typed = pageFile(library);
+    await expect(card(1)).toContainText('has changed or is no longer there');
+    await expect(card(1).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+    await press(1, 'Add as new paragraph');
+    await expect.poll(() => stateOf(1)).toBe('accepted');
+    const after = pageFile(library);
+    expect(after.startsWith(typed.trimEnd())).toBe(true);
+    await expect(page.locator(LINES)).toHaveText(['The harbour of Vell faces south.', 'Its keeper rows at noon. Or later.', "Tom's  boat.", 'Its keeper rows at dusk & dawn.']);
+    const ids = [...after.matchAll(/data-block="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size, 'no block id twice').toBe(ids.length);
   } finally {
     await fixture.close();
   }

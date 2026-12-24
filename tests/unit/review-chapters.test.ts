@@ -1,98 +1,104 @@
-// Rules for the Accept and Reject of a chapter's suggestions, over a stub of the host:
-// - Accept-Once: however often Accept is pressed, the change is made once, and a card
-//   whose change is on the page can always be closed;
-// - Only-What-Differs: the words a suggestion leaves alone are not rewritten;
-// - Card-Follows-The-Page: an accepted change that an undo takes out of the page opens its
-//   card again, and a redo that puts it back closes it;
+// Rules for the answers to a chapter's suggestions, over a stub of the host:
+// - Only-What-Is-Shown: Accept replaces the paragraphs its card shows and nothing else, and
+//   only while the page has them letter for letter; else the card stays open;
+// - Made-Once: however often a button is pressed the change is made once, and a card whose
+//   change is on the page can always be closed;
 // - Answers-What-Was-Shown: an answer is for the words the card showed, and other words that
-//   came since stay open, with nothing of the change left on the page;
+//   came since stay open;
+// - Always-Open-Again: an answered card can be opened again, which leaves the page alone,
+//   and whatever the writer's undo did to the page the card then offers what fits it;
 // - Refusal-Keeps-The-Card: when the page is not changed the card stays open and the
 //   section says why and what to do;
 // - Home-File: a decision goes to the marks file the suggestion is in, wherever its words are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Mark, MarkState } from '../../src/generated/hoard-marks-v1.js';
+import { letters } from '../../src/hoard/html.ts';
 import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { asksSame, newMark, transition, type Asked } from '../../src/hoard/marks/model.ts';
 import type { CardAction, MarksExtension } from '../../src/hoard/marks/window.ts';
-import { narrow, reviewChapters, runs } from '../../src/hoard/review/chapters.ts';
+import { reviewChapters } from '../../src/hoard/review/chapters.ts';
 
 const at = '2026-10-15T21:00:00.000Z';
-const LINE = 'The tide came in at dusk, and Mara counted the boats.';
+const PAGE = ['The tide came in at dusk, and Mara counted the boats.', 'Yes.', 'He wrote it down in the long book.', 'Yes.', 'Nobody spoke after that.'];
+const p = (text: string) => `<p>${text}</p>`;
+const without = (...gone: number[]) => PAGE.filter((_, i) => !gone.includes(i));
 
-const suggestion = (kind: 'substitution' | 'insertion' | 'deletion', proposed?: string, off = 0, len = LINE.length) => newMark({
+/** A card of a clash, made on PAGE: `count` of its paragraphs from pIdx on for `put`; with a count of 0 `put` goes in after pIdx. */
+const swap = (pIdx: number, count: number, put: string[]): Mark => ({
+  ...newMark({
+    id: 'm-1', who: 'author', at,
+    kind: count === 0 ? 'insertion' : put.length === 0 ? 'deletion' : 'substitution',
+    anchor: count === 0 ? anchorPoint(PAGE, { pIdx, off: PAGE[pIdx].length }) : anchorAt(PAGE, { pIdx, off: 0, len: 0 }),
+    proposed: put.length === 0 ? undefined : put.map(letters).join('\n'),
+  }),
+  swap: { page: PAGE.slice(pIdx, pIdx + count).map(p), card: put.map(p), ...(count === 0 ? { after: p(PAGE[pIdx]) } : {}) },
+});
+/** A suggestion of words inside a paragraph, as an import makes them. */
+const words = (kind: 'substitution' | 'insertion' | 'deletion', proposed?: string) => newMark({
   id: 'm-1', kind, proposed, who: 'author', at,
-  anchor: kind === 'insertion' ? anchorPoint([LINE], { pIdx: 0, off }) : anchorAt([LINE], { pIdx: 0, off, len }),
+  anchor: kind === 'insertion' ? anchorPoint(PAGE, { pIdx: 0, off: 24 }) : anchorAt(PAGE, { pIdx: 0, off: 20, len: 4 }),
 });
 
-interface Setup { home?: string; words?: string; refuse?: NeoReplaceRefusal; refuseAt?: number; failState?: number; page?: string[] }
+interface Setup { home?: string; page?: string[]; caret?: number }
 
 function setup(mark: Mark, o: Setup = {}) {
   const home = o.home ?? 'c1';
-  const page: Record<string, string[]> = { c1: [...(o.page ?? [LINE])] };
+  let page: Record<string, string[]> = { c1: [...(o.page ?? PAGE)] };
   // the marks files, and what the window last read of them
   const files: Record<string, Mark[]> = { [home]: [mark] };
   let held = structuredClone(files);
   const said = { warn: '', tell: '' };
-  const sent: { channel: string; payload: Record<string, unknown> }[] = [];
-  const edits: string[] = [];
-  let [failures, relisted, calls] = [o.failState ?? 0, 0, 0];
-  let extension: MarksExtension = {};
+  const sent: Record<string, unknown>[] = [];
+  let [edits, failures, relisted] = [0, 0, 0];
+  let refuse: NeoReplaceRefusal | undefined;
   let duringState = () => {};
-  let gate: Promise<void> = Promise.resolve();
-  const listeners = new Map<string, () => unknown>();
+  let extension: MarksExtension = {};
+  const undos: string[] = [];
 
-  // the editor's undo: the page before each edit, newest last
-  const [undos, redos]: [string[], string[]] = [[], []];
-  let heard: (way: 'undo' | 'redo') => void = () => {};
-  const step = (way: 'undo' | 'redo') => {
-    const [from, to] = way === 'undo' ? [undos, redos] : [redos, undos];
-    const was = from.pop();
-    if (was === undefined) return;
-    to.push(JSON.stringify(page));
-    for (const chId of Object.keys(page)) delete page[chId];
-    Object.assign(page, JSON.parse(was));
-    heard(way);
+  const edit = (chId: string, change: (list: string[]) => string[]): NeoReplaceResult => {
+    if (refuse) return { ok: false, reason: refuse };
+    undos.push(JSON.stringify(page));
+    page[chId] = change([...page[chId]]);
+    edits += 1;
+    return { ok: true };
   };
-  const settled = () => new Promise((resolve) => { setTimeout(resolve, 5); });
-
   const neo = {
-    chapter: (chId: string) => (page[chId] ? { paragraphs: page[chId] } : null),
     book: () => ({ id: 'book-fox-1', chapterOrder: Object.keys(page) }),
-    on: (event: string, fn: () => unknown) => { listeners.set(event, fn); return () => {}; },
-    replace: async (place: NeoPlace, expected: string, text: string) => {
-      calls += 1;
-      if (o.refuse && calls === (o.refuseAt ?? 1)) return { ok: false, reason: o.refuse };
-      const was = page[place.chId][place.pIdx];
+    paragraphHTML: (chId: string) => page[chId] ?? null,
+    replace: async (place: NeoPlace, expected: string, text: string) => edit(place.chId, (list) => {
+      assert.deepEqual(Object.keys(place).sort(), ['chId', 'len', 'off', 'pIdx'], 'the host takes a place and nothing more');
+      const was = list[place.pIdx];
       assert.equal(was.slice(place.off, place.off + place.len), expected);
-      undos.push(JSON.stringify(page));
-      page[place.chId][place.pIdx] = was.slice(0, place.off) + text + was.slice(place.off + place.len);
-      edits.push(`${place.chId}: ${expected} > ${text}`);
-      return { ok: true };
-    },
+      return list.toSpliced(place.pIdx, 1, was.slice(0, place.off) + text + was.slice(place.off + place.len));
+    }),
+    replaceParagraphs: async ({ chId, pIdx, count }: NeoParagraphs, expected: string[], put: string[]) => edit(chId, (list) => {
+      assert.deepEqual(list.slice(pIdx, pIdx + count), expected);
+      return list.toSpliced(pIdx, count, ...put.map((html) => html.slice(3, -4)));
+    }),
     invoke: async (channel: string, payload: unknown) => {
-      const p = payload as { markId: string; state: MarkState; chId: string; shown?: Asked };
-      sent.push({ channel, payload: { ...p } });
+      const q = payload as { markId: string; state: MarkState; chId: string; shown?: Asked };
+      assert.equal(channel, 'marks.state');
+      sent.push({ ...q });
       if (failures > 0) { failures -= 1; throw new Error('the disk is full'); }
-      await gate;
       duringState();
-      const now = files[p.chId].find((m) => m.id === p.markId)!;
-      if (p.shown && !asksSame(now, p.shown)) return { marks: structuredClone(files[p.chId]), changed: true };
-      files[p.chId] = files[p.chId].map((m) => (m === now ? transition(m, p.state, 'author', at) : m));
-      return { marks: structuredClone(files[p.chId]) };
+      const now = files[q.chId].find((m) => m.id === q.markId)!;
+      if (q.shown && !asksSame(now, q.shown)) return { marks: structuredClone(files[q.chId]), changed: true };
+      files[q.chId] = files[q.chId].map((m) => (m === now ? transition(m, q.state, 'author', at) : m));
+      return { marks: structuredClone(files[q.chId]) };
     },
   };
   reviewChapters(neo as never, {
-    where: () => ({ bookId: 'book-fox-1', chId: 'c1', pIdx: 0, off: 0, len: 0 }),
+    where: () => ({ bookId: 'book-fox-1', chId: 'c1', pIdx: o.caret ?? 0, off: 0, len: 0 }),
     marksOf: (chId: string) => held[chId] ?? [],
-    placeOf: () => (o.words ? { chId: o.words, pIdx: 0, off: 0, len: 0 } : null),
+    textOf: (chId: string) => ({ paragraphs: () => (page[chId] ?? []).map(letters), letters: () => (page[chId] ?? []).map(letters) }),
     settle: (chId: string, answer: { marks: Mark[] }) => { held[chId] = answer.marks; },
     look: async () => { held = structuredClone(files); },
     relist: async () => { relisted += 1; },
     tell: (text: string) => { said.tell = text; },
     warn: (text: string) => { said.warn = text; },
     extend: (x: MarksExtension) => { extension = x; },
-  }, { heard: (fn) => { heard = fn; }, again: (way) => { setTimeout(() => step(way), 0); } });
+  });
   const actions = () => extension.cardActions!(held[home][0], home) as CardAction[];
   const button = (name: string) => {
     const action = actions().find((a) => a.label === name);
@@ -100,289 +106,213 @@ function setup(mark: Mark, o: Setup = {}) {
     return action.run;
   };
   return {
-    page, files, said, sent, edits, button,
+    files, said, sent, button,
     press: (name: string) => button(name)(),
     labels: () => actions().map((a) => a.label),
+    note: () => extension.cardNote!(held[home][0], home),
+    page: () => page.c1,
+    become: (list: string[]) => { page.c1 = [...list]; },
+    edits: () => edits,
     relisted: () => relisted,
     state: () => files[home][0].state,
-    write: (chId: string, pIdx: number, text: string) => { undos.push(JSON.stringify(page)); page[chId][pIdx] = text; },
-    undo: async () => { step('undo'); await settled(); },
-    redo: async () => { step('redo'); await settled(); },
-    /** Keeps answers waiting until what it returns is called. */
-    hold: () => { let open = () => {}; gate = new Promise((resolve) => { open = resolve; }); return open; },
+    undo: () => { page = JSON.parse(undos.pop()!); },
     fail: (n: number) => { failures = n; },
+    refuse: (reason?: NeoReplaceRefusal) => { refuse = reason; },
     /** Another device's words come into the marks file: now, or while the next answer is on its way to it. */
-    grows: (proposed: string, when: 'now' | 'meanwhile' = 'now') => {
-      const grow = () => { files[home][0] = { ...files[home][0], proposed }; duringState = () => {}; };
+    grows: (mark: Mark, when: 'now' | 'meanwhile') => {
+      const grow = () => { files[home][0] = mark; duringState = () => {}; };
       if (when === 'now') grow(); else duringState = grow;
     },
-    heard: async (event: string) => { await listeners.get(event)!(); await settled(); },
   };
 }
 
-test('a waiting suggestion offers Accept and Reject; a comment and a settled suggestion offer neither', async () => {
-  const s = setup(suggestion('deletion'));
-  assert.deepEqual(s.labels(), ['Accept', 'Reject']);
-  await s.press('Reject');
-  assert.deepEqual([s.state(), s.labels(), s.page.c1, s.edits], ['rejected', [], [LINE], []]);
-  assert.match(s.said.tell, /rejected/);
-  assert.deepEqual(setup(newMark({ id: 'm-1', kind: 'comment', body: 'Hm.', anchor: anchorAt([LINE], { pIdx: 0, off: 0, len: 3 }), who: 'author', at })).labels(), []);
+test('what a card offers follows from its mark and the page', async () => {
+  const rewrite = swap(2, 1, ['He wrote <i>nothing</i> down.']);
+  const add = swap(2, 0, ['She waited.', 'He did not look up.']);
+  const cases: [string, Mark, string[], string[], RegExp][] = [
+    ['as shown', rewrite, PAGE, ['Accept', 'Reject'], /^$/],
+    ['changed', rewrite, [...PAGE.slice(0, 2), 'He wrote it down.', ...PAGE.slice(3)], ['Add as new paragraph', 'Reject'], /paragraph this would replace has changed.*nothing will be replaced.*after the paragraph your caret is in/],
+    ['gone', rewrite, without(2), ['Add as new paragraph', 'Reject'], /no longer there/],
+    ['made already', rewrite, [...PAGE.slice(0, 2), 'He wrote nothing down.', ...PAGE.slice(3)], ['Close card'], /reads like this already/],
+    ['to put in', add, PAGE, ['Accept', 'Reject'], /^$/],
+    ['to put in after one that is gone', add, without(2), ['Add as new paragraphs', 'Reject'], /would go after has changed/],
+    ['to delete', swap(2, 1, []), PAGE, ['Accept', 'Reject'], /^$/],
+    ['to delete, gone', swap(2, 1, []), without(2), ['Reject'], /would delete has changed.*nothing will be deleted\.$/],
+    ['two of them, one changed', swap(1, 2, ['x']), [...PAGE.slice(0, 2), 'y', ...PAGE.slice(3)], ['Add as new paragraph', 'Reject'], /paragraphs this would replace have changed or are/],
+    ['words in a paragraph', words('deletion'), PAGE, ['Accept', 'Reject'], /^$/],
+    ['a comment', newMark({ id: 'm-1', kind: 'comment', body: 'Hm.', anchor: anchorAt(PAGE, { pIdx: 0, off: 0, len: 3 }), who: 'author', at }), PAGE, [], /^$/],
+  ];
+  for (const [name, mark, page, labels, note] of cases) {
+    const s = setup(mark, { page });
+    assert.deepEqual(s.labels(), labels, name);
+    assert.match(s.note(), note, name);
+    for (const state of ['accepted', 'rejected'] as const) {
+      if (mark.kind === 'comment') continue;
+      const closed = setup(transition(mark, state, 'author', at), { page });
+      assert.deepEqual([closed.labels(), closed.note()], [['Open again'], ''], `${name}, ${state}`);
+    }
+  }
 });
 
-test('Only-What-Differs: accepting each kind changes the page as asked and rewrites only the words that differ', async () => {
-  const cases: [Mark, string, string][] = [
-    [suggestion('substitution', LINE.replace('dusk', 'dawn')), LINE.replace('dusk', 'dawn'), 'c1: usk > awn'],
-    [suggestion('insertion', ' She slept.', LINE.length), `${LINE} She slept.`, 'c1:  >  She slept.'],
-    [suggestion('deletion'), '', `c1: ${LINE} > `],
+test('Only-What-Is-Shown: Accept puts the card\'s paragraphs, formatting and all, in the place of those it shows', async () => {
+  const cases: [Mark, string[]][] = [
+    [swap(2, 1, ['He wrote <i>nothing</i> down.']), [...PAGE.slice(0, 2), 'He wrote <i>nothing</i> down.', ...PAGE.slice(3)]],
+    [swap(0, 3, ['One.', 'Two.']), ['One.', 'Two.', ...PAGE.slice(3)]],
+    [swap(2, 0, ['She waited.', 'He did not.']), [...PAGE.slice(0, 3), 'She waited.', 'He did not.', ...PAGE.slice(3)]],
+    [swap(3, 1, []), without(3)],
+    [words('substitution', 'dawn'), [PAGE[0].replace('dusk', 'dawn'), ...PAGE.slice(1)]],
+    [words('insertion', ' sharp'), [PAGE[0].replace('dusk', 'dusk sharp'), ...PAGE.slice(1)]],
+    [words('deletion'), [PAGE[0].replace('dusk', ''), ...PAGE.slice(1)]],
   ];
-  for (const [mark, after, edit] of cases) {
+  for (const [mark, after] of cases) {
     const s = setup(mark);
     await s.press('Accept');
-    assert.deepEqual([s.page.c1, s.edits, s.state(), s.said.warn], [[after], [edit], 'accepted', ''], mark.kind);
+    assert.deepEqual([s.page(), s.state(), s.edits(), s.said.warn], [after, 'accepted', 1, ''], mark.kind);
+    assert.match(s.said.tell, /Undo takes it off the page; Open again brings the card back/);
   }
 });
 
-test('Only-What-Differs: the narrowed change makes the same text and never cuts a character in half', () => {
-  const words = ['', 'a', 'aa', 'aba', 'a b', '\u{1F98A}', '\u{1F98B}', '\u{1F98A}\u{1F98B}', 'x\u{1F98A}y', 'x\u{1F98B}y'];
-  for (const [before, after] of words.flatMap((a) => words.map((b) => [a, b]))) {
-    const n = narrow(7, before, after);
-    const from = n.off - 7;
-    assert.equal(before.slice(from, from + n.before.length), n.before);
-    assert.equal(before.slice(0, from) + n.after + before.slice(from + n.before.length), after);
-    for (const part of [n.before, n.after]) assert.ok(part.isWellFormed(), JSON.stringify([before, after, part]));
+test('Only-What-Is-Shown: a page that changed since the card was drawn is left alone, and the card stays open', async () => {
+  const pages = { 'one letter': [...PAGE.slice(0, 1), 'Yes!', ...PAGE.slice(2)], gone: without(1), 'all gone': ['Something else.'] };
+  for (const [name, page] of Object.entries(pages)) {
+    const s = setup(swap(1, 1, ['Yes, both.']));
+    const accept = s.button('Accept');
+    s.become(page);
+    await accept();
+    assert.deepEqual([s.page(), s.state(), s.sent, s.edits()], [page, 'open', [], 0], name);
+    assert.match(s.said.warn, /nothing was replaced/, name);
   }
-  assert.deepEqual(narrow(0, 'x\u{1F98A}y', 'x\u{1F98B}y'), { off: 1, before: '\u{1F98A}', after: '\u{1F98B}' });
 });
 
-test('Only-What-Differs: a change in several places leaves the words between them alone, and joins up to the same text', () => {
-  assert.deepEqual(runs('The big boat was slow.', 'The small boat was quick.').map((r) => r.off), [4, 17]);
-  const words = ['a', 'b', ' ', '  ', 'boat', 'boats', '\u{1F98A}', '.'];
-  let seed = 7;
-  const random = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
-  const line = () => Array.from({ length: random(9) }, () => words[random(words.length)]).join('');
-  for (let i = 0; i < 2000; i += 1) {
-    const [before, after] = [line(), line()];
-    let text = before;
-    for (const run of runs(before, after).reverse()) {
-      assert.equal(text.slice(run.off, run.off + run.before.length), run.before);
-      text = text.slice(0, run.off) + run.after + text.slice(run.off + run.before.length);
+test('Only-What-Is-Shown: Add puts the words in after the caret\'s paragraph, takes none out, and does nothing once the page fits the card again', async () => {
+  const changed = [...PAGE.slice(0, 2), 'He wrote it down.', ...PAGE.slice(3)];
+  const s = setup(swap(2, 1, ['He wrote nothing.', 'Nothing at all.']), { page: changed, caret: 2 });
+  await s.press('Add as new paragraphs');
+  assert.deepEqual([s.page(), s.state()], [[...changed.slice(0, 3), 'He wrote nothing.', 'Nothing at all.', ...changed.slice(3)], 'accepted']);
+
+  const back = setup(swap(2, 1, ['He wrote nothing.']), { page: changed });
+  const add = back.button('Add as new paragraph');
+  back.become(PAGE);
+  await add();
+  assert.deepEqual([back.page(), back.state()], [PAGE, 'open']);
+  assert.match(back.said.warn, /nothing was added/);
+
+  const lost = setup(swap(2, 1, ['He wrote nothing.']), { page: changed, caret: 99 });
+  await lost.press('Add as new paragraph');
+  assert.match(lost.said.warn, /no caret.*put it in the paragraph/);
+  assert.deepEqual([lost.page(), lost.state()], [changed, 'open']);
+});
+
+test('Made-Once: when the card could not be closed it says so, and its button then only closes it', async () => {
+  for (const [mark, page, name] of [[swap(1, 1, ['Yes, both.']), PAGE, 'Accept'], [swap(1, 1, []), PAGE, 'Accept'], [swap(1, 1, ['Yes, both.']), without(1), 'Add as new paragraph'], [words('insertion', ' sharp'), PAGE, 'Accept']] as const) {
+    const s = setup(mark, { page: [...page] });
+    s.fail(2);
+    await s.press(name);
+    const after = s.page();
+    assert.match(s.said.warn, /on the page.*disk is full.*Close card/);
+    assert.deepEqual([s.labels(), s.relisted(), s.state()], [['Close card', 'Reject'], 1, 'open']);
+    assert.match(s.note(), /only the card is still open/);
+    await s.press('Close card');
+    await s.press('Close card');
+    assert.deepEqual([s.page(), s.edits(), s.state(), s.said.warn], [after, 1, 'accepted', '']);
+  }
+});
+
+test('Answers-What-Was-Shown: words that came after the card was drawn are not answered with it', async () => {
+  const more = swap(2, 1, ['He wrote nothing down.', 'And then they were gone.']);
+  const was = swap(2, 1, ['He wrote nothing down.']);
+  for (const other of [more, { ...was, swap: { ...was.swap!, card: ['<p>He wrote <i>nothing</i> down.</p>'] } }]) {
+    for (const name of ['Accept', 'Reject']) {
+      const s = setup(was);
+      const press = s.button(name);
+      s.grows(other, 'now');
+      await press();
+      assert.deepEqual([s.page(), s.state(), s.files.c1[0].swap], [PAGE, 'open', other.swap], name);
+      assert.match(s.said.warn, name === 'Accept' ? /other words.*not accepted.*Read it again/ : /other words.*not rejected.*Read it again/);
+      await s.press(name);
+      assert.deepEqual([s.state(), s.said.warn], [name === 'Accept' ? 'accepted' : 'rejected', ''], `${name}, read again`);
+
+      const late = setup(was);
+      const pressed = late.button(name);
+      late.grows(other, 'meanwhile');
+      await pressed();
+      assert.deepEqual([late.state(), late.files.c1[0].swap], ['open', other.swap], `${name}, in the last moment`);
+      assert.match(late.said.warn, name === 'Accept' ? /What it said before is on the page/ : /not rejected/);
     }
-    assert.equal(text, after);
   }
 });
 
-test('Accept-Once: when the card could not be closed, Accept again closes it and changes nothing more', async () => {
-  const s = setup(suggestion('insertion', ' She slept.', LINE.length), { failState: 2 });
+test('Answers-What-Was-Shown: a suggestion another device answered or opened meanwhile is not answered again', async () => {
+  const s = setup(swap(1, 1, ['No.']));
+  const accept = s.button('Accept');
+  s.files.c1[0] = transition(s.files.c1[0], 'rejected', 'author', at);
+  await accept();
+  assert.deepEqual([s.page(), s.state(), s.sent], [PAGE, 'rejected', []]);
+  assert.match(s.said.tell, /rejected already/);
+  const again = s.button('Open again');
+  s.files.c1[0] = transition(s.files.c1[0], 'open', 'author', at);
+  await again();
+  assert.deepEqual([s.state(), s.sent], ['open', []]);
+  assert.match(s.said.tell, /open already/);
+});
+
+test('Always-Open-Again: after an undo, a card opened again takes the change once more; without one it only closes', async () => {
+  const s = setup(swap(1, 1, ['Yes, both.', 'All of them.']));
+  for (let round = 0; round < 2; round += 1) {
+    await s.press('Accept');
+    assert.deepEqual([s.page().length, s.state(), s.labels()], [PAGE.length + 1, 'accepted', ['Open again']]);
+    s.undo();
+    assert.deepEqual([s.page(), s.state()], [PAGE, 'accepted'], 'nothing watches the undo');
+    await s.press('Open again');
+    assert.deepEqual([s.page(), s.state(), s.labels()], [PAGE, 'open', ['Accept', 'Reject']]);
+    assert.match(s.said.tell, /open again; the page was not changed/);
+  }
   await s.press('Accept');
-  assert.match(s.said.warn, /on the page.*disk is full.*Accept it again/);
-  assert.equal(s.relisted(), 1);
-  await s.press('Accept');
-  await s.press('Accept');
-  assert.deepEqual([s.page.c1, s.edits.length, s.state(), s.said.warn], [[`${LINE} She slept.`], 1, 'accepted', '']);
+  await s.press('Open again');
+  assert.deepEqual(s.labels(), ['Close card'], 'its change is still on the page');
+  await s.press('Close card');
+  assert.deepEqual([s.page().length, s.state()], [PAGE.length + 1, 'accepted']);
+  const no = setup(swap(1, 1, ['No.']));
+  await no.press('Reject');
+  assert.deepEqual([no.page(), no.state()], [PAGE, 'rejected']);
+  no.fail(1);
+  await no.press('Open again');
+  assert.match(no.said.warn, /not opened again.*disk is full/);
+  await no.press('Open again');
+  assert.deepEqual([no.state(), no.labels(), no.page()], ['open', ['Accept', 'Reject'], PAGE]);
 });
 
 test('Refusal-Keeps-The-Card: a change the page does not take leaves the card open and says why', async () => {
   const refusals: [NeoReplaceRefusal, RegExp][] = [
     ['busy', /being typed/], ['hidden', /not showing/], ['missing', /not on the page/], ['stale', /changed meanwhile/], ['blocked', /cannot be typed in/],
   ];
-  for (const [refuse, says] of refusals) {
-    const s = setup(suggestion('deletion'), { refuse });
-    await s.press('Accept');
-    assert.match(s.said.warn, says);
-    assert.deepEqual([s.sent, s.state()], [[], 'open'], refuse);
+  for (const [reason, says] of refusals) {
+    for (const mark of [swap(1, 1, ['No.']), words('deletion')]) {
+      const s = setup(mark);
+      s.refuse(reason);
+      await s.press('Accept');
+      assert.match(s.said.warn, says);
+      assert.deepEqual([s.sent, s.state(), s.labels()], [[], 'open', ['Accept', 'Reject']], reason);
+      s.refuse();
+      await s.press('Accept');
+      assert.deepEqual([s.state(), s.edits()], ['accepted', 1]);
+    }
   }
-  const twoLines = setup(suggestion('substitution', 'One.\nTwo.'));
+  const twoLines = setup(words('substitution', 'One.\nTwo.'));
   await twoLines.press('Accept');
   assert.match(twoLines.said.warn, /copy them from the card/);
   assert.equal(twoLines.state(), 'open');
 });
 
-test('Refusal-Keeps-The-Card: a change of which only a part was taken is taken off the page again', async () => {
-  const both = LINE.replace('tide', 'fog').replace('boats', 'sails');
-  const s = setup(suggestion('substitution', both), { refuse: 'busy', refuseAt: 2 });
-  await s.press('Accept');
-  assert.equal(s.edits.length, 2);
-  assert.match(s.said.warn, /being typed/);
-  assert.deepEqual([s.page.c1, s.sent, s.state()], [[LINE], [], 'open']);
-});
-
-test('Refusal-Keeps-The-Card: words that are gone from the page are said to be gone, with the way out', async () => {
-  const s = setup(suggestion('deletion'));
-  s.page.c1[0] = 'Something else.';
-  await s.press('Accept');
-  assert.match(s.said.warn, /no longer on the page.*Copy.*reject it/);
-  assert.deepEqual([s.page.c1, s.sent, s.state()], [['Something else.'], [], 'open']);
-});
-
 test('Home-File: a suggestion of a chapter that is gone is made where its words are now and closed in its own file', async () => {
-  const s = setup(suggestion('substitution', LINE.replace('dusk', 'dawn')), { home: 'c9', words: 'c1' });
+  const mark = swap(2, 1, ['He wrote nothing.']);
+  const s = setup(mark, { home: 'c9' });
   await s.press('Accept');
-  assert.deepEqual(s.page.c1, [LINE.replace('dusk', 'dawn')]);
-  assert.deepEqual(s.sent.map((x) => x.payload), [{ bookId: 'book-fox-1', chId: 'c9', markId: 'm-1', state: 'accepted', shown: { exact: LINE, proposed: LINE.replace('dusk', 'dawn') } }]);
-});
-
-test('Home-File: with its words nowhere in the book it cannot be accepted, and can be rejected', async () => {
-  const s = setup(suggestion('deletion'), { home: 'c9' });
-  await s.press('Accept');
-  assert.match(s.said.warn, /no longer on the page/);
-  await s.press('Reject');
-  assert.deepEqual([s.state(), s.sent[0].payload.chId, s.page.c1], ['rejected', 'c9', [LINE]]);
-});
-
-const TWICE = LINE.replace('tide', 'fog').replace('boats', 'sails');
-
-test('Card-Follows-The-Page: one undo takes the whole change out and opens the card; one redo puts it back and closes it', async () => {
-  const cases: [string, Mark, string][] = [
-    ['one part', suggestion('substitution', LINE.replace('dusk', 'dawn')), LINE.replace('dusk', 'dawn')],
-    ['two parts', suggestion('substitution', TWICE), TWICE],
-    ['words added', suggestion('insertion', ' She slept.', LINE.length), `${LINE} She slept.`],
-    ['taken out', suggestion('deletion'), ''],
-  ];
-  for (const [name, mark, after] of cases) {
-    const s = setup(mark);
-    s.write('c1', 0, LINE); // something of the writer's own before it, which no undo of the change may touch
-    await s.press('Accept');
-    for (let round = 0; round < 2; round += 1) {
-      assert.deepEqual([s.page.c1, s.state(), s.labels()], [[after], 'accepted', []], name);
-      await s.undo();
-      assert.deepEqual([s.page.c1, s.state(), s.labels(), s.said.warn], [[LINE], 'open', ['Accept', 'Reject'], ''], name);
-      assert.match(s.said.tell, /undone/);
-      await s.redo();
-    }
-    assert.deepEqual([s.page.c1, s.state()], [[after], 'accepted'], name);
-    await s.undo();
-    await s.press('Accept');
-    assert.deepEqual([s.page.c1, s.state()], [[after], 'accepted'], `${name}, accepted again`);
-  }
-});
-
-test('Card-Follows-The-Page: undoing the writer\'s own typing after an accept leaves the card closed', async () => {
-  const s = setup(suggestion('insertion', ' She slept.', LINE.length), { page: [LINE, 'Another line.'] });
-  await s.press('Accept');
-  s.write('c1', 1, 'Another line, longer.');
-  s.write('c1', 0, `${LINE} She slept. He did not.`);
-  await s.undo();
-  await s.undo();
-  assert.deepEqual([s.page.c1, s.state(), s.sent.length], [[`${LINE} She slept.`, 'Another line.'], 'accepted', 1]);
-  await s.undo();
-  assert.deepEqual([s.page.c1[0], s.state()], [LINE, 'open']);
-});
-
-test('Card-Follows-The-Page: paragraphs that read the same are told apart by how many there are', async () => {
-  const s = setup(suggestion('substitution', 'Yes.'), { page: [LINE, 'Yes.', LINE] });
-  await s.press('Accept');
-  assert.deepEqual([s.page.c1, s.state()], [['Yes.', 'Yes.', LINE], 'accepted']);
-  await s.undo();
-  assert.deepEqual([s.page.c1, s.state()], [[LINE, 'Yes.', LINE], 'open']);
-});
-
-test('Card-Follows-The-Page: undoing something bigger that takes the change out opens the card too, in its own file', async () => {
-  const s = setup(suggestion('substitution', TWICE), { home: 'c9', words: 'c1' });
-  await s.press('Accept');
-  assert.equal(s.state(), 'accepted');
-  s.page.c1 = ['Something else.'];
-  s.page.c9 = [LINE];
-  await s.heard('rendered');
-  assert.deepEqual([s.state(), s.sent.at(-1)!.payload.chId], ['open', 'c9']);
-});
-
-test('Card-Follows-The-Page: an undo while the accept is being written still opens the card', async () => {
-  const s = setup(suggestion('substitution', TWICE));
-  const answer = s.hold();
-  const accepting = s.press('Accept');
-  while (s.sent.length === 0) await Promise.resolve();
-  await s.undo();
-  assert.deepEqual([s.page.c1, s.state()], [[LINE], 'open'], 'undone before the answer');
-  answer();
-  await accepting;
-  await s.undo();
-  assert.deepEqual([s.page.c1, s.state()], [[LINE], 'open']);
-});
-
-test('Card-Follows-The-Page: a card that cannot be opened again is said to be tried again, and is, when the book closes at the latest', async () => {
-  const s = setup(suggestion('deletion'));
-  await s.press('Accept');
-  s.fail(1);
-  await s.undo();
-  assert.match(s.said.warn, /off the page.*disk is full.*tries again/);
-  assert.equal(s.state(), 'accepted');
-  await s.heard('book-close');
-  assert.equal(s.state(), 'open');
-});
-
-test('Accept-Once: after a failure to close the card, an undo and Accept make the change again; a window opened since only closes it', async () => {
-  const s = setup(suggestion('insertion', ' She slept.', LINE.length), { failState: 1 });
-  await s.press('Accept');
-  await s.undo();
-  assert.deepEqual([s.page.c1, s.state()], [[LINE], 'open']);
-  await s.press('Accept');
-  assert.deepEqual([s.page.c1, s.state()], [[`${LINE} She slept.`], 'accepted']);
-
-  const twice = setup(suggestion('substitution', TWICE), { failState: 1 });
-  await twice.press('Accept');
-  await twice.press('Accept');
-  assert.deepEqual([twice.page.c1, twice.state()], [[TWICE], 'accepted']);
-  await twice.undo();
-  assert.deepEqual([twice.page.c1, twice.state()], [[LINE], 'open'], 'an undo is heard after the second try too');
-
-  for (const home of ['c1', 'c9']) {
-    const reopened = setup(suggestion('insertion', ' She slept.', LINE.length), { page: [`${LINE} She slept.`], home });
-    await reopened.press('Accept');
-    assert.deepEqual([reopened.page.c1, reopened.edits, reopened.state()], [[`${LINE} She slept.`], [], 'accepted'], home);
-    assert.match(reopened.said.tell, /had this change already/);
-  }
-});
-
-test('Card-Follows-The-Page: words the page had already, that the page from the other device then lacks, are asked for again', async () => {
-  // Its own typing, whose save came back as a suggestion before the page was drawn anew without it.
-  const typed = `${LINE} She slept.`;
-  for (const [mark, before, after] of [
-    [suggestion('insertion', ' She slept.', LINE.length), LINE, typed],
-    [suggestion('substitution', TWICE), LINE, TWICE],
-    [suggestion('deletion', undefined, 0, 4), LINE, LINE.slice(4)],
-  ] as const) {
-    const s = setup(mark, { page: [after] });
-    await s.press('Accept');
-    assert.deepEqual([s.page.c1, s.edits, s.state()], [[after], [], 'accepted'], mark.kind);
-    await s.heard('rendered');
-    assert.equal(s.state(), 'accepted', 'drawn with them still there');
-    s.page.c1 = [before];
-    await s.heard('rendered');
-    assert.deepEqual([s.state(), s.labels()], ['open', ['Accept', 'Reject']], mark.kind);
-  }
-});
-
-test('Answers-What-Was-Shown: words that came after the card was drawn are not answered with it', async () => {
-  const more = `${LINE} And then they were gone.`;
-  for (const when of ['now', 'meanwhile'] as const) {
-    for (const name of ['Accept', 'Reject']) {
-      const s = setup(suggestion('substitution', TWICE));
-      const press = s.button(name);
-      s.grows(more, when);
-      await press();
-      assert.deepEqual([s.page.c1, s.state(), s.files.c1[0].proposed], [[LINE], 'open', more], `${name} ${when}`);
-      assert.match(s.said.warn, name === 'Accept' ? /other words.*not accepted.*Read it again/ : /other words.*not rejected.*Read it again/);
-      await s.press(name);
-      assert.deepEqual([s.page.c1, s.state(), s.said.warn], [[name === 'Accept' ? more : LINE], name === 'Accept' ? 'accepted' : 'rejected', ''], `${name} ${when}, read again`);
-    }
-  }
-});
-
-test('Answers-What-Was-Shown: a suggestion another device answered meanwhile is not answered again', async () => {
-  const s = setup(suggestion('substitution', TWICE));
-  const accept = s.button('Accept');
-  s.files.c1[0] = transition(s.files.c1[0], 'rejected', 'author', at);
-  await accept();
-  assert.deepEqual([s.page.c1, s.state(), s.sent], [[LINE], 'rejected', []]);
-  assert.match(s.said.tell, /rejected already/);
-});
-
-test('Refusal-Keeps-The-Card: a line that only reads the same elsewhere is left alone', async () => {
-  const page = ['"Did you see them go?" she asked.', 'Yes.', 'He wrote it down.', '"And was it you who told them?"', 'Yes.', 'Nobody spoke after that.'];
-  const mark = newMark({ id: 'm-1', kind: 'substitution', proposed: 'Yes, both.', who: 'author', at, anchor: anchorAt(page, { pIdx: 1, off: 0, len: 0 }) });
-  const gone = page.filter((_, i) => i !== 1);
-  const s = setup(mark, { page: gone });
-  await s.press('Accept');
-  assert.match(s.said.warn, /no longer on the page/);
-  assert.deepEqual([s.page.c1, s.state()], [gone, 'open']);
+  assert.equal(s.page()[2], 'He wrote nothing.');
+  assert.deepEqual(s.sent, [{ bookId: 'book-fox-1', chId: 'c9', markId: 'm-1', state: 'accepted', shown: { exact: PAGE[2], proposed: 'He wrote nothing.', swap: mark.swap } }]);
+  // a short line that reads the same is not its own
+  const short = setup(swap(1, 1, ['No.']), { home: 'c9', page: ['Another chapter.', 'Yes.'] });
+  assert.deepEqual(short.labels(), ['Add as new paragraph', 'Reject']);
+  await short.press('Reject');
+  assert.deepEqual([short.state(), short.sent[0].chId, short.page()], ['rejected', 'c9', ['Another chapter.', 'Yes.']]);
 });

@@ -1,0 +1,91 @@
+// Rules for the card that swaps whole paragraphs, checked on the page's letters and on the
+// bytes of its file:
+// - Only-The-Exact: the paragraphs it would replace are found only when they read as the
+//   card shows them, letter for letter, and in a row;
+// - The-Right-One: a short line that reads the same elsewhere is not taken for its own;
+// - Nothing-Else-Moves: swapIn changes those paragraphs and no other byte.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { paragraphHtml } from '../../src/hoard/html.ts';
+import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
+import { aim, swapIn, type SwapMark } from '../../src/hoard/marks/swap.ts';
+
+const PAGE = ['"Did you see them go?" she asked.', 'Yes.', 'He wrote it down in the long book.', '"And was it you who told them?"', 'Yes.', 'Nobody spoke after that.'];
+const p = (text: string) => `<p>${text}</p>`;
+const card = (pIdx: number, count: number, put: string[], page = PAGE): SwapMark => ({
+  anchor: count === 0 ? anchorPoint(page, { pIdx, off: page[pIdx].length }) : anchorAt(page, { pIdx, off: 0, len: 0 }),
+  swap: { page: page.slice(pIdx, pIdx + count).map(p), card: put.map(p), ...(count === 0 ? { after: p(page[pIdx]) } : {}) },
+});
+const without = (...gone: number[]) => PAGE.filter((_, i) => !gone.includes(i));
+const change = (i: number, text: string) => PAGE.map((t, k) => (k === i ? text : t));
+
+test('Only-The-Exact: every run of paragraphs is found where it stands, and not once a letter of it changed or a paragraph came between', () => {
+  for (let at = 0; at < PAGE.length; at += 1) {
+    for (let count = 1; at + count <= PAGE.length; count += 1) {
+      const mark = card(at, count, ['Other words.']);
+      assert.deepEqual(aim(PAGE, mark), { how: 'same', at, count });
+      for (let i = at; i < at + count; i += 1) {
+        assert.equal(aim(change(i, `${PAGE[i]}!`), mark), null, `${at}+${count}, ${i} written on`);
+        assert.equal(aim(without(i), mark), null, `${at}+${count}, ${i} gone`);
+        if (i > at) assert.equal(aim([...PAGE.slice(0, i), 'New.', ...PAGE.slice(i)], mark), null, 'one put in between');
+      }
+      const done = [...PAGE.slice(0, at), 'Other words.', ...PAGE.slice(at + count)];
+      assert.deepEqual(aim(done, mark), { how: 'done', at, count: 1 });
+    }
+  }
+});
+
+test('The-Right-One: a short line is its own by a neighbour still as it was, wherever it has moved to', () => {
+  const first = card(1, 1, ['Yes, both.']);
+  assert.equal(aim(without(1), first), null, 'only the other Yes. is left');
+  assert.equal(aim(['Yes.'], first), null, 'alone on another page');
+  assert.deepEqual(aim(['A new start.', 'And more.', ...PAGE], first), { how: 'same', at: 3, count: 1 });
+  assert.deepEqual(aim(change(0, 'She asked him.'), first), { how: 'same', at: 1, count: 1 });
+  assert.deepEqual(aim(change(2, 'He wrote.'), first), { how: 'same', at: 1, count: 1 });
+  const long = card(0, 1, ['Hm.'], ['The tide came in at dusk, and Mara counted the boats.', 'Yes.']);
+  assert.deepEqual(aim(['One.', 'The tide came in at dusk, and Mara counted the boats.', 'Two.'], long), { how: 'same', at: 1, count: 1 }, 'a long one that stands once is that one');
+});
+
+test('a card that puts paragraphs in goes after the one it was made after, and nowhere when that has changed', () => {
+  const mark = card(2, 0, ['She waited.', 'He did not look up.']);
+  assert.deepEqual(aim(PAGE, mark), { how: 'same', at: 3, count: 0 });
+  assert.deepEqual(aim([...PAGE.slice(0, 3), 'She waited.', 'He did not look up.', ...PAGE.slice(3)], mark)?.how, 'done');
+  assert.equal(aim(change(2, 'He wrote it down.'), mark), null);
+  const start: SwapMark = { anchor: { ...anchorPoint(PAGE, { pIdx: 0, off: 0 }) }, swap: { page: [], card: [p('First.')], after: null } };
+  assert.deepEqual(aim(PAGE, start), { how: 'same', at: 0, count: 0 });
+});
+
+test('Nothing-Else-Moves: the file has the card\'s paragraphs in their place, and every other byte as it was', () => {
+  for (const gap of ['', '\n', '\n\n']) {
+    const files = ['<!-- top -->\n<h1>Title</h1>', ''].map((head) => `${head}${PAGE.map((t, i) => `<p data-block="b${i}">${t}</p>`).join(gap)}\n<hr>`);
+    for (const html of files) {
+      for (let at = 0; at < PAGE.length; at += 1) {
+        for (const [count, put] of [[1, ['<b>New</b>']], [2, ['A', 'B', 'C']], [1, []], [2, []], [0, ['A', 'B']]] as [number, string[]][]) {
+          if (at + count > PAGE.length) continue;
+          const after = swapIn(html, card(at, count, put));
+          assert.ok(after !== null);
+          const from = count === 0 ? at + 1 : at;
+          assert.deepEqual(paragraphHtml(after), [...PAGE.slice(0, from), ...put, ...PAGE.slice(from + count)]);
+          const all = [...html.matchAll(/<p .*?<\/p>/g)].map((m) => [m.index, m.index + m[0].length]);
+          const [head, tail] = [html.slice(0, count === 0 ? all[at][1] : all[at][0]), html.slice(all[count === 0 ? at : at + count - 1][1])];
+          assert.ok(after.startsWith(head), after);
+          assert.ok(after.slice(head.length).endsWith(put.length > 0 ? tail : tail.trimStart()), after);
+        }
+      }
+      assert.equal(swapIn(html.replace('He wrote it', 'He put it'), card(2, 1, ['x'])), null);
+      assert.deepEqual(paragraphHtml(swapIn(html, card(2, 1, ['x']), true)!), [...PAGE, 'x']);
+    }
+  }
+  const split = `${PAGE.slice(0, 2).map(p).join('')}<h2>Later</h2>${PAGE.slice(2).map(p).join('')}`;
+  assert.equal(swapIn(split, card(1, 2, ['x'])), null, 'a heading between them is not taken out');
+});
+
+test('One-Id-One-Paragraph: a card brings no block id that the rest of the page has', () => {
+  const html = '<p data-block="b">One of them.</p><p data-block="c" data-alias="d e">Two of them.</p>';
+  const mark: SwapMark = {
+    anchor: { ...anchorAt(['One of them.', 'Two of them.'], { pIdx: 0, off: 0, len: 12 }) },
+    swap: { page: ['<p data-block="b">One of them.</p>'], card: ['<p data-block="b" data-alias="e f">1.</p>', '<p class="poetry" data-block="d">2.</p>', '<p data-block="b">3.</p>'] },
+  };
+  assert.equal(swapIn(html, mark), '<p data-block="b" data-alias="f">1.</p><p class="poetry">2.</p><p>3.</p><p data-block="c" data-alias="d e">Two of them.</p>');
+  assert.equal(swapIn(html, mark, true), `${html}<p data-alias="f">1.</p><p class="poetry">2.</p><p>3.</p>`);
+});

@@ -36,6 +36,10 @@
 }
 /* A suggestion is accepted or rejected on its words, so they read as they were typed. */
 :is(.hoard-marks, .hoard-pane-marks) .hoard-mark.waiting .hoard-quote { font-size: 12px; line-height: 1.45; text-transform: none; letter-spacing: 0; color: inherit; }
+/* Whole paragraphs, one to a line, all of them to be read before they are accepted. */
+:is(.hoard-marks, .hoard-pane-marks) .hoard-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hoard-note { margin-block: 6px 0; font-size: 12px; line-height: 1.45; }
+.hoard-note:empty { display: none; }
 .hoard-quote:disabled { cursor: default; font-style: italic; }
 .hoard-entry { margin-block: 6px 0; white-space: pre-wrap; }
 .hoard-who { display: block; font-size: 10px; color: var(--muted); }

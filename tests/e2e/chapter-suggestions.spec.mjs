@@ -2,17 +2,20 @@ import { test, expect } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
+import { anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { newMark } from '../../src/hoard/marks/model.ts';
+import { mergeHtml } from '../../server/merge/html.ts';
+import { addSuggestions } from '../../server/merge/marks.ts';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 
-// The suggestions a clash leaves in a chapter (server/merge), as they reach a device: a
-// marks file written under the open book, by something other than the window. Rules: such a
-// suggestion appears without the book being opened again; its card holds all its words;
-// Accept changes the page as the writer's own typing, keeps the formatting of the words it
-// leaves alone, and one Ctrl+Z takes all of it back and opens the card again; Reject
-// changes nothing on the page; an answer is only for the words the card showed; and a
-// merged or deleted chapter leaves no suggestion unseen.
+// The suggestions a clash leaves in a chapter, made by the server's own merge (server/merge)
+// and written under the open book as they reach a device, by something other than the
+// window. Rules: such a suggestion appears without the book being opened again; its card
+// holds all its words; Accept puts the other device's paragraphs, formatting and footnotes
+// too, in the place of exactly those the card shows, as one step the writer's undo takes
+// back, and refuses once those have changed; the undo leaves the card as it was answered
+// and Open again brings it back; Reject changes nothing on the page; an answer is only for
+// the words the card showed; and a merged or deleted chapter leaves no suggestion unseen.
 
 const FIRST = 'chapter-synthetic';
 const SECOND = 'chapter-second';
@@ -59,83 +62,131 @@ async function caret(page, chId, pIdx) {
 
 const textOf = (page, chId) => page.evaluate((chId) => [...document.querySelectorAll(`.chapter[data-id="${chId}"] .chapter-body p`)].map((p) => p.textContent), chId);
 const saved = (page, bookId, chId) => page.evaluate(({ bookId, chId }) => neo.readChapter(bookId, chId), { bookId, chId });
-const rewrite = (id, paragraphs, pIdx, proposed) => newMark({
-  id, kind: 'substitution', anchor: anchorAt(paragraphs, { pIdx, off: 0, len: 0 }), proposed, who: 'author', at,
-});
+/** What two devices' edits of the same chapter leave: the page as merged and its marks. */
+function clash(chId, base, server, offline, id = 'save-1') {
+  const merged = mergeHtml(Buffer.from(base), Buffer.from(server), Buffer.from(offline));
+  expect(merged).not.toBeNull();
+  const made = addSuggestions(null, merged, { path: `book-b1/chapters/${chId}.html`, id, device: 'laptop', head: null, at });
+  expect(made.ids.length).toBeGreaterThan(0);
+  return { page: merged.bytes.toString(), marks: JSON.parse(made.bytes.toString()).marks };
+}
+/** One paragraph of a page rewritten on both devices: a card for the other device's, on the server's page. */
+const rewrite = (id, paragraphs, pIdx, theirs) => {
+  const with_ = (text) => html(paragraphs.map((p, i) => (i === pIdx ? text : p)));
+  const { marks: [mark] } = clash(FIRST, with_('Before either of them wrote.'), with_(paragraphs[pIdx]), with_(theirs));
+  return { ...mark, id };
+};
+const alert = (page) => page.locator('.hoard-marks [role="alert"]').first();
+const status = (page) => page.locator('.hoard-marks [role="status"]').first();
+const press = (card, name) => card.getByRole('button', { name, exact: true }).click();
+/** The writer's undo, on the page. */
+async function undo(page, chId = FIRST) {
+  await page.locator(`.chapter[data-id="${chId}"] .chapter-body`).focus();
+  await page.keyboard.press('Control+z');
+}
 
-test('a suggestion that arrives while the book is open is shown, accepted, undone and rejected', async () => {
-  const f = await open();
-  const { page, card } = f;
+test('a clash of whole paragraphs is accepted with its formatting, undone, opened again and rejected', async () => {
+  const rest = '<p>Mara slept.</p><h2>Later</h2><p>Nobody came.</p>';
+  const theirs = '<p>Beta <i>line</i> was<br>the <b>last</b> one<span class="fn" data-note="Or so she said." contenteditable="false"></span>.</p><p class="poetry">And a line of verse.</p>';
+  const { page: merged, marks } = clash(FIRST, `<p>Beta line was the second one.</p>${rest}`, `<p>Beta line was the <i>third</i> one, then.</p>${rest}`, theirs + rest);
+  const f = await open(merged);
+  const { page } = f;
   try {
-    const long = `Mara counted the boats twice, ${'and the ropes, and the lamps, '.repeat(12)}and slept.`;
-    const added = newMark({ id: 'm-add1', kind: 'insertion', anchor: anchorPoint(ONE, { pIdx: 0, off: ONE[0].length }), proposed: ' Nobody saw it.', who: 'author', at });
-    const gone = newMark({ id: 'm-del1', kind: 'deletion', anchor: anchorAt(ONE, { pIdx: 0, off: 0, len: 4 }), who: 'author', at });
-    await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, long), added, gone);
-    await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
-    await expect(card('m-sub1')).toContainText(long);
-    await expect(card('m-sub1').locator('.hoard-quote')).toHaveCSS('text-transform', 'none');
+    expect(marks).toHaveLength(1);
+    const card = f.card(marks[0].id);
+    await f.arrives(FIRST, ...marks);
+    await expect(card).toBeVisible({ timeout: 12_000 });
+    await expect(card).toContainText('Beta line was the third one, then.');
+    await expect(card).toContainText('And a line of verse.');
+    await expect(card.locator('.s-actions')).toHaveCSS('opacity', '1'); // no hovering
+    for (const b of await card.locator('.hoard-extra button').all()) {
+      const box = await b.boundingBox();
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    // typing of the writer's own before it, which the undo must leave
+    await caret(page, FIRST, 1);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Well.');
 
-    // no hovering: a waiting suggestion shows its buttons
-    await expect(card('m-sub1').locator('.s-actions')).toHaveCSS('opacity', '1');
-    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
-    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], long]);
-    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
-    await expect(page.locator('.hoard-marks [role="status"]').first()).toContainText('Change applied');
-    await expect.poll(() => saved(page, f.bookId, FIRST)).toContain('and slept.');
+    await press(card, 'Accept');
+    const after = theirs + rest.replace('slept.', 'slept. Well.');
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
+    await expect.poll(() => f.stateOf(FIRST, marks[0].id)).toBe('accepted');
+    await expect(status(page)).toContainText('Change applied');
+    await expect(card.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
 
-    await card('m-add1').getByRole('button', { name: 'Accept' }).click();
-    await expect.poll(() => textOf(page, FIRST)).toEqual([`${ONE[0]} Nobody saw it.`, long]);
+    await undo(page);
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(merged.replace('slept.', 'slept. Well.'));
+    await page.waitForTimeout(500);
+    expect(f.stateOf(FIRST, marks[0].id)).toBe('accepted'); // nothing watches the undo
+    await card.hover();
+    await press(card, 'Open again');
+    await expect.poll(() => f.stateOf(FIRST, marks[0].id)).toBe('open');
+    expect(await saved(page, f.bookId, FIRST)).toBe(merged.replace('slept.', 'slept. Well.'));
+    await press(card, 'Accept');
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
 
-    await card('m-del1').getByRole('button', { name: 'Reject' }).click();
-    await expect.poll(() => f.stateOf(FIRST, 'm-del1')).toBe('rejected');
-    expect(await textOf(page, FIRST)).toEqual([`${ONE[0]} Nobody saw it.`, long]);
-
-    await caret(page, FIRST, 0);
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], long]);
-    await expect.poll(() => f.stateOf(FIRST, 'm-add1')).toBe('open');
-    expect(f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => textOf(page, FIRST)).toEqual(ONE);
-    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('open');
-    await expect(card('m-sub1').getByRole('button', { name: 'Accept' })).toBeVisible();
-    await page.keyboard.press('Control+Shift+z');
-    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], long]);
-    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
+    await expect.poll(() => f.stateOf(FIRST, marks[0].id)).toBe('accepted');
+    await card.hover();
+    await press(card, 'Open again');
+    await expect(card).toContainText('The page reads like this already.');
+    await press(card, 'Close card');
+    await expect.poll(() => f.stateOf(FIRST, marks[0].id)).toBe('accepted');
+    expect(await saved(page, f.bookId, FIRST)).toBe(after);
   } finally {
     await f.close();
   }
 });
 
-test('accepting a change at both ends of a paragraph keeps the formatting between them, and one undo takes it all back', async () => {
-  const before = 'Beta <i>line</i> was the <b>second</b> one, and <i>then</i> some.';
-  const f = await open(`<p>${before}</p><p>Mara slept.</p>`);
+test('a paragraph written on after its card came is not replaced; its card offers to add the words instead', async () => {
+  const f = await open();
   const { page, card } = f;
   try {
-    const plain = [before.replace(/<[^>]*>/g, ''), 'Mara slept.'];
-    const words = 'Gamma line was not the second one, and then some more.';
-    await f.arrives(FIRST, rewrite('m-sub1', plain, 0, words));
-    await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
-    // typing of the writer's own before it, which the undo must leave
+    await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, 'Mara slept.'));
+    await expect(card('m-sub1').getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 12_000 });
     await caret(page, FIRST, 1);
     await page.keyboard.press('End');
-    await page.keyboard.type(' Well.');
-    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
-    await expect.poll(() => textOf(page, FIRST)).toEqual([words, 'Mara slept. Well.']);
+    // pressed before the card is drawn anew, it still replaces nothing
+    await page.keyboard.type(' Then once more.');
+    await page.evaluate(() => [...document.querySelectorAll('.hoard-mark[data-mark="m-sub1"] button')].find((b) => b.textContent === 'Accept')?.click());
+    const typed = [ONE[0], `${ONE[1]} Then once more.`];
+    await expect(card('m-sub1')).toContainText('has changed or is no longer there');
+    expect(await textOf(page, FIRST)).toEqual(typed);
+    expect(f.stateOf(FIRST, 'm-sub1')).toBe('open');
+    await press(card('m-sub1'), 'Add as new paragraph');
+    await expect.poll(() => textOf(page, FIRST)).toEqual([...typed, 'Mara slept.']);
     await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
-    const after = `<p>${before.replace('Beta', 'Gamma').replace('was the', 'was not the').replace('some.', 'some more.')}</p><p>Mara slept. Well.</p>`;
-    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
+    await undo(page);
+    await expect.poll(() => textOf(page, FIRST)).toEqual(typed);
 
-    await page.locator(`.chapter[data-id="${FIRST}"] .chapter-body`).focus();
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('open');
-    expect(await textOf(page, FIRST)).toEqual([plain[0], 'Mara slept. Well.']);
-    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(`<p>${before}</p><p>Mara slept. Well.</p>`);
-    await expect(card('m-sub1').getByRole('button', { name: 'Accept' })).toBeVisible();
+    // taking the typing back makes the card fit again
+    await card('m-sub1').hover();
+    await press(card('m-sub1'), 'Open again');
+    await undo(page);
+    await expect.poll(() => textOf(page, FIRST)).toEqual(ONE);
+    await expect(card('m-sub1').getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
+    await press(card('m-sub1'), 'Reject');
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('rejected');
+    expect(await textOf(page, FIRST)).toEqual(ONE);
+    await card('m-sub1').hover();
+    await expect(card('m-sub1').getByRole('button', { name: 'Open again', exact: true })).toBeVisible();
+  } finally {
+    await f.close();
+  }
+});
 
-    await page.keyboard.press('Control+Shift+z');
+test('two presses of Accept make the change once, and a suggestion of words in a paragraph is accepted too', async () => {
+  const f = await open();
+  const { page, card } = f;
+  try {
+    const added = newMark({ id: 'm-add1', kind: 'insertion', anchor: anchorPoint(ONE, { pIdx: 0, off: ONE[0].length }), proposed: ' Nobody saw it.', who: 'author', at });
+    await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, ONE[1].replace('twice', 'again')), added);
+    await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
+    await page.evaluate(() => { const b = [...document.querySelectorAll('.hoard-mark[data-mark="m-sub1"] button')].find((x) => x.textContent === 'Accept'); b.click(); b.click(); });
     await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
-    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
+    await press(card('m-add1'), 'Accept');
+    await expect.poll(() => f.stateOf(FIRST, 'm-add1')).toBe('accepted');
+    expect(await textOf(page, FIRST)).toEqual([`${ONE[0]} Nobody saw it.`, ONE[1].replace('twice', 'again')]);
   } finally {
     await f.close();
   }
@@ -148,12 +199,12 @@ test('words that reach a suggestion after its card was drawn are not accepted wi
     await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, 'Mara slept.'));
     await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
     await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, 'Mara slept. Nobody woke her.'));
-    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
+    await card('m-sub1').getByRole('button', { name: 'Accept', exact: true }).click();
     await expect(page.locator('.hoard-marks [role="alert"]').first()).toContainText('other words');
     await expect(card('m-sub1')).toContainText('Nobody woke her.');
     expect(await textOf(page, FIRST)).toEqual(ONE);
     expect(f.stateOf(FIRST, 'm-sub1')).toBe('open');
-    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
+    await card('m-sub1').getByRole('button', { name: 'Accept', exact: true }).click();
     await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept. Nobody woke her.']);
   } finally {
     await f.close();
@@ -187,17 +238,17 @@ test('merging a chapter into the one above keeps its suggestions, which can stil
     await expect(card('m-two1')).toBeVisible();
     await expect(card('m-two1')).not.toContainText('no longer');
 
-    await card('m-two1').getByRole('button', { name: 'Accept' }).click();
+    await card('m-two1').getByRole('button', { name: 'Accept', exact: true }).click();
     await expect.poll(() => textOf(page, FIRST)).toEqual([...ONE, TWO[0].replace('lamp', 'lantern'), TWO[1]]);
     await expect.poll(() => f.stateOf(SECOND, 'm-two1')).toBe('accepted');
-    await expect(card('m-two1')).toHaveCount(0);
 
-    // the words of a chapter that is gone are listed again when an undo takes them out
-    await caret(page, FIRST, 0);
-    await page.keyboard.press('Control+z');
+    // answered, it stays listed, so an undo does not leave its words out of reach
+    await undo(page);
     await expect.poll(() => textOf(page, FIRST)).toEqual([...ONE, ...TWO]);
+    await card('m-two1').hover();
+    await press(card('m-two1'), 'Open again');
     await expect.poll(() => f.stateOf(SECOND, 'm-two1')).toBe('open');
-    await expect(card('m-two1').getByRole('button', { name: 'Accept' })).toBeVisible();
+    await expect(card('m-two1').getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
   } finally {
     await f.close();
   }
@@ -214,19 +265,19 @@ test('a deleted chapter\'s suggestion is listed with its words until it is rejec
     await caret(page, FIRST, 0);
     await expect(card('m-two1')).toContainText('From a chapter no longer in the book');
     await expect(card('m-two1')).toContainText('The lantern stood unlit.');
-    await card('m-two1').getByRole('button', { name: 'Accept' }).click();
-    await expect(page.locator('.hoard-marks [role="alert"]').first()).toContainText('no longer on the page');
-    expect(await textOf(page, FIRST)).toEqual(ONE);
+    await expect(card('m-two1').getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+    await expect(card('m-two1').getByRole('button', { name: 'Add as new paragraph', exact: true })).toBeVisible();
 
+    await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('Control+z');
     await expect.poll(() => textOf(page, SECOND)).toEqual(TWO);
     await caret(page, SECOND, 0);
     await expect(card('m-two1')).not.toContainText('no longer in the book');
     await page.evaluate((id) => { snapshotStructure('chapter removed'); return deleteChapterQuiet(id); }, SECOND);
     await caret(page, FIRST, 0);
-    await card('m-two1').getByRole('button', { name: 'Reject' }).click();
+    await card('m-two1').getByRole('button', { name: 'Reject', exact: true }).click();
     await expect.poll(() => f.stateOf(SECOND, 'm-two1')).toBe('rejected');
-    await expect(card('m-two1')).toHaveCount(0);
+    await expect(card('m-two1')).toContainText('rejected');
   } finally {
     await f.close();
   }

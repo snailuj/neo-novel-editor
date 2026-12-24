@@ -16,12 +16,13 @@ export function canMove(kind: MarkKind, from: MarkState, to: MarkState): boolean
   return (isSuggestion(kind) ? SUGGESTION_LINES : NOTE_LINES).has(`${from}>${to}`);
 }
 
-/** What a suggestion asks for: the words it changes and the words it puts there. */
-export interface Asked { exact: string; proposed?: string }
+/** What a suggestion asks for: the words it changes and the words it puts there, or the whole paragraphs it swaps. */
+export interface Asked { exact: string; proposed?: string; swap?: Mark['swap'] }
 
-export const askedBy = (mark: Mark): Asked => ({ exact: mark.anchor.exact, ...(mark.proposed === undefined ? {} : { proposed: mark.proposed }) });
+export const askedBy = ({ anchor, proposed, swap }: Mark): Asked => ({ exact: anchor.exact, ...(proposed === undefined ? {} : { proposed }), ...(swap === undefined ? {} : { swap }) });
 
-export const asksSame = (mark: Mark, asked: Asked): boolean => mark.anchor.exact === asked.exact && mark.proposed === asked.proposed;
+const inFull = ({ exact, proposed, swap }: Asked) => JSON.stringify([exact, proposed ?? null, swap ? [swap.page, swap.card, swap.after ?? null] : null]);
+export const asksSame = (mark: Mark, asked: Asked): boolean => inFull(askedBy(mark)) === inFull(asked);
 
 export interface NewMark {
   id: string;

@@ -1,141 +1,75 @@
 // The writer's decisions on suggestions in a chapter, from the cards of the Comments
-// section: Accept puts the words in as the writer's own typing, one Ctrl+Z away, which
-// opens the card again (undone.ts), and Reject closes the card. The flow is the Wiki pane's own (flow.ts). A chapter is always
-// the writer's, so the librarian reviews nothing here.
+// section, by the flow the Wiki pane has too (flow.ts). Accept puts the change on the page
+// through the editor, as the writer's own typing, so their undo takes it back whole. A
+// chapter is always the writer's, so the librarian reviews nothing here.
 //
-// A suggestion of a chapter that was merged or deleted is accepted where its words are
+// A suggestion of a chapter that was merged or deleted is accepted where its paragraphs are
 // now, and closed in the marks file it was made in.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
+import { locate } from '../marks/anchor.ts';
+import { aim, isSwap, type SwapMark } from '../marks/swap.ts';
+import { isIn } from '../marks/view.ts';
 import type { startMarks } from '../marks/window.ts';
-import { hunks } from '../sequence.ts';
 import { reviewFlow } from './flow.ts';
-import { placeFor } from './place.ts';
-import { watchAccepted } from './undone.ts';
 
-type Marks = Pick<ReturnType<typeof startMarks>, 'where' | 'marksOf' | 'placeOf' | 'settle' | 'look' | 'relist' | 'tell' | 'warn' | 'extend'>;
+type Marks = Pick<ReturnType<typeof startMarks>, 'where' | 'marksOf' | 'textOf' | 'settle' | 'look' | 'relist' | 'tell' | 'warn' | 'extend'>;
 
 const REFUSED: Record<NeoReplaceRefusal, string> = {
   busy: 'a word is still being typed',
   hidden: 'the manuscript is not showing',
-  missing: 'its paragraph is not on the page',
+  missing: 'its paragraph is not on the page, or a heading now stands inside it',
   stale: 'the words there changed meanwhile',
   blocked: 'the chapter cannot be typed in just now',
 };
+const NOWHERE = 'its words are not on the page';
 
-/**
- * The part of a change that differs, so that formatting on the words around it stays. A
- * character made of two UTF-16 units is never cut in half.
- */
-export function narrow(off: number, before: string, after: string): { off: number; before: string; after: string } {
-  const [a, b] = [[...before], [...after]];
-  const most = Math.min(a.length, b.length);
-  let head = 0;
-  while (head < most && a[head] === b[head]) head += 1;
-  let tail = 0;
-  while (tail < most - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
-  return {
-    off: off + a.slice(0, head).join('').length,
-    before: a.slice(head, a.length - tail).join(''),
-    after: b.slice(head, b.length - tail).join(''),
+export function reviewChapters(neo: Pick<NeoApiV6, 'invoke' | 'replace' | 'replaceParagraphs' | 'paragraphHTML' | 'book'>, marks: Marks) {
+  // The chapter a suggestion's words are in now: its own, unless that one is gone. Then it is the first that has them.
+  const chapterOf = (home: string, mark: Mark): string | null => {
+    const order = neo.book()?.chapterOrder ?? [];
+    if (order.includes(home)) return home;
+    return order.find((chId) => isIn(mark, marks.textOf(chId))) ?? null;
   };
-}
-
-export interface Run { off: number; before: string; after: string }
-
-/** Each run of words that differs, from the first to the last, so that formatting on the words between two of them stays too. */
-export function runs(before: string, after: string): Run[] {
-  const [a, b] = [before, after].map((text) => text.split(/(\s+)/).filter((word) => word !== ''));
-  const starts = [0];
-  for (const word of a) starts.push(starts[starts.length - 1] + word.length);
-  return hunks(a, b, b).map((h) => narrow(starts[h.start], a.slice(h.start, h.end).join(''), h.items.join('')));
-}
-
-/** The editor's own undo, as the writer's Ctrl+Z and the Edit menu work it. */
-export interface EditorHistory {
-  /** Told once the page reads as an undo or a redo left it. */
-  heard(fn: (way: 'undo' | 'redo') => void): void;
-  again(way: 'undo' | 'redo'): void;
-}
-
-const editorHistory: EditorHistory = {
-  heard: (fn) => window.addEventListener('input', (e) => {
-    const way = ({ historyUndo: 'undo', historyRedo: 'redo' } as const)[(e as InputEvent).inputType as 'historyUndo'];
-    if (way) setTimeout(() => fn(way), 0);
-  }, true),
-  again: (way) => { document.execCommand(way); },
-};
-
-export function reviewChapters(neo: Pick<NeoApiV4, 'invoke' | 'replace' | 'chapter' | 'book' | 'on'>, marks: Marks, history = editorHistory) {
-  const order = () => neo.book()?.chapterOrder ?? [];
-  // The chapter a suggestion's words are in now: its own, unless that one is gone. Then it is
-  // where the section finds them, or where its change stands already.
-  const chapterOf = (home: string, mark: Mark) => {
-    const found = marks.placeOf(mark.id)?.chId;
-    if (found || order().includes(home)) return found ?? home;
-    return order().find((chId) => placeFor(mark, neo.chapter(chId)?.paragraphs ?? [], [mark])?.there) ?? home;
+  /** The paragraphs a card of a clash means, in the chapter they are in. */
+  const swapAt = (home: string, mark: Mark & SwapMark) => {
+    const chId = chapterOf(home, mark);
+    const found = chId === null ? null : aim(marks.textOf(chId).letters(), mark);
+    return found && { how: found.how, at: { chId: chId!, pIdx: found.at, count: found.count } };
   };
-
-  const accepted = watchAccepted({
-    *texts() { for (const chId of order()) yield* neo.chapter(chId)?.paragraphs ?? []; },
-    find: (home, id) => marks.marksOf(home).find((m) => m.id === id),
-    stands: (home, id) => {
-      const mark = marks.marksOf(home).find((m) => m.id === id);
-      const found = mark && placeFor(mark, neo.chapter(chapterOf(home, mark))?.paragraphs ?? [], marks.marksOf(home));
-      return found ? (found.there ? 'accepted' : 'open') : undefined;
-    },
-    write: async (home, markId, state, shown) => {
-      const bookId = neo.book()?.id;
-      if (!bookId) return;
-      const answer = await neo.invoke('marks.state', { bookId, chId: home, markId, state, ...(state === 'accepted' ? { shown } : {}) }) as { marks: Mark[] };
-      if (neo.book()?.id === bookId) marks.settle(home, answer);
-    },
-    again: (way) => history.again(way),
-    tell: (text) => marks.tell(text),
-    warn: (text) => marks.warn(text),
-  });
-  history.heard((way) => { accepted.look(way); });
-  neo.on('rendered', () => { accepted.look(); });
-  neo.on('book-close', () => accepted.close());
-
-  // The parts of the last change made, for taking them off again.
-  let last: { id: string; chId: string; pIdx: number; parts: Run[] } | null = null;
-  // One after another from the paragraph's end, so that no part moves the next; taken back from its start for the same reason.
-  const put = (chId: string, pIdx: number, { off, before, after }: Run) => neo.replace({ chId, pIdx, off, len: before.length }, before, after);
-  const back = async (chId: string, pIdx: number, parts: readonly Run[]) => {
-    for (const { off, before, after } of parts.toReversed()) if (!(await put(chId, pIdx, { off, before: after, after: before })).ok) return false;
-    return true;
+  /** The words any other suggestion means. */
+  const wordsAt = (home: string, mark: Mark): NeoPlace | null => {
+    const chId = chapterOf(home, mark);
+    const span = chId === null ? null : locate(marks.textOf(chId).paragraphs(), mark.anchor);
+    return span && { chId: chId!, pIdx: span.pIdx, off: span.off, len: span.len };
   };
+  const refusal = (result: NeoReplaceResult) => (result.ok ? null : REFUSED[result.reason]);
 
   const flow = reviewFlow(neo, () => ({ get: () => 'any' }), {
     bookId: () => marks.where()?.bookId ?? null,
-    paragraphs: (home, mark) => neo.chapter(mark ? chapterOf(home, mark) : home)?.paragraphs ?? null,
+    paragraphs: (home) => [...marks.textOf(home).paragraphs()],
     marksOf: (home) => marks.marksOf(home),
     isLibrarians: () => false,
     applyAsLibrarian: async () => 'a chapter is the writer\'s',
-    applyAsWriter: async (home, { pIdx, off }, expected, text, mark) => {
-      if (/[\r\n]/.test(text)) return 'its words run over more than one line, so copy them from the card';
-      const parts = runs(expected, text).map((run) => ({ ...run, off: off + run.off })).reverse();
-      if (parts.length === 0) return null;
-      const chId = chapterOf(home, mark);
-      const steps = [neo.chapter(chId)?.paragraphs[pIdx] ?? ''];
-      for (const run of parts) steps.push(steps.at(-1)!.slice(0, run.off) + run.after + steps.at(-1)!.slice(run.off + run.before.length));
-      const made = accepted.about(home, mark, steps);
-      for (const [i, run] of parts.entries()) {
-        const result = await put(chId, pIdx, run);
-        if (result.ok) continue;
-        const whole = await back(chId, pIdx, parts.slice(0, i));
-        return whole ? REFUSED[result.reason] : `${REFUSED[result.reason]}, and part of it is on the page: Ctrl+Z takes that back`;
+    stands: (home, mark) => (isSwap(mark) ? swapAt(home, mark)?.how ?? null : wordsAt(home, mark) && 'same'),
+    addsAt: 'after the paragraph your caret is in',
+    applyAsWriter: async (home, mark) => {
+      if (isSwap(mark)) {
+        const found = swapAt(home, mark);
+        if (found?.how !== 'same') return NOWHERE;
+        const { chId, pIdx, count } = found.at;
+        return refusal(await neo.replaceParagraphs(found.at, neo.paragraphHTML(chId)?.slice(pIdx, pIdx + count) ?? [], mark.swap.card));
       }
-      made();
-      last = { id: mark.id, chId, pIdx, parts };
-      return null;
+      const place = wordsAt(home, mark);
+      if (!place) return NOWHERE;
+      const proposed = mark.proposed ?? '';
+      if (/[\r\n]/.test(proposed)) return 'its words run over more than one line, so copy them from the card';
+      return refusal(await neo.replace(place, mark.anchor.exact, proposed));
     },
-    hasAlready: (home, mark) => accepted.had(home, mark),
-    takeBack: async (_home, mark) => {
-      accepted.forget(mark.id);
-      return last?.id === mark.id && back(last.chId, last.pIdx, last.parts);
+    add: async (_home, mark) => {
+      const here = marks.where();
+      if (!here || !neo.paragraphHTML(here.chId)?.[here.pIdx]) return 'there is no caret on the page; put it in the paragraph these words should follow';
+      return refusal(await neo.replaceParagraphs({ chId: here.chId, pIdx: here.pIdx + 1, count: 0 }, [], mark.swap!.card));
     },
-    answered: (id) => accepted.answered(id),
     fresh: () => marks.look(),
     settle: (home, answer) => marks.settle(home, answer),
     tell: (text) => marks.tell(text),
@@ -143,6 +77,6 @@ export function reviewChapters(neo: Pick<NeoApiV4, 'invoke' | 'replace' | 'chapt
     relist: () => { marks.relist(); },
   });
 
-  marks.extend({ cardActions: flow.cardActions });
+  marks.extend({ cardActions: flow.cardActions, cardNote: flow.cardNote });
   return flow;
 }
