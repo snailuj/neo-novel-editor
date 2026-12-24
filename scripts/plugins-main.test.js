@@ -1848,7 +1848,7 @@ describe('the window half', () => {
 
   test('API 2 adds where, go, replace and highlight; a plugin written for API 1 is handed none of them', () => {
     const { NeoPlugins, neo } = bothApis();
-    assert.deepEqual([...NeoPlugins.apiVersions], [1, 2, 3, 4, 5]);
+    assert.deepEqual([...NeoPlugins.apiVersions], [1, 2, 3, 4, 5, 6]);
     assert.deepEqual(Object.keys(neo.api2).filter((name) => !(name in neo.api1)), ['where', 'go', 'replace', 'highlight']);
     assert.equal(neo.api1.where, undefined);
     assert.equal(neo.api1.go, undefined);

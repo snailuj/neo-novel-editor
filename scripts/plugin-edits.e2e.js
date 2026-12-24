@@ -721,7 +721,7 @@ test('bad input', async () => {
 
 test('old API', async () => {
   assert.equal(await js('window.__oldApi.activated'), true);
-  assert.deepEqual(await js('[...NeoPlugins.apiVersions]'), [1, 2, 3, 4, 5]);
+  assert.deepEqual(await js('[...NeoPlugins.apiVersions]'), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(await js('[typeof window.__oldApi.neo.where, typeof window.__oldApi.neo.go, typeof window.__oldApi.neo.replace, typeof window.__oldApi.neo.highlight]'), ['undefined', 'undefined', 'undefined', 'undefined']);
 });
 
@@ -1105,6 +1105,104 @@ test('hold takes a list of chapter ids', async () => {
   const refused = await js(`[undefined, 'ch', [''], [7], {}]
     .map((v) => { try { window.__probe.neo.hold(v); return 'held'; } catch (err) { return err.name; } })`);
   assert.deepEqual(refused, ['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError']);
+});
+
+// API 6: whole paragraphs read and replaced. Rule: what comes out is the page
+// with exactly those paragraphs in place of the others, formatting and all, in
+// the file too; one undo gives back exactly what was there; and a refusal
+// changes nothing.
+const paras = (chId) => js(`window.__probe.neo.paragraphHTML(${str(chId)})`);
+const swap = (chId, pIdx, count, put, expected) => js(`(async () => {
+  const at = ${str({ chId, pIdx, count })};
+  const expected = ${expected ? str(expected) : `window.__probe.neo.paragraphHTML(${str(chId)}).slice(${pIdx}, ${pIdx + count})`};
+  return window.__probe.neo.replaceParagraphs(at, expected, ${str(put)});
+})()`);
+const FIVE = '<p>One <i>it</i>.</p><p>Two.</p><p class="poetry">Three.</p><h2>A heading</h2><p>Four.</p><p>Five<span class="fn" data-note="A note." contenteditable="false"></span>.</p>';
+
+test('replaceParagraphs: the page and the file hold exactly the new paragraphs, and one undo gives back the old', async () => {
+  const [one] = book.chapters;
+  const inner = (html) => js(`(() => { const t = document.createElement('template'); t.innerHTML = ${str(html)}; return [...t.content.querySelectorAll('p')].map((p) => p.innerHTML); })()`);
+  const cases = [
+    [1, 1, ['<p>New <b>two</b>.</p>']],
+    [0, 1, ['<p>First.</p>']],
+    [0, 3, ['<p>All<br>three.</p>', '<p>And <em>more</em>.</p>']],
+    [1, 1, ['<p class="poetry">A poem.</p>', '<p class="scene-break">***</p>', '<p>After.</p>']],
+    [4, 1, ['<p>Five<span class="fn" data-note="Another." contenteditable="false"></span> again.</p>']],
+    [3, 1, ['<p><br></p>', '<p>x</p>']],
+    [0, 0, ['<p>At the start.</p>']],
+    [3, 0, ['<p>After the poem, before the heading.</p>']],
+    [5, 0, ['<p>At the end.</p>', '<p>And on.</p>']],
+    [1, 1, []], [0, 1, []], [4, 1, []], [0, 3, []],
+  ];
+  for (const [pIdx, count, put] of cases) {
+    const why = str([pIdx, count, put]);
+    await setChapter(one, FIVE);
+    const before = await paras(one);
+    assert.equal(before.length, 5);
+    await select(one, 1, 1);
+    // where nothing but a heading is beside the ones that go, an empty line stays
+    const come = count === 3 && put.length === 0 ? ['<br>'] : await inner(put.join(''));
+    const want = [...before.slice(0, pIdx), ...come, ...before.slice(pIdx + count)];
+    assert.deepEqual(await swap(one, pIdx, count, put), { ok: true }, why);
+    assert.deepEqual(await paras(one), want, why);
+    await saved();
+    const file = chapterFile(one);
+    assert.deepEqual(await inner(file), want, why);
+    assert.ok(file.includes('<h2>A heading</h2>') && !file.includes('style='), file);
+    if (put.length) assert.ok(put.every((p) => file.includes(p)), `${why}\n${file}`);
+    const caret = await where();
+    assert.equal(caret.chId, one, 'the caret stays in the chapter');
+    undoKey();
+    await until(async () => str(await paras(one)) === str(before), `the undo of ${why}`);
+    await saved();
+    assert.equal(chapterFile(one), FIVE, why);
+  }
+});
+
+test('replaceParagraphs keeps the writer where they were, and typing before it is a step of its own', async () => {
+  const [one] = book.chapters;
+  await setChapter(one, FIVE);
+  await select(one, 3, 2);
+  press('q');
+  await until(async () => (await lines(one))[3] === 'Foqur.', 'the typing');
+  assert.deepEqual(await swap(one, 1, 1, ['<p>A.</p>', '<p>B.</p>']), { ok: true });
+  assert.deepEqual(at(await where()), { chId: one, pIdx: 4, off: 3, len: 0 });
+  undoKey();
+  await until(async () => (await lines(one)).length === 5, 'the undo');
+  assert.equal((await lines(one))[3], 'Foqur.');
+  // the paragraph the caret is in is written again beside one that comes or goes
+  await select(one, 1, 2);
+  assert.deepEqual(await swap(one, 2, 0, ['<p>C.</p>']), { ok: true });
+  assert.deepEqual(at(await where()), { chId: one, pIdx: 1, off: 2, len: 0 });
+});
+
+test('replaceParagraphs refuses with nothing changed', async () => {
+  const [one, two] = book.chapters;
+  await setChapter(one, FIVE);
+  const was = await paras(one);
+  const refused = async (reason, ...args) => { assert.deepEqual(await swap(one, ...args), { ok: false, reason }); assert.deepEqual(await paras(one), was); };
+  await refused('stale', 1, 1, ['<p>x</p>'], ['Two']);
+  await refused('stale', 0, 1, ['<p>x</p>'], ['One it.']);
+  await refused('missing', 4, 2, ['<p>x</p>'], ['a', 'b']);
+  await refused('missing', 2, 2, ['<p>x</p>']); // a heading stands between them
+  assert.deepEqual(await swap('no-such-chapter', 0, 0, ['<p>x</p>'], []), { ok: false, reason: 'missing' });
+  await js(`document.addEventListener('beforeinput', (e) => e.preventDefault(), { capture: true, once: true })`);
+  await refused('blocked', 1, 1, ['<p>x</p>']);
+  const bad = await js(`Promise.all([[null, [], ['<p>x</p>']], [{ chId: ${str(one)}, pIdx: 0, count: 1 }, [], ['<p>x</p>']], [{ chId: ${str(one)}, pIdx: 0, count: 0 }, [], []],
+    [{ chId: ${str(one)}, pIdx: 0, count: 0 }, [], ['x']], [{ chId: ${str(one)}, pIdx: 0, count: 0 }, [], ['<p>x</p><p>y</p>']], [{ chId: ${str(one)}, pIdx: 0, count: 0 }, [], 'x']]
+    .map((args) => window.__probe.neo.replaceParagraphs(...args).then(() => 'done', (err) => err.name)))`);
+  assert.deepEqual(bad, Array(6).fill('TypeError'));
+  // what a chapter never holds is taken out of what goes in, and the words stay
+  assert.deepEqual(await swap(one, 1, 1, ['<p onclick="x()">Tw<a href="javascript:x()">o</a><script>x()</scr' + 'ipt><font color="red">!</font></p>']), { ok: true });
+  assert.equal((await paras(one))[1], 'Two!');
+  await setChapter(one, FIVE);
+  // a chapter that is held takes it, and stays held
+  await hold([two]);
+  try {
+    assert.deepEqual(await swap(two, 0, 0, ['<p>Held.</p>']), { ok: true });
+    assert.equal((await lines(two))[0], 'Held.');
+    assert.equal(await editable(two), false);
+  } finally { await hold([]); }
 });
 
 // API 4: open takes the writer to another book by the shelf's own path: the

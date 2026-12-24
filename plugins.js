@@ -31,6 +31,11 @@
 // and, for a plugin written for API 5, on each side section addPane makes:
 //   wide(on)                  the right-hand pane made wider while on, for
 //                             work in the section (see wide)
+// and, for a plugin written for API 6:
+//   paragraphHTML(chId)       the HTML inside each paragraph of a chapter
+//   replaceParagraphs(at, expected, paragraphs)
+//                             whole paragraphs put in place of others, or in
+//                             between two, as one edit (see replaceParagraphs)
 // None of them writes a file: replace edits the page as typing does, and a
 // chapter reaches the disk through persistChapter alone. That is no wall.
 // A plugin's script runs in NEO's page, where window.neo, NEO's own way to
@@ -46,7 +51,7 @@
 'use strict';
 
 (() => {
-  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5]);
+  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6]);
   const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered'];
 
   // One entry per plugin that registered: { id, listeners, panes, commands,
@@ -445,6 +450,8 @@
   // edit throws. edit returns what it changed, { p, off, len, text }: len
   // units at off in paragraph p now read text. The writer's ends later in
   // p move with the words after it; null, for nothing changed, moves none.
+  // An edit that puts new paragraphs in the place of others returns
+  // { spotOf }, which says where an end in one of the old ones goes.
   function withWriterCaret(edit) {
     const sel = getSelection();
     const scroller = document.getElementById('paper-scroll');
@@ -466,6 +473,8 @@
       change = edit();
     } finally {
       const back = ({ node, offset, spot }) => {
+        const instead = spot && change && change.spotOf ? change.spotOf(spot) : null;
+        if (instead) return pointIn(instead.p, instead.off) || [instead.p, 0];
         if (!spot || !spot.p.isConnected) return [node, offset];
         const here = change && spot.p === change.p;
         const off = here ? moved(change, spot.off) : spot.off;
@@ -550,6 +559,109 @@
           log(entry.id, `replace was undone: the paragraph read ${shown(got)} where ${shown(want)} was meant`);
         } else if (got !== was) {
           log(entry.id, `replace was refused, and nothing undone: the paragraph read ${shown(got)} where ${shown(was)} was`);
+        }
+        return null;
+      });
+    } finally {
+      if (lifted) body.contentEditable = 'false';
+    }
+    return change ? { ok: true } : refused('blocked');
+  }
+
+  // What a paragraph may hold: the elements NEO's own chapters are made of,
+  // with the attributes they carry. Anything else in the HTML a plugin gives
+  // loses its tags and keeps its words, or goes whole where it holds none to
+  // read. null for HTML that is not one paragraph.
+  const INLINE = new Set(['B', 'I', 'EM', 'STRONG', 'U', 'S', 'STRIKE', 'SUB', 'SUP', 'BR', 'SPAN']);
+  const ATTRIBUTE = /^(?:class|style|dir|lang|contenteditable|data-[a-z0-9-]+)$/;
+  function cleanParagraph(html) {
+    const holder = document.createElement('template'); // parsed, never run or loaded
+    holder.innerHTML = html;
+    const p = holder.content.firstElementChild;
+    if (!p || p.tagName !== 'P' || holder.content.childElementCount !== 1 || holder.content.textContent.trim() !== p.textContent.trim()) return null;
+    for (const el of p.querySelectorAll('script, style, template, iframe, object, embed, noscript')) el.remove();
+    for (const el of [p, ...p.querySelectorAll('*')]) {
+      if (el !== p && !INLINE.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
+      for (const { name } of [...el.attributes]) if (!ATTRIBUTE.test(name)) el.removeAttribute(name);
+    }
+    if (!p.firstChild) p.append(document.createElement('br')); // an empty line, as NEO writes one
+    return p.outerHTML;
+  }
+
+  // the HTML inside each paragraph of a chapter, indexed as a place's pIdx
+  // counts them and read where readChapter reads their text
+  function paragraphHTML(chId) {
+    const root = rootOf(chId);
+    return root && [...root.querySelectorAll('p')].map((p) => p.innerHTML);
+  }
+
+  // Whole paragraphs put in the place of count others, from pIdx on, through
+  // the editor, so the engine's undo takes all of it back at once; with a
+  // count of 0 they go in before pIdx, and with none to put in the others go.
+  // Refused as replace refuses, with nothing changed: stale when what is
+  // inside the count paragraphs is not `expected`, missing when they are not
+  // on the page or something that is not a paragraph stands between them.
+  async function replaceParagraphs(entry, at, expected, paragraphs) {
+    const bad = (message) => madeFor(entry.id, new TypeError(message));
+    const whole = (n) => Number.isInteger(n) && n >= 0;
+    if (!at || typeof at.chId !== 'string' || !at.chId || !whole(at.pIdx) || !whole(at.count)) throw bad(`replaceParagraphs takes { chId, pIdx, count } with whole numbers, not ${shown(at)}`);
+    if (!Array.isArray(expected) || expected.length !== at.count || expected.some((html) => typeof html !== 'string')) throw bad(`replaceParagraphs takes the HTML inside each of the ${at.count} paragraphs as expected, not ${shown(expected)}`);
+    const wanted = Array.isArray(paragraphs) ? paragraphs.map((html) => (typeof html === 'string' ? cleanParagraph(html) : null)) : [null];
+    if (wanted.includes(null)) throw bad(`replaceParagraphs puts in <p> elements, one to a string, not ${shown(paragraphs)}`);
+    if (at.count === 0 && wanted.length === 0) throw bad('replaceParagraphs was given nothing to take out and nothing to put in');
+    const refused = (reason) => ({ ok: false, reason });
+    if (entry.disposed) return refused('blocked');
+    if (composing) return refused('busy');
+    if (closing || !openedBook() || get.currentTab() !== 'manuscript') return refused('hidden');
+    const body = openedBook().chapterOrder.includes(at.chId) ? bodyOf(at.chId) : null;
+    const all = body ? [...body.querySelectorAll('p')] : [];
+    if (at.pIdx + at.count > all.length || all.length === 0) return refused('missing');
+    const follows = (a, b) => a && b && a.nextElementSibling === b;
+    const old = all.slice(at.pIdx, at.pIdx + at.count);
+    if (old.some((p, i) => i > 0 && !follows(old[i - 1], p))) return refused('missing');
+    if (old.some((p, i) => p.innerHTML !== expected[i])) return refused('stale');
+    // The editor replaces what is inside a selection, so where paragraphs
+    // only come or only go, one beside them is written again as it is.
+    let kept = null;
+    if (at.count === 0 || wanted.length === 0) {
+      const [before, after] = [all[at.pIdx - 1], all[at.pIdx + at.count]];
+      if (before && (at.count === 0 || follows(before, old[0]))) { kept = { p: before, i: 0 }; old.unshift(before); wanted.unshift(before.outerHTML); }
+      else if (after && (at.count === 0 || follows(old[old.length - 1], after))) { kept = { p: after, i: wanted.length }; old.push(after); wanted.push(after.outerHTML); }
+      else wanted.push('<p><br></p>');
+    }
+    const lifted = isHeld(at.chId) && !body.isContentEditable;
+    if ((!body.isContentEditable && !lifted) || old.some((p) => p.classList.contains('ghost'))) return refused('blocked');
+    const first = all.indexOf(old[0]);
+    const read = (p) => [p.getAttribute('class') || '', p.innerHTML].join('\n');
+    const readHTML = (html) => { const t = document.createElement('template'); t.innerHTML = html; return read(t.content.firstElementChild); };
+    const want = [...all.slice(0, first).map(read), ...wanted.map(readHTML), ...all.slice(first + old.length).map(read)];
+    const was = body.innerHTML;
+    if (lifted) body.contentEditable = 'true';
+    let change = null;
+    try {
+      change = withWriterCaret(() => {
+        body.focus({ preventScroll: true });
+        const range = document.createRange();
+        range.setStart(old[0], 0);
+        range.setEnd(old[old.length - 1], old[old.length - 1].childNodes.length);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        // as in replace: NEO's filters on typing can refuse it
+        const asked = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: null });
+        const inserted = body.dispatchEvent(asked) && document.execCommand('insertHTML', false, wanted.join(''));
+        const now = [...body.querySelectorAll('p')];
+        if (now.length === want.length && now.every((p, i) => read(p) === want[i])) {
+          const spots = (spot) => {
+            if (!old.includes(spot.p)) return null;
+            if (kept && spot.p === kept.p) return { p: now[first + kept.i], off: spot.off };
+            return { p: now[Math.min(first + (kept && kept.i === 0 ? 1 : 0), now.length - 1)], off: 0 };
+          };
+          return { spotOf: spots };
+        }
+        if (inserted && body.innerHTML !== was) {
+          document.execCommand('undo');
+          log(entry.id, `replaceParagraphs was undone: ${now.length} paragraphs came out where ${want.length} were meant, or one of them reads otherwise`);
         }
         return null;
       });
@@ -777,16 +889,19 @@
   // a chapter heals its text (stray no-break spaces, old placeholder marks),
   // and NEO holds the old HTML until the writer types there.
   function readChapter(chId) {
+    const root = rootOf(chId);
+    return root && { id: chId, html: get.chapterHTML(chId), paragraphs: [...root.querySelectorAll('p')].map((p) => p.textContent) };
+  }
+
+  // what holds a chapter's paragraphs: its body on the page, or its HTML
+  // read aside; null for a chapter not in the open book
+  function rootOf(chId) {
     const book = openedBook();
     const html = book && book.chapterOrder.includes(chId) ? get.chapterHTML(chId) : undefined;
     if (typeof html !== 'string') return null;
-    let root = bodyOf(chId);
-    if (!root) {
-      const inert = document.createElement('template'); // parsed, never run or loaded
-      inert.innerHTML = html;
-      root = inert.content;
-    }
-    return { id: chId, html, paragraphs: [...root.querySelectorAll('p')].map((p) => p.textContent) };
+    const inert = document.createElement('template'); // parsed, never run or loaded
+    inert.innerHTML = bodyOf(chId) ? '' : html;
+    return bodyOf(chId) || inert.content;
   }
 
   // A pane is a plugin's own tab beside Notes, Outline and Darlings, named
@@ -1006,6 +1121,10 @@
     if (apiVersion >= 3) api.hold = (chIds) => hold(entry, chIds);
     // nor opens anything
     if (apiVersion >= 4) api.open = (bookId) => open(entry, bookId);
+    if (apiVersion >= 6) {
+      api.paragraphHTML = paragraphHTML;
+      api.replaceParagraphs = (at, expected, paragraphs) => replaceParagraphs(entry, at, expected, paragraphs);
+    }
     return Object.freeze(api);
   }
 

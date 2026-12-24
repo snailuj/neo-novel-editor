@@ -246,6 +246,37 @@ interface NeoApiV5 extends NeoApiV4 {
   addPane(pane: { id: string; title: string; side?: boolean }): NeoPaneV5;
 }
 
+/** Paragraphs of a chapter on the page: count of them, from pIdx on, or with a count of 0 the point before pIdx. */
+interface NeoParagraphs {
+  chId: string;
+  pIdx: number;
+  count: number;
+}
+
+/** What activate(neo) receives for API 6: API 5, with whole paragraphs read and replaced. */
+interface NeoApiV6 extends NeoApiV5 {
+  /**
+   * The HTML inside each paragraph of a chapter of the open book, indexed as chapter()'s
+   * paragraphs are; null for a chapter that is not in the open book.
+   */
+  paragraphHTML(chId: string): string[] | null;
+  /**
+   * Puts whole paragraphs in the place of others through the editor, so one undo of the
+   * writer's takes all of it back, and NEO saves it as it saves typing. With a count of 0
+   * they go in before pIdx (at the end, for the number of paragraphs there are); with an
+   * empty list the others go, and leave an empty line where no paragraph is beside them. The
+   * selection, focus and scroll stay, but for an end in a paragraph that went, which goes
+   * to the first that came. expected is what paragraphHTML gave for the count
+   * paragraphs. Each string of paragraphs is one <p>, cleaned to what NEO's own chapters
+   * hold: other elements lose their tags and keep their words.
+   * Refused as replace is, with nothing changed: missing also when something that is not a
+   * paragraph, such as a heading, stands between the paragraphs, and stale when one of
+   * them holds other HTML than expected. Rejects with TypeError for arguments that are
+   * not these, or with nothing to take out and nothing to put in.
+   */
+  replaceParagraphs(at: NeoParagraphs, expected: readonly string[], paragraphs: readonly string[]): Promise<NeoReplaceResult>;
+}
+
 interface NeoPluginBase {
   /** The id in the plugin's plugin.json. */
   id: string;
@@ -288,10 +319,15 @@ interface NeoPluginV5 extends NeoPluginBase {
   activate(neo: NeoApiV5): void | Promise<void>;
 }
 
-type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5;
+interface NeoPluginV6 extends NeoPluginBase {
+  apiVersion: 6;
+  activate(neo: NeoApiV6): void | Promise<void>;
+}
+
+type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6;
 
 declare const NeoPlugins: {
-  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5)[];
+  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6)[];
   register(plugin: NeoPlugin): void;
   /**
    * true when a value is a place: an object with chId a non-empty string, pIdx, off and
