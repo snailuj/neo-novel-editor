@@ -3,7 +3,10 @@
 import { createServerFiles } from '../../../src/web/files.ts';
 import { createUnsent } from '../../../src/web/unsent.ts';
 import { createWrites, type Notice, type PageState } from '../../../src/web/writes.ts';
-import { startServer, tempHoard, type Client } from '../server/support.ts';
+import { spawn } from 'node:child_process';
+import type { Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { clientFor, startServer, tempHoard, type Client } from '../server/support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -21,8 +24,9 @@ export interface TestServer {
   paths(): Promise<string[]>;
 }
 
-export async function testServer(t: Cleanup): Promise<TestServer> {
-  const { client } = await startServer(t, tempHoard(t));
+/** `apart` runs the server in a process of its own, so a test of many requests has a second core. */
+export async function testServer(t: Cleanup, { apart = false } = {}): Promise<TestServer> {
+  const client = apart ? await otherProcess(t) : (await startServer(t, tempHoard(t))).client;
   const version = async (p: string) => {
     const got = await client.get(p);
     return got.status === 200 ? String(got.headers.etag).replace(/"/g, '') : null;
@@ -47,6 +51,28 @@ export async function testServer(t: Cleanup): Promise<TestServer> {
       return got.json.changes.filter((c: { version: string | null }) => c.version !== null).map((c: { path: string }) => c.path).sort();
     },
   };
+}
+
+const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
+
+/** Not support.ts's `launch`, which keeps and rereads every line the server ever logs. */
+async function otherProcess(t: Cleanup): Promise<Client> {
+  const { repo, state, library } = tempHoard(t);
+  const child = spawn(process.execPath, [MAIN, '--port', '0', '--repo', repo, '--state', state, '--library', library], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { child.kill('SIGKILL'); });
+  const port = await new Promise<number>((resolve, reject) => {
+    let said = '';
+    const read = (chunk: Buffer) => {
+      said += chunk.toString('utf8');
+      const line = said.split('\n').find((l) => l.includes('"listening"') && l.endsWith('}'));
+      if (!line) return;
+      child.stdout.off('data', read).resume(); // the rest of the log is not wanted
+      resolve(JSON.parse(line).address.port);
+    };
+    child.stdout.on('data', read);
+    child.once('exit', (code) => reject(new Error(`the server stopped with ${code}: ${said}`)));
+  });
+  return clientFor({ address: () => ({ port }) } as unknown as Server);
 }
 
 export interface Net {
