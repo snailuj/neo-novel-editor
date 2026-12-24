@@ -312,6 +312,8 @@ async function takeBack(redo, own) {
     delete saveTimers[chId];
     known[chId] = [diskKnown[bookId + '/' + chId], savedHTML[chId], chapterHTML[chId]].filter((h) => typeof h === 'string');
   }
+  // A chapter put back has its words from the step, whatever a look at the disk made of its file meanwhile
+  for (const chId of snap.chapterOrder) if (!book.chapterOrder.includes(chId)) unloadedChapters.delete(bookId + '/' + chId);
   book.chapterOrder = snap.chapterOrder;
   book.chapterKinds = snap.chapterKinds;
   chapterHTML = plan.chapters;

@@ -349,6 +349,32 @@ test('undo of a merge while the merge is still saving: the chapter keeps its fil
   await stays(id, BEFORE);
 });
 
+// Rule: a chapter an undo puts back has its words from the step, so a file the look before the undo
+// could not read does not make it one that is not loaded here, whose words are never saved.
+test('undo of a merge with the merged chapter locked and a new title from the other device: words not saved yet are kept', async () => {
+  const id = await openInBoth();
+  await a.app.evaluate(({ ipcMain }) => {
+    const all = ipcMain._invokeHandlers; globalThis.__refusals = {};
+    const undo = [['chapter:read', 'ch-two'], ['chapter:write', 'ch-two'], ['book:writeMeta', '']].map(([name, part]) => {
+      const real = all.get(name); globalThis.__refusals[name] = 0;
+      all.set(name, (e, ...args) => { if (!JSON.stringify(args).includes(part)) return real(e, ...args); globalThis.__refusals[name] += 1; throw new Error('EPERM: locked'); });
+      return () => all.set(name, real);
+    });
+    globalThis.__allow = () => { for (const f of undo) f(); return globalThis.__refusals; };
+  });
+  await typeAfter(a, 'Charlie line', ' Typed while locked.');
+  await ACTIONS.merge.by(a);
+  expect(await onPage(a)).toEqual(['Alpha line. Bravo line. Charlie line. Typed while locked.', 'Delta line.']);
+  await b.page.evaluate(() => { book.title = 'Renamed there'; return saveMeta(); });
+  await expect.poll(async () => JSON.parse(await readFile(path.join(a.library, id, 'book.json'), 'utf8')).title, { timeout: 20_000 }).toBe('Renamed there');
+  await a.page.evaluate(() => structuralUndo());
+  const undone = BEFORE.map((c) => c.replace('Charlie line.', 'Charlie line. Typed while locked.'));
+  expect(await onPage(a)).toEqual(undone);
+  const refused = await allow(a);
+  for (const name of ['chapter:read', 'chapter:write', 'book:writeMeta']) expect(refused[name], name).toBeGreaterThan(0);
+  await stays(id, undone);
+});
+
 // Rule: an undo writes only the chapters it changes, so an old page never goes back over a newer file.
 test('undo of a delete in a window that has not seen the other device split another chapter: no words are doubled', async () => {
   const id = await openInBoth();
