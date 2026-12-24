@@ -433,9 +433,11 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
     stands: (id, mark) => {
       if (page?.id !== id) return null;
-      if (isSwap(mark)) return aim(lines().map((line) => letters(line.innerHTML)), mark)?.how ?? null;
+      if (isSwap(mark)) return aim(pageLetters(lines().map((line) => line.innerHTML)), mark)?.how ?? null;
       return locate(paragraphs(), mark.anchor) ? 'same' : null;
     },
+    standsOn: (id) => id,
+    saved: () => notes.flush(),
     addsAt: 'at the end of the page',
     applyAsWriter: async (id, mark) => {
       if (isSwap(mark)) return rewrite(id, (html) => swapIn(html, mark), 'author');

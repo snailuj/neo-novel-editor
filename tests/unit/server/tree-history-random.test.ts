@@ -7,6 +7,8 @@
 // - Nothing-Doubled: no paragraph is in the page more often than the two sides made it;
 // - Answers-Stay: an answered card keeps its state and its words, and a waiting one is only
 //   closed by an answer to the words it has, or by the device that made it;
+// - Closed-On-The-Page: a card closed because the page has its words already stays open until
+//   the server's page has them;
 // - Once: a save sent again changes nothing, and no marks file is refused.
 // They count whole paragraphs, letter for letter, and know nothing of how the merge works.
 import assert from 'node:assert/strict';
@@ -16,7 +18,7 @@ import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
 import { letters } from '../../../src/hoard/html.ts';
 import { aim, swapped, type SwapMark } from '../../../src/hoard/marks/swap.ts';
 import { transition } from '../../../src/hoard/marks/model.ts';
-import { lettersOf } from './accept.ts';
+import { asPage, lettersOf } from './accept.ts';
 import { type Hoard, openTestTree, tempHoard } from './hoard.ts';
 import { change, prose, random } from './prose.ts';
 
@@ -30,7 +32,7 @@ const count = (list: readonly string[]) => { const m = new Map<string, number>()
 const waits = (m: Mark) => m.state === 'open';
 const onCard = (m: Mark) => (m.swap?.card ?? []).map(letters);
 
-const none = { saves: 0, merged: 0, carded: 0, chained: 0, refused: 0, repeats: 0, accepted: 0, rejected: 0, opened: 0, gone: 0, later: 0 };
+const none = { saves: 0, merged: 0, carded: 0, chained: 0, refused: 0, repeats: 0, accepted: 0, rejected: 0, opened: 0, gone: 0, later: 0, kept: 0, closed: 0 };
 type Seen = typeof none;
 
 test('two devices write, answer and open again over random histories, and no paragraph is lost or doubled', async (t) => {
@@ -38,7 +40,8 @@ test('two devices write, answer and open again over random histories, and no par
   const seen = { ...none };
   await Promise.all([1, 2, 3, 4].map((n) => histories({ ...h, library: `library${n}`, state: `${h.state}${n}` }, n, seen)));
   t.diagnostic(JSON.stringify(seen));
-  for (const [k, n] of Object.entries(seen)) assert.ok(n > SEEDS / 80, `${k}: ${JSON.stringify(seen)}`);
+  // Few of the cards closed over the page meet a server's page that reads the same, so tree-merge.test.ts has that case.
+  for (const [k, n] of Object.entries(seen)) if (k !== 'closed') assert.ok(n > SEEDS / 80, `${k}: ${JSON.stringify(seen)}`);
   assert.ok(seen.refused < seen.saves / 10, JSON.stringify(seen));
 });
 
@@ -128,9 +131,16 @@ async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
       const sent = new Map(d.marks.list.map((m) => [m.id, m]));
       for (const m of had.list) {
         const [mine, now] = [sent.get(m.id), has.list.find((x) => x.id === m.id)!];
-        const touched = mine !== undefined && mine.state !== was.get(m.id)?.state;
+        const touched = mine !== undefined && mine.history.length !== was.get(m.id)?.history.length;
         if (!touched) { assert.deepEqual([now.state, now.swap], [m.state, m.swap], label(`${m.id} changed`)); continue; }
         assert.equal(now.state, m.state === mine.state || waits(m) || mine.state === 'accepted' || waits(was.get(m.id)!) === false ? now.state : m.state, label(m.id));
+        const onIt = !waits(mine) && mine.history.at(-1)!.on !== undefined;
+        const there = onIt ? (await page()).list : [];
+        if (onIt && aim(asPage(there.map(letters)), mine as Mark & SwapMark)?.how !== 'done') { assert.ok(waits(now) || !waits(m), label(`${m.id} was closed over a page the server does not have`)); seen.kept += 1; continue; }
+        if (onIt) {
+          for (const x of onCard(mine)) assert.ok(there.some((l) => letters(l) === x), label(`${m.id} closed without "${x}" in the page`));
+          seen.closed += 1;
+        }
         if (!waits(mine)) assert.ok(!waits(now), label(`${m.id} was answered`));
         if (waits(m) && !waits(mine)) {
           assert.deepEqual(now.swap?.card, mine.swap?.card, label(`${m.id} has other words than the ones answered`));
@@ -145,14 +155,14 @@ async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
       const open = d.marks.list.filter(waits);
       if (open.length === 0) return;
       const m = open[pick(open.length)] as Mark & SwapMark;
-      const at = aim(lettersOf(html(d.text)), m);
+      const at = aim(asPage(lettersOf(html(d.text))), m);
       const accept = r() < 0.7;
       if (at === null) seen.gone += 1;
       if (accept && d.text.some((t) => t.startsWith('#'))) return;
       // Its paragraphs are gone from the page: the writer puts the card's words where the caret is.
       if (accept && at?.how !== 'done') d.text = swapped(d.text, at ?? { how: 'same', at: pick(d.text.length + 1), count: 0 }, inner(m.swap.card.join('')));
       seen[accept ? 'accepted' : 'rejected'] += 1;
-      d.marks.list = d.marks.list.map((x) => (x === m ? transition(x, accept ? 'accepted' : 'rejected', 'author', time()) : x));
+      d.marks.list = d.marks.list.map((x) => (x === m ? transition(x, accept ? 'accepted' : 'rejected', 'author', time(), accept && at?.how === 'done' ? `h${seed}` : undefined) : x));
       log.push(`${d.name} ${accept ? 'accepts' : 'rejects'} ${m.id.slice(-6)} (${at?.how}): ${JSON.stringify(d.text)}`);
     };
     const reopen = (d: Device) => {

@@ -14,8 +14,9 @@ import path from 'node:path';
 import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } from '../../generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import { folderLinkProblem, folderLinkText, oneName, writeWhole } from '../files.ts';
-import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
+import { idOf, marksOf, PageRefused, parseId } from '../pages/identity.ts';
 import { asksSame, isSuggestion, newMark, reply, transition, type Asked } from './model.ts';
+import { hasSwap } from './swap.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
 
@@ -57,9 +58,13 @@ interface Body {
 }
 export type AddRequest = MarkTarget & Body;
 export type ReplyRequest = MarkTarget & { markId: string; body: string };
-export type StateRequest = MarkTarget & { markId: string; state: MarkState; shown?: Asked };
-/** `changed`: nothing was written, since the mark asks for other words than the ones the writer was shown. */
-export interface StateAnswer { marks: Mark[]; changed?: true }
+export type StateRequest = MarkTarget & { markId: string; state: MarkState; shown?: Asked; on?: string };
+/**
+ * Nothing was written when one of these is there. `changed`: the mark asks for other words than
+ * the ones the writer was shown. `unread`: the file of the page named by `on` does not read as
+ * the mark asks.
+ */
+export interface StateAnswer { marks: Mark[]; changed?: true; unread?: true }
 
 export interface Listed {
   chapters: Record<string, Mark[]>;
@@ -183,13 +188,14 @@ export class MarkStore {
   }
 
   async setState(req: StateRequest, who: MarkWho): Promise<StateAnswer> {
-    const { shown } = req;
-    let changed = false;
+    const { shown, on } = req;
+    let why: 'changed' | 'unread' | null = null;
     const answer = await this.#change(req, (mark) => {
-      changed = shown !== undefined && !asksSame(mark, shown);
-      return changed ? mark : transition(mark, req.state, who, this.#now());
+      if (shown !== undefined && !asksSame(mark, shown)) why = 'changed';
+      else if (on !== undefined && !hasSwap(this.#pageText(req, on), mark)) why = 'unread';
+      return why ? mark : transition(mark, req.state, who, this.#now(), on);
     }, `state:${req.state}`);
-    return changed ? { ...answer, changed } : answer;
+    return why ? { ...answer, [why]: true } : answer;
   }
 
   /**
@@ -217,6 +223,13 @@ export class MarkStore {
       this.#write(file, marks, { action, id: req.markId });
       return { marks };
     });
+  }
+
+  /** The page a mark was read on, as its file has it; nothing for one that has no file. */
+  #pageText(target: MarkTarget, on: string): string {
+    const library = this.#o.library();
+    const file = isPage(target) ? path.join(library, ...idOf(parseId(target.page)).split('/')) : path.join(library, oneName(target.bookId, 'bookId'), 'chapters', `${oneName(on, 'chId')}.html`);
+    return existsSync(file) ? readFileSync(file, 'utf8') : '';
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {

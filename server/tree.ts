@@ -12,6 +12,7 @@ import { BOOK_RULES } from './merge/book.ts';
 import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText, type MergeOptions } from './merge/json.ts';
 import { addSuggestions, heldMarks, isMarksPath, joinRepeats, marksPathFor, NO_MARKS, settleAnswers, waits } from './merge/marks.ts';
+import { keepUnread } from './merge/unread.ts';
 import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { openSaves } from './saves.ts';
@@ -383,8 +384,17 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           // Null when the file is gone: SaveResult, which put() promises for any save with an id.
           return answer(current as string);
         }
-        let write: { bytes: Buffer; version: string; marks?: string[] } = { bytes, version: sent };
-        if (current === sent) {
+        const given = { bytes, version: sent };
+        if (saveId !== undefined && isMarksPath(p) && current !== sent) {
+          const page = async (at: string) => (index.get(at)?.version == null ? null : readLocked(at));
+          const kept = await keepUnread(p, bytes, base === null ? null : await git.readBlob(base), page);
+          if (kept !== bytes) {
+            Object.assign(given, { bytes: kept, version: await git.hashBytes(kept) });
+            log('info', 'marks.kept_open', { path: p, id: saveId, sent, taken: given.version, note: 'a card was closed over a page the server does not have' });
+          }
+        }
+        let write: { bytes: Buffer; version: string; marks?: string[] } = given;
+        if (current === given.version) {
           // Nothing to write, whatever the base. But the device may have come to the server's page
           // by taking out words that wait in its suggestions, and those then ask for nothing.
           if (saveId !== undefined && base !== null && base !== current && mergeKind(p) === 'html' && (await saves.marksOf(p, device, base)).length > 0) {
@@ -401,7 +411,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           if (ifMatch === undefined && !bothMade) throw needsPrecondition();
           if (base !== current) {
             if (saveId === undefined) throw stale(current);
-            write = await merge(p, base, current, bytes, sent, { device, id: saveId });
+            write = await merge(p, base, current, given.bytes, given.version, { device, id: saveId });
           }
         } else {
           if (ifMatch !== undefined) throw stale(null);

@@ -57,7 +57,7 @@ export function reply(mark: Mark, entry: MarkEntry): Mark {
   return { ...mark, thread: [...mark.thread, { ...entry }] };
 }
 
-export function transition(mark: Mark, to: MarkState, who: MarkWho, at: string): Mark {
+export function transition(mark: Mark, to: MarkState, who: MarkWho, at: string, on?: string): Mark {
   if (!canMove(mark.kind, mark.state, to)) throw new RangeError(`a ${mark.kind} cannot go from ${mark.state} to ${to}`);
-  return { ...mark, state: to, history: [...mark.history, { state: to, who, at }] };
+  return { ...mark, state: to, history: [...mark.history, { state: to, who, at, ...(on === undefined ? {} : { on }) }] };
 }

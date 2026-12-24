@@ -37,6 +37,11 @@
         "rejected"
       ]
     },
+    "on": {
+      "description": "With accepted, for a suggestion that is closed because a page reads as it asks already: that chapter's id, or the page's. When that page's file does not, nothing is written and the answer says unread.",
+      "type": "string",
+      "minLength": 1
+    },
     "shown": {
       "description": "The words the suggestion's card showed. When the file holds others now, say because another device's were added, nothing is written and the answer says changed.",
       "type": "object",

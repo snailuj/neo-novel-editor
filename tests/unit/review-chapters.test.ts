@@ -9,6 +9,8 @@
 //   and whatever the writer's undo did to the page the card then offers what fits it;
 // - Refusal-Keeps-The-Card: when the page is not changed the card stays open and the
 //   section says why and what to do;
+// - Page-Before-Card: the page is in its file before its card is closed, and Close card says
+//   which page the writer read, so one whose file reads otherwise keeps its card open;
 // - Home-File: a decision goes to the marks file the suggestion is in, wherever its words are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -16,6 +18,7 @@ import type { Mark, MarkState } from '../../src/generated/hoard-marks-v1.js';
 import { letters } from '../../src/hoard/html.ts';
 import { anchorAt, anchorPoint } from '../../src/hoard/marks/anchor.ts';
 import { asksSame, newMark, transition, type Asked } from '../../src/hoard/marks/model.ts';
+import { pageLetters } from '../../src/hoard/marks/swap.ts';
 import type { CardAction, MarksExtension } from '../../src/hoard/marks/window.ts';
 import { reviewChapters } from '../../src/hoard/review/chapters.ts';
 
@@ -53,6 +56,9 @@ function setup(mark: Mark, o: Setup = {}) {
   let [edits, failures, relisted] = [0, 0, 0];
   let refuse: NeoReplaceRefusal | undefined;
   let duringState = () => {};
+  // what the chapters' files hold, which is what the page shows once it is saved
+  const filed = structuredClone(page);
+  let [saveFails, unread] = [false, false];
   let extension: MarksExtension = {};
   const undos: string[] = [];
 
@@ -76,14 +82,20 @@ function setup(mark: Mark, o: Setup = {}) {
       assert.deepEqual(list.slice(pIdx, pIdx + count), expected);
       return list.toSpliced(pIdx, count, ...put.map((html) => html.slice(3, -4)));
     }),
+    saveChapter: async (chId: string) => {
+      if (saveFails) throw new Error('the disk is full');
+      filed[chId] = [...page[chId]];
+    },
     invoke: async (channel: string, payload: unknown) => {
       const q = payload as { markId: string; state: MarkState; chId: string; shown?: Asked };
       assert.equal(channel, 'marks.state');
       sent.push({ ...q });
+      if (q.state === 'accepted') assert.deepEqual(filed, page, 'the page is in its file first');
       if (failures > 0) { failures -= 1; throw new Error('the disk is full'); }
       duringState();
       const now = files[q.chId].find((m) => m.id === q.markId)!;
       if (q.shown && !asksSame(now, q.shown)) return { marks: structuredClone(files[q.chId]), changed: true };
+      if (unread) return { marks: structuredClone(files[q.chId]), unread };
       files[q.chId] = files[q.chId].map((m) => (m === now ? transition(m, q.state, 'author', at) : m));
       return { marks: structuredClone(files[q.chId]) };
     },
@@ -91,7 +103,7 @@ function setup(mark: Mark, o: Setup = {}) {
   reviewChapters(neo as never, {
     where: () => ({ bookId: 'book-fox-1', chId: 'c1', pIdx: o.caret ?? 0, off: 0, len: 0 }),
     marksOf: (chId: string) => held[chId] ?? [],
-    textOf: (chId: string) => ({ paragraphs: () => (page[chId] ?? []).map(letters), letters: () => (page[chId] ?? []).map(letters) }),
+    textOf: (chId: string) => ({ paragraphs: () => (page[chId] ?? []).map(letters), letters: () => pageLetters(page[chId] ?? []) }),
     settle: (chId: string, answer: { marks: Mark[] }) => { held[chId] = answer.marks; },
     look: async () => { held = structuredClone(files); },
     relist: async () => { relisted += 1; },
@@ -117,6 +129,8 @@ function setup(mark: Mark, o: Setup = {}) {
     state: () => files[home][0].state,
     undo: () => { page = JSON.parse(undos.pop()!); },
     fail: (n: number) => { failures = n; },
+    cannotSave: (is: boolean) => { saveFails = is; },
+    fileReadsOtherwise: (is: boolean) => { unread = is; },
     refuse: (reason?: NeoReplaceRefusal) => { refuse = reason; },
     /** Another device's words come into the marks file: now, or while the next answer is on its way to it. */
     grows: (mark: Mark, when: 'now' | 'meanwhile') => {
@@ -302,6 +316,38 @@ test('Refusal-Keeps-The-Card: a change the page does not take leaves the card op
   await twoLines.press('Accept');
   assert.match(twoLines.said.warn, /copy them from the card/);
   assert.equal(twoLines.state(), 'open');
+});
+
+test('Page-Before-Card: while the page cannot be saved its card stays open, and closes once it can', async () => {
+  for (const [mark, page, name] of [[swap(1, 1, ['No.']), PAGE, 'Accept'], [swap(1, 1, ['No.']), without(1), 'Add as new paragraph'], [words('deletion'), PAGE, 'Accept']] as const) {
+    const s = setup(mark, { page: [...page] });
+    s.cannotSave(true);
+    await s.press(name);
+    assert.deepEqual([s.edits(), s.state(), s.sent, s.labels()], [1, 'open', [], ['Close card', 'Reject']]);
+    assert.match(s.said.warn, /on the page.*disk is full.*Close card/);
+    s.cannotSave(false);
+    await s.press('Close card');
+    assert.deepEqual([s.edits(), s.state()], [1, 'accepted']);
+  }
+});
+
+test('Page-Before-Card: Close card names the page it was read on, and where that file reads otherwise the card stays open', async () => {
+  const mark = swap(2, 1, ['He wrote nothing down.']);
+  for (const home of ['c1', 'c9']) {
+    const s = setup(mark, { home, page: [...PAGE.slice(0, 2), 'He wrote nothing down.', ...PAGE.slice(3)] });
+    s.fileReadsOtherwise(true);
+    await s.press('Close card');
+    assert.deepEqual([s.sent[0].on, s.sent[0].chId, s.state(), s.labels(), s.edits()], ['c1', home, 'open', ['Close card'], 0]);
+    assert.match(s.said.warn, /stays open.*Look at it again/);
+    s.fileReadsOtherwise(false);
+    await s.press('Close card');
+    assert.deepEqual([s.state(), s.said.warn], ['accepted', '']);
+  }
+  for (const name of ['Accept', 'Reject']) {
+    const s = setup(mark);
+    await s.press(name);
+    assert.equal('on' in s.sent[0], false, `${name} does not close a card for what the page reads`);
+  }
 });
 
 test('Home-File: a suggestion of a chapter that is gone is made where its words are now and closed in its own file', async () => {

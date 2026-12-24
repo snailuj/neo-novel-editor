@@ -23,6 +23,8 @@ function setup(shown: Partial<ReviewedPage>) {
     applyAsLibrarian: async () => null,
     applyAsWriter: async () => null,
     stands: () => 'same',
+    standsOn: (id) => id,
+    saved: async () => {},
     addsAt: 'at the end',
     add: async () => null,
     settle: () => {},

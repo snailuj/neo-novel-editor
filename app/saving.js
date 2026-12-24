@@ -298,6 +298,14 @@ function persistChapter(chId, html) {
   });
 }
 
+// The chapter as the page has it now, on disk once this resolves: what waits for
+// its timer is written at once, and a write under way is waited for.
+function saveChapterNow(chId) {
+  if (!book || chapterHTML[chId] === undefined) return Promise.resolve();
+  if (chapterHTML[chId] !== savedHTML[chId]) return persistChapter(chId);
+  return chapterChain[book.id + '/' + chId] || Promise.resolve();
+}
+
 // Is the copy on disk worth a chapter of its own? Only when it holds a word
 // the page doesn't. A sync tool can put this device's own older save back
 // over a newer one (iCloud does, when a file is saved faster than it can

@@ -20,6 +20,11 @@
 //             not be closed
 //   answered  any                                  Open again, which leaves the page alone
 //
+// The page goes to its file before its card is closed. Close card is for a page whose file
+// reads as the card asks (marks/store.ts), and a server opens the card again when its own copy
+// does not (server/merge/unread.ts): a device shows its own words from before the clash until
+// the server's page reaches it, and they are about to leave that page.
+//
 // An answer is for the words the card showed: other words that reached it since stay open.
 // Every answer can be taken back: the change on the page by the writer's own undo, which
 // nothing here watches, and the answer by Open again.
@@ -53,6 +58,10 @@ export interface ReviewedPage {
   marksOf(chId: string): Mark[];
   isLibrarians(chId: string): boolean;
   stands(chId: string, mark: Mark): Stands;
+  /** The chapter or page `stands` was read on. */
+  standsOn(chId: string, mark: Mark): string;
+  /** Resolves once what the page shows is in its file; rejects when it could not be written. */
+  saved(chId: string): Promise<void>;
   /** Where Add as new paragraph puts a card's words, for the card's note. */
   addsAt: string;
   /** Each resolves with why the change was not made, or null once it is. */
@@ -156,10 +165,17 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
         if (!await make(chId, mark, does, drop)) return;
         unclosed.set(mark.id, JSON.stringify(asked));
       }
+      // Read before the save, after which the page may be another.
+      const on = state === 'accepted' && does === 'nothing' && isSwap(mark) && page.stands(chId, mark) === 'done' ? { on: page.standsOn(chId, mark) } : {};
+      if (state === 'accepted') await page.saved(chId);
       if (!same(aim(chId), at)) return;
-      const answer = await neo.invoke('marks.state', { ...at, markId: mark.id, state, shown: asked }) as StateAnswer;
-      unclosed.delete(mark.id);
+      const answer = await neo.invoke('marks.state', { ...at, markId: mark.id, state, shown: asked, ...on }) as StateAnswer;
       page.settle(chId, answer);
+      if (answer.unread) {
+        page.warn('The page is still being brought up to date and its file does not read like this, so the card stays open. Look at it again in half a minute.');
+        return;
+      }
+      unclosed.delete(mark.id);
       if (answer.changed) { // in the moment since it was read
         page.warn(`${ITS_WORDS_CHANGED}, so it was not ${verb}. ${does === 'nothing' ? '' : 'What it said before is on the page. '}Read it again, then choose.`);
         return;

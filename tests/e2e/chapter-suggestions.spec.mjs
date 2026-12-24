@@ -174,6 +174,46 @@ test('a paragraph written on after its card came is not replaced; its card offer
   }
 });
 
+test('Close card leaves a card open while the page in the file is not the one shown, and closes it once it is', async () => {
+  const mine = 'Mara counted the boats a third time.';
+  const f = await open(html([ONE[0], mine]));
+  const file = path.join(f.profile, 'documents', 'NEO Library', f.bookId, 'chapters', `${FIRST}.html`);
+  try {
+    // The server's page is in the file and the window has not shown it yet.
+    await writeFile(file, html(ONE));
+    const mark = rewrite('m-early01', ONE, 1, mine);
+    const card = f.card(mark.id);
+    await f.arrives(FIRST, mark);
+    await expect(card).toContainText('The page reads like this already.', { timeout: 12_000 });
+    await press(card, 'Close card');
+    await expect(f.page.locator('.hoard-marks')).toContainText('so the card stays open');
+    expect(f.stateOf(FIRST, mark.id)).toBe('open');
+    await writeFile(file, html([ONE[0], mine]));
+    await press(card, 'Close card');
+    await expect.poll(() => f.stateOf(FIRST, mark.id)).toBe('accepted');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a footnote Accept would take out is on the card, and one added since keeps Accept away', async () => {
+  const noted = `${ONE[1]}<span class="fn" data-note="Twice, or so she said." contenteditable="false"></span>`;
+  const f = await open(html([ONE[0], noted]));
+  const { page } = f;
+  try {
+    const shown = rewrite('m-noted01', [ONE[0], noted], 1, 'Mara slept.');
+    const bare = rewrite('m-noted02', ONE, 1, 'Mara wept.');
+    await f.arrives(FIRST, shown, bare);
+    await expect(f.card(shown.id)).toContainText('[note: Twice, or so she said.]', { timeout: 12_000 });
+    await expect(f.card(bare.id).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+    await expect(f.card(bare.id).getByRole('button', { name: 'Add as new paragraph', exact: true })).toBeVisible();
+    await press(f.card(shown.id), 'Accept');
+    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept.']);
+  } finally {
+    await f.close();
+  }
+});
+
 test('two presses of Accept make the change once, and a suggestion of words in a paragraph is accepted too', async () => {
   const f = await open();
   const { page, card } = f;

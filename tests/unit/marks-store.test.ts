@@ -11,6 +11,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { Mark } from '../../src/generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../src/generated/validators.cjs';
+import { anchorAt } from '../../src/hoard/marks/anchor.ts';
 import { newMark } from '../../src/hoard/marks/model.ts';
 import { MarkFileError, MarkStore, pageSidecarPath, sidecarPath } from '../../src/hoard/marks/store.ts';
 import { PageRefused } from '../../src/hoard/pages/identity.ts';
@@ -134,6 +135,30 @@ test('Answers-What-Was-Shown: an answer to a suggestion whose words have changed
   assert.equal(readFileSync(file, 'utf8'), before);
   const answer = await store.setState({ ...ids, markId: id, state: 'accepted', shown: { ...shown, proposed: 'ships and rafts' } }, 'author');
   assert.deepEqual([answer.changed, answer.marks[0].state], [undefined, 'accepted']);
+});
+
+test('Closed-On-What-Is-Filed: a card is closed because its page reads as it asks only when the page\'s file does', async (t) => {
+  const { library, store, file } = storeFor(t);
+  const other = 'c2';
+  const swap = { page: ['<p>Two.</p>'], card: ['<p>Two, mine.</p>'] };
+  const { id } = await store.add({ ...ids, kind: 'substitution', anchor: anchorAt(['One.', 'Two.', 'Three.'], { pIdx: 1, off: 0, len: 4 }), proposed: 'Two, mine.' }, 'author');
+  const data = onDisk(file);
+  Object.assign(data.marks[0], { swap });
+  writeFileSync(file, JSON.stringify(data));
+  const chapter = path.join(library, ids.bookId, 'chapters', `${other}.html`);
+  const close = () => store.setState({ ...ids, markId: id, state: 'accepted', on: other }, 'author');
+  const before = readFileSync(file, 'utf8');
+  const refused = async (what: string) => {
+    const answer = await close();
+    assert.deepEqual([answer.unread, answer.marks[0].state, readFileSync(file, 'utf8')], [true, 'open', before], what);
+  };
+  await refused('no file');
+  mkdirSync(path.dirname(chapter), { recursive: true });
+  writeFileSync(chapter, '<p>One.</p><p>Two.</p><p>Three.</p>');
+  await refused('the other words');
+  writeFileSync(chapter, '<p>One.</p><p>Two, mine.</p><p>Three.</p>');
+  const answer = await close();
+  assert.deepEqual([answer.unread, onDisk(file).marks[0].state, onDisk(file).marks[0].history.at(-1)!.on], [undefined, 'accepted', other]);
 });
 
 test('listing reads every chapter of a book and writes nothing', async (t) => {

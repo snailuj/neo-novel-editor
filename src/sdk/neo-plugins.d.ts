@@ -275,6 +275,12 @@ interface NeoApiV6 extends NeoApiV5 {
    * not these, or with nothing to take out and nothing to put in.
    */
   replaceParagraphs(at: NeoParagraphs, expected: readonly string[], paragraphs: readonly string[]): Promise<NeoReplaceResult>;
+  /**
+   * Writes a chapter of the open book to its file now, as the page has it, and not when
+   * NEO's own timer comes round. Resolves once the file holds it; rejects when it could not be
+   * written (NEO tries again by itself) or the chapter is not in the open book.
+   */
+  saveChapter(chId: string): Promise<void>;
 }
 
 interface NeoPluginBase {

@@ -36,6 +36,8 @@
 //   replaceParagraphs(at, expected, paragraphs)
 //                             whole paragraphs put in place of others, or in
 //                             between two, as one edit (see replaceParagraphs)
+//   saveChapter(chId)         a chapter written to its file now, not when NEO's
+//                             own timer comes round
 // None of them writes a file: replace edits the page as typing does, and a
 // chapter reaches the disk through persistChapter alone. That is no wall.
 // A plugin's script runs in NEO's page, where window.neo, NEO's own way to
@@ -595,6 +597,19 @@
     return root && [...root.querySelectorAll('p')].map((p) => p.innerHTML);
   }
 
+  // The chapter's words are in its file once this resolves. A write that failed
+  // rejects, and NEO tries it again as it does any other.
+  async function saveChapter(entry, chId) {
+    if (typeof chId !== 'string' || !chId) throw madeFor(entry.id, new TypeError(`saveChapter takes a chapter's id, not ${shown(chId)}`));
+    const open = openedBook();
+    if (entry.disposed || !open || !open.chapterOrder.includes(chId)) throw madeFor(entry.id, new Error(`saveChapter: ${chId} is not in the open book`));
+    try {
+      await get.saveChapter(chId);
+    } catch (err) {
+      throw madeFor(entry.id, err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
   // Whole paragraphs put in the place of count others, from pIdx on, through
   // the editor, so the engine's undo takes all of it back at once; with a
   // count of 0 they go in before pIdx, and with none to put in the others go.
@@ -1123,6 +1138,7 @@
     if (apiVersion >= 4) api.open = (bookId) => open(entry, bookId);
     if (apiVersion >= 6) {
       api.paragraphHTML = paragraphHTML;
+      api.saveChapter = (chId) => saveChapter(entry, chId);
       api.replaceParagraphs = (at, expected, paragraphs) => replaceParagraphs(entry, at, expected, paragraphs);
     }
     return Object.freeze(api);

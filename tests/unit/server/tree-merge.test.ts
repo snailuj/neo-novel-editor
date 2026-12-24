@@ -161,6 +161,27 @@ test('saves of one device that types on after a clash keep to one suggestion for
   await d.tree.close();
 });
 
+test('a card closed because the page reads as it asks stays open until the server\'s page does', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h);
+  const laptop = { device: 'laptop' };
+  const clash = await tree.put(CH, Buffer.from(clashing), { ...laptop, ifMatch: v0, saveId: 'a' });
+  const [card] = marksOnDisk(h);
+  const version = () => blob(h.repo, onDisk(h, MARKS));
+  // The laptop's page is still its own, so its card says the page reads like this already.
+  const closed = Buffer.from(JSON.stringify({ version: 1, marks: [transition(card, 'accepted', 'author', '2026-12-04T00:00:00.000Z', 'c1'), comment('c-newer')] }));
+  const save = { ...laptop, ifMatch: version(), saveId: 'b' };
+  const r = await tree.put(MARKS, closed, save);
+  assert.equal(r.merged, true, 'the laptop fetches what the server made of it');
+  assert.deepEqual(marksOnDisk(h).map((m) => [m.id, m.state, m.history]), [[card.id, 'open', []], ['c-newer', 'open', []]], 'the comment is in');
+  assert.deepEqual(await tree.put(MARKS, closed, save), r, 'and gets the same answer when it sends it again');
+  // Once the server's page has the words, it closes.
+  await tree.put(CH, Buffer.from(onDisk(h, CH).replace('One, server.', 'One, offline.')), { ...laptop, ifMatch: clash.version!, saveId: 'c' });
+  const again = await tree.put(MARKS, closed, { ...laptop, ifMatch: version(), saveId: 'd' });
+  assert.deepEqual([marksOnDisk(h)[0].state, again.merged], ['accepted', undefined]);
+  await tree.close();
+});
+
 test('an answer from another device and the words typed meanwhile are both kept, whichever saves land first', async (t) => {
   const line = (two: string, ...more: string[]) => [`One is here.`, two, 'Three ends.', ...more].map((x) => `<p>${x}</p>`).join('');
   for (const state of ['accepted', 'rejected'] as const) {

@@ -47,7 +47,8 @@
       "properties": {
         "state": { "$ref": "#/definitions/state" },
         "who": { "$ref": "#/definitions/who" },
-        "at": { "$ref": "#/definitions/at" }
+        "at": { "$ref": "#/definitions/at" },
+        "on": { "description": "For a suggestion closed because a page read as it asks already: that chapter's or page's id. The server opens it again when its own copy of the page does not.", "type": "string", "minLength": 1 }
       }
     },
     "swap": {

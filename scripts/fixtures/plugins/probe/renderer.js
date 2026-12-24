@@ -1,7 +1,7 @@
 // The probe: a plugin that writes down everything the host tells it, for
 // scripts/plugins.e2e.js to read back. It is written for API 6, so what it
-// keeps as neo has where, go, replace, highlight, hold, open, paragraphHTML
-// and replaceParagraphs too, for scripts/plugin-edits.e2e.js, and it has a section in the right-hand pane
+// keeps as neo has where, go, replace, highlight, hold, open, paragraphHTML,
+// replaceParagraphs and saveChapter too, for scripts/plugin-edits.e2e.js, and it has a section in the right-hand pane
 // that can widen it;
 // its style.css styles its claims highlight.
 

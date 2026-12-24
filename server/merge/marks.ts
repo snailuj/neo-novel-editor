@@ -17,6 +17,12 @@ export function marksPathFor(p: string): string | null {
 
 export const isMarksPath = (p: string): boolean => /^\.neo\/(?:book-[^/]+\/chapters\/[^/]+|marks\/(?:wiki|sources)\/.+\.html)\.json$/.test(p);
 
+/** The page whose marks these are; `chId` names the chapter of the book, which another one's marks may be about once theirs is gone. */
+export const pageOfMarks = (p: string, chId: string): string => {
+  const book = /^\.neo\/(book-[^/]+)\/chapters\//.exec(p);
+  return book ? `${book[1]}/chapters/${chId}.html` : p.slice('.neo/marks/'.length, -'.json'.length);
+};
+
 export const NO_MARKS = '{"version":1,"marks":[]}';
 
 /** `id` is the id of the save (Idempotency-Key). */
@@ -27,7 +33,7 @@ export interface MarkChanges { suggestions: Suggestion[]; settled: string[] }
 /** An open mark waits for the writer. */
 export const waits = (m: Mark) => m.state === 'open' || m.state === 'flagged';
 
-function readMarks(sidecar: Buffer | null): HoardMarksV1 | null {
+export function marksIn(sidecar: Buffer | null): HoardMarksV1 | null {
   try {
     const data = JSON.parse(sidecar?.toString('utf8') ?? NO_MARKS);
     return validateHoardMarksV1(data) ? data : null;
@@ -36,12 +42,14 @@ function readMarks(sidecar: Buffer | null): HoardMarksV1 | null {
   }
 }
 
+export const marksText = (data: HoardMarksV1): Buffer => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
+
 /** The id of the mark that holds what was asked for after mark `id` was answered; the `nth` when it was answered more than once. */
 const laterId = (id: string, nth: number) => `m-merge-${createHash('sha256').update(JSON.stringify(['later', id, nth])).digest('hex').slice(0, 24)}`;
 
 /** Those of these marks that are there, answered or not, and those that hold what one of them asked for after it was answered. */
 export function heldMarks(sidecar: Buffer | null, ids: readonly string[]): Mark[] {
-  const marks = readMarks(sidecar)?.marks ?? [];
+  const marks = marksIn(sidecar)?.marks ?? [];
   const there = new Set(marks.map((m) => m.id));
   const wanted = new Set(ids);
   for (const id of wanted) for (let nth = 0; there.has(laterId(id, nth)); nth += 1) wanted.add(laterId(id, nth)); // a Set grows while it is walked
@@ -60,7 +68,7 @@ export function heldMarks(sidecar: Buffer | null, ids: readonly string[]): Mark[
  * again after a crash between the two finds the marks it made and writes them again, not more.
  */
 export function addSuggestions(sidecar: Buffer | null, { suggestions, settled }: MarkChanges, ctx: SuggestionContext): { bytes: Buffer; ids: string[]; made: string[] } | null {
-  const data = readMarks(sidecar);
+  const data = marksIn(sidecar);
   if (data === null) return null;
   const stem = `m-merge-${createHash('sha256').update(JSON.stringify([ctx.path, ctx.id])).digest('hex').slice(0, 24)}`;
   const on = ctx.device === '' ? '' : ` on ${ctx.device.slice(0, 100)}`;
@@ -93,7 +101,7 @@ export function addSuggestions(sidecar: Buffer | null, { suggestions, settled }:
 
   const out: HoardMarksV1 = { ...data, marks: [...marks.values()] };
   if (sidecar !== null && JSON.stringify(out) === JSON.stringify(data)) return { bytes: sidecar, ids, made };
-  return validateHoardMarksV1(out) ? { bytes: Buffer.from(`${JSON.stringify(out, null, 2)}\n`), ids, made } : null;
+  return validateHoardMarksV1(out) ? { bytes: marksText(out), ids, made } : null;
 }
 
 /** `offline` with each entry the server also gained since `base` replaced by the server's copy of it, one for one. */

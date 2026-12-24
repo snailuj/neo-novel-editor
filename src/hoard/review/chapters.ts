@@ -23,7 +23,7 @@ const REFUSED: Record<NeoReplaceRefusal, string> = {
 };
 const NOWHERE = 'its words are not on the page';
 
-export function reviewChapters(neo: Pick<NeoApiV6, 'invoke' | 'replace' | 'replaceParagraphs' | 'paragraphHTML' | 'book'>, marks: Marks) {
+export function reviewChapters(neo: Pick<NeoApiV6, 'invoke' | 'replace' | 'replaceParagraphs' | 'paragraphHTML' | 'saveChapter' | 'book'>, marks: Marks) {
   // The chapter a suggestion's words are in now: its own, unless that one is gone. Then it is the first that has them.
   const chapterOf = (home: string, mark: Mark): string | null => {
     const order = neo.book()?.chapterOrder ?? [];
@@ -51,6 +51,9 @@ export function reviewChapters(neo: Pick<NeoApiV6, 'invoke' | 'replace' | 'repla
     isLibrarians: () => false,
     applyAsLibrarian: async () => 'a chapter is the writer\'s',
     stands: (home, mark) => (isSwap(mark) ? swapAt(home, mark)?.how ?? null : wordsAt(home, mark) && 'same'),
+    standsOn: (home, mark) => chapterOf(home, mark) ?? home,
+    // All of them, for the change may have gone into another chapter than the card's; one with nothing to write costs nothing.
+    saved: async () => { await Promise.all((neo.book()?.chapterOrder ?? []).map((chId) => neo.saveChapter(chId))); },
     addsAt: 'after the paragraph your caret is in',
     applyAsWriter: async (home, mark) => {
       if (isSwap(mark)) {

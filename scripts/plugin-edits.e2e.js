@@ -1159,6 +1159,22 @@ test('replaceParagraphs: the page and the file hold exactly the new paragraphs, 
   }
 });
 
+test('saveChapter: the file holds what the page shows once it resolves, and a chapter that is not in the book is refused', async () => {
+  const [one] = book.chapters;
+  await setChapter(one, FIVE);
+  for (const text of ['<p>Now.</p>', '<p>And now.</p>']) {
+    const [there, shown] = await js(`(async () => {
+      const { neo: api } = window.__probe;
+      await api.replaceParagraphs({ chId: ${str(one)}, pIdx: 1, count: 1 }, api.paragraphHTML(${str(one)}).slice(1, 2), [${str(text)}]);
+      await api.saveChapter(${str(one)});
+      return [await neo.readChapter(api.book().id, ${str(one)}), document.querySelector('.chapter[data-id="' + ${str(one)} + '"] .chapter-body').innerHTML];
+    })()`);
+    assert.ok(there.includes(text), there);
+    assert.equal(there, shown.replace(' data-first=""', '')); // the page's own mark for its first paragraph
+  }
+  assert.deepEqual(await js(`Promise.all([${str(one)}, 'no-such-chapter', null].map((id) => window.__probe.neo.saveChapter(id).then(() => 'saved', (err) => err.name)))`), ['saved', 'Error', 'TypeError']);
+});
+
 test('replaceParagraphs keeps the writer where they were, and typing before it is a step of its own', async () => {
   const [one] = book.chapters;
   await setChapter(one, FIVE);
