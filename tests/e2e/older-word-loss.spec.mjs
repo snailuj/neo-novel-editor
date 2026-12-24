@@ -82,6 +82,18 @@ const restored = (page) => page.evaluate(() => window.__restore);
 const toldRestored = (page) => page.evaluate(() => window.__told.filter((m) => m.includes('restored')).length);
 const chapterFiles = async (fixture, bookId) => (await readdir(path.join(bookDir(fixture, bookId), 'chapters'))).sort();
 
+// the chapter saves that reach the main process from now on
+const countSaves = (fixture) => fixture.app.evaluate(({ ipcMain }) => {
+  const original = ipcMain._invokeHandlers.get('chapter:write');
+  globalThis.__saves = [];
+  ipcMain.removeHandler('chapter:write');
+  ipcMain.handle('chapter:write', (e, bookId, chId, ...rest) => {
+    globalThis.__saves.push(chId);
+    return original(e, bookId, chId, ...rest);
+  });
+});
+const savesSince = (fixture) => fixture.app.evaluate(() => [...globalThis.__saves].sort());
+
 // Ctrl+Z, and what stands after it, whichever of the restore's saves it met
 const undone = {
   meanwhile: async (fixture) => {
@@ -100,7 +112,17 @@ const undone = {
 };
 
 for (const c of [
-  { name: 'undone while its first save is unanswered', ...undone },
+  {
+    name: 'undone while its first save is unanswered', ...undone,
+    meanwhile: async (fixture) => {
+      await countSaves(fixture);
+      await undone.meanwhile(fixture);
+    },
+    after: async (fixture, bookId) => {
+      await undone.after(fixture, bookId);
+      expect(await savesSince(fixture), "only the undo's own saves follow it").toEqual(['ch-added', 'ch-one', 'ch-three', 'ch-two']);
+    },
+  },
   { name: "undone while book.json's save is unanswered", hold: 'book:writeMeta', ...undone },
   { name: "undone while a chapter file's delete is unanswered", hold: 'chapter:delete', ...undone },
   {
