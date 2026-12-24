@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
 import {
   IDS, words, bookDir, readChapterWords, onDisk, seed, flush, listedIds, merge, holdReplies, held, release,
-  errorLog, paragraph, lock, refused, unlock,
+  errorLog, paragraph, split, lock, refused, unlock,
 } from '../support/undo-words.mjs';
 import path from 'node:path';
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
@@ -519,4 +519,75 @@ test('words no folder will take are logged once, not at every retry', withBook(a
   expect(await refused(fixture), 'the retries were refused too').toBeGreaterThanOrEqual(before + 3);
   await page.waitForTimeout(300);
   expect(await lost()).toBe(1);
+}));
+
+// Rule: an undo (or redo) that brings a chapter back saves it before it
+// shortens any other, so until its save has answered, the words that moved are
+// still in the file they moved from.
+
+// the writes of one chapter are carried out at once and their answers wait for release()
+const holdChapter = (fixture, chId) => fixture.app.evaluate(({ ipcMain }, chId) => {
+  const original = ipcMain._invokeHandlers.get('chapter:write');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  globalThis.__release = release;
+  globalThis.__held = 0;
+  ipcMain.removeHandler('chapter:write');
+  ipcMain.handle('chapter:write', async (...args) => {
+    const out = await original(...args);
+    if (args[2] === chId) { globalThis.__held++; await gate; }
+    return out;
+  });
+}, chId);
+const flushNow = (page) => page.evaluate(() => { flushAllSaves(); });
+const MERGED = 'Alpha line. Bravo line. Charlie line. Delta line.';
+
+test('a merge undone leaves both texts in the upper file until the lower chapter is saved', withBook(async ({ fixture, page, bookId }) => {
+  await join(fixture, bookId);
+  await flush(page);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(MERGED);
+  await holdChapter(fixture, 'ch-two');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => held(fixture), 'the lower chapter is unanswered').toBe(1);
+  await typeAfter(page, 'Bravo line.', ' Typed after.');
+  await flushNow(page); // a blur, or the 20 s tick
+  await page.waitForTimeout(1200); // past the typing's own save
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(MERGED);
+  await release(fixture);
+  await flush(page);
+  expect(await onDisk(fixture, bookId)).toEqual({
+    order: IDS,
+    files: { 'ch-one': 'Alpha line. Bravo line. Typed after.', 'ch-two': WORDS_TWO, 'ch-three': 'Echo line.' },
+    titles: [],
+  });
+}));
+
+test('a split redone leaves both texts in the upper file until the new chapter is saved', withBook(async ({ fixture, page, bookId }) => {
+  await split(page);
+  await flush(page);
+  const added = (await listedIds(page))[1];
+  await page.evaluate(() => structuralUndo());
+  await flush(page);
+  const whole = await readChapterWords(fixture, bookId, 'ch-one');
+  expect(whole, 'the undo put both texts in the upper chapter').toBe('Alpha line. *** Bravo line.');
+  await holdChapter(fixture, added);
+  await page.evaluate(() => { window.__redo = structuralRedo(); });
+  await expect.poll(() => held(fixture), 'the new chapter is unanswered').toBe(1);
+  await page.waitForTimeout(300);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(whole);
+  await release(fixture);
+  await page.evaluate(() => window.__redo);
+  await flush(page);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line.');
+  expect(await readChapterWords(fixture, bookId, added)).toBe('Bravo line.');
+}));
+
+test('a merge undone with the lower chapter refused still shortens the upper one, its words being in Unsaved', withBook(async ({ fixture, page, bookId }) => {
+  await join(fixture, bookId);
+  await flush(page);
+  await lock(fixture, 'chapters/ch-two.html');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => refused(fixture), 'the lower chapter really was refused').toBeGreaterThan(0);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+  expect(await unsavedWords(fixture)).toEqual([WORDS_TWO]);
 }));

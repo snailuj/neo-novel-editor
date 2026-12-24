@@ -258,11 +258,12 @@ async function structuralUndo(fromRedo) {
   (fromRedo ? undoStack : redoStack).push(forward);
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
   if (redoStack.length > UNDO_DEPTH) redoStack.shift();
-  await saveUndone(book.id);
+  await saveUndone(book.id, forward.chapterOrder);
 }
 
-// What an undo owes the disk, once the page already shows it
-async function saveUndone(bookId) {
+// What an undo owes the disk, once the page already shows it. `was`: the
+// chapter order it undid.
+async function saveUndone(bookId, was) {
   const before = { darlings, stickies }; // this book's, if the writer leaves it meanwhile
   const here = () => !!book && book.id === bookId;
   const log = (err) => {
@@ -273,8 +274,15 @@ async function saveUndone(bookId) {
   // refused must not keep the others waiting
   // (one not loaded here was never deleted, and has no body to write)
   let refused = false;
-  await Promise.all(book.chapterOrder.filter((c) => !chapterUnloaded(bookId, c)).map((chId) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>')
-    .catch((err) => { refused = true; log(err); })));
+  const listed = book.chapterOrder.filter((c) => !chapterUnloaded(bookId, c));
+  const save = (chId, after) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>', after)
+    .catch((err) => { refused = true; log(err); });
+  // A chapter brought back is saved first: until then the words that moved are
+  // still in the file they moved from, and a crash or a refusal loses none. The
+  // rest queue behind it now, so later typing still lands after them.
+  const back = listed.filter((c) => !was.includes(c)).map((c) => save(c));
+  const backSaved = Promise.all(back);
+  await Promise.all([backSaved, ...listed.filter((c) => was.includes(c)).map((c) => save(c, backSaved))]);
   // (a list that can't be written now stays queued, and is tried again)
   const list = here() ? darlings : before.darlings;
   // with a chapter refused, Darlings may be the only file that holds its words:

@@ -349,7 +349,8 @@ function tellKept(kept) {
     else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: chapterName(k.chId) }), 12000);
   }
 }
-function persistChapter(chId, html) {
+// `after`: the write also waits for this, on top of its turn among the chapter's writes
+function persistChapter(chId, html, after) {
   if (!book) return Promise.resolve(false);
   // a chapter not loaded here has no body to save (see loadChapter): the save
   // throws, so a caller that saves and then deletes or moves stops there
@@ -376,7 +377,7 @@ function persistChapter(chId, html) {
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
-  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
+  const p = Promise.allSettled([chapterChain[key], after]).then(run);
   chapterChain[key] = p;
   return p.catch((err) => {
     // It never reached the disk. Book it as unsaved again (what the disk
