@@ -1,4 +1,4 @@
-// Marks in the Wiki pane: the stored page shown beside the book (wiki/... or sources/...)
+// Marks in the Wiki pane: the stored page shown beside the book (wiki/..., lore/...)
 // carries its comments and suggestions, drawn on its lines and listed under it, so a page
 // looked up can be talked over without leaving the manuscript. They are kept by the page's
 // id (marks.* with {page}, in .neo/marks/<tree>/<path>.json). From here the writer comments
@@ -17,7 +17,9 @@
 // plugin's own (hoard-pane-*), not the host's, which mark the open book only. Nothing
 // here moves the focus out of the manuscript: only a click or a key in the pane does.
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
+import { isHtmlNote } from '../../librarian/html-note.ts';
 import type { Settled } from '../../librarian/typed-marks.ts';
+import { paragraphHtml } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
@@ -159,6 +161,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
 
   const lines = () => [...pane.body.querySelectorAll<HTMLElement>(':scope > p')];
   const paragraphs = () => lines().map((line) => line.textContent ?? '');
+  // A note is not typed in on these lines, and they leave out its line breaks, so its file is read.
+  const lettersNow = () => pageLetters(page && isHtmlNote(page.html) ? paragraphHtml(page.html) : lines().map((line) => line.innerHTML));
 
   // ---- drawing ---------------------------------------------------------------------
   const paint = () => {
@@ -233,7 +237,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   };
 
   const redraw = () => {
-    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: () => pageLetters(lines().map((line) => line.innerHTML)) }) : null;
+    drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: lettersNow }) : null;
     paint();
     render();
   };
@@ -433,7 +437,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
     stands: (id, mark) => {
       if (page?.id !== id) return null;
-      if (isSwap(mark)) return aim(pageLetters(lines().map((line) => line.innerHTML)), mark)?.how ?? null;
+      if (isSwap(mark)) return aim(lettersNow(), mark)?.how ?? null;
       return locate(paragraphs(), mark.anchor) ? 'same' : null;
     },
     standsOn: (id) => id,

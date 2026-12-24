@@ -125,3 +125,35 @@ test('One-Id-One-Paragraph: a card brings no block id that the rest of the page 
   assert.equal(swapIn(html, mark), '<p data-block="b" data-alias="f">1.</p><p class="poetry">2.</p><p>3.</p><p data-block="c" data-alias="d e">Two of them.</p>');
   assert.equal(swapIn(html, mark, true), `${html}<p data-alias="f">1.</p><p class="poetry">2.</p><p>3.</p>`);
 });
+
+test('in an ordinary note an item or a heading is swapped with its own tags, nothing goes where its kind may not stand, and what is added goes in as paragraphs at the end', () => {
+  const note = '<!doctype html>\n<title>Tide</title>\n<body>\n<h1>Tide</h1>\n\n<ul>\n<li>Rope</li>\n<li class="x">Lamp</li>\n<li>Net\n<ul>\n<li>Cork</li>\n</ul></li>\n</ul>\n\n<table>\n<tr><td>Six</td></tr>\n</table>\n<p>Low <br>water.</p>\n</body>\n';
+  const texts = paragraphHtml(note).map((x) => x.replace('<br>', ''));
+  assert.deepEqual(texts, ['Tide', 'Rope', 'Lamp', 'Net', 'Cork', 'Six', 'Low water.']);
+  const mark = (pIdx: number, was: string[], put: string[], after?: string): SwapMark => ({
+    anchor: was.length === 0 ? anchorPoint(texts, { pIdx, off: texts[pIdx].length }) : anchorAt(texts, { pIdx, off: 0, len: 0 }),
+    swap: { page: was, card: put, ...(after === undefined ? {} : { after }) },
+  });
+  const good: [SwapMark, string, string][] = [
+    [mark(0, ['<h1>Tide</h1>'], ['<h1>Ebb</h1>']), '<h1>Tide</h1>', '<h1>Ebb</h1>'],
+    [mark(1, ['<li>Rope</li>', '<li class="x">Lamp</li>'], ['<li>Oil</li>']), '<li>Rope</li>\n<li class="x">Lamp</li>', '<li>Oil</li>'],
+    [mark(4, ['<li>Cork</li>'], ['<li>Float</li>', '<li>Lead</li>']), '<li>Cork</li>', '<li>Float</li>\n<li>Lead</li>'],
+    [mark(2, ['<li class="x">Lamp</li>'], []), '<li class="x">Lamp</li>\n', ''],
+    [mark(6, ['<p>Low <br>water.</p>'], ['<p>High.</p>']), '<p>Low <br>water.</p>', '<p>High.</p>'],
+    [mark(1, [], ['<li>Oil</li>'], '<li>Rope</li>'), '<li>Rope</li>', '<li>Rope</li>\n<li>Oil</li>'],
+    [mark(0, [], ['<p>Oil</p>', '<p>Tar</p>'], '<h1>Tide</h1>'), '<h1>Tide</h1>', '<h1>Tide</h1>\n<p>Oil</p>\n<p>Tar</p>'],
+  ];
+  for (const [m, from, to] of good) {
+    assert.equal(swapIn(note, m), note.replace(from, to));
+    if (m.swap.card.length > 0) assert.ok(hasSwap(note.replace(from, to), m as never), to);
+  }
+  for (const m of [
+    mark(1, ['<li>Rope</li>'], ['<p>Oil</p>']), mark(6, ['<p>Low <br>water.</p>'], ['<li>Oil</li>']), // an item and a paragraph
+    mark(3, ['<li>Net</li>'], ['<li>Oil</li>']), mark(5, ['<p>Six</p>'], ['<p>Ten</p>']), // the item has a list in it, and the cell a row round it
+    mark(4, [], ['<p>Oil</p>'], '<li>Cork</li>'), mark(5, [], ['<p>Oil</p>'], '<p>Six</p>'),
+  ]) {
+    assert.equal(aimAt(pageLetters(paragraphHtml(note)), m)?.how, 'same');
+    assert.equal(swapIn(note, m), null, JSON.stringify(m.swap));
+  }
+  assert.equal(swapIn(note, mark(1, ['<li>Gone</li>'], ['<li>Oil</li>', '<p>Tar</p>']), true), note.replace('</body>', '<p>Oil</p>\n<p>Tar</p>\n</body>'));
+});

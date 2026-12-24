@@ -74,7 +74,8 @@ const SILENT = new Set(['script', 'style', 'template', 'title', 'noscript']);
 /** Elements that end when the next of their kind opens, their end tag being optional. */
 const SELF_ENDING = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th']);
 
-interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
+/** A block tag that stands open. */
+export interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
 
 function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
@@ -157,6 +158,13 @@ export function* openTags(html: string): Generator<{ at: number; attrs: string }
   for (const m of markup(html)) if (m.tag && !m.closes) yield { at: m.at + 1 + m.tag.length, attrs: m.attrs };
 }
 
+/** The tags open after this piece of markup, `stack` being those before it. */
+export function nest(stack: Open[], { tag, silent, block, closes, attrs, at }: Markup): void {
+  if (!block || !tag || silent) return;
+  if (closes) leave(stack, tag);
+  else enter(stack, tag, attrs, at);
+}
+
 /** The note's blocks in order: each run of words that no block tag parts. */
 export function noteBlocks(html: string): NoteBlock[] {
   const blocks: NoteBlock[] = [];
@@ -170,9 +178,7 @@ export function noteBlocks(html: string): NoteBlock[] {
   for (const m of markup(html)) {
     if (!m.block) continue;
     cut(m.at, m.end);
-    if (!m.tag || m.silent) continue;
-    if (m.closes) leave(stack, m.tag);
-    else enter(stack, m.tag, m.attrs, m.at);
+    nest(stack, m);
   }
   cut(html.length, html.length);
   return blocks;
@@ -184,10 +190,13 @@ export function replaceBlock(html: string, block: Pick<NoteBlock, 'start' | 'end
 }
 
 /** The file with a paragraph added after its last block, on a line of its own so git blames it alone. */
-export function appendParagraph(html: string, inner: string): string {
+export const appendParagraph = (html: string, inner: string): string => appendLines(html, [`<p>${inner}</p>`]);
+
+/** The file with lines of HTML added after its last block. */
+export function appendLines(html: string, lines: readonly string[]): string {
   const close = /<\/body\s*>|<\/html\s*>/i.exec(html)?.index ?? html.length;
   const head = html.slice(0, close).trimEnd();
-  return `${head}\n<p>${inner}</p>\n${html.slice(close)}`;
+  return `${head}\n${lines.join('\n')}\n${html.slice(close)}`;
 }
 
 /** A new note: its properties in the head (a dotted name for a nested one), then a heading and its paragraphs, each on its own line. */

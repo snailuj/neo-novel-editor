@@ -53,7 +53,7 @@
     },
     "swap": {
       "title": "MarkSwap",
-      "description": "What a suggestion made from a clash of two devices asks: the paragraphs in page go and the ones in card come, whole. Each is one <p> as HTML. The anchor and proposed then only say the same in plain text.",
+      "description": "What a suggestion made from a clash of two devices asks: the paragraphs in page go and the ones in card come, whole. Each is one <p> as HTML, or in an ordinary HTML note one <li> or heading. The anchor and proposed then only say the same in plain text.",
       "type": "object",
       "additionalProperties": false,
       "required": ["page", "card"],

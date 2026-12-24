@@ -1,8 +1,10 @@
 // Where a suggestion that swaps whole paragraphs (a mark with `swap`) stands on the page. The
 // paragraphs it would replace count as there only when they are the same letter for letter: no
-// paragraph is ever taken for one of them because its words are like theirs.
+// paragraph is ever taken for one of them because its words are like theirs. In an ordinary HTML
+// note a list item and a heading are paragraphs too.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { lettersAndNotes, paragraphHtml, textOf } from '../html.ts';
+import { appendLines, isHtmlNote } from '../../librarian/html-note.ts';
+import { lettersAndNotes, paragraphHtml, pieces, textOf } from '../html.ts';
 import { CONTEXT } from './anchor.ts';
 
 export type SwapMark = Pick<Mark, 'anchor'> & { swap: NonNullable<Mark['swap']> };
@@ -119,20 +121,40 @@ function withoutTaken(paragraphs: readonly string[], rest: string): string[] {
 }
 
 const P = /<p(?:\s[^>]*)?>[\s\S]*?<\/p>/gi;
+const OPEN = /<(p|li|h[1-6])(?:\s[^<>]*)?>\s*$/i;
+/** A paragraph of the file with its own tags. In a note one may share them with others, as an item does with the list in it: `tag` is then '', and it cannot be swapped. */
+interface Whole { start: number; end: number; tag: string }
+
+function wholes(html: string): Whole[] {
+  if (!isHtmlNote(html)) return [...html.matchAll(P)].map((m) => ({ start: m.index, end: m.index + m[0].length, tag: 'p' }));
+  const all = pieces(html);
+  return all.map(({ start, end }, i) => {
+    const open = OPEN.exec(html.slice(all[i - 1]?.end ?? 0, start));
+    const close = open && new RegExp(`^\\s*</${open[1]}\\s*>`, 'i').exec(html.slice(end, all[i + 1]?.start));
+    return close ? { start: start - open[0].length, end: end + close[0].length, tag: open[1].toLowerCase() } : { start, end, tag: '' };
+  });
+}
+
+const isItem = (tag: string) => tag === 'li';
+const tagOf = (html: string) => /^<([a-z0-9]+)/i.exec(html)?.[1].toLowerCase() ?? '';
 
 /**
  * A page file's HTML with the card's paragraphs in place of the ones they replace, every
- * other byte kept, or null where the page does not have those in a row. With `atEnd` they go
- * in after the last paragraph, and none go.
+ * other byte kept, or null where the page does not have those in a row, or a list would hold
+ * a paragraph or a page an item. With `atEnd` they go in after the last paragraph, and none go.
  */
 export function swapIn(html: string, mark: SwapMark, atEnd = false): string | null {
-  const all = [...html.matchAll(P)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-  const found = atEnd ? { how: 'same', at: all.length, count: 0 } : aim(pageLetters(all.map((p) => html.slice(p.start, p.end))), mark);
+  const note = isHtmlNote(html);
+  if (note && atEnd) return appendLines(html, mark.swap.card.map((p) => p.replace(/^<li\b/i, '<p').replace(/<\/li\s*>$/i, '</p>')));
+  const all = wholes(html);
+  const found = atEnd ? { how: 'same', at: all.length, count: 0 } : aim(pageLetters(note ? paragraphHtml(html) : all.map((p) => html.slice(p.start, p.end))), mark);
   if (found?.how !== 'same') return null;
   const gone = all.slice(found.at, found.at + found.count);
+  const beside = gone.length > 0 ? gone : all.slice(Math.max(0, found.at - 1)).slice(0, 1);
+  if (note && (beside.some((p) => p.tag === '') || mark.swap.card.some((p) => isItem(tagOf(p)) !== isItem(beside[0]?.tag ?? '')))) return null;
   const between = (i: number) => (all[i] && all[i + 1] ? html.slice(all[i].end, all[i + 1].start) : '');
   for (let i = found.at; i < found.at + found.count - 1; i += 1) if (between(i).trim() !== '') return null;
-  const gap = /^\s*$/.test(between(0)) ? between(0) : ''; // what the file has between two paragraphs, such as a new line
+  const gap = note ? '\n' : /^\s*$/.test(between(0)) ? between(0) : ''; // what the file has between two paragraphs, such as a new line
   const card = withoutTaken(mark.swap.card, gone.length > 0 ? html.slice(0, gone[0].start) + html.slice(gone.at(-1)!.end) : html);
   const put = (from: number, to: number, text: string) => html.slice(0, from) + text + html.slice(to);
   if (gone.length > 0 && card.length > 0) return put(gone[0].start, gone.at(-1)!.end, card.join(gap));

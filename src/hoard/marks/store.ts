@@ -1,6 +1,6 @@
 // The marks sidecars, on the main side. One file per chapter that has marks, at
 // .neo/<bookId>/chapters/<chId>.json, mirroring the chapter's own path as the spec has
-// it, and one per page (wiki/ or sources/) that has marks, at .neo/marks/<tree>/<path>.json
+// it, and one per page of the library's trees that has marks, at .neo/marks/<tree>/<path>.json
 // with the page's .html kept in the name. A page is named by its id, <tree>/<path>. The window never names a path, a time or an author: it sends ids and words, and
 // this file decides the rest.
 //
