@@ -1224,11 +1224,13 @@ function onlyDrops(page, disk) {
   return false;
 }
 
-// True when `a` holds a word (or more of one) that `b` doesn't
+// True when `a` holds a word (or more of one) that `b` doesn't. A footnote's words are on its
+// marker (footnotes.js) and count as well.
 function wordsBeyond(a, b) {
   const bag = (html) => {
     const m = new Map();
-    for (const w of String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
+    const text = String(html || '').replace(/<span\b[^>]*?\bdata-note="([^"]*)"[^>]*>/g, (_, note) => ` ${note.replace(/[<>]/g, ' ')} `);
+    for (const w of text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
     return m;
   };
   const there = bag(b);
@@ -1317,7 +1319,10 @@ async function lookAtDisk(forUndo) {
         // take in. Any other failure leaves the chapter as it is, never read
         // as empty, and is logged once for each chapter and reason, not at
         // every look.
-        if (storeErrorCode(err) !== 'not_found') logChapterNotRead('refresh', bookId, chId, err);
+        const code = storeErrorCode(err);
+        // one that was on its way has no file after all: it is blank, and open for writing
+        if (code === 'not_found' && chapterOnItsWay(bookId, chId)) fresh.push({ chId, st, before, disk: '' });
+        else if (code !== 'not_found' && code !== 'not_here') logChapterNotRead('refresh', bookId, chId, err);
         continue;
       }
       if (!book || book.id !== bookId) return;

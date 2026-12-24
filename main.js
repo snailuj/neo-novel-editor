@@ -73,7 +73,7 @@ function connectLibrary() {
   // rejects, so the page hears it)
   const failed = (channel, err) => {
     reportBlockedWrite(err);
-    if (store.storeErrorCode(err) !== 'not_found') logError('ipc ' + channel, err);
+    if (!['not_found', 'not_here'].includes(store.storeErrorCode(err))) logError('ipc ' + channel, err);
   };
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, fn) => handle(channel, (...args) => {

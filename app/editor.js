@@ -73,7 +73,8 @@ async function openBook(bookId) {
   migrateDarlingAnchors(); // sweep legacy invisible markers out of the prose
   reconcileMarks();        // re-adopt any note marks orphaned by cut/paste
   updateCounters();
-  if (unread.length) toastChaptersNotRead(unread);
+  const failed = unread.filter((c) => !chapterOnItsWay(bookId, c)); // one on its way says so on the page
+  if (failed.length) toastChaptersNotRead(failed);
 
   // Plotters land in the outline for a brand-new book
   const isNew = book.chapterOrder.length === 0;
@@ -193,7 +194,7 @@ function renderChapters() {
       // into, so nothing is saved over it, until a look at the disk loads it
       sec.classList.add('unloaded');
       body.contentEditable = 'false';
-      body.dataset.ph = t('Not read on this device yet');
+      body.dataset.ph = chapterOnItsWay(book.id, chId) ? t('Not here yet') : t('Not read on this device yet');
       return;
     }
     body.contentEditable = 'true';

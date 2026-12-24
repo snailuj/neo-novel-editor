@@ -5,7 +5,7 @@ import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
-import { chaptersOf, isList, listedIn, mergeList, withChapters } from './lists.ts';
+import { chaptersOf, isList, isMerged, listedIn, mergeDarlings, mergeList, withChapters } from './lists.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
@@ -18,6 +18,7 @@ import { SyncOffline, type Change, type PutResult, type Refused, type Remote } f
 // - push sends the current bytes of each journalled path with the indexed version as its base.
 // - pull applies the server's changes to every path with nothing pending.
 // - A clash (412) keeps the server copy and files the local bytes under .neo-sync/clashes/.
+//   Book lists and Darlings are merged instead (lists.ts).
 //
 // The index is saved a moment after it changes rather than on every write: the journal is what
 // must survive a crash, and a stale index heals itself, because the scan journals bytes it does
@@ -44,6 +45,8 @@ interface FileState {
 interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number; retry?: string[];
   /** Chapter files in no list, and since when (`listChapters`); OUTLIVED or REWRITTEN for one that need not wait. */
   unlisted?: Record<string, number>;
+  /** Chapters a list here names that have no file here, and since which pull; NO_FILE for one with none to wait for. */
+  missing?: Record<string, number>;
 }
 
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
@@ -55,6 +58,8 @@ const GIVE_UP_AFTER = 3;
 const UNLISTED_MS = 10 * 60_000;
 /** Words from two devices met over a chapter's delete: only a list that names it with nothing left to send or fetch ends this. */
 const OUTLIVED = 0;
+/** This device put the chapter in the list itself, or pulls have found no file for it for UNLISTED_MS: it is blank. */
+const NO_FILE = 0;
 /** Its file was written here again after it went: the next list written here says whether it is wanted. */
 const REWRITTEN = 1;
 
@@ -143,6 +148,8 @@ export interface Sync {
   status(): SyncStatus;
   /** A routine line for .neo-sync/sync.log. */
   trace(source: string, line: string): void;
+  /** Whether chapter `p` has no file here because it is still to come: another device's list named it first. */
+  onItsWay(p: string): Promise<boolean>;
   /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
   keepAside(p: string, why: string): void;
 }
@@ -280,6 +287,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     files[p] = { ...known, version: known?.version ?? null, hash, stamp };
     trace('sync journal', `put ${p}`);
     if (isList(p) && state.unlisted) for (const id of listed(p)?.ids ?? []) if (state.unlisted[chapterPath(p, id)] !== OUTLIVED) delete state.unlisted[chapterPath(p, id)];
+    if (isList(p)) noteOwn(p);
     dirty();
     return true;
   }
@@ -333,11 +341,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
 
-  // --- the server's bytes a list file here is based on, kept so a refused save of it can be
-  // merged (lists.ts). Named by version, so one that does not match is never used.
+  // --- the server's bytes a list file or a darlings.json here is based on, kept so a refused save
+  // of it can be merged (lists.ts). Named by version, so one that does not match is never used.
   const baseDir = (p: string) => path.join(dir, 'bases', ...p.split('/'));
   function keepBase(p: string, version: string, bytes: Uint8Array): void {
-    if (!isList(p)) return;
+    if (!isMerged(p)) return;
     try {
       fs.mkdirSync(baseDir(p), { recursive: true });
       // the one before stays until the version of this one is on record
@@ -456,14 +464,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   /**
-   * A stale list file (lists.ts): the server's copy with this device's changes in it becomes the
+   * A stale list file or darlings.json (lists.ts): the server's copy with this device's changes in it becomes the
    * local file, and goes up as a new save on the server's version. False when it cannot be merged.
    */
   function mergeStaleList(p: string, got: Fetched, sent: Uint8Array | null): boolean {
     const file = localPath(root, p);
     let local: Buffer;
     try { local = fs.readFileSync(file); } catch { return false; }
-    const merged = mergeList(baseOf(p), got.bytes, local, sent);
+    const merged = (isList(p) ? mergeList : mergeDarlings)(baseOf(p), got.bytes, local, sent);
     if (!merged) return false;
     if (merged.conflicts.length) {
       const at = new Date().toISOString();
@@ -554,6 +562,33 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       trace('sync pull', `${ids.join(', ')}: in no list, so put back in ${list}`);
     }
     if (JSON.stringify(unlisted) !== JSON.stringify(before)) { state.unlisted = unlisted; dirty(); }
+  }
+
+  // --- a chapter in a list with no file here is either blank or still to come
+  /** The chapters `list` got from this device, on top of the server's copy it is based on, have no file to come from another. */
+  function noteOwn(list: string): void {
+    const without = [...listed(list)?.ids ?? []].filter((id) => files[chapterPath(list, id)]?.hash == null && !fs.existsSync(localPath(root, chapterPath(list, id))));
+    if (!without.length) return;
+    const base = baseOf(list);
+    if (!base && files[list].version !== null) return; // cannot be told apart
+    const theirs = base ? chaptersOf(base).ids : [];
+    const own = without.filter((id) => !theirs.includes(id));
+    if (own.length) state.missing = { ...state.missing, ...Object.fromEntries(own.map((id) => [chapterPath(list, id), NO_FILE])) };
+  }
+  /** At the end of a pull: a file neither here nor waiting to be fetched is one the server does not have either. */
+  function noteMissing(): void {
+    const before = state.missing ?? {};
+    const missing: Record<string, number> = {};
+    for (const list of Object.keys(files).filter(isList)) {
+      const here = listed(list);
+      for (const p of here ? [...here.ids].map((id) => chapterPath(list, id)) : Object.keys(before).filter((q) => listedIn(q)!.list === list)) {
+        if (files[p]?.hash != null) continue;
+        if (!here || waiting(list) || waiting(p)) { if (p in before) missing[p] = before[p]; continue; }
+        const since = before[p] ?? now();
+        missing[p] = since !== NO_FILE && now() - since >= UNLISTED_MS ? NO_FILE : since;
+      }
+    }
+    if (JSON.stringify(missing) !== JSON.stringify(before)) { state.missing = missing; dirty(); }
   }
 
   /** The server copy wins: the local bytes are kept aside, the server's go in, and every entry of the path is closed. */
@@ -875,7 +910,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
             return true;
           }
-          if (isList(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
+          if (isMerged(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
           // deleted here since, while the other device wrote in it: it stays, and its list must name it
           localFirst(p); // or taken out by another program
           if (journal.latest(p)?.op === 'delete') outlived(p);
@@ -1019,7 +1054,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (files[p] && waiting(listedIn(p)!.list)) { retryLater(p); continue; }
       await pullOne(r, p, () => lock(() => deleteChapter(p)));
     }
-    await lock(listChapters);
+    await lock(() => { listChapters(); noteMissing(); });
   }
 
   // --- running
@@ -1162,6 +1197,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
     trace: (source, line) => { open(); trace(source, line); },
+    onItsWay: (p) => lock(() => {
+      open();
+      const at = listedIn(p);
+      if (!remote || !at || files[p]) return false;
+      checkOne(at.list);
+      return listed(at.list)?.ids.has(at.id) === true && state.missing?.[p] !== NO_FILE;
+    }),
     keepAside(p, why) {
       open();
       const at = new Date().toISOString();

@@ -935,7 +935,12 @@ async function openPageSheet(shelf, meta, label) {
     live.chapterOrder = [chId];
     await writeBookMeta(live.id, live);
   }
-  const html = await readNewChapter(live.id, chId);
+  let html;
+  try { html = await readNewChapter(live.id, chId); } catch (err) {
+    if (storeErrorCode(err) !== 'not_here') throw err;
+    toast(t('“{name}” has not arrived from your other device yet. It opens for writing once it is here.', { name: label }), 10000);
+    return;
+  }
   const bd = sheetBackdrop(live.kind, label, '<div class="ps-label" hidden></div><div class="ps-body" contenteditable="true" role="textbox" aria-multiline="true"></div>');
   const lab = bd.querySelector('.ps-label');
   if (live.kind === 'part') { lab.hidden = false; lab.textContent = label; }

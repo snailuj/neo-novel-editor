@@ -514,3 +514,40 @@ for (const answer of [{ lost: true }, null]) {
     assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be kept')).length, 1, 'the writer is told');
   });
 }
+
+// Rule: a chapter whose file is still to come from the other device is not loaded either, but nothing
+// went wrong: the window says it is not here yet, logs no error, and is open for writing once the file
+// is in, or once the store says there is none to wait for.
+for (const way of ['opening the book', 'a look at the disk']) {
+  for (const ends of ['its file comes', 'there is no file to wait for']) {
+    test(`${way} with a chapter that is not here yet, until ${ends}`, async () => {
+      const h = library();
+      const book = await bookWith(h, { a: '<p>one</p>' }, way === 'opening the book' ? ['a', 'late'] : ['a']);
+      const w = windowFor(h.store, book.id);
+      const heal = failRead(w, h, 'late', "Error invoking remote method 'chapter:read': StoreError: [store:not_here] its file has not arrived yet");
+      if (way === 'opening the book') await w.run(`openBook(${JSON.stringify(book.id)})`);
+      else {
+        await w.open({ a: '<p>one</p>' });
+        await h.store.writeBookMeta(book.id, { ...(await h.store.readBookMeta(book.id))!, chapterOrder: ['a', 'late'] });
+        await w.run('refreshFromDisk()');
+      }
+      const id = JSON.stringify(book.id);
+      const late = () => w.plain(`[book.chapterOrder.includes('late'), chapterUnloaded(${id}, 'late'), chapterOnItsWay(${id}, 'late')]`);
+      assert.deepEqual(late(), [true, true, true]);
+      await w.run('refreshFromDisk()');
+      assert.deepEqual([late(), w.logged, w.toasts.filter((m) => m.includes('late'))], [[true, true, true], [], []], 'nothing to log, and nothing to tell');
+      assert.equal(w.run("refuseNotLoaded(['a', 'late'])"), true);
+      assert.deepEqual(w.toasts.filter((m) => m.includes('late')), ['“Chapter late” has not arrived from your other device yet. It opens for writing once it is here.']);
+      await assert.rejects(w.run('persistChapter("late")'), /\[not_loaded\]/);
+      heal();
+      if (ends === 'its file comes') fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'late.html'), '<p>written there</p>');
+      await w.run('refreshFromDisk()');
+      const html = ends === 'its file comes' ? '<p>written there</p>' : '';
+      assert.deepEqual([late(), w.run('chapterHTML.late'), w.run(`diskKnown[${id} + '/late']`)], [[true, false, false], html, html]);
+      assert.equal(writesOf(w, 'late').length, 0);
+      w.run('chapterHTML.late = "<p>typed here</p>"');
+      await w.run('persistChapter("late")');
+      assert.equal(writesOf(w, 'late')[0].expected, html);
+    });
+  }
+}
