@@ -25,7 +25,9 @@ const KINDS = [
   'savesGivenUp', 'givenUpThenDelete', 'givenUpThenMerge', 'givenUpThenRestore',
   'firstFetchFails', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge', 'emptyThenLeave',
   // the window's other doings: a chapter that goes to Darlings, a redo, words typed and not saved, a window closed over them, and what a refused save or a held file makes of it
-  'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded', 'undoesStopped',
+  'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded',
+  // an undo or a redo that gave up as the other device's words came in, or as the disk refused Darlings; one that met words of theirs only as it deleted a file; and a crash soon after an undo whose page or whose book.json was refused
+  'undoesGivenUp', 'redoesGivenUp', 'undoesDarlingsRefused', 'undoesOverLateWords', 'crashesAfterRefusedPage', 'crashesAfterRefusedList',
   'pagesBothChanged', 'closedOverRefusals', 'heldAtOpen', 'refusedActions', 'redone',
   // long stretches in both windows with no settle
   'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowAdds', 'windowMoves', 'windowTitles',

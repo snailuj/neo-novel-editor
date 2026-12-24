@@ -1,7 +1,7 @@
 // The two lists beside a book, as its open window keeps them: Darlings and sticky notes. The
 // window holds each whole, writes it whole, and keeps a write that failed until the next flush,
-// which writes it again (app/cards.js writeSidecar, :2755, and flushSidecars, :2767, called from
-// app/saving.js flushAllSaves, :520, on a blur and every twenty seconds, :1540-1541).
+// which writes it again (app/cards.js writeSidecar, and flushSidecars, called from
+// app/saving.js flushAllSaves, on a blur and every twenty seconds).
 import path from 'node:path';
 import { readText } from './books.ts';
 import { isInjected } from './device-disk.ts';
@@ -30,11 +30,11 @@ function readList(d: Device, book: string, name: SideName): Entry[] {
   } catch { return []; }
 }
 const openSide = (now: Entry[]): Side => ({ now, base: JSON.stringify(now), pending: false });
-/** Both lists as the disk has them (app/editor.js openBook, :30-31 and :53-54). */
+/** Both lists as the disk has them (app/editor.js openBook). */
 export const openSides = (d: Device, book: string): Sides => ({ stickies: openSide(readList(d, book, 'stickies')), darlings: openSide(readList(d, book, 'darlings')) });
 
 export const keyOfEntry = (e: Entry): string => e.id || JSON.stringify(e);
-/** app/cards.js mergeSidecar, :2745: what either side added stays, what either took out goes, and an entry both have is the local one. */
+/** app/cards.js mergeSidecar: what either side added stays, what either took out goes, and an entry both have is the local one. */
 export function mergeSidecar(base: Entry[], local: Entry[], remote: Entry[], newestFirst: boolean): Entry[] {
   const key = (e: Entry) => e.id || JSON.stringify(e);
   const B = new Map(base.map((e) => [key(e), JSON.stringify(e)]));
@@ -78,7 +78,7 @@ export async function readSides(w: Win): Promise<Partial<Lists>> {
   return found;
 }
 
-/** app/saving.js refreshFromDisk, :1394-1409: the lists found are taken in, and what was changed here goes with them. */
+/** app/saving.js lookAtDisk: the lists found are taken in, and what was changed here goes with them. */
 export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> {
   for (const name of SIDES) {
     const [side, remote] = [w.sides[name], found[name]];
@@ -121,7 +121,7 @@ export async function setStickies(w: Win, list: Entry[]): Promise<boolean> {
   return writeSide(w, 'stickies');
 }
 
-/** Darlings and stickies of a chapter run into another go with it (app/typing.js, :655-658). */
+/** Darlings and stickies of a chapter run into another go with it (app/typing.js chapterStartBackspace). */
 export async function repoint(w: Win, from: string, to: string): Promise<void> {
   for (const name of SIDES) {
     for (const e of w.sides[name].now) if (e.chapterId === from) e.chapterId = to;

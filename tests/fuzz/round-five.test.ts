@@ -12,21 +12,27 @@ const limit = { timeout: 180_000 };
 const undoes = (o: UndoStep): Script => (run) => stepUndo(run, { d: run.world.devices.A, book: 'book-a', typed: false, sticky: false, looks: true, closes: true, ...o });
 const tries = (o: TriesStep): Script => (run) => stepTries(run, { d: run.world.devices.A, book: 'book-a', further: false, typed: true, fresh: true, ticks: 1, ...o });
 
-// was Lost-Words. app/saving.js:1315 seals the last action as a look takes things in
-test('case 1, Undo-Reverts-The-Other-Device: words arrive in another chapter, and undoing a split, a delete or a merge takes them out', limit, async () => {
-  for (const action of ['split', 'delete', 'merge'] as const) await clean(undoes({ kind: 'undoOverWords', action }), 'undoesOverWords');
+// was Lost-Words, when an undo went ahead over them. Now it gives up, by the look before it or its own
+test('case 1, Undo-Reverts-The-Other-Device: words arrive in another chapter, and a split, a delete or a merge is not undone over them', limit, async () => {
+  for (const action of ['split', 'delete', 'merge'] as const) {
+    await clean(undoes({ kind: 'undoOverWords', action }), 'undoesOverWords');
+    await clean(undoes({ kind: 'undoOverWords', action, looks: false }), 'undoesGivenUp');
+  }
 });
 // was Lost-Words
-test('case 1, the same for a sticky note that arrives', limit, () => clean(undoes({ kind: 'undoOverWords', action: 'delete', sticky: true }), 'undoesOverWords'));
+test('case 1, the same for a sticky note that arrives, over which the undo goes ahead', limit, async () => {
+  for (const reached of ['undoesOverWords', 'windowUndoes'] as const) await clean(undoes({ kind: 'undoOverWords', action: 'delete', sticky: true }), reached);
+});
 test('case 1, twin: something typed after the action, or nothing arrives', limit, async () => {
   for (const o of [{ typed: true }, { typed: true, sticky: true }, { meets: false }]) await clean(undoes({ kind: 'undoOverWords', action: 'delete', ...o }), 'undoesOverWords');
 });
 
-// was Hidden-Words and Unlisted-Chapter. app/undo.js:247 deletes the file, and the store keeps the words this window had not seen
-test('case 2, Undo-Takes-Away-The-Other-Device\'s-Chapter: a split is undone with the other device\'s words in the new chapter, looked at or not', limit, async () => {
+// was Hidden-Words and Unlisted-Chapter. Now the undo gives up, and the chapter stays with the words
+test('case 2, Undo-Takes-Away-The-Other-Device\'s-Chapter: a split is not undone with the other device\'s words in the new chapter, looked at or not', limit, async () => {
   for (const looks of [true, false]) await clean(undoes({ kind: 'undoOverChapter', looks }), 'undoesOverChapter');
+  await clean(undoes({ kind: 'undoOverChapter', looks: false }), 'undoesGivenUp');
 });
-test('case 2, twin: the other device wrote nothing in it', limit, () => clean(undoes({ kind: 'undoOverChapter', meets: false }), 'undoesOverChapter'));
+test('case 2, twin: the other device wrote nothing in it', limit, () => clean(undoes({ kind: 'undoOverChapter', meets: false }), 'windowUndoes'));
 
 // was Lost-Words. src/store/synced-store.ts:35 moves what the window last saw of the file only once the write is down
 for (const file of ['darlings', 'stickies', 'library'] as const) {

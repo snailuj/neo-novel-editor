@@ -27,7 +27,7 @@ function goes(w: Win, how: string): void {
   closeWindow(run, d, book);
 }
 
-/** app/saving.js, :1536 and :1543: everything is flushed, and a page whose words are not on the disk after that is kept in Unsaved/ (keepUnsavedWords, :285). */
+/** app/saving.js, on beforeunload and in backToShelf: everything is flushed, and a page whose words are not on the disk after that is kept in Unsaved/ (keepUnsavedWords). */
 export async function closes(w: Win): Promise<void> {
   await savePlace(w);
   const kept: string[] = [];

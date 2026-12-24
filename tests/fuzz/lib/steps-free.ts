@@ -9,15 +9,16 @@ import { crash, detail, duringCall, fileOf, mintFor, runTick, say, type Run } fr
 import { LONG_WAIT_MS, rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { restWithBook, sharedBook, type BookId } from './steps-list.ts';
-import { acts, putsBack, takesBack, typesAhead } from './steps-trouble.ts';
+import { typesAhead } from './steps-trouble.ts';
+import { acts, takesBack } from './steps-undo.ts';
 import { closes } from './window-leave.ts';
-import { addBlank, chaptersIn, footnoteOut, look, moveTo, pageOf, reopen, retitle, savePlace, shown, sigOf, stick, typeIn, windowOn, type Win } from './window.ts';
+import { addBlank, chaptersIn, footnoteOut, look, moveTo, pageOf, reopen, retitle, savePlace, sigOf, stick, typeIn, windowOn, type Win } from './window.ts';
 import { rng } from './rng.ts';
 import type { Device, Name } from './world.ts';
 
 const PAGE = '<html><body><h1>Not now</h1></body></html>';
 /** A chapter keeps to a size a writer could take in, so the words of a stretch are spread out. */
-const typable = (w: Win): string[] => shown(w).order.filter((id) => !w.unloaded.has(id));
+const typable = (w: Win): string[] => w.meta.chapterOrder.filter((id) => !w.unloaded.has(id));
 const lastPart = (w: Win, id: string): [string, string] | null => {
   const page = pageOf(w, id);
   const at = page.lastIndexOf('<p>');
@@ -37,16 +38,16 @@ const WINDOW: Record<string, { weight: number; can(w: Win): boolean; do: Doing }
   ahead: { weight: 8, can: (w) => typable(w).length > 0, do: (w) => typesAhead(w, w.run.rng.pick(typable(w))) },
   look: { weight: 14, can: () => true, async do(w) { await look(w); w.run.events.windowLooks += 1; detail(w.run, `${w.d.name} looks and holds ${w.meta.chapterOrder.join()}`); } },
   flush: { weight: 10, can: () => true, async do(w) { await savePlace(w); w.run.events.windowSaves += 1; detail(w.run, `${w.d.name} flushes`); } },
-  split: { weight: 10, can: (w) => !w.screen && w.meta.chapterOrder.length < 7 && splittable(w).length > 0, async do(w) { await acts(w, 'split', w.run.rng.pick(splittable(w))); w.run.events.windowSplits += 1; } },
-  merge: { weight: 7, can: (w) => !w.screen && mergeable(w).length > 0, async do(w) { await acts(w, 'merge', w.run.rng.pick(mergeable(w))); w.run.events.windowMerges += 1; } },
-  delete: { weight: 3, can: (w) => !w.screen && chaptersIn(w).length > 1, async do(w) { await acts(w, 'delete', w.run.rng.pick(listedHere(w))); w.run.events.windowDeletes += 1; } },
-  darlings: { weight: 5, can: (w) => !w.screen && chaptersIn(w).length > 1, do: (w) => acts(w, 'darlings', w.run.rng.pick(listedHere(w))) },
-  add: { weight: 5, can: (w) => !w.screen && w.meta.chapterOrder.length < 7, do: async (w) => {
+  split: { weight: 10, can: (w) => w.meta.chapterOrder.length < 7 && splittable(w).length > 0, async do(w) { await acts(w, 'split', w.run.rng.pick(splittable(w))); w.run.events.windowSplits += 1; } },
+  merge: { weight: 7, can: (w) => mergeable(w).length > 0, async do(w) { await acts(w, 'merge', w.run.rng.pick(mergeable(w))); w.run.events.windowMerges += 1; } },
+  delete: { weight: 3, can: (w) => chaptersIn(w).length > 1, async do(w) { await acts(w, 'delete', w.run.rng.pick(listedHere(w))); w.run.events.windowDeletes += 1; } },
+  darlings: { weight: 5, can: (w) => chaptersIn(w).length > 1, do: (w) => acts(w, 'darlings', w.run.rng.pick(listedHere(w))) },
+  add: { weight: 5, can: (w) => w.meta.chapterOrder.length < 7, do: async (w) => {
     const at = w.run.rng.int(w.meta.chapterOrder.length + 1);
     detail(w.run, `${w.d.name} adds ${await addBlank(w, at)}, blank, at ${at}`);
     w.run.events.windowAdds += 1;
   } },
-  move: { weight: 4, can: (w) => !w.screen && w.meta.chapterOrder.length > 1, do: async (w) => {
+  move: { weight: 4, can: (w) => w.meta.chapterOrder.length > 1, do: async (w) => {
     const { rng: r, events } = w.run;
     const id = r.pick(w.meta.chapterOrder);
     // to any place but its own
@@ -62,14 +63,14 @@ const WINDOW: Record<string, { weight: number; can(w: Win): boolean; do: Doing }
     w.run.events.windowTitles += 1;
     detail(w.run, `${w.d.name} calls the book ${title}`);
   } },
-  undo: { weight: 13, can: (w) => w.undo.length > 0, async do(w) { await takesBack(w); w.run.events.windowUndoes += 1; } },
-  redo: { weight: 16, can: (w) => w.redo.length > 0, do: putsBack },
+  undo: { weight: 13, can: (w) => w.undo.length > 0, do: (w) => takesBack(w) },
+  redo: { weight: 16, can: (w) => w.redo.length > 0, do: (w) => takesBack(w, true) },
   stick: { weight: 3, can: (w) => listedHere(w).length > 0, do: async (w) => {
     const [word, id] = [mintFor(w.run, w.d.name)(), w.run.rng.pick(listedHere(w))];
     detail(w.run, `${w.d.name} sticks ${word} to ${id}`);
     await stick(w, id, word);
   } },
-  footnote: { weight: 3, can: (w) => !w.screen && listedHere(w).some((id) => lastPart(w, id)), do: async (w) => {
+  footnote: { weight: 3, can: (w) => listedHere(w).some((id) => lastPart(w, id)), do: async (w) => {
     const id = w.run.rng.pick(listedHere(w).filter((c) => lastPart(w, c)));
     const [stays, goes] = lastPart(w, id)!;
     detail(w.run, `${w.d.name} deletes the footnote ${wordsIn(goes).join()} of ${id}`);

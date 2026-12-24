@@ -9,7 +9,8 @@ import { anyDevice, changeOn, detail, mintFor, say, type Run } from './run.ts';
 import { LONG_WAIT_MS, rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { addChapter, deleteChapter as deleteOn, listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { chaptersIn, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, split, typeIn, undo, windowOn, type Snap, type Win } from './window.ts';
+import { chaptersIn, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, reopen, savePlace, split, typeIn, windowOn, type Snap, type Win } from './window.ts';
+import { takesBack } from './steps-undo.ts';
 import type { Device } from './world.ts';
 
 type Act = 'save' | 'look' | 'type' | 'split' | 'merge' | 'delete' | 'darlings' | 'undo' | 'redo';
@@ -49,8 +50,8 @@ const ACTS: Record<Act, (w: Win) => Promise<void>> = {
     detail(w.run, `${w.d.name} deletes ${id}, its words to Darlings`);
     await deleteToDarlings(w, id);
   },
-  async redo(w) { detail(w.run, `${w.d.name} does its ${await redo(w)} again and holds ${w.meta.chapterOrder.join()}`); },
-  async undo(w) { detail(w.run, `${w.d.name} undoes its ${await undo(w)} and holds ${w.meta.chapterOrder.join()}`); },
+  async redo(w) { await takesBack(w, true); },
+  async undo(w) { await takesBack(w); },
 };
 
 /** What the window can do: only what there is a chapter for. */
@@ -62,13 +63,14 @@ const doable = (w: Win): Record<Act, number> => {
     undo: w.undo.length ? 21 : 0, redo: w.redo.length ? 21 : 0,
   };
 };
-const TALLY: Record<Act, keyof ListTallies> = {
-  save: 'windowSaves', look: 'windowLooks', type: 'windowTyping', split: 'windowSplits', merge: 'windowMerges', delete: 'windowDeletes', undo: 'windowUndoes', darlings: 'windowDarlings', redo: 'windowRedoes',
+/** An undo and a redo count themselves, as each may give up. */
+const TALLY: Record<Exclude<Act, 'undo' | 'redo'>, keyof ListTallies> = {
+  save: 'windowSaves', look: 'windowLooks', type: 'windowTyping', split: 'windowSplits', merge: 'windowMerges', delete: 'windowDeletes', darlings: 'windowDarlings',
 };
 
 async function act(w: Win, how: Act): Promise<void> {
   await ACTS[how](w);
-  w.run.events[TALLY[how]] += 1;
+  if (how !== 'undo' && how !== 'redo') w.run.events[TALLY[how]] += 1;
 }
 
 /** The send a second after a write (engine nudge): the files go, and nothing is pulled. */
@@ -159,9 +161,9 @@ async function undone(run: Run, m: Meeting, how: Exclude<Snap['label'], 'move'>)
   await tick(run, m.d);
   if (m.o.typed ?? run.rng.chance(0.3)) await act(w, 'type');
   if (!w.undo.length) { detail(run, 'the window let go of its history'); return false; }
-  await act(w, 'undo');
+  const went = await takesBack(w);
   await tick(run, m.d);
-  return true;
+  return went;
 }
 const undoSplit = (run: Run, m: Meeting) => undone(run, m, 'split');
 const undoMerge = (run: Run, m: Meeting) => undone(run, m, 'merge');

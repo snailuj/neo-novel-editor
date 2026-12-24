@@ -83,7 +83,7 @@ test('case 9, Unsaved-Copy-Deleted-Twice (Unsaved-Copy-Gone), with a stop and wi
 });
 
 // No library server gives this answer: a put is refused as stale only when its base is not the
-// current version (server/tree.ts:475), and the refusal names the current one.
+// current version (server/tree.ts:71), and the refusal names the current one.
 test('a 412 on the version sent, from something in between: a page is let go, a list still goes out at every tick', limit, async () => {
   const of = (path: string): Script => (run) => stepSameBase(run, { d: run.world.devices.A, path, other: 'wiki/Harbour.html' });
   await clean(of('notes.md'), 'sameBaseRefusals');

@@ -10,12 +10,11 @@ import { detail, fileOf, mintFor, readText, say, type Run } from './run.ts';
 import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { opened, splits, types, writes } from './steps-undo.ts';
+import { acts, opened, takesBack, types, writes, type Does } from './steps-undo.ts';
 import { closes } from './window-leave.ts';
-import { deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, typeAhead, undo, type Win } from './window.ts';
+import { look, pageOf, reopen, savePlace, typeAhead, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
-type Does = 'split' | 'merge' | 'delete' | 'darlings';
 export interface TroubleStep {
   kind?: keyof typeof KINDS;
   d?: Device;
@@ -41,23 +40,6 @@ export function typesAhead(w: Win, id: string): string {
   typeAhead(w, id, `${pageOf(w, id)}<p>${word}</p>`);
   w.run.events.windowAhead += 1;
   return word;
-}
-
-/** One of the big actions on a chapter that has one above it. */
-export async function acts(w: Win, does: Does, id: string): Promise<void> {
-  if (does === 'split') { await splits(w, id); return; }
-  detail(w.run, `${w.d.name} ${{ merge: 'runs', delete: 'deletes', darlings: 'sends' }[does]} ${id}${{ merge: ' into the chapter above it', delete: '', darlings: ' to Darlings' }[does]}`);
-  if (does === 'darlings') { await deleteToDarlings(w, id); w.run.events.windowDarlings += 1; return; }
-  await (does === 'merge' ? mergeUp : deleteChapter)(w, id);
-}
-export async function takesBack(w: Win): Promise<void> {
-  detail(w.run, `${w.d.name} undoes`);
-  detail(w.run, `a ${await undo(w)}, and holds ${w.meta.chapterOrder.join()}`);
-}
-export async function putsBack(w: Win): Promise<void> {
-  detail(w.run, `${w.d.name} does it again`);
-  detail(w.run, `a ${await redo(w)}, and holds ${w.meta.chapterOrder.join()}`);
-  w.run.events.windowRedoes += 1;
 }
 
 /** Both devices change one page: this one's words are not saved when its window looks. */
@@ -137,7 +119,7 @@ async function redone(run: Run, { d, book, o, meets }: Trouble): Promise<boolean
   await takesBack(w);
   await send();
   if (!meets) return true;
-  await putsBack(w);
+  await takesBack(w, true);
   await send();
   return w.meta.chapterOrder.join() === after;
 }

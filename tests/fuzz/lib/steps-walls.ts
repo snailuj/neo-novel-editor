@@ -1,6 +1,6 @@
 // The steps about one file the server never hears of: a proxy that refuses it every time, and an
 // answer that says the file is stale while naming the version it was sent on. The rest of the
-// library has to go on syncing. No server gives that second answer (server/tree.ts:475), so it is
+// library has to go on syncing. No server gives that second answer (server/tree.ts:71), so it is
 // for scripts only.
 import { PATHS } from './content.ts';
 import type { Link } from './faults.ts';
