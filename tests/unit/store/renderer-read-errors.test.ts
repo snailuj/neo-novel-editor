@@ -120,6 +120,7 @@ function windowFor(store: FsStore, bookId: string) {
   vm.runInContext(slice(saving, 'const diskKnown = {};', '// Another device\'s version of a chapter'), context);
   vm.runInContext(slice(saving, 'function worthKeeping(', 'async function keepOtherDeviceVersion('), context);
   vm.runInContext(slice(saving, 'async function keepOtherDeviceVersion(', '// book.json minus the parts'), context);
+  vm.runInContext(slice(saving, 'function noteRemovedChapters(', 'async function saveMeta('), context);
   vm.runInContext(slice(saving, 'const dayWords = ', '// ---- end of daily words rules ----'), context);
   vm.runInContext('function wordsFromDisk() {}', context);
   vm.runInContext(slice(saving, 'let refreshing = false;', 'window.addEventListener(\'focus\''), context);
