@@ -5,6 +5,9 @@
 /* ================================================================== */
 
 let openGeneration = 0;
+// A list still waiting for its save is newer than its file: shown from the file, the
+// next change would write over it
+const stillWaiting = (bookId, name, read) => (sidecarPending[bookId + '/' + name] || { data: read }).data;
 async function openBook(bookId) {
   // a book being exported from the shelf finishes first (it borrows the
   // open book's place for the moment it takes)
@@ -47,10 +50,10 @@ async function openBook(bookId) {
   savedMetaSig = metaSig(book); // what disk holds; NEO's own defaults don't count as edits
   knownChapters = new Set(book.chapterOrder);
   savedOrder = [...book.chapterOrder];
-  stickies = sideStickies;
-  darlings = sideDarlings;
-  sidecarBase[bookId + '/stickies'] = JSON.stringify(stickies);
-  sidecarBase[bookId + '/darlings'] = JSON.stringify(darlings);
+  stickies = stillWaiting(bookId, 'stickies', sideStickies);
+  darlings = stillWaiting(bookId, 'darlings', sideDarlings);
+  sidecarBase[bookId + '/stickies'] = JSON.stringify(sideStickies);
+  sidecarBase[bookId + '/darlings'] = JSON.stringify(sideDarlings);
   if (window.NeoPlugins) NeoPlugins.emit('book-open', { bookId });
 
   $('#bookshelf-view').hidden = true;

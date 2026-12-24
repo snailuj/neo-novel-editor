@@ -23,7 +23,7 @@ const NAMES = ['library:read', 'library:write', 'library:listBooks', 'book:creat
   'book:writeMeta', 'chapter:stamps', 'chapter:read', 'chapter:write', 'chapter:delete', 'aux:read', 'aux:write',
   'snapshot:list', 'snapshot:read', 'snapshot:write', 'snapshot:remove', 'json:read', 'json:write', 'book:delete',
   'spell:setLanguage', 'cover:pick', 'cover:set', 'cover:read', 'cover:remove', 'cover:paint', 'email:draft',
-  'log:error', 'library:pocket', 'library:usePocket', 'library:path', 'chapter:keepUnsaved', 'unsaved:drop'];
+  'log:error', 'library:pocket', 'library:usePocket', 'library:path', 'chapter:keepUnsaved', 'list:keepUnsaved', 'unsaved:drop'];
 
 type Seen = { fn: string; path: string };
 
@@ -259,6 +259,24 @@ test('every channel reaches the library only through the store', async () => {
     assert.equal(fs.readFileSync(kept.file, 'utf8'), '<p>refused</p>', 'refused words are kept in the library');
     assert.equal(await main.call('unsaved:drop', kept.file), true, 'and a copy no longer needed goes');
     assert.equal(fs.existsSync(kept.file), false);
+    // the same for a list, into the app's own folder once the library cannot take it
+    const notes = [{ id: 's-1', text: 'a note refused' }];
+    const inLibrary = await main.call('list:keepUnsaved', { bookId: book.id, name: 'stickies', data: notes });
+    assert.equal(inLibrary.where, 'library');
+    await main.call('json:write', book.id, 'stickies', notes);
+    assert.equal(fs.existsSync(inLibrary.file), false, 'gone once the list is written');
+    assert.equal((await main.call('list:keepUnsaved', { bookId: book.id, name: 'stickies', data: notes })).saved, true, 'nothing the list lacks');
+    const unsavedDir = path.dirname(inLibrary.file);
+    fs.rmSync(unsavedDir, { recursive: true, force: true });
+    fs.writeFileSync(unsavedDir, 'in the way');
+    const later = [{ id: 's-1', text: 'a later note' }];
+    const inApp = await main.call('list:keepUnsaved', { bookId: book.id, name: 'stickies', data: later });
+    assert.equal(inApp.where, 'app');
+    assert.ok(fs.readFileSync(inApp.file, 'utf8').includes('a later note'));
+    assert.equal((await main.call('list:keepUnsaved', { bookId: book.id, name: 'stickies', data: [] })).saved, true, 'no words, no file');
+    await main.call('json:write', book.id, 'stickies', later);
+    assert.equal(fs.existsSync(inApp.file), false, 'the app folder\'s copy goes too');
+    fs.rmSync(unsavedDir);
     main.run('renderPDF = async () => Buffer.from("%PDF-guard")');
     const draft = await main.call('email:draft', { to: 'me@example.com', subject: 's', body: 'b', html: '<p>x</p>', defaultName: 'Guard', method: 'gmail' });
     assert.equal(draft.ok, true);

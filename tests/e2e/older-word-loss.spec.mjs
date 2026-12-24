@@ -591,3 +591,100 @@ test('a merge undone with the lower chapter refused still shortens the upper one
   await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
   expect(await unsavedWords(fixture)).toEqual([WORDS_TWO]);
 }));
+
+// Rule: the sticky notes and Darlings are kept as chapters are. A list's words
+// the disk refuses are in Unsaved at once and when the writer leaves, one copy a
+// list, and none once the list is saved.
+
+const listOnDisk = async (fixture, bookId, name) =>
+  JSON.parse(await readFile(path.join(bookDir(fixture, bookId), name + '.json'), 'utf8').catch(() => '[]')).map((e) => words(e.html || e.text));
+const addNote = async (page, text) => {
+  await paragraph(page, 'Delta line.').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('ControlOrMeta+Shift+X');
+  await expect(page.locator('.sticky textarea:focus')).toHaveCount(1);
+  await page.keyboard.type(text);
+};
+const moreNote = async (page, text) => {
+  await page.locator('.sticky textarea').first().focus();
+  await page.keyboard.press('End');
+  await page.keyboard.type(text);
+};
+const told = (page, part) => page.evaluate((part) => window.__told.filter((m) => m.includes(part)).length, part);
+const lockedNote = async (fixture) => {
+  await lock(fixture, 'stickies.json');
+  await addNote(fixture.page, 'Check the harbour.');
+  await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+  await expect.poll(() => unsavedWords(fixture), 'at once, with nothing closed').toEqual(['Check the harbour.']);
+};
+
+test('a sticky note refused is in Unsaved at once, and stays until it is saved', withBook(async ({ fixture, page, bookId }) => {
+  await lockedNote(fixture);
+  await moreNote(page, ' Then the bridge.');
+  await expect.poll(() => unsavedWords(fixture), 'the newer words replace the older copy').toEqual(['Check the harbour. Then the bridge.']);
+  const [first] = await unsaved(fixture);
+  expect(first.name).toContain('-stickies-');
+  await retry(page);
+  await page.waitForTimeout(300);
+  expect(await unsaved(fixture), 'the same words refused again make no second file').toEqual([first]);
+
+  await listen(page);
+  await toShelf(page);
+  expect(await unsaved(fixture), 'leaving makes no second file').toEqual([first]);
+  expect(await told(page, first.name), 'the notice names the file').toBe(1);
+  expect(await told(page, 'Notes & Comments'), 'and the list').toBe(1);
+  expect(await listOnDisk(fixture, bookId, 'stickies'), 'the list really lacks them').toEqual([]);
+
+  await page.evaluate((id) => openBook(id), bookId);
+  expect(await page.evaluate(() => stickies.map((s) => s.text)), 'the words still on their way are the ones shown').toEqual(['Check the harbour. Then the bridge.']);
+  await unlock(fixture);
+  await flush(page);
+  await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour. Then the bridge.']);
+  await expect.poll(() => unsavedWords(fixture), 'saved: no copy is left').toEqual([]);
+}));
+
+test('a sticky note saved after it moved on from its copy leaves none', withBook(async ({ fixture, page, bookId }) => {
+  await lockedNote(fixture);
+  await unlock(fixture);
+  await moreNote(page, ' Then the bridge.');
+  await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour. Then the bridge.']);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+}));
+
+test('a footnote sent to Darlings and refused is in Unsaved, without what Darlings already holds', withBook(async ({ fixture, page, bookId }) => {
+  await withOldDarling(page);
+  const other = await otherBook(page);
+  await lock(fixture, 'darlings.json');
+  await page.evaluate(() => footnoteToDarlings({ dataset: { note: 'Kite words.' } }, 'ch-one'));
+  await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+  await expect.poll(() => unsavedWords(fixture)).toEqual(['Footnote Kite words.']);
+  const [first] = await unsaved(fixture);
+  expect(first.name).toContain('-darlings-');
+
+  await listen(page);
+  await toShelf(page);
+  expect(await unsaved(fixture)).toEqual([first]);
+  expect(await told(page, first.name)).toBe(1);
+  expect(await told(page, 'Darlings')).toBe(1);
+
+  await unlock(fixture);
+  await page.evaluate((id) => openBook(id), other);
+  await flush(page);
+  await expect.poll(() => listOnDisk(fixture, bookId, 'darlings')).toEqual(['Kite words.', 'Old line.']);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+}));
+
+for (const c of [
+  { name: 'a sticky note', act: (page) => addNote(page, 'Check the harbour.'), list: 'stickies', title: 'Notes & Comments', words: ['Check the harbour.'] },
+  { name: 'a footnote sent to Darlings', act: (page) => page.evaluate(() => footnoteToDarlings({ dataset: { note: 'Kite words.' } }, 'ch-one')), list: 'darlings', title: 'Darlings', words: ['Kite words.'] },
+]) {
+  test(`leaving straight after ${c.name}, with the disk willing, keeps and says nothing`, withBook(async ({ fixture, page, bookId }) => {
+    await listen(page);
+    await c.act(page);
+    await toShelf(page);
+    // (the chapter a note's flag sits in has its own save, still on its way)
+    expect((await unsaved(fixture)).filter((f) => f.name.includes('-' + c.list + '-'))).toEqual([]);
+    expect(await page.evaluate((title) => window.__told.filter((m) => m.includes(title) && m.includes('not saved')).length, c.title)).toBe(0);
+    await expect.poll(() => listOnDisk(fixture, bookId, c.list)).toEqual(c.words);
+  }));
+}

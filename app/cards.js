@@ -2764,13 +2764,16 @@ function writeSidecar(bookId, name, data) {
 function runSidecar(key, job) {
   job.inFlight = true;
   const json = JSON.stringify(job.data);
-  return Promise.resolve().then(() => window.neo.writeJSON(job.bookId, job.name, job.data)).then((r) => {
-    if (sidecarPending[key] === job) delete sidecarPending[key];
+  // sent at once, so it reaches the disk before anything asks what the disk holds
+  // as the writer leaves (keepUnsavedWords)
+  return new Promise((resolve) => resolve(window.neo.writeJSON(job.bookId, job.name, job.data))).then((r) => {
+    if (sidecarPending[key] === job) { delete sidecarPending[key]; dropCopy(key); }
     sidecarBase[key] = json;
     return r;
   }, (err) => {
     job.inFlight = false;
     window.neo.logError('save ' + job.name + ': ' + (err && err.message || err));
+    if (sidecarPending[key] === job) keepOneList(job.bookId, job.name, job.data); // at once, as a chapter's
     throw err;
   });
 }

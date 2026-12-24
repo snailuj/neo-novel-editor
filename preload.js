@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('neo', {
   writeChapter: (bookId, chId, html, expected) => ipcRenderer.invoke('chapter:write', bookId, chId, html, expected),
   deleteChapter: (bookId, chId) => ipcRenderer.invoke('chapter:delete', bookId, chId),
   keepUnsaved: (bookId, chId, html) => ipcRenderer.sendSync('chapter:keepUnsaved', { bookId, chId, html }),
+  keepUnsavedList: (bookId, name, data) => ipcRenderer.sendSync('list:keepUnsaved', { bookId, name, data }),
   dropUnsaved: (file) => ipcRenderer.invoke('unsaved:drop', file),
 
   readAux: (bookId, name) => ipcRenderer.invoke('aux:read', bookId, name),

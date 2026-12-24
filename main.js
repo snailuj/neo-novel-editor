@@ -557,17 +557,28 @@ ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => libraryStore().delet
 // already holds them, or { lost: true } when neither the library nor the app's own folder
 // would take them.
 let appUnsaved = null;
-async function keepUnsavedWords(bookId, chId, html) {
+// `inLibrary` and `inApp` answer the new file's path, or null with nothing to keep
+async function keepUnsavedWords(inLibrary, inApp) {
   try {
-    const file = await libraryStore().keepUnsaved(bookId, chId, html);
+    const file = await inLibrary(libraryStore());
     return file === null ? { saved: true } : { where: 'library', file };
   } catch (err) { logError('keep-unsaved', err); }
   try {
     appUnsaved = appUnsaved || store.createUnsaved({ dir: path.join(app.getPath('userData'), 'Unsaved'), log: (source, detail) => logError(source, detail) });
-    return { where: 'app', file: appUnsaved.keep(bookId, chId, html) };
+    const file = inApp(appUnsaved);
+    return file === null ? { saved: true } : { where: 'app', file };
   } catch (err) { logError('keep-unsaved', err); return { lost: true }; }
 }
-ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => { e.returnValue = await keepUnsavedWords(bookId, chId, html); });
+ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => {
+  e.returnValue = await keepUnsavedWords((s) => s.keepUnsaved(bookId, chId, html), (u) => u.keep(bookId, chId, html));
+});
+// Darlings and the sticky notes, on the same terms as a chapter
+ipcMain.on('list:keepUnsaved', async (e, { bookId, name, data }) => {
+  e.returnValue = await keepUnsavedWords((s) => s.keepUnsavedList(bookId, name, data), (u) => {
+    const page = store.listPage(data, null); // the library's own copy can't be compared with
+    return page === null ? null : u.keep(bookId, name, page, JSON.stringify(data));
+  });
+});
 // A copy the window had kept and no longer needs, in the library or the app's own folder:
 // each removes only files it wrote itself
 ipcMain.handle('unsaved:drop', (_e, file) => (appUnsaved && appUnsaved.drop(file)) || libraryStore().dropUnsaved(file));
@@ -597,6 +608,7 @@ ipcMain.handle('json:read', (_e, bookId, name, fallback) => libraryStore().readJ
 
 ipcMain.handle('json:write', async (_e, bookId, name, data) => {
   const out = await libraryStore().writeJSON(bookId, name, data);
+  if (appUnsaved) appUnsaved.landed(bookId, name, JSON.stringify(data));
   plugins.afterWrite('json', bookId, name);
   return out;
 });

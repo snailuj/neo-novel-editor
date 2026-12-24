@@ -323,11 +323,15 @@ function dropCopy(key) {
 }
 // Called as the writer leaves the book, while it is still open. Every chapter whose words
 // the disk has not confirmed is kept: a save refused, or one the last flush has only just
-// started. The store copies nothing the chapter file already holds, and drops a copy whose
-// words land after all. The keep is synchronous, because a closing window does not wait.
+// started. So is every list (Darlings, the sticky notes) still waiting for its save. The
+// store copies nothing the file already holds, and drops a copy whose words land after all. The keep is synchronous, because a closing window does not wait.
 function keepUnsavedWords() {
   if (!book) return [];
   const out = [];
+  // first, so a chapter's notice is the one left on screen
+  for (const job of Object.values(sidecarPending)) {
+    if (job.bookId === book.id) out.push({ list: job.name, ...keepOneList(job.bookId, job.name, job.data) });
+  }
   for (const chId of book.chapterOrder) {
     const key = book.id + '/' + chId;
     const html = chapterHTML[chId];
@@ -342,11 +346,16 @@ function keepUnsavedWords() {
 function keepOneChapter(bookId, chId, html) {
   return keepCopy(bookId + '/' + chId, html, () => (window.neo.keepUnsaved ? window.neo.keepUnsaved(bookId, chId, html) : null));
 }
+function keepOneList(bookId, name, data) {
+  if (!window.neo.keepUnsavedList) return {};
+  return keepCopy(bookId + '/' + name, JSON.stringify(data), () => window.neo.keepUnsavedList(bookId, name, data));
+}
 // Back on the shelf the window is still there to say where the words went
 function tellKept(kept) {
+  const nameOf = (k) => (k.list ? (k.list === 'darlings' ? t('Darlings') : t('Notes & Comments')) : chapterName(k.chId));
   for (const k of kept) {
-    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: chapterName(k.chId), file: k.file }), 12000);
-    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: chapterName(k.chId) }), 12000);
+    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: nameOf(k), file: k.file }), 12000);
+    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: nameOf(k) }), 12000);
   }
 }
 // `after`: the write also waits for this, on top of its turn among the chapter's writes

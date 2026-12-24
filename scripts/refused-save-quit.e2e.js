@@ -5,6 +5,7 @@
 // no copy is left in Unsaved. A save is refused for real: a folder stands where the chapter
 // file should be, as an antivirus lock would refuse it. The quit is real too: app.quit()
 // closes the window, which runs the window's own beforeunload.
+// A sticky note is held to the same: in stickies.json, or in Unsaved when that file refuses it.
 // Run with `xvfb-run -a electron --no-sandbox scripts/refused-save-quit.e2e.js`. Each case
 // runs in a NEO of its own, because a quit ends the process: this one starts the others.
 
@@ -22,12 +23,16 @@ const CASES = {
   fallback: 'refused, and the library refuses the keep too',
   atOnce: 'quit before the first save, which the quit starts and the disk refuses',
   saves: 'quit before the first save, which lands',
+  note: 'a sticky note refused, then quit',
+  noteAtOnce: 'a sticky note, quit before its save, which the disk refuses',
+  noteSaves: 'a sticky note, quit before its save, which lands',
 };
 const KEY = process.env.NEO_E2E_KEEP_CASE || 'refused';
 const CASE = CASES[KEY];
 const FALLBACK = KEY === 'fallback';
-const LOCKED = KEY !== 'saves';
-const WAIT = KEY === 'refused' || KEY === 'fallback';
+const NOTE = KEY.startsWith('note'); // the words go into a sticky note, not the page
+const LOCKED = KEY !== 'saves' && KEY !== 'noteSaves';
+const WAIT = KEY === 'refused' || KEY === 'fallback' || KEY === 'note';
 const others = KEY !== 'refused' ? [] : Object.keys(CASES).filter((k) => k !== KEY).map((k) => ({
   k, run: spawnSync(process.execPath, process.argv.slice(1), { env: { ...process.env, NEO_E2E_KEEP_CASE: k }, encoding: 'utf8', timeout: 300000 }),
 }));
@@ -73,6 +78,57 @@ const finish = () => {
   app.exit(failed ? 1 : 0);
 };
 
+// the chapter is open and loaded; now what the words are bound for is locked against every write
+function refuseSaves(dir, A) {
+  const file = path.join(dir, 'chapters', A + '.html');
+  const list = path.join(dir, 'stickies.json');
+  // a folder where the list's next write would go: every save of it is refused
+  if (LOCKED && NOTE) fs.mkdirSync(list + '.tmp');
+  if (LOCKED && !NOTE) { fs.rmSync(file); fs.mkdirSync(file); }
+  if (FALLBACK) fs.writeFileSync(path.join(LIB, 'Unsaved'), 'a file where the Unsaved folder would go');
+
+}
+
+async function typeWords(wc, js) {
+  await js(`(() => {
+    const body = document.querySelector('.chapter-body');
+    body.focus();
+    const r = document.createRange();
+    r.selectNodeContents(body.lastElementChild);
+    r.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  })()`);
+  if (NOTE) {
+    await js('insertPlaceholder()'); // the caret goes into the new note
+    await tick(1500); // the chapter holding its flag is saved
+  }
+  wc.insertText(' ' + WORDS + '.');
+  if (WAIT) await tick(2000); // past the save's 800 ms wait, and its refusal
+  else if (NOTE) await tick(100); // typed, and not yet saved
+}
+
+function checkAfterQuit(dir, A) {
+  const file = path.join(dir, 'chapters', A + '.html');
+  const list = path.join(dir, 'stickies.json');
+  const inLibrary = holding(LIB);
+  const inApp = holding(USER_DATA);
+  check('after the quit the words are in one file', () => assert.equal(inLibrary.length + inApp.length, 1, JSON.stringify({ inLibrary, inApp })));
+  if (FALLBACK) {
+    check('in the app\'s Unsaved folder', () => assert.match(inApp[0] || '', /^Unsaved[\\/]/));
+  } else if (LOCKED) {
+    check('in the library\'s Unsaved folder', () => assert.match(inLibrary[0] || '', /^Unsaved[\\/]/));
+  } else {
+    check('in its own file, with no copy left in Unsaved', () => {
+      assert.deepEqual(inLibrary, [path.relative(LIB, NOTE ? list : file)]);
+      const unsaved = path.join(LIB, 'Unsaved');
+      assert.deepEqual(fs.existsSync(unsaved) ? fs.readdirSync(unsaved) : [], []);
+    });
+  }
+  // (a note's refused save is logged, and no caller of it catches the rejection)
+  check('no uncaught error on the way', () => assert.deepEqual(errors.filter((m) => !(NOTE && LOCKED && m.includes('stickies.json.tmp'))), []));
+}
+
 async function main() {
   await app.whenReady();
   for (const { k, run } of others) {
@@ -97,27 +153,14 @@ async function main() {
   const [A] = JSON.parse(fs.readFileSync(path.join(dir, 'book.json'), 'utf8')).chapterOrder;
   await js(`openBook(${JSON.stringify(bookId)})`);
   await tick(800);
-  // the chapter is open and loaded; now its file is locked against every write
-  const file = path.join(dir, 'chapters', A + '.html');
-  if (LOCKED) { fs.rmSync(file); fs.mkdirSync(file); }
-  if (FALLBACK) fs.writeFileSync(path.join(LIB, 'Unsaved'), 'a file where the Unsaved folder would go');
+  refuseSaves(dir, A);
+  await typeWords(wc, js);
 
-  await js(`(() => {
-    const body = document.querySelector('.chapter-body');
-    body.focus();
-    const r = document.createRange();
-    r.selectNodeContents(body.lastElementChild);
-    r.collapse(false);
-    getSelection().removeAllRanges();
-    getSelection().addRange(r);
-  })()`);
-  wc.insertText(' ' + WORDS + '.');
-  if (WAIT) await tick(2000); // past the save's 800 ms wait, and its refusal
-
-  const refused = await js('Object.keys(refusedTold)');
-  const onPage = await js(`chapterHTML[${JSON.stringify(A)}]`);
+  const refused = await js(NOTE ? 'Object.keys(sidecarPending)' : 'Object.keys(refusedTold)');
+  const onPage = await js(NOTE ? 'stickies[0].text' : `chapterHTML[${JSON.stringify(A)}]`);
   check('baseline: the save was refused only where it should be, and a file (one, in Unsaved) holds the words yet only if it was', () => {
-    assert.deepEqual(refused, WAIT ? [bookId + '/' + A] : []);
+    const waiting = NOTE ? (LOCKED ? [bookId + '/stickies'] : []) : (WAIT ? [bookId + '/' + A] : []);
+    assert.deepEqual(refused, waiting);
     assert.ok(onPage.includes(WORDS), 'the words reached the page');
     const kept = [...holding(LIB), ...holding(USER_DATA)];
     assert.equal(kept.length, WAIT ? 1 : 0, JSON.stringify(kept));
@@ -126,17 +169,7 @@ async function main() {
 
   app.once('will-quit', (e) => {
     e.preventDefault();
-    const inLibrary = holding(LIB);
-    const inApp = holding(USER_DATA);
-    check('after the quit the words are in one file', () => assert.equal(inLibrary.length + inApp.length, 1, JSON.stringify({ inLibrary, inApp })));
-    if (FALLBACK) {
-      check('in the app\'s Unsaved folder', () => assert.match(inApp[0] || '', /^Unsaved[\\/]/));
-    } else if (LOCKED) {
-      check('in the library\'s Unsaved folder', () => assert.match(inLibrary[0] || '', /^Unsaved[\\/]/));
-    } else {
-      check('in the chapter, with no copy left in Unsaved', () => assert.deepEqual(inLibrary, [path.relative(LIB, file)]));
-    }
-    check('no uncaught error on the way', () => assert.deepEqual(errors, []));
+    checkAfterQuit(path.join(LIB, bookId), A);
     finish();
   });
   app.quit();
