@@ -7,14 +7,14 @@
 // the history nor the file. The writer's own change is left to the next checkpoint, as
 // their typing is.
 //
-// The librarian writes only a wiki page its sidecar makes its own (ownerOf): never a
-// sources page, never an author-owned wiki page. It suggests on those instead (marks).
+// The librarian writes only a page that its sidecar, or its own properties, make the
+// librarian's (ownerOf): never one of an author's tree, never an author-owned page. It suggests on those instead (marks).
 import { existsSync } from 'node:fs';
 import { opendir } from 'node:fs/promises';
 import path from 'node:path';
 import { GateRefused, type Finding } from '../git/gate.ts';
 import type { GitLayer } from '../git/layer.ts';
-import { parseId, type Tree } from '../pages/identity.ts';
+import { AUTHOR_TREES, parseId, type Tree, VAULT_TREES } from '../pages/identity.ts';
 import type { PageStore } from '../pages/store.ts';
 import { ownerOf } from './owner.ts';
 
@@ -98,7 +98,7 @@ export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edi
   }
   const owned = async (): Promise<boolean> => {
     if (await ownerOf(o.library(), page, o.log) === 'librarian') return true;
-    o.log('warn', 'pages.edit: the librarian writes only its own wiki pages, so the page is as it was', { page });
+    o.log('warn', 'pages.edit: the librarian writes only its own pages, so the page is as it was', { page });
     return false;
   };
   // Cheap early refusal, so a page that is not the librarian's never pauses checkpoints.
@@ -119,7 +119,7 @@ export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edi
 
 const CHUNK = 64;
 
-/** Those of `pages` that are the librarian's. Reads sidecars, never page bodies. */
+/** Those of `pages` that are the librarian's. */
 export async function librarianAmong(library: string, pages: readonly string[], log: Log): Promise<string[]> {
   const found: string[] = [];
   for (let i = 0; i < pages.length; i += CHUNK) {
@@ -130,7 +130,7 @@ export async function librarianAmong(library: string, pages: readonly string[], 
   return found;
 }
 
-async function* sidecars(dir: string, rel: string): AsyncGenerator<string> {
+async function* filesEnding(dir: string, rel: string, suffix: '.html' | '.html.json'): AsyncGenerator<string> {
   let entries;
   try {
     entries = await opendir(path.join(dir, rel));
@@ -142,20 +142,22 @@ async function* sidecars(dir: string, rel: string): AsyncGenerator<string> {
   for await (const e of entries) names.push({ name: e.name, dir: e.isDirectory() });
   for (const { name, dir: isDir } of names.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const next = rel ? `${rel}/${name}` : name;
-    if (isDir) yield* sidecars(dir, next);
-    else if (name.endsWith('.html.json') && !name.startsWith('.')) yield next.slice(0, -'.json'.length);
+    if (isDir) yield* filesEnding(dir, next, suffix);
+    else if (name.endsWith(suffix) && !name.startsWith('.')) yield next.slice(0, next.length - suffix.length + '.html'.length);
   }
 }
 
 /**
- * The librarian's pages in one tree. A page without a sidecar is the author's, so the
- * sidecars are the whole answer; one whose page is gone, or that does not read, is left out.
+ * The librarian's pages in one tree. In NEO's own trees a page without a sidecar is the
+ * author's, so the sidecars are the whole answer; a notes vault's pages say whose they are
+ * themselves, so each is read. One whose page is gone, or that does not read, is left out.
  */
 export async function librarianInTree(library: string, tree: Tree, log: Log): Promise<string[]> {
-  if (tree === 'sources') return [];
-  const dir = path.join(library, '.neo', 'pages', tree);
+  if (AUTHOR_TREES.has(tree)) return [];
+  const inPages = VAULT_TREES.has(tree);
+  const dir = inPages ? path.join(library, tree) : path.join(library, '.neo', 'pages', tree);
   const ids: string[] = [];
-  for await (const rel of sidecars(dir, '')) {
+  for await (const rel of filesEnding(dir, '', inPages ? '.html' : '.html.json')) {
     const id = `${tree}/${rel}`;
     try {
       parseId(id);

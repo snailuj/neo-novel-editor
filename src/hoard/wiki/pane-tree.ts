@@ -13,7 +13,7 @@ import { claim } from '../keys.ts';
 import { renamePage, type PagesWindow } from '../pages/window.ts';
 import { titleOf, type Tree } from '../pages/identity.ts';
 import {
-  buildTree, CLOSED, explain, folderOf, foldersIn, judge, newPageHtml, place, sharedReads, step, visibleRows,
+  buildTree, CLOSED, explain, folderOf, foldersIn, judge, madeHtml, place, sharedReads, step, visibleRows,
   type Ask, type Editor, type EditorEvent, type Folder, type Listed, type Row,
 } from './tree.ts';
 
@@ -57,6 +57,12 @@ const ACTION: Record<Ask['op'], { label: string; busy: string }> = {
   move: { label: 'Move page', busy: 'Moving…' },
   new: { label: 'Make page', busy: 'Making…' },
 };
+
+// what the tree offers on a page
+const ACTS = [['rename', 'Rename'], ['move', 'Move']] as const;
+
+// a note's heading is the writer's words, so a rename leaves it and says so
+const headingLeft = (done: { headingLeft: boolean }, was: string) => (done.headingLeft ? ` The heading in the note still reads “${was}”; edit the note to change it.` : '');
 
 export function startPagesTree(neo: Neo, host: TreeHost) {
   let entries: Listed[] = [];
@@ -153,7 +159,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     const pending = at.state === 'pending';
     const err = at.state === 'open' ? at.error : null;
     const name = ask.op === 'new' ? '' : entries.find((e) => e.id === ask.id)?.title ?? ask.id;
-    const tree: Tree = ask.op === 'new' ? ask.tree : (ask.id.startsWith('sources/') ? 'sources' : 'wiki');
+    const tree: Tree = ask.op === 'new' ? ask.tree : (ask.id.slice(0, ask.id.indexOf('/')) as Tree);
     label.textContent = ask.op === 'rename' ? `New title for “${name}”`
       : ask.op === 'move' ? `Folder in ${tree} to move “${name}” to`
       : `Title of the new page in ${place(ask.tree, ask.folder)}`;
@@ -209,7 +215,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         line.append(count);
       } else {
         if (r.key === shownId) name.setAttribute('aria-current', 'page');
-        for (const [kind, text] of [['rename', 'Rename'], ['move', 'Move']] as const) {
+        for (const [kind, text] of ACTS) {
           const act = button(`hoard-tree-act hoard-tree-${kind}`, text);
           act.setAttribute('aria-label', `${text} ${r.name}`);
           act.dataset['act'] = kind;
@@ -313,7 +319,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     const moves = host.moves();
     try {
       if (ask.op === 'new') {
-        await neo.invoke('pages.create', { tree: verdict.tree, path: verdict.path, html: newPageHtml() });
+        await neo.invoke('pages.create', { tree: verdict.tree, path: verdict.path, html: madeHtml(verdict.tree, titleOf(verdict.path)) });
         console.info('hoard: pages tree: made', { id: to });
         said = `Made the page “${ask.value}” in ${place(verdict.tree, folderOf(verdict.path))}.`;
       } else {
@@ -325,7 +331,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
           done.applied ? `${plural(done.applied, 'link')} in this book` : '',
         ].filter(Boolean);
         said = ask.op === 'rename'
-          ? `Renamed “${was}” to “${ask.value}”.${changed.length ? ` Changed ${changed.join(' and ')}.` : ''}`
+          ? `Renamed “${was}” to “${ask.value}”.${changed.length ? ` Changed ${changed.join(' and ')}.` : ''}${headingLeft(done, was)}`
           : `Moved “${was}” to ${place(verdict.tree, folderOf(verdict.path))}.`;
         const kept = [
           done.refused.length ? `${plural(done.refused.length, 'link')} in this book still say [[${was}]], because the book could not take the change there` : '',

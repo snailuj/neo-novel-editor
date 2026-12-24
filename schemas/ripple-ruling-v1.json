@@ -13,7 +13,7 @@
       "additionalProperties": false,
       "required": ["page", "title"],
       "properties": {
-        "page": { "type": "string", "pattern": "^(wiki|sources)/.+\\.html$" },
+        "page": { "type": "string", "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+\\.html$" },
         "title": { "type": "string" }
       }
     },
