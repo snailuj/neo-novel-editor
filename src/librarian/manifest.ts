@@ -236,8 +236,12 @@ export function unrepairableDests(records: ManifestRecordV1[], vaultRoot: string
  * judges the latest record per dest, so a `git mv` alone leaves the old dest missing and
  * the new one unpinned. The original hash is carried forward unchanged: the ghost is
  * byte-identical, and if the file evolved since ingest the history check still covers it
- * because git follows the rename. Throws (escalate, not guess) when the old dest is
- * already retired.
+ * because git follows the rename.
+ *
+ * Every line returned is to be appended, whatever an earlier line of the file says: a page
+ * moved back repeats the key of its first record, and hoard's dedupe would drop it. A move
+ * that is in the manifest already gives none, and one that was cut short gives the lines
+ * still missing. Throws (escalate, not guess) when the old dest was retired by anything else.
  *
  * An old dest with no record is not an error: librarian-authored pages were never
  * ingested and so never pinned, and iron law 10 still requires their moves be recorded.
@@ -248,14 +252,33 @@ export function moveRecords(
   records: ManifestRecordV1[], oldDest: string, newDest: string,
   { successor, reason, now }: { successor: string | null; reason: string; now: string },
 ): ManifestRecordV1[] {
-  const prior = latestByDest(records).get(oldDest);
+  const latest = latestByDest(records);
+  const prior = latest.get(oldDest);
   if (prior === undefined) {
+    const there = latest.get(newDest);
+    if (there?.method === 'rename' && there.moved_from === oldDest) return [];
     return [{ dest: newDest, method: 'rename', moved_from: oldDest, reason, moved_at: now }];
   }
-  if (prior.method === 'retire') throw new ManifestError(`move: ${oldDest} is already retired`);
+  if (prior.method === 'retire') return unfinished(records, prior, newDest, { successor, reason });
   const tombstone: ManifestRecordV1 = { dest: oldDest, method: 'retire', successor, reason, retired_at: now };
   const carried: ManifestRecordV1 = { ...prior, dest: newDest, moved_from: oldDest, moved_at: now };
   return [tombstone, carried];
+}
+
+/** What is missing of the move that wrote `tombstone`, where that is the move asked for again. */
+function unfinished(
+  records: ManifestRecordV1[], tombstone: ManifestRecordV1, newDest: string,
+  { successor, reason }: { successor: string | null; reason: string },
+): ManifestRecordV1[] {
+  const { dest: oldDest, retired_at: at } = tombstone;
+  if (tombstone.reason === reason && (tombstone.successor ?? null) === successor) {
+    // the two lines of one move carry one time
+    const carried = records.filter((r) => r.moved_from === oldDest && r.moved_at === at);
+    if (carried.some((r) => r.dest === newDest)) return [];
+    const pin = records.findLast((r) => r.dest === oldDest && r.method !== 'retire');
+    if (!carried.length && pin) return [{ ...pin, dest: newDest, moved_from: oldDest, moved_at: at! }];
+  }
+  throw new ManifestError(`move: ${oldDest} is already retired`);
 }
 
 /**

@@ -3,18 +3,13 @@
 // link only an alias would answer (LK1) and relink can repair it.
 import { FrontmatterError, isMapping, split } from './frontmatter.ts';
 import type { Frontmatter } from './frontmatter.ts';
-import { key } from './links.ts';
+import { fileKey, key, pageName } from './links.ts';
 import { getLogger } from './log.ts';
 import { pyStrip } from './py.ts';
 import { type Layout, type Scheme, startsWithAny } from './scheme.ts';
 import type { Note } from './vault.ts';
 
 const log = getLogger('librarian.lint');
-
-function stem(relpath: string): string {
-  const name = relpath.slice(relpath.lastIndexOf('/') + 1);
-  return name.endsWith('.md') ? name.slice(0, -3) : name;
-}
 
 /** A resolvable link target: where it lives and who speaks in it. */
 export class Page {
@@ -25,9 +20,9 @@ export class Page {
     this.fm = fm;
   }
 
-  /** The basename without `.md`, as a finding names the page. */
+  /** The basename without its extension, as a finding names the page. */
   get name(): string {
-    return stem(this.relpath);
+    return pageName(this.relpath);
   }
 
   /**
@@ -103,7 +98,7 @@ export class PageIndex {
     const holder = this.#pages.get(own);
     if (holder && holder.relpath !== relpath) {
       log.info(`link key '${own}' is ambiguous: ${holder.relpath} vs ${relpath}`);
-      this.#collisions.push({ kind: 'basename', name: stem(relpath), page: relpath, other: holder.relpath });
+      this.#collisions.push({ kind: 'basename', name: pageName(relpath), page: relpath, other: holder.relpath });
     } else {
       const alias = this.#aliases.get(own);
       if (alias && alias[1].relpath !== relpath) {
@@ -134,7 +129,7 @@ export class PageIndex {
 
   /** A non-Markdown file is a link key under its full name, extension included. */
   addAttachment(relpath: string): void {
-    const k = key(relpath);
+    const k = fileKey(relpath);
     const holder = this.#pages.get(k);
     if (holder && holder.relpath !== relpath) {
       this.#collisions.push({
@@ -147,7 +142,7 @@ export class PageIndex {
 
   /** The page a link lands on in Obsidian, by basename or path, or null. */
   resolve(target: string): Page | null {
-    return this.#pages.get(key(target)) ?? null;
+    return this.#pages.get(key(target)) ?? this.#pages.get(fileKey(target)) ?? null;
   }
 
   /** The page an alias names, or null where the key is a basename or contested. */

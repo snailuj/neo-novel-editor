@@ -6,7 +6,7 @@
 // `topics` entry becomes the bare basename; a rename map swaps the target with no pipe
 // added; a merge map pipes like an alias hit. The rewrite is permitted in author bytes too.
 //
-// Left out here: `--apply` and its tests are not ported (Relink-Reports-Only); the `--check` command-line cases are in cli.test.ts.
+// The HTML half and `--apply` are in relink-html.test.ts; the command-line cases are in cli.test.ts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FrontmatterIntegrityError } from '../../../src/librarian/frontmatter.ts';
@@ -14,8 +14,9 @@ import { type Occurrence, WIKILINK } from '../../../src/librarian/links.ts';
 import { PageIndex } from '../../../src/librarian/page-index.ts';
 import { normalise } from '../../../src/librarian/quotes.ts';
 import {
-  type Scope, type Target, parseMap, plan, reportLines, rewriteLink, rewriteText, validateMap,
+  type Scope, type Target, parseMap, plan, reportLines, rewriteLink, rewriteText, splice, validateMap,
 } from '../../../src/librarian/relink.ts';
+import { UsageError } from '../../../src/librarian/command.ts';
 
 const MIRELO = '---\ntype: lore\nsetting: brs\naliases:\n- mirelo\n---\n';
 const PAGE = '---\ntype: subject\n---\n';
@@ -34,7 +35,8 @@ function occ(link: string, where: Occurrence['where'] = 'body', quote = ''): Occ
   };
 }
 
-const target = (name: string, pipe = false): Target => ({ name, pipe });
+const target = (name: string, pipe = false, display?: string): Target => (
+  display === undefined ? { name, pipe } : { name, pipe, display });
 const map = (entries: Record<string, Target>) => new Map(Object.entries(entries));
 const NONE = new Map<string, Target>();
 
@@ -87,6 +89,23 @@ test('map pipe mode keeps the written text as display', () => {
   // An anchored link rendered as its heading, exactly as the alias branch reads it;
   // pinning the written TARGET here changed the rendered text.
   assert.equal(rewriteLink(occ('[[Folded-Sky#Eras]]'), IDX, mapping), '[[folded-sky-(project)#Eras|Eras]]');
+});
+
+// A renamed note's basename may carry more than a sentence wants, so a map can give the
+// short name a bare link reads as.
+test('a map with a short name gives a bare link that name, and no other', () => {
+  const mapping = map({ 'Tide-Tables': target('Tide Tables (North Quay)', false, 'Tide Tables') });
+  const next = (link: string, where: Occurrence['where'] = 'body') => rewriteLink(occ(link, where, '"'), IDX, mapping);
+  assert.equal(next('[[Tide-Tables]]'), '[[Tide Tables (North Quay)|Tide Tables]]');
+  assert.equal(next('[[Tide-Tables|the tables]]'), '[[Tide Tables (North Quay)|the tables]]');
+  assert.equal(next('[[Tide-Tables]]', 'topics'), '[[Tide Tables (North Quay)]]');
+  assert.equal(next('[[Tide-Tables#Spring]]'), '[[Tide Tables (North Quay)#Spring|Spring]]');
+  assert.equal(next('![[Tide-Tables]]'), '![[Tide Tables (North Quay)]]');
+  // a short name equal to the new name adds no pipe
+  const same = map({ 'Old-Name': target('Old Name', false, 'Old Name') });
+  assert.equal(rewriteLink(occ('[[Old-Name]]'), IDX, same), '[[Old Name]]');
+  const table = map({ 'Old-Name': target('New Name (North Quay)', false, 'New Name') });
+  assert.equal(rewriteLink(occ('[[Old-Name]]'), IDX, table, false, true), '[[New Name (North Quay)\\|New Name]]');
 });
 
 // After both renames of a page the key `the-lantern` belongs to the entity page; the hub
@@ -210,6 +229,44 @@ test('parseMap reads pairs and a map file', () => {
   }));
 });
 
+test('parseMap reads a short name after a bar in a map file, and refuses an empty one', () => {
+  assert.deepEqual(parseMap(null, null, 'Tide-Tables -> Tide Tables (North Quay) |  Tide Tables \nOld -> New\n'), map({
+    'Tide-Tables': target('Tide Tables (North Quay)', false, 'Tide Tables'),
+    Old: target('New'),
+  }));
+  assert.throws(() => parseMap(null, null, 'Old -> New | \n'), /map: empty display text for 'Old'/);
+  assert.throws(() => parseMap(null, null, 'Old -> New | One\nOld -> New | Two\n'), /'Old' is mapped twice/);
+  // a bar is part of a name given as a pair
+  assert.deepEqual(parseMap(['Old=New | One'], null), map({ Old: target('New | One') }));
+});
+
+test('a chain of renames is followed to its end, the words changing as one run after another would have changed them', () => {
+  const got = (swaps: string[], pipes: string[] = []) => [...parseMap(swaps, pipes)];
+  const to = (old: string, held: ReturnType<typeof target>) => [old, held];
+  assert.deepEqual(got(['Ebb=Neap', 'Neap=Spring', 'Spring=Flood']),
+    [to('Ebb', target('Flood')), to('Neap', target('Flood')), to('Spring', target('Flood'))]);
+  // a swap then a merge: the words take the new name, then keep it
+  assert.deepEqual(got(['Ebb=Neap'], ['Neap=Flood']), [to('Ebb', target('Flood', false, 'Neap')), to('Neap', target('Flood', true))]);
+  // a merge then a swap: the words stay the old name all along
+  assert.deepEqual(got(['Neap=Flood'], ['Ebb=Neap']), [to('Neap', target('Flood')), to('Ebb', target('Flood', true))]);
+  assert.deepEqual(got([], ['Ebb=Neap', 'Neap=Flood']), [to('Ebb', target('Flood', true)), to('Neap', target('Flood', true))]);
+  // a short name holds through later renames, unless one renames the short name itself
+  const file = (text: string) => parseMap(null, null, text).get('Ebb');
+  assert.deepEqual(file('Ebb -> Neap | the ebb\nNeap -> Flood\n'), target('Flood', false, 'the ebb'));
+  assert.deepEqual(file('Ebb -> Neap\nNeap -> Flood | the flood\n'), target('Flood', false, 'the flood'));
+  assert.deepEqual(file('Ebb -> Neap | Neap\nNeap -> Flood\n'), target('Flood', false, undefined));
+});
+
+test('a map that goes in a circle is refused as a usage error that names each entry of it', () => {
+  assert.throws(() => parseMap(['Ebb=Neap'], ['Neap=Ebb']), (err: Error) => err instanceof UsageError
+    && err.message === "map: 'Ebb' -> 'Neap' -> 'Ebb' goes in a circle (--map Ebb=Neap; --map-pipe Neap=Ebb): take one of these entries out");
+  // a circle reached from outside it
+  assert.throws(() => parseMap(['Low=Ebb'], null, '# c\nEbb -> Neap\nNeap -> Ebb\n', 'moves.txt'),
+    { message: "map: 'Ebb' -> 'Neap' -> 'Ebb' goes in a circle (moves.txt:2; moves.txt:3): take one of these entries out" });
+  // a name mapped to itself is left for validateMap to name
+  assert.deepEqual(parseMap(['Ebb=Ebb'], null), map({ Ebb: target('Ebb') }));
+});
+
 test('validateMap refuses a live old name and self maps', () => {
   const idx = index({ 'lore/The Lantern.md': PAGE });
   assert.deepEqual(validateMap(map({ 'The Lantern': target('The-Lantern') }), idx).errors,
@@ -274,6 +331,31 @@ test('plan mapOnly leaves alias hits for a later run, and needs a map', () => {
   assert.throws(() => plan(notes, NONE, 'all', true), /--map-only needs at least one --map entry/);
 });
 
+test('plan takes a converted index page, and hands HTML notes to the HTML rewriter', () => {
+  const notes: [string, string][] = [["lore/Mirel'o.md", MIRELO], ['INDEX.html', 'See [[mirelo]].\n'],
+    ['lore/X.html', 'See [[mirelo]].\n'], ['inbox/i.html', 'See [[mirelo]].\n'], ['lore/Y.md', `${PAGE}[[mirelo]]\n`]];
+  const seen: string[] = [];
+  const found = { relpath: 'lore/X.html', lineno: 9, where: 'body', owner: 'librarian', old: 'a', new: 'b' } as const;
+  const report = plan(notes, NONE, 'all', false, {
+    html: (relpath) => {
+      seen.push(relpath);
+      return relpath === 'lore/X.html' ? { text: 'new text', rewrites: [found], notes: ['a note'] } : { text: '', rewrites: [], notes: [] };
+    },
+  });
+  assert.deepEqual(seen, ['INDEX.html', 'lore/X.html']);
+  assert.deepEqual(report.rewrites.map((r) => r.relpath), ['lore/X.html', 'lore/Y.md']);
+  assert.equal(report.texts['lore/X.html'], 'new text');
+  assert.deepEqual(report.notes, ['a note']);
+  // with no HTML rewriter the Markdown rules never run over an HTML note's Markdown form
+  assert.deepEqual(plan(notes, NONE, 'all').rewrites.map((r) => r.relpath), ['lore/Y.md']);
+});
+
 test('reportLines says nothing of counts when nothing is pending', () => {
   assert.deepEqual(reportLines([], ['a note'], 'pending'), ['a note']);
+});
+
+test('no splice writes a stretch of text twice: edits that overlap are refused', () => {
+  assert.equal(splice('abcdef', [[[2, 4], 'Y'], [[0, 2], 'X']]), 'XYef');
+  assert.throws(() => splice('abcdef', [[[0, 4], 'X'], [[2, 5], 'Y']]), /two edits overlap at 2; nothing written/);
+  assert.throws(() => splice('abcdef', [[[0, 6], 'X'], [[2, 3], 'Y']]), /two edits overlap at 2/);
 });

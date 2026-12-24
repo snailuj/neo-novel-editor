@@ -9,6 +9,7 @@ import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
 import { PageStore } from './store.ts';
+import { typedNotes } from './typed.ts';
 
 /**
  * Registers the channels and, once `ready` has settled (the library's history is open, so
@@ -25,6 +26,7 @@ export function startPages(
 ): { store: PageStore; recovery: Promise<void> } {
   const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host) });
   host.handle('pages.list', () => store.list());
+  host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));
   host.handle('pages.write', async (payload) => {
     const { id, before, after } = checked('pages.write', validateHoardPagesWriteV1, payload);

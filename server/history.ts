@@ -265,7 +265,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   // Blame reads a paragraph per line; a global attributes file names paths from the clone's top.
   const attributesFile = path.join(options.state, 'blame-attributes');
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
-  const blameOptions = { librarian: DEFAULT_LIBRARIAN, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV) };
+  const blameOptions = { librarian: DEFAULT_LIBRARIAN, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
   async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];

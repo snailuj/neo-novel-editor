@@ -366,7 +366,7 @@ test('a rename repeated after it succeeded is a logged no-op, not a missing page
   await store.rename(FROM, 'Places/Port.html', null);
   const after = get('wiki/Index.html');
   const again = await store.rename(FROM, 'Places/Port.html', null);
-  assert.deepEqual(again, { id: 'wiki/Places/Port.html', from: FROM, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] });
+  assert.deepEqual(again, { id: 'wiki/Places/Port.html', from: FROM, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] });
   assert.equal(get('wiki/Index.html'), after);
   assert.equal(logged('pages.rename.done-already').length, 1);
   assert.equal(logged('pages.refused').length, 0);
