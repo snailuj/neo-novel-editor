@@ -41,8 +41,9 @@ const FILE = 'ops-keys.jsonl';
 export const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 // Refusals that pass on their own: a job that ends (busy), a device write that a re-read takes
-// in (stale), a page the writer saves (held), a rebase that is cleared (rebase_in_progress, 503).
-const PASSING = new Set(['busy', 'stale', 'held', 'rebase_in_progress']);
+// in (stale), a page the writer saves (held), a rebase that is cleared (rebase_in_progress, 503),
+// and whatever stopped an import part way, which importing again finishes (import_stopped).
+const PASSING = new Set(['busy', 'stale', 'held', 'rebase_in_progress', 'import_stopped']);
 
 /**
  * Whether `answer` is the op's last word, to be kept for its key. A refusal comes as an
