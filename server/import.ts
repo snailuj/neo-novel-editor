@@ -78,6 +78,8 @@ export function serverImport(o: {
   pages: Pick<PageStore, 'announce' | 'list'>;
   marks: PageMarks;
   ripple: Pick<Ripple, 'watch'>;
+  /** Why no library file may be read or written now, or null (library.ts). */
+  refusal: () => ApiError | null;
   log: Log;
 }): ServerImport {
   // The files the running import wrote, with the version each write left, so its commits
@@ -143,8 +145,10 @@ export function serverImport(o: {
         if (err instanceof ImportStopped) {
           o.log('warn', 'wiki.import.stopped: the import\'s files stay uncommitted until the next commit', { paths: paths.pages.size + paths.ripple.size });
           const said = `The import stopped. ${err.why}${err.landed} What was written stays, and importing the same list again finishes it.`;
-          // a server that cannot write now (a stuck rebase) says so as itself, so the caller knows to wait and retry
-          if (err.cause instanceof ApiError && err.cause.status >= 500) throw new ApiError(err.cause.code, err.cause.status, said, err.cause.extra);
+          // a server that cannot write now (git stopped in the clone, which a commit refuses in
+          // its own words) says so as itself, so the caller knows to wait and retry
+          const cause = err.cause instanceof ApiError ? err.cause : o.refusal();
+          if (cause && cause.status >= 500) throw new ApiError(cause.code, cause.status, said, cause.extra);
           // a device's write met mid-import: reading afresh takes it in, so it passes on its own
           if (err.cause instanceof StaleWrite) throw new ApiError('stale', 409, said);
           throw new ApiError('import_stopped', 409, said);

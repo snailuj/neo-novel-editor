@@ -19,7 +19,7 @@ import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
 import { ListError } from '../src/hoard/wiki/import-list.ts';
 import { ownerOf } from '../src/hoard/review/owner.ts';
-import { Ripple } from '../src/hoard/ripple/engine.ts';
+import { Ripple, type Steady } from '../src/hoard/ripple/engine.ts';
 import { topUp } from '../src/hoard/ripple/embed-cli.ts';
 import { EmbedderMissing, GEMMA, loadEmbedder, type EmbedOptions } from '../src/hoard/ripple/embedder.ts';
 import type { Embed } from '../src/hoard/ripple/shortlist.ts';
@@ -144,12 +144,28 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
 
   // Ripple names its files relative to the library, which is where a device's local copy holds them.
   const shown = (file: string) => path.relative(dir, file).split(path.sep).join('/') || '.';
+  // While git is stopped in the clone, a file may hold conflict markers. Rejects then; what
+  // looks stopped may be the server's own pull, which ends inside its hold: ask again after it.
+  const refuseWhileStopped = async (): Promise<void> => {
+    const refusal = library.refusal() && await tree.exclusive(async () => library.refusal());
+    if (refusal) throw refusal;
+  };
+  // A job reads long after its op was let in, and may write long after it read, so what it
+  // read is taken only if nothing was stopped just after; else it reads again, or fails.
+  const steady: Steady = async (read) => {
+    for (;;) {
+      const [got] = await Promise.allSettled([read()]);
+      if (library.refusal()) await refuseWhileStopped();
+      else if (got.status === 'fulfilled') return got.value;
+      else throw got.reason;
+    }
+  };
   // The meaning model loads at the first ripple.embed and then serves every run's packets too.
   const embedding = options.embed ?? { device: 'cpu', cache: path.join(options.state, 'neo-ripple') };
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
-    library: () => dir, pages, marks, writer, shown, log,
+    library: () => dir, pages, marks, writer, shown, steady, log,
     embed: () => loadedModel,
     ownerOf: (root, page) => ownerOf(root, page, log),
     layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },
@@ -190,7 +206,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     }
     loadedModel = embed;
     const loadMs = Math.round(performance.now() - t0);
-    const done = await topUp(dir, embed, say, { writer, shown });
+    const done = await topUp(dir, embed, say, { writer, shown, steady });
     const ms = Math.round(performance.now() - t0);
     const timing = { device: embedding.device, waiting: done.waiting, written: done.written, loadMs, ms, msPerPacket: done.waiting ? Math.round((ms - loadMs) / done.waiting) : null };
     log('info', 'ripple.embed.timing', timing);
@@ -206,7 +222,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
 
   const importer = serverImport({
     sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
-    library: dir, writer, history, tree, pages, marks, ripple, log,
+    library: dir, writer, history, tree, pages, marks, ripple, refusal: library.refusal, log,
   });
   host.handle('wiki.import', (payload) => importer.run(payload));
   // the same list asked again gets the running import; another list waits for it to end
@@ -216,8 +232,18 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
+  // An op or a job that met git stopped part way may fail in words of its own (a log that holds
+  // conflict markers does not parse, git refuses a commit), so it reports the tree's refusal.
+  const reportedOf = (err: unknown, channel: string): unknown => {
+    const reported = apiErrorOf(err, channel);
+    const refusal = reported instanceof ApiError ? null : library.refusal();
+    if (!refusal) return reported;
+    log('warn', 'ops.failed_while_stopped', { channel, message: String(err) });
+    return refusal;
+  };
+
   // Job records live in the state folder, so a poll after a restart finds them.
-  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: apiErrorOf, dir: path.join(options.state, 'ops-jobs') });
+  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: reportedOf, dir: path.join(options.state, 'ops-jobs') });
 
   /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
   function isLong(channel: string, payload: unknown): boolean {
@@ -232,15 +258,11 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   }
 
   async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string, fp?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }> {
-    // The stores read the files themselves, so the tree's refusal is asked for here too. What
-    // looks stopped may be the server's own pull, which ends inside its hold: ask again after it.
-    if (library.refusal()) {
-      const refusal = await tree.exclusive(async () => library.refusal());
-      if (refusal) {
-        log('info', 'ops.refused', { channel, code: refusal.code, message: refusal.message });
-        throw refusal;
-      }
-    }
+    // The stores read the files themselves, so the tree's refusal is asked for here too.
+    await refuseWhileStopped().catch((err: unknown) => {
+      if (err instanceof ApiError) log('info', 'ops.refused', { channel, code: err.code, message: err.message });
+      throw err;
+    });
     if (isLong(channel, payload)) {
       // A long op's key is kept with its job, not as an answer: a retry gets the job back,
       // unless the job failed in a way that passes on its own, and then it runs again.
@@ -258,15 +280,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
       return { result: result ?? null, seq: tree.currentSeq() };
     } catch (err) {
-      let reported = apiErrorOf(err, channel);
-      // A commit that met an operation stopped since the check above throws git's words, not the tree's refusal.
-      if (!(reported instanceof ApiError)) {
-        const refusal = library.refusal();
-        if (refusal) {
-          log('warn', 'ops.failed_while_stopped', { channel, message: String(err) });
-          reported = refusal;
-        }
-      }
+      const reported = reportedOf(err, channel);
       if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
       throw reported;
     }

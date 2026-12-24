@@ -7,7 +7,7 @@
 //   to the library, never by the server's own folders, so a judge on a device finds them in
 //   its local copy.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -19,7 +19,7 @@ import { fakeClock } from './clock.ts';
 import { commits, git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { newNote } from '../../../src/librarian/html-note.ts';
-import { filesUnder, opDone } from './ops-support.ts';
+import { filesUnder, opDone, stopMerge } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const sidecar = (frontmatter: object) => JSON.stringify({
@@ -173,5 +173,47 @@ for (const tree of ['wiki', 'lore'] as const) {
     assert.deepEqual(commits(h.repo)[0].files.sort(), wrote.map((p) => `library/${p}`), 'and they are one commit');
     assert.equal(git(h.repo, 'log', '-1', '--format=%an').trim(), 'Librarian');
     assert.equal(await library.tree.rescan(filesUnder(lib)), 0);
+  });
+}
+
+// Rule Long-Ops-Never-Use-Conflict-Markers: a job reads pages straight from disk, so what it
+// read while a merge was stopped in the clone is never used, even where the merge has ended by
+// the time the job writes.
+const texts = (lib: string) => filesUnder(lib).filter((f) => f.startsWith('.neo/ripple/')).map((f) => readFileSync(path.join(lib, f), 'utf8')).join('\n');
+
+for (const long of ['ripple.embed', 'ripple.run'] as const) {
+  test(`Long-Ops-Never-Use-Conflict-Markers: ${long} meets a merge that ends before it writes`, async (t) => {
+    let loading!: () => void;
+    let load!: () => void;
+    const began = new Promise<void>((resolve) => { loading = resolve; });
+    const go = new Promise<void>((resolve) => { load = resolve; });
+    let lift: (() => void) | null = null;
+    const end = () => { lift?.(); lift = null; };
+    const s = await started(t, { embed: { device: 'cpu', cache: '', load: async () => {
+      loading();
+      await go;
+      // the model takes minutes over a library, so the merge ends while it works
+      return async (input) => { end(); return input.map((x) => [x.length, 1]); };
+    } } });
+    assert.equal((await s.op('ripple.run', {})).status, 200);
+    const page = await s.client.call('GET', '/v1/files/wiki/Harbour.html');
+    assert.equal((await s.client.put('wiki/Harbour.html', '<p data-block="a1">The harbour wall is made of stone.</p>', { 'If-Match': String(page.headers.etag) })).status, 200);
+    assert.equal((await s.op('git.checkpoint', { reason: 'book-close' })).status, 200);
+    if (long === 'ripple.embed') assert.equal((await s.op('ripple.ask', { page: 'sources/Notes.html' })).status, 200);
+    const embedding = s.op('ripple.embed', {});
+    await began;
+    const running = long === 'ripple.run' ? s.op('ripple.run', {}) : null; // waits its turn behind the model
+    if (running) await new Promise((resolve) => setTimeout(resolve, 50));
+    const put = s.library.tree.put.bind(s.library.tree);
+    s.library.tree.put = (...args) => { end(); return put(...args); };
+    lift = stopMerge(s.h.repo, path.join(s.lib, 'wiki', 'Harbour.html'), path.join(s.lib, 'sources', 'Notes.html'));
+    load();
+    const refused = await (running ?? embedding);
+    assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+    await embedding;
+    end();
+    for (const channel of ['ripple.run', 'ripple.embed']) assert.equal((await s.op(channel, {})).status, 200, channel);
+    assert.match(texts(s.lib), /made of stone/, 'the baseline: Ripple read the changed page');
+    assert.doesNotMatch(texts(s.lib), /Theirs|<{7}|&lt;{7}/, 'and nothing of the merge');
   });
 }

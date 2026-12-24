@@ -63,9 +63,18 @@ export interface RippleOptions {
   writer?: LibraryWriter;
   /** How a library file is named to the reader of a summary, an overview or a packet; its absolute path by default. */
   shown?: (file: string) => string;
+  /**
+   * Runs a read of the library's files, which Ripple takes straight from disk, and answers
+   * with it only where no conflict marker can be in it; on a server whose clone's git is
+   * stopped it throws. By default the read is taken as it comes.
+   */
+  steady?: Steady;
   now?: () => Date;
   log: Log;
 }
+
+export type Steady = <T>(read: () => Promise<T>) => Promise<T>;
+export const asRead: Steady = (read) => read();
 
 export interface RunSummary {
   /** false while the library has no page in any tree: there is nothing to ripple through. */
@@ -147,6 +156,10 @@ export class Ripple {
     return this.#o.writer ?? diskWriter;
   }
 
+  get #steady(): Steady {
+    return this.#o.steady ?? asRead;
+  }
+
   #shown(file: string): string {
     return this.#o.shown?.(file) ?? file;
   }
@@ -213,11 +226,11 @@ export class Ripple {
   }
 
   #library(): Promise<PageLibrary> {
-    return readLibrary({ root: this.#lib, store: this.#o.pages, ownerOf: this.#o.ownerOf, log: this.#o.log });
+    return this.#steady(() => readLibrary({ root: this.#lib, store: this.#o.pages, ownerOf: this.#o.ownerOf, log: this.#o.log }));
   }
 
   async #html(page: string): Promise<string | null> {
-    return (await this.#o.pages.read(page))?.html ?? null;
+    return this.#steady(async () => (await this.#o.pages.read(page))?.html ?? null);
   }
 
   async #append(records: Parameters<Rulings['append']>[0]): Promise<RippleState> {
