@@ -5,7 +5,7 @@
 import { editUnit, shift, unitHolding, wordBlocks, type Edit, type Mint, type Shift } from './content.ts';
 import { tailOf } from './meet.ts';
 import { droppedMoves, type MoveCase } from './moves.ts';
-import { chaptered, judgeOrders, setOrder, swapped } from './order.ts';
+import { chaptered, judgeOrders, placesOf, setOrder, swapped } from './order.ts';
 import type { Files } from './oracle.ts';
 import { change, detail, fileOf, readText, runTick, say, type Run } from './run.ts';
 import { clashesOf, settle } from './settle.ts';
@@ -138,8 +138,7 @@ export async function stepReorder(run: Run, o: ReorderStep = {}): Promise<void> 
   await endStuck(run);
   say(run, `${first.name} and ${second.name} each move a chapter of ${book} offline, the moves ${meet === 'apart' ? 'apart' : 'touching'}; ${first.name} sends first`);
   const order = await chaptered(run, first, book);
-  const n = order.length;
-  const [mine, theirs] = meet === 'apart' ? [n - 6, n - 2] : [n - 5, n - 4];
+  const [mine, theirs] = placesOf(order.length, meet);
   first.link.online = false;
   second.link.online = false;
   await setOrder(run, first, book, swapped(order, mine));

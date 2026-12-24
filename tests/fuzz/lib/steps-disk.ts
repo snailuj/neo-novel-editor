@@ -3,7 +3,7 @@
 // sometimes after the other device has written more, and a settle follows.
 import { PATHS } from './content.ts';
 import type { DiskFault } from './disk.ts';
-import { chaptered, judgeOrders, setOrder, swapped } from './order.ts';
+import { chaptered, judgeOrders, placesOf, setOrder, swapped } from './order.ts';
 import { twoChanges, type Meet } from './meet.ts';
 import { change, detail, fileOf, readText, reopen, runTick, say, viaStore, type Run } from './run.ts';
 import { rest, settle } from './settle.ts';
@@ -60,7 +60,7 @@ async function divergeOrder(run: Run, first: Device, second: Device, path: strin
   const order = await chaptered(run, first, book);
   first.link.online = false;
   second.link.online = false;
-  const [stands, dropped] = [swapped(order, order.length - 5), swapped(order, order.length - 4)];
+  const [stands, dropped] = placesOf(order.length, 'same').map((at) => swapped(order, at));
   await setOrder(run, first, book, stands);
   await setOrder(run, second, book, dropped);
   // another key of the list too, so the merge writes the list as well as its report

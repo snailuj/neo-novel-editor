@@ -20,6 +20,9 @@ export const swapped = (ids: readonly string[], at: number): string[] => ids.map
   return i === at + 1 ? ids[at] : id;
 });
 
+/** Where two moves of neighbouring chapters start, in a list of `n`: five at least, so that two apart have a chapter between them. */
+export const placesOf = (n: number, meet: 'apart' | 'same'): [number, number] => (meet === 'apart' ? [Math.max(0, n - 6), n - 2] : [n - 5, n - 4]);
+
 /** Writes `order` as the chapter order of the book through the device's store. */
 export async function setOrder(run: Run, d: Device, book: string, order: string[]): Promise<void> {
   const list = `${book}/book.json`;
@@ -37,14 +40,23 @@ function writePages(run: Run, d: Device, book: string, ids: string[]): void {
   }
 }
 
-/** The book's chapter order, both devices at rest on it, with at least the six chapters above listed. */
+/** The fewest chapters in which two moves have room to be apart. */
+const FEWEST = 5;
+/** The chapters above the list lacks, but for those taken out; and new ones, where that leaves too few. */
+function lacking(order: readonly string[], removed: readonly string[]): string[] {
+  const missing = IDS.filter((id) => !order.includes(id) && !removed.includes(id));
+  for (let n = IDS.length + 1; order.length + missing.length < FEWEST; n += 1) if (!order.includes(`o${n}`) && !removed.includes(`o${n}`)) missing.push(`o${n}`);
+  return missing;
+}
+
+/** The book's chapter order, both devices at rest on it, with the six chapters above listed but for those taken out, and at least five in all. */
 export async function chaptered(run: Run, d: Device, book: string): Promise<string[]> {
   const list = `${book}/book.json`;
   await rest(run);
   if (readText(fileOf(d, list)) === null) await viaStore(run, d, list);
   const data = JSON.parse(readText(fileOf(d, list))!) as Book;
   const order = data.chapterOrder ?? [];
-  const missing = IDS.filter((id) => !order.includes(id) && !data.removedChapters?.includes(id));
+  const missing = lacking(order, data.removedChapters ?? []);
   if (missing.length === 0) return order;
   await d.sync.write([''], () => writePages(run, d, book, missing));
   await setOrder(run, d, book, [...order, ...missing]);

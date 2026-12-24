@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { needsMerges } from './lib/asks.ts';
-import { chaptered, droppedOrder, judgeOrders, refusedOrder, swapped } from './lib/order.ts';
+import { chaptered, droppedOrder, judgeOrders, placesOf, refusedOrder, swapped } from './lib/order.ts';
 import { clean, fails } from './lib/play.ts';
 import { change, fileOf, newRun, readText } from './lib/run.ts';
+import { stepDisk } from './lib/steps-disk.ts';
 import { stepReorder } from './lib/steps-move.ts';
 
 const BOOK = 'book-a';
@@ -16,6 +17,19 @@ const server = (order: string[], offline: string[] | null, path = 'book-a/book.j
 
 test('two neighbours change places', () => {
   assert.deepEqual(swapped(['a', 'b', 'c', 'd'], 1), ['a', 'c', 'b', 'd']);
+});
+
+test('two moves keep every chapter of a list of any length, and are two, with a chapter between them where they are apart', () => {
+  for (let n = 5; n <= 9; n += 1) {
+    const ids = Array.from({ length: n }, (_, i) => `c${i}`);
+    for (const meet of ['apart', 'same'] as const) {
+      const at = placesOf(n, meet);
+      const made = at.map((one) => swapped(ids, one));
+      for (const order of made) assert.deepEqual([...order].sort(), ids, `${n} chapters, ${meet}: ${order.join()}`);
+      assert.equal(new Set([ids, ...made].map((order) => order.join())).size, 3, `${n} chapters, ${meet}`);
+      assert.equal(at[1] - at[0] > 2, meet === 'apart', `${n} chapters, ${meet}`);
+    }
+  }
 });
 
 test('the order that was to stand stands, and one that was dropped is in the sync report', () => {
@@ -57,6 +71,22 @@ test('a chapter the book has removed is not listed again', async () => {
     });
     assert.deepEqual(await chaptered(run, A, BOOK), ['o1', 'o3', 'o4', 'o5', 'o6']);
   } finally { await run.world.close(); }
+});
+
+test('a book whose chapters were nearly all taken out is given enough for two moves', async () => {
+  for (const [removed, order] of [[['o1', 'o2'], ['o3', 'o4', 'o5', 'o6', 'o7']], [['o1', 'o2', 'o3', 'o4', 'o5', 'o7'], ['o6', 'o8', 'o9', 'o10', 'o11']]]) {
+    await clean(async (run) => {
+      const { A } = run.world.devices;
+      const list = `${BOOK}/book.json`;
+      await A.sync.write([''], () => {
+        change(run, fileOf(A, list), list, 'A', () => ({ name: 'remove chapters', after: `${JSON.stringify({ removedChapters: removed })}\n` }));
+      });
+      assert.deepEqual(await chaptered(run, A, BOOK), order);
+      await stepDisk(run, { action: 'merge', overlap: 'order', path: list, fault: { mode: 'fail', after: 99, code: 'ENOSPC', times: 1 } });
+      assert.equal(run.events.diskSteps, 1);
+      await stepReorder(run, { book: BOOK, meet: 'apart' });
+    }, null);
+  }
 });
 
 test('on a server that refuses every clash the first order stands, and the other has to be in its device\'s clashes', () => {
