@@ -187,6 +187,39 @@ const keptDarlings = async (d, id) => {
 };
 const chapterFiles = (library, id) => readdir(path.join(library, id, 'chapters')).then((all) => all.filter((f) => f.endsWith('.html')).length);
 
+// Rule: what the writer put in a footnote is words like any other. A save here never goes over ones
+// this window has not shown, whether the save meets them or a look at the disk does.
+const notesOn = (d) => d.page.evaluate(() => book.chapterOrder.flatMap((c) => [...String(chapterHTML[c] ?? '').matchAll(/data-note="([^"]*)"/g)].map((m) => m[1].replace('&lt;', '<'))));
+const addFootnote = async (d, words, note) => {
+  await paragraph(d, words).click(); await d.page.keyboard.press('End');
+  await d.page.evaluate(() => insertFootnote());
+  await d.page.keyboard.insertText(note); await d.page.keyboard.press('Enter');
+  await d.page.evaluate(() => flushAllSaves());
+};
+for (const [what, write, note] of [
+  ['a new footnote', (d) => addFootnote(d, 'Charlie line', 'See the tide tables < 1900, page 4.'), 'See the tide tables < 1900, page 4.'],
+  ['more words in a footnote', (d) => d.page.evaluate(() => { const m = document.querySelector('.chapter[data-id="ch-two"] .fn'); m.dataset.note = 'Old note, and more.'; syncChapter(m.closest('.chapter-body'), 'ch-two'); flushAllSaves(); }), 'Old note, and more.'],
+]) {
+  for (const meets of ['its save', 'a look at the disk']) {
+    test(`${what} on one device, the other typing in that chapter before it shows, met by ${meets}: the footnote stays`, async () => {
+      const id = await openInBoth();
+      if (what !== 'a new footnote') { await addFootnote(a, 'Charlie line', 'Old note'); await expect.poll(async () => { await look(b); return notesOn(b); }).toEqual(['Old note']); }
+      await b.page.evaluate(() => { refreshing = true; }); // b's window takes nothing in for now
+      await write(a);
+      expect(await notesOn(a)).toEqual([note]);
+      await expect.poll(() => readFile(path.join(b.library, id, 'chapters', 'ch-two.html'), 'utf8')).toMatch(/tide tables|and more/);
+      await paragraph(b, 'Charlie line').click(); await b.page.keyboard.press('Home'); await b.page.keyboard.insertText('Typed there. ');
+      await lookAgain(b);
+      if (meets === 'its save') await b.page.evaluate(() => flushAllSaves()); else await look(b);
+      const both = async (d) => ({ note: (await notesOn(d)).includes(note), typed: (await onPage(d)).filter((c) => c.includes('Typed there.')).length });
+      const done = async () => { for (const d of [a, b]) await look(d); return [await both(a), await both(b)]; };
+      await expect.poll(done, { timeout: 20_000 }).toEqual(Array(2).fill({ note: true, typed: 1 }));
+      await stays(id, await onPage(b));
+      expect(await done()).toEqual(Array(2).fill({ note: true, typed: 1 }));
+    });
+  }
+}
+
 // Rule: once the other device's words come in, undo and redo start afresh. The words show, and
 // nothing done here before them is taken back or put back, whoever looked first.
 const COMES_IN = {

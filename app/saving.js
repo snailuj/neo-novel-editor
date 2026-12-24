@@ -1224,11 +1224,13 @@ function onlyDrops(page, disk) {
   return false;
 }
 
-// True when `a` holds a word (or more of one) that `b` doesn't
+// True when `a` holds a word (or more of one) that `b` doesn't. A footnote's words are on its
+// marker (footnotes.js) and count as well.
 function wordsBeyond(a, b) {
   const bag = (html) => {
     const m = new Map();
-    for (const w of String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
+    const text = String(html || '').replace(/<span\b[^>]*?\bdata-note="([^"]*)"[^>]*>/g, (_, note) => ` ${note.replace(/[<>]/g, ' ')} `);
+    for (const w of text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
     return m;
   };
   const there = bag(b);
