@@ -159,6 +159,56 @@ test('saves of one device that types on after a clash keep to one suggestion for
   await d.tree.close();
 });
 
+test('an answer from another device and the words typed meanwhile are both kept, whichever saves land first', async (t) => {
+  const line = (two: string, ...more: string[]) => [`One is here.`, two, 'Three ends.', ...more].map((x) => `<p>${x}</p>`).join('');
+  for (const state of ['accepted', 'rejected'] as const) {
+    // A: the laptop types on; M and P: the phone's marks file and its page.
+    for (const order of state === 'accepted' ? ['PAM', 'MAP', 'AMP', 'APM', 'PMA', 'MPA'] : ['AM', 'MA']) {
+      const h = tempHoard(t);
+      const { tree, v0 } = await twoSides(h, CH, line('Two is there.'), line('Two is there now.'));
+      let base = v0;
+      const laptop = async (id: string, text: string) => { base = (await tree.put(CH, Buffer.from(text), { ifMatch: base, device: 'laptop', saveId: id })).sent; };
+      await laptop('l1', line('Two is there. q1'));
+      const [page, marks] = [await tree.read(CH), await tree.read(MARKS)];
+      const [mark] = marksOnDisk(h);
+      const answered = Buffer.from(JSON.stringify({ version: 1, marks: [transition(mark, state, 'author', '2026-12-24T12:00:00.000Z')] }));
+      const step = {
+        A: () => laptop('l2', line('Two is there. q1 q2')),
+        M: () => tree.put(MARKS, answered, { ifMatch: marks.version, device: 'phone', saveId: 'pm' }),
+        P: () => tree.put(CH, Buffer.from(line('Two is there now. q1')), { ifMatch: page.version, device: 'phone', saveId: 'pp' }),
+      };
+      for (const s of order) await step[s as keyof typeof step]();
+      await laptop('l3', line('Two is there. q1 q2', 'Four. q7'));
+      const now = marksOnDisk(h);
+      assert.deepEqual(now.map((m) => [m.state, m.proposed]), [[state, ' q1'], ['open', ' q2']], `${state} ${order}`);
+      assert.equal(onDisk(h, CH), line(state === 'accepted' ? 'Two is there now. q1' : 'Two is there now.', 'Four. q7'), `${state} ${order}`);
+      await tree.close();
+    }
+  }
+});
+
+test('a suggestion closes when the device takes its words out and comes to the page the server has', async (t) => {
+  const h = tempHoard(t);
+  const without = '<p>One.</p><p>Three.</p>';
+  const { tree, lines, v0 } = await twoSides(h, CH, '<p>One.</p><p>Two is here.</p><p>Three.</p>', without);
+  const one = await tree.put(CH, Buffer.from('<p>One.</p><p>Two is here. q1</p><p>Three.</p>'), { ifMatch: v0, device: 'laptop', saveId: 'a' });
+  assert.deepEqual(marksOnDisk(h).map((m) => m.state), ['open']);
+  const seq = tree.currentSeq();
+  const two = await tree.put(CH, Buffer.from(without), { ifMatch: one.sent, device: 'laptop', saveId: 'b' });
+  assert.deepEqual([two.version, two.merged, onDisk(h, CH)], [one.version, undefined, without]);
+  assert.deepEqual(marksOnDisk(h).map((m) => m.state), ['rejected']);
+  assert.equal(tree.currentSeq(), seq + 1, 'the marks file alone was written');
+  await tree.put(CH, Buffer.from(without), { ifMatch: one.sent, device: 'laptop', saveId: 'b' });
+  assert.equal(tree.currentSeq(), seq + 1, 'and not again');
+  // Broken marks cannot be read, but the page is what was sent, so the save is in.
+  await tree.put(CH, Buffer.from('<p>One, server.</p><p>Three.</p>'), { ifMatch: two.version! });
+  const three = await tree.put(CH, Buffer.from('<p>One, offline.</p><p>Three.</p>'), { ifMatch: two.version!, device: 'laptop', saveId: 'c' });
+  await tree.put(MARKS, Buffer.from('{"version":1}'), { ifMatch: (await tree.read(MARKS)).version });
+  assert.equal((await tree.put(CH, Buffer.from('<p>One, server.</p><p>Three.</p>'), { ifMatch: three.sent, device: 'laptop', saveId: 'd' })).version, three.version);
+  assert.ok(lines.every((l) => l.level !== 'error'));
+  await tree.close();
+});
+
 test('a move that a clash leaves out is in the report, once', async (t) => {
   const h = tempHoard(t);
   const { tree, v0 } = await twoSides(h);

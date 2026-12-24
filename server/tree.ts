@@ -9,9 +9,9 @@ import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir, type Write
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { BOOK_RULES } from './merge/book.ts';
-import { mergeHtml, pendingOn } from './merge/html.ts';
+import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText, type MergeOptions } from './merge/json.ts';
-import { addSuggestions, isMarksPath, joinRepeats, marksPathFor, NO_MARKS, waitingMarks } from './merge/marks.ts';
+import { addSuggestions, heldMarks, isMarksPath, joinRepeats, markedPathFor, marksPathFor, NO_MARKS, settleAnswers } from './merge/marks.ts';
 import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { openSaves } from './saves.ts';
@@ -288,13 +288,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       const marksPath = marksPathFor(p);
       const held = await saves.marksOf(p, by.device, baseVersion as string);
       const old = marksPath === null ? null : await readLocked(marksPath);
-      const pending = waitingMarks(old, held);
-      const merged = mergeHtml(base, server, offline, pendingOn(server, pending));
+      const pending = heldMarks(old, held);
+      const merged = mergeHtml(base, server, offline, pending);
       if (merged === null) throw refuse('a clashing change is not to the words of a paragraph, or a footnote is in it');
       bytes = merged.bytes;
-      const gone = new Set(merged.settled);
+      const gone = new Set([...merged.settled, ...merged.taken]);
       waiting = pending.map((m) => m.id).filter((id) => !gone.has(id));
-      if (merged.suggestions.length > 0 || merged.settled.length > 0) {
+      if (merged.suggestions.length > 0 || gone.size > 0) {
         if (marksPath === null || !hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
         const added = addSuggestions(old, merged, { path: p, ...by, head: await git.head(), at });
         if (added === null) throw refuse('the marks sidecar would not read as the schema says');
@@ -305,7 +305,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       }
       kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })));
     } else {
-      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: joinRepeats } : {};
+      const onPage = markedPathFor(p);
+      const [marked, head] = onPage === null ? [null, null] : [await readLocked(onPage), await git.head()];
+      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: (sides) => settleAnswers(joinRepeats(sides), marked, { head, at }) } : {};
       const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), how);
       if (merged === null) throw refuse('both sides changed one value');
       bytes = Buffer.from(merged.text, 'utf8');
@@ -384,7 +386,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         }
         let write: { bytes: Buffer; version: string; marks?: string[] } = { bytes, version: sent };
         if (current === sent) {
-          // Nothing to write, whatever the base.
+          // Nothing to write, whatever the base. But the device may have come to the server's page
+          // by taking out words that wait in its suggestions, and those then ask for nothing.
+          if (saveId !== undefined && base !== null && base !== current && mergeKind(p) === 'html' && (await saves.marksOf(p, device, base)).length > 0) {
+            const { marks } = await merge(p, base, current, bytes, sent, { device, id: saveId }).catch((e) => {
+              if (!(e instanceof ApiError) || e.code !== 'stale') throw e;
+              return { marks: undefined }; // logged there; the save is in all the same
+            });
+            write = { ...write, marks };
+          }
         } else if (current !== null) {
           // Two devices, or a clash here, can each make a page's first marks: those merge from none.
           const bothMade = ifNoneMatch === '*' && isMarksPath(p);

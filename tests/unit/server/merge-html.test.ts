@@ -2,8 +2,9 @@
 // the page or in a suggestion on it, at most one to a paragraph, or the merge is refused.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeHtml, pendingOn } from '../../../server/merge/html.ts';
+import { mergeHtml } from '../../../server/merge/html.ts';
 import { blocks } from '../../../server/merge/page.ts';
+import type { OpenMark } from '../../../server/merge/pending.ts';
 import { paragraphTexts } from '../../../src/hoard/html.ts';
 import { acceptAll } from './accept.ts';
 
@@ -120,14 +121,14 @@ test('typing on after a clash changes the suggestion there is, and settles it wh
   const server = with2('<p>Two, server.</p>');
   const first = with2('<p>Two. More.</p>');
   const one = run(base, server, first)!.suggestions[0];
-  const waits = pendingOn(Buffer.from(server), [{ id: 'm-1', ...one }]);
+  const waits = [{ id: 'm-1', ...one }];
   const next = (offline: string, on = server) => { const r = mergeHtml(Buffer.from(first), Buffer.from(on), Buffer.from(offline), waits)!; return [r.bytes.toString() === on, r.suggestions.map((x) => [x.pIdx, x.proposed, x.replaces]), r.settled]; };
   assert.deepEqual(next(with2('<p>Two. More still.</p>')), [true, [[1, ' More still.', ['m-1']]], []]);
   assert.deepEqual(next(with2('<p>Two. More.</p><p>And on.</p>')), [true, [[1, ' More. And on.', ['m-1']]], []]);
   assert.deepEqual(next(with2('<p>Two.</p>')), [true, [], ['m-1']]);
   assert.deepEqual(next(first.replace('Five.', 'Five, offline.')), [false, [], []], 'an edit elsewhere goes in and leaves it be');
-  const other = (mark: Parameters<typeof pendingOn>[1][number], sent: string, on: string, offline: string) => {
-    const r = mergeHtml(...([sent, on, offline].map((x) => Buffer.from(x)) as [Buffer, Buffer, Buffer]), pendingOn(Buffer.from(on), [mark]))!;
+  const other = (mark: OpenMark, sent: string, on: string, offline: string) => {
+    const r = mergeHtml(...([sent, on, offline].map((x) => Buffer.from(x)) as [Buffer, Buffer, Buffer]), [mark])!;
     return [r.bytes.toString(), r.suggestions.map((x) => [x.kind, x.pIdx, x.proposed, x.replaces]), r.settled];
   };
   const sub = { id: 'm-2', ...run(base, server, with2('<p>Two, offline.</p>'))!.suggestions[0] };
@@ -137,7 +138,7 @@ test('typing on after a clash changes the suggestion there is, and settles it wh
   assert.deepEqual(other(top, `<p>0</p>${base}`, `<p>Zero.</p>${base}`, `<p>0 and on</p>${base}`)[1], [['insertion', 0, '0 and on ', ['m-5']]], 'at the start of a paragraph');
   const end = { id: 'm-6', ...run(base, `${base}<p>Six, server.</p>`, `${base}<p>Six, offline.</p>`)!.suggestions[0] };
   const changed = page('One.', 'Two.', 'Three.', 'Four.', 'Nothing alike.', 'Nor here.');
-  assert.deepEqual(other(end, `${base}<p>Six, offline.</p>`, changed, `${base}<p>Six, offline. More.</p>`)[1], [['insertion', 4, ' Six, offline. More.', ['m-6']]], 'its place has no words left to find it by');
+  assert.deepEqual(other(end, `${base}<p>Six, offline.</p>`, changed, `${base}<p>Six, offline. More.</p>`)[1], [['insertion', 3, ' Six, offline. More.', ['m-6']]], 'the paragraph it was made on is gone: it goes after the last one that is still there');
   const del = { id: 'm-3', ...run(base, with2('<p>Two.</p><p>New.</p>'), with2(''))!.suggestions[0] };
   assert.deepEqual(other(del, with2(''), with2(''), with2('').replace('Five', 'Five, offline')), [with2('').replace('Five', 'Five, offline'), [], ['m-3']], 'the paragraph it would take out is gone');
   assert.deepEqual(other(del, with2(''), with2('<p>Two.</p><p>New.</p>'), base), [with2('<p>Two.</p><p>New.</p>'), [], ['m-3']], 'the delete is undone');
@@ -182,4 +183,33 @@ test('a clash over an empty line or a line break inside a paragraph keeps the wo
   assert.deepEqual(merge(base, server, with2('<p>Two<br>lines.</p>')), [server, ['insertion', 0, ' Two lines.']]);
   assert.deepEqual(merge(base, with2('<p>Two, server.</p>'), with2('<p><br></p>')), [with2('<p>Two, server.</p>')]);
   assert.deepEqual(merge(base, with2('<p>Two.</p><p>Server.</p>'), with2('<p>Two.</p><p></p>')), [with2('<p>Two.</p><p>Server.</p>')], 'an empty line holds nothing to keep');
+});
+
+// Rule: a device that types on keeps one suggestion with each of its words in it once, wherever
+// the paragraph it was made on has gone meanwhile, and asks for nothing the page has by now.
+test('typing on finds the suggestion by the words of the device\'s own page, not by where it stood', () => {
+  const three = (two: string) => page('One is here.', ...(two === '' ? [] : [two]), 'Three ends.');
+  const first = run(three('Two is there.'), three('Two is there now.'), three('Two is there. q1'))!.suggestions.map((x) => ({ id: 'm-1', ...x }));
+  const next = (on: string, offline = 'Two is there. q1 q2') => {
+    const r = mergeHtml(...([three('Two is there. q1'), on, three(offline)].map((x) => Buffer.from(x)) as [Buffer, Buffer, Buffer]), first)!;
+    return [r.suggestions.map((x) => [x.pIdx, x.proposed, x.replaces]), r.settled, r.taken];
+  };
+  assert.deepEqual(next(three('')), [[[0, ' Two is there. q1 q2', ['m-1']]], [], []], 'its paragraph was deleted');
+  assert.deepEqual(next(three('Nobody came at all.')), [[[0, ' Two is there. q1 q2', ['m-1']]], [], []], 'or written anew');
+  assert.deepEqual(next(page('One was here.', 'Two is there then.', 'Three did end.')), [[[1, ' q1 q2', ['m-1']]], [], []], 'everything around it was edited');
+  assert.deepEqual(next(three(''), ''), [[], ['m-1'], []], 'the device deleted it too');
+  assert.deepEqual(next(three(''), 'Two is there. q1'), [[], [], []], 'the device left it as it was, and so does the merge');
+  assert.deepEqual(next(three('Two is there now. q1')), [[[1, ' q2', []]], [], ['m-1']], 'its words were accepted, so only what came after is asked for');
+  assert.deepEqual(next(three('Two is there now. q1'), 'Two is there. q1'), [[], [], ['m-1']]);
+});
+
+test('a line break between two words keeps them apart, however the suggestion came about', () => {
+  const verse = (text: string, ...more: string[]) => page(text, ...more, 'End.');
+  const typed = (server: string, sent: string, more: string) => {
+    const [b, s, o, o2] = [verse('alpha beta<br>gamma delta'), server, verse(sent), verse(more)];
+    const [mark] = run(b, s, o)!.suggestions;
+    return mergeHtml(Buffer.from(o), Buffer.from(s), Buffer.from(o2), [{ id: 'm-1', ...mark }])!.suggestions.map((x) => [x.kind, x.proposed, x.replaces]);
+  };
+  assert.deepEqual(typed(verse('alpha beta<br>gamma delta', 'New.'), 'alpha beta<br>gamma delta q1', 'alpha beta<br>gamma delta q1 q2'), [['insertion', ' q1 q2', ['m-1']]]);
+  assert.deepEqual(typed(verse('alpha big beta<br>gamma delta'), 'alpha beta<br>gamma small delta', 'alpha beta<br>gamma small delta q2'), [['substitution', 'alpha big beta gamma small delta q2', ['m-1']]]);
 });

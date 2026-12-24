@@ -56,6 +56,10 @@ export function mergeWords(base: readonly string[], server: readonly Placed[], o
   return out;
 }
 
+/** The same for words that all stand in one paragraph. */
+export const mergeWordLists = (base: readonly string[], server: readonly string[], offline: readonly string[]): string[] => (
+  mergeWords(base, server.map((word) => ({ word, owner: 0 })), offline).map((p) => p.word));
+
 /** What one side made of base words [start, end). */
 function version<T>(base: readonly string[], side: readonly T[], changes: readonly Hunk<T | string>[], start: number, end: number, kept: (baseIndex: number) => T): T[] {
   const out: T[] = [];

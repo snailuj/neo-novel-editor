@@ -6,6 +6,8 @@ import { validateHoardMarksV1 } from '../../src/generated/validators.cjs';
 import { newMark } from '../../src/hoard/marks/model.ts';
 import type { Suggestion } from './html.ts';
 import type { Json } from './json.ts';
+import type { Ask } from './pending.ts';
+import { askedSince } from './since.ts';
 
 /** The marks sidecar of a chapter, wiki page or sources page, or null for a file that has none. */
 export function marksPathFor(p: string): string | null {
@@ -17,12 +19,19 @@ export function marksPathFor(p: string): string | null {
 
 export const isMarksPath = (p: string): boolean => /^\.neo\/(?:book-[^/]+\/chapters\/[^/]+|marks\/(?:wiki|sources)\/.+\.html)\.json$/.test(p);
 
+/** The page a marks sidecar is for: marksPathFor the other way round. */
+export function markedPathFor(p: string): string | null {
+  const chapter = /^\.neo\/(book-[^/]+)\/chapters\/([^/]+)\.json$/.exec(p);
+  if (chapter) return `${chapter[1]}/chapters/${chapter[2]}.html`;
+  return /^\.neo\/marks\/((?:wiki|sources)\/.+\.html)\.json$/.exec(p)?.[1] ?? null;
+}
+
 export const NO_MARKS = '{"version":1,"marks":[]}';
 
 /** `id` is the id of the save (Idempotency-Key). */
 export interface SuggestionContext { path: string; id: string; device: string; head: string | null; at: string }
 /** What a merge asks of the page's marks: see MergedPage. */
-export interface MarkChanges { suggestions: Suggestion[]; settled: string[] }
+export interface MarkChanges { suggestions: Suggestion[]; settled: string[]; taken: string[] }
 
 const waits = (m: Mark) => m.state === 'open' || m.state === 'flagged';
 
@@ -35,10 +44,16 @@ function readMarks(sidecar: Buffer | null): HoardMarksV1 | null {
   }
 }
 
-/** Those of these marks that still wait for the writer, for pendingOn. */
-export function waitingMarks(sidecar: Buffer | null, ids: readonly string[]): Mark[] {
+/** The id of the mark that holds what was asked for after mark `id` was answered; the `nth` when it was answered more than once. */
+const laterId = (id: string, nth: number) => `m-merge-${createHash('sha256').update(JSON.stringify(['later', id, nth])).digest('hex').slice(0, 24)}`;
+
+/** Those of these marks that still wait for the writer or were accepted, for mergeHtml, and those that hold what one of them asked for after it was answered. */
+export function heldMarks(sidecar: Buffer | null, ids: readonly string[]): Mark[] {
+  const marks = readMarks(sidecar)?.marks ?? [];
+  const there = new Set(marks.map((m) => m.id));
   const wanted = new Set(ids);
-  return readMarks(sidecar)?.marks.filter((m) => wanted.has(m.id) && waits(m)) ?? [];
+  for (const id of wanted) for (let nth = 0; there.has(laterId(id, nth)); nth += 1) wanted.add(laterId(id, nth)); // a Set grows while it is walked
+  return marks.filter((m) => wanted.has(m.id) && (waits(m) || m.state === 'accepted'));
 }
 
 /**
@@ -47,22 +62,24 @@ export function waitingMarks(sidecar: Buffer | null, ids: readonly string[]): Ma
  *
  * A suggestion that takes the place of older marks goes into the first of them, so what was
  * said about it stays. The others, and a mark that asks for nothing any more, are closed as
- * rejected and not taken out, since another device may be answering them.
+ * rejected and not taken out, since another device may be answering them. One whose words the
+ * page has by now was accepted, and is closed as that.
  *
  * A new mark's id comes from the save. The sidecar is written before the page, so a save sent
  * again after a crash between the two finds the marks it made and writes them again, not more.
  */
-export function addSuggestions(sidecar: Buffer | null, { suggestions, settled }: MarkChanges, ctx: SuggestionContext): { bytes: Buffer; ids: string[]; made: string[] } | null {
+export function addSuggestions(sidecar: Buffer | null, { suggestions, settled, taken }: MarkChanges, ctx: SuggestionContext): { bytes: Buffer; ids: string[]; made: string[] } | null {
   const data = readMarks(sidecar);
   if (data === null) return null;
   const stem = `m-merge-${createHash('sha256').update(JSON.stringify([ctx.path, ctx.id])).digest('hex').slice(0, 24)}`;
   const on = ctx.device === '' ? '' : ` on ${ctx.device.slice(0, 100)}`;
   const marks = new Map(data.marks.map((m) => [m.id, m]));
-  const close = (id: string) => {
+  const close = (id: string, state: 'accepted' | 'rejected' = 'rejected') => {
     const m = marks.get(id);
-    if (m && waits(m)) marks.set(id, { ...m, state: 'rejected', history: [...m.history, { state: 'rejected', who: 'author', at: ctx.at }] });
+    if (m && waits(m)) marks.set(id, { ...m, state, history: [...m.history, { state, who: 'author', at: ctx.at }] });
   };
 
+  for (const id of taken) close(id, 'accepted');
   const ofThisSave = new Set([...marks.values()].filter((m) => m.id.startsWith(`${stem}-`)).map((m) => m.id));
   const ids: string[] = [];
   const made: string[] = [];
@@ -70,7 +87,7 @@ export function addSuggestions(sidecar: Buffer | null, { suggestions, settled }:
   const nextId = () => { for (;;) { nth += 1; const id = `${stem}-${nth}`; const m = marks.get(id); if (m === undefined || waits(m)) return id; } };
   for (const s of suggestions) {
     const [first, ...others] = s.replaces.filter((id) => marks.has(id));
-    others.forEach(close);
+    others.forEach((other) => close(other));
     const id = first ?? nextId();
     const anchor = { ...s.anchor, commit: ctx.head };
     const { proposed: _before, ...old } = marks.get(id) ?? newMark({
@@ -142,4 +159,60 @@ export function joinRepeats(sides: [Json, Json, Json]): [Json, Json, Json] {
     };
   });
   return [{ ...base, marks: [...base.marks, ...born] }, server, { ...offline, marks }] as unknown as [Json, Json, Json];
+}
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const askOf = (m: Mark): Ask => ({ kind: m.kind, anchor: m.anchor, ...(m.proposed === undefined ? {} : { proposed: m.proposed }) });
+const withAsk = ({ proposed: _before, ...m }: Mark, { kind, anchor, proposed }: Mark): Mark => ({ ...m, kind, anchor, ...(proposed === undefined ? {} : { proposed }) });
+/** What a mark asks for; where it stands and since which commit is no part of that. */
+const wants = (m: Mark) => JSON.stringify([m.kind, m.anchor.exact, m.proposed?.trim()]);
+
+/**
+ * The three sidecars with every suggestion one side answered settled on both, so that the merge
+ * never has two answers, or an answer and other words, for one mark.
+ *
+ * - An answer stands over a mark that waits. Of two answers accepted stands, for the page has
+ *   the words by then; else the server's.
+ * - A mark keeps the words it had where it was answered. What was asked for on the other side
+ *   meanwhile, which the writer had not seen, becomes a mark of its own that waits.
+ *
+ * `page` is the page the marks are on, as the server has it.
+ */
+export function settleAnswers(sides: [Json, Json, Json], page: Buffer | null, { head, at }: Pick<SuggestionContext, 'head' | 'at'>): [Json, Json, Json] {
+  if (!sides.every((v) => validateHoardMarksV1(v))) return sides;
+  const [base, server, offline] = sides as unknown as HoardMarksV1[];
+  const inBase = new Map(base.marks.map((m) => [m.id, m]));
+  const inOffline = new Map(offline.marks.map((m) => [m.id, m]));
+  const known = new Set([...server.marks, ...offline.marks].map((m) => m.id));
+  const settled = new Map<string, Mark>();
+  const later: Mark[] = [];
+  for (const s of server.marks) {
+    const o = inOffline.get(s.id);
+    if (o === undefined || (waits(s) && waits(o))) continue;
+    const b = inBase.get(s.id);
+    // Only one side did anything to it, or it was answered before and either side may have opened it again.
+    if (b !== undefined && (!waits(b) || sameValue(s, b) || sameValue(o, b))) continue;
+    // Whose answer stands: `by` gave it, `other` is the mark on the other side.
+    const byServer = waits(o) || (!waits(s) && (s.state === 'accepted' || o.state !== 'accepted'));
+    const [by, other] = byServer ? [s, o] : [o, s];
+    const old = b?.history ?? [];
+    const gained = (m: Mark) => m.history.filter((e) => !old.some((x) => sameValue(x, e)));
+    const mine = gained(by);
+    const history = [...old, ...gained(other).filter((e) => !mine.some((x) => x.state === e.state && x.who === e.who)), ...mine];
+    settled.set(s.id, { ...by, history });
+    if (!waits(other) || wants(by) === wants(other)) continue;
+    const more = askedSince(page, askOf(by), askOf(other), by.state === 'accepted');
+    if (more === null) continue;
+    let nth = 0;
+    while (known.has(laterId(s.id, nth))) nth += 1;
+    const id = laterId(s.id, nth);
+    known.add(id);
+    later.push(newMark({
+      id, kind: more.kind, anchor: { ...more.anchor, commit: head }, proposed: more.proposed, who: 'author', at,
+      body: `Typed after the suggestion before it was ${by.state}, and not seen when that was done.`,
+    }));
+  }
+  if (settled.size === 0) return sides;
+  const settle = (data: HoardMarksV1) => ({ ...data, marks: [...data.marks.map((m) => { const x = settled.get(m.id); return x === undefined ? m : { ...withAsk(m, x), state: x.state, history: x.history }; }), ...later] });
+  return [base, settle(server), settle(offline)] as unknown as [Json, Json, Json];
 }
