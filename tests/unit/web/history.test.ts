@@ -1,5 +1,6 @@
-// Random histories of two browsers on one book: typing, saving, the connection dropping, answers
-// lost after the server has acted, reloads, a full storage, and each other's changes. Whatever
+// Random histories of three tabs on one book, two of them in one browser: typing, saving, the
+// connection dropping, answers lost after the server has acted, reloads, a full storage, and each
+// other's changes. Whatever
 // happens, every word either page was given to keep is on the server or the page said it was lost.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -9,7 +10,7 @@ import { load, memoryStorage, net, testServer, type TestServer } from './store-s
 /** `NEO_HISTORY_SEED=<n>` plays that one history again. */
 const ONLY = process.env.NEO_HISTORY_SEED;
 const HISTORIES = 200;
-const ACTIONS = 24;
+const ACTIONS = 22;
 const SERVERS = 8;
 
 function random(seed: number): () => number {
@@ -26,7 +27,7 @@ function random(seed: number): () => number {
 interface Chapter { text: string; known: string | undefined }
 
 /** How often each history reached the cases it is there to reach. */
-interface Reached { conflicts: number; keptOnReload: number; lostAnswers: number; lostWords: number; parked: number }
+interface Reached { conflicts: number; keptOnClose: number; lostAnswers: number; lostWords: number; parked: number }
 
 const words = (text: string): string[] => text.match(/\[w\d+\]/g) ?? [];
 /** A refusal the page shows or retries: the server out of reach. Anything else fails the history. */
@@ -36,9 +37,8 @@ const offline = (err: unknown) => {
   throw err;
 };
 
-/** One browser: its storage outlives each load of the page. */
-function browser(server: TestServer, name: string, book: string, reached: Reached) {
-  const storage = memoryStorage();
+/** One tab: its browser's storage outlives each load of the page. */
+function browser(server: TestServer, name: string, book: string, reached: Reached, storage = memoryStorage()) {
   let loads = 0;
   let network = net();
   let neo: ReturnType<typeof createWebStore>;
@@ -67,15 +67,19 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     for (const id of meta!.chapterOrder as string[]) await look(id);
   }
 
-  async function reload(): Promise<void> {
+  async function close(): Promise<void> {
     network.down(); // what the old page still had in the air goes no further
     await Promise.allSettled(loose.splice(0));
     for (const [id, c] of chapters) {
       if (c.text === c.known) continue;
       const kept = neo.keepUnsaved!(book, id, c.text) as { saved?: true; file?: string; lost?: true };
       if (kept.lost) { reached.lostWords += 1; for (const w of words(c.text)) lost.add(w); }
-      if (kept.file) reached.keptOnReload += 1;
+      if (kept.file) reached.keptOnClose += 1;
     }
+  }
+
+  async function reload(): Promise<void> {
+    await close();
     await open();
   }
 
@@ -111,6 +115,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     lost,
     open,
     reload,
+    close,
     save,
     dirty,
     ids: () => [...chapters.keys()],
@@ -135,6 +140,33 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   };
 }
 
+type Tab = ReturnType<typeof browser>;
+interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; type(): void }
+
+/** Each thing a writer or the phone can do, with its share of the turns. */
+const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
+  [0.28, (_, turn) => turn.type()],
+  [0.27, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
+  [0.07, (one) => one.down()],
+  [0.08, (one) => one.up()],
+  [0.06, (one) => one.loseNext()],
+  [0.09, (one) => one.reload()],
+  [0.04, (one) => one.resend()],
+  [0.03, (one) => one.resendAside()],
+  [0.02, (one) => { one.storage.full = !one.storage.full; }],
+  // a tab closed for good: what it kept is for some other load of its browser to send
+  [0.03, (one, { tabs }) => (tabs.length > 1 ? (tabs.splice(tabs.indexOf(one), 1), one.close()) : undefined)],
+  [0.03, (one, turn) => one.look(turn.pick(one.ids()))],
+];
+
+async function act(one: Tab, roll: number, turn: Turn): Promise<void> {
+  let from = 0;
+  for (const [share, run] of ACTS) {
+    from += share;
+    if (roll < from) { await run(one, turn); return; }
+  }
+}
+
 async function history(server: TestServer, seed: number, reached: Reached): Promise<void> {
   const next = random(seed);
   const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)]!;
@@ -142,32 +174,31 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
   await server.put(`${book}/chapters/ch-1.html`, '<p>One.</p>');
   await server.put(`${book}/chapters/ch-2.html`, '<p>Two.</p>');
   await server.put(`${book}/book.json`, JSON.stringify({ id: book, title: 'Tide', author: 'A. Writer', chapterOrder: ['ch-1', 'ch-2'] }));
-  const browsers = [browser(server, 'a', book, reached), browser(server, 'b', book, reached)];
+  const phone = memoryStorage();
+  const browsers = [browser(server, 'a', book, reached, phone), browser(server, 'b', book, reached, phone), browser(server, 'c', book, reached)];
   for (const one of browsers) await one.open();
 
+  const tabs = [...browsers];
   const typed: string[] = [];
   for (let step = 0; step < ACTIONS; step++) {
-    const one = pick(browsers);
-    const roll = next();
+    const one = pick(tabs);
     try {
-      if (roll < 0.28) {
+      await act(one, next(), { pick, tabs, type: () => {
         const word = `[w${seed * 1000 + step}]`;
         one.type(pick(one.ids().filter((id) => id === 'ch-1' || id === 'ch-2')), word);
         typed.push(word);
-      } else if (roll < 0.55) { const due = one.dirty(); if (due.length) await one.save(pick(due)); }
-      else if (roll < 0.62) one.down();
-      else if (roll < 0.70) one.up();
-      else if (roll < 0.76) one.loseNext();
-      else if (roll < 0.85) await one.reload();
-      else if (roll < 0.89) await one.resend();
-      else if (roll < 0.92) one.resendAside();
-      else if (roll < 0.94) one.storage.full = !one.storage.full;
-      else await one.look(pick(one.ids()));
+      } });
     } catch (err) {
       offline(err);
     }
   }
-  for (const one of browsers) await one.settle();
+  for (const one of tabs) await one.settle();
+  // and the closed tabs' browsers are opened once more
+  for (const gone of browsers.filter((one) => !tabs.includes(one))) {
+    gone.storage.full = false;
+    await gone.open();
+    await gone.resend();
+  }
 
   const paths = (await server.paths()).filter((p) => p.startsWith(`${book}/chapters/`) || p.startsWith(`Unsaved/${book}-`));
   reached.parked += paths.filter((p) => p.startsWith('Unsaved/')).length;
@@ -178,9 +209,9 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
   assert.deepEqual(waiting, [], `seed ${seed}: words still waiting after everything was sent (NEO_HISTORY_SEED=${seed})`);
 }
 
-test('however two browsers type, drop, reload and collide, no word is gone without the page saying so', { timeout: 120_000 }, async (t) => {
+test('however three tabs type, drop, reload and collide, no word is gone without the page saying so', { timeout: 120_000 }, async (t) => {
   for (const level of ['warn', 'error', 'debug'] as const) t.mock.method(console, level, () => {});
-  const reached: Reached = { conflicts: 0, keptOnReload: 0, lostAnswers: 0, lostWords: 0, parked: 0 };
+  const reached: Reached = { conflicts: 0, keptOnClose: 0, lostAnswers: 0, lostWords: 0, parked: 0 };
   const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: HISTORIES }, (_, i) => i + 1);
   const servers = await Promise.all(Array.from({ length: Math.min(SERVERS, seeds.length) }, () => testServer(t, { apart: true })));
   await Promise.all(servers.map(async (server, lane) => {
