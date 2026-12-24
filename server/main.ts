@@ -4,6 +4,7 @@ import { openHoardTools } from './hoard.ts';
 import { createServer } from './http.ts';
 import { createLogger } from './log.ts';
 import { openTree } from './tree.ts';
+import { openWeb } from './web.ts';
 
 const log = createLogger();
 
@@ -11,7 +12,8 @@ async function main(): Promise<void> {
   const config = await parseConfig(process.argv.slice(2), process.env);
   const tree = await openTree({ repo: config.repo, library: config.library, state: config.state, log });
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
-  const server = createServer(tree, { log, hoard });
+  const web = await openWeb(config.web, log);
+  const server = createServer(tree, { log, hoard, web });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);

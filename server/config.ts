@@ -3,12 +3,13 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { ApiError } from './errors.ts';
 import { isWorkTree, topLevel } from './git.ts';
 import { checkPath } from './paths.ts';
 import { assertOutsideRepo } from './state.ts';
 
-export interface Config { repo: string; library: string; host: string; port: number; state: string; uv: string }
+export interface Config { repo: string; library: string; host: string; port: number; state: string; uv: string; web: string }
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -19,40 +20,35 @@ export class ConfigError extends Error {
 
 const WILDCARD = /^\[?(::|::0|0(:0){7}|0(\.0){0,3})\]?$|^$/;
 
-export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
-  let flags;
-  try {
-    flags = parseArgs({
-      args: [...argv],
-      options: {
-        repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' },
-      },
-      strict: true,
-    }).values;
-  } catch (e) {
-    throw new ConfigError((e as Error).message);
-  }
-  const repoArg = flags.repo ?? env.NEO_SERVER_REPO;
-  const stateArg = flags.state ?? env.NEO_SERVER_STATE;
-  if (!repoArg) throw new ConfigError('give the hoard clone with --repo or NEO_SERVER_REPO');
-  if (!stateArg) throw new ConfigError('give the state folder with --state or NEO_SERVER_STATE');
+/** Where `npm run web` writes. */
+const BUILT_WEB = fileURLToPath(new URL('../web/www', import.meta.url));
 
-  const host = flags.host ?? env.NEO_SERVER_HOST ?? '127.0.0.1';
+function required(value: string | undefined, message: string): string {
+  if (!value) throw new ConfigError(message);
+  return value;
+}
+
+function bindHost(host: string): string {
   if (WILDCARD.test(host.trim())) throw new ConfigError(`refusing to bind ${JSON.stringify(host)}, which listens on every interface; give the tailnet address instead`);
+  return host;
+}
 
-  const portText = flags.port ?? env.NEO_SERVER_PORT ?? '8417';
-  const port = Number(portText);
-  if (!/^\d+$/.test(portText) || port > 65535) throw new ConfigError(`port must be an integer from 0 to 65535, not ${JSON.stringify(portText)}`);
+function portNumber(text: string): number {
+  const port = Number(text);
+  if (!/^\d+$/.test(text) || port > 65535) throw new ConfigError(`port must be an integer from 0 to 65535, not ${JSON.stringify(text)}`);
+  return port;
+}
 
-  let library: string;
+function libraryName(name: string): string {
   try {
-    library = checkPath((flags.library ?? env.NEO_SERVER_LIBRARY ?? 'library').replace(/\/+$/, ''));
+    return checkPath(name.replace(/\/+$/, ''));
   } catch (e) {
     throw new ConfigError(`library name: ${e instanceof ApiError ? e.message : String(e)}`);
   }
+}
 
-  const repo = path.resolve(repoArg);
-  const state = path.resolve(stateArg);
+/** The clone must be a git work tree, and the state folder must lie outside it. */
+async function checkFolders(repo: string, state: string): Promise<void> {
   if (!(await stat(repo).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`repo ${repo} does not exist`);
   if (!(await isWorkTree(repo))) throw new ConfigError(`repo ${repo} is not a git work tree`);
   try {
@@ -60,5 +56,30 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
-  return { repo, library, host, port, state, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv' };
+}
+
+export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
+  let flags;
+  try {
+    flags = parseArgs({
+      args: [...argv],
+      options: {
+        repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' },
+      },
+      strict: true,
+    }).values;
+  } catch (e) {
+    throw new ConfigError((e as Error).message);
+  }
+  const repoArg = required(flags.repo ?? env.NEO_SERVER_REPO, 'give the hoard clone with --repo or NEO_SERVER_REPO');
+  const stateArg = required(flags.state ?? env.NEO_SERVER_STATE, 'give the state folder with --state or NEO_SERVER_STATE');
+
+  const host = bindHost(flags.host ?? env.NEO_SERVER_HOST ?? '127.0.0.1');
+  const port = portNumber(flags.port ?? env.NEO_SERVER_PORT ?? '8417');
+  const library = libraryName(flags.library ?? env.NEO_SERVER_LIBRARY ?? 'library');
+  const repo = path.resolve(repoArg);
+  const state = path.resolve(stateArg);
+  await checkFolders(repo, state);
+  const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
+  return { repo, library, host, port, state, web, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv' };
 }
