@@ -568,6 +568,9 @@ async function keepUnsavedWords(bookId, chId, html) {
   } catch (err) { logError('keep-unsaved', err); return { lost: true }; }
 }
 ipcMain.on('chapter:keepUnsaved', async (e, { bookId, chId, html }) => { e.returnValue = await keepUnsavedWords(bookId, chId, html); });
+// A copy the window had kept and no longer needs, in the library or the app's own folder:
+// each removes only files it wrote itself
+ipcMain.handle('unsaved:drop', (_e, file) => (appUnsaved && appUnsaved.drop(file)) || libraryStore().dropUnsaved(file));
 // A page the book has never had answers null, not '': the window shows it empty and saves
 // it against a base of '' (aux:write), so a page another device made meanwhile is kept.
 ipcMain.handle('aux:read', (_e, bookId, name) => libraryStore().readAux(bookId, name)); // null: no page yet

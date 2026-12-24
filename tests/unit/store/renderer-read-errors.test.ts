@@ -469,7 +469,8 @@ for (const leave of ['quit', 'shelf']) {
         await assert.rejects(w.run('persistChapter("a")'));
         assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be saved')).length, 1, 'the writer is told once, naming the chapter');
       }
-      assert.deepEqual(kept, [], 'baseline: nothing kept yet');
+      // a refusal keeps the words at once, and a second refusal of them keeps no second copy
+      assert.deepEqual(kept, state === 'refused before' ? [[book.id, 'a', TYPED]] : [], 'baseline');
       await go(leave);
       assert.deepEqual(kept, [[book.id, 'a', TYPED]], 'only the unconfirmed chapter, with the words on the page');
       if (leave === 'shelf') assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('/library/Unsaved/kept.html')).length, 1, 'the notice names where they went');
@@ -493,8 +494,11 @@ for (const before of ['never refused', 'refused, then landed']) {
     w.run('chapterHTML.a = "<p>one, saved fine</p>"');
     await w.run('persistChapter("a")');
     assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'chapters', 'a.html'), 'utf8'), '<p>one, saved fine</p>', 'the save landed');
+    // the refusal kept its words at once; leaving, after the save landed, keeps nothing more
+    const atRefusal = before === 'never refused' ? [] : [[book.id, 'a', '<p>one, refused</p>']];
+    assert.deepEqual(kept, atRefusal);
     await leave('quit');
-    assert.deepEqual(kept, []);
+    assert.deepEqual(kept, atRefusal);
   });
 }
 

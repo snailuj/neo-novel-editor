@@ -270,6 +270,7 @@ function deleteChapterFile(bookId, chId) {
     if (!book || book.id !== bookId || book.chapterOrder.includes(chId)) return;
     await window.neo.deleteChapter(bookId, chId);
     knowDisk(bookId, chId, '');
+    dropCopy(key);
   };
   const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
   chapterChain[key] = p;
@@ -277,8 +278,8 @@ function deleteChapterFile(bookId, chId) {
 }
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
-// A refused save (the file locked, the disk gone) is told once per chapter. The words stay
-// only in this window until a save lands, so leaving the book keeps them (keepUnsavedWords).
+// A refused save (the file locked, the disk gone) is told once per chapter. The words are
+// copied to Unsaved at once (keepCopy): a crash would take what only the window holds.
 const refusedTold = {};
 function saveRefused(bookId, chId, err) {
   const key = bookId + '/' + chId;
@@ -287,6 +288,38 @@ function saveRefused(bookId, chId, err) {
   refusedTold[key] = true;
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
   toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
+}
+// The copies this window has had made in Unsaved, by book and chapter: the words
+// each holds and its file, one a chapter. `left`: the writer has left the book
+// since, so the file is theirs and nothing later removes it. `lost`: words no
+// folder would take, said once. A save that lands drops the copy.
+const unsavedCopies = {};
+// `ask` has the words put in a file: { file }, { saved } when the disk holds them
+// already, or { lost }. Words already copied are not asked for again.
+function keepCopy(key, words, ask) {
+  const had = unsavedCopies[key] || {};
+  if (had.words === words) return { file: had.file };
+  let r = null;
+  try { r = ask(); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
+  if (r && r.saved) return { saved: true };
+  if (r && r.file) {
+    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
+    dropCopy(key); // the older copy, now that the newer one is written
+    unsavedCopies[key] = { words, file: r.file };
+    return { file: r.file };
+  }
+  if (had.lost !== words) {
+    console.error('save: the words of', key, 'were NOT kept: no folder would take them');
+    window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
+  }
+  unsavedCopies[key] = { ...had, lost: words };
+  return { lost: true };
+}
+function dropCopy(key) {
+  const copy = unsavedCopies[key];
+  delete unsavedCopies[key];
+  if (!copy || !copy.file || copy.left || !window.neo.dropUnsaved) return;
+  window.neo.dropUnsaved(copy.file).catch((err) => console.error('save: unsaved copy not removed', copy.file, err));
 }
 // Called as the writer leaves the book, while it is still open. Every chapter whose words
 // the disk has not confirmed is kept: a save refused, or one the last flush has only just
@@ -302,20 +335,12 @@ function keepUnsavedWords() {
     if (html === (key in diskKnown ? diskKnown[key] : '')) continue; // confirmed on disk
     out.push({ chId, ...keepOneChapter(book.id, chId, html) });
   }
+  // a later session of this book in this window removes none of them
+  for (const key of Object.keys(unsavedCopies)) if (key.startsWith(book.id + '/')) unsavedCopies[key].left = true;
   return out;
 }
 function keepOneChapter(bookId, chId, html) {
-  const key = bookId + '/' + chId;
-  let r = null;
-  try { if (window.neo.keepUnsaved) r = window.neo.keepUnsaved(bookId, chId, html); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
-  if (r && r.saved) return { saved: true };
-  if (r && r.file) {
-    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
-    return { file: r.file };
-  }
-  console.error('save: the words of', key, 'were NOT kept: no folder would take them');
-  window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
-  return { lost: true };
+  return keepCopy(bookId + '/' + chId, html, () => (window.neo.keepUnsaved ? window.neo.keepUnsaved(bookId, chId, html) : null));
 }
 // Back on the shelf the window is still there to say where the words went
 function tellKept(kept) {
@@ -347,6 +372,7 @@ function persistChapter(chId, html) {
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
     const previous = key in diskKnown ? diskKnown[key] : null;
     knowDisk(bookId, chId, html);
+    dropCopy(key);
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
@@ -358,6 +384,8 @@ function persistChapter(chId, html) {
     // can't take the old file for news and put it back on the page.
     if (book && book.id === bookId && savedHTML[chId] === html) savedHTML[chId] = diskKnown[key];
     saveRefused(bookId, chId, err);
+    // (a book left meanwhile had its words kept on the way out)
+    if (book && book.id === bookId && window.neo.keepUnsaved) keepOneChapter(bookId, chId, html);
     throw err;
   }).finally(() => {
     writing[chId]--;

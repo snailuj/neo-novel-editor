@@ -2,9 +2,10 @@ import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
 import {
   IDS, words, bookDir, readChapterWords, onDisk, seed, flush, listedIds, merge, holdReplies, held, release,
+  errorLog, paragraph, lock, refused, unlock,
 } from '../support/undo-words.mjs';
 import path from 'node:path';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 
 // The writer's words get lost: each test here is one rule that holds whichever
 // way the app is left, undone or refused while its saves are still going.
@@ -415,3 +416,107 @@ for (const c of [
     expect(await page.evaluate(() => window.__told.filter((m) => m.includes('Darlings')).length), 'no notice about a delete that is over').toBe(0);
   }));
 }
+
+// Rule: a chapter's refused words are in a file in Unsaved at once, not only
+// when the writer leaves, so a crash takes nothing. One file a chapter, holding
+// its newest refused words; none once the chapter is saved or deleted.
+
+const unsavedDir = (fixture) => path.join(fixture.profile, 'documents', 'NEO Library', 'Unsaved');
+const unsaved = async (fixture) => {
+  const names = await readdir(unsavedDir(fixture)).catch(() => []);
+  return Promise.all(names.sort().map(async (name) => ({ name, words: words(await readFile(path.join(unsavedDir(fixture), name), 'utf8')) })));
+};
+const unsavedWords = async (fixture) => (await unsaved(fixture)).map((f) => f.words);
+const typeAfter = async (page, line, text) => {
+  await paragraph(page, line).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(text);
+};
+// what the 20 s tick and a blur do, without waiting for them
+const retry = (page) => page.evaluate(async () => {
+  flushAllSaves();
+  await Promise.allSettled(Object.values(chapterChain));
+});
+const remove = async (fixture, bookId) => {
+  await fixture.page.evaluate(() => deleteChapterToDarlings('ch-two'));
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe('NO FILE');
+};
+const join = async (fixture, bookId) => {
+  await merge(fixture.page);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe('NO FILE');
+};
+
+for (const c of [{ name: 'a delete', act: remove }, { name: 'a merge', act: join }]) {
+  test(`${c.name} undone with the put-back chapter's file locked keeps its words in Unsaved at once`, withBook(async ({ fixture, page, bookId }) => {
+    await c.act(fixture, bookId);
+    await flush(page);
+    await lock(fixture, 'chapters/ch-two.html');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+    await expect.poll(() => unsavedWords(fixture)).toEqual([WORDS_TWO]);
+    expect(await readChapterWords(fixture, bookId, 'ch-two'), 'and the chapter has no file').toBe('NO FILE');
+
+    const [first] = await unsaved(fixture);
+    await retry(page);
+    expect(await unsaved(fixture), 'the same words refused again make no second file').toEqual([first]);
+
+    const before = await refused(fixture);
+    await typeAfter(page, 'Delta line.', ' Typed after.');
+    await expect.poll(() => refused(fixture)).toBeGreaterThan(before);
+    await expect.poll(() => unsavedWords(fixture), 'the newer words replace the older copy').toEqual([WORDS_TWO + ' Typed after.']);
+
+    await unlock(fixture);
+    // saved words have moved on from the copy by now
+    await typeAfter(page, 'Delta line.', ' And on.');
+    await flush(page);
+    await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe(WORDS_TWO + ' Typed after. And on.');
+    await expect.poll(() => unsavedWords(fixture), 'saved: no copy is left').toEqual([]);
+  }));
+}
+
+const lockedTyping = async (fixture, text = ' Typed after.') => {
+  await lock(fixture, 'chapters/ch-two.html');
+  await typeAfter(fixture.page, 'Delta line.', text);
+  await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([WORDS_TWO + text]);
+};
+
+test('a chapter deleted after its words were refused leaves no copy in Unsaved', withBook(async ({ fixture, bookId }) => {
+  await lockedTyping(fixture);
+  await remove(fixture, bookId);
+  expect(await darlingsOnDisk(fixture, bookId), 'its words are in Darlings').toEqual([WORDS_TWO + ' Typed after.']);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+}));
+
+test('leaving the book keeps the copy already made, and a later session never removes it', withBook(async ({ fixture, page, bookId }) => {
+  await lockedTyping(fixture);
+  const [first] = await unsaved(fixture);
+  await listen(page);
+  await toShelf(page);
+  expect(await unsaved(fixture), 'no second file').toEqual([first]);
+  expect(await page.evaluate((name) => window.__told.filter((m) => m.includes(name)).length, first.name), 'the notice names it').toBe(1);
+
+  await page.evaluate((id) => openBook(id), bookId);
+  await typeAfter(page, 'Delta line.', ' Another day.');
+  await expect.poll(async () => (await unsaved(fixture)).length, 'a copy of the new words, beside the first').toBe(2);
+  await unlock(fixture);
+  await flush(page);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe(WORDS_TWO + ' Another day.');
+  await expect.poll(() => unsaved(fixture), 'only the words left behind stay').toEqual([first]);
+}));
+
+test('words no folder will take are logged once, not at every retry', withBook(async ({ fixture, page }) => {
+  // a file stands where each Unsaved folder would go
+  const userData = await fixture.app.evaluate(({ app }) => app.getPath('userData'));
+  await mkdir(userData, { recursive: true });
+  for (const dir of [unsavedDir(fixture), path.join(userData, 'Unsaved')]) await writeFile(dir, 'in the way');
+  const lost = async () => (await errorLog(fixture)).split('\n').filter((l) => l.includes('NOT kept') && l.includes('[renderer]')).length;
+  await lock(fixture, 'chapters/ch-two.html');
+  await typeAfter(page, 'Delta line.', ' Typed after.');
+  await expect.poll(lost).toBe(1);
+  const before = await refused(fixture);
+  for (let i = 0; i < 3; i++) await retry(page);
+  expect(await refused(fixture), 'the retries were refused too').toBeGreaterThanOrEqual(before + 3);
+  await page.waitForTimeout(300);
+  expect(await lost()).toBe(1);
+}));

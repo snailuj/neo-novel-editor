@@ -210,3 +210,30 @@ test('keepUnsaved copies nothing the chapter file already holds, and a copy goes
   assert.equal(fs.existsSync(landing!), false, 'the copy whose words landed goes');
   assert.equal(fs.readFileSync(other!, 'utf8'), '<p>never saved</p>', 'the other stays');
 });
+
+// Rule: dropUnsaved removes a copy this process wrote with keepUnsaved and nothing else.
+// Every other path, in the Unsaved folder or out of it, stays and is logged.
+test('dropUnsaved removes only a copy this process wrote', async () => {
+  const h = harness();
+  const book = await h.store.createBook({ title: 'Hello' });
+  const mine = (await h.store.keepUnsaved(book.id, 'c1', '<p>mine</p>'))!;
+  const stays = (await h.store.keepUnsaved(book.id, 'c2', '<p>stays</p>'))!;
+  // a copy an earlier run left, the book's own chapter, and a file outside the library
+  h.write(['Unsaved', 'earlier-run.html'], '<p>earlier</p>');
+  await h.store.writeChapter(book.id, 'c1', '<p>chapter</p>');
+  const outside = path.join(path.dirname(h.dir), path.basename(h.dir) + '-outside.html');
+  fs.writeFileSync(outside, '<p>outside</p>');
+  try {
+    const others = [h.at('Unsaved', 'earlier-run.html'), h.at(book.id, 'chapters', 'c1.html'), outside, path.join(h.dir, 'Unsaved', '..', book.id, 'book.json')];
+    for (const file of others) {
+      assert.equal(await h.store.dropUnsaved(file), false, `${file} is not ours to remove`);
+      assert.ok(fs.existsSync(file), `${file} stays`);
+    }
+    assert.equal(h.logs.filter((l) => l.includes('not removed')).length, others.length, 'each refusal is logged');
+    assert.equal(await h.store.dropUnsaved(mine), true);
+    assert.equal(fs.existsSync(mine), false, 'our own copy goes');
+    assert.equal(fs.readFileSync(stays, 'utf8'), '<p>stays</p>', 'the other copy stays');
+    assert.equal(await h.store.dropUnsaved(mine), true, 'a copy already gone needs nothing more');
+    assert.equal(h.logs.filter((l) => l.includes('not removed')).length, others.length, 'and is no refusal');
+  } finally { fs.rmSync(outside, { force: true }); }
+});

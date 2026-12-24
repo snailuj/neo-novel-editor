@@ -116,10 +116,12 @@ async function main() {
 
   const refused = await js('Object.keys(refusedTold)');
   const onPage = await js(`chapterHTML[${JSON.stringify(A)}]`);
-  check('baseline: the words are on the page only, and the save was refused only where it should be', () => {
+  check('baseline: the save was refused only where it should be, and a file (one, in Unsaved) holds the words yet only if it was', () => {
     assert.deepEqual(refused, WAIT ? [bookId + '/' + A] : []);
     assert.ok(onPage.includes(WORDS), 'the words reached the page');
-    assert.deepEqual([...holding(LIB), ...holding(USER_DATA)], []);
+    const kept = [...holding(LIB), ...holding(USER_DATA)];
+    assert.equal(kept.length, WAIT ? 1 : 0, JSON.stringify(kept));
+    if (WAIT) assert.match(kept[0], /^Unsaved[\\/]/);
   });
 
   app.once('will-quit', (e) => {

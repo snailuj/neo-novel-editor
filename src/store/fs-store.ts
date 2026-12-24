@@ -489,6 +489,12 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       return unsaved.keep(bookId, chapterId, html);
     },
 
+    async dropUnsaved(file) {
+      const gone = unsaved.drop(file);
+      if (!gone) log('unsaved copy not removed', `${file}: not a copy this run made`);
+      return gone;
+    },
+
     async deleteChapter(bookId, chapterId) {
       const file = chapterFile(bookId, chapterId);
       if (fs.existsSync(file)) fs.unlinkSync(file);

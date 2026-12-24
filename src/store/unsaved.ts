@@ -9,6 +9,8 @@ export type Unsaved = {
   keep(bookId: string, chapterId: string, html: string): string;
   /** The chapter's save landed with these words: a copy of exactly them goes, as it holds nothing the chapter lacks. */
   landed(bookId: string, chapterId: string, html: string): void;
+  /** Removes a copy `keep` made in this process; false for any other file, which stays. */
+  drop(file: string): boolean;
 };
 
 // Words a window could not confirm as saved when the writer left: the library's Unsaved
@@ -41,6 +43,17 @@ export function createUnsaved(options: { dir: string; log: (source: string, deta
       const left = copies.filter((k) => k.sum !== s);
       if (left.length) kept.set(key, left);
       else kept.delete(key);
+    },
+    drop(file) {
+      for (const [key, copies] of kept) {
+        if (!copies.some((c) => c.file === file)) continue;
+        try { fs.rmSync(file, { force: true }); log('unsaved copy removed, a newer one stands for it', file); } catch (err) { log('unsaved copy not removed', `${file}: ${String(err)}`); return false; }
+        const left = copies.filter((c) => c.file !== file);
+        if (left.length) kept.set(key, left);
+        else kept.delete(key);
+        return true;
+      }
+      return !fs.existsSync(file); // already gone, a save of its words having landed
     },
   };
 }

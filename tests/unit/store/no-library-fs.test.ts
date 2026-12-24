@@ -23,7 +23,7 @@ const NAMES = ['library:read', 'library:write', 'library:listBooks', 'book:creat
   'book:writeMeta', 'chapter:stamps', 'chapter:read', 'chapter:write', 'chapter:delete', 'aux:read', 'aux:write',
   'snapshot:list', 'snapshot:read', 'snapshot:write', 'snapshot:remove', 'json:read', 'json:write', 'book:delete',
   'spell:setLanguage', 'cover:pick', 'cover:set', 'cover:read', 'cover:remove', 'cover:paint', 'email:draft',
-  'log:error', 'library:pocket', 'library:usePocket', 'library:path', 'chapter:keepUnsaved'];
+  'log:error', 'library:pocket', 'library:usePocket', 'library:path', 'chapter:keepUnsaved', 'unsaved:drop'];
 
 type Seen = { fn: string; path: string };
 
@@ -257,6 +257,8 @@ test('every channel reaches the library only through the store', async () => {
     const kept = await main.call('chapter:keepUnsaved', { bookId: book.id, chId: 'c1', html: '<p>refused</p>' });
     assert.equal(kept.where, 'library');
     assert.equal(fs.readFileSync(kept.file, 'utf8'), '<p>refused</p>', 'refused words are kept in the library');
+    assert.equal(await main.call('unsaved:drop', kept.file), true, 'and a copy no longer needed goes');
+    assert.equal(fs.existsSync(kept.file), false);
     main.run('renderPDF = async () => Buffer.from("%PDF-guard")');
     const draft = await main.call('email:draft', { to: 'me@example.com', subject: 's', body: 'b', html: '<p>x</p>', defaultName: 'Guard', method: 'gmail' });
     assert.equal(draft.ok, true);
