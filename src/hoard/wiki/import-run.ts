@@ -1,14 +1,14 @@
 // An import's plan and its run, with no window: which tree each pick goes to, what would
 // come in, then the import tree by tree and what it did, in words. The plugin's main half
 // (start.ts) asks with OS message boxes around these; the server answers with them.
-import type { Tree } from '../pages/identity.ts';
+import type { ImportTree } from '../pages/identity.ts';
 import type { ImportList } from './import-list.ts';
 import type { PageImport } from './page-import.ts';
 import type { Pick, SortedOf } from './picks.ts';
 import { describeSort } from './summary.ts';
 
 // A pick and the tree of page files it goes to.
-export type DestPick = Pick & { to: Tree };
+export type DestPick = Pick & { to: ImportTree };
 
 /** One tree an import fills. */
 export interface Target {
@@ -33,7 +33,7 @@ export class Targets {
   readonly sources: Target;
   readonly wiki: Target;
 
-  constructor(tree: (tree: Tree) => PageImport, wrote: () => Promise<unknown>) {
+  constructor(tree: (tree: ImportTree) => PageImport, wrote: () => Promise<unknown>) {
     this.sources = treeTarget(tree('sources'), wrote);
     this.wiki = treeTarget(tree('wiki'), wrote);
   }
@@ -64,7 +64,7 @@ export interface Plan {
 }
 
 export function planImport(picks: DestPick[], left: ImportList['left'], targets: Targets): Plan {
-  const byTree = new Map<Tree, { target: Target; picks: Pick[] }>();
+  const byTree = new Map<ImportTree, { target: Target; picks: Pick[] }>();
   for (const { to, ...pick } of picks) {
     let group = byTree.get(to);
     if (!group) byTree.set(to, group = { target: targets[to], picks: [] });

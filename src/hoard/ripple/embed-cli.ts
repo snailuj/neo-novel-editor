@@ -15,7 +15,7 @@ import { parseArgs } from 'node:util';
 import { PageStore } from '../pages/store.ts';
 import { ownerOf } from '../review/owner.ts';
 import { EmbedderMissing, GEMMA, loadEmbedder } from './embedder.ts';
-import { packetOf, rippleFiles } from './engine.ts';
+import { asRead, packetOf, rippleFiles, type Steady } from './engine.ts';
 import { pagesCorpus, readLibrary } from './library.ts';
 import { Rulings } from './rulings.ts';
 import { diskWriter, type LibraryWriter } from '../writer.ts';
@@ -29,11 +29,12 @@ export interface TopUp {
 }
 
 /** Writes each waiting packet again with the model's pages; returns how many changed. */
-export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}, o: { writer?: LibraryWriter; shown?: (file: string) => string } = {}): Promise<TopUp> {
+export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}, o: { writer?: LibraryWriter; shown?: (file: string) => string; steady?: Steady } = {}): Promise<TopUp> {
   const writer = o.writer ?? diskWriter;
+  const steady = o.steady ?? asRead;
   const quiet = () => {};
   const store = new PageStore({ library: () => library, log: quiet });
-  const pages = await readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page, quiet), log: quiet });
+  const pages = await steady(() => readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page, quiet), log: quiet }));
   if (!pages.pages.length) throw new Error(`${library} has no pages yet`);
   const state = new Rulings(() => library).read();
   const waiting = [...state.jobs.values()].filter((j) => j.state === 'packeted' && !existsSync(rippleFiles(library, j.id).answer));
@@ -41,7 +42,7 @@ export async function topUp(library: string, embed: Embed, log: (message: string
   if (!waiting.length) return out;
   const { corpus, byPath } = pagesCorpus(pages, quiet);
   for (const job of waiting) {
-    const html = (await store.read(job.source.page))?.html;
+    const html = (await steady(() => store.read(job.source.page)))?.html;
     if (html === undefined) continue;
     const packet = await packetOf({ library, job, html, corpus, byPath, embed, shown: o.shown });
     const target = rippleFiles(library, job.id).packet;

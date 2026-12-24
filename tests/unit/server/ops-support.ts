@@ -1,7 +1,8 @@
 // Shared by the ops tests: posting an op and waiting on its job, and listing a library's files.
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { git } from './history-support.ts';
 import type { Client } from './support.ts';
 
 /** Every file under `dir`, library-relative with forward slashes. */
@@ -27,7 +28,6 @@ export async function opDone(client: Client, channel: string, payload: unknown):
   throw new Error(`job ${id} never ended`);
 }
 
-
 /**
  * Makes the clone's rebase stick once `library`'s tree has taken `writes` more writes: from
  * then on the sync reports rebase_in_progress, so every write is refused with a 503, as a
@@ -46,4 +46,19 @@ export function stuckAfter(library: { sync: { status(): any }; tree: object }, w
     };
   }
   return state;
+}
+
+/**
+ * Leaves a merge stopped in the clone, as one that conflicts in `files` is: each holds
+ * conflict markers around its words. The function returned ends it, as an abort does.
+ */
+export function stopMerge(repo: string, ...files: string[]): () => void {
+  const head = path.join(repo, '.git', 'MERGE_HEAD');
+  const before = files.map((f) => [f, readFileSync(f, 'utf8')] as const);
+  writeFileSync(head, `${git(repo, 'rev-parse', 'HEAD').trim()}\n`);
+  for (const [f, text] of before) writeFileSync(f, `<<<<<<< HEAD\n${text}\n=======\n<p>Theirs.</p>\n>>>>>>> side\n`);
+  return () => {
+    for (const [f, text] of before) writeFileSync(f, text);
+    rmSync(head);
+  };
 }

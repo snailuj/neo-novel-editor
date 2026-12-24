@@ -2,7 +2,7 @@
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
 import { ApiError } from './errors.ts';
-import type { Identity } from './history/commit.ts';
+import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { openHistory, type History } from './history.ts';
 import type { Log } from './log.ts';
@@ -22,6 +22,8 @@ export interface OpenLibrary {
   tree: Tree;
   history: History;
   sync: Sync;
+  /** Why no library file may be read or written now, or null: the refusal the tree answers with. */
+  refusal(): ApiError | null;
   /** Stops the timers, waits for the tree, then makes the history's last commit. */
   close(): Promise<void>;
 }
@@ -36,14 +38,20 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
   });
+  // A stopped operation may have put conflict markers in the library, and ending it puts
+  // files back over any write. The clone's own state is looked at each time, since the sync
+  // sees a rebase only at its next cycle; the sync's status holds on after the rebase, until
+  // a cycle has re-read what it changed. The clients know the one code for all of them.
+  const refusal = () => {
+    const sync = late.sync?.status();
+    if (sync?.state === 'rebase_in_progress') return new ApiError('rebase_in_progress', 503, sync.message);
+    const operation = stoppedOperation(history.repo.top);
+    return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
+  };
   const tree = await openTree({
     repo: options.repo, library: options.library, state: options.state, log,
     onChange: (device) => history.wrote(device),
-    // A rebase in the clone may have put conflict markers in the library.
-    hold: () => {
-      const sync = late.sync?.status();
-      return sync?.state === 'rebase_in_progress' ? new ApiError('rebase_in_progress', 503, sync.message) : null;
-    },
+    hold: refusal,
     stateExtra: () => ({ history: { lastCommit: history.lastCommit(), sync: late.sync?.status() } }),
   });
   late.tree = tree;
@@ -52,7 +60,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   late.sync = sync;
   sync.start();
   return {
-    tree, history, sync,
+    tree, history, sync, refusal,
     async close() {
       sync.stop();
       await sync.settled();

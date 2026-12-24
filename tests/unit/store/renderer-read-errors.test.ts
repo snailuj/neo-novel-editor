@@ -104,7 +104,7 @@ function windowFor(store: FsStore, bookId: string) {
     bookWordCount: () => 0, sprint: null, wordMode: 'book', refreshOpenAux: async () => {}, flushAux: none, flushStickiesSave: none, flushSidecars: none,
     bookMetaCache: { clear: none, set: none }, shelfExport: false, library: { shelves: [], hintShown: true }, libraryGeneration: 0, libraryWritesPending: 0, lastHereActivity: 0,
     onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a !== b, mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
-    undoStack: [], redoStack: [], sealUndo() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
+    undoStack: [], redoStack: [], undoAfresh() {}, undoTakesInList() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
     chapterTitles: {}, chapterKind: () => 'chapter',
     showWindowTitle: none, forgetSnapshots: none, forgetSpelling: none, applyBright: none, spEditorMode: none, migrateDarlingAnchors: none, reconcileMarks: none,
     switchTab: none, isScript: () => false, vimRest: none, requestAnimationFrame: none, KHELP: 'Ctrl', spReportState: none, writeLibrary: async () => {},
@@ -120,6 +120,7 @@ function windowFor(store: FsStore, bookId: string) {
   vm.runInContext(slice(saving, 'const diskKnown = {};', '// Another device\'s version of a chapter'), context);
   vm.runInContext(slice(saving, 'function worthKeeping(', 'async function keepOtherDeviceVersion('), context);
   vm.runInContext(slice(saving, 'async function keepOtherDeviceVersion(', '// book.json minus the parts'), context);
+  vm.runInContext(slice(saving, 'function noteRemovedChapters(', 'async function saveMeta('), context);
   vm.runInContext(slice(saving, 'const dayWords = ', '// ---- end of daily words rules ----'), context);
   vm.runInContext('function wordsFromDisk() {}', context);
   vm.runInContext(slice(saving, 'let refreshing = false;', 'window.addEventListener(\'focus\''), context);

@@ -43,9 +43,6 @@ export function makeSyncDir(log: Log): SyncDir {
   };
 }
 
-/** Writes a whole file so that after a crash it holds either the old bytes or the new ones. */
-export type WriteDurable = (file: string, bytes: Buffer | string) => Promise<void>;
-
 export async function writeFileDurable(file: string, bytes: Buffer | string, sync: SyncDir): Promise<void> {
   const dir = path.dirname(file);
   const temp = path.join(dir, `${TEMP_PREFIX}${randomUUID()}`);

@@ -146,6 +146,9 @@ export class Rulings {
     this.#writer = writer;
   }
 
+  /** The file's text as the last append left it, or null before one. */
+  written: string | null = null;
+
   get file(): string {
     return this.#file();
   }
@@ -175,6 +178,7 @@ export class Rulings {
     const lead = before && !before.endsWith('\n') ? `${before}\n` : before;
     const text = lead + records.map((r) => `${JSON.stringify(r)}\n`).join('');
     await this.#writer.write(file, text, read);
+    this.written = text;
     return fold(text, file);
   }
 }

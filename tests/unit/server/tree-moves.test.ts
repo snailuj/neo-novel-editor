@@ -44,7 +44,7 @@ test('a deleted path can be created again', async (t) => {
   const { tree } = await openTestTree(h);
   const v = (await tree.put('a.html', Buffer.from('1'), NEW)).version;
   await tree.remove('a.html', v);
-  assert.deepEqual(await tree.put('a.html', Buffer.from('1'), NEW), { version: v, seq: 3, sent: v });
+  assert.deepEqual(await tree.put('a.html', Buffer.from('1'), NEW), { version: v, seq: 3 });
   await tree.close();
 });
 

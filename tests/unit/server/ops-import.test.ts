@@ -20,7 +20,7 @@ import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
-import { filesUnder, opDone, stuckAfter } from './ops-support.ts';
+import { filesUnder, opDone, stopMerge, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const write = (file: string, text: string) => {
@@ -144,6 +144,7 @@ test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the 
     pages: { announce: async () => { if (!landed.length) { landed.push('book-1/chapters/c1.html'); await library.tree.put('book-1/chapters/c1.html', Buffer.from('<p>Typed meanwhile.</p>'), { ifNoneMatch: '*', device: 'tablet' }); } }, list: async () => [] },
     marks: { list: async () => [], addAll: async () => {} },
     ripple: { watch: async () => false },
+    refusal: library.refusal,
     log: () => {},
   });
   const done = await asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true }));
@@ -169,7 +170,7 @@ async function importerFor(t: Parameters<typeof tempHoard>[0], announce: (change
     pages: { announce: (change) => announce(change, s), list: async () => [] },
     marks: { list: async () => [], addAll: async () => {} },
     ripple: { watch: async () => false },
-    log: () => {},
+    refusal: s.library.refusal, log: () => {},
   });
   const run = (text: string) => asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text }, from: 'hoard', apply: true }));
   return { ...s, run };
@@ -479,4 +480,70 @@ test('One-Key-One-Op: a key a short op used cannot start a long op, nor the othe
   await jobEnd(s, started2.json.job.id);
   const short = await sendKeyed(s, 'wiki.import', preview, 'shared-2');
   assert.deepEqual([short.status, short.json.code], [422, 'key_reused']);
+});
+
+// Rule Long-Op-Key-Runs-Again-When-It-Can-Pass, for a merge stopped by hand in the clone: the
+// import is refused before a job starts, and runs under its key once the merge is gone.
+test('Long-Op-Key-Runs-Again-When-It-Can-Pass: an import a stopped merge refuses runs under its key once the merge is gone', async (t) => {
+  const s = await started(t);
+  const lift = stopMerge(s.h.repo);
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const refused = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+  lift();
+  const again = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
+  assert.deepEqual([again.status, again.json.replayed], [202, undefined], JSON.stringify(again.json));
+  assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
+});
+
+// Rule Import-Survives-A-Stopped-Merge: an import that meets a merge stopped part way through
+// it fails as 503 rebase_in_progress whatever it was doing, its commits included, and run
+// again under its key once the merge is gone it leaves the library as one clean import does.
+test('Import-Survives-A-Stopped-Merge: a merge stopped before either of the import\'s commits', async (t) => {
+  const clean = await started(t);
+  let commits = 0;
+  const count = clean.library.history.commit.bind(clean.library.history);
+  clean.library.history.commit = (...args) => { commits++; return count(...args); };
+  assert.equal((await importAll(clean)).status, 200);
+  const made = commits;
+  assert.ok(made >= 2, `the baseline: the import makes its commits one by one (${made})`);
+  assert.equal((await clean.op('ripple.run', {})).status, 200);
+  const want = footprint(clean.lib, clean.h.repo);
+  for (let at = 0; at < made; at++) {
+    const s = await started(t);
+    const commit = s.library.history.commit.bind(s.library.history);
+    let seen = 0;
+    let lift: (() => void) | null = null;
+    s.library.history.commit = (...args) => {
+      if (seen++ === at) lift = stopMerge(s.h.repo, path.join(s.h.repo, 'lore', 'Harbour.md'));
+      return commit(...args);
+    };
+    const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+    const first = await sendKeyed(s, 'wiki.import', payload, 'merge-midway');
+    const refused = await jobEnd(s, first.json.job.id);
+    assert.ok(lift, 'the baseline: the merge stopped inside the import');
+    assert.deepEqual([refused.state, refused.error.code, refused.error.status], ['failed', 'rebase_in_progress', 503], `commit ${at}: ${JSON.stringify(refused.error)}`);
+    assert.equal(git(s.h.repo, 'diff', '--cached', '--name-only'), '', 'nothing was staged into the merge');
+    (lift as () => void)();
+    const again = await sendKeyed(s, 'wiki.import', payload, 'merge-midway');
+    assert.notEqual(again.json.job.id, first.json.job.id, 'the key runs the import again');
+    assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
+    assert.equal((await s.op('ripple.run', {})).status, 200);
+    assert.deepEqual(footprint(s.lib, s.h.repo), want, `stopped at commit ${at}`);
+  }
+});
+
+// Rule Long-Op-Reports-A-Stopped-Merge: whatever a job trips on while git is stopped, such as a
+// log that holds conflict markers, it reports as 503 rebase_in_progress, never as a server fault.
+test('Long-Op-Reports-A-Stopped-Merge: an import that reads a log with conflict markers says a merge is in progress', async (t) => {
+  const s = await started(t);
+  assert.equal((await s.op('ripple.run', {})).status, 200);
+  const keepOut = s.library.history.keepOut;
+  let lift: (() => void) | null = null;
+  s.library.history.keepOut = (paths) => { lift ??= stopMerge(s.h.repo, path.join(s.lib, '.neo', 'ripple', 'rulings.jsonl')); return keepOut(paths); };
+  const refused = await importAll(s);
+  assert.ok(lift, 'the baseline: the merge stopped inside the import');
+  assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
+  (lift as () => void)();
+  assert.equal((await importAll(s)).status, 200);
 });

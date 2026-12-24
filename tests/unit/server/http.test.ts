@@ -22,14 +22,14 @@ test('state, create, read with ETag, update, move and delete answer as the contr
 
   const created = await client.put('wiki/place.html', '<p>x</p>', NEW);
   const v1 = blob(h.repo, '<p>x</p>');
-  assert.deepEqual([created.status, created.json, created.headers.etag], [200, { version: v1, seq: 1, sent: v1 }, `"${v1}"`]);
+  assert.deepEqual([created.status, created.json, created.headers.etag], [200, { version: v1, seq: 1 }, `"${v1}"`]);
 
   const got = await client.get('wiki/place.html');
   assert.deepEqual([got.status, got.body.toString(), got.headers.etag], [200, '<p>x</p>', `"${v1}"`]);
 
   const updated = await client.put('wiki/place.html', '<p>y</p>', { 'If-Match': `"${v1}"` });
   const v2 = blob(h.repo, '<p>y</p>');
-  assert.deepEqual(updated.json, { version: v2, seq: 2, sent: v2 });
+  assert.deepEqual(updated.json, { version: v2, seq: 2 });
   // An If-Match without quotes is read the same way.
   const moved = await client.call('POST', '/v1/moves', { body: JSON.stringify({ from: 'wiki/place.html', to: 'wiki/spot.html', ifMatch: v2 }) });
   assert.deepEqual([moved.status, moved.json], [200, { version: v2, seq: 3 }]);

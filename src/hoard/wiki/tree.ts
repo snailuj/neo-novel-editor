@@ -60,7 +60,8 @@
 //   a move is undone by another (links follow both ways); a new page has no undo in the
 //   pane (Folder-Actions leaves out page delete): its file is removed from the folder.
 import { key } from '../../librarian/links.ts';
-import { checkPath, checkTitle, PageRefused, titleOf, TREES, type Tree } from '../pages/identity.ts';
+import { newNote } from '../../librarian/html-note.ts';
+import { checkPath, checkTitle, PageRefused, titleOf, TREES, type Tree, VAULT_TREES } from '../pages/identity.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { convertPage } from './convert.ts';
 
@@ -115,7 +116,8 @@ export function buildTree(entries: readonly Listed[]): Folder[] {
     }
     return f;
   };
-  const roots = TREES.map((tree) => folder(tree, ''));
+  // NEO's own trees are always there to put a page in; a vault's show once they hold one
+  const roots = TREES.filter((tree) => !VAULT_TREES.has(tree) || entries.some((e) => e.tree === tree)).map((tree) => folder(tree, ''));
   for (const entry of entries) {
     folder(entry.tree, folderOf(entry.path)).pages.push(entry);
     for (let at = folderOf(entry.path); ; at = folderOf(at)) {
@@ -161,6 +163,17 @@ const blockId = () => [...crypto.getRandomValues(new Uint8Array(3))].map((b) => 
 
 /** A new page's HTML: wiki import's page for an empty file, one empty paragraph with a block id. */
 export const newPageHtml = (newId: () => string = blockId) => convertPage('', newId).html;
+
+/**
+ * The HTML of a page the writer makes: in a notes vault's folder an ordinary HTML note
+ * under its title, dated and with nothing said of what kind it is, which is the librarian's
+ * to fill in; in the wiki and sources a page of NEO's own.
+ */
+export function madeHtml(tree: Tree, title: string, now = new Date()): string {
+  if (!VAULT_TREES.has(tree)) return newPageHtml();
+  const two = (n: number) => String(n).padStart(2, '0');
+  return newNote(title, [['created', `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`]], ['<p></p>']);
+}
 
 // ---- asking the store --------------------------------------------------------------------
 // The store's refusal codes do not cross the window's invoke, so what it would refuse is
@@ -218,10 +231,10 @@ export function judge(ask: Ask, entries: readonly Listed[]): Verdict {
     const clash = index.taken(tree, title, except);
     return clash ? refused('taken', `There is already a page called “${clash.title}” in ${place(clash.tree, folderOf(clash.path))}. Pick another title.`) : null;
   };
-  // the store's rule: a new title the other tree holds would re-point that page's links
+  // the store's rule: a new title another tree holds would re-point that page's links
   const otherTree = (entry: Listed, title: string): Verdict | null => {
     if (key(title) === key(entry.title)) return null;
-    const held = index.taken(entry.tree === 'wiki' ? 'sources' : 'wiki', title);
+    const held = index.elsewhere(entry.tree, title);
     return held ? refused('other-tree', `There is already a page called “${held.title}” in ${place(held.tree, folderOf(held.path))}. Renaming this page to that title would change where links to “${held.title}” go. Pick another title.`) : null;
   };
   if (ask.op === 'new') {
@@ -264,7 +277,7 @@ export function explain(ask: Ask, fresh: readonly Listed[], err: unknown): { cod
   if (v.kind === 'refused') return { code: v.code, message: v.message };
   const why = (err instanceof Error ? err.message : String(err)).replace(/^plugin \S+: \S+ failed: /, '');
   // the store's words for a file on disk that the list shows as no page of that title
-  const onDisk = /^(wiki|sources)\/(.+) is already a file on disk$/.exec(why);
+  const onDisk = /^([a-z]+)\/(.+) is already a file on disk$/.exec(why);
   if (onDisk) {
     const file = onDisk[2]!;
     return { code: 'taken', message: `A file called “${file.slice(file.lastIndexOf('/') + 1)}” is already in ${place(onDisk[1] as Tree, folderOf(file))}. Pick another title.` };

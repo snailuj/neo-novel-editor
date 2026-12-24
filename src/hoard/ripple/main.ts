@@ -1,6 +1,6 @@
 // Ripple's channels on the main side. Run Ripple from the Plugins menu with no book open
 // says what it did in a message box, as Keep Library History does: the writer asked.
-// Ripple reads and writes pages through the page store, in both trees.
+// Ripple reads and writes pages through the page store, in every tree.
 import { BrowserWindow, dialog, shell } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../../generated/validators.cjs';

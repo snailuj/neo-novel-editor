@@ -26,9 +26,15 @@ export interface LibraryWriter {
    * that, and throws StaleWrite otherwise. Without it the write lands over whatever is there.
    */
   write(file: string, bytes: string | Uint8Array, base?: string | Uint8Array | null): Promise<void>;
-  /** Removes `file`; a file that is not there is no error. */
-  remove(file: string): Promise<void>;
-  /** Moves `from` to `to`, making the folders above `to`. */
+  /**
+   * Removes `file`; a file that is not there is no error. With `base` (the bytes the store
+   * read) it goes only while it still holds exactly that, and throws StaleWrite otherwise.
+   */
+  remove(file: string, base?: string | Uint8Array): Promise<void>;
+  /**
+   * Moves `from` to `to`, making the folders above `to`. Throws StaleWrite when `from` was changed
+   * or went, or `to` was made, since the caller looked: look again.
+   */
   move(from: string, to: string): Promise<void>;
 }
 
@@ -41,11 +47,12 @@ export const diskWriter: LibraryWriter = {
     }
     writeWhole(file, bytes);
   },
-  async remove(file) {
+  async remove(file, base) {
+    if (base !== undefined && existsSync(file) && !readFileSync(file).equals(Buffer.from(base))) throw new StaleWrite(file);
     rmSync(file, { force: true });
   },
   async move(from, to) {
-    if (!existsSync(from)) throw Object.assign(new Error(`${from} is not there to move`), { code: 'ENOENT' });
+    if (!existsSync(from)) throw new StaleWrite(from);
     mkdirSync(path.dirname(to), { recursive: true });
     renameSync(from, to);
   },

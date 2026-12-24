@@ -20,7 +20,7 @@ import { readdir, readFile, stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 import { paragraphTexts } from '../html.ts';
 import { PageStore, type PageEntry } from '../pages/store.ts';
-import type { Tree } from '../pages/identity.ts';
+import { TREES, type Tree } from '../pages/identity.ts';
 import { fold, type Folded } from './fold.ts';
 import { searchChapters, type BookHit, type ChapterText, type PageHit, type PageText } from './scan.ts';
 
@@ -43,7 +43,7 @@ export interface BookGroup {
   total: number;
 }
 
-/** One tree of pages: wiki/ or sources/. */
+/** One tree of pages. */
 export interface PageGroup {
   tree: Tree;
   /** 'Wiki' or 'Sources'. */
@@ -96,7 +96,9 @@ interface Book {
   chapters: Map<string, Chapter>;
 }
 
-const TREE_TITLES: Record<Tree, string> = { wiki: 'Wiki', sources: 'Sources' };
+const TREE_TITLES: Record<Tree, string> = {
+  wiki: 'Wiki', lore: 'Lore', projects: 'Projects', sources: 'Sources', writing: 'Writing', inbox: 'Inbox',
+};
 const ONE_NAME = /^[^/\\\0]+$/;
 const oneName = (name: unknown): name is string => typeof name === 'string' && ONE_NAME.test(name) && name !== '.' && name !== '..';
 const stampOf = (s: Stat) => `${s.mtimeMs}:${s.size}`;
@@ -146,7 +148,7 @@ export class LibraryIndex {
       if (one.capped) found.capped = true;
     };
 
-    for (const tree of ['wiki', 'sources'] as const) {
+    for (const tree of TREES) {
       const space = room();
       if (!space) break;
       const pages = [...this.#pages.values()].filter((p) => p.tree === tree).sort((a, b) => (a.page < b.page ? -1 : 1));
@@ -218,7 +220,7 @@ export class LibraryIndex {
     this.#lookMs = performance.now() - start;
   }
 
-  // The page store lists both trees without opening a body; only a page that is new or
+  // The page store lists every tree without opening a body; only a page that is new or
   // whose stamp moved is read, and one no longer listed is dropped.
   async #lookAtPages(): Promise<void> {
     const listed = new Set<string>();

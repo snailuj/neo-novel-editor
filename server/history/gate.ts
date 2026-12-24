@@ -1,6 +1,6 @@
 // The pre-commit gate: the checks every commit runs over the files it stages. A page
-// (wiki/**/*.html or sources/**/*.html) is HTML with its
-// frontmatter in a sidecar, so of hoard's lint only the frontmatter rules still have their
+// (an .html file of any tree, pages/identity.ts) is HTML with its frontmatter in a sidecar,
+// or in its own <meta> tags for an ordinary HTML note, so of hoard's lint only the frontmatter rules still have their
 // input; the rest read Markdown lines and callouts. Prose is never judged: the gate reads
 // a page only for the block ids and the citations ([[Page#^id]]) it holds.
 //
@@ -11,6 +11,8 @@ import path from 'node:path';
 import {
   validateHoardChangeV1, validateHoardMarksV1, validateHoardPageV1,
 } from '../../src/generated/validators.cjs';
+import { FrontmatterError } from '../../src/librarian/frontmatter.ts';
+import { isHtmlNote, noteProperties } from '../../src/librarian/html-note.ts';
 import { checkNote } from '../../src/librarian/lint.ts';
 import { ManifestError, parseManifest } from '../../src/librarian/manifest.ts';
 import { type Scheme, schemeFrom } from '../../src/librarian/scheme.ts';
@@ -37,7 +39,7 @@ export interface CheckContext {
   /** The library's .neo/scheme.json, or null when it has none; read only if a page is staged. */
   schemeText(): string | null;
   /**
-   * Every page of the library, wiki and sources; called at most once, and only when a staged
+   * Every page of the library, of every tree; called at most once, and only when a staged
    * page holds a citation. Absent, no citation is judged.
    */
   pages?(): Titled[];
@@ -49,14 +51,16 @@ export const SCHEME_FILE = '.neo/scheme.json';
 
 type Validator = { (data: unknown): boolean; errors?: { instancePath: string; message?: string }[] | null };
 
+// A page's frontmatter lives in its sidecar, in the page store, or in the file itself for an
+// ordinary HTML note. The patterns leave out the rename journal, .neo/pages/.rename.json.
+const IN_TREE = String.raw`(?:${TREES.join('|')})\/(?:[^/.][^/]*\/)*[^/.][^/]*\.html\.json$`;
+const PAGE_SIDECAR = new RegExp(String.raw`^\.neo\/pages\/${IN_TREE}`);
+const PAGE_MARKS = new RegExp(String.raw`^\.neo\/marks\/${IN_TREE}`);
 const SIDECARS: { match: RegExp; validate: Validator }[] = [
   { match: /^\.neo\/book-[^/]+\/chapters\/[^/]+\.json$/, validate: validateHoardMarksV1 },
-  { match: /^\.neo\/pages\/(?:wiki|sources)\/(?:[^/.][^/]*\/)*[^/.][^/]*\.html\.json$/, validate: validateHoardPageV1 },
-  { match: /^\.neo\/marks\/(?:wiki|sources)\/(?:[^/.][^/]*\/)*[^/.][^/]*\.html\.json$/, validate: validateHoardMarksV1 },
+  { match: PAGE_SIDECAR, validate: validateHoardPageV1 },
+  { match: PAGE_MARKS, validate: validateHoardMarksV1 },
 ];
-// A page's frontmatter lives in its sidecar, in the page store. The pattern leaves out the
-// rename journal, .neo/pages/.rename.json.
-const PAGE = /^\.neo\/pages\/(?:wiki|sources)\/(?:[^/.][^/]*\/)*[^/.][^/]*\.html\.json$/;
 const BLOCK_ID = /\sdata-block="([^"]*)"/g;
 // What a citation's [[Page#^id]] can name, as wiki/convert.ts reads a page's own ^id.
 const CITABLE = /^[A-Za-z0-9-]+$/;
@@ -64,9 +68,9 @@ const CITABLE = /^[A-Za-z0-9-]+$/;
 // a sidecar whose page path is made up here.
 const FRONTMATTER_RULE = /^(?:FM|PR)\d+ /;
 
-/** A page file of the library: a safe page id of wiki/ or sources/. */
+/** A page file of the library: a safe page id of one of its trees. */
 function isPageFile(rel: string): boolean {
-  if (!/^(?:wiki|sources)\//.test(rel)) return false;
+  if (!(TREES as readonly string[]).includes(rel.slice(0, rel.indexOf('/')))) return false;
   try {
     parseId(rel);
     return true;
@@ -130,6 +134,19 @@ function frontmatterFindings(file: StagedFile, frontmatter: unknown, scheme: Sch
     .map((message) => ({ path: file.path, rule: 'Frontmatter-Fits-The-Scheme' as const, message }));
 }
 
+/** The frontmatter findings of an ordinary HTML note, whose properties are in the file; none for NEO's own pages. */
+function noteFindings(file: StagedFile, scheme: () => Scheme | null): Finding[] {
+  if (!isHtmlNote(file.text)) return [];
+  const judged = scheme();
+  if (!judged) return [];
+  try {
+    return frontmatterFindings(file, noteProperties(file.text), judged);
+  } catch (err) {
+    if (!(err instanceof FrontmatterError)) throw err;
+    return [{ path: file.path, rule: 'Frontmatter-Fits-The-Scheme', message: err.message }];
+  }
+}
+
 /** Findings for the staged files, in the order given; none for a file the gate has no rule for. */
 export function checkFiles(files: readonly StagedFile[], context: CheckContext): Finding[] {
   const findings: Finding[] = [];
@@ -169,7 +186,7 @@ export function checkFiles(files: readonly StagedFile[], context: CheckContext):
 
   for (const file of files) {
     if (staged.has(file.path)) {
-      findings.push(...uncitableIds(file));
+      findings.push(...uncitableIds(file), ...noteFindings(file, schemeOnce));
       const cites = citationsIn(file.text);
       const index = cites.length ? titlesOnce() : null;
       for (const c of cites) {
@@ -198,7 +215,7 @@ export function checkFiles(files: readonly StagedFile[], context: CheckContext):
       if (!kind) continue;
       const bad = checkSidecar(file, kind.validate);
       sidecar(file.path, bad);
-      if (!bad && PAGE.test(file.path)) {
+      if (!bad && PAGE_SIDECAR.test(file.path)) {
         const judged = schemeOnce();
         const page = JSON.parse(file.text) as { frontmatter: unknown };
         if (judged) findings.push(...frontmatterFindings(file, page.frontmatter, judged));
@@ -320,7 +337,7 @@ export class Gate {
   }
 }
 
-/** Every page of both trees, listed from disk; a folder that will not list is logged and left out. */
+/** Every page of every tree, listed from disk; a folder that will not list is logged and left out. */
 function listPages(library: string, warn: (message: string, data?: unknown) => void): Titled[] {
   const pages: Titled[] = [];
   const walk = (tree: Tree, rel: string) => {
