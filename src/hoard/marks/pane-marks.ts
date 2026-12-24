@@ -428,7 +428,6 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     bookId: () => null,
     target: (key) => ({ page: key }),
     paragraphs: (id) => (page?.id === id ? paragraphs() : null),
-    letters: () => pageLetters(lines().map((line) => line.innerHTML)).exact,
     marksOf: (id) => (page?.id === id ? marks : []),
     isLibrarians: (id) => librarians.has(id),
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),

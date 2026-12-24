@@ -16,13 +16,14 @@
 //   waiting   has the paragraphs it would replace  Accept, Reject
 //   waiting   reads as the card asks there         Close card, which leaves the page alone
 //   waiting   has neither                          Add as new paragraph, Reject
-//   waiting   has neither, but still has what this  Close card, Reject
-//             window put there for the card, which
-//             could not be closed then
 //   answered  any                                  Open again, which leaves the page alone
 //
-// So a change that went off the page again, by an undo or because the chapter could not be
-// saved and was read from its file, is offered again.
+// Nothing here remembers what a press did. So a change that went off the page again, by an
+// undo or because the chapter could not be saved and was read from its file, is offered again,
+// and Close card never leaves the words on a closed card alone. The cost: when a card could not
+// be closed after words went in where the page then does not read as it asks (an addition
+// elsewhere, words in a paragraph, words typed on since), a second press can put them in twice.
+// The section says so, and one undo takes them out.
 //
 // The page goes to its file before its card is closed. Close card is for a page whose file
 // reads as the card asks (marks/store.ts), and a server opens the card again when its own copy
@@ -59,8 +60,6 @@ export interface ReviewedPage {
   target?(key: string): { page: string } | null;
   /** The page's paragraphs as they read now, or null when they are not shown. */
   paragraphs(chId: string): string[] | null;
-  /** Each paragraph a change could have gone to, as a card is held against it (marks/swap.ts). */
-  letters(): readonly string[];
   marksOf(chId: string): Mark[];
   isLibrarians(chId: string): boolean;
   stands(chId: string, mark: Mark): Stands;
@@ -93,27 +92,6 @@ const waits = (mark: Mark) => mark.state === 'open' || mark.state === 'flagged';
 type Does = 'change' | 'add' | 'nothing';
 
 export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, page: ReviewedPage) {
-  // Suggestions whose change this window put on the page and whose card it could not close: the
-  // words they asked for, and how often the page had each paragraph the change took out or put in.
-  const unclosed = new Map<string, { asked: string; was: Map<string, [before: number, after: number]> }>();
-  const counts = (list: readonly string[]) => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map<string, number>());
-  const changes = (before: readonly string[], after: readonly string[]) => {
-    const [b, a] = [counts(before), counts(after)];
-    return new Map([...b.keys(), ...a.keys()].map((t) => [t, [b.get(t) ?? 0, a.get(t) ?? 0]] as [string, [number, number]]).filter(([, [x, y]]) => x !== y));
-  };
-  /** Whether that change is still on the page, which it is not once every one of those paragraphs is back as it was. */
-  const isUnclosed = (mark: Mark) => {
-    const made = unclosed.get(mark.id);
-    if (made?.asked !== JSON.stringify(askedBy(mark))) return false;
-    const now = counts(page.letters());
-    return [...made.was].some(([t, [before, after]]) => (after > before ? (now.get(t) ?? 0) > before : (now.get(t) ?? 0) < before));
-  };
-  /** What a waiting card's page is, for its buttons: `put` when it has neither version where it should, but what this window put there. */
-  const now = (chId: string, mark: Mark): Stands | 'put' => {
-    const stands = page.stands(chId, mark);
-    return (isSwap(mark) ? stands === null : true) && isUnclosed(mark) ? 'put' : stands;
-  };
-
   const find = (chId: string, markId: string) => page.marksOf(chId).find((m) => m.id === markId);
   // Where a request for this page goes: its page id, or the open book's chapter; null when neither is shown.
   const aim = (chId: string): { page: string } | { bookId: string; chId: string } | null => {
@@ -144,6 +122,9 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
   // On a librarian's page the writer takes back what they asked for; on their own page, and where a clash asked, they turn it down.
   const rejects = (chId: string, mark: Mark) => isSwap(mark) || mark.created.who !== 'author' || !page.isLibrarians(chId);
 
+  /** Whether a card has words to add as new paragraphs. */
+  const adds = (mark: Mark) => isSwap(mark) && mark.swap.card.length > 0;
+
   // The mark a card shows, as its file holds it now; undefined, with the writer told, when an answer to the card would not be to that.
   async function current(chId: string, shown: Mark, verb: string): Promise<Mark | undefined> {
     const at = aim(chId);
@@ -173,6 +154,15 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     return !refused;
   }
 
+  // What to do when a change is on the page and its card is still open: which button clears the card, and what the other would do.
+  function unfinished(chId: string, mark: Mark, filed: boolean, why: string): string {
+    const what = filed ? `its card could not be closed: ${why}. Press` : `the page could not be saved: ${why}. Its card stays open. Once the page is saved, press`;
+    const stands = page.stands(chId, mark);
+    if (stands === 'done') return `The change is on the page, but ${what} Close card, which leaves the page alone.`;
+    const again = stands === 'same' || adds(mark);
+    return `The change is on the page, but ${what} ${rejects(chId, mark) ? 'Reject' : 'Withdraw'} to clear the card${again ? ', or its words go in twice' : ''}.`;
+  }
+
   // The writer's own decision on a suggestion as its card showed it. The page is changed
   // first and its mark closed after, so that a failure between the two leaves the card open.
   async function decide(chId: string, shown: Mark, state: 'accepted' | 'rejected', does: Does = state === 'accepted' ? 'change' : 'nothing') {
@@ -181,20 +171,21 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     const drop = rejects(chId, shown) ? 'reject' : 'withdraw';
     const verb = state === 'accepted' ? 'accepted' : drop === 'reject' ? 'rejected' : 'withdrawn';
     const asked = askedBy(shown);
+    let [made, filed] = [false, false];
     try {
       const mark = await current(chId, shown, verb);
       if (!mark) return;
       if (does !== 'nothing') {
-        const before = page.letters();
-        if (!await make(chId, mark, does, drop)) return;
-        unclosed.set(mark.id, { asked: JSON.stringify(asked), was: changes(before, page.letters()) });
-      } else if (state === 'accepted' && !['done', 'put'].includes(String(now(chId, mark)))) {
+        made = await make(chId, mark, does, drop);
+        if (!made) return;
+      } else if (state === 'accepted' && page.stands(chId, mark) !== 'done') {
         page.warn('The change of this suggestion is no longer on the page, so its card stays open. Look at it again, then choose.');
         return;
       }
       // Read before the save, after which the page may be another.
-      const on = state === 'accepted' && does === 'nothing' && isSwap(mark) && page.stands(chId, mark) === 'done' ? { on: page.standsOn(chId, mark) } : {};
+      const on = state === 'accepted' && does === 'nothing' ? { on: page.standsOn(chId, mark) } : {};
       if (state === 'accepted') await page.saved(chId);
+      filed = true;
       if (!same(aim(chId), at)) return;
       const answer = await neo.invoke('marks.state', { ...at, markId: mark.id, state, shown: asked, ...on }) as StateAnswer;
       page.settle(chId, answer);
@@ -202,7 +193,6 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
         page.warn('The page is still being brought up to date and its file does not read like this, so the card stays open. Look at it again in half a minute.');
         return;
       }
-      unclosed.delete(mark.id);
       if (answer.changed) { // in the moment since it was read
         page.warn(`${ITS_WORDS_CHANGED}, so it was not ${verb}. ${does === 'nothing' ? '' : 'What it said before is on the page. '}Read it again, then choose.`);
         return;
@@ -212,8 +202,7 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
         : does === 'nothing' ? 'Card closed; the page was not changed.'
           : `${does === 'add' ? 'Added as new' : 'Change applied, as yours'}. Undo takes it off the page; Open again brings the card back.`);
     } catch (err) {
-      page.warn(isUnclosed(shown)
-        ? `The change is on the page, but its card could not be closed: ${message(err)}. Close card tries that again and leaves the page alone.`
+      page.warn(made ? unfinished(chId, shown, filed, message(err))
         : `The suggestion was not changed: ${message(err)}. The list now shows it as the file holds it.`);
       page.relist();
     }
@@ -252,12 +241,11 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     if (!waits(mark)) return ofLibrarians && mark.state === 'accepted' ? [] : [{ label: 'Open again', run: () => openAgain(chId, mark) }];
     const accept = (label: string, does: Does) => ({ label, run: () => decide(chId, mark, 'accepted', does) });
     const drop = { label: rejects(chId, mark) ? 'Reject' : 'Withdraw', run: () => decide(chId, mark, 'rejected') };
-    const stands = now(chId, mark);
-    if (stands === 'put') return [accept('Close card', 'nothing'), drop];
     if (isSwap(mark)) {
+      const stands = page.stands(chId, mark);
       if (stands === 'done') return [accept('Close card', 'nothing')];
       if (stands === 'same') return [accept('Accept', 'change'), drop];
-      return mark.swap.card.length > 0 ? [accept(mark.swap.card.length > 1 ? 'Add as new paragraphs' : 'Add as new paragraph', 'add'), drop] : [drop];
+      return adds(mark) ? [accept(mark.swap.card.length > 1 ? 'Add as new paragraphs' : 'Add as new paragraph', 'add'), drop] : [drop];
     }
     if (mark.state === 'flagged') return [accept('Accept anyway', 'change'), drop];
     if (ofLibrarians) return [{ label: 'Ask the librarian', run: () => askAgain(chId, mark.id) }, drop];
@@ -266,10 +254,9 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
 
   /** What a waiting card says of the page where that decides what its buttons do; '' for nothing to say. */
   function cardNote(mark: Mark, chId: string): string {
-    if (!waits(mark)) return '';
-    const stands = now(chId, mark);
-    if (stands === 'put') return 'Its change was put on the page; only the card is still open.';
-    if (!isSwap(mark) || stands === 'same') return '';
+    if (!waits(mark) || !isSwap(mark)) return '';
+    const stands = page.stands(chId, mark);
+    if (stands === 'same') return '';
     if (stands === 'done') return 'The page reads like this already.';
     const { page: { length }, card } = mark.swap;
     const [these, have, are] = length > 1 ? ['paragraphs', 'have', 'are'] : ['paragraph', 'has', 'is'];
