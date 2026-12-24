@@ -524,12 +524,13 @@ export class Ripple {
       for (const [rel, text] of before) {
         const file = path.join(this.#lib, ...rel.split('/'));
         try {
-          if (this.#read(rel) !== written.get(rel)) {
+          const ours = written.get(rel) ?? null;
+          // each names its base, so words typed after the check here are never lost
+          if (this.#read(rel) !== ours) {
             changed.push(rel);
             this.#o.log('warn', 'ripple.restore.conflict', { page: subject.page ?? null, path: rel });
-          } else if (text === null) await this.#writer.remove(file);
-          // named base: words typed between the check above and this write are never written over
-          else await this.#writer.write(file, text, written.get(rel) ?? null);
+          } else if (text !== null) await this.#writer.write(file, text, ours);
+          else if (ours !== null) await this.#writer.remove(file, ours);
         } catch (err) {
           failed.push(rel);
           this.#o.log('error', 'ripple: a refused change could not be put back', { path: rel, why: String(err) });

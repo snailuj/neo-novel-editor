@@ -18,6 +18,7 @@ import { sha256 } from '../../../src/hoard/ripple/rulings.ts';
 import { fakeClock } from './clock.ts';
 import { commits, git } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
+import { newNote } from '../../../src/librarian/html-note.ts';
 import { filesUnder, opDone } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
@@ -147,3 +148,30 @@ test('Embed-On-The-Server: ripple.embed tops up waiting packets through the tree
   assert.equal((await op('ripple.embed', {})).json.result.written, 0, 'the same pages write nothing');
   assert.deepEqual(loads, ['cpu'], 'the model loads once');
 });
+
+// Rule Ripple-Writes-Through-The-Tree, for a page Ripple makes: NEO's own page in wiki/ with
+// its sidecar, or an ordinary HTML note in lore/ where the library keeps one.
+for (const tree of ['wiki', 'lore'] as const) {
+  test(`Ripple-Writes-Through-The-Tree: a page minted in ${tree}/ leaves nothing for a rescan to find`, async (t) => {
+    const { h, lib, library, client, op } = await started(t);
+    const put = async (p: string, text: string) => assert.equal((await client.put(p, text, { 'If-None-Match': '*' })).status, 200);
+    if (tree === 'lore') await put('lore/Quay.html', newNote('Quay', [['type', 'lore']], ['<p>The quay is old.</p>']));
+    const asked = await op('ripple.ask', { page: 'sources/Notes.html' });
+    await put(`.neo/ripple/inbox/${asked.json.result.job}.jsonl`, [
+      { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+      { kind: 'mint', title: 'Field Notes', text: 'Notes on the [[Harbour]].', reason: 'r', quote: 'Field notes on the harbour' },
+    ].map((l) => JSON.stringify(l)).join('\n'));
+    assert.deepEqual((await op('ripple.run', {})).json.result.problems, []);
+    const seq = library.tree.currentSeq();
+    const [mint] = (await op('ripple.overview', null)).json.result.proposals;
+    const made = await op('ripple.decide', { id: mint.id, decision: 'apply' });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    assert.equal(made.json.result.page, `${tree}/Field Notes.html`);
+    const wrote = [...(tree === 'wiki' ? ['.neo/pages/wiki/Field Notes.html.json'] : []), '.neo/ripple/rulings.jsonl', `${tree}/Field Notes.html`];
+    const changed = (await client.changes(seq)).json.changes.map((c: { path: string }) => c.path);
+    assert.deepEqual(changed.sort(), wrote, 'each file it wrote raised the seq');
+    assert.deepEqual(commits(h.repo)[0].files.sort(), wrote.map((p) => `library/${p}`), 'and they are one commit');
+    assert.equal(git(h.repo, 'log', '-1', '--format=%an').trim(), 'Librarian');
+    assert.equal(await library.tree.rescan(filesUnder(lib)), 0);
+  });
+}
