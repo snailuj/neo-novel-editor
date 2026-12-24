@@ -1,0 +1,117 @@
+// Rule: a request is answered only when it is addressed to this server by a name of its own
+// and was not sent by a page of another origin; a refused request changes nothing.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { connect } from 'node:net';
+import path from 'node:path';
+import { test } from 'node:test';
+import { refusal, type GuardOptions } from '../../../server/guard.ts';
+import { tempHoard } from './hoard.ts';
+import { startServer } from './support.ts';
+
+type Headers = Record<string, string>;
+type Case = [note: string, expected: string | null, headers: Headers, extra?: { method?: string; toPage?: boolean } & GuardOptions];
+
+function decide([, , headers, { method = 'GET', ...options } = {}]: Case): string | null {
+  const out = refusal(method, headers, options);
+  return out && `${out.status} ${out.code}`;
+}
+
+const table = (cases: Case[]) => () => {
+  assert.deepEqual(cases.map((c) => [c[0], decide(c)]), cases.map((c) => [c[0], c[1]]));
+};
+
+const HOST = '421 foreign_host';
+const ORIGIN = '403 foreign_origin';
+
+test('the Host must be an address or a name that is this server\'s own', table([
+  ['IPv4', null, { host: '100.64.0.5:8417' }], ['not an IPv4 address', HOST, { host: '999.64.0.5:8417' }],
+  ['loopback', null, { host: '127.0.0.1' }], ['a name that starts like it', HOST, { host: '127.0.0.1.evil.example' }],
+  ['IPv6', null, { host: '[fd7a:115c::1]:8417' }], ['IPv6 without brackets', HOST, { host: 'fd7a:115c::1' }],
+  ['IPv6 loopback', null, { host: '[::1]' }], ['not IPv6 in brackets', HOST, { host: '[::zz]' }],
+  ['localhost', null, { host: 'LocalHost:8417' }], ['under another domain', HOST, { host: 'localhost.evil.example' }],
+  ['a name with no dot', null, { host: 'argos:8417' }], ['the same with a domain', HOST, { host: 'argos.example:8417' }],
+  ['a tailnet name', null, { host: 'Argos.Tail1234.TS.net:8417' }], ['ts.net inside a name', HOST, { host: 'argos.ts.net.evil.example' }],
+  ['a tailnet name, no port', null, { host: 'argos.ts.net' }], ['a look-alike of ts.net', HOST, { host: 'evil-ts.net' }],
+  ['the bind host', null, { host: 'Books.Home.Example:8417' }, { bindHost: 'books.HOME.example' }], ['another beside the bind host', HOST, { host: 'other.home.example' }, { bindHost: 'books.home.example' }],
+  ['an allowed name', null, { host: 'Books.Example.Org:8417' }, { allowHosts: ['one.example', 'books.example.org'] }],
+  ['a name under an allowed one', HOST, { host: 'x.books.example.org' }, { allowHosts: ['books.example.org'] }],
+  ['no Host', HOST, {}], ['an empty Host', HOST, { host: '' }],
+  ['a port that is no number', HOST, { host: 'argos:x' }], ['user info in the Host', HOST, { host: 'argos@evil' }],
+  ['a path in the Host', HOST, { host: 'argos/x' }],
+]));
+
+const at = (origin: string, host = 'argos:8417'): Headers => ({ host, origin });
+
+test('an Origin, when sent, must be http or https on the same host and port as the Host', table([
+  ['no Origin', null, { host: 'argos:8417' }],
+  ['the same', null, at('http://argos:8417'), { method: 'POST' }], ['another port', ORIGIN, at('http://argos:9000'), { method: 'POST' }],
+  ['the same in capitals', null, at('HTTP://ARGOS:8417')], ['another host', ORIGIN, at('http://other:8417')],
+  ['https through a proxy', null, at('https://argos.tail1.ts.net', 'argos.tail1.ts.net')], ['https on another port', ORIGIN, at('https://argos.tail1.ts.net:8443', 'argos.tail1.ts.net')],
+  ['https, the proxy writing its port', null, at('https://argos', 'argos:443')], ['http against that port', ORIGIN, at('http://argos', 'argos:443')],
+  ['the default port left out', null, at('http://argos', 'argos:80')], ['a port that is not the default', ORIGIN, at('http://argos', 'argos:81')],
+  ['IPv6', null, at('http://[::1]:8417', '[::1]:8417')], ['another IPv6', ORIGIN, at('http://[::2]:8417', '[::1]:8417')],
+  ['a sandboxed page', ORIGIN, at('null')], ['a file', ORIGIN, at('file://')],
+  ['another scheme', ORIGIN, at('ws://argos:8417')], ['no scheme', ORIGIN, at('argos:8417')],
+  ['a longer host', ORIGIN, at('http://argos:8417.evil.example')], ['user info', ORIGIN, at('http://x@argos:8417')],
+  ['two origins', ORIGIN, at('http://argos:8417, http://evil.example')],
+  ['a navigation does not excuse a foreign Origin', ORIGIN, { ...at('http://evil.example'), 'sec-fetch-mode': 'navigate' }, { toPage: true }],
+  ['a good Origin does not excuse a foreign Host', HOST, at('http://evil.example', 'evil.example')],
+]));
+
+const fetched = (site: string, mode?: string, dest?: string): Headers => ({
+  host: 'argos:8417', 'sec-fetch-site': site, ...(mode ? { 'sec-fetch-mode': mode } : {}), ...(dest ? { 'sec-fetch-dest': dest } : {}),
+});
+const link = fetched('cross-site', 'navigate', 'document');
+
+test('with no Origin, a browser\'s word that another site asked is refused, except for following a link to a page', table([
+  ['this page', null, fetched('same-origin', 'cors')], ['another site', ORIGIN, fetched('cross-site', 'cors')],
+  ['typed by the reader', null, fetched('none', 'navigate')], ['a neighbouring site', ORIGIN, fetched('same-site', 'no-cors')],
+  ['Node\'s client, which names no site', null, { host: 'argos:8417', 'sec-fetch-mode': 'cors' }], ['another site, no mode', ORIGIN, fetched('cross-site')],
+  ['a link to a page', null, link, { toPage: true }], ['a link into the API', ORIGIN, link],
+  ['a link from a neighbour', null, fetched('same-site', 'navigate'), { toPage: true }], ['an image from a neighbour', ORIGIN, fetched('same-site', 'no-cors', 'image'), { toPage: true }],
+  ['a form sent to a page', ORIGIN, link, { toPage: true, method: 'POST' }], ['a HEAD dressed as a link', ORIGIN, link, { toPage: true, method: 'HEAD' }],
+  ['a page framed by another site', ORIGIN, fetched('cross-site', 'navigate', 'iframe'), { toPage: true }],
+]));
+
+/** A request with no Host at all, which only HTTP/1.0 lets through Node. */
+function bare(port: number, line: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => { socket.write(`${line}\r\n\r\n`); });
+    let out = '';
+    socket.on('data', (c) => { out += c.toString('utf8'); });
+    socket.on('end', () => resolve(out));
+    socket.on('error', reject);
+  });
+}
+
+test('through the server a refused request changes nothing, and the same request without the fault is answered', async (t) => {
+  const h = tempHoard(t);
+  const { tree, client, server, lines } = await startServer(t, h);
+  const version = (await client.put('a.html', 'one', { 'If-None-Match': '*' })).json.version;
+  const before = tree.currentSeq();
+  const here = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const move = (headers: Headers) => client.call('POST', '/v1/moves', { body: JSON.stringify({ from: 'a.html', to: 'b.html', ifMatch: version }), headers: { 'Content-Type': 'text/plain', ...headers } });
+  const faults: [Headers, number, string][] = [
+    [{ Origin: 'http://evil.example' }, 403, 'foreign_origin'],
+    [{ Origin: 'null' }, 403, 'foreign_origin'],
+    [{ 'Sec-Fetch-Site': 'cross-site' }, 403, 'foreign_origin'],
+    [{ Host: 'evil.example' }, 421, 'foreign_host'],
+  ];
+  for (const [headers, status, code] of faults) {
+    for (const r of [await move(headers), await client.call('GET', '/v1/files/a.html', { headers }), await client.call('DELETE', '/v1/files/a.html', { headers: { 'If-Match': `"${version}"`, ...headers } })]) {
+      assert.deepEqual([headers, r.status, r.json.code], [headers, status, code]);
+    }
+  }
+  assert.match((await move({ Host: 'evil.example' })).json.message, /--allow-host/);
+  assert.match(await bare((server.address() as AddressInfo).port, 'DELETE /v1/files/a.html HTTP/1.0'), /^HTTP\/1\.\d 421 /);
+  assert.equal(tree.currentSeq(), before);
+  assert.ok(existsSync(path.join(h.repo, 'library', 'a.html')));
+  assert.equal(existsSync(path.join(h.repo, 'library', 'b.html')), false);
+  const warned = lines.find((l) => l.msg === 'request.refused');
+  assert.deepEqual([warned?.level, warned?.code, warned?.host, warned?.origin], ['warn', 'foreign_origin', here, 'http://evil.example']);
+
+  assert.equal((await move({ Origin: `http://${here}` })).status, 200);
+  assert.equal(tree.currentSeq(), before + 1);
+});

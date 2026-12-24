@@ -2,13 +2,14 @@
 // parses the request, reports errors as `{ code, message, ...extra }`, and logs the request.
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError } from './errors.ts';
+import { refusal, type GuardOptions } from './guard.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
 import type { Web } from './web.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; web?: Web }
+export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; web?: Web; guard?: GuardOptions }
 
 export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
@@ -119,9 +120,16 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
 }
 
 /** The API under `/v1` is matched first; every other path is the page's, when there is one. */
-function dispatch(tree: Tree, { hoard, web }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
+function dispatch(tree: Tree, { log, hoard, web, guard }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
   const pathname = (req.url ?? '/').split('?')[0];
-  if (web && !pathname.startsWith('/v1/')) return web.answer(req.method ?? 'GET', pathname, req.headers);
+  const method = req.method ?? 'GET';
+  const toPage = pathname !== '/v1' && !pathname.startsWith('/v1/');
+  const refused = refusal(method, req.headers, { ...guard, toPage });
+  if (refused) {
+    log('warn', 'request.refused', { code: refused.code, method, path: pathname, host: req.headers.host ?? null, origin: req.headers.origin ?? null });
+    return Promise.reject(refused);
+  }
+  if (web && toPage) return web.answer(method, pathname, req.headers);
   return route(tree, hoard, req, limit);
 }
 
