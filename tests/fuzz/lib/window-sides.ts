@@ -7,7 +7,7 @@ import { readText } from './books.ts';
 import { isInjected } from './device-disk.ts';
 import { copyWords, note, wordsIn } from './oracle.ts';
 import { detail } from './run.ts';
-import { introduce, type Win } from './window.ts';
+import { afresh, introduce, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 export const SIDES = ['stickies', 'darlings'] as const;
@@ -33,6 +33,7 @@ const openSide = (now: Entry[]): Side => ({ now, base: JSON.stringify(now), pend
 /** Both lists as the disk has them (app/editor.js openBook, :30-31 and :53-54). */
 export const openSides = (d: Device, book: string): Sides => ({ stickies: openSide(readList(d, book, 'stickies')), darlings: openSide(readList(d, book, 'darlings')) });
 
+export const keyOfEntry = (e: Entry): string => e.id || JSON.stringify(e);
 /** app/cards.js mergeSidecar, :2745: what either side added stays, what either took out goes, and an entry both have is the local one. */
 export function mergeSidecar(base: Entry[], local: Entry[], remote: Entry[], newestFirst: boolean): Entry[] {
   const key = (e: Entry) => e.id || JSON.stringify(e);
@@ -83,6 +84,7 @@ export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> 
     const [side, remote] = [w.sides[name], found[name]];
     const json = JSON.stringify(remote);
     if (!remote || side.pending || json === side.base) continue;
+    undoTakesIn(w, name, JSON.parse(side.base) as Entry[], remote);
     side.now = JSON.stringify(side.now) === side.base ? copyList(remote) : mergeSidecar(JSON.parse(side.base) as Entry[], side.now, remote, name === 'darlings');
     side.base = json;
     if (JSON.stringify(side.now) !== json) await writeSide(w, name);
@@ -127,29 +129,28 @@ export async function repoint(w: Win, from: string, to: string): Promise<void> {
   }
 }
 
-const timesIn = (text: string, word: string): number => wordsIn(text).filter((x) => x === word).length;
-
-/** The lists an undo leaves (app/undo.js, :232-233): `after` is what its action left, `was` what stood before it. Returns the words of the notes it put back. */
-export function undoLists(w: Win, after: Lists, was: Lists): string[] {
-  let notes: string[] = [];
-  for (const name of SIDES) {
-    const side = w.sides[name];
-    const before = JSON.stringify(side.now);
-    side.now = mergeSidecar(after[name], was[name], side.now, name === 'darlings');
-    const [had, has] = [new Set(wordsIn(before)), new Set(wordsIn(JSON.stringify(side.now)))];
-    const back = [...has].filter((x) => !had.has(x));
-    if (name === 'stickies') {
-      notes = back;
-      if (back.length) note(w.run.ledger, sidePath(w.book, name), null, back.join(' '), w.d.name, true);
-    } else {
-      // an entry put back beside a newer one that holds its words too
-      copyWords(w.run.ledger, [...had].filter((x) => timesIn(JSON.stringify(side.now), x) > timesIn(before, x)));
-    }
-    const off = [...had].filter((x) => !has.has(x));
-    for (const x of off) {
-      if (name === 'darlings') w.run.aside.get(x)?.delete(w.d.name);
-      w.run.unseen.set(x, `an undo in ${w.d.name}'s window took it out of ${name} at step ${w.run.steps.length}`);
-    }
+/** The notes an undo leaves: `after` is what its action left, `was` what stood before it. Returns the words of the notes it put back. `taken`: the Darlings that go with it once the chapters have their words. */
+export function undoNotes(w: Win, after: Lists, was: Lists, taken: Set<string>): string[] {
+  const side = w.sides.stickies;
+  const before = wordsIn(JSON.stringify(side.now));
+  side.now = mergeSidecar(after.stickies, was.stickies, side.now, false);
+  const has = wordsIn(JSON.stringify(side.now));
+  const back = [...new Set(has)].filter((x) => !before.includes(x));
+  if (back.length) note(w.run.ledger, sidePath(w.book, 'stickies'), null, back.join(' '), w.d.name, true);
+  const say = (x: string, name: SideName) => w.run.unseen.set(x, `an undo in ${w.d.name}'s window took it out of ${name} at step ${w.run.steps.length}`);
+  for (const x of before) if (!has.includes(x)) say(x, 'stickies');
+  const stays = new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e))))));
+  for (const x of w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e))).flatMap((e) => wordsIn(JSON.stringify(e)))) {
+    if (stays.has(x)) continue;
+    w.run.aside.get(x)?.delete(w.d.name);
+    say(x, 'darlings');
   }
-  return notes;
+  return back;
+}
+
+/** app/undo.js undoTakesInList: what the other device added or took out is so in every step here too; an entry it changed ends undo. */
+function undoTakesIn(w: Win, name: SideName, was: Entry[], now: Entry[]): void {
+  const before = new Map(was.map((e) => [keyOfEntry(e), JSON.stringify(e)]));
+  if (now.some((e) => before.has(keyOfEntry(e)) && before.get(keyOfEntry(e)) !== JSON.stringify(e))) { afresh(w); return; }
+  for (const snap of [...w.undo, ...w.redo]) for (const lists of [snap.lists, snap.after?.lists]) if (lists) lists[name] = mergeSidecar(was, lists[name], now, name === 'darlings');
 }

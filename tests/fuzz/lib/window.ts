@@ -13,7 +13,7 @@ import { wrote } from './gone.ts';
 import { acted, bar, changedByOther, readNow, takenBack, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
-import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoLists, writeSide, flushSides, type Lists, type SideName, type Sides } from './window-sides.ts';
+import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoNotes, writeSide, flushSides, mergeSidecar, copyList, keyOfEntry, type Entry, type Lists, type SideName, type Sides } from './window-sides.ts';
 import type { Device } from './world.ts';
 
 type Pages = Map<string, string>;
@@ -206,8 +206,15 @@ export function wordsBeyond(a: string, b: string): boolean {
 
 export const newChapterId = (w: Win): string => { w.run.chapters += 1; return `c${w.d.name}${w.run.chapters}`; };
 
+/** app/undo.js undoAfresh: the other device's words are in, and nothing done here before them is taken back over them. */
+export function afresh(w: Win): void {
+  w.undo = [];
+  w.redo = [];
+}
+
 /** The disk's text of `id` becomes the chapter after it, on a page of its own that is not saved yet; its id. */
 function addTwin(w: Win, id: string, disk: string, mine: string): string {
+  afresh(w);
   const twin = newChapterId(w);
   const at = w.meta.chapterOrder.indexOf(id);
   w.meta.chapterOrder.splice(at < 0 ? w.meta.chapterOrder.length : at + 1, 0, twin);
@@ -325,9 +332,7 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
   if (!mine) { w.savedSig = sigOf(theirs); w.savedOrder = [...theirs.chapterOrder]; w.taken = took(theirs); }
   w.meta = { ...(mine ? w.meta : theirs), chapterOrder: order };
   if (removed.length) w.meta.removedChapters = removed; else delete w.meta.removedChapters;
-  // a snapshot of the old structure must not go over the new one
-  w.undo = [];
-  w.redo = [];
+  afresh(w);
   w.screen = null;
 }
 
@@ -355,6 +360,7 @@ async function takeInPage(w: Win, id: string): Promise<string | null> {
   }
   w.screen = null;
   if (unsaved) { await meetUnsaved(w, id, disk); return null; }
+  afresh(w);
   takeIn(w, id, disk);
   // it may be an older copy coming back
   return wordsBeyond(page, disk) && !wordsBeyond(disk, page) ? page : null;
@@ -378,8 +384,7 @@ export async function look(w: Win): Promise<void> {
   const incoming: Pages = new Map();
   for (const id of read.chapterOrder) if (!w.pages.has(id)) incoming.set(id, await readNew(w, id));
   const lists = await readSides(w);
-  // what comes in was written after the window's last action (app/saving.js)
-  seal(w);
+  noteRemoved(w);
   if (sigOf(read) !== w.savedSig) restructure(w, read, incoming, new Set(Object.keys(await w.store.chapterStamps(w.book))));
   for (const id of read.chapterOrder) w.known.add(id);
   await takeInSides(w, lists);
@@ -539,7 +544,11 @@ export async function split(w: Win, id: string, [stays, goes]: [string, string])
  * names savedHTML as well, which differs from diskKnown only while a save is on its way; here
  * each save has landed before the next thing is done, so the two are always one text.
  */
-const deleteFile = (w: Win, id: string) => w.store.deleteChapter(w.book, id, w.disk.has(id) ? [w.disk.get(id)!] : []);
+async function deleteFile(w: Win, id: string): Promise<void> {
+  await w.store.deleteChapter(w.book, id, w.disk.has(id) ? [w.disk.get(id)!] : []);
+  // so that a refused save of the chapter put back counts as unsaved
+  w.disk.set(id, '');
+}
 
 /** What leaves the window with a chapter. */
 function dropChapter(w: Win, id: string): void {
@@ -669,63 +678,115 @@ function noteTurn(w: Win, snap: Snap, forward: Snap, again: boolean): void {
   }
 }
 
-/** Each page the undo changes is written, then Darlings and the notes, then the list, and then the files of the chapters it takes out go (app/undo.js, :237-247). False when a refusal stopped it: nothing after that is done. */
-async function writeBack(w: Win, forward: Snap, gone: string[]): Promise<boolean> {
+/** app/undo.js putInDarlings: false, with the entries out again, when the disk refuses them. */
+async function putInDarlings(w: Win, entries: Entry[]): Promise<boolean> {
+  const side = w.sides.darlings;
+  const waiting = side.pending;
+  side.now.unshift(...entries);
+  if (await writeSide(w, 'darlings')) return true;
+  side.now = side.now.filter((e) => !entries.includes(e));
+  side.pending = waiting;
+  return false;
+}
+const asDarling = (w: Win, html: string): Entry => ({ id: `d-${w.run.chapters += 1}`, html });
+
+/** The chapters an undo changes are saved; false when the disk refused one. */
+async function savePages(w: Win, forward: Snap): Promise<boolean> {
+  let landed = true;
   for (const id of w.meta.chapterOrder) {
-    // one it leaves as it was is not written (:239)
-    if (w.unloaded.has(id) || (forward.order.includes(id) && forward.pages.get(id) === w.pages.get(id))) continue;
-    if (!await persist(w, id, w.pages.get(id) || BLANK)) return false;
+    // one it leaves as it was is not written, unless a save of it is owed
+    if (w.unloaded.has(id) || (forward.order.includes(id) && forward.pages.get(id) === w.pages.get(id) && !w.unsaved.has(id))) continue;
+    landed = await persist(w, id, w.pages.get(id) || BLANK) && landed;
   }
-  // a list the disk refuses stays owed (:243)
-  for (const name of ['darlings', 'stickies'] as const) await writeSide(w, name);
-  if (await saveMeta(w) === 'refused') return false;
-  while (gone.length) {
-    noteUnseen(w, pathOf(w, gone[0]), forward.pages.get(gone[0]) ?? '', 'deleted');
-    if (!await attempt(w, `the delete of ${gone[0]}`, () => deleteFile(w, gone[0]))) return false;
-    gone.shift();
-  }
-  return true;
+  return landed;
 }
 
-/** app/undo.js structuralUndo, :175. `again`: a redo, which puts back what an undo left. */
-async function turnBack(w: Win, snap: Snap, again: boolean): Promise<void> {
+/** The file of a chapter an undo takes out of the book goes; what another device has put in it since the look goes to Darlings first, and the file stays when they are refused. */
+async function takeFileAway(w: Win, id: string, mine: string | undefined, known: string | undefined): Promise<void> {
+  const disk = await readChapter(w, id);
+  if (unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id); return; }
+  if (disk !== null && disk !== known && disk !== mine && wordsBeyond(disk, mine ?? '')) {
+    const stand = new Set([...w.pages.values()].flatMap(wordsIn));
+    copyWords(w.run.ledger, setAside(w, wordsIn(disk)));
+    copyWords(w.run.ledger, wordsIn(disk).filter((x) => stand.has(x)));
+    if (!await putInDarlings(w, [asDarling(w, disk)])) { leftBehind(w, id); return; }
+    moveWords(w.run.ledger, wordsIn(disk).filter((x) => !stand.has(x)), sidePath(w.book, 'darlings'));
+    w.disk.set(id, disk);
+  }
+  noteUnseen(w, pathOf(w, id), `${mine ?? ''}${disk ?? ''}`, 'deleted');
+  await letFileGo(w, id);
+}
+
+/**
+ * The saves of an undo, once it is on the page (app/undo.js takeBack, "The saves"): the chapters it
+ * changes; then Darlings let go of `taken`; then the list; then the files of the chapters it takes
+ * out. A refusal leaves what comes after it as it is.
+ */
+async function writeBack(w: Win, forward: Snap, gone: string[], known: Pages, taken: Set<string>): Promise<void> {
+  const landed = await savePages(w, forward);
+  await writeSide(w, 'stickies');
+  if (landed && taken.size) {
+    w.sides.darlings.now = w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e)));
+    await writeSide(w, 'darlings');
+  }
+  if (!landed) {
+    // what the action had put in Darlings stays there beside the chapters it is back in
+    copyWords(w.run.ledger, w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e))).flatMap((e) => wordsIn(JSON.stringify(e))));
+  }
+  if (!landed || await saveMeta(w) === 'refused') { for (const id of gone) leftBehind(w, id); return; }
+  for (const id of gone) await takeFileAway(w, id, forward.pages.get(id), known.get(id));
+}
+
+/** app/undo.js takeBack. `again`: a redo, which puts back what an undo left. False when nothing was undone. */
+async function turnBack(w: Win, again: boolean): Promise<Snap['label'] | null> {
+  const top = () => (again ? w.redo : w.undo).at(-1);
+  const snap = top();
+  if (!snap) return null;
+  // app/saving.js lookBeforeUndo: what the other device wrote comes in, and then there is nothing to undo
+  await look(w);
+  if (top() !== snap) { detail(w.run, 'nothing, for the other device\'s words came in'); return null; }
   seal(w, snap);
+  const { pages, displaced } = putBack(w, snap);
+  // Darlings first: what was written since, and what the action took out of them
+  const next = mergeSidecar(snap.after!.lists.darlings, snap.lists.darlings, w.sides.darlings.now, true);
+  const here = new Set(w.sides.darlings.now.map(keyOfEntry));
+  const back = next.filter((e) => !here.has(keyOfEntry(e)));
+  const asideEntries = displaced.map((html) => asDarling(w, html));
+  if (back.length || asideEntries.length) {
+    const twice = setAside(w, displaced.flatMap(wordsIn));
+    if (!await putInDarlings(w, [...asideEntries, ...back])) { detail(w.run, 'nothing, for Darlings are refused'); return null; }
+    copyWords(w.run.ledger, twice);
+    // an entry put back beside a newer one that holds its words too
+    copyWords(w.run.ledger, back.flatMap((e) => wordsIn(JSON.stringify(e))).filter((x) => wordsIn(JSON.stringify(w.sides.darlings.now)).filter((y) => y === x).length > 1));
+  }
+  (again ? w.redo : w.undo).pop();
   const forward = capture(w, snap.label);
+  const broughtBack = new Set(back.map(keyOfEntry));
+  forward.lists.darlings = forward.lists.darlings.filter((e) => !broughtBack.has(keyOfEntry(e)));
+  const staying = new Set([...next, ...asideEntries].map(keyOfEntry));
+  const taken = new Set(w.sides.darlings.now.map(keyOfEntry).filter((k) => !staying.has(k)));
   const before = { order: [...w.meta.chapterOrder], pages: new Map(w.pages) };
   noteTurn(w, snap, forward, again);
-  const { pages, displaced } = putBack(w, snap);
   accountForUndo(w, snap.order, pages, displaced);
-  toDarlings(w, displaced);
-  forward.put = { chapters: snap.order, notes: undoLists(w, snap.after!.lists, snap.lists) };
+  forward.put = { chapters: snap.order, notes: undoNotes(w, snap.after!.lists, snap.lists, taken) };
+  // one put back has its words from the step, whatever the look made of its file
+  for (const id of snap.order) if (!before.order.includes(id)) w.unloaded.delete(id);
   w.meta.chapterOrder = [...snap.order];
   w.pages = new Map([...pages].filter(([id]) => snap.order.includes(id)));
   if (again) accountForRedo(w, before, snap.put!);
-  // :210, with no save of theirs left waiting
+  // with no save of theirs left waiting
   const gone = before.order.filter((id) => !snap.order.includes(id) && !w.unloaded.has(id));
   for (const id of gone) w.unsaved.delete(id);
   for (const id of snap.order) if (!w.unloaded.has(id) && w.pages.get(id) !== w.disk.get(id)) w.unsaved.add(id);
-  if (!await writeBack(w, forward, gone)) {
-    for (const id of gone) leftBehind(w, id);
-    w.screen = before;
-    w.run.events.undoesStopped += 1;
-    detail(w.run, 'which stops it there, with the page as it was');
-    return;
-  }
-  w.screen = null;
   seal(w, forward);
+  forward.after!.lists.darlings = copyList(w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e))));
   (again ? w.undo : w.redo).push(forward);
-}
-export async function undo(w: Win): Promise<Snap['label']> {
-  const snap = w.undo.pop()!;
-  await turnBack(w, snap, false);
+  await writeBack(w, forward, gone, new Map(w.disk), taken);
   return snap.label;
 }
-/** app/undo.js structuralRedo, :269. */
-export async function redo(w: Win): Promise<Snap['label']> {
-  const snap = w.redo.pop()!;
-  await turnBack(w, snap, true);
-  return snap.label;
-}
+export const undo = (w: Win): Promise<Snap['label'] | null> => turnBack(w, false);
+/** app/undo.js structuralRedo. */
+export const redo = (w: Win): Promise<Snap['label'] | null> => turnBack(w, true);
 
 /** The caret moved, so the book is saved with nothing else new (app/saving.js flushAllSaves, :476). */
 export async function savePlace(w: Win): Promise<boolean> {

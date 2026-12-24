@@ -28,7 +28,7 @@ test('each of them turns the check red when its code changes, and names itself a
 });
 
 test('a comment or an indent is no change, and a function renamed on either side is told', () => {
-  assert.deepEqual(drifted(COPIED, edited('app/undo.js', 'async function structuralUndo(fromRedo) {\n', 'async function structuralUndo(fromRedo) {\n    // another comment\n\n')), []);
-  assert.match(drifted(COPIED, edited('app/undo.js', 'async function structuralUndo(', 'async function undoStructure(')).join('\n'), /^app\/undo.js has no function structuralUndo/);
+  assert.deepEqual(drifted(COPIED, edited('app/undo.js', 'async function takeBack(', '// another comment\n\nasync function takeBack(')), []);
+  assert.match(drifted(COPIED, edited('app/undo.js', 'const structuralUndo = ', 'const undoStructure = ')).join('\n'), /^app\/undo.js has no function structuralUndo/);
   assert.match(drifted(COPIED, edited('tests/fuzz/lib/window.ts', 'async function turnBack(', 'async function goBack(')).join('\n'), /^tests\/fuzz\/lib\/window.ts has no turnBack/);
 });
