@@ -27,7 +27,7 @@ import type { HoardPageV1 } from '../../generated/hoard-page-v1.js';
 import { validateHoardChangeV1, validateHoardPageV1 } from '../../generated/validators.cjs';
 import { key } from '../../librarian/links.ts';
 import { appendRecord, parseManifest, serialiseRecord } from '../../librarian/manifest.ts';
-import { diskWriter, type LibraryWriter } from '../writer.ts';
+import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { anchorAt, anchorPoint } from '../marks/anchor.ts';
 import { newMark } from '../marks/model.ts';
 import { checkPath, idOf, parseId, titleOf, TREES, type Tree } from '../pages/identity.ts';
@@ -202,6 +202,11 @@ export class PageImport {
 
   /** What importing these files or list entries would do. Reads; never writes. */
   sort(picks: readonly (string | Pick)[]): PageSorted {
+    return this.#sort(picks);
+  }
+
+  // `judged` is given the text of each page a verdict was made from, by its id.
+  #sort(picks: readonly (string | Pick)[], judged = new Map<string, string>()): PageSorted {
     const { bySource, names, hoards, sidecars } = this.#known();
     // a list that takes hoard's pages along with an old vault's says where hoard is
     for (const pick of picks) {
@@ -215,7 +220,9 @@ export class PageImport {
       untouched: (id: string) => {
         const side = sidecars.get(id);
         if (side?.written === undefined || !existsSync(this.#abs(id))) return false;
-        const now = sha256(readFileSync(this.#abs(id)));
+        const text = readFileSync(this.#abs(id), 'utf8');
+        judged.set(id, text);
+        const now = sha256(text);
         return now === side.written || now === side.writing;
       },
       where: (pageId: string) => ({ pageId }),
@@ -241,7 +248,9 @@ export class PageImport {
     type Act = Extract<PageVerdict, { kind: 'new' | 'update' | 'beside' }>;
     const acts = (v: PageVerdict): v is Act => v.kind === 'new' || v.kind === 'update' || v.kind === 'beside';
     const wanted = new Set(sorted.verdicts.filter(acts).map(pickKey));
-    const fresh = this.sort(sorted.picks ?? sorted.verdicts.filter(acts).map((v) => ({ path: v.path })));
+    const base = this.#o.head ? await this.#o.head() : null;
+    const judged = new Map<string, string>();
+    const fresh = this.#sort(sorted.picks ?? sorted.verdicts.filter(acts).map((v) => ({ path: v.path })), judged);
     const picked = fresh.verdicts.filter(acts).filter((v) => wanted.has(pickKey(v)));
     const tree = this.#o.tree;
     const applied: PageApplied = { tree, imported: [], updated: [], marks: 0, marksLeft: 0, keptAsText: 0, attachments: 0, missing: [] };
@@ -251,7 +260,6 @@ export class PageImport {
     const logsRead = { manifest: existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : null, changes: existsSync(changesFile) ? readFileSync(changesFile, 'utf8') : null };
     let records = logsRead.manifest === null ? [] : parseManifest(logsRead.manifest);
     const changesBefore = logsRead.changes ?? '';
-    const base = this.#o.head ? await this.#o.head() : null;
     const at = this.#now();
 
     // An update keeps its page's place; a page beside another goes in its folder.
@@ -261,9 +269,10 @@ export class PageImport {
       const dir = parseId(p.pageId).path.split('/').slice(0, -1).join('/');
       return idOf({ tree, path: checkPath(dir ? `${dir}/${p.name}.html` : `${p.name}.html`) });
     });
-    // What each file holds now (null: absent), so each write lands only over what was read
-    // and a device's write meanwhile is refused as StaleWrite, never written over.
-    const held = new Map<string, string | null>();
+    // What each file holds (null: absent), so each write lands only over what was read and a
+    // device's write meanwhile is refused as StaleWrite, never written over. A page is held as
+    // the text its verdict was made from: only an update has a page there.
+    const held = new Map<string, string | null>(picked.map((p, n) => [this.#abs(placed[n]!), p.kind === 'update' ? judged.get(p.pageId)! : null]));
     const read = (file: string): string | null => {
       if (!held.has(file)) held.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
       return held.get(file)!;
@@ -342,8 +351,11 @@ export class PageImport {
     // `written` is the page as it is (the first text, for a page not yet there) and `writing`
     // the text the import puts there next; the sidecar moves on before each page write, so a
     // stop anywhere leaves the page holding one of the two.
-    const provisional = (n: number, next: string) => {
-      const now = read(this.#abs(ids[n]!));
+    const provisional = async (n: number, next: string) => {
+      const file = this.#abs(ids[n]!);
+      const now = read(file);
+      // a page that is no longer the one judged gets no sidecar that could make it the librarian's
+      if ((existsSync(file) ? readFileSync(file, 'utf8') : null) !== now) throw new StaleWrite(file);
       return write(this.#abs(this.#sidecarOf(ids[n]!)), `${JSON.stringify({
         ...sidecars[n]!, source: { ...sidecars[n]!.source, sha256: UNFINISHED }, written: sha256(now ?? first[n]!), writing: sha256(next),
       } satisfies HoardPageV1, null, 2)}\n`);
