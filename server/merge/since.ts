@@ -18,7 +18,8 @@ export function askedSince(page: Buffer | null, was: Ask, now: Ask, accepted: bo
   const first = wordsOf(was.proposed ?? '');
   if (page === null || first.length === 0) return all; // with no words `was` took the paragraph out
   try {
-    return since(blocks(page.toString('latin1')).map(read), was, first, now, accepted) ?? all;
+    const more = since(blocks(page.toString('latin1')).map(read), was, first, now, accepted);
+    return more === undefined ? all : more;
   } catch (e) {
     if (e instanceof Unkeepable) return all;
     throw e;
@@ -59,7 +60,7 @@ function since(list: readonly Block[], was: Ask, first: readonly string[], now: 
   const madeOnIt = taken !== undefined && fits(page, now)?.pIdx === at && (now.anchor.exact === '' || now.anchor.exact === page[at]);
   const wanted = madeOnIt ? on(words) : mergeWordLists(after, words, on(before));
   if (sameWords(words, wanted)) return null;
-  return suggestion(page.map((t, i) => (i === at ? text : t)), at, { ...block, words: [...words] }, wanted) ?? null;
+  return suggestion(page.map((t, i) => (i === at ? text : t)), at, { ...block, words: [...words] }, wanted);
 }
 
 const withWords = (ask: Ask, words: readonly string[], more: readonly string[]): string[] => (isBefore(ask.anchor) ? [...more, ...words] : [...words, ...more]);

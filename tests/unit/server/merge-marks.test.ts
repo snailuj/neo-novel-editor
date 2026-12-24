@@ -184,6 +184,12 @@ test('words asked of another paragraph after the answer stay there, without thos
   }
 });
 
+test('an ask whose other words the page has by now leaves nothing to ask for', () => {
+  const mark = asked('m-merge-1', ' q1');
+  const done = transition(mark, 'accepted', 'author', T(2));
+  assert.deepEqual(brief(answers(para('Two is now. q1 q2', 'End.'), mark, { ...mark, proposed: ' q1 q2' }, done)), [['accepted', ' q1']]);
+});
+
 test('a suggestion accepted on a device keeps the words it had there, though the server closed it with fewer', () => {
   const mark = asked('m-merge-1', ' q1 q2');
   const [here, there] = [mark, { ...mark, proposed: ' q1' }].map((m) => transition(m, 'accepted', 'author', T(2)));
