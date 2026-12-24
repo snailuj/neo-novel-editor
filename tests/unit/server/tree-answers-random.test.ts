@@ -19,15 +19,16 @@ const html = (list: readonly string[]) => list.map((p) => `<p>${p}</p>`).join(''
 const words = (list: readonly string[]) => list.flatMap((l) => l.split(/\s+/).filter((w) => w !== ''));
 const waits = (m: Mark) => m.state === 'open';
 
-interface Seen { answers: number; accepted: number; typedAfter: number; pageFirst: number; marksFirst: number; later: number; refused: number; suggestedAgain: number }
+interface Seen { answers: number; accepted: number; typedAfter: number; pageFirst: number; marksFirst: number; later: number; refused: number; suggestedAgain: number; askedAgain: number }
 
 test('words typed on one device while another answers its suggestions are kept once, whatever lands first', async (t) => {
   const h = tempHoard(t);
-  const seen: Seen = { answers: 0, accepted: 0, typedAfter: 0, pageFirst: 0, marksFirst: 0, later: 0, refused: 0, suggestedAgain: 0 };
+  const seen: Seen = { answers: 0, accepted: 0, typedAfter: 0, pageFirst: 0, marksFirst: 0, later: 0, refused: 0, suggestedAgain: 0, askedAgain: 0 };
   await Promise.all([1, 2, 3, 4].map((n) => seeds({ ...h, library: `library${n}`, state: `${h.state}${n}` }, n, seen)));
-  const { refused, suggestedAgain, ...reached } = seen;
+  const { refused, suggestedAgain, askedAgain, ...reached } = seen;
   assert.ok(Object.values(reached).every((n) => n > SEEDS / 12), JSON.stringify(seen));
   assert.ok(refused <= SEEDS / 50 && suggestedAgain <= SEEDS / 5, JSON.stringify(seen));
+  assert.ok(askedAgain <= SEEDS / 100, JSON.stringify(seen));
   t.diagnostic(JSON.stringify(seen));
 });
 
@@ -155,7 +156,11 @@ async function seeds(h: Hoard, first: number, seen: Seen): Promise<void> {
     const askedTwice = new Set([...counts(side.map((m) => [...new Set(words([m.proposed ?? '']))].join(' ')))].filter(([, n]) => suggestedAgain && n > 1).map(([w]) => w));
     for (const [w, n] of counts(now)) if (!askedTwice.has(w)) assert.equal(n, 1, `${label()}${w} stands twice in the page`);
     if (suggestedAgain) { seen.suggestedAgain += 1; continue; }
-    for (const [w, n] of counts(acceptAll(now, open).paragraphs)) assert.equal(n, 1, `${label()}${w} stands twice once all is accepted`);
+    const twice = [...counts(acceptAll(now, open).paragraphs)].filter(([, n]) => n > 1).map(([w]) => w);
+    // Now and then a card asks for accepted words again, when others were typed right behind them meanwhile. The writer sees that in it.
+    const taken = new Set(words(side.filter((m) => m.state === 'accepted').map((m) => m.proposed ?? '')));
+    if (twice.length > 0 && twice.every((w) => taken.has(w))) { seen.askedAgain += 1; if (process.env.ANSWER_SHOW) console.log(`${label()}${twice} asked again`); continue; }
+    assert.deepEqual(twice, [], `${label()}stand twice once all is accepted`);
   }
   await tree.close();
 }

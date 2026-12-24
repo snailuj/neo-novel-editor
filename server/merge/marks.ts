@@ -174,7 +174,7 @@ const wants = (m: Mark) => JSON.stringify([m.kind, m.anchor.exact, m.proposed?.t
  * never has two answers, or an answer and other words, for one mark.
  *
  * - An answer stands over a mark that waits. Of two answers accepted stands, for the page has
- *   the words by then; else the server's.
+ *   the words by then; of two accepted the one with the words the mark had; else the server's.
  * - A mark keeps the words it had where it was answered. What was asked for on the other side
  *   meanwhile, which the writer had not seen, becomes a mark of its own that waits.
  *
@@ -195,7 +195,10 @@ export function settleAnswers(sides: [Json, Json, Json], page: Buffer | null, { 
     // Only one side did anything to it, or it was answered before and either side may have opened it again.
     if (b !== undefined && (!waits(b) || sameValue(s, b) || sameValue(o, b))) continue;
     // Whose answer stands: `by` gave it, `other` is the mark on the other side.
-    const byServer = waits(o) || (!waits(s) && (s.state === 'accepted' || o.state !== 'accepted'));
+    const [yes, alsoYes] = [s.state === 'accepted', o.state === 'accepted'];
+    // Both accepted: the writer answered the words it had before, and the merge that closed it had others.
+    const byOffline = yes && alsoYes && b !== undefined && wants(o) === wants(b) && wants(s) !== wants(b);
+    const byServer = waits(o) || (!waits(s) && !byOffline && (yes || !alsoYes));
     const [by, other] = byServer ? [s, o] : [o, s];
     const old = b?.history ?? [];
     const gained = (m: Mark) => m.history.filter((e) => !old.some((x) => sameValue(x, e)));

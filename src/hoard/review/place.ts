@@ -27,7 +27,7 @@ const runsOn = (a: string, b: string) => /[\p{L}\p{M}\p{N}]['\u2019]?$/u.test(a)
 
 /** Whether a place cuts a word in two that the mark did not: the quote is then part of some longer word there. */
 export function cutsWord({ exact, prefix, suffix }: Anchor, text: string, { off, len }: Span): boolean {
-  if (exact === '') return false;
+  if (exact === '') return runsOn(text.slice(0, off), text.slice(off)) && !runsOn(prefix, suffix);
   return (runsOn(text.slice(0, off), exact) && !runsOn(prefix, exact)) || (runsOn(exact, text.slice(off + len)) && !runsOn(exact, suffix));
 }
 

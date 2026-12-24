@@ -81,6 +81,8 @@ test('Whole-Words: a quote that now runs into the middle of a word is not its pl
   assert.equal(placeFor(more, first('The tide came in at duskfall'), [more]), null);
   assert.deepEqual(placeFor(more, first('The tide came in at dusk, then rose'), [more]), { there: false, place: { pIdx: 0, off: 0, len: 24 } });
   assert.equal(placeFor(more, first('The tide came in at dusk and roses'), [more])?.there, false, 'nor are the new words there');
+  const added = suggest(page, 0, ' and rose', { off: 24, len: 0 });
+  assert.equal(placeFor(added, ['The tide came in at duskfall', 'Zed slept.'], [added]), null);
   const last = [...PAGE.slice(0, 6), 'he wrote it all down again'];
   const less = suggest(last, 6, 'he wrote');
   assert.equal(placeFor(less, [...PAGE.slice(0, 6), 'she wrote it all down again'], [less]), null);

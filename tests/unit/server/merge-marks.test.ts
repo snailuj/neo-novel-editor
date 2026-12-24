@@ -173,6 +173,23 @@ test('words typed inside a rewritten paragraph after it was accepted are asked f
   }
 });
 
+test('words asked of another paragraph after the answer stay there, without those that were answered', () => {
+  const mark = asked('m-merge-1', ' q1 q2');
+  const page = [para('Two is now. q1 q2', 'The end of it all.'), para('Two is now.', 'The end of it all.')];
+  const moved: Mark = { ...mark, kind: 'substitution', proposed: 'q1 q2 The very end of it all.', anchor: { exact: 'The end of it all.', prefix: 'Two is now. q1 q2\n', suffix: '', pIdx: 1, off: 0, commit: null } };
+  for (const [i, state] of (['accepted', 'rejected'] as const).entries()) {
+    const [first, later, ...rest] = answers(page[i], mark, moved, transition(mark, state, 'author', T(2)));
+    assert.deepEqual([first.state, first.proposed, rest], [state, ' q1 q2', []]);
+    assert.deepEqual([later.anchor.pIdx, later.anchor.exact, later.proposed], [1, 'The end of it all.', 'The very end of it all.'], state);
+  }
+});
+
+test('a suggestion accepted on a device keeps the words it had there, though the server closed it with fewer', () => {
+  const mark = asked('m-merge-1', ' q1 q2');
+  const [here, there] = [mark, { ...mark, proposed: ' q1' }].map((m) => transition(m, 'accepted', 'author', T(2)));
+  for (const [server, offline] of [[there, here], [here, there]]) assert.deepEqual(brief(answers(para('Two is now. q1 q2', 'End.'), mark, server, offline)), [['accepted', ' q1 q2']]);
+});
+
 test('of two answers to one suggestion accepted stands, and a comment opened again stays open', () => {
   const old = asked('m-merge-1', ' q1');
   const [yes, no] = (['accepted', 'rejected'] as const).map((state, i) => transition(old, state, 'author', T(2 + i)));

@@ -2,7 +2,7 @@
 // device while they accept or reject the suggestion at another, so by the time the answer
 // arrives the mark may hold words the writer never saw when they gave it.
 import { paragraphs, blocks, read, sameWords, Unkeepable, wordsOf, type Block } from './page.ts';
-import { fits, isBefore, quoteWords, wordsBeside, type Ask } from './pending.ts';
+import { fits, isBefore, quoteWords, runAt, wordsBeside, type Ask } from './pending.ts';
 import { suggestion, type Suggestion } from './html.ts';
 import { mergeWordLists } from './words.ts';
 
@@ -37,12 +37,19 @@ function since(list: readonly Block[], was: Ask, first: readonly string[], now: 
   const at = taken?.pIdx ?? place ?? (insertion ? besideWords(blockAt, was) : undefined) ?? -1;
   const block = blockAt.get(at);
   if (block === undefined) return undefined;
+  const asked = wordsOf(now.proposed ?? '');
+  // Asked of another paragraph by now, it stays there, without the words that were answered.
+  const other = fits(page, now)?.pIdx;
+  const [k, elsewhere] = [runAt(asked, first), other === undefined || other === at ? undefined : blockAt.get(other)];
+  if (elsewhere !== undefined && k !== -1) {
+    const rest = asked.toSpliced(k, first.length);
+    return suggestion(page, other!, elsewhere, now.anchor.exact === '' ? withWords(now, elsewhere.words, rest) : rest);
+  }
   // The paragraph without the first ask and with it.
   const quote = quoteWords(was.anchor.exact, block.words, first);
   const before = taken === undefined ? block.words : insertion ? taken.without : quote;
   const after = insertion ? withWords(was, before, first) : mergeWordLists(quote, before, first);
 
-  const asked = wordsOf(now.proposed ?? '');
   const on = (words: readonly string[]) => (now.anchor.exact === '' ? withWords(now, words, asked) : mergeWordLists(quoteWords(now.anchor.exact, words, asked), words, asked));
   // How the answer leaves the paragraph, as text and as words.
   const joins = accepted && taken === undefined;
