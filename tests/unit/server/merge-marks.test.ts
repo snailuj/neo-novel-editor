@@ -164,6 +164,15 @@ test('words added to a suggestion after it was answered become one of their own'
   for (const page of [para('Two is now.', 'End.'), para('Two is it.', 'End.')]) assert.deepEqual(brief(answers(page, whole[0], whole[1], done)), [['accepted', 'Two is it.'], ['open', ' q2']]);
 });
 
+test('words typed inside a rewritten paragraph after it was accepted are asked for once, with the page there first or not', () => {
+  const [old, taken, more] = ['Two was here.', 'So Two was here. Three and four.', 'So Two was here. Not three. Three and four.'];
+  const mark = asked('m-merge-1', taken, old);
+  const done = transition(mark, 'accepted', 'author', T(2));
+  for (const line of [old, taken]) {
+    assert.deepEqual(brief(answers(para(line, 'End.'), mark, { ...mark, proposed: more }, done)), [['accepted', taken], ['open', more]], line);
+  }
+});
+
 test('of two answers to one suggestion accepted stands, and a comment opened again stays open', () => {
   const old = asked('m-merge-1', ' q1');
   const [yes, no] = (['accepted', 'rejected'] as const).map((state, i) => transition(old, state, 'author', T(2 + i)));

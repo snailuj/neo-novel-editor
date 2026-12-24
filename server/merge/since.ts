@@ -48,7 +48,9 @@ function since(list: readonly Block[], was: Ask, first: readonly string[], now: 
   const joins = accepted && taken === undefined;
   const text = !joins ? page[at] : !insertion ? after.join(' ') : isBefore(was.anchor) ? `${was.proposed}${page[at]}` : `${page[at]}${was.proposed}`;
   const words = joins ? after : block.words;
-  const wanted = taken !== undefined && fits(page, now)?.pIdx === at ? on(words) : mergeWordLists(after, words, on(before));
+  // The later ask may have been made on the page with the first one in it already.
+  const madeOnIt = taken !== undefined && fits(page, now)?.pIdx === at && (now.anchor.exact === '' || now.anchor.exact === page[at]);
+  const wanted = madeOnIt ? on(words) : mergeWordLists(after, words, on(before));
   if (sameWords(words, wanted)) return null;
   return suggestion(page.map((t, i) => (i === at ? text : t)), at, { ...block, words: [...words] }, wanted) ?? null;
 }

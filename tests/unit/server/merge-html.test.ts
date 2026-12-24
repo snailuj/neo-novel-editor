@@ -244,6 +244,15 @@ test('words the device accepted itself go into the page with the save that has t
   assert.deepEqual(into('One is here.', 'Two.', 'Three is new and more', 'Four.'), [page(...lines), [' and more']]);
 });
 
+test('a rewritten paragraph that reached the page before its suggestion was closed is not asked for twice', () => {
+  const [old, taken] = ['Two was here.', 'So Two was here. Three and four.'];
+  const mark = run(page('One.', 'Two is here.'), page('One.', old), page('One.', taken))!.suggestions[0];
+  assert.equal(mark.kind, 'substitution');
+  const asked = { ...mark, id: 'm-1', proposed: taken };
+  const next = mergeHtml(Buffer.from(page('One.', taken)), Buffer.from(page('New.', 'One.', taken)), Buffer.from(page('One.', 'So Two was here. Not three. Three and four.')), [asked])!;
+  assert.deepEqual([next.bytes.toString(), next.suggestions, next.taken], [page('New.', 'One.', 'So Two was here. Not three. Three and four.'), [], ['m-1']]);
+});
+
 test('a line break between two words keeps them apart, however the suggestion came about', () => {
   const verse = (text: string, ...more: string[]) => page(text, ...more, 'End.');
   const typed = (server: string, sent: string, more: string) => {

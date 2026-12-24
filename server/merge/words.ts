@@ -11,8 +11,8 @@ const same = (a: readonly string[], b: readonly string[]) => a.length === b.leng
 /**
  * Both sides' changes. Where the two changed the same words the offline ones stand, for that
  * is what the writer is asked about, but for one thing: words the offline side only took out
- * stay when the server changed them. Words both put in at one place are both kept, and once
- * where one side's begin with the other's.
+ * stay when the server changed them. Words both put in at one place are both kept. Much the
+ * same words are the same ones, typed on or changed a little on one side, and stand once.
  */
 export function mergeWords(base: readonly string[], server: readonly Placed[], offline: readonly string[]): Placed[] {
   const serverWords = server.map((p) => p.word);
@@ -39,10 +39,11 @@ export function mergeWords(base: readonly string[], server: readonly Placed[], o
     if (mine.length === 0 || same(serverSaid, offlines)) out.push(...servers);
     else if (theirs.length === 0) put(offlines, servers[0]?.owner);
     else if (start === end) {
-      const [short, long] = serverSaid.length < offlines.length ? [serverSaid, offlines] : [offlines, serverSaid];
-      const begins = same(short, long.slice(0, short.length));
-      if (out[out.length - 1]?.lead) { put(offlines); out.push(...servers); } // they go on from the device's own
-      else { out.push(...servers); put(begins ? offlines.slice(serverSaid.length) : offlines); }
+      const kept = untouched(serverSaid.length, hunks(serverSaid, offlines, offlines));
+      const common = serverSaid.filter((_, k) => kept[k] !== -1);
+      if (common.length > 0 && common.length * 4 >= 3 * Math.min(serverSaid.length, offlines.length)) out.push(...mergeWords(common, servers, offlines));
+      else if (out[out.length - 1]?.lead) { put(offlines); out.push(...servers); } // they go on from the device's own
+      else { out.push(...servers); put(offlines); }
     } else if (mine.every((h) => h.items.length === 0)) out.push(...servers);
     else {
       put(offlines, servers[0]?.owner);
