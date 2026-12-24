@@ -20,6 +20,9 @@ export function textOf(html: string): string {
     });
 }
 
+/** The text of a paragraph's HTML for comparing two letter for letter: a line break in it counts, and a no-break space is a space. */
+export const letters = (html: string): string => textOf(html.replace(/<br\b[^>]*>/gi, '\n')).replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+
 /** Each <p>'s inner HTML, in order. */
 export function paragraphHtml(html: string): string[] {
   return [...html.matchAll(P)].map((m) => m[1]!);

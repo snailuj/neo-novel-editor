@@ -15,7 +15,7 @@ const KINDS: MarkKind[] = ['comment', 'highlight', 'insertion', 'deletion', 'sub
 const STATES: MarkState[] = ['open', 'flagged', 'accepted', 'rejected', 'resolved'];
 const ALLOWED: Record<'note' | 'suggestion', string[]> = {
   note: ['open>resolved', 'resolved>open'],
-  suggestion: ['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected', 'accepted>open'],
+  suggestion: ['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected', 'accepted>open', 'rejected>open'],
 };
 
 const made = (kind: MarkKind): Mark => newMark({

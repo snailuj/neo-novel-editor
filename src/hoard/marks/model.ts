@@ -1,14 +1,14 @@
 // A mark's life, as the roadmap's sheet 4 draws it. Comments and highlights close by
 // resolution and can be reopened. Suggestions (insertion, deletion, substitution) are
-// accepted, rejected or flagged, and a flagged one is then accepted or rejected. An
-// accepted one opens again when an undo takes its change out of the page. Stale
+// accepted, rejected or flagged, and a flagged one is then accepted or rejected. The
+// writer can open an answered one again. Stale
 // is not a state here: a mark whose quote is gone is drawn as stale while that lasts.
 // Every function returns a new mark and leaves the one it was given alone; ids and
 // times come from the caller, so this file reads no clock and makes no ids.
 import type { Mark, MarkAnchor, MarkEntry, MarkKind, MarkState, MarkWho } from '../../generated/hoard-marks-v1.js';
 
 const NOTE_LINES = new Set(['open>resolved', 'resolved>open']);
-const SUGGESTION_LINES = new Set(['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected', 'accepted>open']);
+const SUGGESTION_LINES = new Set(['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected', 'accepted>open', 'rejected>open']);
 
 export const isSuggestion = (kind: MarkKind): boolean => kind === 'insertion' || kind === 'deletion' || kind === 'substitution';
 
