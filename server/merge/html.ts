@@ -5,17 +5,20 @@
 // A paragraph only one side changed is as that side has it. Where both sides changed the same
 // one the server's stands, and the device's whole paragraph goes on a card: a suggestion
 // that would put it in place of the one on the page. Nothing is merged inside a paragraph, and
-// two paragraphs are the same only when they are the same letter for letter. So the page and
-// the cards hold every word of the device, each once.
+// two paragraphs are the same only when they are the same letter for letter, footnotes too. So
+// the page and the cards hold every word of the device, each once. Where both sides have the
+// same words in other formatting there is nothing to ask: the server's stands, and the report
+// has the device's.
 import { anchorAt, anchorPoint, CONTEXT, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import type { Mark, MarkSwap } from '../../src/generated/hoard-marks-v1.js';
 import { cellsOf, drop, isEmpty, joinCells, keyOf, sideOf, type Cells } from './cells.ts';
-import { blocks, paragraphs, read, textIn, Unkeepable, utf8, type Block } from './page.ts';
+import { blocks, lettersIn, onlyStyled, paragraphs, read, textIn, Unkeepable, utf8, type Block } from './page.ts';
 
 /** A card for the merged page, about its paragraph `pIdx`; it takes the place of the marks in `replaces`. */
 export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; swap: MarkSwap; replaces: string[] }
-export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[]; /** Paragraphs the offline side moved and the server changed, which stay where the server has them. */ moved: Moved[] }
+export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[]; /** Paragraphs the offline side moved and the server changed, which stay where the server has them. */ moved: Moved[]; /** Paragraphs both sides have in other formatting, which stay in the server's. */ restyled: Restyled[] }
 export interface Moved { pIdx: number; text: string }
+export interface Restyled { pIdx: number; offline: string }
 
 /** A card of the device's own that waits. */
 export type OpenCard = Pick<Mark, 'id' | 'anchor' | 'swap'>;
@@ -97,10 +100,22 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
     lo = hi;
   }
 
+  // The device's paragraphs that stand in the page in the server's formatting, by the server's block.
+  const restyled = new Map<Block, Block>();
+  const inFormatOf = (stands: Block | undefined, mine: Block, was: Block | undefined = stands) => {
+    if (was !== undefined && keyOf(was) === keyOf(mine)) return;
+    if (stands === undefined || was === undefined || !onlyStyled(was, mine)) throw new Unkeepable(); // a card could not show what differs
+    restyled.set(stands, mine);
+  };
+
   // Moved offline, and changed or moved on the server too: it stays where the server has it.
   const unmoved = new Set<number>(); // base blocks
+  const standsAt = (i: number) => {
+    const cell = ofServer.of[i];
+    return cell === null ? ofServer.same[i] : cell.movedTo ?? cell.side[0];
+  };
   const stay = (i: number, to: number) => {
-    sameMarkup(base[i], offline[to]);
+    inFormatOf(server[standsAt(i)], offline[to], base[i]);
     drop(ofOffline, to);
     unmoved.add(i);
     ofOffline.of[i] = null;
@@ -114,7 +129,12 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
       if (cell?.movedTo === undefined) continue;
       const theirs = ofServer.of[i]?.movedTo;
       if (!gone) stay(i, cell.movedTo);
-      else if (theirs !== undefined) { sameMarkup(server[theirs], offline[cell.movedTo]); drop(ofOffline, cell.movedTo); }
+      else if (theirs !== undefined) {
+        const now = offline[cell.movedTo];
+        if (keyOf(server[theirs]) === keyOf(base[i])) madeOf.set(theirs, [now]); // only the device changed how it looks
+        else inFormatOf(server[theirs], now, keyOf(now) === keyOf(base[i]) ? now : server[theirs]);
+        drop(ofOffline, cell.movedTo);
+      }
       else ofOffline.of[i] = { ...cell, movedTo: undefined }; // taken out on the server, it is put in anew
     }
   }
@@ -147,15 +167,17 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
   const insertsAt = (gap: number) => {
     const [theirs, mine] = [ofServer.inserts.get(gap), ofOffline.inserts.get(gap)];
     const [vs, os] = [theirs?.items ?? [], mine?.items ?? []];
-    // The same paragraph put in at the same place on both sides is one paragraph.
-    const left = new Map(vs.filter((v) => !movedThere.has(v)).map((v) => [v, keyOf(server[v])]));
-    const more = os.filter((o) => {
-      const v = movedHere.has(o) ? undefined : vs.find((i) => left.get(i) === keyOf(offline[o]));
-      if (v !== undefined) { left.delete(v); agreed.add(v); }
-      return v === undefined;
-    });
-    const inMarkup = new Map(vs.map((v) => [textIn(server[v]), keyOf(server[v])]));
-    if (more.some((o) => !isEmpty(offline[o]) && (inMarkup.get(textIn(offline[o])) ?? keyOf(offline[o])) !== keyOf(offline[o]))) throw new Unkeepable(); // the same words, in other markup
+    // The same paragraph put in at the same place on both sides is one paragraph, in other formatting too.
+    const left = new Set(vs.filter((v) => !movedThere.has(v)));
+    const unlike = (alike: (mine: Block, theirs: Block) => boolean) => (o: number) => {
+      const v = movedHere.has(o) ? undefined : vs.find((i) => left.has(i) && alike(offline[o], server[i]));
+      if (v === undefined) return true;
+      left.delete(v);
+      agreed.add(v);
+      inFormatOf(server[v], offline[o]);
+      return false;
+    };
+    const more = os.filter(unlike((a, b) => keyOf(a) === keyOf(b))).filter(unlike((a, b) => textIn(a) !== '' && textIn(a) === textIn(b)));
     const first = mine?.goesOn === true && theirs?.goesOn !== true && clean;
     if (first) putOffline(more);
     putServer(vs);
@@ -178,7 +200,7 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
     const now = theirsAt(vs);
     const [onPage, onCard] = [trim(now), trim(os.map((i) => offline[i]))];
     if (sameTexts(onPage, onCard)) {
-      onPage.forEach((b, k) => sameMarkup(b, onCard[k]));
+      onPage.forEach((b, k) => inFormatOf(b, onCard[k]));
       putServer(vs);
       settled.push(...mineHeld);
       continue;
@@ -209,18 +231,17 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
     if (k !== -1) card.replaces.push(loose.splice(k, 1)[0].id);
   }
 
-  const { page, starts } = made.length > 0 || moved.length > 0 ? paragraphs(merged) : { page: [], starts: [] };
+  const others = merged.flatMap((b, at) => (restyled.has(b) ? [{ at, offline: htmlOf(restyled.get(b)!) }] : []));
+  if (others.length !== restyled.size) throw new Unkeepable();
+
+  const { page, starts } = made.length > 0 || moved.length > 0 || others.length > 0 ? paragraphs(merged) : { page: [], starts: [] };
   return {
     bytes: Buffer.from(merged.map((b) => b.html).join(''), 'latin1'),
     suggestions: made.map((card) => suggestion(merged, page, starts, card)),
     settled,
     moved: moved.map((at) => ({ pIdx: starts[at], text: page[starts[at]] ?? '' })),
+    restyled: others.map(({ at, offline: html }) => ({ pIdx: starts[at], offline: html })),
   };
-}
-
-/** Of two paragraphs with the same text, a card could not show what differs. */
-function sameMarkup(a: Block, b: Block): void {
-  if (keyOf(a) !== keyOf(b)) throw new Unkeepable();
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -241,7 +262,7 @@ function around(page: readonly string[], pIdx: number, make: (near: readonly str
 const htmlOf = (b: Block) => utf8(keyOf(b));
 
 function suggestion(merged: readonly Block[], page: readonly string[], starts: readonly number[], { at, page: count, card, replaces }: Card): Suggestion {
-  const proposed = card.map(textIn).join('\n');
+  const proposed = card.map(lettersIn).join('\n');
   const swap: MarkSwap = { page: merged.slice(at, at + count).map(htmlOf), card: card.map(htmlOf) };
   if (count > 0) {
     const pIdx = starts[at];

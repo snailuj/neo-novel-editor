@@ -248,6 +248,18 @@ test('a move that a clash leaves out is in the report, once', async (t) => {
   await tree.close();
 });
 
+test('formatting that a clash leaves out is in the report, once, and the rest of the save goes in', async (t) => {
+  const h = tempHoard(t);
+  const { tree, v0 } = await twoSides(h, CH, base, base.replace('One.', '<b>One.</b>'));
+  const save = { ifMatch: v0, saveId: 'a', device: 'laptop' };
+  const sent = Buffer.from(offline.replace('One.', '<i>One.</i>'));
+  const r = await tree.put(CH, sent, save);
+  assert.equal(onDisk(h, CH), offline.replace('One.', '<b>One.</b>'));
+  assert.deepEqual(await tree.put(CH, sent, save), r);
+  assert.deepEqual(JSON.parse(onDisk(h, REPORT)).entries.map((e: { kept: unknown }) => e.kept), [[{ kind: 'formatting', pIdx: 0, offline: '<p><i>One.</i></p>' }]]);
+  await tree.close();
+});
+
 test('a clash that changes no words of the page is still in, and its id is remembered', async (t) => {
   const h = tempHoard(t);
   const { tree, v0 } = await twoSides(h);

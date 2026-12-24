@@ -170,15 +170,50 @@ test('a change both sides made alike needs no card', () => {
   assert.deepEqual(merge(base, with2(''), with2('').replace('Five', 'Five, offline')), [with2('').replace('Five', 'Five, offline')]);
 });
 
-test('a clashing change no card can carry refuses the merge: a heading, a list, an image, or the same words in other markup', () => {
+test('a clashing change no card can carry refuses the merge: a heading, a list, an image, or the same words around another image', () => {
   const page2 = `<h2>Title</h2>${base}<ul><li>x</li></ul>`;
   assert.equal(merge(page2, page2.replace('Title', 'Title, server'), page2.replace('Title', 'Title, offline')), null);
   assert.equal(merge(page2, page2.replace('x', 'x, server'), page2.replace('x', 'x, offline')), null);
-  assert.equal(merge(base, with2('<p><b>Two.</b></p>'), with2('<p><i>Two.</i></p>')), null);
+  assert.equal(merge(base, with2('<p>Two.<img src="a.png"></p>'), with2('<p>Two.<img src="b.png"></p>')), null);
+  assert.equal(merge(page2, page2.replace('Title', '<b>Title</b>'), page2.replace('Title', '<i>Title</i>')), null);
   assert.equal(merge(base, with2('<p>Two, server.</p>'), with2('<p><img src="a.png"></p>')), null);
-  assert.equal(merge(base, `${base}<p>Six.</p>`, `${base}<p><i>Six.</i></p>`), null, 'the same new words in other markup');
-  assert.equal(merge(base, with2('<p>Two, server.</p>'), page('One.', 'Three.', 'Four.', '<i>Two.</i>', 'Five.')), null, 'moved, in other markup');
   assert.equal(merge(page2, page2.replace('One', 'One, server'), page2.replace('Four', 'Four, offline').replace('x', 'y'))?.length, 1, 'clear of the server, all of these go in');
+});
+
+test('footnotes are part of a paragraph: where both sides changed them a card asks, and the rest goes in', () => {
+  const n = (text: string) => `Two.${note(text)}`;
+  const more = (html: string) => html.replace('Five.', 'Five, offline.');
+  const cards = (b: string, s: string, o: string) => { const r = run(b, s, more(o))!; return [r.bytes.toString() === more(s), r.restyled, r.suggestions.map((x) => [x.kind, x.pIdx, x.swap.page, x.swap.card])]; };
+  const at = (inner: string) => with2(`<p>${inner}</p>`);
+  const cases: [string, string, string, string][] = [
+    ['both add one', 'Two.', n('Server.'), n('Offline.')],
+    ['both change it', n('Was.'), n('Server.'), n('Offline.')],
+    ['one changes it, one takes it out', n('Was.'), n('Server.'), 'Two.'],
+    ['one changes the words, one the note', n('Was.'), `Two, server.${note('Was.')}`, n('Offline.')],
+  ];
+  for (const [name, b, s, o] of cases) assert.deepEqual(cards(at(b), at(s), at(o)), [true, [], [['substitution', 1, [`<p>${s}</p>`], [`<p>${o}</p>`]]]], name);
+  assert.deepEqual(cards(base, at(n('Both.')), at(n('Both.'))), [true, [], []]);
+  // The device types on in the note on its card.
+  const [sent, server] = [at(n('Offline.')), at(n('Server.'))];
+  const card = { id: 'm-1', ...run(base, server, sent)!.suggestions[0] };
+  assert.deepEqual(run(sent, server, at(n('Offline, more.')), [card])!.suggestions.map((x) => [x.swap.card, x.replaces]), [[[`<p>${n('Offline, more.')}</p>`], ['m-1']]]);
+  assert.deepEqual(run(base, page('One.', 'Two.', 'Three.', 'Four.', 'Five.', n('S')), page('One.', 'Two.', 'Three.', 'Four.', 'Five.', n('O')))!.bytes.toString(), page('One.', 'Two.', 'Three.', 'Four.', 'Five.', n('S'), n('O')), 'new paragraphs that differ in a note both go in');
+});
+
+test('the same words in other formatting stand as the server has them, the rest goes in, and the device\'s are handed on', () => {
+  const more = (html: string) => html.replace('Five.', 'Five, offline.');
+  const result = (b: string, s: string, o: string) => { const r = run(b, s, more(o))!; return [r.bytes.toString(), r.suggestions, r.restyled]; };
+  const [bold, italic] = ['<p><b>Two.</b></p>', '<p><i>Two.</i></p>'];
+  assert.deepEqual(result(base, with2(bold), with2(italic)), [more(with2(bold)), [], [{ pIdx: 1, offline: italic }]]);
+  assert.deepEqual(result(base, with2(bold), with2('<p class="poetry">Two.</p>')), [more(with2(bold)), [], [{ pIdx: 1, offline: '<p class="poetry">Two.</p>' }]]);
+  assert.deepEqual(result(base, with2(`<p>Two.</p>${bold}`), with2(`<p>Two.</p>${italic}`)), [more(with2(`<p>Two.</p>${bold}`)), [], [{ pIdx: 2, offline: italic }]], 'put in by both');
+  const down = (two: string) => page('One.', 'Three.', 'Four.', two, 'Five.');
+  assert.deepEqual(result(base, with2('<p>Two, server.</p>'), down('<i>Two.</i>')), [more(with2('<p>Two, server.</p>')), [], [{ pIdx: 1, offline: italic }]], 'moved on the device, changed on the server');
+  const last = (two: string) => page('One.', 'Three.', 'Four.', 'Five.', two);
+  assert.deepEqual(result(base, last('<b>Two.</b>'), down('<i>Two.</i>')), [more(last('<b>Two.</b>')), [], [{ pIdx: 4, offline: italic }]], 'moved by both');
+  assert.deepEqual(result(base, last('Two.'), down('<i>Two.</i>')), [more(last('<i>Two.</i>')), [], []], 'only the device changed how it looks');
+  assert.deepEqual(result(base, last('<b>Two.</b>'), down('Two.')), [more(last('<b>Two.</b>')), [], []], 'only the server did');
+  assert.deepEqual(result(base, with2(bold), base), [more(with2(bold)), [], []]);
 });
 
 test('a line break inside a paragraph is part of its words', () => {

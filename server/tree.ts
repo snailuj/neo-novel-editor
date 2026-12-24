@@ -304,7 +304,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         waiting = [...waiting.filter((id) => !replaced.has(id)), ...added.ids];
         kept = merged.suggestions.flatMap((s, i) => (added.made.includes(added.ids[i]) ? [{ kind: 'suggestion' as const, marks: marksPath, id: added.ids[i], pIdx: s.pIdx }] : []));
       }
-      kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })));
+      kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })), ...merged.restyled.map((x) => ({ kind: 'formatting' as const, ...x })));
     } else {
       const head = isMarksPath(p) ? await git.head() : null;
       const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: (sides) => settleAnswers(joinRepeats(sides), { head, at }) } : {};

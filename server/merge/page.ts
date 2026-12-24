@@ -1,7 +1,7 @@
 // A page as its merge sees it: the top-level blocks, the unit tools/git/neo-lines.js gives
 // git's merge driver, each with its words. The text is latin1, so every byte of a block comes
 // out as it went in.
-import { letters, paragraphTexts, textOf } from '../../src/hoard/html.ts';
+import { letters, lettersAndNotes, paragraphTexts, textOf } from '../../src/hoard/html.ts';
 
 const TAG = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi;
 const LINED = /^(?:p|div|h[1-6]|blockquote)$/i;
@@ -76,8 +76,12 @@ export function read(html: string): Block {
 /** Thrown where an offline change cannot be put in a suggestion. */
 export class Unkeepable extends Error {}
 
-/** A paragraph's text, to compare letter for letter. */
-export const textIn = (b: Block): string => letters(utf8(b.html).trim());
+/** A paragraph's text and footnotes, to compare letter for letter. */
+export const textIn = (b: Block): string => lettersAndNotes(utf8(b.html).trim());
+/** Its text alone, for a card's plain words. */
+export const lettersIn = (b: Block): string => letters(utf8(b.html).trim());
+/** Whether two paragraphs with the same text differ in formatting alone, and not in an image, say, that the text does not show. */
+export const onlyStyled = (a: Block, b: Block): boolean => a.plain && b.plain && a.hidden === b.hidden;
 
 /** The page's paragraphs as the window counts them, and where each block's start. */
 export function paragraphs(list: readonly Block[]): { page: string[]; starts: number[] } {
