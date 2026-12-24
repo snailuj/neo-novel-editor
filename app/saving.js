@@ -1322,7 +1322,8 @@ async function lookAtDisk(forUndo) {
         const code = storeErrorCode(err);
         // one that was on its way has no file after all: it is blank, and open for writing
         if (code === 'not_found' && chapterOnItsWay(bookId, chId)) fresh.push({ chId, st, before, disk: '' });
-        else if (code !== 'not_found' && code !== 'not_here') logChapterNotRead('refresh', bookId, chId, err);
+        else if (code === 'not_here') fresh.push({ chId, before, late: true });
+        else if (code !== 'not_found') logChapterNotRead('refresh', bookId, chId, err);
         continue;
       }
       if (!book || book.id !== bookId) return;
@@ -1442,12 +1443,20 @@ async function lookAtDisk(forUndo) {
     let adopted = 0;
     let conflicts = 0;
     const replaced = []; // page text a disk copy would otherwise have taken away
-    for (const { chId, st, before, disk } of fresh) {
+    for (const { chId, st, before, disk, late } of fresh) {
       if (!book.chapterOrder.includes(chId)) continue;
       // A save of ours crossed this read, so what came back can be older
       // than the page. Taking it put the old text back on the page, and the
       // next save made that stick. Look again next time.
       if (writing[chId] || savedHTML[chId] !== before) continue;
+      if (late) {
+        // its file went and is coming back with the other device's words: a blank page is no longer all there is
+        if (chapterUnloaded(bookId, chId) || chapterHTML[chId] !== before || wordsBeyond(before, '')) continue;
+        unloadedChapters.add(bookId + '/' + chId);
+        onItsWay.add(bookId + '/' + chId);
+        adopted++;
+        continue;
+      }
       if (typeof disk !== 'string') continue;
       if (chapterUnloaded(bookId, chId)) {
         // read at last: it loads, whatever the file holds (the page had nothing of its own)

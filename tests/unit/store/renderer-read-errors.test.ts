@@ -103,7 +103,7 @@ function windowFor(store: FsStore, bookId: string) {
     chapterName: (id: string) => `Chapter ${id}`,
     bookWordCount: () => 0, sprint: null, wordMode: 'book', refreshOpenAux: async () => {}, flushAux: none, flushStickiesSave: none, flushSidecars: none,
     bookMetaCache: { clear: none, set: none }, shelfExport: false, library: { shelves: [], hintShown: true }, libraryGeneration: 0, libraryWritesPending: 0, lastHereActivity: 0,
-    onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a !== b, mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
+    onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a.replace(/<p>|<br>|<\/p>/g, '') !== b.replace(/<p>|<br>|<\/p>/g, ''), mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
     undoStack: [], redoStack: [], undoAfresh() {}, undoTakesInList() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
     chapterTitles: {}, chapterKind: () => 'chapter',
     showWindowTitle: none, forgetSnapshots: none, forgetSpelling: none, applyBright: none, spEditorMode: none, migrateDarlingAnchors: none, reconcileMarks: none,
@@ -551,3 +551,23 @@ for (const way of ['opening the book', 'a look at the disk']) {
     });
   }
 }
+
+test('a chapter open here whose file went and comes back from the other device: a blank one is not here yet, one with words or typing keeps its page', async () => {
+  const h = library();
+  const book = await bookWith(h, { a: '<p>one</p>' }, ['a', 'blank', 'note', 'words', 'typed']);
+  const w = windowFor(h.store, book.id);
+  await w.open({ a: '<p>one</p>', blank: '<p><br></p>', note: '<p><span class="fn" data-note="mine"></span></p>', words: '<p>mine</p>', typed: '' });
+  w.run('chapterHTML.typed = "<p>not saved yet</p>"');
+  w.neo.readChapter = async (b: string, c: string) => {
+    if (c !== 'a') throw new Error("Error invoking remote method 'chapter:read': StoreError: [store:not_here] its file has not arrived yet");
+    return h.store.readChapter(b, c);
+  };
+  await w.run('refreshFromDisk()');
+  assert.deepEqual(w.plain(`['blank', 'note', 'words', 'typed'].filter((c) => chapterOnItsWay(${JSON.stringify(book.id)}, c))`), ['blank']);
+  assert.deepEqual(w.plain('[chapterHTML.note, chapterHTML.words, chapterHTML.typed].map((x) => /mine|not saved/.test(x))'), [true, true, true]);
+  assert.deepEqual([w.writes.length, w.logged], [0, []]);
+  fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'blank.html'), '<p>written there</p>');
+  w.neo.readChapter = (b: string, c: string) => h.store.readChapter(b, c).catch(overIpc('chapter:read'));
+  await w.run('refreshFromDisk()');
+  assert.deepEqual(w.plain(`[chapterHTML.blank, chapterUnloaded(${JSON.stringify(book.id)}, 'blank')]`), ['<p>written there</p>', false]);
+});
