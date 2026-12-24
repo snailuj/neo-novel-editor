@@ -166,6 +166,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     const closed = mark.state !== 'open' && mark.state !== 'flagged';
     root.classList.toggle('stale', stale);
     root.classList.toggle('resolved', closed);
+    root.classList.toggle('waiting', isSuggestion(mark.kind) && !closed);
     root.append(el('div', 's-ch hoard-quote', `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : mark.state === 'flagged' ? ' · flagged' : ''}`));
     const thread = el('div', 'hoard-thread');
     for (const entry of mark.thread) {

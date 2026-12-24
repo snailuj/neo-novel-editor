@@ -71,6 +71,7 @@ test('a suggestion that arrives while the book is open is shown, accepted, undon
     await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, long), added, gone);
     await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
     await expect(card('m-sub1')).toContainText(long);
+    await expect(card('m-sub1').locator('.hoard-quote')).toHaveCSS('text-transform', 'none');
 
     // no hovering: a waiting suggestion shows its buttons
     await expect(card('m-sub1').locator('.s-actions')).toHaveCSS('opacity', '1');
