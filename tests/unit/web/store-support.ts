@@ -1,5 +1,8 @@
 // Shared by the browser store's tests: the real server on a temp hoard, a network that can be
 // cut or lose answers after the server has acted, and a browser's storage held in memory.
+import { createServerFiles } from '../../../src/web/files.ts';
+import { createUnsent } from '../../../src/web/unsent.ts';
+import { createWrites, type Notice, type PageState } from '../../../src/web/writes.ts';
 import { startServer, tempHoard, type Client } from '../server/support.ts';
 
 interface Cleanup { after(fn: () => void): void }
@@ -114,4 +117,13 @@ export function memoryStorage(): MemoryStorage {
     get length() { return map.size; },
     dump: () => Object.fromEntries(map),
   };
+}
+
+/** One load of the page: its own index and cache, over the storage a browser keeps between loads. */
+export function load(server: TestServer, { storage = memoryStorage(), network = net(), session = 'one', page }: { storage?: MemoryStorage; network?: Net; session?: string; page?: PageState } = {}) {
+  const files = createServerFiles({ url: server.url, device: `browser-${session}`, fetch: network.fetch });
+  const unsent = createUnsent(storage, { session });
+  const notices: Notice[] = [];
+  const writes = createWrites({ files, unsent, session, notify: (notice) => notices.push(notice), page });
+  return { files, unsent, writes, notices, net: network, storage };
 }

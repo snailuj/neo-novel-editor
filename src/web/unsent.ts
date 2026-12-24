@@ -29,6 +29,8 @@ export interface Unsent {
   confirm(path: string, upto: number, words: string): void;
   /** This revision is dealt with, and the older ones from the same page load with it. */
   drop(entry: Entry): void;
+  /** Whether this revision is in the browser's storage, and so outlives the page. */
+  stored(entry: Entry): boolean;
   hasUnstored(): boolean;
 }
 
@@ -92,7 +94,7 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
       const replaced = [...all()].filter(([, old]) => old.path === path && (old.by === session || old.words === words || old.words === base));
       const sent = [...new Set(replaced.flatMap(([, old]) => old.sent))].slice(-SENT_KEPT);
       // built on words still waiting: the server never confirmed those, so their base stands
-      const built = replaced.find(([, old]) => old.words === base && old.words !== words);
+      const built = replaced.find(([, old]) => old.words === base);
       n += 1;
       const entry: Entry = { kind, path, words, base: built ? built[1].base : base, at: clock(), by: session, n, sent };
       const durable = put(entry);
@@ -121,6 +123,7 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
       for (const [, same] of all()) if (same.path === path && same.words === words) drop(same);
     },
     drop,
+    stored: (entry) => !held.has(keyOf(entry)),
     hasUnstored: () => held.size > 0,
   };
 }

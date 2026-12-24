@@ -16,6 +16,7 @@ test('words added stay in the browser until the server is said to hold them, and
   const storage = memoryStorage();
   const kept = page(storage, 'one').add({ kind: 'chapter', path: PATH, words: '<p>grey water</p>', base: '<p>grey</p>' });
   assert.equal(kept.durable, true);
+  assert.equal(page(storage, 'one').stored(kept.entry), true);
   assert.deepEqual(page(storage, 'two').list().map(({ kind, path, words, base }) => ({ kind, path, words, base })), [
     { kind: 'chapter', path: PATH, words: '<p>grey water</p>', base: '<p>grey</p>' },
   ]);
@@ -50,7 +51,7 @@ test('words built on unsent words are measured against what the server was last 
   const two = page(storage, 'two', 2000);
   assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'ebb, flow, slack', base: 'ebb and flow' }).entry.base, 'held by the server');
   assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'all new', base: 'another device wrote this' }).entry.base, 'another device wrote this');
-  assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'all new', base: 'all new' }).entry.base, 'all new');
+  assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'all new', base: 'all new' }).entry.base, 'another device wrote this', 'naming waiting words as the base does not confirm them');
 });
 
 test('confirming takes away the confirmed revision and older, and any copy of the same words, never newer ones', () => {
@@ -99,6 +100,7 @@ test('words the storage refuses are still held while the page is open and are sa
   storage.full = true;
   const kept = one.add({ kind: 'chapter', path: PATH, words: 'stored and more', base: '' });
   assert.equal(kept.durable, false);
+  assert.equal(one.stored(kept.entry), false);
   assert.equal(one.hasUnstored(), true);
   assert.deepEqual(words(one.list(PATH)), ['stored and more']);
   assert.deepEqual(words(page(storage, 'two').list(PATH)), ['stored'], 'what was stored before stays');
