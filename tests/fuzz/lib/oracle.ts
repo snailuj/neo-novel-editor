@@ -101,6 +101,16 @@ export function copyWords(ledger: Ledger, words: Iterable<string>): void {
   for (const word of words) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + 1);
 }
 
+/** A writer puts a chapter back with `text`, whose words may stand in the book's other chapters too, `elsewhere`: the one more this makes of each is the writer's doing, and nothing beyond that. */
+export function putBackBeside(ledger: Ledger, text: string, elsewhere: string): void {
+  const others = counted(elsewhere);
+  for (const [word, n] of counted(text)) {
+    const [there, copies] = [others.get(word) ?? 0, ledger.copies.get(word) ?? 0];
+    const beyond = there ? Math.min(n, there + n - 1 - copies) : 0;
+    if (beyond > 0) ledger.copies.set(word, copies + beyond);
+  }
+}
+
 /**
  * Every device has seen every write, and `server` is what stands. A word that was taken out more
  * than once is out as if once, so putting it back once owes it again. A copy that no longer

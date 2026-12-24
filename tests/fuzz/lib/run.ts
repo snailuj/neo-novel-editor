@@ -1,7 +1,7 @@
 // One history under way: its world, its ledger and its step list, and the moves the steps are
 // made of. Each step writes itself into the list, then acts, so the list names what failed.
 import path from 'node:path';
-import { BOOKS, chapterIn, isBookJson, readText, rebuiltBook, writesFor } from './books.ts';
+import { BOOKS, chapterIn, isBookJson, parseBook, readText, rebuiltBook, writesFor } from './books.ts';
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
@@ -10,7 +10,7 @@ import { rests, sending } from './heard.ts';
 import { newLimits, writtenIn, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
-import { newLedger, note, wordsIn, type Counts, type Ledger } from './oracle.ts';
+import { newLedger, note, putBackBeside, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
 import type { Seen } from './violations.ts';
 import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
@@ -110,11 +110,20 @@ export const mintFor = (run: Run, who: string): Mint => () => `w${who}${++run.wo
 
 export type Plan = (before: string | null, mint: Mint) => Edit;
 
+/** The text of the chapters beside this one that the list on the same disk names. */
+function otherChapters(file: string, p: string): string {
+  const id = chapterIn(p)?.id;
+  if (id === undefined) return '';
+  const order = parseBook(readText(path.join(path.dirname(path.dirname(file)), 'book.json')))?.chapterOrder ?? [];
+  return order.filter((c) => c !== id).map((c) => readText(path.join(path.dirname(file), `${c}.html`)) ?? '').join('\n');
+}
+
 /** Plans one change of the file `p` at `file` and records its words; `said` is its name and the words it added. */
 function planned(run: Run, file: string, p: string, who: string, plan: Plan): { said: string; writes: (() => void)[] } {
   const before = readText(file) ?? (isBookJson(p) ? rebuiltBook(file) : null);
   const made = plan(before, mintFor(run, who));
   if (made.after === null && isBookJson(p)) throw new Error(`harness: no step deletes ${p}`);
+  if (made.back && made.after !== null) putBackBeside(run.ledger, made.after, otherChapters(file, p));
   note(run.ledger, p, before, made.after, who, made.back);
   if (made.after === null && chapterIn(p)) run.removed.set(p, before!);
   if (made.back || made.after !== before) wrote(run.gone, p, who, made.after === null ? 'delete' : 'edit');

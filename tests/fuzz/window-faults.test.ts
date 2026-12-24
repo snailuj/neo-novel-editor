@@ -12,7 +12,7 @@ import { wordsIn } from './lib/oracle.ts';
 import { clean, fails, limited, played, type Script } from './lib/play.ts';
 import { changeOn, detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
 import { rest, settle } from './lib/settle.ts';
-import { addChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
+import { addChapter, deleteChapter as deleteOn, restoreChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
 import { closes } from './lib/window-leave.ts';
 import { sidePath, type SideName } from './lib/window-sides.ts';
@@ -229,6 +229,36 @@ test('a word doubled in a chapter that was split fails when the other device wro
       await plants(w.run, p, word);
     } }));
     assert.deepEqual(out.limits, []);
+  }
+});
+
+/** A splits its last chapter, over a change of B's it has not heard of or over none; once all have met it deletes a chapter that has the word that went, and puts it back, once or again: the old one, or with none doubled the new one. */
+const putsBackSplit = ({ doubles, times = 1 }: { doubles: boolean; times?: number }, then: (w: Win, word: string) => Promise<unknown> = async () => {}): Script => story({ theirs: doubles ? typesIn(-1) : undefined, pulled: false, mine: async (w) => {
+  const { run } = w;
+  const { A } = run.world.devices;
+  const [old, word] = [pages(w).at(-1)!, wordOf(w, -1)];
+  const p = chapterPath('book-a', await splits(w));
+  await settle(run);
+  assert.equal(readText(fileOf(A, old))!.includes(word), doubles, 'whether it stands in the old chapter too');
+  const goes = doubles ? old : p;
+  for (let n = 0; n < times; n += 1) {
+    await deleteOn(run, A, goes);
+    await settle(run);
+    await restoreChapter(run, A, goes, 'same');
+    await settle(run);
+  }
+  assert.ok(readText(fileOf(A, goes))!.includes(word), 'it is back');
+  await then(reopen(run, A, 'book-a')!, word);
+} });
+test('a chapter whose words a known limit left in another too is deleted and put back: each stands there once more, however often it is done', limit, async () => {
+  for (const times of [1, 2]) await limited(SPLIT, putsBackSplit({ doubles: true, times }));
+});
+test('and no more than that: a third copy fails, and so does a second of a word that stood nowhere else when it was put back', limit, async () => {
+  for (const [doubles, times] of [[true, 1], [true, 2], [false, 1]] as const) {
+    let word = '';
+    const out = await doubled(() => word, putsBackSplit({ doubles, times }, async (w, x) => { word = x; await plants(w.run, pages(w)[0], x); }));
+    assert.deepEqual(out.limits, doubles ? [SPLIT] : []);
+    assert.equal(out.said.match(/Doubled-Words step/g)!.length, 1);
   }
 });
 
