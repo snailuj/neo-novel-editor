@@ -127,6 +127,17 @@ test('typing on after a clash changes the words on the device\'s own card, and s
   assert.deepEqual(next(with2('<p>Two, offline. More.</p>'), sent), [with2('<p>Two, offline. More.</p>'), [], []], 'accepted, the page has it');
 });
 
+test('typing on in some of the paragraphs of a card, on what the other device cut, stays on that card', () => {
+  const was = page('One.', 'Two.', 'Three.', 'Four.', 'Five.');
+  const server = page('One.', 'Five.');
+  const sent = page('One.', 'Two, mine.', 'Three.', 'Four, mine.', 'Five.');
+  const cards = run(was, server, sent)!.suggestions.map((x, i) => ({ id: `m-${i + 1}`, ...x }));
+  const shown = (r: ReturnType<typeof run>) => r!.suggestions.map((x) => [x.swap.card.map(letters), x.replaces]);
+  assert.deepEqual(cards.map((x) => x.swap.card.map(letters)), [['Two, mine.'], ['Four, mine.']], 'Three is cut, and is on no card');
+  const next = run(sent, server, sent.replace('Two, mine.', 'Two, mine. More.').replace('Four, mine.', 'Four, mine. More.'), cards);
+  assert.deepEqual(shown(next), [[['Two, mine. More.'], ['m-1']], [['Four, mine. More.'], ['m-2']]]);
+});
+
 test('a card with several paragraphs is replaced only by all of them', () => {
   const was = page('One.', 'He came in and he sat down.', 'Three.');
   const server = page('One.', 'He came in, wet, and he sat down.', 'Three.');

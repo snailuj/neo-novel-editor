@@ -135,6 +135,7 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
 
   const merged: Block[] = [];
   const made: Card[] = [];
+  let madeTo = -1; // the last base block of the last card
   const settled: string[] = [];
   const moved: number[] = [];
   const putServer = (list: readonly number[]) => { merged.push(...theirsAt(list)); };
@@ -186,8 +187,9 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
     const last = made[made.length - 1];
     if (onPage.length === 0) {
       putServer(vs);
-      // Paragraphs in a row that the server took out are one card.
-      if (last?.page === 0 && last.at === merged.length) { last.card.push(...onCard); last.replaces.push(...mineHeld); } else made.push({ at: merged.length, page: 0, card: [...onCard], replaces: mineHeld });
+      // Paragraphs in a row that the server took out are one card; `holding` looks for a card's paragraphs in a row.
+      if (last?.page === 0 && last.at === merged.length && madeTo === lo - 1) { last.card.push(...onCard); last.replaces.push(...mineHeld); } else made.push({ at: merged.length, page: 0, card: [...onCard], replaces: mineHeld });
+      madeTo = hi;
       continue;
     }
     made.push({ at: merged.length + now.indexOf(onPage[0]), page: onPage.length, card: [...onCard], replaces: mineHeld });
