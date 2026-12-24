@@ -6,6 +6,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { tempHoard, type Hoard } from './hoard.ts';
 import { startServer } from './support.ts';
 
@@ -105,6 +106,37 @@ test('every file answer is to be checked again, and one the phone already holds 
   writeFileSync(path.join(folder, 'a.js'), 'rebuilt');
   const restarted = await startServer(t, tempHoard(t), { web: folder });
   assert.notEqual(await tagOf('/a.js', restarted.client), tag);
+});
+
+test('text over 1 KB goes gzipped to a client that takes gzip, and everything else goes as it is', async (t) => {
+  const h = tempHoard(t);
+  const long = 'the same line again\n'.repeat(200);
+  const folder = build(h, { ...PAGES, 'long.js': long, 'at.js': 'x'.repeat(1024), 'over.js': 'x'.repeat(1025), 'long.png': long });
+  const { client } = await startServer(t, h, { web: folder });
+  const get = (url: string, accept?: string, more: Record<string, string> = {}, method = 'GET') =>
+    client.call(method, url, { headers: { ...(accept === undefined ? {} : { 'Accept-Encoding': accept }), ...more } });
+  const seen = (r: Awaited<ReturnType<typeof get>>) => [r.status, r.headers['content-encoding'], r.headers.vary, r.headers['content-length']];
+
+  const plain = await get('/long.js');
+  assert.deepEqual([...seen(plain), plain.body.toString()], [200, undefined, 'Accept-Encoding', String(long.length), long]);
+  for (const accept of ['gzip', 'br, gzip', 'GZIP;q=0.5']) {
+    const r = await get('/long.js', accept);
+    assert.deepEqual([accept, ...seen(r), gunzipSync(r.body).toString()], [accept, 200, 'gzip', 'Accept-Encoding', String(r.body.length), long]);
+    assert.ok(r.body.length < long.length / 4);
+  }
+  for (const accept of ['br', 'gzip;q=0', 'identity', 'x-gzip-not']) assert.equal((await get('/long.js', accept)).headers['content-encoding'], undefined, accept);
+  assert.equal((await get('/at.js', 'gzip')).headers['content-encoding'], undefined);
+  assert.equal((await get('/over.js', 'gzip')).headers['content-encoding'], 'gzip');
+  assert.deepEqual(seen(await get('/long.png', 'gzip')), [200, undefined, undefined, String(long.length)]);
+
+  const zipped = await get('/long.js', 'gzip');
+  assert.notEqual(zipped.headers.etag, plain.headers.etag);
+  assert.deepEqual(seen(await get('/long.js', 'gzip', {}, 'HEAD')), seen(zipped));
+  assert.equal((await get('/long.js', 'gzip', { 'If-None-Match': String(zipped.headers.etag) })).status, 304);
+  assert.equal((await get('/long.js', 'gzip', { 'If-None-Match': String(plain.headers.etag) })).status, 200);
+  // compressed once and kept: the copy does not follow a change on disk
+  writeFileSync(path.join(folder, 'long.js'), 'other\n'.repeat(500));
+  assert.deepEqual((await get('/long.js', 'gzip')).body, zipped.body);
 });
 
 const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));

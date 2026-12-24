@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { ApiError } from './errors.ts';
 import type { Reply } from './http.ts';
 import type { Log } from './log.ts';
@@ -14,7 +16,12 @@ export interface Web {
   answer(method: string, pathname: string, headers: IncomingHttpHeaders): Promise<Reply>;
 }
 
-interface Entry { file: string; type: string; tag: string }
+/** `zipped` is made on the first request that takes it, so the dictionaries do not slow the start. */
+interface Entry { file: string; type: string; tag: string; zips: boolean; zipped?: Promise<Buffer> }
+
+const compress = promisify(gzip);
+/** Types that are text end in `charset=utf-8`; the rest are packed already or not worth it. */
+const worthZipping = (type: string, size: number) => type.endsWith('charset=utf-8') && size > 1024;
 
 /** `no-cache`: the phone asks about every file each time, and the ETag makes asking cheap. */
 const ALWAYS = { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
@@ -39,8 +46,9 @@ async function indexFolder(folder: string): Promise<Map<string, Entry>> {
     if (!item.isFile()) continue;
     const file = path.join(item.parentPath, item.name);
     const url = `/${path.relative(folder, file).split(path.sep).join('/')}`;
-    const tag = createHash('sha1').update(await readFile(file)).digest('hex');
-    index.set(url, { file, type: TYPES[path.extname(item.name).toLowerCase()] ?? 'application/octet-stream', tag });
+    const type = TYPES[path.extname(item.name).toLowerCase()] ?? 'application/octet-stream';
+    const bytes = await readFile(file);
+    index.set(url, { file, type, tag: createHash('sha1').update(bytes).digest('hex'), zips: worthZipping(type, bytes.length) });
   }
   return index;
 }
@@ -60,11 +68,29 @@ function holds(header: string | undefined, etag: string): boolean {
   return (header ?? '').split(',').some((tag) => tag.trim().replace(/^W\//, '') === etag);
 }
 
+function takesGzip(header: string | string[] | undefined): boolean {
+  const offer = String(header ?? '').toLowerCase().split(',').map((part) => part.trim().split(/\s*;\s*/)).find(([name]) => name === 'gzip');
+  return offer !== undefined && !/^q=0(\.0*)?$/.test(offer[1] ?? '');
+}
+
+/** The gzipped file, kept for the next request. A failure is passed on and not kept. */
+function zippedBytes(entry: Entry): Promise<Buffer> {
+  entry.zipped ??= readFile(entry.file).then((bytes) => compress(bytes)).catch((e: unknown) => {
+    entry.zipped = undefined;
+    throw e;
+  });
+  return entry.zipped;
+}
+
 async function fileReply(entry: Entry, headers: IncomingHttpHeaders): Promise<Reply> {
-  const etag = `"${entry.tag}"`;
+  const zip = entry.zips && takesGzip(headers['accept-encoding']);
+  // the two forms are different bytes, so each has an ETag of its own
+  const etag = `"${entry.tag}${zip ? '-gz' : ''}"`;
   const out: Record<string, string> = { ...ALWAYS, 'Content-Type': entry.type, ETag: etag };
+  if (entry.zips) out.Vary = 'Accept-Encoding';
   if (holds(headers['if-none-match'], etag)) return { status: 304, headers: out };
-  return { status: 200, bytes: await readFile(entry.file), headers: out };
+  if (!zip) return { status: 200, bytes: await readFile(entry.file), headers: out };
+  return { status: 200, bytes: await zippedBytes(entry), headers: { ...out, 'Content-Encoding': 'gzip' } };
 }
 
 export async function openWeb(folder: string, log: Log): Promise<Web> {
