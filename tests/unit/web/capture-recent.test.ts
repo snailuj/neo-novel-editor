@@ -32,10 +32,11 @@ test('each capture shows its title, what is left of it, and how much is ticked',
 
 test('it lists at most the 20 pages of the inbox that changed last, and nothing from anywhere else', async (t) => {
   const at = await shop(t);
+  for (let i = 1; i <= 23; i++) await at.client.put(`inbox/N${i}.html`, page(`N${i}`, false), NEW);
+  // last, so that only the rule keeps them out
   await at.client.put('lore/Fox.html', page('Fox', false), NEW);
   await at.client.put('inbox/old/Deep.html', page('Deep', false), NEW);
   await at.client.put('inbox/voice.md', 'words', NEW);
-  for (let i = 1; i <= 23; i++) await at.client.put(`inbox/N${i}.html`, page(`N${i}`, false), NEW);
   const p = phone(at.url, t);
   await p.desk.refresh();
   assert.deepEqual(p.desk.rows().map((r) => r.title), Array.from({ length: 20 }, (_, i) => `N${23 - i}`));
