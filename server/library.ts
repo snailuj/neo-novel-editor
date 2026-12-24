@@ -12,6 +12,7 @@ import { openTree, type Tree } from './tree.ts';
 export interface LibraryOptions {
   repo: string; library: string; state: string; log: Log;
   author: Identity | null;
+  librarian: Identity;
   idleSeconds: number;
   syncSeconds: number;
   /** Timers for the idle commit and the sync; a test passes a fake. */
@@ -33,7 +34,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   // The history needs the tree's exclusive and the tree needs the history's wrote; each reaches the other late.
   const late: { tree?: Tree; sync?: Sync } = {};
   const history = await openHistory({
-    repo: options.repo, library: options.library, state: options.state, author: options.author,
+    repo: options.repo, library: options.library, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),

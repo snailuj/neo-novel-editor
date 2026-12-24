@@ -120,7 +120,15 @@ export function createSyncedStore(local: LibraryStore, sync: Sync): SyncedStore 
     trashBook: (bookId, mover) => onBook(bookId, () => local.trashBook(bookId, mover)),
 
     chapterStamps: (bookId) => local.chapterStamps(bookId),
-    readChapter: (bookId, chapterId) => local.readChapter(bookId, chapterId),
+    // a chapter whose list came first is not blank, and nobody may write in it as if it were
+    readChapter: async (bookId, chapterId) => {
+      try { return await local.readChapter(bookId, chapterId); } catch (err) {
+        if (!(err instanceof StoreError) || err.code !== 'not_found') throw err;
+        const at = `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC');
+        if (await sync.onItsWay(at)) throw new StoreError('not_here', `${at}: its file has not arrived yet`, { cause: err });
+        return local.readChapter(bookId, chapterId); // it may have come since
+      }
+    },
     // a chapter's save removes the Unsaved/ copy of its words; the server keeps that copy until it has the chapter
     writeChapter: (bookId, chapterId, html, expected) => sync.write(book(bookId), () => local.writeChapter(bookId, chapterId, html, expected), { folder: 'Unsaved', heldBy: `${libName(bookId)}/chapters/${libName(chapterId)}.html`.normalize('NFC') }),
     // words a refused save left only in the window: they go up too, so they outlast this device

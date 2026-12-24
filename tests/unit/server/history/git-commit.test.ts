@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { commitAll } from '../../../../server/history/commit.ts';
+import { commitAll, SUBJECTS, whoFor, type Reason } from '../../../../server/history/commit.ts';
 import { GitError } from '../../../../server/history/runner.ts';
 import { isolateGitConfig, log, tempDir, tempLibrary } from './git-support.ts';
 
@@ -218,4 +218,10 @@ test('a revert stopped in a library that is its own repository is still committe
   write('wiki/a.html', '<p>Settled.</p>');
   assert.equal((await save())?.files, 1);
   assert.equal((await git.run(library, ['status', '--porcelain'])).stdout, '');
+});
+
+test('a subject starts `librarian:` exactly when the commit is the librarian\'s', () => {
+  const reasons = Object.keys(SUBJECTS) as Reason[];
+  assert.ok(reasons.some((r) => whoFor(r) === 'librarian') && reasons.some((r) => whoFor(r) === 'author'));
+  for (const r of reasons) assert.equal(/^librarian: \S/.test(SUBJECTS[r]), whoFor(r) === 'librarian', r);
 });

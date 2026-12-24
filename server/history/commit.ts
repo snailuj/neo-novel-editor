@@ -32,7 +32,8 @@ export type Reason =
   | 'page-before'
   | 'page-rename';
 
-const SUBJECTS: Record<Reason, string> = {
+/** The librarian's subjects start `librarian:`, and no other does: hoard tells whose lines a commit wrote by it. */
+export const SUBJECTS: Record<Reason, string> = {
   start: 'Library history starts',
   idle: 'Writing, after a pause',
   'chapter-switch': 'Writing, on moving to another chapter',
@@ -41,9 +42,9 @@ const SUBJECTS: Record<Reason, string> = {
   recovered: 'Writing found uncommitted at start',
   sync: 'Writing, before a sync with the remote',
   'librarian-before': 'Writing, before a librarian edit',
-  'librarian-after': 'Librarian edit',
+  'librarian-after': 'librarian: edit',
   'import-author': 'Pages imported to the wiki: quotations and code, as the author\'s',
-  import: 'Pages imported to the wiki',
+  import: 'librarian: pages imported to the wiki',
   'page-before': 'Writing, before a page rename',
   'page-rename': 'Page renamed, and the links to it rewritten',
 };

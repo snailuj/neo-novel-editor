@@ -1,4 +1,4 @@
-// Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address>`.
+// Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address> --librarian "Name <email>"`.
 import path from 'node:path';
 import { parseConfig } from './config.ts';
 import { openHoardTools } from './hoard.ts';
@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const config = await parseConfig(process.argv.slice(2), process.env);
   const library = await openLibrary({
     repo: config.repo, library: config.library, state: config.state, log,
-    author: config.author, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds,
+    author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds,
   });
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });

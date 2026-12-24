@@ -11,7 +11,7 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
-import { DEFAULT_LIBRARIAN, type Paired } from './history/layer.ts';
+import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
@@ -29,6 +29,8 @@ export interface HistoryOptions {
   state: string;
   /** The commit author; null takes the clone's git config, and a missing identity fails the start. */
   author: Identity | null;
+  /** Who the librarian's commits are by, and whose lines blame gives to the librarian. */
+  librarian: Identity;
   idleMs: number;
   log: Log;
   /** The tree's exclusive: runs a job with every write and read held. */
@@ -180,6 +182,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   if (ours) await rm(pullMarker, { force: true });
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
+  // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
+  if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
   const gate = new Gate({ library: () => repo.library, log: gitLog });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
@@ -212,7 +216,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
       const made = await commitAll(git, repo, {
-        who: edit?.who ?? whoFor(reason), reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
+        who: edit?.who ?? whoFor(reason), reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
         exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
@@ -260,12 +264,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       checkpoints.now(reason);
     }, wait);
   }
-  log('info', 'history.open', { top: repo.top, prefix: repo.prefix, author: identity.email, idleMs: options.idleMs, head: last });
+  log('info', 'history.open', { top: repo.top, prefix: repo.prefix, author: identity.email, librarian: options.librarian.email, idleMs: options.idleMs, head: last });
 
   // Blame reads a paragraph per line; a global attributes file names paths from the clone's top.
   const attributesFile = path.join(options.state, 'blame-attributes');
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
-  const blameOptions = { librarian: DEFAULT_LIBRARIAN, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
+  const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
   async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
@@ -350,7 +354,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         names = [];
       };
       for (const line of stdout.split('\n')) {
-        if (line.startsWith('@@')) { flush(); byAuthor = line.slice(2).trim() !== DEFAULT_LIBRARIAN.email; continue; }
+        if (line.startsWith('@@')) { flush(); byAuthor = line.slice(2).trim() !== options.librarian.email; continue; }
         if (line.trim()) names.push(line);
       }
       flush();
