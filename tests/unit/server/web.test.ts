@@ -180,7 +180,7 @@ test('a page error is one warning line with the device and the message, and noth
   const errors = () => written.filter((line) => line.includes('page.error'));
   const before = tree.currentSeq();
 
-  const message = 'TypeError: no\r\n    at shelf.js:3\n{"level":"info"}';
+  const message = 'TypeError: no\r\n    at the shelf\n{"level":"info"}';
   const sent = await report(JSON.stringify({ message }));
   assert.deepEqual([sent.status, sent.json], [200, {}]);
   assert.equal(errors().length, 1);
