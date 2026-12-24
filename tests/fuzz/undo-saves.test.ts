@@ -8,14 +8,14 @@ import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
 import { lockFile } from './lib/device-disk.ts';
 import type { ListTallies } from './lib/list-tallies.ts';
-import { wordsIn } from './lib/oracle.ts';
+import { note, wordsIn } from './lib/oracle.ts';
 import { clean, fails, played, type Script } from './lib/play.ts';
 import { crash, detail, fileOf, readText, writeText, type Run } from './lib/run.ts';
 import { rest, settle } from './lib/settle.ts';
 import { tick } from './lib/steps-list.ts';
 import { acts, justBefore, opened, splits, stepUndo, takesBack, types, writes, type Does, type UndoStep } from './lib/steps-undo.ts';
 import { closes } from './lib/window-leave.ts';
-import { sidePath, type Entry } from './lib/window-sides.ts';
+import { sidePath, writeSide, type Entry } from './lib/window-sides.ts';
 import { deleteToDarlings, footnoteOut, pageOf, reopen, savePlace, type Win } from './lib/window.ts';
 
 const limit = { timeout: 180_000 };
@@ -243,6 +243,59 @@ test('a word of the chapter doubled in the book after that fails, and so does on
     told(theirs);
     await plants(run, DARLINGS, theirs);
   }), 'undoesOverLateWords');
+});
+
+// ---- the other device deletes for good what an undo here put back ----
+
+/** Whether every word is on the chapter's page, or none is anywhere in the book, on both devices alike. */
+function standsOnPage(run: Run, id: string, words: string[]): boolean {
+  const on = run.world.all.map((d) => {
+    const has = (p: string) => words.filter((x) => wordsIn(readText(fileOf(d, p)) ?? '').includes(x)).length;
+    return [has(pathIn(id)), has(DARLINGS)];
+  });
+  const stands = on[0][0] > 0;
+  for (const found of on) assert.deepEqual(found, [stands ? words.length : 0, 0], run.steps.join('\n'));
+  return stands;
+}
+/** A sends a chapter to Darlings and takes that back, with what B does before it, in between or after; then all hear all, and the words are on the page or gone from the book. */
+type Between = (run: Run, id: string) => Promise<unknown>;
+const sendsAndTakesBack = (stands: boolean, { before, between, after }: { before?: Between; between?: Between; after?: Between }): Script => inA(async (run, w) => {
+  const id = lastOf(w);
+  const words = wordsIn(pageOf(w, id));
+  assert.ok(words.length > 1);
+  await before?.(run, id);
+  await acts(w, 'darlings', id);
+  await between?.(run, id);
+  assert.equal(await takesBack(w), true);
+  assert.deepEqual(wordsIn(pageOf(w, id)), words, 'the undo put the chapter back');
+  await after?.(run, id);
+  await settle(run);
+  assert.equal(standsOnPage(run, id, words), stands, run.steps.join('\n'));
+});
+const deletesIt: Between = (run, id) => acts(reopen(run, run.world.devices.B, BOOK)!, 'delete', id);
+/** B's writer clicks Delete forever on the one Darling there is (app/cards.js renderDarlings). */
+const deletesTheDarling: Between = async (run) => {
+  const w = reopen(run, run.world.devices.B, BOOK)!;
+  const { darlings } = w.sides;
+  assert.equal(darlings.now.length, 1);
+  note(run.ledger, DARLINGS, JSON.stringify(darlings.now), '[]', 'B');
+  darlings.now = [];
+  assert.equal(await writeSide(w, 'darlings'), true);
+  detail(run, 'B deletes the Darling for good');
+};
+test('twin: a chapter is sent to Darlings and that is undone, and B deletes nothing: it stands', limit, () => clean(sendsAndTakesBack(true, {}), 'windowUndoes'));
+// Sent and taken back before anyone heard, the chapter is what it was, and B's writer deleted those words on purpose
+test('a chapter B deleted for good, sent to Darlings and put back here before either heard of the other, stays deleted, whoever was first', limit, async () => {
+  await clean(sendsAndTakesBack(false, { before: deletesIt }), 'windowUndoes');
+  await clean(sendsAndTakesBack(false, { between: deletesIt }), 'windowUndoes');
+  await clean(sendsAndTakesBack(false, { after: deletesIt }), 'windowUndoes');
+});
+test('and it stands when B\'s delete had reached the server before the undo put the chapter back', limit, () =>
+  clean(sendsAndTakesBack(true, { between: async (run, id) => { await deletesIt(run, id); await tick(run, run.world.devices.B); } }), 'windowUndoes'));
+test('B deletes for good the Darling, the only copy it knew of, while the undo put the chapter back: the chapter stands, whoever was first', limit, async () => {
+  const hearsFirst: Between = async (run) => { await bothRest(run); };
+  await clean(sendsAndTakesBack(true, { between: async (run, id) => { await hearsFirst(run, id); await deletesTheDarling(run, id); } }), 'windowUndoes');
+  await clean(sendsAndTakesBack(true, { between: hearsFirst, after: deletesTheDarling }), 'windowUndoes');
 });
 
 // ---- redo ----

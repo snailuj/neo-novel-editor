@@ -617,14 +617,14 @@ function putBack(w: Win, snap: Snap): { pages: Pages; displaced: string[] } {
   return { pages, displaced };
 }
 
-/** Where each word of the book is owed once the undo is done. */
-function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string[]): void {
+/** Where each word of the book is owed once the undo is done. `sent`: the words the action only sent to Darlings, which come back from there. */
+function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string[], sent: Set<string>): void {
   const { ledger, gone, removed } = w.run;
   const had = new Set([...w.pages.values()].flatMap(wordsIn));
   for (const id of order) {
     const [p, text] = [pathOf(w, id), pages.get(id) ?? ''];
-    const back = wordsIn(text).filter((x) => !had.has(x));
-    // what the action took out is written again
+    // what the action took out is written again; one it only sent to Darlings was never taken out by it, so the other device's delete of the same chapter stands
+    const back = wordsIn(text).filter((x) => !had.has(x) && !(sent.has(x) && ledger.removedFrom.get(x)?.has(p)));
     if (back.length) note(ledger, p, null, back.join(' '), w.d.name, true);
     moveWords(ledger, wordsIn(text), p);
     if (!w.pages.has(id)) { wrote(gone, p, w.d.name, 'edit'); removed.delete(p); }
@@ -775,7 +775,7 @@ async function turnBack(w: Win, again: boolean): Promise<Snap['label'] | null> {
   const taken = new Set(w.sides.darlings.now.map(keyOfEntry).filter((k) => !staying.has(k)));
   const before = { order: [...w.meta.chapterOrder], pages: new Map(w.pages) };
   noteTurn(w, snap, forward, again);
-  accountForUndo(w, snap.order, pages, displaced);
+  accountForUndo(w, snap.order, pages, displaced, new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e)))))));
   forward.put = { chapters: snap.order, notes: undoNotes(w, snap.after!.lists, snap.lists, taken) };
   // one put back has its words from the step, whatever the look made of its file
   for (const id of snap.order) if (!before.order.includes(id)) w.unloaded.delete(id);

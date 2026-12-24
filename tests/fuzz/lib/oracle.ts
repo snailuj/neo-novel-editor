@@ -26,9 +26,11 @@ export interface Ledger {
   moved: Set<string>;
   /** Who took an instance of each word out of their copy. */
   removedBy: Map<string, Set<string>>;
+  /** The files each word was taken out of since the last settle, unless it was put back. */
+  removedFrom: Map<string, Set<string>>;
 }
 
-export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), copiedInOrigin: new Set(), removals: new Map(), moved: new Set(), removedBy: new Map() });
+export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), copiedInOrigin: new Set(), removals: new Map(), moved: new Set(), removedBy: new Map(), removedFrom: new Map() });
 
 function counted(text: string | null): Map<string, number> {
   const out = new Map<string, number>();
@@ -36,10 +38,11 @@ function counted(text: string | null): Map<string, number> {
   return out;
 }
 
-/** `less` instances of `word` were taken out by `who`. */
-function takeOut(ledger: Ledger, word: string, less: number, who: string): void {
+/** `less` instances of `word` were taken out of `p` by `who`. */
+function takeOut(ledger: Ledger, p: string, word: string, less: number, who: string): void {
   ledger.removals.set(word, (ledger.removals.get(word) ?? 0) + less);
   ledger.removedBy.set(word, (ledger.removedBy.get(word) ?? new Set()).add(who));
+  ledger.removedFrom.set(word, (ledger.removedFrom.get(word) ?? new Set()).add(p));
 }
 
 /** New words are written; more instances of an old one are copies. */
@@ -53,11 +56,11 @@ function noteAdded(ledger: Ledger, p: string, had: Map<string, number>, has: Map
   }
 }
 
-function noteTaken(ledger: Ledger, had: Map<string, number>, has: Map<string, number>, who: string): void {
+function noteTaken(ledger: Ledger, p: string, had: Map<string, number>, has: Map<string, number>, who: string): void {
   for (const [word, n] of had) {
     const left = has.get(word) ?? 0;
     // one of several instances counts only for a word a device copied: else the rest are a fault
-    if (left === 0 || (left < n && ledger.copies.has(word))) takeOut(ledger, word, n - left, who);
+    if (left === 0 || (left < n && ledger.copies.has(word))) takeOut(ledger, p, word, n - left, who);
   }
 }
 
@@ -65,7 +68,9 @@ function noteTaken(ledger: Ledger, had: Map<string, number>, has: Map<string, nu
 function notePutBack(ledger: Ledger, had: Map<string, number>, has: Map<string, number>): void {
   for (const [word, n] of has) {
     const out = ledger.removals.get(word) ?? 0;
-    if (out > 0 && !had.has(word)) ledger.removals.set(word, Math.max(0, out - n));
+    if (out === 0 || had.has(word)) continue;
+    ledger.removals.set(word, Math.max(0, out - n));
+    ledger.removedFrom.delete(word);
   }
 }
 
@@ -78,7 +83,7 @@ export function note(ledger: Ledger, p: string, before: string | null, after: st
   const has = counted(after);
   noteAdded(ledger, p, had, has, who);
   notePutBack(ledger, back ? new Map() : had, has);
-  noteTaken(ledger, had, has, who);
+  noteTaken(ledger, p, had, has, who);
   for (const word of new Set([...had.keys(), ...has.keys()])) {
     if ((ledger.removals.get(word) ?? 0) > (ledger.copies.get(word) ?? 0)) ledger.removed.add(word);
     else ledger.removed.delete(word);
@@ -105,6 +110,7 @@ export function copyWords(ledger: Ledger, words: Iterable<string>): void {
  * stands anywhere counts as taken out, so the word is out once those that do stand are.
  */
 export function settleLedger(ledger: Ledger, server: Files): void {
+  ledger.removedFrom.clear();
   for (const word of ledger.removed) ledger.removals.set(word, (ledger.copies.get(word) ?? 0) + 1);
   // a sidecar's quote of a word is no instance of it
   const standing = counted([...server].filter(([p]) => !p.startsWith('.neo/')).map(([, bytes]) => bytes.toString('utf8')).join('\n'));
