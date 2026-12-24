@@ -1,16 +1,22 @@
-// What the writers made of each chapter: the ones deleted, and the ones the undo of a split took
-// out. Neither may come back into a list unless somebody wrote in it or put it back, or the
+// What the writers made of each chapter: the ones deleted, and the ones the undo of a split or a
+// merge took out. None may come back into a list unless somebody wrote in it or put it back, or the
 // other device had changed it before it could hear of the delete.
 import { chapterIn } from './books.ts';
 import { isListed, removedIn, type Files, type ListFault } from './oracle.ts';
 
-export type Wrote = 'edit' | 'delete' | 'undone split';
+export type Wrote = 'edit' | 'delete' | TakenOut;
+/** The ways a chapter leaves the book with its words still in it. */
+export type TakenOut = 'undone split' | 'merge';
+const BACK: Record<TakenOut, { name: string; why: string }> = {
+  'undone split': { name: 'Undone-Chapter-Listed', why: 'was taken out by an undo' },
+  merge: { name: 'Merged-Chapter-Listed', why: 'was run into the one above it' },
+};
 
 export interface Gone {
   /** Who deleted each chapter that nobody has touched since. */
   deleted: Map<string, string>;
-  /** The chapters whose split was undone, and that nobody has touched since. */
-  undone: Set<string>;
+  /** The chapters whose split was undone, or that were run into the one above, and that nobody has touched since. */
+  undone: Map<string, TakenOut>;
   /** Files a refused save or delete left on the disk after their chapter was taken out here, and which stay marked whoever writes in them: a word nobody deleted that ends in one is Hidden-Words. */
   left: Set<string>;
   /** Who wrote each file since all copies were last the same. */
@@ -24,7 +30,7 @@ export interface Gone {
   onEdit?(p: string, who: string): void;
 }
 
-export const newGone = (): Gone => ({ deleted: new Map(), undone: new Set(), left: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
+export const newGone = (): Gone => ({ deleted: new Map(), undone: new Map(), left: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
 
 /** `who` wrote, deleted or left behind the file `p`, meaning to. */
 export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
@@ -39,7 +45,7 @@ export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
   // the other device has written in it unheard: its words outlive this
   if (others) return;
   if (what === 'delete') gone.deleted.set(p, who);
-  if (what === 'undone split') gone.undone.add(p);
+  else if (what !== 'edit') gone.undone.set(p, what);
 }
 
 /** Every copy is the same: whoever deletes a file now has seen all of it. The remote's writer is heard only at a sync. */
@@ -63,7 +69,7 @@ export const owedFaults = (gone: Gone, server: Files, faults: ListFault[]): List
 export function cameBack(gone: Gone, step: number, server: Files): string[] {
   const back = [
     ...[...gone.deleted].filter(([, who]) => who !== 'O').map(([p, who]) => ({ p, name: 'Deleted-Chapter-Back', why: `was deleted by ${who}` })),
-    ...[...gone.undone].map((p) => ({ p, name: 'Undone-Chapter-Listed', why: 'was taken out by the undo of a split' })),
+    ...[...gone.undone].map(([p, what]) => ({ p, ...BACK[what] })),
   ];
   return back.flatMap(({ p, name, why }) => {
     const { book, id } = chapterIn(p)!;

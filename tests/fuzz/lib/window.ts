@@ -9,7 +9,7 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { isInjected, unreadable } from './device-disk.ts';
-import { wrote } from './gone.ts';
+import { wrote, type Wrote } from './gone.ts';
 import { acted, bar, changedByOther, readNow, takenBack, writtenIn, type Act, type Copy, type ReadAt } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
@@ -559,27 +559,29 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   // its words are in the chapter above, so nobody puts it back as a deleted one
   w.run.removed.delete(pathOf(w, id));
   // a save the disk refuses ends it there, and the chapter's file stays until nobody (chapterStartBackspace)
-  if (!await persist(w, above, joined) || await saveMeta(w) === 'refused') { leftBehind(w, id); return; }
+  if (!await persist(w, above, joined) || await saveMeta(w) === 'refused') { leftBehind(w, id, 'merge'); return; }
   // listed again by the look of a save held back, it is doubled by that, whoever wrote in it
   if (w.meta.chapterOrder.includes(id)) bar(w.run.limits, act);
-  await letFileGo(w, id);
+  await letFileGo(w, id, 'merge');
 }
 
+/** What takes a chapter out of the book. */
+type Taking = Exclude<Wrote, 'edit'>;
 /** The chapter is out of the window's book, and its file stays: the list names it as taken out once it is saved. */
-function leftBehind(w: Win, id: string): void {
-  wrote(w.run.gone, pathOf(w, id), w.d.name, 'undone split');
+function leftBehind(w: Win, id: string, by: Taking): void {
+  wrote(w.run.gone, pathOf(w, id), w.d.name, by);
   w.run.gone.left.add(pathOf(w, id));
 }
-async function letFileGo(w: Win, id: string): Promise<void> {
-  if (!await attempt(w, `the delete of ${id}`, () => deleteFile(w, id))) leftBehind(w, id);
+async function letFileGo(w: Win, id: string, by: Taking): Promise<void> {
+  if (!await attempt(w, `the delete of ${id}`, () => deleteFile(w, id))) leftBehind(w, id, by);
 }
 
 /** app/vim.js deleteChapterQuiet: the list lets go of the chapter before its file goes. */
 async function takeOut(w: Win, id: string): Promise<void> {
   dropChapter(w, id);
   await setStickies(w, w.sides.stickies.now.filter((s) => s.chapterId !== id));
-  if (await saveMeta(w) === 'refused') { leftBehind(w, id); return; }
-  await letFileGo(w, id);
+  if (await saveMeta(w) === 'refused') { leftBehind(w, id, 'delete'); return; }
+  await letFileGo(w, id, 'delete');
 }
 /** The chapter goes and its words with it. */
 export async function deleteChapter(w: Win, id: string): Promise<void> {
@@ -618,7 +620,7 @@ function putBack(w: Win, snap: Snap): { pages: Pages; displaced: string[] } {
 }
 
 /** Where each word of the book is owed once the undo is done. `sent`: the words the action only sent to Darlings, which come back from there. */
-function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string[], sent: Set<string>): void {
+function accountForUndo(w: Win, { order, by }: { order: string[]; by: Taking }, pages: Pages, displaced: string[], sent: Set<string>): void {
   const { ledger, gone, removed } = w.run;
   const had = new Set([...w.pages.values()].flatMap(wordsIn));
   for (const id of order) {
@@ -633,7 +635,7 @@ function accountForUndo(w: Win, order: string[], pages: Pages, displaced: string
   const aside = new Set(displaced.flatMap(wordsIn));
   for (const word of had) if (!stand.has(word) && !aside.has(word)) w.run.unseen.set(word, `an undo in ${w.d.name}'s window took it off the page at step ${w.run.steps.length}`);
   moveWords(ledger, displaced.flatMap(wordsIn).filter((x) => !stand.has(x)), `${w.book}/darlings.json`);
-  for (const id of w.meta.chapterOrder) if (!order.includes(id)) wrote(gone, pathOf(w, id), w.d.name, 'undone split');
+  for (const id of w.meta.chapterOrder) if (!order.includes(id)) wrote(gone, pathOf(w, id), w.d.name, by);
 }
 
 /** A redo takes chapters out again: their words are in Darlings by it, or go as they went before. A word written in one since is not the action's to take. */
@@ -652,6 +654,9 @@ function accountForRedo(w: Win, before: { order: string[]; pages: Pages }, { put
     if (away.length) note(ledger, pathOf(w, id), away.join(' '), null, w.d.name);
   }
 }
+
+/** How a chapter goes that an undo or a redo leaves out: a merge and a delete done again take one out as they did before. */
+const takenBy = ({ label }: Snap, again: boolean): Taking => (again && (label === 'merge' || label === 'delete') ? label : 'undone split');
 
 /** What the limits hear of an action taken back, or done again. */
 function noteTurn(w: Win, snap: Snap, forward: Snap, again: boolean): void {
@@ -699,18 +704,18 @@ async function savePages(w: Win, forward: Snap): Promise<boolean> {
 }
 
 /** The file of a chapter an undo takes out of the book goes; what another device has put in it since the look goes to Darlings first, and the file stays when they are refused. */
-async function takeFileAway(w: Win, id: string, mine: string | undefined, known: string | undefined): Promise<void> {
+async function takeFileAway(w: Win, id: string, by: Taking, { mine, known }: { mine?: string; known?: string }): Promise<void> {
   const disk = await readChapter(w, id);
-  if (unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id); return; }
+  if (unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id, by); return; }
   if (disk !== null && disk !== known && disk !== mine && wordsBeyond(disk, mine ?? '')) {
     const stand = new Set([...w.pages.values()].flatMap(wordsIn));
-    if (!await setsAside(w, wordsIn(disk), [asDarling(w, disk)])) { leftBehind(w, id); return; }
+    if (!await setsAside(w, wordsIn(disk), [asDarling(w, disk)])) { leftBehind(w, id, by); return; }
     moveWords(w.run.ledger, wordsIn(disk).filter((x) => !stand.has(x)), sidePath(w.book, 'darlings'));
     w.disk.set(id, disk);
     w.run.events.undoesOverLateWords += 1;
   }
   noteUnseen(w, pathOf(w, id), `${mine ?? ''}${disk ?? ''}`, 'deleted');
-  await letFileGo(w, id);
+  await letFileGo(w, id, by);
 }
 
 /**
@@ -718,15 +723,15 @@ async function takeFileAway(w: Win, id: string, mine: string | undefined, known:
  * changes; then Darlings let go of `taken`; then the list; then the files of the chapters it takes
  * out. A refusal leaves what comes after it as it is.
  */
-async function writeBack(w: Win, forward: Snap, gone: string[], known: Pages, taken: Set<string>): Promise<void> {
+async function writeBack(w: Win, forward: Snap, { gone, by }: { gone: string[]; by: Taking }, known: Pages, taken: Set<string>): Promise<void> {
   const landed = await savePages(w, forward);
   await writeSide(w, 'stickies');
   if (landed && taken.size) {
     w.sides.darlings.now = w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e)));
     await writeSide(w, 'darlings');
   }
-  if (!landed || await saveMeta(w) === 'refused') { for (const id of gone) leftBehind(w, id); return; }
-  for (const id of gone) await takeFileAway(w, id, forward.pages.get(id), known.get(id));
+  if (!landed || await saveMeta(w) === 'refused') { for (const id of gone) leftBehind(w, id, by); return; }
+  for (const id of gone) await takeFileAway(w, id, by, { mine: forward.pages.get(id), known: known.get(id) });
 }
 
 const topOf = (w: Win, again: boolean) => (again ? w.redo : w.undo).at(-1);
@@ -775,7 +780,8 @@ async function turnBack(w: Win, again: boolean): Promise<Snap['label'] | null> {
   const taken = new Set(w.sides.darlings.now.map(keyOfEntry).filter((k) => !staying.has(k)));
   const before = { order: [...w.meta.chapterOrder], pages: new Map(w.pages) };
   noteTurn(w, snap, forward, again);
-  accountForUndo(w, snap.order, pages, displaced, new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e)))))));
+  const by = takenBy(snap, again);
+  accountForUndo(w, { order: snap.order, by }, pages, displaced, new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e)))))));
   forward.put = { chapters: snap.order, notes: undoNotes(w, snap.after!.lists, snap.lists, taken) };
   // one put back has its words from the step, whatever the look made of its file
   for (const id of snap.order) if (!before.order.includes(id)) w.unloaded.delete(id);
@@ -789,7 +795,7 @@ async function turnBack(w: Win, again: boolean): Promise<Snap['label'] | null> {
   seal(w, forward);
   forward.after!.lists.darlings = copyList(w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e))));
   (again ? w.undo : w.redo).push(forward);
-  await writeBack(w, forward, gone, new Map(w.disk), taken);
+  await writeBack(w, forward, { gone, by }, new Map(w.disk), taken);
   w.run.events[again ? 'windowRedoes' : 'windowUndoes'] += 1;
   return snap.label;
 }

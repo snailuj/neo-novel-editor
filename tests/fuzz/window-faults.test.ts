@@ -200,6 +200,32 @@ async function relists(run: Run, id: string, text: string): Promise<void> {
   detail(run, `${id} is planted, its file and in the list`);
 }
 
+/** An action the disk stops at book.json: the chapter is out of A's window, and its file stays. The next flush saves the list, and a fault names the chapter again. */
+const stoppedAndBack = (does: (w: Win) => Promise<unknown>, comesBack: boolean): Script => story({ pulled: false, mine: async (w) => {
+  if (does === undo) await splits(w);
+  const id = last(w);
+  const text = w.pages.get(id)!;
+  await rest(w.run);
+  const lock = lockFile(fileOf(w.d, 'book-a/book.json'), 'EBUSY');
+  await does(w);
+  lock.release();
+  assert.ok(lock.stopped() > 0 && !w.meta.chapterOrder.includes(id) && readText(fileOf(w.d, chapterPath('book-a', id))) !== null, 'the list was refused, and the file stayed');
+  await savePlace(w);
+  if (comesBack) await relists(w.run, id, text);
+} });
+test('a chapter whose taking out was stopped half way, and that comes back into the list, is told of by what took it out', limit, async () => {
+  const ways = [
+    [merges, 'Merged-Chapter-Listed', 'was run into the one above it'], [deletes, 'Deleted-Chapter-Back', 'was deleted by A'], [undo, 'Undone-Chapter-Listed', 'was taken out by an undo'],
+  ] as const;
+  for (const [does, name, why] of ways) {
+    await clean(stoppedAndBack(does, false), null);
+    const { said } = await played(stoppedAndBack(does, true), null);
+    const told = said.split('\n').filter((line) => /^(?:Merged|Deleted|Undone)-Chapter-/.test(line));
+    assert.equal(told.length, 1, said);
+    assert.ok(told[0].startsWith(`${name} step `) && told[0].includes(` ${why}, nobody`), told[0]);
+  }
+});
+
 /** A splits, B having written in the chapter or not; all copies meet, or not; A takes the split back, and a fault lists its chapter again, or not. */
 const splitTakenBack = ({ theirs, settles, comesBack }: { theirs: boolean; settles: boolean; comesBack: boolean }): Script => story({ theirs: theirs ? typesIn(-1) : undefined, pulled: false, mine: async (w) => {
   await splits(w);
