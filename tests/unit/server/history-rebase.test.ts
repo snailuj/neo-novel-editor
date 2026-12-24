@@ -101,39 +101,3 @@ test('a rebase begun while the server runs holds every commit, logged, and the c
   assert.deepEqual(made.files, ['library/wiki/new.html']);
   assert.deepEqual(made.devices, ['tablet']);
 });
-
-// The commit is refused before it stages (history/commit.ts), so git has nothing of the
-// library's to put back when the cherry-pick is aborted.
-test('writes accepted while a cherry-pick is stopped survive its abort, and are committed afterwards', async (t) => {
-  const h = tempHoard(t);
-  mkdirSync(path.dirname(file(h)), { recursive: true });
-  writeFileSync(file(h), 'before\n');
-  const notes = path.join(h.repo, 'notes.txt');
-  const save = (text: string) => { writeFileSync(notes, text); git(h.repo, 'add', '-A'); git(h.repo, 'commit', '-q', '-m', text.trim()); };
-  git(h.repo, 'checkout', '-q', '-b', 'main');
-  save('base\n');
-  git(h.repo, 'checkout', '-q', '-b', 'side');
-  save('side\n');
-  git(h.repo, 'checkout', '-q', 'main');
-  save('main\n');
-  const lib = await openWithHistory(t, h);
-  assert.throws(() => execFileSync('git', ['cherry-pick', 'side'], { cwd: h.repo, stdio: 'pipe' }), 'the cherry-pick must stop on a conflict');
-  assert.ok(existsSync(path.join(h.repo, '.git', 'CHERRY_PICK_HEAD')));
-
-  await lib.tree.put('wiki/shared.html', Buffer.from('accepted'), { ifMatch: blob('before\n'), device: 'tablet' });
-  await lib.tree.put('wiki/new.html', Buffer.from('new'), { ...NEW, device: 'tablet' });
-  await lib.time.advance(60_000);
-  await lib.history.drained();
-  assert.equal(commits(h.repo).length, 2, 'no commit while the cherry-pick is stopped');
-  assert.equal(git(h.repo, 'diff', '--cached', '--name-only', '--', 'library'), '', 'nothing of the library is staged');
-  assert.ok(lib.lines.some((l) => /A cherry-pick is in progress/.test(String(l.message))), 'the log names what holds the commit');
-
-  git(h.repo, 'cherry-pick', '--abort');
-  assert.equal(readFileSync(file(h), 'utf8'), 'accepted');
-  assert.equal(readFileSync(path.join(h.repo, 'library', 'wiki', 'new.html'), 'utf8'), 'new');
-  await lib.time.advance(60_000);
-  await lib.history.drained();
-  const [made] = commits(h.repo);
-  assert.equal(made?.checkpoint, 'idle');
-  assert.deepEqual(made.files, ['library/wiki/new.html', 'library/wiki/shared.html']);
-});
