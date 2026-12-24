@@ -30,7 +30,7 @@ test('the Host must be an address or a name that is this server\'s own', table([
   ['IPv4', null, { host: '100.64.0.5:8417' }], ['not an IPv4 address', HOST, { host: '999.64.0.5:8417' }],
   ['loopback', null, { host: '127.0.0.1' }], ['a name that starts like it', HOST, { host: '127.0.0.1.evil.example' }],
   ['IPv6', null, { host: '[fd7a:115c::1]:8417' }], ['IPv6 without brackets', HOST, { host: 'fd7a:115c::1' }],
-  ['IPv6 loopback', null, { host: '[::1]' }], ['not IPv6 in brackets', HOST, { host: '[::zz]' }],
+  ['IPv6 loopback', null, { host: '[::1]' }], ['not IPv6 in brackets', HOST, { host: '[cafe]' }],
   ['localhost', null, { host: 'LocalHost:8417' }], ['under another domain', HOST, { host: 'localhost.evil.example' }],
   ['a name with no dot', null, { host: 'argos:8417' }], ['the same with a domain', HOST, { host: 'argos.example:8417' }],
   ['a tailnet name', null, { host: 'Argos.Tail1234.TS.net:8417' }], ['ts.net inside a name', HOST, { host: 'argos.ts.net.evil.example' }],
@@ -72,6 +72,7 @@ test('with no Origin, a browser\'s word that another site asked is refused, exce
   ['Node\'s client, which names no site', null, { host: 'argos:8417', 'sec-fetch-mode': 'cors' }], ['another site, no mode', ORIGIN, fetched('cross-site')],
   ['a link to a page', null, link, { toPage: true }], ['a link into the API', ORIGIN, link],
   ['a link from a neighbour', null, fetched('same-site', 'navigate'), { toPage: true }], ['an image from a neighbour', ORIGIN, fetched('same-site', 'no-cors', 'image'), { toPage: true }],
+  ['a script\'s request to a page', ORIGIN, fetched('cross-site', 'no-cors'), { toPage: true }],
   ['a form sent to a page', ORIGIN, link, { toPage: true, method: 'POST' }], ['a HEAD dressed as a link', ORIGIN, link, { toPage: true, method: 'HEAD' }],
   ['a page framed by another site', ORIGIN, fetched('cross-site', 'navigate', 'iframe'), { toPage: true }],
 ]));
