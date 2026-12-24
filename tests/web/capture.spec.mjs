@@ -108,7 +108,7 @@ async function floor(page, name) {
   const [status, alert] = [await page.getByRole('status').textContent(), await page.getByRole('alert').textContent()];
   expect(/^Saved/.test(status) && /not saved|nothing was ticked|will not/i.test(alert), `${name}: "${status}" beside "${alert}"`).toBe(false);
   expect(await page.locator('body').innerText(), name).not.toMatch(/\.\./);
-  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `capture-${name}.png`) });
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `capture-${name}.png`), animations: 'disabled' });
 }
 
 test('the page is ready to type in, and a saved note is a page in the inbox', async () => {
@@ -184,6 +184,8 @@ test('a double tap on Save makes one note', async () => {
   await box.fill('Twice');
   await save.dblclick();
   await expect(status).toHaveText('Saved "Twice".');
+  await save.tap(); // a finger that bounced, after a server that answered at once
+  await expect(box).not.toHaveAttribute('aria-invalid', 'true');
   await page.waitForTimeout(500);
   await expect(status).toHaveText('Saved "Twice".');
   expect(files()).toEqual(['Once.html', 'Twice.html']);
@@ -362,13 +364,15 @@ test('the server away from the start: the page still takes a note, and says why 
   expect(files()).toEqual(['Later.html']);
 });
 
-test('at twice the size, sideways, right to left and in the dark, nothing is lost and Save stays in reach', async () => {
+test('at twice the size, sideways, wide, right to left, in the dark and in high contrast, nothing is lost and Save stays in reach', async () => {
   const text = 'Shopping for the whole of the long weekend:\nMilk\nBread from the shop on the corner\n[x] Tea';
   for (const [name, options] of Object.entries({
     zoom: { viewport: { width: 206, height: 420 }, deviceScaleFactor: 5.25 },
     dark: { colorScheme: 'dark' },
     sideways: { viewport: { width: 839, height: 412 } },
     keyboard: { viewport: { width: 412, height: 420 } },
+    'high-contrast': { forcedColors: 'active' },
+    wide: { viewport: { width: 1200, height: 800 } },
     rtl: {},
   })) {
     const { context, page, box, asList, save, recent, status, add } = await phone(options);
@@ -377,7 +381,7 @@ test('at twice the size, sideways, right to left and in the dark, nothing is los
     await box.fill(text);
     await expect(save).toBeInViewport({ ratio: 1 });
     await floor(page, `${name}-typing`);
-    const drawn = await page.evaluate(() => {
+    const drawn = () => page.evaluate(() => {
       const sheet = document.getElementById('sheet').getBoundingClientRect();
       return [...document.querySelectorAll('#margin .boxed')].map((line) => {
         const { left, right } = line.getBoundingClientRect();
@@ -386,7 +390,8 @@ test('at twice the size, sideways, right to left and in the dark, nothing is los
         return at > sheet.left && at < sheet.right && getComputedStyle(line).direction === getComputedStyle(document.getElementById('text')).direction;
       });
     });
-    expect(drawn, `${name}: each item has its box inside the sheet, on the side its words start`).toEqual([true, true, true]);
+    // polled, because the words move aside for the boxes
+    await expect.poll(drawn, `${name}: each item has its box inside the sheet, on the side its words start`).toEqual([true, true, true]);
     await save.tap();
     await expect(status).toHaveText(/^Saved "/);
     await recent.first().tap();

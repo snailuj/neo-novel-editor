@@ -76,7 +76,8 @@ header a, #back { display: inline-flex; align-items: center; min-height: 3rem; c
 
 /* ---- the box: a sheet of the book's own paper */
 #ask { display: block; margin-block: 0.5rem 0.75rem; font: var(--large)/1.25 var(--words); }
-#sheet { display: grid; background: var(--sheet); border: 1px solid var(--edge); border-radius: 4px; }
+/* clipped: the tick boxes come in from its edge, not from the page beside it */
+#sheet { display: grid; overflow: clip; background: var(--sheet); border: 1px solid var(--edge); border-radius: 4px; }
 #sheet:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 #text, #margin {
   grid-area: 1 / 1;
