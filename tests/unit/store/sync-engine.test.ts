@@ -4,6 +4,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
 import type { Remote } from '../../../src/store/sync/remote.ts';
+import { keepHistory } from '../../../src/hoard/git/start.ts';
+import { isolateGitConfig, tempLibrary } from '../git-support.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device, faulty } from './sync-support.ts';
 
@@ -254,6 +256,28 @@ test('a sync made for a folder that is not there creates nothing until it is use
   await sync.scan();
   assert.equal(fs.existsSync(path.join(root, '.neo-sync')), true);
 });
+
+// Rule: nothing sync keeps for itself enters the library's own history, with a server or without, in a sync folder of any age.
+for (const [server, older] of [[false, false], [true, false], [false, true]]) {
+  test(`a library that keeps its history leaves the sync folder out of it: ${server ? 'a' : 'no'} server${older ? ', a sync folder from before it was left out' : ''}`, async (t) => {
+    isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
+    const cleanups: (() => void)[] = [];
+    const { client } = await startServer(t, tempHoard(t));
+    // the folder goes after the device has stopped
+    const { library, git, write } = tempLibrary({ after: (fn) => cleanups.push(fn) });
+    if (older) write('.neo-sync/sync.log', 'an old line\n');
+    const a = device(t, server ? client.url : null, { root: library });
+    t.after(() => cleanups.forEach((fn) => fn()));
+    await a.write('book-fox-1/chapters/c1.html', '<p>one</p>');
+    await a.sync.tick();
+    a.sync.keepAside('book-fox-1/chapters/c1.html', 'test');
+    assert.ok(fs.existsSync(path.join(library, '.neo-sync', 'journal.jsonl')) && a.sync.clashes()[0].kept);
+    await keepHistory(git, library, { librarian: { name: 'Librarian', email: 'librarian@neo-hoard.invalid' } });
+    const kept = (await git.run(library, ['ls-files'])).stdout.split('\n').filter(Boolean);
+    assert.ok(kept.includes('book-fox-1/chapters/c1.html'));
+    assert.deepEqual(kept.filter((p) => p.startsWith('.neo-sync')), []);
+  });
+}
 
 test('routine lines go to the sync log in the sync folder, not to the problem log', async (t) => {
   const { client } = await startServer(t, tempHoard(t));

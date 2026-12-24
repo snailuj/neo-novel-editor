@@ -190,6 +190,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function open(): void {
     if (journal) return;
     fs.mkdirSync(dir, { recursive: true });
+    // a library that keeps its history commits every file git is not told to leave out
+    const ignore = path.join(dir, '.gitignore');
+    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
     state = { format: 1, epoch: null, seq: 0, files: {} };
     try {
       const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as SyncState;
