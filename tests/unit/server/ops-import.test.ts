@@ -18,7 +18,7 @@ import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
-import { git } from './history-support.ts';
+import { git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { filesUnder, opDone, stopMerge, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
@@ -44,7 +44,7 @@ async function started(t: Parameters<typeof tempHoard>[0], o: { oldVault?: boole
   const outside = path.join(h.root, 'outside.md');
   write(outside, '# Outside\n\nNever read.\n');
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...(oldVault ? { oldVault } : {}) });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -95,7 +95,7 @@ test('Import-Writes-Through-The-Tree and Ripple-Watches-Before-Import: an applie
     assert.ok(changed.includes(p), `${p} is in the changes: ${changed.join(', ')}`);
   }
   const authors = git(h.repo, 'log', '-2', '--format=%an|%(trailers:key=Neo-Device,valueonly,separator=%x2C)').trim().split('\n');
-  assert.deepEqual(authors, ['Librarian|laptop', 'Test|laptop']);
+  assert.deepEqual(authors, [`${LIBRARIAN.name}|laptop`, 'Test|laptop']);
   const run = await op('ripple.run', {});
   assert.equal(run.json.result.baseline, false);
   assert.ok(run.json.result.made >= 2, `the imported pages are jobs: ${JSON.stringify(run.json.result)}`);
@@ -151,8 +151,9 @@ test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the 
   assert.equal((done as { applied: boolean }).applied, true);
   assert.deepEqual(landed, ['book-1/chapters/c1.html'], 'the PUT landed mid-import');
   const files = (sha: string) => git(h.repo, 'show', '--name-only', '--format=', sha).trim().split('\n').filter(Boolean).sort();
-  const [librarian, author] = git(h.repo, 'log', '-2', '--format=%H %an').trim().split('\n').map((l) => l.split(' '));
-  assert.equal(librarian![1], 'Librarian');
+  const [librarian, author] = git(h.repo, 'log', '-2', '--format=%H|%an').trim().split('\n').map((l) => l.split('|'));
+  assert.equal(librarian![1], LIBRARIAN.name);
+  assert.deepEqual(git(h.repo, 'log', '-2', '--format=%s').trim().split('\n').map((s) => s.startsWith('librarian: ')), [true, false], 'only the librarian\'s commit says it is');
   assert.ok(!files(librarian![0]!).includes('library/book-1/chapters/c1.html'), `the librarian's commit holds only the import's files: ${files(librarian![0]!).join(', ')}`);
   assert.ok(!files(author![0]!).includes('library/book-1/chapters/c1.html'), 'and so does the author\'s');
   assert.match(git(h.repo, 'status', '--porcelain'), /library\/book-1\//, 'the PUT waits for the next commit');
@@ -210,7 +211,7 @@ test('Import-Commits-Only-What-Stands: a page a device writes after the import w
   assert.equal((done as { applied: boolean }).applied, true);
   assert.equal(seen.length, 2, 'the device wrote mid-import');
   const [librarian] = git(s.h.repo, 'log', '-1', '--format=%H %an').trim().split(' ');
-  assert.equal(git(s.h.repo, 'log', '-1', '--format=%an').trim(), 'Librarian');
+  assert.equal(git(s.h.repo, 'log', '-1', '--format=%an').trim(), LIBRARIAN.name);
   const files = git(s.h.repo, 'show', '--name-only', '--format=', librarian!).trim().split('\n');
   assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
   assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the device\'s page is not committed as the librarian\'s');

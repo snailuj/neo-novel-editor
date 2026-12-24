@@ -10,6 +10,9 @@ import { isolateGitConfig, tempDir } from './history/git-support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
+/** The librarian the test servers commit as. */
+export const LIBRARIAN = { name: 'Shelf Hand', email: 'shelf@example.invalid' } as const;
+
 export const NEW = { ifNoneMatch: '*' } as const;
 
 export const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -19,7 +22,7 @@ export async function openWithHistory(t: Cleanup, hoard: Hoard, extra: Partial<L
   const captured = captureLog();
   const lib = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log: captured.log,
-    author: null, idleSeconds: 60, syncSeconds: 0, clock: time.clock, ...extra,
+    author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: time.clock, ...extra,
   });
   t.after(async () => { await lib.close(); });
   return { ...lib, time, lines: captured.lines };

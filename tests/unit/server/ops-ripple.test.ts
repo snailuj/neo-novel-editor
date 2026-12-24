@@ -16,7 +16,7 @@ import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { DEFAULT_BRIEF } from '../../../src/hoard/ripple/engine.ts';
 import { sha256 } from '../../../src/hoard/ripple/rulings.ts';
 import { fakeClock } from './clock.ts';
-import { commits, git } from './history-support.ts';
+import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { newNote } from '../../../src/librarian/html-note.ts';
 import { filesUnder, opDone, stopMerge } from './ops-support.ts';
@@ -43,9 +43,9 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
   seed('sources/Notes.html', '<p data-block="n1">Field notes on the harbour.</p>');
   git(h.repo, 'add', '-A');
   // the librarian wrote the wiki page, so blame gives its words to the librarian
-  git(h.repo, '-c', 'user.name=Librarian', '-c', 'user.email=librarian@neo-hoard.invalid', 'commit', '-q', '-m', 'seed');
+  git(h.repo, '-c', `user.name=${LIBRARIAN.name}`, '-c', `user.email=${LIBRARIAN.email}`, 'commit', '-q', '-m', 'seed');
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...extra });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -58,6 +58,7 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
 test('Ripple-Writes-Through-The-Tree: a run, a judge\'s answer and an apply on the server leave nothing for a rescan to find', async (t) => {
   const { h, lib, library, client, op } = await started(t);
   const seq0 = library.tree.currentSeq();
+  const start = git(h.repo, 'rev-parse', 'HEAD').trim();
 
   const first = await op('ripple.run', {});
   assert.ok(first.job, 'ripple.run answers with a job');
@@ -97,6 +98,11 @@ test('Ripple-Writes-Through-The-Tree: a run, a judge\'s answer and an apply on t
   const [edit] = commits(h.repo);
   assert.deepEqual(edit.files.sort(), ['library/.neo/ripple/rulings.jsonl', 'library/wiki/Harbour.html']);
   assert.deepEqual(edit.devices, ['tablet']);
+  assert.match(edit.subject, /^librarian: /);
+  // Ripple makes no job of a page only the librarian changed, so it must know the server's librarian
+  assert.deepEqual((await library.history.changed(start, edit.sha, 'wiki/')).sort((a, b) => a.rel.localeCompare(b.rel)), [
+    { rel: 'wiki/Harbour.html', byAuthor: false }, { rel: 'wiki/Storm.html', byAuthor: true },
+  ]);
 
   assert.equal(await library.tree.rescan(filesUnder(lib)), 0, 'every file ripple wrote was already counted by the tree');
   const changed = (await client.changes(seq0)).json.changes.map((c: { path: string }) => c.path);
@@ -171,7 +177,7 @@ for (const tree of ['wiki', 'lore'] as const) {
     const changed = (await client.changes(seq)).json.changes.map((c: { path: string }) => c.path);
     assert.deepEqual(changed.sort(), wrote, 'each file it wrote raised the seq');
     assert.deepEqual(commits(h.repo)[0].files.sort(), wrote.map((p) => `library/${p}`), 'and they are one commit');
-    assert.equal(git(h.repo, 'log', '-1', '--format=%an').trim(), 'Librarian');
+    assert.equal(git(h.repo, 'log', '-1', '--format=%an').trim(), LIBRARIAN.name);
     assert.equal(await library.tree.rescan(filesUnder(lib)), 0);
   });
 }
