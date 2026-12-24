@@ -318,11 +318,37 @@ test('Accept-Once: after a failure to close the card, an undo and Accept make th
   await s.press('Accept');
   assert.deepEqual([s.page.c1, s.state()], [[`${LINE} She slept.`], 'accepted']);
 
+  const twice = setup(suggestion('substitution', TWICE), { failState: 1 });
+  await twice.press('Accept');
+  await twice.press('Accept');
+  assert.deepEqual([twice.page.c1, twice.state()], [[TWICE], 'accepted']);
+  await twice.undo();
+  assert.deepEqual([twice.page.c1, twice.state()], [[LINE], 'open'], 'an undo is heard after the second try too');
+
   for (const home of ['c1', 'c9']) {
     const reopened = setup(suggestion('insertion', ' She slept.', LINE.length), { page: [`${LINE} She slept.`], home });
     await reopened.press('Accept');
     assert.deepEqual([reopened.page.c1, reopened.edits, reopened.state()], [[`${LINE} She slept.`], [], 'accepted'], home);
     assert.match(reopened.said.tell, /had this change already/);
+  }
+});
+
+test('Card-Follows-The-Page: words the page had already, that the page from the other device then lacks, are asked for again', async () => {
+  // Its own typing, whose save came back as a suggestion before the page was drawn anew without it.
+  const typed = `${LINE} She slept.`;
+  for (const [mark, before, after] of [
+    [suggestion('insertion', ' She slept.', LINE.length), LINE, typed],
+    [suggestion('substitution', TWICE), LINE, TWICE],
+    [suggestion('deletion', undefined, 0, 4), LINE, LINE.slice(4)],
+  ] as const) {
+    const s = setup(mark, { page: [after] });
+    await s.press('Accept');
+    assert.deepEqual([s.page.c1, s.edits, s.state()], [[after], [], 'accepted'], mark.kind);
+    await s.heard('rendered');
+    assert.equal(s.state(), 'accepted', 'drawn with them still there');
+    s.page.c1 = [before];
+    await s.heard('rendered');
+    assert.deepEqual([s.state(), s.labels()], ['open', ['Accept', 'Reject']], mark.kind);
   }
 });
 

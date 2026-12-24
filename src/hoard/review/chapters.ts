@@ -78,6 +78,11 @@ export function reviewChapters(neo: Pick<NeoApiV4, 'invoke' | 'replace' | 'chapt
   const accepted = watchAccepted({
     *texts() { for (const chId of order()) yield* neo.chapter(chId)?.paragraphs ?? []; },
     find: (home, id) => marks.marksOf(home).find((m) => m.id === id),
+    stands: (home, id) => {
+      const mark = marks.marksOf(home).find((m) => m.id === id);
+      const found = mark && placeFor(mark, neo.chapter(chapterOf(home, mark))?.paragraphs ?? [], marks.marksOf(home));
+      return found ? (found.there ? 'accepted' : 'open') : undefined;
+    },
     write: async (home, markId, state, shown) => {
       const bookId = neo.book()?.id;
       if (!bookId) return;
@@ -125,6 +130,7 @@ export function reviewChapters(neo: Pick<NeoApiV4, 'invoke' | 'replace' | 'chapt
       last = { id: mark.id, chId, pIdx, parts };
       return null;
     },
+    hasAlready: (home, mark) => accepted.had(home, mark),
     takeBack: async (_home, mark) => {
       accepted.forget(mark.id);
       return last?.id === mark.id && back(last.chId, last.pIdx, last.parts);

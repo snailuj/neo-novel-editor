@@ -1,7 +1,8 @@
 // Keeps an accepted suggestion's card in step with the page. Accepting is typing, so Ctrl+Z
 // takes the words out again, and with the card left closed they would stand nowhere the writer
 // looks. So when an undo takes an accepted change out of the page its suggestion is open
-// again, and a redo that puts it back closes it.
+// again, and a redo that puts it back closes it. The same goes for a page that comes in from
+// another device without it.
 //
 // It goes by what the page says, not by counting undos: the paragraph as it read before the
 // change and after it are kept until the book closes, which is as long as the editor's undo
@@ -14,7 +15,7 @@ interface Accepted {
   home: string;
   id: string;
   asked: Asked;
-  /** The paragraph before the change, after each part of it, and after all of it. */
+  /** The paragraph before the change, after each part of it, and after all of it. None when the page had the change already. */
   steps: readonly string[];
   /** How many paragraphs read like each step before the change was made. */
   were: number[];
@@ -30,6 +31,8 @@ export interface Watched {
   /** The text of every paragraph in the open book. */
   texts(): Iterable<string>;
   find(home: string, id: string): Mark | undefined;
+  /** Whether the page has a suggestion's change ('accepted') or could take it ('open'). */
+  stands(home: string, id: string): 'accepted' | 'open' | undefined;
   /** Writes the state and shows it; throws when it cannot be written. */
   write(home: string, id: string, state: 'accepted' | 'open', asked: Asked): Promise<void>;
   /** Undoes (or redoes) once more: the parts of one change are each their own step to the editor. */
@@ -78,12 +81,31 @@ export function watchAccepted(page: Watched) {
     return Promise.all([...changes.values()].filter((c) => c.due && !c.held && !c.sending).map(send));
   }
 
+  const track = (home: string, mark: Mark, steps: readonly string[], were: number[]) => {
+    changes.set(mark.id, { home, id: mark.id, asked: askedBy(mark), steps, were, now: 'accepted', due: false, held: true, sending: false });
+  };
+  /** The state the page now asks for, 'part' when some of the change is on it, undefined when the paragraph was written in since. */
+  const reads = (c: Accepted, has: (text: string) => number) => {
+    const last = c.steps.length - 1;
+    const step = c.steps.findLastIndex((text, i) => (i > 0 ? has(text) > c.were[i] : has(text) >= c.were[0]));
+    return step === -1 ? undefined : step === last ? 'accepted' : step === 0 ? 'open' : 'part';
+  };
+
   return {
     /** Before a change is made: the paragraph as it reads now and after each part. Returns what to call once it is on the page. */
     about(home: string, mark: Mark, steps: readonly string[]) {
       const has = count(new Set(steps));
-      const change: Accepted = { home, id: mark.id, asked: askedBy(mark), steps, were: steps.map(has), now: 'accepted', due: false, held: true, sending: false };
-      return () => { changes.set(mark.id, change); };
+      const were = steps.map(has);
+      return () => track(home, mark, steps, were);
+    },
+    /**
+     * The page had the change already. It may be the writer's own typing, sent and given back as
+     * this suggestion, and the page drawn next, as the other devices have it, is without it.
+     */
+    had(home: string, mark: Mark) {
+      const mine = changes.get(mark.id); // put there by an accept whose card could not be closed
+      if (mine?.now === 'accepted') mine.held = true;
+      else track(home, mark, [], []);
     },
     /** Its accept is written, or could not be: from now on its card follows the page. */
     answered(id: string) {
@@ -98,12 +120,9 @@ export function watchAccepted(page: Watched) {
       const has = count(new Set([...changes.values()].flatMap((c) => c.steps)));
       let part = false;
       for (const c of changes.values()) {
-        const last = c.steps.length - 1;
-        const step = c.steps.findLastIndex((text, i) => (i > 0 ? has(text) > c.were[i] : has(text) >= c.were[0]));
-        if (step === -1) continue; // written in since
-        if (step > 0 && step < last) { part = true; continue; }
-        const now = step === last ? 'accepted' : 'open';
-        if (now !== c.now) { c.now = now; c.due = true; }
+        const now = c.steps.length > 0 ? reads(c, has) : way ? undefined : page.stands(c.home, c.id);
+        if (now === 'part') { part = true; continue; }
+        if (now !== undefined && now !== c.now) { c.now = now; c.due = true; }
       }
       if (part && way) page.again(way);
       return flush();

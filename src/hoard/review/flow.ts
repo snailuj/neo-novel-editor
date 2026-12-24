@@ -35,6 +35,8 @@ export interface ReviewedPage {
   /** Each resolves with why the change was not made, or null once it is. */
   applyAsLibrarian(chId: string, place: Place, expected: string, text: string): Promise<string | null>;
   applyAsWriter(chId: string, place: Place, expected: string, text: string, mark: Mark): Promise<string | null>;
+  /** Told when the page has the change of a suggestion being accepted, so that nothing is applied. */
+  hasAlready?(chId: string, mark: Mark): void;
   /** Takes the last applyAsWriter of a suggestion off the page again; resolves with whether it could. */
   takeBack?(chId: string, mark: Mark): Promise<boolean>;
   /** Told once a decision to accept is written, or could not be. */
@@ -111,7 +113,8 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
           page.warn(`The words this suggestion changes are no longer on the page, so it cannot be applied. Copy what you want to keep from its card, then ${drop} it.`);
           return;
         }
-        if (!found.there) {
+        if (found.there) page.hasAlready?.(chId, mark);
+        else {
           const refused = await page.applyAsWriter(chId, found.place, mark.anchor.exact, mark.proposed ?? '', mark);
           if (refused) { page.warn(`The change could not be applied: ${refused}. Try again.`); return; }
           made = true;
