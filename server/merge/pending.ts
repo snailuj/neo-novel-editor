@@ -15,12 +15,14 @@ import { mergeWordLists } from './words.ts';
 export interface Ask { kind: string; anchor: Anchor; proposed?: string }
 /** A mark that waits, or one the writer accepted on a device whose page may be on its way: `state` is then 'accepted'. */
 export interface OpenMark extends Ask { id: string; state?: string }
+/** A paragraph with its accepted words in it. `brought`: this save has them, and `version` is the paragraph as it has it, when nobody else changed that. */
+interface Given { text: string; words: string[]; marks: OpenMark[]; brought?: { version?: Block } }
 /**
  * The words a block comes to once the marks on it are accepted; the first `lead` of them are
  * the device's own, before the paragraph. `given` is how it will read when what was accepted
  * already has reached the page: a new suggestion is made on that, and asks for none of it again.
  */
-export interface Waiting { words: string[]; marks: string[]; lead: number; given?: { text: string; words: string[] } }
+export interface Waiting { words: string[]; marks: string[]; lead: number; given?: Given }
 /** A mark whose paragraph is gone, and the base blocks that hold its words. */
 export interface Stranded { id: string; holders: number[] }
 export interface Waits {
@@ -137,7 +139,36 @@ function textWith(text: string, { anchor, proposed = '' }: Ask, words: readonly 
   return anchor.exact === '' && sameWords(wordsOf(whole), words) ? whole : words.join(' ');
 }
 
-export function waitsOn(base: readonly Block[], server: readonly Block[], unsorted: readonly OpenMark[]): Waits {
+/**
+ * Accepted words that this very save brings: they are new in the device's version of their
+ * paragraph. They go into the page then, and no other save may ever bring them.
+ */
+function bring(base: readonly Block[], server: readonly Block[], offline: readonly Block[], on: Map<number, Waiting>): void {
+  const given = [...on].flatMap(([i, w]) => (w.given === undefined ? [] : [{ i, waiting: w, given: w.given }]));
+  if (given.length === 0) return;
+  const key = (b: Block) => b.html;
+  const versions = (side: readonly Block[]) => { const changes = hunks(base.map(key), side, side.map(key)); return standing(base.length, changes, pairsOf(base, side, changes)); };
+  const [ofServer, ofOffline] = [versions(server), versions(offline)];
+  for (const { i, waiting, given: g } of given) {
+    const was = [...ofServer].flatMap(([b, list]) => (list.includes(i) ? [b] : []));
+    const now = was.flatMap((b) => (ofOffline.get(b) ?? []).map((o) => ({ b, block: offline[o] })));
+    const added = new Set(now.flatMap(({ b, block }) => minus(block.words, base[b].words)));
+    // The writer may have changed some of them since.
+    const brings = g.marks.some((mark) => { const words = minus(wordsOf(mark.proposed ?? ''), wordsOf(mark.anchor.exact)); return words.length > 0 && words.filter((w) => added.has(w)).length * 2 >= words.length; });
+    if (!brings) continue;
+    // Where only the device changed the paragraph its version is good as it stands.
+    const own = now.length === 1 && now[0].block.plain && server[i].html === base[now[0].b].html ? { version: now[0].block } : {};
+    on.set(i, { ...waiting, given: { ...g, brought: own } });
+  }
+}
+
+export function waitsOn(base: readonly Block[], server: readonly Block[], offline: readonly Block[], marks: readonly OpenMark[]): Waits {
+  const waits = waitsFor(base, server, marks);
+  bring(base, server, offline, waits.on);
+  return waits;
+}
+
+function waitsFor(base: readonly Block[], server: readonly Block[], unsorted: readonly OpenMark[]): Waits {
   if (unsorted.length === 0) return NOTHING_WAITS;
   // The accepted ones first, for what waits may have been asked of a paragraph with their words in it.
   const accepted = (m: OpenMark) => m.state === 'accepted';
@@ -149,7 +180,7 @@ export function waitsOn(base: readonly Block[], server: readonly Block[], unsort
     const now: Waiting = out.on.get(i) ?? { words: server[i].words, marks: [], lead: 0 };
     const words = make(now.words);
     if (sameWords(words, now.words)) out.taken.push(mark.id);
-    else if (accepted(mark)) out.on.set(i, { ...now, words, lead: now.lead + lead, given: { text: textWith(now.given?.text ?? page[starts[i]], mark, words), words } });
+    else if (accepted(mark)) out.on.set(i, { ...now, words, lead: now.lead + lead, given: { text: textWith(now.given?.text ?? page[starts[i]], mark, words), words, marks: [...(now.given?.marks ?? []), mark] } });
     else out.on.set(i, { ...now, words, marks: [...now.marks, mark.id], lead: now.lead + lead });
   };
 

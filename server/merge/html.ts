@@ -9,7 +9,7 @@
 import { anchorAt, anchorPoint, CONTEXT, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import type { Pair } from './kin.ts';
 import { blocks, listed, pairsOf, paragraphs, read, sameWords, standing, Unkeepable, type Block } from './page.ts';
-import { waitsOn, type OpenMark, type Waits } from './pending.ts';
+import { waitsOn, type OpenMark, type Waiting, type Waits } from './pending.ts';
 import { hunks, merge3, untouched, type Hunk, type Merge3 } from '../../src/hoard/sequence.ts';
 import { mergeWords } from './words.ts';
 
@@ -178,6 +178,17 @@ export function suggestion(page: readonly string[], pIdx: number, now: Block, wo
   return { kind: 'substitution', pIdx, anchor: whole(), proposed: words.join(' ') };
 }
 
+/** The server's paragraph, with the accepted words in it that this save brings. */
+function withBrought(block: Block, { given }: Waiting): Block {
+  if (given?.brought === undefined) return block;
+  const { text } = given;
+  const [was] = paragraphs([block]).page;
+  const put = (more: string) => Buffer.from(escape(more)).toString('latin1');
+  if (was !== '' && text.startsWith(was)) return read(block.html.replace(/<\/p>\s*$/, (end) => put(text.slice(was.length)) + end));
+  if (was !== '' && text.endsWith(was)) return read(block.html.replace(/^\s*<p[^>]*>/, (start) => start + put(text.slice(0, text.length - was.length))));
+  return read(`<p>${put(text)}</p>`);
+}
+
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
@@ -191,7 +202,7 @@ const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;
 export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer, marks: readonly OpenMark[] = []): MergedPage | null {
   const [b, s, o] = [base, server, offline].map((page) => blocks(page.toString('latin1')).map(read));
   try {
-    return mergeBlocks(b, s, o, waitsOn(b, s, marks));
+    return mergeBlocks(b, s, o, waitsOn(b, s, o, marks));
   } catch (e) {
     if (e instanceof Unkeepable) return null;
     throw e;
@@ -215,22 +226,29 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], { on: wai
 
   const merged = [...m.merged];
   const marksOn = new Map<number, string[]>();
-  for (const [i, p] of waiting) { merged[m.placeOfServer[i]] = server[i]; marksOn.set(m.placeOfServer[i], p.marks); }
+  for (const [i, p] of waiting) { merged[m.placeOfServer[i]] = withBrought(server[i], p); marksOn.set(m.placeOfServer[i], p.marks); }
   for (const [id, whole] of again) {
     // Short of one of its paragraphs the suggestion does not hold all of the mark, which then stays.
     const at = whole.every((o) => asked.wholeOn.has(o)) ? asked.wholeOn.get(whole[0]) : undefined;
     if (at !== undefined) marksOn.set(at, [...(marksOn.get(at) ?? []), id]);
   }
   const suggestions: Suggestion[] = [];
-  const touched = [...new Set([...asked.words.keys(), ...asked.before.keys(), ...asked.after.keys()])].sort((p, q) => p - q);
+  const touched = new Set([...asked.words.keys(), ...asked.before.keys(), ...asked.after.keys()].sort((p, q) => p - q));
   const moved: Moved[] = [];
-  if (touched.length > 0 || asked.moved.length > 0) {
+  const wanted = (i: number) => [...(asked.before.get(i) ?? []), ...(asked.words.get(i) ?? m.merged[i].words), ...(asked.after.get(i) ?? [])];
+  for (const [i, p] of waiting) { // the accepted words, and what the writer typed after them
+    const [k, version] = [m.placeOfServer[i], p.given?.brought?.version];
+    if (version === undefined || p.marks.length > 0 || !sameWords(wanted(k), version.words)) continue;
+    merged[k] = version;
+    touched.delete(k);
+  }
+  if (touched.size > 0 || asked.moved.length > 0) {
     const { page, starts } = paragraphs(merged);
-    const given = new Map([...waiting].flatMap(([i, p]) => (p.given === undefined ? [] : [[m.placeOfServer[i], p.given] as const])));
+    const given = new Map([...waiting].flatMap(([i, p]) => (p.given === undefined || merged[m.placeOfServer[i]] === p.given.brought?.version ? [] : [[m.placeOfServer[i], p.given] as const])));
     for (const [i, { text }] of given) page[starts[i]] = text;
     for (const i of asked.moved) moved.push({ pIdx: starts[i], text: page[starts[i]] ?? '' });
     for (const i of touched) {
-      const words = [...(asked.before.get(i) ?? []), ...(asked.words.get(i) ?? m.merged[i].words), ...(asked.after.get(i) ?? [])];
+      const words = wanted(i);
       const made = suggestion(page, starts[i], given.has(i) ? { ...merged[i], words: given.get(i)!.words } : merged[i], words);
       const old = marksOn.get(i) ?? [];
       if (made === null) settled.push(...old); else suggestions.push({ ...made, replaces: old });

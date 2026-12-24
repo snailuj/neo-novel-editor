@@ -226,6 +226,24 @@ test('words accepted elsewhere for a deleted paragraph are not asked for again w
   assert.deepEqual(merged.suggestions.map((x) => [x.proposed, x.replaces]), [[' now. And more.', ['m-2']]]);
 });
 
+test('words the device accepted itself go into the page with the save that has them, whatever is left of the paragraph it typed them in', () => {
+  const lines = ['One is here.', 'Four.'];
+  const mark = { id: 'm-1', kind: 'insertion', state: 'accepted', anchor: anchorPoint(lines, { pIdx: 0, off: 12 }), proposed: ' Three is new' };
+  // it typed the third paragraph after a second that the server has deleted meanwhile
+  const sent = page('One is here.', 'Two.', 'Three is new', 'Four.');
+  const into = (...paragraphs: string[]) => {
+    const r = mergeHtml(Buffer.from(sent), Buffer.from(page(...lines)), Buffer.from(page(...paragraphs)), [mark])!;
+    return [r.bytes.toString(), r.suggestions.map((x) => x.proposed)];
+  };
+  const both = page('One is here. Three is new', 'Four.');
+  assert.deepEqual(into('One is here. Three is new', 'Two.', 'Three is new', 'Four.'), [both, [' Three is new']], 'its page has them twice');
+  assert.deepEqual(into('One is here. Three is new', 'Two.', 'Four.'), [both, []]);
+  assert.deepEqual(into('One is here. Three is new', 'Four.'), [both, []]);
+  assert.deepEqual(into('One <i>is</i> here. Three is new and more', 'Four.'), [page('One <i>is</i> here. Three is new and more', 'Four.'), []]);
+  // Accepted on the other device, they are still on their way.
+  assert.deepEqual(into('One is here.', 'Two.', 'Three is new and more', 'Four.'), [page(...lines), [' and more']]);
+});
+
 test('a line break between two words keeps them apart, however the suggestion came about', () => {
   const verse = (text: string, ...more: string[]) => page(text, ...more, 'End.');
   const typed = (server: string, sent: string, more: string) => {
