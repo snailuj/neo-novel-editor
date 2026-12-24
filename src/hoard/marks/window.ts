@@ -617,6 +617,8 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     setHidden,
     /** The marks read again from their files, after another part of the plugin added some. */
     relist: () => relist(),
+    /** The same, if any changed, as the section does every few seconds. */
+    look,
     /** Where a mark's words are now, in a chapter of the book, or null. */
     placeOf(id: string): Place | null {
       const home = homeOf(id);

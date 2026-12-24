@@ -359,6 +359,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     isLibrarians: (id) => librarians.has(id),
     applyAsLibrarian: (id, at, expected, text) => write(id, at, expected, text, 'librarian'),
     applyAsWriter: (id, at, expected, text) => write(id, at, expected, text, 'author'),
+    fresh: load,
     settle: (id, answer) => {
       if (page?.id !== id) return;
       generation++;

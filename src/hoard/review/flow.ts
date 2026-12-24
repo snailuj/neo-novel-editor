@@ -7,7 +7,9 @@
 // An open suggestion on the writer's own page (an imported one, say) is theirs to accept
 // or reject.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { isSuggestion } from '../marks/model.ts';
+import { askedBy, asksSame, isSuggestion } from '../marks/model.ts';
+import type { StateAnswer } from '../marks/store.ts';
+import { placeFor } from './place.ts';
 import { reviewSuggestion } from './rules.ts';
 
 interface Pages { get(target: string): string | undefined }
@@ -33,6 +35,12 @@ export interface ReviewedPage {
   /** Each resolves with why the change was not made, or null once it is. */
   applyAsLibrarian(chId: string, place: Place, expected: string, text: string): Promise<string | null>;
   applyAsWriter(chId: string, place: Place, expected: string, text: string, mark: Mark): Promise<string | null>;
+  /** Takes the last applyAsWriter of a suggestion off the page again; resolves with whether it could. */
+  takeBack?(chId: string, mark: Mark): Promise<boolean>;
+  /** Told once a decision to accept is written, or could not be. */
+  answered?(markId: string): void;
+  /** The marks as their files hold them now, before a decision on what a card shows. */
+  fresh(): Promise<void>;
   /** Takes the main half's answer for a page: its marks as the file now holds them. */
   settle(chId: string, answer: { marks: Mark[] }): void;
   tell(text: string): void;
@@ -40,6 +48,8 @@ export interface ReviewedPage {
   /** The marks read again from their files, after a failure. */
   relist(): void;
 }
+
+const ITS_WORDS_CHANGED = 'This suggestion got other words, from another device, after its card was drawn';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -71,41 +81,62 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
     page.tell('The librarian accepted your suggestion.');
   }
 
-  // Suggestions whose change is on the page while their card could not be closed. Accepting
-  // one again closes the card and must not make the change twice.
-  const applied = new Set<string>();
-
   // On a librarian's page the writer takes back what they asked for; on their own page they turn it down.
   const rejects = (chId: string, mark: Mark | undefined) => mark?.created.who !== 'author' || !page.isLibrarians(chId);
 
-  // The writer's own decision on a suggestion: accept (applied as theirs), or withdraw or reject.
-  async function decide(chId: string, markId: string, state: 'accepted' | 'rejected') {
+  // The writer's own decision on a suggestion as its card showed it: accept (applied as
+  // theirs), or withdraw or reject. Another device may have added words to it since the card
+  // was drawn, or answered it; the writer has not read those, so their answer is not for them.
+  // The page is looked at, not a record of what was applied, so accepting again after a
+  // failure makes the change if it is not there and only closes the card if it is.
+  async function decide(chId: string, shown: Mark, state: 'accepted' | 'rejected') {
     const at = aim(chId);
     if (!at) return;
-    const mark = find(chId, markId);
-    const drop = rejects(chId, mark) ? 'reject' : 'withdraw';
+    const markId = shown.id;
+    const drop = rejects(chId, shown) ? 'reject' : 'withdraw';
+    const verb = state === 'accepted' ? 'accepted' : drop === 'reject' ? 'rejected' : 'withdrawn';
+    const asked = askedBy(shown);
+    let [onPage, made] = [false, false];
     try {
-      if (state === 'accepted' && !applied.has(markId)) {
+      await page.fresh();
+      if (!same(aim(chId), at)) return;
+      const mark = find(chId, markId);
+      if (!mark) { page.warn('This suggestion is no longer in its comments file, so nothing was done.'); return; }
+      if (mark.state !== 'open' && mark.state !== 'flagged') { page.warn(''); page.tell(`This suggestion was ${mark.state} already.`); return; }
+      if (!asksSame(mark, asked)) { page.warn(`${ITS_WORDS_CHANGED}, so it was not ${verb}. Read it again, then choose.`); return; }
+      if (state === 'accepted') {
         const paragraphs = page.paragraphs(chId, mark);
-        const span = mark && paragraphs ? reviewSuggestion(mark, [mark], paragraphs, { get: () => 'any' }) : null;
-        if (!mark || !span || span.verdict !== 'accept') {
+        const found = paragraphs && placeFor(mark, paragraphs, page.marksOf(chId));
+        if (!found) {
           page.warn(`The words this suggestion changes are no longer on the page, so it cannot be applied. Copy what you want to keep from its card, then ${drop} it.`);
           return;
         }
-        const refused = await page.applyAsWriter(chId, span.place, span.expected, span.text, mark);
-        if (refused) { page.warn(`The change could not be applied: ${refused}. Try again.`); return; }
-        applied.add(markId);
+        if (!found.there) {
+          const refused = await page.applyAsWriter(chId, found.place, mark.anchor.exact, mark.proposed ?? '', mark);
+          if (refused) { page.warn(`The change could not be applied: ${refused}. Try again.`); return; }
+          made = true;
+        }
+        onPage = true;
       }
       if (!same(aim(chId), at)) return;
-      page.settle(chId, await neo.invoke('marks.state', { ...at, markId, state }) as { marks: Mark[] });
-      applied.delete(markId);
+      const answer = await neo.invoke('marks.state', { ...at, markId, state, shown: asked }) as StateAnswer;
+      if (answer.changed) {
+        // It changed in the moment since it was read.
+        const left = made && !(await page.takeBack?.(chId, mark));
+        page.settle(chId, answer);
+        page.warn(`${ITS_WORDS_CHANGED}, so it was not ${verb}. ${left ? 'What it said before is on the page. ' : ''}Read it again, then choose.`);
+        return;
+      }
+      page.settle(chId, answer);
       page.warn('');
-      page.tell(state === 'accepted' ? 'Change applied, as yours.' : `Suggestion ${drop === 'reject' ? 'rejected' : 'withdrawn'}; its words stay in its card.`);
+      page.tell(state === 'rejected' ? `Suggestion ${verb}; its words stay in its card.` : made ? 'Change applied, as yours.' : 'The page had this change already, so the suggestion is closed.');
     } catch (err) {
-      page.warn(applied.has(markId)
+      page.warn(onPage
         ? `The change is on the page, but its card could not be closed: ${message(err)}. Accept it again to close it; the change is not made twice.`
         : `The suggestion was not changed: ${message(err)}. The list now shows it as the file holds it.`);
       page.relist();
+    } finally {
+      page.answered?.(markId);
     }
   }
 
@@ -121,10 +152,10 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
   /** The buttons a waiting suggestion's card offers. */
   function cardActions(mark: Mark, chId: string): CardAction[] {
     if (!isSuggestion(mark.kind) || (mark.state !== 'open' && mark.state !== 'flagged')) return [];
-    const drop = { label: rejects(chId, mark) ? 'Reject' : 'Withdraw', run: () => decide(chId, mark.id, 'rejected') };
-    if (mark.state === 'flagged') return [{ label: 'Accept anyway', run: () => decide(chId, mark.id, 'accepted') }, drop];
+    const drop = { label: rejects(chId, mark) ? 'Reject' : 'Withdraw', run: () => decide(chId, mark, 'rejected') };
+    if (mark.state === 'flagged') return [{ label: 'Accept anyway', run: () => decide(chId, mark, 'accepted') }, drop];
     if (page.isLibrarians(chId)) return [{ label: 'Ask the librarian', run: () => askAgain(chId, mark.id) }, drop];
-    return [{ label: 'Accept', run: () => decide(chId, mark.id, 'accepted') }, drop];
+    return [{ label: 'Accept', run: () => decide(chId, mark, 'accepted') }, drop];
   }
 
   return { review, decide, askAgain, cardActions };

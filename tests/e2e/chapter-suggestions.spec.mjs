@@ -9,8 +9,10 @@ import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 // The suggestions a clash leaves in a chapter (server/merge), as they reach a device: a
 // marks file written under the open book, by something other than the window. Rules: such a
 // suggestion appears without the book being opened again; its card holds all its words;
-// Accept changes the page as the writer's own typing and Ctrl+Z takes that back; Reject
-// changes nothing on the page; and a merged or deleted chapter leaves no suggestion unseen.
+// Accept changes the page as the writer's own typing, keeps the formatting of the words it
+// leaves alone, and one Ctrl+Z takes all of it back and opens the card again; Reject
+// changes nothing on the page; an answer is only for the words the card showed; and a
+// merged or deleted chapter leaves no suggestion unseen.
 
 const FIRST = 'chapter-synthetic';
 const SECOND = 'chapter-second';
@@ -19,11 +21,11 @@ const TWO = ['The lamp was lit on the far side of the quay.', 'Nobody had asked 
 const at = '2026-12-23T09:00:00.000Z';
 const html = (paragraphs) => paragraphs.map((p) => `<p>${p}</p>`).join('');
 
-async function open() {
+async function open(first = html(ONE)) {
   const fixture = await launchProfile();
   const { page } = fixture;
   await page.waitForFunction(() => !!window.hoard);
-  const bookId = await seedBook(page, html(ONE));
+  const bookId = await seedBook(page, first);
   await page.evaluate(async ({ bookId, id, content }) => {
     const meta = await neo.readBookMeta(bookId);
     meta.chapterOrder.push(id);
@@ -91,8 +93,68 @@ test('a suggestion that arrives while the book is open is shown, accepted, undon
     await caret(page, FIRST, 0);
     await page.keyboard.press('Control+z');
     await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], long]);
+    await expect.poll(() => f.stateOf(FIRST, 'm-add1')).toBe('open');
+    expect(f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
     await page.keyboard.press('Control+z');
     await expect.poll(() => textOf(page, FIRST)).toEqual(ONE);
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('open');
+    await expect(card('m-sub1').getByRole('button', { name: 'Accept' })).toBeVisible();
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], long]);
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
+  } finally {
+    await f.close();
+  }
+});
+
+test('accepting a change at both ends of a paragraph keeps the formatting between them, and one undo takes it all back', async () => {
+  const before = 'Beta <i>line</i> was the <b>second</b> one, and <i>then</i> some.';
+  const f = await open(`<p>${before}</p><p>Mara slept.</p>`);
+  const { page, card } = f;
+  try {
+    const plain = [before.replace(/<[^>]*>/g, ''), 'Mara slept.'];
+    const words = 'Gamma line was not the second one, and then some more.';
+    await f.arrives(FIRST, rewrite('m-sub1', plain, 0, words));
+    await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
+    // typing of the writer's own before it, which the undo must leave
+    await caret(page, FIRST, 1);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Well.');
+    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
+    await expect.poll(() => textOf(page, FIRST)).toEqual([words, 'Mara slept. Well.']);
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
+    const after = `<p>${before.replace('Beta', 'Gamma').replace('was the', 'was not the').replace('some.', 'some more.')}</p><p>Mara slept. Well.</p>`;
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
+
+    await page.locator(`.chapter[data-id="${FIRST}"] .chapter-body`).focus();
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('open');
+    expect(await textOf(page, FIRST)).toEqual([plain[0], 'Mara slept. Well.']);
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(`<p>${before}</p><p>Mara slept. Well.</p>`);
+    await expect(card('m-sub1').getByRole('button', { name: 'Accept' })).toBeVisible();
+
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => f.stateOf(FIRST, 'm-sub1')).toBe('accepted');
+    await expect.poll(() => saved(page, f.bookId, FIRST)).toBe(after);
+  } finally {
+    await f.close();
+  }
+});
+
+test('words that reach a suggestion after its card was drawn are not accepted with it', async () => {
+  const f = await open();
+  const { page, card } = f;
+  try {
+    await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, 'Mara slept.'));
+    await expect(card('m-sub1')).toBeVisible({ timeout: 12_000 });
+    await f.arrives(FIRST, rewrite('m-sub1', ONE, 1, 'Mara slept. Nobody woke her.'));
+    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
+    await expect(page.locator('.hoard-marks [role="alert"]').first()).toContainText('other words');
+    await expect(card('m-sub1')).toContainText('Nobody woke her.');
+    expect(await textOf(page, FIRST)).toEqual(ONE);
+    expect(f.stateOf(FIRST, 'm-sub1')).toBe('open');
+    await card('m-sub1').getByRole('button', { name: 'Accept' }).click();
+    await expect.poll(() => textOf(page, FIRST)).toEqual([ONE[0], 'Mara slept. Nobody woke her.']);
   } finally {
     await f.close();
   }
@@ -129,6 +191,13 @@ test('merging a chapter into the one above keeps its suggestions, which can stil
     await expect.poll(() => textOf(page, FIRST)).toEqual([...ONE, TWO[0].replace('lamp', 'lantern'), TWO[1]]);
     await expect.poll(() => f.stateOf(SECOND, 'm-two1')).toBe('accepted');
     await expect(card('m-two1')).toHaveCount(0);
+
+    // the words of a chapter that is gone are listed again when an undo takes them out
+    await caret(page, FIRST, 0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => textOf(page, FIRST)).toEqual([...ONE, ...TWO]);
+    await expect.poll(() => f.stateOf(SECOND, 'm-two1')).toBe('open');
+    await expect(card('m-two1').getByRole('button', { name: 'Accept' })).toBeVisible();
   } finally {
     await f.close();
   }
