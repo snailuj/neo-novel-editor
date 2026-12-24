@@ -44,6 +44,8 @@ interface FileState {
 interface SyncState { format: 1; epoch: string | null; seq: number; files: Record<string, FileState>; journalAt?: number; retry?: string[];
   /** Chapter files in no list, and since when (`listChapters`); OUTLIVED or REWRITTEN for one that need not wait. */
   unlisted?: Record<string, number>;
+  /** Chapters a list here names that have no file here, and since which pull; NO_FILE for one with none to wait for. */
+  missing?: Record<string, number>;
 }
 
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
@@ -55,6 +57,8 @@ const GIVE_UP_AFTER = 3;
 const UNLISTED_MS = 10 * 60_000;
 /** Words from two devices met over a chapter's delete: only a list that names it with nothing left to send or fetch ends this. */
 const OUTLIVED = 0;
+/** This device put the chapter in the list itself, or pulls have found no file for it for UNLISTED_MS: it is blank. */
+const NO_FILE = 0;
 /** Its file was written here again after it went: the next list written here says whether it is wanted. */
 const REWRITTEN = 1;
 
@@ -98,6 +102,8 @@ export interface Sync {
   status(): SyncStatus;
   /** A routine line for .neo-sync/sync.log. */
   trace(source: string, line: string): void;
+  /** Whether chapter `p` has no file here because it is still to come: another device's list named it first. */
+  onItsWay(p: string): Promise<boolean>;
   /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
   keepAside(p: string, why: string): void;
 }
@@ -233,6 +239,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     files[p] = { ...known, version: known?.version ?? null, hash, stamp };
     trace('sync journal', `put ${p}`);
     if (isList(p) && state.unlisted) for (const id of listed(p)?.ids ?? []) if (state.unlisted[chapterPath(p, id)] !== OUTLIVED) delete state.unlisted[chapterPath(p, id)];
+    if (isList(p)) noteOwn(p);
     dirty();
     return true;
   }
@@ -509,6 +516,33 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       trace('sync pull', `${ids.join(', ')}: in no list, so put back in ${list}`);
     }
     if (JSON.stringify(unlisted) !== JSON.stringify(before)) { state.unlisted = unlisted; dirty(); }
+  }
+
+  // --- a chapter in a list with no file here is either blank or still to come
+  /** The chapters `list` got from this device, on top of the server's copy it is based on, have no file to come from another. */
+  function noteOwn(list: string): void {
+    const without = [...listed(list)?.ids ?? []].filter((id) => files[chapterPath(list, id)]?.hash == null && !fs.existsSync(localPath(root, chapterPath(list, id))));
+    if (!without.length) return;
+    const base = baseOf(list);
+    if (!base && files[list].version !== null) return; // cannot be told apart
+    const theirs = base ? chaptersOf(base).ids : [];
+    const own = without.filter((id) => !theirs.includes(id));
+    if (own.length) state.missing = { ...state.missing, ...Object.fromEntries(own.map((id) => [chapterPath(list, id), NO_FILE])) };
+  }
+  /** At the end of a pull: a file neither here nor waiting to be fetched is one the server does not have either. */
+  function noteMissing(): void {
+    const before = state.missing ?? {};
+    const missing: Record<string, number> = {};
+    for (const list of Object.keys(files).filter(isList)) {
+      const here = listed(list);
+      for (const p of here ? [...here.ids].map((id) => chapterPath(list, id)) : Object.keys(before).filter((q) => listedIn(q)!.list === list)) {
+        if (files[p]?.hash != null) continue;
+        if (!here || waiting(list) || waiting(p)) { if (p in before) missing[p] = before[p]; continue; }
+        const since = before[p] ?? now();
+        missing[p] = since !== NO_FILE && now() - since >= UNLISTED_MS ? NO_FILE : since;
+      }
+    }
+    if (JSON.stringify(missing) !== JSON.stringify(before)) { state.missing = missing; dirty(); }
   }
 
   /** The server copy wins: the local bytes are kept aside, the server's go in, and every entry of the path is closed. */
@@ -937,7 +971,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (files[p] && waiting(listedIn(p)!.list)) { retryLater(p); continue; }
       await pullOne(r, p, () => lock(() => deleteChapter(p)));
     }
-    await lock(listChapters);
+    await lock(() => { listChapters(); noteMissing(); });
   }
 
   // --- running
@@ -1025,6 +1059,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
     trace: (source, line) => { open(); trace(source, line); },
+    onItsWay: (p) => lock(() => {
+      open();
+      const at = listedIn(p);
+      if (!remote || !at || files[p]) return false;
+      checkOne(at.list);
+      return listed(at.list)?.ids.has(at.id) === true && state.missing?.[p] !== NO_FILE;
+    }),
     keepAside(p, why) {
       open();
       const at = new Date().toISOString();

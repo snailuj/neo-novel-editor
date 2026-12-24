@@ -2,9 +2,9 @@
 // implementation is the local folder (fs-store.ts); the server-backed store will sit behind
 // the same methods. Everything is async because that one will be.
 
-export type StoreErrorCode = 'not_found' | 'cloud_only' | 'unreadable' | 'bad_name' | 'exists' | 'blocked';
+export type StoreErrorCode = 'not_found' | 'not_here' | 'cloud_only' | 'unreadable' | 'bad_name' | 'exists' | 'blocked';
 
-const CODES: readonly string[] = ['not_found', 'cloud_only', 'unreadable', 'bad_name', 'exists', 'blocked'];
+const CODES: readonly string[] = ['not_found', 'not_here', 'cloud_only', 'unreadable', 'bad_name', 'exists', 'blocked'];
 
 // Electron passes only the message across IPC, and wraps it ("Error invoking remote method
 // 'x': Error: ..."), so the code is the `[store:<code>]` marker the message carries.
@@ -114,7 +114,7 @@ export interface LibraryStore {
   trashBook(bookId: string, mover: BookMover): Promise<boolean>;
 
   chapterStamps(bookId: string): Promise<Record<string, string>>;
-  /** Throws not_found for a chapter with no file yet, unreadable, cloud_only. */
+  /** Throws not_found for a chapter with no file yet, not_here for one whose file is still to come from another device, unreadable, cloud_only. */
   readChapter(bookId: string, chapterId: string): Promise<string>;
   writeChapter(bookId: string, chapterId: string, html: string, expected?: string): Promise<true | { conflict: string }>;
   /** `seen`: the texts of its file the window knows of. Words in any other are kept aside before it goes. */

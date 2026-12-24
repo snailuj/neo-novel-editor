@@ -1319,7 +1319,10 @@ async function lookAtDisk(forUndo) {
         // take in. Any other failure leaves the chapter as it is, never read
         // as empty, and is logged once for each chapter and reason, not at
         // every look.
-        if (storeErrorCode(err) !== 'not_found') logChapterNotRead('refresh', bookId, chId, err);
+        const code = storeErrorCode(err);
+        // one that was on its way has no file after all: it is blank, and open for writing
+        if (code === 'not_found' && chapterOnItsWay(bookId, chId)) fresh.push({ chId, st, before, disk: '' });
+        else if (code !== 'not_found' && code !== 'not_here') logChapterNotRead('refresh', bookId, chId, err);
         continue;
       }
       if (!book || book.id !== bookId) return;

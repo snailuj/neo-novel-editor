@@ -36,7 +36,7 @@ async function onDisk(library, bookId) {
 }
 const onPage = (d) => d.page.evaluate(() => book.chapterOrder.map((c) => chapterHTML[c] ?? '')).then((all) => all.map(text));
 const look = (d) => d.page.evaluate(() => refreshFromDisk());
-const clock = (d, change) => d.app.evaluate((_electron, c) => { if (c.by) globalThis.__clock.by += c.by; if (c.online !== undefined) globalThis.__clock.online = c.online; }, change);
+const clock = (d, change) => d.app.evaluate((_electron, c) => { if (c.by) globalThis.__clock.by += c.by; if (c.online !== undefined) globalThis.__clock.online = c.online; if (c.lose !== undefined) globalThis.__clock.lose = c.lose; }, change);
 
 let dir, server, a, b;
 test.setTimeout(120_000);
@@ -91,6 +91,7 @@ async function stays(id, expected) {
   }
 }
 
+const darlingsOf = (d) => d.page.evaluate(() => darlings.map((x) => x.text));
 const paragraph = (d, words) => d.page.locator('.chapter-body p', { hasText: words });
 /** Three Enters running begin a new chapter there. */
 async function threeEntersAfter(d, words) {
@@ -155,6 +156,36 @@ test('delete in one window just after the other added a chapter: the one goes, t
   await stays(id, [...ACTIONS.delete.gives, 'Echo line.']);
 });
 
+// Rule: a chapter whose file is still on its way is shown as not here yet. Nobody can write in it, throw
+// it away or run it into another as if it were blank, so its words are in the book when they come.
+const TRIES = {
+  'typing in it': async (d, sec) => { await sec.locator('.chapter-body').click({ force: true }); await d.page.keyboard.type('Mango'); },
+  'deleting it': (d, sec) => sec.getAttribute('data-id').then((c) => d.page.evaluate((id) => deleteChapterToDarlings(id), c)),
+  'running it into the one above': async (d, sec) => { const c = await sec.getAttribute('data-id'); await d.page.evaluate((id) => { const i = book.chapterOrder.indexOf(id); return joinChapter(id, book.chapterOrder[i - 1]); }, c); },
+  'running the next one into it': async (d) => { await paragraph(d, 'Charlie line').click(); await d.page.keyboard.press('Home'); await d.page.keyboard.press('Backspace'); },
+};
+for (const [name, attempt] of Object.entries(TRIES)) {
+  test(`${name} while a chapter from the other device has not arrived changes nothing, and its words are in the book when it does`, async () => {
+    const id = await openInBoth();
+    await clock(b, { lose: '/chapters/ch-m' }); // ids made now begin so, those of the book do not
+    await threeEntersAfter(a, 'Bravo line');
+    await a.page.keyboard.insertText('Zebra words.');
+    await a.page.evaluate(() => flushAllSaves());
+    const gives = ['Alpha line. Bravo line.', 'Zebra words.', 'Charlie line.', 'Delta line.'];
+    await expect.poll(() => onDisk(server.library, id)).toEqual(gives);
+    await expect.poll(async () => { await look(b); return (await onPage(b)).length; }).toBe(4);
+    const sec = b.page.locator('.chapter').nth(1);
+    await expect(sec.locator('.chapter-body')).toHaveAttribute('data-ph', 'Not here yet');
+    await attempt(b, sec);
+    await b.page.evaluate(() => flushAllSaves());
+    await b.page.waitForTimeout(600);
+    expect(await onPage(b)).toEqual(['Alpha line. Bravo line.', '', 'Charlie line.', 'Delta line.']);
+    await clock(b, { lose: null });
+    await stays(id, gives);
+    for (const d of [a, b]) expect(await darlingsOf(d)).toEqual([]);
+  });
+}
+
 // The words are on this device's disk and its window has not looked yet. The delete stands, but it
 // may not take away words nobody here has seen.
 for (const name of ['delete', 'merge']) {
@@ -178,7 +209,6 @@ const typeAfter = async (d, words, more) => {
   await d.page.evaluate(() => flushAllSaves());
 };
 const lookAgain = (d) => d.page.evaluate(() => { refreshing = false; });
-const darlingsOf = (d) => d.page.evaluate(() => darlings.map((x) => x.text));
 const chapterFiles = (library, id) => readdir(path.join(library, id, 'chapters')).then((all) => all.filter((f) => f.endsWith('.html')).length);
 
 // Rule: what the writer put in a footnote is words like any other. A save here never goes over ones

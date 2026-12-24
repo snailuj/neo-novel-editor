@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createSyncedStore } from '../../../src/store/synced-store.ts';
+import { storeErrorCode } from '../../../src/store/types.ts';
 import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { harness } from './support.ts';
@@ -391,6 +392,59 @@ test('a chapter deleted here before its file has arrived is in the book again on
     assert.deepEqual(order(a), arrived ? ['c1'] : ['c1', 'c2']);
     assert.equal(a.read(chapter('c2')), arrived ? null : '<p>the second half</p>');
   }
+});
+
+// Rule: a chapter is blank only when nobody has words for it. One whose file is still to come from the
+// other device says so, however it is asked for, so nobody writes in it as if it were new.
+const reads = (d: Faulty) => {
+  const store = createSyncedStore(harness({ dir: d.root }).store, d.sync);
+  return (id: string) => store.readChapter('book-a', id).catch((err) => storeErrorCode(err));
+};
+
+test('a chapter whose list came before its file reads as not here, offline and after a restart too, until the file is in', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1']);
+  await a.write(chapter('c2'), '<p>the second half</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: chapter('c2'), times: 100 });
+  await b.sync.tick();
+  assert.deepEqual([order(b), b.read(chapter('c2'))], [['c1', 'c2'], null], 'the list is here and the file is not');
+  assert.equal(await reads(b)('c2'), 'not_here');
+  await b.write(BOOK, book(['c1', 'c2'], { lastPosition: { chapterId: 'c1' } })); // the window's own saves of the list
+  await b.sync.tick();
+  for (let i = 0; i < 3; i += 1) { clock.at += 11 * 60_000; await b.sync.tick(); }
+  assert.equal(await reads(b)('c2'), 'not_here', 'the server has it, so however long it takes it is on its way');
+  b.crash();
+  assert.equal(await reads(b)('c2'), 'not_here');
+  b.sync.setRemote(null);
+  assert.equal(await reads(b)('c2'), 'not_found', 'with no server there is nothing to wait for');
+  b.crash(); b.faults.length = 0;
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), '<p>the second half</p>');
+});
+
+test('a chapter put in the list here with no file is blank here at once, and there once ten minutes of pulls found none', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1']);
+  await a.write(BOOK, book(['c1', 'c2']));
+  assert.equal(await reads(a)('c2'), 'not_found', 'before it is sent');
+  await settle(a, b);
+  a.sync.saveIndex(); a.crash();
+  assert.equal(await reads(a)('c2'), 'not_found', 'and after, and after a restart');
+  assert.equal(await reads(b)('c2'), 'not_here');
+  b.faults.push({ kind: 'drop', call: 'changes', times: 1 });
+  clock.at += 11 * 60_000;
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), 'not_here', 'time offline does not count');
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), 'not_found');
+  await a.write(chapter('c2'), '<p>at last</p>');
+  await settle(a, b);
+  assert.equal(await reads(b)('c2'), '<p>at last</p>');
+});
+
+test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
+  const { a } = await pair(t, ['c1', 'c2']);
+  assert.equal(await reads(a)('c9'), 'not_found');
+  fs.rmSync(path.join(a.root, chapter('c2')));
+  assert.equal(await reads(a)('c2'), 'not_found');
 });
 
 // Rule: Darlings are entries, not one text. What either device added while they were apart is in the
