@@ -13,6 +13,9 @@ export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools;
 
 export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
+/** An error report from the page is a message and a few lines of stack, no more. */
+const PAGE_LOG_LIMIT = 8 * 1024;
+
 const tooLarge = (limit: number) => new ApiError('too_large', 413, `the body is over the ${limit} byte limit`);
 const methodNotAllowed = () => new ApiError('method_not_allowed', 405, 'method not allowed for this route');
 
@@ -35,6 +38,15 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  try {
+    return JSON.parse((await readBody(req, limit)).toString('utf8'));
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError('bad_json', 400, 'the body is not valid JSON');
+  }
 }
 
 /** `"abc"`, `W/"abc"` and `abc` all mean the version abc. */
@@ -85,13 +97,7 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
   }
   if (pathname === '/v1/moves') {
     if (method !== 'POST') throw methodNotAllowed();
-    let body: { from?: unknown; to?: unknown; ifMatch?: unknown };
-    try {
-      body = JSON.parse((await readBody(req, limit)).toString('utf8'));
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      throw new ApiError('bad_json', 400, 'the body is not valid JSON');
-    }
+    const body = await readJson(req, limit) as { from?: unknown; to?: unknown; ifMatch?: unknown } | null;
     const { from, to, ifMatch } = body ?? {};
     if (typeof from !== 'string' || typeof to !== 'string' || (ifMatch !== undefined && typeof ifMatch !== 'string')) {
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
@@ -119,17 +125,34 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
 }
 
+const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
+
+const deviceOf = (req: IncomingMessage) => {
+  const device = req.headers['x-neo-device'];
+  return typeof device === 'string' && device !== '' ? device : null;
+};
+
+/** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
+async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<Reply> {
+  if (method !== 'POST') throw methodNotAllowed();
+  const body = await readJson(req, PAGE_LOG_LIMIT) as { message?: unknown } | null;
+  if (typeof body?.message !== 'string') throw new ApiError('bad_json', 400, 'the body must be { "message": string }');
+  log('warn', 'page.error', { device: deviceOf(req), message: body.message });
+  return { status: 200, json: {} };
+}
+
 /** The API under `/v1` is matched first; every other path is the page's, when there is one. */
 function dispatch(tree: Tree, { log, hoard, web, guard }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
   const pathname = (req.url ?? '/').split('?')[0];
   const method = req.method ?? 'GET';
-  const toPage = pathname !== '/v1' && !pathname.startsWith('/v1/');
+  const toPage = !isApi(pathname);
   const refused = refusal(method, req.headers, { ...guard, toPage });
   if (refused) {
     log('warn', 'request.refused', { code: refused.code, method, path: pathname, host: req.headers.host ?? null, origin: req.headers.origin ?? null });
     return Promise.reject(refused);
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
+  if (pathname === '/v1/log') return pageLog(log, req, method);
   return route(tree, hoard, req, limit);
 }
 
@@ -157,10 +180,11 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
     }).then((reply) => {
       send(res, reply);
-      const url = req.url ?? '';
-      const device = req.headers['x-neo-device'];
+      const pathname = (req.url ?? '').split('?')[0];
+      // a page load is dozens of files, and the logger writes every level it is given
+      if (reply.status < 400 && !isApi(pathname)) return;
       log('info', 'request', {
-        method: req.method, path: url.split('?')[0], device: typeof device === 'string' && device !== '' ? device : null,
+        method: req.method, path: pathname, device: deviceOf(req),
         seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start),
       });
     }).catch((e: unknown) => {

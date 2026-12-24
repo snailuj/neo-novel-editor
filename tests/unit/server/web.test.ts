@@ -1,12 +1,14 @@
 // Rule: the server answers a page request only with a file it indexed in the built folder when
 // it started, and it never turns a request path into a path on disk.
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { tempHoard, type Hoard } from './hoard.ts';
-import { launch, startServer } from './support.ts';
+import { createServer } from '../../../server/http.ts';
+import { createLogger } from '../../../server/log.ts';
+import { openTestTree, tempHoard, type Hoard } from './hoard.ts';
+import { clientFor, launch, startServer } from './support.ts';
 
 /** A made-up build, with a file beside it that no request may reach. */
 function build(hoard: Hoard, files: Record<string, string | Buffer>): string {
@@ -164,4 +166,54 @@ test('the started server serves the folder named by --web', async (t) => {
   const h = tempHoard(t);
   const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--web', build(h, PAGES)]);
   assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), '<p>shelf</p>');
+});
+
+test('a page error is one warning line with the device and the message, and nothing goes in the library', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  const written: string[] = [];
+  const server = createServer(tree, { log: createLogger((line) => { written.push(line); }) });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); server.close(); await tree.close(); });
+  const client = clientFor(server, 'phone');
+  const report = (body: string, headers: Record<string, string> = {}, method = 'POST') => client.call(method, '/v1/log', { body, headers });
+  const errors = () => written.filter((line) => line.includes('page.error'));
+  const before = tree.currentSeq();
+
+  const message = 'TypeError: no\r\n    at shelf.js:3\n{"level":"info"}';
+  const sent = await report(JSON.stringify({ message }));
+  assert.deepEqual([sent.status, sent.json], [200, {}]);
+  assert.equal(errors().length, 1);
+  assert.equal(errors()[0].indexOf('\n'), errors()[0].length - 1);
+  const line = JSON.parse(errors()[0]);
+  assert.deepEqual([line.level, line.msg, line.device, line.message], ['warn', 'page.error', 'phone', message]);
+
+  // 8 KB of body is taken, a byte more is not; `{"message":""}` is 14 of them
+  assert.equal((await report(JSON.stringify({ message: 'x'.repeat(8192 - 14) }))).status, 200);
+  const big = await report(JSON.stringify({ message: 'x'.repeat(8193 - 14) }));
+  assert.deepEqual([big.status, big.json.code], [413, 'too_large']);
+  for (const body of ['', 'not json', 'null', '"text"', '{}', '{"message":7}']) {
+    const r = await report(body);
+    assert.deepEqual([body, r.status, r.json.code], [body, 400, 'bad_json']);
+  }
+  assert.equal((await report('', {}, 'GET')).status, 405);
+  assert.equal((await report('{"message":"x"}', { Origin: 'http://evil.example' })).status, 403);
+  assert.equal(errors().length, 2);
+  assert.equal(tree.currentSeq(), before);
+  assert.deepEqual(readdirSync(path.join(h.repo, 'library')), []);
+});
+
+test('a page file that is served writes no log line, and a request that fails or asks the API still does', async (t) => {
+  const h = tempHoard(t);
+  const { client, lines } = await startServer(t, h, { web: build(h, { ...PAGES, 'a.js': 'x' }) });
+  const tag = String((await client.call('GET', '/a.js')).headers.etag);
+  for (const url of ['/', '/capture', '/a.js']) await client.call('GET', url);
+  await client.call('GET', '/a.js', { headers: { 'If-None-Match': tag } });
+  await client.call('HEAD', '/a.js');
+  await client.call('GET', '/nothing.js');
+  await client.call('POST', '/a.js');
+  await client.call('GET', '/v1/state');
+  assert.deepEqual(lines.filter((l) => l.msg === 'request').map((l) => [l.method, l.path, l.status]), [
+    ['GET', '/nothing.js', 404], ['POST', '/a.js', 405], ['GET', '/v1/state', 200],
+  ]);
 });
