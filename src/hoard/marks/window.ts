@@ -182,12 +182,18 @@ export function startMarks(neo: NeoApiV6, o: { follow?: (target: string) => void
     return Object.keys(marks).find((chId) => marks[chId].some((m) => m.id === id)) ?? null;
   };
 
-  /** A chapter's paragraphs as they are now; none for one that is not in the book. */
+  /** A chapter's paragraphs as they are now; none for one that is not in the book. Each kind is read once, when asked for. */
   const textOf = (chId: string): PageText => {
-    let [paragraphs, read]: (readonly string[] | undefined)[] = [];
+    const once = <T>(read: () => T) => {
+      let had: { it: T } | null = null;
+      return () => {
+        had ??= { it: read() };
+        return had.it;
+      };
+    };
     return {
-      paragraphs: () => paragraphs ??= neo.chapter(chId)?.paragraphs ?? [],
-      letters: () => read ??= (neo.paragraphHTML(chId) ?? []).map(letters),
+      paragraphs: once(() => neo.chapter(chId)?.paragraphs ?? []),
+      letters: once(() => (neo.paragraphHTML(chId) ?? []).map(letters)),
     };
   };
 

@@ -76,7 +76,6 @@ const rewrite = (id, paragraphs, pIdx, theirs) => {
   const { marks: [mark] } = clash(FIRST, with_('Before either of them wrote.'), with_(paragraphs[pIdx]), with_(theirs));
   return { ...mark, id };
 };
-const alert = (page) => page.locator('.hoard-marks [role="alert"]').first();
 const status = (page) => page.locator('.hoard-marks [role="status"]').first();
 const press = (card, name) => card.getByRole('button', { name, exact: true }).click();
 /** The writer's undo, on the page. */
