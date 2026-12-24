@@ -17,6 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isolate } = require('./isolate-test-app.js');
+const { editKey } = require('./e2e-keys');
 
 // A folder of its own for each run (see plugins.e2e.js for why earlier
 // runs' folders are the ones removed).
@@ -125,11 +126,8 @@ async function until(check, what, ms = 4000) {
 // what it heard
 const heard = (name) => js(`window.__probe.events.filter(([n]) => n === ${str(name)}).map(([, detail]) => detail)`);
 const forget = () => js('window.__probe.events.length = 0');
-// the writer's ⌘Z (Ctrl+Z)
-const undoKey = () => {
-  const modifiers = [process.platform === 'darwin' ? 'meta' : 'control'];
-  for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'z', modifiers });
-};
+// the writer's ⌘Z (Ctrl+Z), which on a Mac is the Edit menu's
+const undoKey = () => editKey(wc, 'z');
 
 // whether the writer can type in a chapter, and whether it is marked held
 const editable = (chId) => js(`document.querySelector('.chapter[data-id="${chId}"] .chapter-body').isContentEditable`);
@@ -371,7 +369,7 @@ test('replace saves', async () => {
 test('undo restores', async () => {
   const [one] = book.chapters;
   assert.equal((await lines(one))[0], 'One passage.');
-  undoKey();
+  await undoKey();
   await until(async () => (await lines(one))[0] === 'One paragraph.', 'the undo');
   await until(() => chapterFile(one).includes('One paragraph.'), 'the next save to write it');
 });
@@ -1037,7 +1035,7 @@ test('letting go of a chapter gives typing back', async () => {
   press('k');
   await tick(150);
   assert.notEqual((await lines(two))[0], was);
-  undoKey();
+  await undoKey();
   await until(async () => (await lines(two))[0] === was, 'the undo');
 });
 
@@ -1082,7 +1080,7 @@ test('holding a chapter keeps the writer\'s undo in another', async () => {
     assert.notEqual((await lines(one))[1], was);
     await hold([two]);
     await select(one, 1, 3, 3);
-    undoKey();
+    await undoKey();
     await until(async () => (await lines(one))[1] === was, 'the undo of the typing in chapter one');
   } finally {
     await hold([]);
