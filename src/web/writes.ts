@@ -6,8 +6,8 @@ import { sendJson, type JsonSent } from './send-json.ts';
 import { chapterDiverged, decode, encode, hasWords, stamp } from './text.ts';
 import type { Entry, Unsent } from './unsent.ts';
 
-/** `parked`: words of this browser are in `file`. `kept`: the server's words were, before ours went over them. */
-export interface Notice { kind: 'kept' | 'parked'; path: string; file: string }
+/** `parked`: words of this browser are in `file`. `kept`: the server's words were, before ours went over them. `undeleted`: the book named `file` is still on the shelf. */
+export interface Notice { kind: 'kept' | 'parked' | 'undeleted'; path: string; file: string }
 /** What the open page holds for a waiting file: `busy` while its own save is to come. */
 export type PageState = (entry: Entry) => { busy: boolean; words?: string } | null | undefined;
 
@@ -207,8 +207,10 @@ export function createWrites(options: WriteOptions) {
     else await sendText(entry, SERVER, async () => { await park(entry); return true as const; });
   }
 
+  /** `only`: a file, or with a closing slash every file of a book. */
   async function resend(only?: string): Promise<void> {
-    for (const entry of unsent.list(only).sort((a, b) => rank(a.path) - rank(b.path))) {
+    const wanted = (path: string) => only === undefined || path === only || (only.endsWith('/') && path.startsWith(only));
+    for (const entry of unsent.list().filter((e) => wanted(e.path)).sort((a, b) => rank(a.path) - rank(b.path))) {
       try {
         await lock(entry.path, () => resendOne(entry));
       } catch (err) {
