@@ -392,3 +392,96 @@ test('a chapter deleted here before its file has arrived is in the book again on
     assert.equal(a.read(chapter('c2')), arrived ? null : '<p>the second half</p>');
   }
 });
+
+// Rule: Darlings are entries, not one text. What either device added while they were apart is in the
+// list on both, what either took out is gone unless the other changed it, and nothing needs keeping aside.
+const DARLINGS = 'book-a/darlings.json';
+const darling = (id: string, text = `words of ${id}`) => ({ id, text, html: `<p>${text}</p>`, chapterId: null });
+const dar = (...entries: (string | object)[]) => json(entries.map((e) => (typeof e === 'string' ? darling(e) : e)));
+const darlingsOf = (d: Device): string[] => JSON.parse(d.read(DARLINGS)!).map((e: { id: string }) => e.id);
+const together = (a: Device, b: Device) => { assert.equal(a.read(DARLINGS), b.read(DARLINGS)); assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]); };
+
+for (const [server, remote] of [['a server that merges', undefined], ['a server that refuses every stale save', refusing]] as const) {
+  test(`Darlings added and taken out on two devices while apart come to one list (${server})`, async (t) => {
+    const { a, b } = await two(t, { [DARLINGS]: dar('d1', 'd2', 'd3') }, remote);
+    await a.write(DARLINGS, dar('a1', 'd1', 'd3'));
+    await b.write(DARLINGS, dar('b1', 'b0', 'd1', 'd2'));
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a1', 'b0', 'b1', 'd1']);
+    assert.equal(darlingsOf(a).at(-1), 'd1', 'the new ones are above the old, as when they are set aside');
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], [], 'nothing to tell the writer');
+    // and again, from the merged list
+    await a.write(DARLINGS, dar('a2', ...JSON.parse(a.read(DARLINGS)!)));
+    await b.write(DARLINGS, json(JSON.parse(b.read(DARLINGS)!).filter((e: { id: string }) => e.id !== 'a1')));
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a2', 'b0', 'b1', 'd1']);
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], []);
+  });
+}
+
+test('the first Darlings of a book, set aside on two devices at once, are all in the list', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book([]) });
+  await a.write(DARLINGS, dar('a1'));
+  await b.write(DARLINGS, dar('b1'));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual([...darlingsOf(a)].sort(), ['a1', 'b1']);
+});
+
+test('a Darling taken out on one device and changed on the other stays, and one changed on both keeps the other words aside', async (t) => {
+  const { a, b } = await two(t, { [DARLINGS]: dar('d1', 'd2') });
+  await a.write(DARLINGS, dar(darling('d1', 'as a has it')));
+  await b.write(DARLINGS, dar(darling('d1', 'as b has it'), darling('d2', 'more here')));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual(darlingsOf(a), ['d1', 'd2']);
+  const kept = [a, b].flatMap((d) => d.sync.clashes().map((c) => fs.readFileSync(path.join(d.root, ...c.kept!.split('/')), 'utf8')));
+  const all = [a.read(DARLINGS)!, ...kept].join(' ');
+  for (const words of ['as a has it', 'as b has it', 'more here']) assert.match(all, new RegExp(words));
+});
+
+test('Darlings that do not read as a list of entries give way whole, with the copy here kept aside', async (t) => {
+  for (const odd of ['not json', '{"d1": 1}']) {
+    const { a, b } = await two(t, { [DARLINGS]: dar('d1') });
+    await a.write(DARLINGS, dar('a1', 'd1'));
+    await b.write(DARLINGS, odd);
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual(darlingsOf(a), ['a1', 'd1']);
+    assert.deepEqual(b.sync.clashes().map((c) => fs.readFileSync(path.join(b.root, ...c.kept!.split('/')), 'utf8')), [odd]);
+  }
+});
+
+test('Darlings with one id twice, or none, merge like the others', async (t) => {
+  const bare = { text: 'no id', html: '<p>no id</p>' };
+  const { a, b } = await two(t, { [DARLINGS]: dar('d1', bare) });
+  await a.write(DARLINGS, dar('a1', 'd1', bare, { text: 'nor here' }));
+  await b.write(DARLINGS, dar(darling('b1'), darling('b1', 'twice'), 'd1'));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual(JSON.parse(a.read(DARLINGS)!).map((e: { text: string }) => e.text).sort(), ['nor here', 'twice', 'words of a1', 'words of b1', 'words of d1']);
+  assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], []);
+});
+
+// Rule: a save with no answer changes nothing about that, whether it landed or not.
+for (const kind of ['lost', 'drop'] as const) {
+  test(`Darlings saved with ${kind === 'lost' ? 'the answer lost' : 'the save lost'}, then changed on both devices: each change counts once`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.write(DARLINGS, dar('d1', 'd2'));
+    await settle(a, b);
+    await a.write(DARLINGS, dar('a1', 'd1')); // a1 in, d2 out
+    a.faults.push({ kind, call: 'put', path: DARLINGS });
+    await a.sync.tick();
+    await b.sync.tick();
+    await b.write(DARLINGS, dar('b1', ...JSON.parse(b.read(DARLINGS)!)));
+    await b.sync.tick();
+    await a.write(DARLINGS, dar('a2', 'd1', 'd2')); // a1 out again, d2 put back
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a2', 'b1', 'd1', 'd2']);
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()].map((c) => c.kind), []);
+  });
+}

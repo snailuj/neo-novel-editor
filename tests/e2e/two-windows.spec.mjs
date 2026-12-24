@@ -179,12 +179,6 @@ const typeAfter = async (d, words, more) => {
 };
 const lookAgain = (d) => d.page.evaluate(() => { refreshing = false; });
 const darlingsOf = (d) => d.page.evaluate(() => darlings.map((x) => x.text));
-/** The Darlings of this device that gave way to the other device's list, from its clash copies. */
-const keptDarlings = async (d, id) => {
-  const lines = await readFile(path.join(d.library, '.neo-sync', 'clashes.jsonl'), 'utf8').catch(() => '');
-  const clashes = lines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.path === `${id}/darlings.json`);
-  return (await Promise.all(clashes.map((c) => readFile(path.join(d.library, ...c.kept.split('/')), 'utf8')))).flatMap((t) => JSON.parse(t).map((x) => x.text));
-};
 const chapterFiles = (library, id) => readdir(path.join(library, id, 'chapters')).then((all) => all.filter((f) => f.endsWith('.html')).length);
 
 // Rule: what the writer put in a footnote is words like any other. A save here never goes over ones
@@ -285,6 +279,24 @@ for (const seen of [true, false]) {
     expect(await darlingsOf(a)).toContain('Charlie line.');
   });
 }
+
+// Rule: Darlings either device changed while they were apart are all on both, and what one took out is gone.
+test('Darlings set aside and thrown away on both devices while apart: both have every one that was kept', async () => {
+  const id = await openInBoth();
+  const setAside = (d, text) => d.page.evaluate((words) => { darlings.unshift({ id: 'd-' + words.replace(/\W/g, ''), text: words, html: `<p>${words}</p>`, date: new Date().toISOString() }); return writeSidecar(book.id, 'darlings', darlings); }, text);
+  const throwAway = (d, text) => d.page.evaluate((words) => { darlings = darlings.filter((x) => x.text !== words); return writeSidecar(book.id, 'darlings', darlings); }, text);
+  const both = (expected) => expect.poll(async () => { for (const d of [a, b]) await look(d); return Promise.all([a, b].map(async (d) => [...(await darlingsOf(d))].sort())); }, { timeout: 20_000 }).toEqual([expected, expected]);
+  for (const words of ['Old one.', 'Old two.', 'Old three.']) await setAside(a, words);
+  await both(['Old one.', 'Old three.', 'Old two.']);
+  for (const d of [a, b]) await clock(d, { online: false });
+  await a.page.evaluate(() => deleteChapterToDarlings('ch-two'));
+  await throwAway(a, 'Old one.');
+  await setAside(b, 'Set aside there.');
+  await throwAway(b, 'Old two.');
+  for (const d of [a, b]) await clock(d, { online: true });
+  await stays(id, ACTIONS.delete.gives);
+  await both(['Charlie line.', 'Old three.', 'Set aside there.']);
+});
 
 // An action of several steps meets the other device's words in one of its own saves.
 test('several section cards deleted, over words from the other device not shown yet, and undone: every word is in the book or in Darlings', async () => {
@@ -494,8 +506,8 @@ test('undo of a split typed in since, while the other device has a change of its
   await expect.poll(() => onDisk(server.library, id)).toEqual(ACTIONS.split.undone);
   await clock(b, { online: true });
   await stays(id, ACTIONS.split.undone);
-  // b sets its longer first chapter aside too: when both write their Darlings at once, one list stays and the other is kept as a clash copy
-  if (!(await darlingsOf(a)).includes('Bravo line. More words.')) expect(await keptDarlings(a, id)).toContain('Bravo line. More words.');
+  // b sets its longer first chapter aside too, so both write their Darlings at once
+  for (const d of [a, b]) await expect.poll(async () => { await look(d); return darlingsOf(d); }).toContain('Bravo line. More words.');
 });
 
 for (const name of ['split', 'merge', 'delete']) {
