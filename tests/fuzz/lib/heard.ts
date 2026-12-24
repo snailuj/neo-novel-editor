@@ -49,14 +49,12 @@ export function sending(h: Hearing, p: string, device: string): () => void {
   return () => learns(h, p, 'server', knew);
 }
 
-/** Each device whose file of the chapter is the server's has heard what the server has, unless it still has a change of its own to send: until then it takes nothing in. */
+/** Each device whose file of the chapter is the server's has heard what the server has. */
 export function hears(h: Hearing, p: string): void {
-  const known = h.known.get(p);
-  const server = known?.get('server');
+  const server = h.known.get(p)?.get('server');
   if (!server) return;
   const text = h.text('server', p);
-  const owes = (device: string) => (known!.get(device)?.get(device) ?? 0) > (server.get(device) ?? 0);
-  for (const device of h.devices) if (!owes(device) && h.text(device, p) === text) learns(h, p, device, server);
+  for (const device of h.devices) if (h.text(device, p) === text) learns(h, p, device, server);
 }
 
 /** A tick is over that left the device nothing of the chapter to send, and its file is the server's: whatever it did there came to nothing, or is heard of. */

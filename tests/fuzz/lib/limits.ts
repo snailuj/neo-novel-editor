@@ -6,7 +6,8 @@
 // or merged, up to the next settle, and no others. A settle does not make every window look, so
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
 // A split taken back is a merge of the chapter it made. A twin, the other device's version kept as
-// a chapter of its own, is a copy of what the other device goes on writing after.
+// a chapter of its own, is a copy of what the other device goes on writing after. Two devices that
+// run one chapter into the one above, neither having heard of the other, have its words in both.
 import type { Gone } from './gone.ts';
 import { hadHeard, type Knew } from './heard.ts';
 import { wordsIn } from './oracle.ts';
@@ -19,6 +20,8 @@ const LIMITS = [
   'Undone-Split-Of-A-Changed-Chapter-Doubles', 'Late-Write-In-An-Undone-Split-Doubles',
   // both devices typed in one chapter at once, and the other wrote on in it after the version of its that was kept as a chapter
   'Twin-Chapter-Doubles-What-Is-Written-On',
+  // both devices ran one chapter into the one above, neither having heard of the other, and one of them may have taken that back
+  'Both-Act-On-One-Chapter-Doubles',
 ] as const;
 export type LimitName = (typeof LIMITS)[number];
 /** The limits taken back: a doubling under one named here fails its history again. */
@@ -47,8 +50,8 @@ export interface Copy { order: string[]; text(id: string): string | null }
 /** One split or merge of the chapter `p`, whose page was `page`; or one twin made of it, whose text that is. */
 export interface Act {
   name: keyof typeof LATE; p: string; page: string; step: number;
-  /** How many chapters had been written by then. */
-  writes: number;
+  /** Who did it, and how many changes of chapters there had been by then. */
+  by: string; writes: number;
   /** The other devices, and whether a copy of the book shows this was done. */
   others: string[]; shows(copy: Copy): boolean;
   /** What the limit has covered of it: once at most between two settles, and `covered` while it does. */
@@ -89,6 +92,15 @@ export function acted(limits: Limits, act: Act, changed: boolean): Act {
   limits.acts.push(act);
   if (changed) coverAct(limits, act, act.name);
   return act;
+}
+
+/** Of the merges of this chapter that stand, is one another device's that the holder had not heard of? */
+export const mergedByOther = ({ acts }: Limits, { p, knew }: Held, who: string): boolean =>
+  acts.some((act) => act.name === 'Merge-Of-A-Changed-Chapter-Doubles' && act.p === p && act.by !== who && !hadHeard(knew, act.by, act.writes + 1));
+
+/** Two devices each ran the chapter into the one above, and this is the second, which had not heard of the first. It holds if either takes its own back: that undoes one of two. */
+export function bothActed(limits: Limits, page: string): void {
+  cover(limits, 'Both-Act-On-One-Chapter-Doubles', page);
 }
 
 /** `who` is about to write in the chapter `p`, with `copy` before them: a split or a merge of it which that does not show is now one of a changed chapter. */

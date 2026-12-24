@@ -21,6 +21,7 @@ import type { Device } from './lib/world.ts';
 
 const limit = { timeout: 120_000 };
 const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'] as const;
+const BOTH = 'Both-Act-On-One-Chapter-Doubles';
 const TWIN = 'Twin-Chapter-Doubles-What-Is-Written-On';
 const [SPLIT_LATE, MERGE_LATE] = ['Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles'] as const;
 const pages = (w: Win) => chaptersIn(w).map((id) => chapterPath(w.book, id));
@@ -736,8 +737,38 @@ const bothActOnOne = (looks: boolean): Script => async (run) => {
   await settle(run);
 };
 // takeBack in app/undo.js writes the chapter again, whose words the other device has in the one above by now. No word is lost
-test('Both-Act-On-One-Chapter-Doubles: two devices run one chapter into the one above, not having heard of each other, and one of them takes that back', limit, () =>
-  fails(['Doubled-Words'], bothActOnOne(false), null));
+test(`${BOTH}, a known limit: two devices run one chapter into the one above, not having heard of each other, and one of them takes that back`, limit, () =>
+  limited(BOTH, bothActOnOne(false)));
+/** Each has another chapter above the one it runs up: B has put a blank one there, and has not heard of A's merge, or A has done all of it alone. */
+const runUpTwice = (second: 'B' | 'A', then: (w: Win, word: string) => Promise<unknown> = async () => {}): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  await sharedBook(run, A, 'book-a', 3);
+  await rest(run);
+  const w = reopen(run, A, 'book-a')!;
+  const [id, word] = [last(w), wordOf(w, -1)];
+  const theirs = second === 'B' ? reopen(run, B, 'book-a')! : w;
+  await merges(w);
+  if (second === 'A') assert.equal(await undo(w), 'merge');
+  await addBlank(theirs, theirs.meta.chapterOrder.indexOf(id));
+  await merges(theirs);
+  detail(run, `A runs ${id} into the chapter above, and ${second} runs it into a blank one`);
+  await rest(run);
+  await then(w, word);
+  await settle(run);
+};
+test(`${BOTH}: and when both merges stand, into two chapters`, limit, () => limited(BOTH, runUpTwice('B')));
+test('twin: one device alone does it twice: clean, and a word doubled there fails', limit, async () => {
+  await clean(runUpTwice('A'), null);
+  let word = '';
+  const out = await doubled(() => word, runUpTwice('A', async (w, x) => { word = x; await plants(w.run, pages(w)[0], x); }));
+  assert.deepEqual(out.limits, []);
+});
+test(`${BOTH} covers that chapter alone: a word of the one above doubled there fails`, limit, async () => {
+  let word = '';
+  const out = await doubled(() => word, runUpTwice('B', async (w) => { word = wordOf(w, 0); await plants(w.run, pages(w)[0], word); }));
+  assert.deepEqual(out.limits, [BOTH]);
+});
 test('twin: it had heard', limit, () => clean(bothActOnOne(true), null));
 
 /** A splits a chapter and sends it; B hears of the list, and of the new file or not; A takes the split back and sends that, and B, not having heard, types in the chapter. */

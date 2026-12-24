@@ -11,7 +11,7 @@ import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.
 import { isInjected, unreadable } from './device-disk.ts';
 import { wrote, type Wrote } from './gone.ts';
 import { knows, landed, type Knew } from './heard.ts';
-import { acted, bar, changedByOther, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
+import { acted, bar, bothActed, changedByOther, mergedByOther, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
 import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoNotes, writeSide, flushSides, mergeSidecar, copyList, keyOfEntry, type Entry, type Lists, type SideName, type Sides } from './window-sides.ts';
@@ -248,7 +248,7 @@ function noteTwin(w: Win, id: string, twin: string, { disk, mine }: { disk: stri
   if (!typed || !others.some(({ name }) => run.gone.writers.get(p)?.has(name))) return;
   const wroteOn = others.some((other) => wordsIn(diskText(other, p) ?? '').some((x) => x.startsWith(`w${other.name}`) && !theirs.has(x)));
   const shows = ({ order, text }: Copy) => order.includes(twin) || text(twin) !== null;
-  acted(run.limits, { name: 'Twin-Chapter-Doubles-What-Is-Written-On', p, page: disk, step: run.steps.length, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, wroteOn);
+  acted(run.limits, { name: 'Twin-Chapter-Doubles-What-Is-Written-On', p, page: disk, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, wroteOn);
 }
 const knowsNow = (w: Win, id: string): Knew => knows(w.run.gone.heard, pathOf(w, id), w.d.name);
 /** The window changes a chapter on its page, and what it saves of that may not land. */
@@ -442,9 +442,10 @@ function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Ac
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
   const held = { p, knew: w.knew.get(id) ?? knowsNow(w, id) };
   const changed = others.some((other) => changedByOther(run.gone, held, other.name));
+  if (name === 'Merge-Of-A-Changed-Chapter-Doubles' && mergedByOther(run.limits, held, d.name)) bothActed(run.limits, page);
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
-  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, changed);
+  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, changed);
 }
 
 export const pageOf = (w: Win, id: string): string => w.pages.get(id) ?? '';
