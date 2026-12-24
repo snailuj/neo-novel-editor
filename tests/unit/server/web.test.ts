@@ -85,6 +85,28 @@ test('with no index.html the server says how to build it, on both pages and in o
   }
 });
 
+test('every file answer is to be checked again, and one the phone already holds is answered 304 with no body', async (t) => {
+  const h = tempHoard(t);
+  const folder = build(h, { ...PAGES, 'a.js': 'one', 'b.js': 'two', 'c.js': 'one' });
+  const { client } = await startServer(t, h, { web: folder });
+  const tagOf = async (url: string, c = client) => String((await c.call('GET', url)).headers.etag);
+  const tag = await tagOf('/a.js');
+  assert.match(tag, /^"[^"]+"$/);
+  assert.deepEqual([await tagOf('/c.js'), await tagOf('/b.js') === tag], [tag, false]);
+
+  const guarded = (r: { headers: Record<string, unknown> }) => [r.headers['cache-control'], r.headers['x-content-type-options'], r.headers['referrer-policy'], r.headers.etag];
+  for (const held of [tag, `W/${tag}`, `"old", ${tag}`]) {
+    const r = await client.call('GET', '/a.js', { headers: { 'If-None-Match': held } });
+    assert.deepEqual([held, r.status, r.body.length, ...guarded(r)], [held, 304, 0, 'no-cache', 'nosniff', 'no-referrer', tag]);
+  }
+  const fresh = await client.call('GET', '/a.js', { headers: { 'If-None-Match': '"old"' } });
+  assert.deepEqual([fresh.status, fresh.body.toString(), ...guarded(fresh)], [200, 'one', 'no-cache', 'nosniff', 'no-referrer', tag]);
+
+  writeFileSync(path.join(folder, 'a.js'), 'rebuilt');
+  const restarted = await startServer(t, tempHoard(t), { web: folder });
+  assert.notEqual(await tagOf('/a.js', restarted.client), tag);
+});
+
 const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 
 /** The real entry point on a free port; resolves with its address once it listens. */

@@ -121,11 +121,13 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
 /** The API under `/v1` is matched first; every other path is the page's, when there is one. */
 function dispatch(tree: Tree, { hoard, web }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
   const pathname = (req.url ?? '/').split('?')[0];
-  if (web && !pathname.startsWith('/v1/')) return web.answer(req.method ?? 'GET', pathname);
+  if (web && !pathname.startsWith('/v1/')) return web.answer(req.method ?? 'GET', pathname, req.headers);
   return route(tree, hoard, req, limit);
 }
 
 function send(res: ServerResponse, reply: Reply): void {
+  // a 304 has no body, so no length or type of one either
+  if (reply.status === 304) { res.writeHead(304, reply.headers).end(); return; }
   const body = reply.bytes ?? Buffer.from(JSON.stringify(reply.json));
   res.writeHead(reply.status, {
     'Content-Type': reply.bytes ? 'application/octet-stream' : 'application/json; charset=utf-8',
