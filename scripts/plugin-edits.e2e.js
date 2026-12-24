@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isolate } = require('./isolate-test-app.js');
-const { editKey } = require('./e2e-keys');
+const { editKey } = require('./e2e-keys.js');
 
 // A folder of its own for each run (see plugins.e2e.js for why earlier
 // runs' folders are the ones removed).
