@@ -722,12 +722,15 @@ test('side sections and tabs share ids, and API 3 takes only the keys it knows',
 test('wide widens the right-hand pane while on, and the page pinned beside it moves over', async () => {
   const width = () => js(`document.getElementById('side-pane').getBoundingClientRect().width`);
   const left = () => js(`document.getElementById('paper-scroll').getBoundingClientRect().left`);
+  const pinned = () => js(`document.getElementById('editor-view').classList.contains('side-pinned')`);
   const narrow = await width();
+  assert.equal(await pinned(), false, 'the pane is pinned before the test pins it');
   try {
     await js(`window.__probe.side.wide(true)`);
     assert.equal(await js(`document.getElementById('side-pane').classList.contains('wide')`), true);
     assert.ok(await width() > narrow + 100, `${await width()} against ${narrow}`);
     await js(`document.getElementById('side-pin').click()`);
+    assert.equal(await pinned(), true, 'the pin button pins the pane');
     const pinnedWide = await left();
     await js(`window.__probe.side.wide(false)`);
     assert.ok(pinnedWide < await left() - 50, `the page moves over further for the pinned wide pane: ${pinnedWide} against ${await left()}`);
