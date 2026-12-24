@@ -60,7 +60,7 @@ function apiErrorOf(err: unknown, channel: string): unknown {
 }
 
 export async function openOps(library: OpenLibrary, options: { log: Log; state: string; keys?: { retentionMs?: number; maxEntries?: number } }): Promise<Ops> {
-  const { tree, history, sync } = library;
+  const { tree, history } = library;
   const dir = history.repo.library;
   const handlers = new Map<string, Handler>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
@@ -104,16 +104,30 @@ export async function openOps(library: OpenLibrary, options: { log: Log; state: 
   log('info', 'ops.open', { channels: channels.length });
 
   async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string): Promise<{ result: unknown; seq: number }> {
-    // The stores read the files themselves; while a rebase may have left conflict markers they must not.
-    const synced = sync.status();
-    if (synced.state === 'rebase_in_progress') throw new ApiError('rebase_in_progress', 503, synced.message);
+    // The stores read the files themselves, so the tree's refusal is asked for here too. What
+    // looks stopped may be the server's own pull, which ends inside its hold: ask again after it.
+    if (library.refusal()) {
+      const refusal = await tree.exclusive(async () => library.refusal());
+      if (refusal) {
+        log('info', 'ops.refused', { channel, code: refusal.code, message: refusal.message });
+        throw refusal;
+      }
+    }
     const start = performance.now();
     try {
       const result = await asOp(device, key, async () => handler(payload));
       log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
       return { result: result ?? null, seq: tree.currentSeq() };
     } catch (err) {
-      const reported = apiErrorOf(err, channel);
+      let reported = apiErrorOf(err, channel);
+      // A commit that met an operation stopped since the check above throws git's words, not the tree's refusal.
+      if (!(reported instanceof ApiError)) {
+        const refusal = library.refusal();
+        if (refusal) {
+          log('warn', 'ops.failed_while_stopped', { channel, message: String(err) });
+          reported = refusal;
+        }
+      }
       if (reported instanceof ApiError) log('info', 'ops.refused', { channel, code: reported.code, message: reported.message });
       throw reported;
     }
