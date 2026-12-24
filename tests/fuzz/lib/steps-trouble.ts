@@ -2,14 +2,14 @@
 // in: words typed and not saved when the window looks at the disk or closes, a chapter file that
 // another program holds as the book opens, a save the disk refuses in the middle of an action,
 // and an action undone and done again.
-import { chapterPath } from './books.ts';
+import { chapterPath, parseBook } from './books.ts';
 import { lockFile, unreadable, type LockCode } from './device-disk.ts';
 import type { ListTallies } from './list-tallies.ts';
 import { wordsIn } from './oracle.ts';
 import { detail, fileOf, mintFor, readText, say, type Run } from './run.ts';
 import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
-import { listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';
+import { addChapter, listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';
 import { acts, opened, takesBack, types, writes, type Does } from './steps-undo.ts';
 import { closes } from './window-leave.ts';
 import { look, pageOf, reopen, savePlace, typeAhead, type Win } from './window.ts';
@@ -90,6 +90,29 @@ async function heldAtOpen(run: Run, { d, book, o, meets }: Trouble): Promise<boo
   return kept && !w.unloaded.size;
 }
 
+/** A chapter the other device added cannot be read as this window looks: it comes in not loaded, and a later look loads it. */
+async function heldAtLook(run: Run, { d, other, book, meets }: Trouble): Promise<boolean> {
+  const w = await opened(run, d, book);
+  const had = new Set(w.meta.chapterOrder);
+  await addChapter(run, other, book);
+  await tick(run, other);
+  await tick(run, d);
+  const id = (parseBook(readText(fileOf(d, listOf(book))))?.chapterOrder ?? []).find((c) => !had.has(c));
+  if (id === undefined) return false;
+  const file = fileOf(d, chapterPath(book, id));
+  const text = readText(file);
+  if (meets) unreadable.add(file);
+  try {
+    await look(w);
+    detail(run, `${d.name} looks${meets ? `, and ${id} cannot be read` : ''}`);
+    await types(w, w.meta.chapterOrder.find((c) => c !== id)!);
+    await savePlace(w);
+  } finally { unreadable.delete(file); }
+  const kept = w.unloaded.has(id) === meets && readText(file) === text;
+  await look(w);
+  return kept && !w.unloaded.size && pageOf(w, id) === text;
+}
+
 /** An action, or its undo, meets a file the disk goes on refusing; then the disk is well again and the app's next flush tries it. */
 async function refusedSave(run: Run, { d, book, o, meets }: Trouble): Promise<boolean> {
   const w = await opened(run, d, book);
@@ -124,13 +147,13 @@ async function redone(run: Run, { d, book, o, meets }: Trouble): Promise<boolean
   return w.meta.chapterOrder.join() === after;
 }
 
-const KINDS = { bothChanged, closedOver, heldAtOpen, refusedSave, redone };
-const TALLY: Record<keyof typeof KINDS, keyof ListTallies> = { bothChanged: 'pagesBothChanged', closedOver: 'closedOverRefusals', heldAtOpen: 'heldAtOpen', refusedSave: 'refusedActions', redone: 'redone' };
+const KINDS = { bothChanged, closedOver, heldAtOpen, heldAtLook, refusedSave, redone };
+const TALLY: Record<keyof typeof KINDS, keyof ListTallies> = { bothChanged: 'pagesBothChanged', closedOver: 'closedOverRefusals', heldAtOpen: 'heldAtOpen', heldAtLook: 'heldAtLook', refusedSave: 'refusedActions', redone: 'redone' };
 /** The words of a chapter as a device's file has them. */
 export const wordsOn = (d: Device, book: string, id: string): string[] => wordsIn(readText(fileOf(d, chapterPath(book, id))) ?? '');
 
 export async function stepTrouble(run: Run, o: TroubleStep = {}): Promise<void> {
-  const kind = o.kind ?? run.rng.weighted({ bothChanged: 20, closedOver: 15, heldAtOpen: 20, refusedSave: 30, redone: 15 });
+  const kind = o.kind ?? run.rng.weighted({ bothChanged: 20, closedOver: 15, heldAtOpen: 20, heldAtLook: 12, refusedSave: 30, redone: 15 });
   const [d, other] = twoDevices(run, o.d);
   const book = o.book ?? run.rng.pick(['book-a', 'book-b'] as const);
   await endStuck(run);

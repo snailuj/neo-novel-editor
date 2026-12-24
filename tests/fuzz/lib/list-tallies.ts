@@ -28,7 +28,7 @@ const KINDS = [
   'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded',
   // an undo or a redo that gave up as the other device's words came in, or as the disk refused Darlings; one that met words of theirs only as it deleted a file; and a crash soon after an undo whose page or whose book.json was refused
   'undoesGivenUp', 'redoesGivenUp', 'undoesDarlingsRefused', 'undoesOverLateWords', 'crashesAfterRefusedPage', 'crashesAfterRefusedList',
-  'pagesBothChanged', 'closedOverRefusals', 'heldAtOpen', 'refusedActions', 'redone',
+  'pagesBothChanged', 'closedOverRefusals', 'heldAtOpen', 'heldAtLook', 'refusedActions', 'redone',
   // long stretches in both windows with no settle
   'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowAdds', 'windowMoves', 'windowTitles',
   // of those: a thing done while a call is on its way, one call that fails time after time, a pull with no send, and a long break with the app open

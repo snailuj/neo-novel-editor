@@ -96,10 +96,10 @@ test('a page is refused in the undo of a split, or of a chapter sent to Darlings
 
 // ---- book.json the disk refuses ----
 
-const listRefused = (does: Does, then: (run: Run, w: Win, id: string) => Promise<unknown>): Script => inA(async (run, w) => {
+const listRefused = (does: Does, then: (run: Run, w: Win, id: string) => Promise<unknown>, sent = true): Script => inA(async (run, w) => {
   await acts(w, does, lastOf(w));
   const id = lastOf(w);
-  await bothRest(run);
+  if (sent) await bothRest(run);
   assert.equal(await refusing(run, LIST, () => takesBack(w)), true);
   await then(run, w, id);
 });
@@ -330,6 +330,9 @@ test('Half-Saved-Undo-Doubles: some of an undo is on disk and the rest was refus
   await fails(['Doubled-Words'], pageRefused('merge', 'above', crashes), null);
   await fails(['Doubled-Words'], listRefused('split', crashes), null);
 });
+// the file is back on disk under a book.json that names it as taken out, and no device takes that for a chapter put back
+test('Undone-Delete-Stays-Out-Of-The-List: a delete is taken back before it was sent, book.json is refused, and the app is gone', limit, () =>
+  fails(['Hidden-Words', 'Unlisted-Chapter'], listRefused('delete', crashes, false), null));
 // app/undo.js takeBack goes on to the next file when Darlings refuse the words, with book.json saved without the chapter
 test('Undone-Split-Hides-Their-Words: the other device\'s words come after the look, and Darlings are refused as the file is about to go', limit, () =>
   fails(['Hidden-Words'], lateWords(async (_run, w) => { await savePlace(w); }, false), null));

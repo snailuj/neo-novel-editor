@@ -16,6 +16,9 @@ test('a window closes over words the disk refuses, and they are kept in Unsaved'
 test('a chapter that cannot be read as the book opens is neither saved nor deleted, and loads at a later look', limit, async () => {
   for (const meets of [true, false]) await clean(trouble({ kind: 'heldAtOpen', meets, does: 'split' }), 'heldAtOpen');
 });
+test('a chapter that comes in while its file cannot be read is not saved over, and loads at a later look', limit, async () => {
+  for (const meets of [true, false]) await clean(trouble({ kind: 'heldAtLook', meets }), 'heldAtLook');
+});
 test('an action meets a file the disk refuses, and the next flush finishes it', limit, async () => {
   for (const does of ['split', 'merge', 'delete', 'darlings'] as const) {
     for (const file of ['list', 'page'] as const) if (file === 'list' || does === 'merge') await clean(trouble({ kind: 'refusedSave', does, file }), 'refusedActions');
