@@ -42,6 +42,17 @@ test('words built on another page\'s words take their place', () => {
   assert.deepEqual(words(page(storage, 'three').list(PATH)), ['the gull lands']);
 });
 
+test('words built on unsent words are measured against what the server was last known to hold', () => {
+  const storage = memoryStorage();
+  const one = page(storage, 'one');
+  one.add({ kind: 'chapter', path: PATH, words: 'ebb', base: 'held by the server' });
+  assert.equal(one.add({ kind: 'chapter', path: PATH, words: 'ebb and flow', base: 'ebb' }).entry.base, 'held by the server');
+  const two = page(storage, 'two', 2000);
+  assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'ebb, flow, slack', base: 'ebb and flow' }).entry.base, 'held by the server');
+  assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'all new', base: 'another device wrote this' }).entry.base, 'another device wrote this');
+  assert.equal(two.add({ kind: 'chapter', path: PATH, words: 'all new', base: 'all new' }).entry.base, 'all new');
+});
+
 test('confirming takes away the confirmed revision and older, and any copy of the same words, never newer ones', () => {
   const storage = memoryStorage();
   const one = page(storage, 'one');

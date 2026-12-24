@@ -91,8 +91,10 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
     add({ kind, path, words, base }) {
       const replaced = [...all()].filter(([, old]) => old.path === path && (old.by === session || old.words === words || old.words === base));
       const sent = [...new Set(replaced.flatMap(([, old]) => old.sent))].slice(-SENT_KEPT);
+      // built on words still waiting: the server never confirmed those, so their base stands
+      const built = replaced.find(([, old]) => old.words === base && old.words !== words);
       n += 1;
-      const entry: Entry = { kind, path, words, base, at: clock(), by: session, n, sent };
+      const entry: Entry = { kind, path, words, base: built ? built[1].base : base, at: clock(), by: session, n, sent };
       const durable = put(entry);
       // what is stored already stays until the newer words are stored too
       if (durable) for (const [key] of replaced) remove(key);
