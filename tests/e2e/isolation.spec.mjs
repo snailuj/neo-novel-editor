@@ -206,7 +206,8 @@ test('a missing library folder opens no dialog', async () => {
     fixture = await launchProfile(profile);
     const library = path.join(profile, 'documents', 'NEO Library');
     expect(await fixture.page.evaluate(() => neo.libraryPath())).toBe(library);
-    expect(await readFile(path.join(library, 'neo-errors.log'), 'utf8'))
+    // refused before any library was open, so the app's own log has the line (logError in main.js)
+    expect(await readFile(path.join(profile, 'userData', 'neo-errors.log'), 'utf8'))
       .toContain('dialog.showMessageBoxSync is disabled in tests');
   } finally {
     if (fixture) await fixture.close();
