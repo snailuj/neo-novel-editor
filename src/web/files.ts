@@ -63,7 +63,10 @@ function createCache(limit: number) {
       if (bytes.byteLength > limit) return;
       bodies.set(version, bytes);
       total += bytes.byteLength;
-      while (total > limit) drop(bodies.keys().next().value as string);
+      for (const oldest of bodies.keys()) {
+        if (total <= limit) break;
+        drop(oldest);
+      }
     },
   };
 }

@@ -24,11 +24,12 @@ export async function testServer(t: Cleanup): Promise<TestServer> {
     const got = await client.get(p);
     return got.status === 200 ? String(got.headers.etag).replace(/"/g, '') : null;
   };
+  const text = async (p: string) => { const got = await client.get(p); return got.status === 200 ? got.body.toString('utf8') : null; };
   return {
     url: client.url,
     client,
-    async text(p) { const got = await client.get(p); return got.status === 200 ? got.body.toString('utf8') : null; },
-    async json(p) { const text = await this.text(p); return text === null ? null : JSON.parse(text); },
+    text,
+    async json(p) { const found = await text(p); return found === null ? null : JSON.parse(found); },
     async put(p, body) {
       const at = await version(p);
       const got = await client.put(p, body, at === null ? { 'If-None-Match': '*' } : { 'If-Match': `"${at}"` });
