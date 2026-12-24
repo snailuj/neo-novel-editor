@@ -156,11 +156,11 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
 
   // What to do when a change is on the page and its card is still open: which button clears the card, and what the other would do.
   function unfinished(chId: string, mark: Mark, filed: boolean, why: string): string {
-    const what = filed ? `its card could not be closed: ${why}. Press` : `the page could not be saved: ${why}. Its card stays open. Once the page is saved, press`;
+    const what = `The change is on the page, but ${filed ? `its card could not be closed: ${why}.` : `the page could not be saved: ${why}. Its card stays open.`}`;
     const stands = page.stands(chId, mark);
-    if (stands === 'done') return `The change is on the page, but ${what} Close card, which leaves the page alone.`;
-    const again = stands === 'same' || adds(mark);
-    return `The change is on the page, but ${what} ${rejects(chId, mark) ? 'Reject' : 'Withdraw'} to clear the card${again ? ', or its words go in twice' : ''}.`;
+    if (stands === 'done') return `${what} ${filed ? 'Press' : 'Once the page is saved, press'} Close card, which leaves the page alone. If you write in the new words first, press Reject instead, or they go in twice.`;
+    const drop = `press ${rejects(chId, mark) ? 'Reject' : 'Withdraw'} to clear the card`;
+    return `${what} ${filed ? 'While it is there' : 'Once the page is saved, while the change is there'}, ${drop}${stands === 'same' || adds(mark) ? ', or its words go in twice' : ''}.`;
   }
 
   // The writer's own decision on a suggestion as its card showed it. The page is changed

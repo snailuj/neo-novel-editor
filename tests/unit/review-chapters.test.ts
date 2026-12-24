@@ -274,16 +274,17 @@ test('Says-What-A-Second-Press-Does: when the card could not be closed, the sect
     const after = s.page();
     const clears = offers.at(-1)!;
     assert.match(s.said.warn, /^The change is on the page, but its card could not be closed: the disk is full\./);
-    assert.match(s.said.warn, new RegExp(`Press ${clears}`));
+    assert.match(s.said.warn, new RegExp(clears === 'Reject' ? 'While it is there, press Reject' : 'Press Close card'));
     assert.equal(s.relisted(), 1);
-    if (clears === 'Reject' && offers.length > 1) {
-      // said wherever the other button would do it, which this finds out by pressing it
-      const twice = setup(mark, { page: [...after], caret });
-      await twice.press(offers[0]);
-      assert.equal(/twice/.test(s.said.warn), twice.edits() > 0, `${mark.kind}: ${s.said.warn}`);
-    } else {
-      assert.doesNotMatch(s.said.warn, /twice/);
+    // Said wherever the card's other button would do it, now or once the writer wrote on in the new words, which this finds out by pressing it.
+    let twice = false;
+    for (const now of [after, after.map((t) => (page.includes(t) ? t : `${t} More.`))]) {
+      const next = setup(mark, { page: [...now], caret });
+      if (['Close card', 'Reject'].includes(next.labels()[0])) continue;
+      await next.press(next.labels()[0]);
+      twice ||= next.edits() > 0;
     }
+    assert.equal(/twice/.test(s.said.warn), twice, `${mark.kind}: ${s.said.warn}`);
     await s.press(clears);
     assert.deepEqual([s.page(), s.edits(), s.state(), s.said.warn], [after, 1, clears === 'Reject' ? 'rejected' : 'accepted', '']);
   }
@@ -382,7 +383,7 @@ test('Page-Before-Card: while the page cannot be saved its card stays open, and 
     await s.press(name);
     assert.deepEqual([s.edits(), s.state(), s.sent, s.labels()], [1, 'open', [], offers]);
     assert.match(s.said.warn, /^The change is on the page, but the page could not be saved: the disk is full\. Its card stays open\./);
-    assert.match(s.said.warn, new RegExp(`Once the page is saved, press ${offers.at(-1)}`));
+    assert.match(s.said.warn, new RegExp(`Once the page is saved,.* press ${offers.at(-1)}`));
     s.cannotSave(false);
     if (offers[0] !== 'Close card') continue;
     await s.press('Close card');
