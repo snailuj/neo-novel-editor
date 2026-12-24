@@ -256,3 +256,17 @@ test('a save that finds the file changed between the look and the write looks ag
   assert.deepEqual(await page.writes.chapter(BOOK, 'ch-a', '<p>Mine.</p>', was), { conflict: '<p>Slipped in.</p>' });
   assert.equal(await server.text(CH), '<p>Slipped in.</p>');
 });
+
+test('words a page is showing never take the place of what another page load is still waiting to send', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  const other = load(server, { storage, session: 'other' });
+  const was = (await read(other))!;
+  other.net.down();
+  await assert.rejects(other.writes.chapter(BOOK, 'ch-a', '<p>Typed in another tab.</p>', was));
+  const page = load(server, { storage, page: () => ({ busy: false, words: was }) });
+  await page.writes.resend();
+  assert.equal(await server.text(CH), '<p>Typed in another tab.</p>');
+  assert.deepEqual(page.unsent.list(), []);
+});

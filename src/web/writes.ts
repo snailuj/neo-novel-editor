@@ -190,12 +190,15 @@ export function createWrites(options: WriteOptions) {
     return await files.fetch(`${entry.path.split('/')[0]}/book.json`) === null;
   }
 
-  /** The waiting entry, or the newer words the page shows in its place; null to leave it. */
+  /**
+   * The waiting entry, or the newer words the page shows in its place; null to leave it. Only this
+   * page load's own words give way to what it shows: another load's may be nowhere else.
+   */
   function current(entry: Entry): Entry | null {
     if (!unsent.list(entry.path).some((e) => e.by === entry.by && e.n === entry.n)) return null;
     const shown = options.page?.(entry);
     if (shown?.busy) return null;
-    if (shown?.words === undefined || shown.words === entry.words) return entry;
+    if (entry.by !== options.session || shown?.words === undefined || shown.words === entry.words) return entry;
     return unsent.add({ kind: entry.kind, path: entry.path, words: shown.words, base: entry.words }).entry;
   }
 
