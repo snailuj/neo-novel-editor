@@ -91,6 +91,8 @@ export interface Renamed {
 
 // The note of a rename in progress; see schemas/hoard-rename-v1.json.
 const JOURNAL = '.neo/pages/.rename.json';
+/** The note of the last rename that could not be finished, kept to look at. */
+const SET_ASIDE = '.neo/pages/.rename-set-aside.json';
 // The last renames that finished, so a repeated request can be told it is done already.
 const RECORD = '.neo/pages/renames.json';
 const RECORD_LENGTH = 50;
@@ -125,6 +127,9 @@ function relink(rel: string, html: string, r: { id: string; newId: string; retar
   const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget) : { html: byAddress.html, rewritten: 0, skipped: 0 };
   return { ...out, rewritten: out.rewritten + byAddress.changed };
 }
+
+/** Whether a rename met a page that is gone or a place that is taken, which running it again would only meet again. */
+const cannotFinish = (err: unknown): err is PageRefused => err instanceof PageRefused && (err.code === 'missing' || err.code === 'taken');
 
 export class PageStore {
   protected readonly o: PageStoreOptions;
@@ -373,7 +378,9 @@ export class PageStore {
    * The chapters of `openBookId` are not written, since the window saves its own copy of
    * them; their edits come back in `deferred`. Everything else is one commit credited to
    * the author. The plan is written to .neo/pages/.rename.json first, so a rename that
-   * stops part way is finished by calling it again, or by recover() when NEO starts.
+   * stops part way is finished by calling it again, or by recover() when NEO starts. One
+   * that can no longer be finished, since the page went or its new place was taken
+   * meanwhile, is set aside and refused, so it never stands in the way of another.
    */
   rename(id: string, newPath: string, openBookId: string | null, who: Who = 'author'): Promise<Renamed> {
     return this.#serial(() => this.op('rename', async () => this.#forgetOnFailure(async () => {
@@ -384,8 +391,8 @@ export class PageStore {
       this.inside(to);
       const pending = await this.#journal();
       if (pending) {
-        const finished = await this.#finish(pending, openBookId, start, who);
-        if (pending.from === id && pending.to === idOf(to)) return finished;
+        const finished = await this.#finishLeft(pending, openBookId, start, who);
+        if (finished && pending.from === id && pending.to === idOf(to)) return finished;
       }
       // a repeat of a rename that finished, say a request sent again: the page is already there
       if (id !== idOf(to) && !existsSync(this.file(from)) && existsSync(this.file(to)) && this.#lastRenameOf(id) === idOf(to)) {
@@ -410,13 +417,13 @@ export class PageStore {
     }
   }
 
-  /** Finishes a rename NEO stopped in the middle of; null when none is waiting. */
+  /** Finishes a rename NEO stopped in the middle of; null when none is waiting, or it can no longer be finished. */
   recover(openBookId: string | null): Promise<Renamed | null> {
     return this.#serial(async () => {
       const pending = await this.#journal();
       if (!pending) return null;
       this.o.log('warn', 'pages.rename: finishing a rename that was left part way', { from: pending.from, to: pending.to });
-      return this.#forgetOnFailure(() => this.#finish(pending, openBookId, performance.now()));
+      return this.#forgetOnFailure(() => this.#finishLeft(pending, openBookId, performance.now()));
     });
   }
 
@@ -573,6 +580,14 @@ export class PageStore {
     if (problem) throw new PageRefused('unsafe', `${path.relative(this.o.library(), file)} is not a path under ${folder}: ${folderLinkText(problem, folder)}`);
   }
 
+  #rel(file: string): string {
+    return path.relative(this.o.library(), file).split(path.sep).join('/');
+  }
+
+  #takenAt(from: string, to: string): PageRefused {
+    return new PageRefused('taken', `${this.#rel(to)} is already there, so ${this.#rel(from)} is not moved onto it`);
+  }
+
   // The move follows links, so each end is checked against the folder the file belongs to right
   // before it, whether the rename is new or a note left by a stopped one is finished: a link
   // changed since the plan was made must not carry the file out of the library. A refusal leaves
@@ -587,8 +602,8 @@ export class PageStore {
     }
     const [src, dst] = [existsSync(from), existsSync(to)];
     if (!src && dst) return false; // an earlier run moved it
-    if (!src) throw new Error(`pages: ${from} is not there to move`);
-    if (dst && !sameFile(from, to)) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
+    if (!src) throw new PageRefused('missing', `${this.#rel(from)} was deleted or moved elsewhere before it could be moved to ${this.#rel(to)}`);
+    if (dst && !sameFile(from, to)) throw this.#takenAt(from, to);
     await this.#writer.move(from, to);
     return true;
   }
@@ -610,7 +625,7 @@ export class PageStore {
         this.#contained(tree, to);
         const next = movedNote(html, plan.from, plan.to);
         const there = readNow(to);
-        if (there !== null && there !== next && there !== made) throw new Error(`pages: ${to} is already there, so ${from} is not moved onto it`);
+        if (there !== null && there !== next && there !== made) throw this.#takenAt(from, to);
         if (there !== next) await this.#writer.write(to, next, there);
         made = next;
         await this.#writer.remove(from, html);
@@ -622,14 +637,35 @@ export class PageStore {
       const next = movedNote(now, plan.from, plan.to);
       if (next !== now) await this.#writer.write(to, next, now);
     };
+    await this.#untilFresh(plan, step);
+  }
+
+  // Runs a step of a rename again, from what is on disk now, while other writes get in before it.
+  async #untilFresh(plan: HoardRenameV1, step: () => Promise<unknown>): Promise<void> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await step();
+        await step();
+        return;
       } catch (err) {
         if (!(err instanceof StaleWrite) || attempt >= 5) throw err;
-        this.o.log('info', 'pages.rename.stale: the note changed while it moved, so it is read again', { from: plan.from, to: plan.to, attempt });
+        this.o.log('info', 'pages.rename.stale: a file changed while it moved, so it is read again', { from: plan.from, to: plan.to, file: err.message, attempt });
       }
     }
+  }
+
+  // Moves what belongs to a renamed page, its sidecar or its marks. One already at the new id
+  // was made there after the page moved, so it stays, and so does the old: the rename goes on,
+  // because its links matter more than a file nothing would merge.
+  async #moveCompanion(plan: HoardRenameV1, fromRel: string, toRel: string, folder: string): Promise<void> {
+    const [from, to] = [fromRel, toRel].map((rel) => path.join(this.o.library(), ...rel.split('/'))) as [string, string];
+    await this.#untilFresh(plan, async () => {
+      if (!existsSync(from)) return;
+      if (existsSync(to) && !sameFile(from, to)) {
+        this.o.log('warn', 'pages.rename.left-behind', { file: fromRel, reason: `${toRel} is already there` });
+        return;
+      }
+      await this.#moveFile(from, to, folder);
+    });
   }
 
   // Whether a renamed note's heading still reads as its old title.
@@ -637,6 +673,26 @@ export class PageStore {
     const [was, is] = [titleOf(plan.from), titleOf(plan.to)];
     const html = was === is ? null : readNow(this.file(parseId(plan.to)));
     return html !== null && isHtmlNote(html) && noteBlocks(html).find((b) => b.kind === 'h1')?.text.trim() === was;
+  }
+
+  /** Finishes a rename an earlier run left; null when it can no longer be finished and is set aside. */
+  async #finishLeft(plan: HoardRenameV1, openBookId: string | null, start: number, who: Who = 'author'): Promise<Renamed | null> {
+    try {
+      return await this.#finish(plan, openBookId, start, who);
+    } catch (err) {
+      if (cannotFinish(err)) return null;
+      throw err;
+    }
+  }
+
+  // Keeps the note of a rename that can no longer be finished under another name, so that no
+  // later run takes it up again. A stop between the two steps sets it aside again.
+  async #setAside(plan: HoardRenameV1, why: PageRefused): Promise<void> {
+    const abs = (rel: string) => path.join(this.o.library(), ...rel.split('/'));
+    await this.#writer.write(abs(SET_ASIDE), `${JSON.stringify(plan, null, 2)}\n`);
+    await this.#writer.remove(abs(JOURNAL));
+    this.o.log('warn', 'pages.rename.set-aside', { from: plan.from, to: plan.to, code: why.code, reason: why.message, note: SET_ASIDE });
+    this.o.layer?.wrote(parseId(plan.from).tree);
   }
 
   // Carries out a plan, however much of it an earlier run did, and commits it as the author's.
@@ -663,7 +719,13 @@ export class PageStore {
     const run = () => this.#execute(plan, openBookId).catch((err: unknown) => { this.#titles = null; throw err; });
     const abs = (rel: string) => path.join(library, ...rel.split('/'));
     const was = readNow(abs(plan.from));
-    const result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author')).result : await run();
+    let result: Renamed;
+    try {
+      result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author')).result : await run();
+    } catch (err) {
+      if (cannotFinish(err)) await this.#setAside(plan, err);
+      throw err;
+    }
     this.#track(plan.from, plan.to);
     // a repeat of a rename an earlier run moved has no old text left to give
     if (plan.from !== plan.to) {
@@ -720,17 +782,15 @@ export class PageStore {
     await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
     step?.('move', plan.from);
     if (plan.from !== plan.to) await this.#movePage(plan);
-    const [sideFrom, sideTo] = [abs(sidecarOf(plan.from)), abs(sidecarOf(plan.to))];
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
-    if (plan.from !== plan.to && existsSync(sideFrom)) {
-      step?.('sidecar', sideFrom);
-      await this.#moveFile(sideFrom, sideTo, '.neo/pages');
+    if (plan.from !== plan.to && existsSync(abs(sidecarOf(plan.from)))) {
+      step?.('sidecar', abs(sidecarOf(plan.from)));
+      await this.#moveCompanion(plan, sidecarOf(plan.from), sidecarOf(plan.to), '.neo/pages');
     }
     // the page's marks follow it; the same rule as its sidecar, so a run that stopped after either is finished by the next
-    const [marksFrom, marksTo] = [abs(marksOf(plan.from)), abs(marksOf(plan.to))];
-    if (plan.from !== plan.to && existsSync(marksFrom)) {
-      step?.('marks', marksFrom);
-      await this.#moveFile(marksFrom, marksTo, '.neo/marks');
+    if (plan.from !== plan.to && existsSync(abs(marksOf(plan.from)))) {
+      step?.('marks', abs(marksOf(plan.from)));
+      await this.#moveCompanion(plan, marksOf(plan.from), marksOf(plan.to), '.neo/marks');
     }
     result.headingLeft = this.#headingLeft(plan);
     const byTitle = this.#retarget(titleOf(parseId(plan.from).path), titleOf(parseId(plan.to).path));

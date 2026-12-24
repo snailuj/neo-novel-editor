@@ -160,7 +160,8 @@ test('Half-Done-Is-Finished: a stop between writing a moved note and removing th
   put(from, FILES[from]!);
   put(to, note('Ada', '<p>Another.</p>'));
   journal([]);
-  await assert.rejects(store.recover(null), /already there/);
+  assert.equal(await store.recover(null), null, 'the rename is set aside');
+  assert.equal(has('.neo/pages/.rename.json'), false);
   assert.equal(get(from), FILES[from]);
   assert.equal(get(to), note('Ada', '<p>Another.</p>'));
 });

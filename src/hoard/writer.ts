@@ -31,7 +31,10 @@ export interface LibraryWriter {
    * read) it goes only while it still holds exactly that, and throws StaleWrite otherwise.
    */
   remove(file: string, base?: string | Uint8Array): Promise<void>;
-  /** Moves `from` to `to`, making the folders above `to`. */
+  /**
+   * Moves `from` to `to`, making the folders above `to`. Throws StaleWrite when `from` was changed
+   * or went, or `to` was made, since the caller looked: look again.
+   */
   move(from: string, to: string): Promise<void>;
 }
 
@@ -49,7 +52,7 @@ export const diskWriter: LibraryWriter = {
     rmSync(file, { force: true });
   },
   async move(from, to) {
-    if (!existsSync(from)) throw Object.assign(new Error(`${from} is not there to move`), { code: 'ENOENT' });
+    if (!existsSync(from)) throw new StaleWrite(from);
     mkdirSync(path.dirname(to), { recursive: true });
     renameSync(from, to);
   },
