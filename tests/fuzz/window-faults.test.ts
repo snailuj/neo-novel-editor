@@ -512,6 +512,32 @@ test(`a word lost under ${TWIN} fails, though the limit covers it`, limit, async
   assert.match(out.said, new RegExp(`Lost-Words step \\d+: ${word},`));
 });
 
+/** Both have a chapter, made by a split, in which every word stands twice; both type in it, and A keeps B's version as a chapter of its own. */
+const twinOfRepeated = (then: (w: Win, word: string) => Promise<unknown> = async () => {}): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A has a book open that B has too');
+  await adds(run, A, (await sharedBook(run, A, 'book-a', 2)).at(-1)!);
+  const p = chapterPath('book-a', await splits(reopen(run, A, 'book-a')!));
+  await changeOn(run, A, p, (before) => ({ name: 'a copy of it all', after: `${before}${before}` }));
+  await rest(run);
+  const w = reopen(run, A, 'book-a')!;
+  const word = wordsIn(w.pages.get(last(w))!)[0];
+  await typesIn(-1)(run, w);
+  await tick(run, B);
+  await tick(run, A);
+  typeAhead(w, last(w), `<p>${mintFor(run, 'A')()}</p>${w.pages.get(last(w))!}`);
+  await savePlace(w);
+  assert.equal(run.events.windowTwins, 1, 'their version became a chapter');
+  assert.equal(pages(w).flatMap((at) => wordsIn(readText(fileOf(A, at))!)).filter((x) => x === word).length, 4, 'it stands twice in each');
+  await then(w, word);
+  await settle(run);
+};
+test('a word that stood twice in both versions stands four times once one is kept as a chapter, and five times fails', limit, async () => {
+  await clean(twinOfRepeated(), null);
+  let word = '';
+  await doubled(() => word, twinOfRepeated(async (w, x) => { word = x; await plants(w.run, pages(w)[0], x); }));
+});
+
 /** A runs a chapter into the one above, where B's words are unseen: that save keeps B's version as a chapter of its own. A takes the merge back, or not. */
 const undoesPastTwin = (undoes: boolean): Script => story({ theirs: typesIn(0), pulled: true, mine: async (w) => {
   await merges(w);

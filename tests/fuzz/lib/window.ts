@@ -196,11 +196,19 @@ export async function saveMeta(w: Win, again = false): Promise<Saved> {
   return out;
 }
 
-/** Whether `a` holds a word more often than `b` does. */
-export function wordsBeyond(a: string, b: string): boolean {
+/** The words of `a`, each instance by itself: the ones `b` holds too, and the ones beyond those. */
+function compared(a: string, b: string): { shared: string[]; beyond: string[] } {
   const there = wordsIn(b);
-  return wordsIn(a).some((word) => { const at = there.indexOf(word); if (at >= 0) there.splice(at, 1); return at < 0; });
+  const [shared, beyond]: string[][] = [[], []];
+  for (const word of wordsIn(a)) {
+    const at = there.indexOf(word);
+    if (at >= 0) there.splice(at, 1);
+    (at < 0 ? beyond : shared).push(word);
+  }
+  return { shared, beyond };
 }
+/** Whether `a` holds a word more often than `b` does. */
+export const wordsBeyond = (a: string, b: string): boolean => compared(a, b).beyond.length > 0;
 
 export const newChapterId = (w: Win): string => { w.run.chapters += 1; return `c${w.d.name}${w.run.chapters}`; };
 
@@ -218,7 +226,7 @@ function addTwin(w: Win, id: string, disk: string, mine: string): string {
   w.meta.chapterOrder.splice(at < 0 ? w.meta.chapterOrder.length : at + 1, 0, twin);
   const both = new Set(wordsIn(mine));
   moveWords(w.run.ledger, wordsIn(disk).filter((x) => !both.has(x)), pathOf(w, twin));
-  copyWords(w.run.ledger, new Set(wordsIn(disk).filter((x) => both.has(x))));
+  copyWords(w.run.ledger, compared(disk, mine).shared);
   wrote(w.run.gone, pathOf(w, twin), w.d.name, 'edit');
   for (const x of wordsIn(disk)) w.run.twins.set(x, `${twin} was made of another version of ${pathOf(w, id)} that holds it, at step ${w.run.steps.length}`);
   noteTwin(w, id, twin, { disk, mine });
