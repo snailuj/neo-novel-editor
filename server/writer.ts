@@ -46,9 +46,14 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
     },
     async move(from, to) {
       const p = rel(from);
-      const { version } = await tree.move(p, rel(to), tree.version(p) ?? undefined, who());
-      noteWrite(p, null);
-      noteWrite(rel(to), version);
+      try {
+        const { version } = await tree.move(p, rel(to), tree.version(p) ?? undefined, who());
+        noteWrite(p, null);
+        noteWrite(rel(to), version);
+      } catch (err) {
+        if (err instanceof ApiError && ['stale', 'not_found', 'exists'].includes(err.code)) throw new StaleWrite(from);
+        throw err;
+      }
     },
   };
 }

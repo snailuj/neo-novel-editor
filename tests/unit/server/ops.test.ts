@@ -454,3 +454,41 @@ test('pages.typed counts the suggestions typed in notes, and is a read: a key se
   const kept = readFileSync(path.join(h.state, 'ops-keys.jsonl'), 'utf8');
   assert.ok(!kept.includes('typed-1') && kept.includes('make-1'), kept);
 });
+
+// Rule: Cut-Short-Rename-Blocks-Nothing, on the server: whatever a device does to the page just
+// before the tree moves it, the rename is refused for good or carries the device's words along,
+// and other pages can still be renamed.
+for (const [what, newPath, step] of [['in its folder', 'Tide 2.html', 'move'], ['to another folder', 'Sea/Tide.html', 'put']] as const) {
+  for (const act of ['deletes', 'moves', 'saves'] as const) {
+    test(`Cut-Short-Rename-Blocks-Nothing: a device ${act} an HTML note as an op renames it ${what}`, async (t) => {
+      const { lib, library: { tree }, op, h } = await started(t);
+      const from = 'lore/Tide.html';
+      await op('pages.create', { tree: 'lore', path: 'Tide.html', html: note('Tide', '<p>It turns.</p>') });
+      await op('pages.create', { tree: 'lore', path: 'Ebb.html', html: note('Ebb', '<p>It stops.</p>') });
+      const real = { put: tree.put.bind(tree), move: tree.move.bind(tree) };
+      let raced = false;
+      const device = async () => {
+        raced = true;
+        const v = tree.version(from)!;
+        if (act === 'deletes') await tree.remove(from, v, 'phone');
+        else if (act === 'moves') await real.move(from, 'lore/Mine.html', v, 'phone');
+        else await real.put(from, Buffer.from(note('Tide', '<p>It turns, says the phone.</p>')), { ifMatch: v, device: 'phone' });
+      };
+      tree.move = async (...args) => { if (!raced && step === 'move' && args[0] === from) await device(); return real.move(...args); };
+      tree.put = async (...args) => { if (!raced && step === 'put' && args[0] === '.neo/pages/.rename.json') await device(); return real.put(...args); };
+      const renamed = await op('pages.rename', { id: from, newPath, openBookId: null }, 'rename-1');
+      assert.ok(raced, 'the baseline: the device came first');
+      if (act === 'saves') {
+        assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+        assert.match(readFileSync(path.join(lib, 'lore', newPath), 'utf8'), /says the phone/);
+      } else {
+        assert.deepEqual([renamed.status, renamed.json.code, renamed.json.reason], [409, 'refused', 'missing']);
+      }
+      assert.ok(!filesUnder(lib).includes('.neo/pages/.rename.json'));
+      assert.equal(existsSync(path.join(h.repo, 'library', from)), false);
+      const other = await op('pages.rename', { id: 'lore/Ebb.html', newPath: 'Neap.html', openBookId: null });
+      assert.equal(other.status, 200, JSON.stringify(other.json));
+      assert.equal(await tree.rescan([...filesUnder(lib), from]), 0);
+    });
+  }
+}
