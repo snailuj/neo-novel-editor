@@ -1,9 +1,7 @@
 // A page as its merge sees it: the top-level blocks, the unit tools/git/neo-lines.js gives
 // git's merge driver, each with its words. The text is latin1, so every byte of a block comes
 // out as it went in.
-import { paragraphTexts, textOf } from '../../src/hoard/html.ts';
-import { kin, type Pair, type Worded } from './kin.ts';
-import { untouched, type Hunk } from '../../src/hoard/sequence.ts';
+import { letters, paragraphTexts, textOf } from '../../src/hoard/html.ts';
 
 const TAG = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi;
 const LINED = /^(?:p|div|h[1-6]|blockquote)$/i;
@@ -54,8 +52,6 @@ export interface Block {
   plain: boolean;
   /** What the paragraph's tags hold that its words do not show, such as a footnote's text (data-note). */
   hidden: string;
-  /** How many of its first words are a suggestion of the device's own that waits before the paragraph. */
-  lead?: number;
 }
 
 /** Attributes that only style a paragraph's words or say how they behave. */
@@ -77,29 +73,11 @@ export function read(html: string): Block {
   return { html, words, plain: inner !== null, hidden: inner === null ? '' : hiddenIn(inner) };
 }
 
-/** Thrown where an offline change cannot be put in a mark. */
+/** Thrown where an offline change cannot be put in a suggestion. */
 export class Unkeepable extends Error {}
 
-const worded = (blocks: readonly Block[], changes: ReadonlyArray<{ start: number; end: number }>): Worded[] => changes
-  .flatMap(({ start, end }) => blocks.slice(start, end).map((b, turn) => ({ index: start + turn, words: b.words, turn: start + turn })));
-/** Pairs of base blocks a side's changes took out and the ones they put in that come from them. */
-export function pairsOf(base: readonly Block[], side: readonly Block[], changes: readonly Hunk<Block>[]): Pair[] {
-  // A block put in stands at the turn of the base block its change would have it follow.
-  const items = changes.flatMap((h) => h.items.map((b, k) => ({ index: h.at + k, words: b.words, turn: h.start + k })));
-  return kin(worded(base, changes), items);
-}
-export const listed = (pairs: readonly Pair[], by: 0 | 1) => {
-  const out = new Map<number, number[]>();
-  for (const pair of pairs) { const list = out.get(pair[by]); if (list) list.push(pair[1 - by]); else out.set(pair[by], [pair[1 - by]]); }
-  return out;
-};
-
-/** What stands for each base block on a side: itself, or what that side's changes made it into. */
-export function standing(length: number, changes: readonly Hunk<Block>[], pairs: readonly Pair[]): Map<number, number[]> {
-  const out = listed(pairs, 0);
-  for (const [b, x] of untouched(length, changes).entries()) if (x !== -1) out.set(b, [x]);
-  return out;
-}
+/** A paragraph's text, to compare letter for letter. */
+export const textIn = (b: Block): string => letters(utf8(b.html).trim());
 
 /** The page's paragraphs as the window counts them, and where each block's start. */
 export function paragraphs(list: readonly Block[]): { page: string[]; starts: number[] } {

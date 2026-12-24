@@ -11,7 +11,7 @@ import type { Log } from './log.ts';
 import { BOOK_RULES } from './merge/book.ts';
 import { mergeHtml } from './merge/html.ts';
 import { mergeJsonText, type MergeOptions } from './merge/json.ts';
-import { addSuggestions, heldMarks, isMarksPath, joinRepeats, markedPathFor, marksPathFor, NO_MARKS, settleAnswers } from './merge/marks.ts';
+import { addSuggestions, heldMarks, isMarksPath, joinRepeats, marksPathFor, NO_MARKS, settleAnswers, waits } from './merge/marks.ts';
 import { appendReport, REPORT_CAP, REPORT_PATH, type Kept, type ReportEntry } from './merge/report.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
 import { openSaves } from './saves.ts';
@@ -284,17 +284,17 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     let marks: { path: string; bytes: Buffer } | null = null;
     if (kind === 'html') {
       // A device that types on after a clash sends its next save on the bytes it sent before,
-      // whose words may stand in its suggestions: the merge has to know of those.
+      // whose words may be on its cards: what it changes in those goes on the same card.
       const marksPath = marksPathFor(p);
       const held = await saves.marksOf(p, by.device, baseVersion as string);
       const old = marksPath === null ? null : await readLocked(marksPath);
-      const pending = heldMarks(old, held);
-      const merged = mergeHtml(base, server, offline, pending);
-      if (merged === null) throw refuse('a clashing change is not to the words of a paragraph, or a footnote is in it');
+      const cards = heldMarks(old, held);
+      const merged = mergeHtml(base, server, offline, cards.filter(waits));
+      if (merged === null) throw refuse('a clashing change is not to the words of a paragraph');
       bytes = merged.bytes;
-      const gone = new Set([...merged.settled, ...merged.taken]);
-      waiting = pending.map((m) => m.id).filter((id) => !gone.has(id));
-      if (merged.suggestions.length > 0 || gone.size > 0) {
+      // An answered one stays on the list: the writer may open it again.
+      waiting = cards.map((m) => m.id).filter((id) => !merged.settled.includes(id));
+      if (merged.suggestions.length > 0 || merged.settled.length > 0) {
         if (marksPath === null || !hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
         const added = addSuggestions(old, merged, { path: p, ...by, head: await git.head(), at });
         if (added === null) throw refuse('the marks sidecar would not read as the schema says');
@@ -305,9 +305,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       }
       kept.push(...merged.moved.map((x) => ({ kind: 'move' as const, ...x })));
     } else {
-      const onPage = markedPathFor(p);
-      const [marked, head] = onPage === null ? [null, null] : [await readLocked(onPage), await git.head()];
-      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: (sides) => settleAnswers(joinRepeats(sides), marked, { head, at }) } : {};
+      const head = isMarksPath(p) ? await git.head() : null;
+      const how: MergeOptions = isBookJson(p) ? { rules: BOOK_RULES, serverStands: true } : isMarksPath(p) ? { prepare: (sides) => settleAnswers(joinRepeats(sides), { head, at }) } : {};
       const merged = mergeJsonText(base.toString('utf8'), server.toString('utf8'), offline.toString('utf8'), how);
       if (merged === null) throw refuse('both sides changed one value');
       bytes = Buffer.from(merged.text, 'utf8');

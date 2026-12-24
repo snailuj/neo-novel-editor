@@ -7,13 +7,14 @@ import { test } from 'node:test';
 import { validateHoardMarksV1 } from '../../../src/generated/validators.cjs';
 import type { Suggestion } from '../../../server/merge/html.ts';
 import { mergeJsonText } from '../../../server/merge/json.ts';
-import { addSuggestions, heldMarks, isMarksPath, joinRepeats, markedPathFor, marksPathFor, settleAnswers } from '../../../server/merge/marks.ts';
+import { addSuggestions, heldMarks, isMarksPath, joinRepeats, marksPathFor, settleAnswers, waits } from '../../../server/merge/marks.ts';
 import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
 import { newMark, reply, transition } from '../../../src/hoard/marks/model.ts';
 
 const anchor = { exact: '', prefix: 'One.', suffix: '', pIdx: 0, off: 4, commit: null };
-const insert = (proposed: string, pIdx = 0, replaces: string[] = []): Suggestion => ({ kind: 'insertion', pIdx, anchor: { ...anchor, pIdx }, proposed, replaces });
-const add = (to: Buffer | null, suggestions: Suggestion[], by = ctx, settled: string[] = []) => addSuggestions(to, { suggestions, settled, taken: [] }, by);
+const insert = (proposed: string, pIdx = 0, replaces: string[] = []): Suggestion => ({ kind: 'insertion', pIdx, anchor: { ...anchor, pIdx }, proposed, swap: { page: [], card: [`<p>${proposed}</p>`], after: '<p>One.</p>' }, replaces });
+const removal = (replaces: string[] = []): Suggestion => ({ kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 }, swap: { page: ['<p>One.</p>'], card: [] }, replaces });
+const add = (to: Buffer | null, suggestions: Suggestion[], by = ctx, settled: string[] = []) => addSuggestions(to, { suggestions, settled }, by);
 const ctx = { path: 'book-b1/chapters/c1.html', id: 's1', device: 'laptop', head: 'b'.repeat(40), at: '2026-12-24T10:00:00.000Z' };
 const ids = (r: { bytes: Buffer } | null) => JSON.parse(r!.bytes.toString()).marks.map((m: { id: string }) => m.id);
 
@@ -25,7 +26,7 @@ test('a chapter, a wiki page and a sources page each name their sidecar, and oth
 });
 
 test('suggestions become open marks of the author, and the same words proposed twice are two', () => {
-  const r = add(null, [insert(' * * *'), insert(' * * *'), { kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 }, replaces: [] }]);
+  const r = add(null, [insert(' * * *'), insert(' * * *'), removal()]);
   const data = JSON.parse(r!.bytes.toString());
   assert.ok(validateHoardMarksV1(data));
   assert.equal(new Set(r!.ids).size, 3);
@@ -58,17 +59,15 @@ test('a suggestion that takes the place of others goes into the first of them, w
   assert.deepEqual(open(next), [[first, ' Two and three.', 2]]);
   assert.deepEqual(JSON.parse(next.bytes.toString()).marks[0].thread, data.marks[0].thread);
   assert.deepEqual(states(add(said, [], { ...ctx, id: 's2' }, [first])), [[first, 'rejected'], [second, 'open']], 'settled');
-  const deleted: Suggestion = { kind: 'deletion', pIdx: 0, anchor: { ...anchor, exact: 'One.', prefix: '', off: 0 }, replaces: [first] };
-  assert.equal('proposed' in JSON.parse(add(said, [deleted], { ...ctx, id: 's2' })!.bytes.toString()).marks[0], false);
+  const mark = JSON.parse(add(said, [removal([first])], { ...ctx, id: 's2' })!.bytes.toString()).marks[0];
+  assert.deepEqual(['proposed' in mark, mark.swap], [false, removal().swap]);
 });
 
-test('the marks a device has are those that wait and those accepted, for their words may be on their way to the page', () => {
+test('the marks a device has are found whether or not they were answered', () => {
   const two = add(null, [insert(' Two.'), insert(' Three.')])!;
   const data = JSON.parse(two.bytes.toString());
   data.marks[0] = transition(data.marks[0], 'accepted', 'author', ctx.at);
-  assert.deepEqual(heldMarks(Buffer.from(JSON.stringify(data)), [...two.ids, 'm-none']).map((m) => m.id), two.ids);
-  data.marks[0] = { ...data.marks[0], state: 'rejected' };
-  assert.deepEqual(heldMarks(Buffer.from(JSON.stringify(data)), two.ids).map((m) => m.id), [two.ids[1]]);
+  assert.deepEqual(heldMarks(Buffer.from(JSON.stringify(data)), [...two.ids, 'm-none']).map((m) => [m.id, waits(m)]), [[two.ids[0], false], [two.ids[1], true]]);
   assert.deepEqual(heldMarks(two.bytes, [two.ids[0]]).map((m) => m.id), [two.ids[0]]);
   assert.deepEqual([null, Buffer.from('{oops')].flatMap((x) => heldMarks(x, two.ids)), []);
 });
@@ -133,105 +132,58 @@ test('a file that is not a marks sidecar merges as any JSON does', () => {
 
 // Rule: an answered suggestion keeps the words it was answered with, and words the writer had
 // not seen then wait in a suggestion of their own, whichever side of the merge the answer is on.
-const para = (...list: string[]) => Buffer.from(list.map((p) => `<p>${p}</p>`).join(''));
-const asked = (id: string, proposed: string, exact = ''): Mark => newMark({ id, kind: exact ? 'substitution' : 'insertion', anchor: { exact, prefix: exact ? '' : 'Two is now.', suffix: '\nEnd.', pIdx: 0, off: exact ? 0 : 11, commit: null }, proposed, who: 'author', at: T(0) });
-const answers = (page: Buffer | null, base: Mark, server: Mark, offline: Mark): Mark[] => {
-  const r = mergeJsonText(sidecar(base), sidecar(server), sidecar(offline), { prepare: (sides) => settleAnswers(joinRepeats(sides), page, { head: null, at: T(9) }) });
+const asked = (card: string): Mark => ({ ...newMark({ id: 'm-merge-1', kind: 'substitution', anchor: { exact: 'Two is now.', prefix: '', suffix: '\nEnd.', pIdx: 0, off: 0, commit: null }, proposed: card, who: 'author', at: T(0) }), swap: { page: ['<p>Two is now.</p>'], card: [`<p>${card}</p>`] } });
+const answers = (base: Mark, server: Mark, offline: Mark): Mark[] => {
+  const r = mergeJsonText(sidecar(base), sidecar(server), sidecar(offline), { prepare: (sides) => settleAnswers(joinRepeats(sides), { head: null, at: T(9) }) });
   assert.ok(r !== null, 'an answer never refuses the file');
   assert.ok(validateHoardMarksV1(JSON.parse(r.text)), r.text);
   return JSON.parse(r.text).marks;
 };
-const brief = (marks: Mark[]) => marks.map((m) => [m.state, m.proposed]);
 
-test('words added to a suggestion after it was answered become one of their own', () => {
-  const [old, more] = [asked('m-merge-1', ' q1'), asked('m-merge-1', ' q1 q2')];
+test('what the device typed after its suggestion was answered becomes one of its own, with the whole paragraph', () => {
+  const [old, more] = [asked('Two is it.'), asked('Two is it. Yes.')];
   for (const state of ['accepted', 'rejected'] as const) {
     const done = transition(old, state, 'author', T(2));
     for (const [server, offline] of [[more, done], [done, more]]) {
-      const pages = state === 'accepted' ? [para('Two is now.', 'End.'), para('Two is now. q1', 'End.')] : [para('Two is now.', 'End.')];
-      for (const page of pages) {
-        const [first, later, ...rest] = answers(page, old, server, offline);
-        assert.deepEqual([first.state, first.proposed, first.history], [state, ' q1', done.history]);
-        assert.deepEqual([later.state, later.proposed, later.anchor.prefix, rest], ['open', ' q2', state === 'accepted' ? 'Two is now. q1' : 'Two is now.', []]);
-        assert.deepEqual(heldMarks(Buffer.from(sidecar(first, later)), [old.id]).map((m) => m.id), state === 'accepted' ? [old.id, later.id] : [later.id], 'the device that typed them has both');
-      }
+      const [first, later, ...rest] = answers(old, server, offline);
+      assert.deepEqual([first.state, first.swap, first.history, rest], [state, old.swap, done.history, []]);
+      assert.deepEqual([later.state, later.proposed, later.swap], ['open', 'Two is it. Yes.', more.swap]);
+      assert.deepEqual(heldMarks(Buffer.from(sidecar(first, later)), [old.id]).map((m) => m.id), [old.id, later.id], 'the device that typed them has both');
     }
-    assert.deepEqual(brief(answers(null, old, more, done)), [[state, ' q1'], ['open', ' q1 q2']], 'with no page to go by, all of them');
-    assert.deepEqual(brief(answers(para('Two is now.', 'End.'), old, { ...more, proposed: ' q1' }, done)), [[state, ' q1']], 'nothing was added');
-  }
-  const whole = [asked('m-merge-1', 'Two is it.', 'Two is now.'), asked('m-merge-1', 'Two is it. q2', 'Two is now.')];
-  const done = transition(whole[0], 'accepted', 'author', T(2));
-  for (const page of [para('Two is now.', 'End.'), para('Two is it.', 'End.')]) assert.deepEqual(brief(answers(page, whole[0], whole[1], done)), [['accepted', 'Two is it.'], ['open', ' q2']]);
-});
-
-test('words typed inside a rewritten paragraph after it was accepted are asked for once, with the page there first or not', () => {
-  const [old, taken, more] = ['Two was here.', 'So Two was here. Three and four.', 'So Two was here. Not three. Three and four.'];
-  const mark = asked('m-merge-1', taken, old);
-  const done = transition(mark, 'accepted', 'author', T(2));
-  for (const line of [old, taken]) {
-    assert.deepEqual(brief(answers(para(line, 'End.'), mark, { ...mark, proposed: more }, done)), [['accepted', taken], ['open', more]], line);
+    const elsewhere = { ...old, anchor: { ...old.anchor, pIdx: 4, exact: 'Two was then.' }, swap: { ...old.swap!, page: ['<p>Two was then.</p>'] } };
+    assert.equal(answers(old, elsewhere, done).length, 1, 'only the paragraph on the page changed: the writer has answered these words');
   }
 });
 
-test('words asked of another paragraph after the answer stay there, without those that were answered', () => {
-  const mark = asked('m-merge-1', ' q1 q2');
-  const page = [para('Two is now. q1 q2', 'The end of it all.'), para('Two is now.', 'The end of it all.')];
-  const moved: Mark = { ...mark, kind: 'substitution', proposed: 'q1 q2 The very end of it all.', anchor: { exact: 'The end of it all.', prefix: 'Two is now. q1 q2\n', suffix: '', pIdx: 1, off: 0, commit: null } };
-  for (const [i, state] of (['accepted', 'rejected'] as const).entries()) {
-    const [first, later, ...rest] = answers(page[i], mark, moved, transition(mark, state, 'author', T(2)));
-    assert.deepEqual([first.state, first.proposed, rest], [state, ' q1 q2', []]);
-    assert.deepEqual([later.anchor.pIdx, later.anchor.exact, later.proposed], [1, 'The end of it all.', 'The very end of it all.'], state);
-  }
+test('a suggestion accepted on both sides keeps the words the writer had seen', () => {
+  const mark = asked('Two is it.');
+  const [here, there] = [mark, asked('Two is it. Yes.')].map((m) => transition(m, 'accepted', 'author', T(2)));
+  for (const [server, offline] of [[there, here], [here, there]]) assert.deepEqual(answers(mark, server, offline).map((m) => [m.state, m.proposed]), [['accepted', 'Two is it.']]);
 });
 
-test('an ask whose other words the page has by now leaves nothing to ask for', () => {
-  const mark = asked('m-merge-1', ' q1');
-  const done = transition(mark, 'accepted', 'author', T(2));
-  assert.deepEqual(brief(answers(para('Two is now. q1 q2', 'End.'), mark, { ...mark, proposed: ' q1 q2' }, done)), [['accepted', ' q1']]);
-});
-
-test('a suggestion accepted on a device keeps the words it had there, though the server closed it with fewer', () => {
-  const mark = asked('m-merge-1', ' q1 q2');
-  const [here, there] = [mark, { ...mark, proposed: ' q1' }].map((m) => transition(m, 'accepted', 'author', T(2)));
-  for (const [server, offline] of [[there, here], [here, there]]) assert.deepEqual(brief(answers(para('Two is now. q1 q2', 'End.'), mark, server, offline)), [['accepted', ' q1 q2']]);
-});
-
-test('of two answers to one suggestion accepted stands, and a comment opened again stays open', () => {
-  const old = asked('m-merge-1', ' q1');
-  const [yes, no] = (['accepted', 'rejected'] as const).map((state, i) => transition(old, state, 'author', T(2 + i)));
-  for (const [server, offline] of [[yes, no], [no, yes]]) {
-    const [m, ...rest] = answers(para('Two is now.', 'End.'), old, server, offline);
-    assert.deepEqual([m.state, m.history.map((e) => e.state), rest], ['accepted', ['rejected', 'accepted'], []]);
-  }
+test('whatever was done to a mark on both sides, there is one state: accepted, then rejected, then open', () => {
+  const old = asked('Two is it.');
+  const walk = (from: Mark, ...to: Mark['state'][]) => to.reduce((m, state, i) => transition(m, state, 'author', T(2 + i)), from);
+  const [yes, no] = [walk(old, 'accepted'), walk(old, 'rejected')];
+  const cases: Array<[Mark, Mark, Mark, string]> = [
+    [old, yes, no, 'accepted'],
+    [yes, walk(yes, 'open'), walk(yes, 'open', 'rejected'), 'rejected'],
+    [no, walk(no, 'open'), walk(no, 'open', 'accepted'), 'accepted'],
+    [yes, walk(yes, 'open', 'flagged'), walk(yes, 'open'), 'flagged'],
+    [yes, walk(yes, 'open', 'accepted'), walk(yes, 'open', 'rejected'), 'accepted'],
+  ];
+  for (const [base, a, b, state] of cases) for (const [server, offline] of [[a, b], [b, a]]) assert.deepEqual(answers(base, server, offline).map((m) => [m.state, m.history.at(-1)!.state]), [[state, state]]);
   const resolved = transition(comment('m-one1', 'Why?'), 'resolved', 'author', T(1));
-  const again = transition(resolved, 'open', 'author', T(2));
-  assert.equal(answers(null, resolved, again, said(resolved, 'e-more', 'So.'))[0].state, 'open');
+  assert.equal(answers(resolved, transition(resolved, 'open', 'author', T(2)), said(resolved, 'e-more', 'So.'))[0].state, 'open');
 });
 
-test('a suggestion the page has the words of is closed as accepted', () => {
-  const one = add(null, [insert(' Two.')])!;
-  const r = addSuggestions(one.bytes, { suggestions: [], settled: [], taken: one.ids }, ctx)!;
-  assert.deepEqual(states(r), [[one.ids[0], 'accepted']]);
-});
-
-test('an accept that was undone is not made again for the words, which leave the page after the mark says so', () => {
-  const one = add(null, [insert(' Two.')])!;
-  const data = JSON.parse(one.bytes.toString()) as { marks: Mark[] };
-  data.marks[0] = transition(transition(data.marks[0], 'accepted', 'author', T(1)), 'open', 'author', T(2));
-  const undone = Buffer.from(JSON.stringify(data));
-  assert.equal(addSuggestions(undone, { suggestions: [], settled: [], taken: one.ids }, { ...ctx, id: 's2' })!.bytes, undone);
-});
-
-test('an accept that was undone on one device opens the suggestion on the other, whatever was said about it there', () => {
-  const taken = transition(asked('m-merge-1', ' q1'), 'accepted', 'author', T(1));
-  const undone = transition(taken, 'open', 'author', T(2));
-  for (const [server, offline] of [[undone, said(taken, 'e-more', 'Yes.')], [said(taken, 'e-more', 'Yes.'), undone]]) {
-    const [mark, ...more] = answers(para('Two is now.', 'End.'), taken, server, offline);
-    assert.deepEqual([mark.state, mark.thread.at(-1)?.body, mark.history, more], ['open', 'Yes.', undone.history, []]);
+test('a suggestion opened again on one device opens on the other, whatever was said about it there', () => {
+  for (const state of ['accepted', 'rejected'] as const) {
+    const done = transition(asked('Two is it.'), state, 'author', T(1));
+    const again = transition(done, 'open', 'author', T(2));
+    for (const [server, offline] of [[again, said(done, 'e-more', 'Yes.')], [said(done, 'e-more', 'Yes.'), again]]) {
+      const [mark, ...more] = answers(done, server, offline);
+      assert.deepEqual([mark.state, mark.thread.at(-1)?.body, mark.history, more], ['open', 'Yes.', again.history, []]);
+    }
   }
-});
-
-test('each page with a sidecar is found again from it', () => {
-  for (const p of ['book-x1/chapters/ch-2.html', 'wiki/places/Harbour.html', 'sources/talk.html']) assert.equal(markedPathFor(marksPathFor(p)!), p);
-  for (const p of ['.neo/wiki.json', '.neo/sync-report.json', 'book-x1/book.json']) assert.equal(markedPathFor(p), null);
 });

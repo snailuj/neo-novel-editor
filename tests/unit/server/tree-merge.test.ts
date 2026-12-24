@@ -120,28 +120,30 @@ test('saves of one device that types on after a clash keep to one suggestion for
 
   const a = await start();
   for (const text of ['It', 'It rained', 'It rained all', 'It rained all day.']) await a.type(says(text));
-  assert.deepEqual(inbox(a.h), [['open', ' It rained all day.']]);
+  assert.deepEqual(inbox(a.h), [['open', 'One. It rained all day.']]);
   assert.equal(onDisk(a.h, CH), server);
   assert.equal(JSON.parse(onDisk(a.h, REPORT)).entries.length, 1, 'the report lists it when it is made');
   await a.type(`${says('It rained all day.')}<p>Five.</p>`);
-  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['open', ' It rained all day.']], `${server}<p>Five.</p>`], 'typed elsewhere, it stays');
+  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['open', 'One. It rained all day.']], `${server}<p>Five.</p>`], 'typed elsewhere, it stays');
   await a.type(`${base}<p>Five.</p>`);
-  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['rejected', ' It rained all day.']], `${server}<p>Five.</p>`], 'taken out again');
+  assert.deepEqual([inbox(a.h), onDisk(a.h, CH)], [[['open', 'One.']], `${server}<p>Five.</p>`], 'taken out again, the paragraph is still not the page\'s');
+  await a.type(`${server}<p>Five.</p>`);
+  assert.deepEqual(inbox(a.h), [['rejected', 'One.']], 'nothing is left to ask');
   await a.tree.close();
 
   const b = await start();
   await b.type(says('It rained.'));
-  const taken = server.replace('One, server.', 'One, server. It rained.');
+  const taken = server.replace('One, server.', 'One. It rained.');
   await b.answer('accepted', taken);
   await b.type(says('It rained. Hard.'));
-  assert.deepEqual([inbox(b.h), onDisk(b.h, CH)], [[['accepted', ' It rained.'], ['open', ' Hard.']], taken], 'accepted on another device meanwhile');
+  assert.deepEqual([inbox(b.h), onDisk(b.h, CH)], [[['accepted', 'One. It rained.']], taken.replace('rained.', 'rained. Hard.')], 'accepted on another device meanwhile, the page has the paragraph and takes what comes next');
   await b.tree.close();
 
   const c = await start();
   await c.type(says('It rained.'));
   await c.answer('rejected');
   await c.type(`${says('It rained.')}<p>Five.</p>`);
-  assert.deepEqual([inbox(c.h), onDisk(c.h, CH)], [[['rejected', ' It rained.']], `${server}<p>Five.</p>`], 'turned down, it does not come back');
+  assert.deepEqual([inbox(c.h), onDisk(c.h, CH)], [[['rejected', 'One. It rained.']], `${server}<p>Five.</p>`], 'turned down, it does not come back');
   await c.tree.close();
 
   const d = await start();
@@ -150,12 +152,12 @@ test('saves of one device that types on after a clash keep to one suggestion for
   const wet = Buffer.from(says('It rained.'));
   await d.tree.put(CH, wet, { ifMatch: blob(d.h.repo, base), saveId: 'tablet-1', device: 'tablet' });
   await d.type(says('It rained. Hard.'));
-  assert.deepEqual(inbox(d.h), [['open', ' It rained. Hard.'], ['open', ' It rained.']], 'each device changes its own');
+  assert.deepEqual(inbox(d.h), [['open', 'One. It rained. Hard.'], ['open', 'One. It rained.']], 'each device changes its own');
   // The words the laptop once had in a suggestion are now the page itself, so a later clash is a new one.
   const { version: wetVersion } = await d.tree.put(CH, wet, { ifMatch: v0!, saveId: 'laptop-9', device: 'laptop' });
   await d.tree.put(CH, Buffer.from(says('It rained. Snow, too.')), { ifMatch: wetVersion! });
   await d.tree.put(CH, Buffer.from(says('It rained. Hail.')), { ifMatch: wetVersion!, saveId: 'laptop-10', device: 'laptop' });
-  assert.deepEqual(inbox(d.h), [['open', ' It rained. Hard.'], ['open', ' It rained.'], ['open', ' Hail.']]);
+  assert.deepEqual(inbox(d.h), [['open', 'One. It rained. Hard.'], ['open', 'One. It rained.'], ['open', 'One. It rained. Hail.']]);
   await d.tree.close();
 });
 
@@ -175,13 +177,17 @@ test('an answer from another device and the words typed meanwhile are both kept,
       const step = {
         A: () => laptop('l2', line('Two is there. q1 q2')),
         M: () => tree.put(MARKS, answered, { ifMatch: marks.version, device: 'phone', saveId: 'pm' }),
-        P: () => tree.put(CH, Buffer.from(line('Two is there now. q1')), { ifMatch: page.version, device: 'phone', saveId: 'pp' }),
+        P: () => tree.put(CH, Buffer.from(line('Two is there. q1')), { ifMatch: page.version, device: 'phone', saveId: 'pp' }),
       };
       for (const s of order) await step[s as keyof typeof step]();
       await laptop('l3', line('Two is there. q1 q2', 'Four. q7'));
-      const now = marksOnDisk(h);
-      assert.deepEqual(now.map((m) => [m.state, m.proposed]), [[state, ' q1'], ['open', ' q2']], `${state} ${order}`);
-      assert.equal(onDisk(h, CH), line(state === 'accepted' ? 'Two is there now. q1' : 'Two is there now.', 'Four. q7'), `${state} ${order}`);
+      const now = marksOnDisk(h).map((m) => [m.state, m.proposed]);
+      // With the accepted paragraph on the page before the laptop writes on, there is nothing to ask.
+      const straightIn = order.indexOf('P') !== -1 && order.indexOf('P') < order.indexOf('A');
+      const asked = [[state, 'Two is there. q1'], ['open', 'Two is there. q1 q2']];
+      assert.deepEqual(now, straightIn ? asked.slice(0, 1) : asked, `${state} ${order}`);
+      const two = straightIn ? 'Two is there. q1 q2' : state === 'accepted' ? 'Two is there. q1' : 'Two is there now.';
+      assert.equal(onDisk(h, CH), line(two, 'Four. q7'), `${state} ${order}`);
       await tree.close();
     }
   }

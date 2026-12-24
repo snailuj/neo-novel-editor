@@ -1,21 +1,18 @@
-import { locate } from '../../../src/hoard/marks/anchor.ts';
-import { cutsWord } from '../../../src/hoard/review/place.ts';
-import type { MarkAnchor } from '../../../src/generated/hoard-marks-v1.js';
+import { paragraphHtml, letters } from '../../../src/hoard/html.ts';
+import { aim, swapped, type SwapMark } from '../../../src/hoard/marks/swap.ts';
 
-export interface Proposal { kind: string; anchor: MarkAnchor; proposed?: string }
+export const lettersOf = (html: string) => paragraphHtml(html).map(letters);
 
 /**
- * The page's paragraphs after the writer accepts these suggestions in this order, as
- * neo.replace does it: each is found again in the page as it then stands, and its quote gives
- * way to the proposed text. `stranded` holds those that found no place.
+ * The page's paragraphs after the writer accepts these suggestions in this order, as the app
+ * does it. `left` holds those whose paragraphs are not on the page as the card shows them.
  */
-export function acceptAll(paragraphs: readonly string[], suggestions: readonly Proposal[]): { paragraphs: string[]; stranded: Proposal[] } {
-  const page = [...paragraphs];
-  const stranded: Proposal[] = [];
-  for (const s of suggestions) {
-    const at = locate(page, s.anchor);
-    if (at === null || cutsWord(s.anchor, page[at.pIdx], at)) { stranded.push(s); continue; }
-    page[at.pIdx] = page[at.pIdx].slice(0, at.off) + (s.proposed ?? '') + page[at.pIdx].slice(at.off + s.anchor.exact.length);
+export function acceptAll<T extends SwapMark>(paragraphs: readonly string[], cards: readonly T[]): { paragraphs: string[]; left: T[] } {
+  let page = [...paragraphs];
+  const left: T[] = [];
+  for (const card of cards) {
+    const at = aim(page, card);
+    if (at?.how === 'same') page = swapped(page, at, card.swap.card.map(letters)); else if (at?.how !== 'done') left.push(card);
   }
-  return { paragraphs: page, stranded };
+  return { paragraphs: page, left };
 }

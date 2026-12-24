@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { merge3, mergeLists } from '../../../src/hoard/sequence.ts';
+import { mergeLists } from '../../../src/hoard/sequence.ts';
 
 const id = (s: string) => s;
 /** The merged list as a string, or null when it is refused. */
@@ -39,21 +39,6 @@ test('an item both sides added, took out or moved is a clash, however far apart;
   assert.equal(run('abcdef', 'bacdef', 'bcdefa'), null, 'one item moved to two places');
   assert.equal(run('a*bcd', 'a*b*cd', 'X*bcd'), 'X*b*cd', 'a second scene break from one side');
   assert.equal(run('*a*bcd', 'a*bcd', '*a*bcX'), 'a*bcX', 'one of two scene breaks deleted by one side');
-});
-
-test('items that say the same are judged by the given text, not the key', () => {
-  const words = (x: string) => x.toLowerCase();
-  assert.equal(merge3(['p', 'q', 'r'], ['A', 'p', 'q', 'r'], ['p', 'q', 'r', 'a'], id, { text: words }).clashes.length, 1);
-});
-
-test('a clash leaves the other offline changes in, takes the rest of a move with it, and says where each side stands', () => {
-  const m = merge3([...'abcdefgh'], [...'aBcdefgh'], [...'aXcdeFgh'], id);
-  assert.equal(m.merged.join(''), 'aBcdeFgh');
-  assert.deepEqual(m.clashes, [{ start: 1, end: 2, items: ['X'], at: 1, near: [{ start: 1, end: 2, items: ['B'], at: 1 }] }]);
-  assert.deepEqual([m.place, m.placeOfServer], [[0, -1, 2, 3, 4, -1, 6, 7], [0, 1, 2, 3, 4, -1, 6, 7]]);
-  const moved = merge3([...'abcdefgh'], [...'aBcdefgh'], [...'acdefgbh'], id);
-  assert.equal(moved.merged.join(''), 'aBcdefgh', 'b was edited by the server and moved offline: it must not stand twice');
-  assert.equal(moved.clashes.length, 2);
 });
 
 /** Every list of up to `max` items of `alphabet`. */

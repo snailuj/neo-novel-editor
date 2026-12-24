@@ -76,30 +76,6 @@ function matches(a: readonly string[], b: readonly string[]): Array<[number, num
   return [...head, ...middle, ...tail];
 }
 
-/** An offline change left out of the merge: base items [start, end) became `items`. `near` holds the server hunks it touches. */
-export interface Clash<T> extends Hunk<T> { near: Hunk<T>[] }
-export interface Merge3<T> {
-  /** The server's list with every offline change that stands clear of the server's. */
-  merged: T[];
-  /** Where each base item stands in `merged`, or -1. */
-  place: number[];
-  /** Where each server item stands in `merged`: they all do, but for those a clear offline change took out (-1). */
-  placeOfServer: number[];
-  /** The same for each offline item: -1 for one in a clash, or that the server took out. */
-  placeOfOffline: number[];
-  /** The server's changes. */
-  hunks: Hunk<T>[];
-  clashes: Clash<T>[];
-}
-export interface Merge3Options<T> {
-  /** When two items say the same; `key` when absent. */
-  text?: (item: T) => string;
-  /** Server items no offline change may go into, by index. */
-  held?: ReadonlySet<number>;
-  /** Pairs [base index, offline index] of items that are one item, edited: like a move, they go in or clash together. */
-  kin?: ReadonlyArray<readonly [number, number]>;
-}
-
 /** The index in the changed list of each base item no hunk touched, or -1. */
 export function untouched<T>(length: number, changes: readonly Hunk<T>[]): number[] {
   const out = new Array<number>(length).fill(-1);
@@ -114,77 +90,29 @@ export function untouched<T>(length: number, changes: readonly Hunk<T>[]): numbe
 }
 
 /**
- * Splits the offline changes in those that go in and those that clash. The server's changes
- * always stand. An offline change goes in only when an unchanged base item stands between it
- * and every server change, and no item it adds or takes out is one the server also added or
- * took out: a diff cannot say which copy each side meant, and an item both sides added or
- * moved would stand twice. What it takes out in one place and adds in another is one move, so
- * the two go in or clash together. `key` says when two items are the same item.
+ * Both sides' changes to `base` in one list, or null when any of them clash. An offline
+ * change goes in only when an unchanged base item stands between it and every server change,
+ * and no item it adds or takes out is one the server also added or took out: a diff cannot
+ * say which copy each side meant, and an item both sides added or moved would stand twice.
  */
-export function merge3<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string, { text = key, held = new Set(), kin = [] }: Merge3Options<T> = {}): Merge3<T> {
+export function mergeLists<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string): T[] | null {
   const baseKeys = base.map(key);
   const ofServer = hunks(baseKeys, server, server.map(key));
   const ofOffline = hunks(baseKeys, offline, offline.map(key));
-  const out = (h: Hunk<T>) => base.slice(h.start, h.end).map(text);
-  const added = (h: Hunk<T>) => h.items.map(text);
-
+  const changed = (h: Hunk<T>) => [...baseKeys.slice(h.start, h.end), ...h.items.map(key)];
+  const serverChanged = new Set(ofServer.flatMap(changed));
   // Both lists of hunks are in order and apart, so the ones that touch are found in one pass.
-  const near = new Map<Hunk<T>, Hunk<T>[]>();
   let first = 0;
   for (const h of ofOffline) {
     while (first < ofServer.length && ofServer[first].end < h.start) first += 1;
-    const touching: Hunk<T>[] = [];
-    for (let i = first; i < ofServer.length && ofServer[i].start <= h.end; i += 1) touching.push(ofServer[i]);
-    near.set(h, touching);
+    if (first < ofServer.length && ofServer[first].start <= h.end) return null;
+    if (changed(h).some((k) => serverChanged.has(k))) return null;
   }
-  const inServer = untouched(base.length, ofServer);
-  const isHeld = (h: Hunk<T>) => { for (let i = h.start; i < h.end; i += 1) if (held.has(inServer[i])) return true; return false; };
-
-  const serverChanged = new Set(ofServer.flatMap((h) => [...out(h), ...added(h)]));
-  const clashing = new Set(ofOffline.filter((h) => near.get(h)!.length > 0 || isHeld(h) || [...out(h), ...added(h)].some((t) => serverChanged.has(t))));
-  // The rest of a move follows the part that clashes, and may be part of another move.
-  const outOf = new Map<string, Hunk<T>[]>();
-  const addedBy = new Map<string, Hunk<T>[]>();
-  const together = new Map<Hunk<T>, Hunk<T>[]>();
-  const note = <K>(map: Map<K, Hunk<T>[]>, k: K, h: Hunk<T>) => { const list = map.get(k); if (list) list.push(h); else map.set(k, [h]); };
-  for (const h of ofOffline) { for (const t of out(h)) note(outOf, t, h); for (const t of added(h)) note(addedBy, t, h); }
-  if (kin.length > 0) {
-    const tookOut = new Map<number, Hunk<T>>();
-    const putIn = new Map<number, Hunk<T>>();
-    for (const h of ofOffline) { for (let i = h.start; i < h.end; i += 1) tookOut.set(i, h); h.items.forEach((_, k) => putIn.set(h.at + k, h)); }
-    for (const [b, o] of kin) {
-      const [from, to] = [tookOut.get(b), putIn.get(o)];
-      if (from && to && from !== to) { note(together, from, to); note(together, to, from); }
-    }
-  }
-  for (const h of clashing) { // a Set grows while it is walked
-    for (const t of out(h)) for (const other of addedBy.get(t) ?? []) clashing.add(other);
-    for (const t of added(h)) for (const other of outOf.get(t) ?? []) clashing.add(other);
-    for (const other of together.get(h) ?? []) clashing.add(other);
-  }
-
   const merged: T[] = [];
-  const place = new Array<number>(base.length).fill(-1);
-  const placeOfServer = new Array<number>(server.length).fill(-1);
-  const placeOfOffline = new Array<number>(offline.length).fill(-1);
-  let at = 0; // in base
-  let atServer = 0;
-  const keepUntil = (end: number) => { for (; at < end; at += 1, atServer += 1) { place[at] = merged.length; placeOfServer[atServer] = merged.length; merged.push(base[at]); } };
-  const isServers = new Set(ofServer);
-  for (const h of [...ofServer, ...ofOffline.filter((o) => !clashing.has(o))].sort((p, q) => p.start - q.start || p.end - q.end)) {
-    keepUntil(h.start);
-    if (isServers.has(h)) for (const item of h.items) { placeOfServer[atServer] = merged.length; atServer += 1; merged.push(item); }
-    else { h.items.forEach((item, k) => { placeOfOffline[h.at + k] = merged.length; merged.push(item); }); atServer += h.end - h.start; }
+  let at = 0;
+  for (const h of [...ofServer, ...ofOffline].sort((p, q) => p.start - q.start)) {
+    merged.push(...base.slice(at, h.start), ...h.items);
     at = h.end;
   }
-  keepUntil(base.length);
-  untouched(base.length, ofOffline).forEach((o, b) => { if (o !== -1) placeOfOffline[o] = place[b]; });
-  const clashes = ofOffline.filter((h) => clashing.has(h)).map((h) => ({ ...h, near: near.get(h)! }));
-  return { merged, place, placeOfServer, placeOfOffline, hunks: ofServer, clashes };
-}
-
-/** Both sides' changes to `base` in one list, or null when any of them clash (see merge3). */
-export function mergeLists<T>(base: readonly T[], server: readonly T[], offline: readonly T[], key: (item: T) => string): T[] | null {
-  const { merged, clashes } = merge3(base, server, offline, key);
-  return clashes.length > 0 ? null : merged;
+  return [...merged, ...base.slice(at)];
 }
