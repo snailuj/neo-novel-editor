@@ -116,7 +116,7 @@ test('an import list brings pages from an old vault and from hoard into sources 
     const changes = readFileSync(path.join(library, '.neo', 'changes.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     expect(changes.filter((c) => c.kind === 'page-imported').map((c) => c.page)).toEqual(['sources/Harbour.html', 'sources/20_Atoms/Quay-(place).html', 'wiki/Eras/tide-(era).html']);
     await expect.poll(() => git(library, 'status', '--porcelain')).toBe('');
-    expect(git(library, 'log', '--format=%s')).toContain('Pages imported to the wiki');
+    expect(git(library, 'log', '--format=%s')).toContain('librarian: pages imported to the wiki');
 
     // a changed source updates its page, which nobody has changed
     await writeFile(path.join(old, '20_Atoms', 'Quay.md'), 'The quay, rebuilt: ![[Quay Map.png]]\n');
