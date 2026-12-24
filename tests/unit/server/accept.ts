@@ -1,4 +1,5 @@
 import { locate } from '../../../src/hoard/marks/anchor.ts';
+import { cutsWord } from '../../../src/hoard/review/place.ts';
 import type { MarkAnchor } from '../../../src/generated/hoard-marks-v1.js';
 
 export interface Proposal { kind: string; anchor: MarkAnchor; proposed?: string }
@@ -13,7 +14,7 @@ export function acceptAll(paragraphs: readonly string[], suggestions: readonly P
   const stranded: Proposal[] = [];
   for (const s of suggestions) {
     const at = locate(page, s.anchor);
-    if (at === null) { stranded.push(s); continue; }
+    if (at === null || cutsWord(s.anchor, page[at.pIdx], at)) { stranded.push(s); continue; }
     page[at.pIdx] = page[at.pIdx].slice(0, at.off) + (s.proposed ?? '') + page[at.pIdx].slice(at.off + s.anchor.exact.length);
   }
   return { paragraphs: page, stranded };

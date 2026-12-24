@@ -22,6 +22,15 @@ const edged = (side: string) => (side.length < CONTEXT - 1 ? `${side}${EDGE}` : 
 const reversed = (side: string) => side.split('').reverse().join('');
 const alike = (a: string, b: string) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n += 1; return n; };
 
+/** Whether a word runs on over the end of one text into the next. */
+const runsOn = (a: string, b: string) => /[\p{L}\p{M}\p{N}]['\u2019]?$/u.test(a) && /^['\u2019]?[\p{L}\p{M}\p{N}]/u.test(b);
+
+/** Whether a place cuts a word in two that the mark did not: the quote is then part of some longer word there. */
+export function cutsWord({ exact, prefix, suffix }: Anchor, text: string, { off, len }: Span): boolean {
+  if (exact === '') return false;
+  return (runsOn(text.slice(0, off), exact) && !runsOn(prefix, exact)) || (runsOn(exact, text.slice(off + len)) && !runsOn(exact, suffix));
+}
+
 /** How much around a place reads as it did where the mark was made, or null when too little does. */
 function agrees(anchor: Anchor, place: Span, pages: readonly (readonly string[])[]): number | null {
   const [was, wasNext] = [edged(reversed(anchor.prefix)), edged(anchor.suffix)];
@@ -47,7 +56,7 @@ export function placeFor(mark: Mark, paragraphs: readonly string[], marks: reado
   });
   const look = (anchor: Anchor): { place: Span; score: number } | null => {
     const place = locate(paragraphs, anchor);
-    if (!place) return null;
+    if (!place || cutsWord(anchor, paragraphs[place.pIdx], place)) return null;
     const score = agrees(anchor, place, [paragraphs, earlier.map((text, i) => (i === place.pIdx ? paragraphs[i] : text))]);
     return score === null ? null : { place, score };
   };

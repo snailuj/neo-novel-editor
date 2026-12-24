@@ -2,6 +2,7 @@
 // - Its-Own-Line: words that only read the same elsewhere, with other words around them, are not its place;
 // - Already-There: a page that has the change is told from one that has yet to get it, for
 //   every kind, also where the new words hold the old ones or the old ones hold the new;
+// - Whole-Words: a place never cuts a word in two that the mark did not cut;
 // - Neighbours-Change: its place is still found when the paragraphs beside it took their own suggestions.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -71,6 +72,20 @@ test('Its-Own-Line: a paragraph is still its own when it moved, or one side of i
     assert.ok(found && !found.there);
     assert.equal(page[found.place.pIdx - 1], PAGE[4]);
   }
+});
+
+test('Whole-Words: a quote that now runs into the middle of a word is not its place, and one made inside a word still is', () => {
+  const first = (line: string) => [line, ...PAGE.slice(1)];
+  const page = first('The tide came in at dusk');
+  const more = suggest(page, 0, 'The tide came in at dusk and rose');
+  assert.equal(placeFor(more, first('The tide came in at duskfall'), [more]), null);
+  assert.deepEqual(placeFor(more, first('The tide came in at dusk, then rose'), [more]), { there: false, place: { pIdx: 0, off: 0, len: 24 } });
+  assert.equal(placeFor(more, first('The tide came in at dusk and roses'), [more])?.there, false, 'nor are the new words there');
+  const last = [...PAGE.slice(0, 6), 'he wrote it all down again'];
+  const less = suggest(last, 6, 'he wrote');
+  assert.equal(placeFor(less, [...PAGE.slice(0, 6), 'she wrote it all down again'], [less]), null);
+  const inside = suggest(PAGE, 3, 'ounte', { off: 6, len: 5 });
+  assert.deepEqual(placeFor(inside, PAGE, [inside]), { there: false, place: { pIdx: 3, off: 6, len: 5 } });
 });
 
 test('Neighbours-Change: every paragraph\'s suggestion can be accepted, in any order', () => {
