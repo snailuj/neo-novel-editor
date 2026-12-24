@@ -6,6 +6,7 @@ import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { newGone, wrote, type Gone } from './gone.ts';
+import { rests, sending } from './heard.ts';
 import { newLimits, writtenIn, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
@@ -83,6 +84,9 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
+  const roots = new Map([['server', path.join(world.repo, 'library')], ...world.all.map((d) => [d.name, d.root] as const)]);
+  Object.assign(run.gone.heard, { devices: world.all.map((d) => d.name), text: (copy: string, p: string) => readText(path.join(roots.get(copy)!, ...p.split('/'))) });
+  world.onSend = (name, p) => sending(run.gone.heard, p, name);
   for (const d of world.all) for (const book of BOOKS) reopenWindow(run, d, book);
   return run;
 }
@@ -182,6 +186,7 @@ export async function runTick(run: Run, d: Device, save: boolean): Promise<void>
     d.link.cut = false;
     d.link.pause = null;
   }
+  rests(run.gone.heard, d.name, new Set(d.sync.pending()));
   if (save) d.sync.saveIndex();
 }
 

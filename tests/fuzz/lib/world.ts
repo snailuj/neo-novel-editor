@@ -180,6 +180,8 @@ export interface World {
   stick(mode: StuckMode): Promise<void>;
   /** The person's abort; returns the files they had to move out of its way. */
   unstick(): string[];
+  /** Told of each send of a file, or of its delete; what it returns is called once the server has that. */
+  onSend: ((device: Name, p: string) => () => void) | null;
   tally: Tally & { mergeRefused: number; serverMerged: number; commitFailed: number };
   /** Errors the server logged and problems an engine logged: none is expected. */
   problems: string[];
@@ -223,6 +225,17 @@ const withoutIds = (r: Remote): Remote => ({
     return out;
   },
 });
+
+/** The server's word that it has a device's send goes to `sends` too. */
+const told = (r: Remote, sends: (p: string) => (() => void) | undefined): Remote => {
+  const after = async <T extends { ok: boolean }>(p: string, send: () => Promise<T>): Promise<T> => {
+    const has = sends(p);
+    const out = await send();
+    if (out.ok) has?.();
+    return out;
+  };
+  return { ...r, put: (p, ...rest) => after(p, () => r.put(p, ...rest)), remove: (p, base) => after(p, () => r.remove(p, base)) };
+};
 
 export async function openWorld({ saveIds = true, three = false }: WorldOptions = {}): Promise<World> {
   const cleanups: (() => void)[] = [];
@@ -280,7 +293,7 @@ export async function openWorld({ saveIds = true, three = false }: WorldOptions 
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message) && !askedFor(link, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const heard = (): Remote => { const r = real(); return idsHeard ? r : withoutIds(r); };
+    const heard = (): Remote => { const r = told(real(), (p) => world.onSend?.(name, p)); return idsHeard ? r : withoutIds(r); };
     const remote = faultyRemote(heard, link, tally);
     const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS, now });
     markRefusedOps(sync, byOp);
@@ -310,6 +323,7 @@ export async function openWorld({ saveIds = true, three = false }: WorldOptions 
     url: () => `http://127.0.0.1:${host.port}`,
     unservable: [],
     stuck: null,
+    onSend: null,
     sync,
     syncStatus: () => host.library.sync.status(),
     async stick(mode) {

@@ -148,6 +148,49 @@ test('a known limit holds when the window was opened before the words came, and 
 test('a known limit holds when the window was opened after the other device wrote, still unheard', limit, () =>
   limited(SPLIT, story({ theirs: async (run, w) => { await typesIn(-1)(run, w); }, pulled: false, reopens: true, mine: splits })));
 
+/** B changes the last chapter in a way no new word shows; A opens the book again, having heard of that or not, and acts on the chapter. */
+interface Unheard { does(w: Win): Promise<unknown>; mine(w: Win): Promise<unknown>; heard: boolean; then?(w: Win, theirs: Win): Promise<unknown> }
+const unheard = ({ does, mine, heard, then = async () => {} }: Unheard): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  for (const p of await sharedBook(run, A, 'book-a', 2)) for (let n = 0; n < 3; n += 1) await adds(run, A, p);
+  await rest(run);
+  const theirs = reopen(run, B, 'book-a')!;
+  await does(theirs);
+  // what is on a page alone goes nowhere, however often the devices meet
+  if (heard) { await savePlace(theirs); await rest(run); }
+  const w = reopen(run, A, 'book-a')!;
+  detail(run, `A opens the book, having ${heard ? '' : 'not '}heard of what B did`);
+  await mine(w);
+  await tick(run, A);
+  await tick(run, B);
+  await look(theirs);
+  await then(w, theirs);
+  await settle(run);
+};
+const typesAheadLast = async (w: Win) => { typesAhead(w, last(w)); await rest(w.run); };
+const deletesAndPutsBack = async (w: Win) => { await deletes(w); assert.equal(await undo(w), 'delete'); };
+/** On the chapter B split, which is not the last any more once A has heard. */
+const mergesSecond = (w: Win) => mergeUp(w, chaptersIn(w)[1]);
+const unheardChanges = [
+  { why: 'words moved by a split', does: splits, mine: mergesSecond, name: MERGE },
+  { why: 'words not saved yet', does: typesAheadLast, mine: splits, name: SPLIT },
+  { why: 'a delete taken back', does: deletesAndPutsBack, mine: merges, name: MERGE },
+] as const;
+for (const { why, does, mine, name } of unheardChanges) {
+  test(`Unheard-Change-Not-Counted: the other device's change was ${why}, and what a split or a merge doubles over it is a known limit`, limit, () =>
+    limited(name, unheard({ does, mine, heard: false })));
+  test(`twin: ${why}, and this device had heard of it: clean, and a word doubled there fails`, limit, async () => {
+    await clean(unheard({ does, mine, heard: true }), null);
+    let word = '';
+    const out = await doubled(() => word, unheard({ does, mine: async (w) => { word = wordOf(w, 1); await mine(w); }, heard: true, then: async (w) => {
+      const at = pages(w).find((p) => !readText(fileOf(w.d, p))!.includes(word)) ?? pages(w)[0];
+      await plants(w.run, at, word);
+    } }));
+    assert.deepEqual(out.limits, []);
+  });
+}
+
 /** Puts a word on the page `p` once more, as a fault would: no writer did it. */
 async function plants(run: Run, p: string, word: string): Promise<void> {
   const { A } = run.world.devices;

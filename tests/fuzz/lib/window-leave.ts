@@ -1,6 +1,7 @@
 // How a window goes: closed by the writer, who may leave words the disk has not taken, or gone
 // with the app in a crash, which takes what no save had put down.
 import { unreadable } from './device-disk.ts';
+import { landed } from './heard.ts';
 import { wordsIn } from './oracle.ts';
 import { detail, fileOf, readText } from './run.ts';
 import { closeWindow, pathOf, savePlace, sigOf, type Win } from './window.ts';
@@ -47,5 +48,7 @@ export async function closes(w: Win): Promise<void> {
 export function dies(w: Win): void {
   for (const word of w.fresh) w.run.ledger.written.delete(word);
   goes(w, 'died');
+  // what was on its pages alone is no change any more
+  for (const id of w.unsaved) landed(w.run.gone.heard, pathOf(w, id), w.d.name);
   for (const id of w.unloaded) unreadable.delete(fileOf(w.d, pathOf(w, id)));
 }

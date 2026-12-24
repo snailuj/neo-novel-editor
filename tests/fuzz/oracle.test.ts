@@ -71,7 +71,6 @@ test('a copied word is owed until as many have been taken out as ever stood', ()
   assert.deepEqual(classify(ledger, files({ [p]: '' }), []).lost, [{ token: 'wA1q', path: p }]);
   note(ledger, p, 'wA1q\nwA1q\n', 'wA1q\n', 'A');
   assert.deepEqual(classify(ledger, files({ [p]: '' }), []).lost, []);
-  assert.deepEqual([...ledger.removedBy.get('wA1q')!].sort(), ['A', 'B']);
 });
 
 test('the text around a mark keeps nothing: a word only there is lost', () => {

@@ -2,6 +2,7 @@
 // merge took out. None may come back into a list unless somebody wrote in it or put it back, or the
 // other device had changed it before it could hear of the delete.
 import { chapterIn } from './books.ts';
+import { allHeard, landed, newHearing, turned, type Hearing } from './heard.ts';
 import { isListed, removedIn, type Files, type ListFault } from './oracle.ts';
 
 export type Wrote = 'edit' | 'delete' | TakenOut;
@@ -21,24 +22,30 @@ export interface Gone {
   left: Set<string>;
   /** Who wrote each file since all copies were last the same. */
   writers: Map<string, Set<string>>;
-  /** At which count of chapter writes each writer last wrote in each chapter; a delete is no writing in it. */
+  /** At which count of changes each writer last wrote in each chapter; a delete is no writing in it. */
   edits: Map<string, Map<string, number>>;
+  /** How many changes of chapters there were, deletes and all. */
   writes: number;
+  /** Who has heard of which. */
+  heard: Hearing;
   /** What has been reported. */
   told: Set<string>;
   /** Told of each edit of a chapter just before it is made. */
   onEdit?(p: string, who: string): void;
 }
 
-export const newGone = (): Gone => ({ deleted: new Map(), undone: new Map(), left: new Set(), writers: new Map(), edits: new Map(), writes: 0, told: new Set() });
+export const newGone = (): Gone => ({ deleted: new Map(), undone: new Map(), left: new Set(), writers: new Map(), edits: new Map(), writes: 0, heard: newHearing(), told: new Set() });
 
-/** `who` wrote, deleted or left behind the file `p`, meaning to. */
-export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
+/** `who` wrote, deleted or left behind the file `p`, meaning to. `onPage`: only a window's page has it, until a save lands. */
+export function wrote(gone: Gone, p: string, who: string, what: Wrote, onPage = false): void {
   if (!chapterIn(p)) return;
   if (what === 'edit') gone.onEdit?.(p, who);
   const others = [...gone.writers.get(p) ?? []].some((w) => w !== who);
   gone.writers.set(p, new Set([...gone.writers.get(p) ?? [], who]));
-  if (what === 'edit') gone.edits.set(p, (gone.edits.get(p) ?? new Map<string, number>()).set(who, gone.writes += 1));
+  gone.writes += 1;
+  turned(gone.heard, p, who, gone.writes);
+  if (!onPage) landed(gone.heard, p, who);
+  if (what === 'edit') gone.edits.set(p, (gone.edits.get(p) ?? new Map<string, number>()).set(who, gone.writes));
   gone.deleted.delete(p);
   gone.told.delete(p);
   gone.undone.delete(p);
@@ -50,6 +57,7 @@ export function wrote(gone: Gone, p: string, who: string, what: Wrote): void {
 
 /** Every copy is the same: whoever deletes a file now has seen all of it. The remote's writer is heard only at a sync. */
 export function allAlike(gone: Gone, { origin }: { origin: boolean }): void {
+  allHeard(gone.heard);
   for (const [p, who] of gone.writers) {
     if (origin || !who.has('O')) gone.writers.delete(p); else gone.writers.set(p, new Set(['O']));
   }

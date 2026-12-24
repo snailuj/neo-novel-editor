@@ -7,9 +7,9 @@
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
 // A split taken back is a merge of the chapter it made. A twin, the other device's version kept as
 // a chapter of its own, is a copy of what the other device goes on writing after.
-import { readText } from './books.ts';
 import type { Gone } from './gone.ts';
-import { wordsIn, type Ledger } from './oracle.ts';
+import { hadHeard, type Knew } from './heard.ts';
+import { wordsIn } from './oracle.ts';
 
 const LIMITS = [
   // the other device had written in the chapter by the time it was split or merged
@@ -64,28 +64,11 @@ export const newLimits = (): Limits => ({
   found: byName(() => new Set<string>()),
 });
 
-/** When a window read a page: how many chapters had been written, and who had written in this one with not every copy the same since. */
-export interface ReadAt { writes: number; apart: ReadonlySet<string> }
-export const readNow = (gone: Gone, p: string): ReadAt => ({ writes: gone.writes, apart: new Set(gone.writers.get(p)) });
+/** A page as a window read it: the chapter, and what its device knew of that then. */
+export interface Held { p: string; knew: Knew }
 
-/** A page as the window of `by` holds it. */
-export interface Held { p: string; page: string; readAt?: ReadAt; by: string }
-/** The other device: its name, and its own file of the chapter. */
-export interface Other { name: string; file: string }
-
-/**
- * Whether the other device has written in the chapter and the page held lacks it: it wrote after
- * the page was read, or before that, unheard on this device then, and the words show it.
- */
-export function changedByOther(gone: Gone, ledger: Ledger, held: Held, other: Other): boolean {
-  if ((gone.edits.get(held.p)?.get(other.name) ?? 0) > (held.readAt?.writes ?? 0)) return true;
-  const theirs = readText(other.file);
-  if (!(held.readAt?.apart ?? gone.writers.get(held.p))?.has(other.name) || theirs === null) return false;
-  const [here, there] = [new Set(wordsIn(held.page)), new Set(wordsIn(theirs))];
-  const tookOut = (word: string, who: string) => ledger.removedBy.get(word)?.has(who) ?? false;
-  return [...there].some((w) => w.startsWith(`w${other.name}`) && !here.has(w) && !tookOut(w, held.by))
-    || [...here].some((w) => !there.has(w) && tookOut(w, other.name));
-}
+/** Whether another device wrote in the chapter, and the one that holds the page had not heard of it: the last it had of the chapter was from before that. */
+export const changedByOther = (gone: Gone, { p, knew }: Held, other: string): boolean => !hadHeard(knew, other, gone.edits.get(p)?.get(other) ?? 0);
 
 /** The action covers these words from now to the next settle. */
 function cover(limits: Limits, name: LimitName, page: string): Limited {
