@@ -448,7 +448,7 @@ export class Ripple {
     // the edit, the ruling and the next hop's job land in one librarian commit
     const page = made.page;
     const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'written', ...(made.delta ? { delta: made.delta } : {}) };
-    await this.#asLibrarian('ripple.apply', { page: page.id, proposal: p.id }, [page.id, this.#rulingsRel], async () => {
+    await this.#asLibrarian('ripple.apply', { page: page.id, proposal: p.id }, [page.id, this.#rulingsRel], async (wrote) => {
       // the plan read the owner some time ago; the writer may have taken the page over since
       if (await this.#o.ownerOf(this.#lib, page.id) !== 'librarian') {
         this.#o.log('warn', 'ripple.owner.changed', { page: page.id, proposal: p.id });
@@ -456,7 +456,9 @@ export class Ripple {
       }
       const written = await this.#o.pages.write(page.id, made.before, made.html, 'librarian');
       if (!written.ok) return new Error(`${page.title} changed while ripple was working on it (${written.reason}). Apply again to read it afresh.`);
+      wrote(page.id, made.html);
       await this.#ruleAndGoOn(p, proposal, { page: page.id, title: page.title }, made.html, at);
+      wrote(this.#rulingsRel, this.#rulings.written);
       return null;
     });
     this.#o.log('info', 'ripple.write', { page: page.id, proposal: p.id });
@@ -491,7 +493,7 @@ export class Ripple {
     const paths = tree === 'lore' ? [id, this.#rulingsRel] : [id, sidecarRel(id), this.#rulingsRel];
     let created = false;
     try {
-      await this.#asLibrarian('ripple.apply', { page: id, proposal: p.id }, paths, async () => {
+      await this.#asLibrarian('ripple.apply', { page: id, proposal: p.id }, paths, async (wrote) => {
         try {
           await this.#o.pages.create(tree, `${made.title}.html`, html, 'librarian');
         } catch (err) {
@@ -499,9 +501,11 @@ export class Ripple {
           throw err;
         }
         created = true;
+        wrote(id, html);
         // a page with no sidecar is the author's, so the sidecar follows the page and a stop between leaves it safe
-        if (tree === 'wiki') await this.#writeSidecar(id, made, p, html, at);
+        if (tree === 'wiki') wrote(sidecarRel(id), await this.#writeSidecar(id, made, p, html, at));
         await this.#ruleAndGoOn(p, proposal, { page: id, title: made.title }, html, at);
+        wrote(this.#rulingsRel, this.#rulings.written);
         return null;
       });
     } catch (err) {
@@ -512,24 +516,27 @@ export class Ripple {
     return { proposal, said: `${made.title} is a new page in ${tree === 'lore' ? 'lore' : 'the wiki'}.`, page: id };
   }
 
-  async #writeSidecar(id: string, made: { title: string; origin: string }, p: RippleProposal, html: string, at: string): Promise<void> {
+  async #writeSidecar(id: string, made: { title: string; origin: string }, p: RippleProposal, html: string, at: string): Promise<string> {
     const sidecar: HoardPageV1 = {
       version: 1, source: { path: made.origin, name: made.title, sha256: sha256(html) },
       frontmatter: { type: 'lore', tags: ['needs-gathering'], ripple: { from: p.source.title, proposal: p.id } }, imported: at,
     };
     if (!validateHoardPageV1(sidecar)) throw new TypeError(`ripple: refusing to write a page sidecar: ${JSON.stringify(validateHoardPageV1.errors)}`);
     // a new page has no sidecar, so one that came meanwhile is not written over
-    await this.#writer.write(path.join(this.#lib, ...sidecarRel(id).split('/')), `${JSON.stringify(sidecar, null, 2)}\n`, null);
+    const text = `${JSON.stringify(sidecar, null, 2)}\n`;
+    await this.#writer.write(path.join(this.#lib, ...sidecarRel(id).split('/')), text, null);
+    return text;
   }
 
   // A librarian edit of `paths` (one commit, GitLayer.around). When the pre-commit gate
   // refuses it, every path is put back as it was (a file the edit made is removed), so the
   // library is as it was and the refusal goes to the caller.
-  async #asLibrarian(label: string, subject: Record<string, unknown>, paths: readonly string[], apply: () => Promise<Error | null>): Promise<void> {
+  async #asLibrarian(label: string, subject: Record<string, unknown>, paths: readonly string[], apply: (wrote: (rel: string, text: string | null) => void) => Promise<Error | null>): Promise<void> {
     const before = paths.map((rel) => [rel, this.#read(rel)] as const);
-    // What the apply left on disk. A file the writer changed after that is theirs: it is not
-    // put back, and (the restore throwing) it and its fellows stay held until it is mended.
-    let written: ReadonlyMap<string, string | null> = new Map();
+    // What the apply wrote, as it says itself: what is on disk may already be someone else's.
+    // A file changed since is theirs: it is not put back, and (the restore throwing) it and its
+    // fellows stay held until it is mended.
+    const written = new Map(before);
     // every file is tried; one that will not go back throws, so the gate keeps its paths held
     const restore = async () => {
       const failed: string[] = [];
@@ -538,6 +545,7 @@ export class Ripple {
         const file = path.join(this.#lib, ...rel.split('/'));
         try {
           const ours = written.get(rel) ?? null;
+          if (this.#read(rel) === text) continue; // as it was already
           // each names its base, so words typed after the check here are never lost
           if (this.#read(rel) !== ours) {
             changed.push(rel);
@@ -557,8 +565,7 @@ export class Ripple {
     // whatever the writer put there meanwhile. Returned, the layer makes no commit.
     let unwritten: Error | null = null;
     const done = await asLibrarian({ layer: this.#o.layer, log: this.#o.log }, label, subject, paths, async () => {
-      unwritten = await apply();
-      written = new Map(paths.map((rel) => [rel, this.#read(rel)] as const));
+      unwritten = await apply((rel, text) => { written.set(rel, text); });
       return unwritten ? 'stale' : null;
     }, restore);
     if (unwritten) throw unwritten;

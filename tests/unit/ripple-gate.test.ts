@@ -340,3 +340,37 @@ test('a refused mint whose page changes at the moment of removal leaves the newe
   assert.equal(readFileSync(path.join(lib.library, 'wiki', 'Stone Wall.html'), 'utf8'), typed, 'the newer words survive');
   assert.ok(gate.held().includes('wiki/Stone Wall.html'), 'and the page stays held');
 });
+
+// Rule Restore-Knows-Its-Own-Words: what a refused change left is what Ripple wrote, never what
+// is on disk once it has written, so words saved between two of its writes are kept too.
+for (const when of ['before the sidecar', 'before the ruling']) {
+  test(`a refused mint whose page a device edits ${when} is written leaves the device's words`, async (t) => {
+    const { lib, layer, gate, store, marks, log } = await setup(t);
+    const typed = '<p data-block="n1">Typed on the tablet.</p>';
+    const page = path.join(lib.library, 'wiki', 'Stone Wall.html');
+    let intruded = false;
+    const writer: LibraryWriter = {
+      ...diskWriter,
+      async write(file, bytes, base) {
+        if (existsSync(page) && !intruded && file.endsWith(when === 'before the sidecar' ? 'Stone Wall.html.json' : 'rulings.jsonl')) {
+          intruded = true;
+          writeFileSync(page, typed);
+        }
+        return diskWriter.write(file, bytes, base);
+      },
+    };
+    const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
+    const asked = await ripple.ask({ page: 'wiki/Storm.html' });
+    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+      { kind: 'mint', title: 'Stone Wall', text: 'See [[Harbour#^nothere]].', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
+    await ripple.run();
+    await layer.commitNow('import-author');
+    lib.write('.neo/scheme.json', '{}'); // refuses the sidecar whatever the page now says
+    await assert.rejects(ripple.decide(ripple.overview().proposals[0]!.id, 'apply'), /wiki\/Stone Wall\.html changed since ripple wrote it/);
+    assert.ok(intruded, 'the baseline: the device saved between two of Ripple\'s writes');
+    assert.equal(readFileSync(page, 'utf8'), typed, 'the device\'s words survive');
+    assert.equal(existsSync(path.join(lib.library, '.neo', 'pages', 'wiki', 'Stone Wall.html.json')), false, 'and the page is not left as the librarian\'s');
+    assert.ok(gate.held().includes('wiki/Stone Wall.html'), 'the page stays held until it is saved');
+    assert.equal(ripple.overview().proposals[0]!.status, 'proposed');
+  });
+}
