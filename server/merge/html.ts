@@ -6,83 +6,12 @@
 // Where the two sides clash the server's paragraphs stand, and what the offline side did
 // becomes at most one suggestion on each of them: the paragraph with the offline words merged
 // in, never the offline paragraph in place of one the device has not seen.
-import { paragraphTexts, textOf } from '../../src/hoard/html.ts';
+import { paragraphTexts } from '../../src/hoard/html.ts';
 import { anchorAt, anchorPoint, CONTEXT, locate, type Anchor } from '../../src/hoard/marks/anchor.ts';
-import { kin, type Pair, type Worded } from './kin.ts';
-import { hunks, merge3, untouched, type Hunk, type Merge3 } from './sequence.ts';
+import { kin, type Pair } from './kin.ts';
+import { blocks, listed, pairsOf, paragraphs, read, sameWords, standing, Unkeepable, wordsOf, type Block } from './page.ts';
+import { hunks, merge3, untouched, type Merge3 } from './sequence.ts';
 import { mergeWords } from './words.ts';
-
-const TAG = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi;
-const LINED = /^(?:p|div|h[1-6]|blockquote)$/i;
-const EMPTY = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
-const GAP = /[\t\n\f\r ]*/y;
-const BLOCK = /<(?:p|div|h[1-6]|blockquote)\b/iy;
-
-/**
- * The page cut after each top-level block that another block or the end follows, with the
- * whitespace after a block kept on it, so the parts join back to the page exactly. Mirrors
- * eachLineEnd in tools/git/neo-lines.js.
- */
-export function blocks(html: string): string[] {
-  const out: string[] = [];
-  const tag = new RegExp(TAG.source, TAG.flags);
-  const gap = new RegExp(GAP.source, GAP.flags);
-  const block = new RegExp(BLOCK.source, BLOCK.flags);
-  let depth = 0;
-  let from = 0;
-  let m: RegExpExecArray | null;
-  while ((m = tag.exec(html))) {
-    if (EMPTY.test(m[2])) continue;
-    if (!m[1]) { depth += 1; continue; }
-    depth = Math.max(0, depth - 1);
-    if (depth || !LINED.test(m[2])) continue;
-    gap.lastIndex = m.index + m[0].length;
-    gap.exec(html);
-    const next = gap.lastIndex;
-    block.lastIndex = next;
-    if (next !== html.length && !block.test(html)) continue;
-    out.push(html.slice(from, next));
-    from = next;
-    tag.lastIndex = next;
-  }
-  if (from < html.length) out.push(html.slice(from));
-  return out;
-}
-
-const utf8 = (latin1: string) => Buffer.from(latin1, 'latin1').toString('utf8');
-const wordsOf = (text: string) => text.replace(/\u200b/g, '').split(/\s+/).filter((w) => w !== '');
-const sameWords = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((w, i) => w === b[i]);
-
-interface Block {
-  html: string;
-  /** For a block with no words (an image, a rule), its markup is its one word. */
-  words: string[];
-  /** One paragraph and nothing else, with words or empty: the only block a mark can sit in. */
-  plain: boolean;
-  /** What the paragraph's tags hold that its words do not show, such as a footnote's text (data-note). */
-  hidden: string;
-  /** How many of its first words are a suggestion of the device's own that waits before the paragraph. */
-  lead?: number;
-}
-
-/** Attributes that only style a paragraph's words or say how they behave. */
-const STYLING = /^(?:class|style|id|dir|lang|contenteditable|spellcheck|href|target|rel)$/i;
-function hiddenIn(html: string): string {
-  const out: string[] = [];
-  for (const [, inside] of html.matchAll(/<[a-z][a-z0-9-]*((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi)) {
-    for (const [, name, value] of inside.matchAll(/([^\s=/"'>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) if (!STYLING.test(name)) out.push(`${name}=${value ?? ''}`);
-  }
-  return out.join('\n');
-}
-
-function read(html: string): Block {
-  const m = /^\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>\s*$/i.exec(html);
-  const inner = m === null || /<\/?p[\s>]/i.test(m[1]) ? null : utf8(m[1]);
-  const words = wordsOf(textOf((inner ?? utf8(html)).replace(/<br\b[^>]*>/gi, ' ')));
-  const bare = inner !== null && !/<(?!\/?(?:p|br|span)\b)/i.test(inner);
-  if (words.length === 0 && !bare) return { html, words: [utf8(html).trim()], plain: false, hidden: '' };
-  return { html, words, plain: inner !== null, hidden: inner === null ? '' : hiddenIn(inner) };
-}
 
 /** What the writer has been asked to make of paragraph `pIdx` of the server's page: `words`, by these marks. At -1 are the marks whose paragraph is gone. */
 export interface Pending { pIdx: number; words: string[]; marks: string[]; lead?: number }
@@ -90,23 +19,6 @@ export interface Pending { pIdx: number; words: string[]; marks: string[]; lead?
 export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; replaces: string[] }
 export interface MergedPage { bytes: Buffer; suggestions: Suggestion[]; /** Marks that ask for nothing any more. */ settled: string[]; /** Paragraphs the offline side moved in a clash, where the server's order stands. */ moved: Moved[] }
 export interface Moved { pIdx: number; text: string }
-
-/** Thrown where an offline change cannot be put in a mark. */
-class Unkeepable extends Error {}
-
-const worded = (blocks: readonly Block[], changes: ReadonlyArray<{ start: number; end: number }>): Worded[] => changes
-  .flatMap(({ start, end }) => blocks.slice(start, end).map((b, turn) => ({ index: start + turn, words: b.words, turn: start + turn })));
-/** Pairs of base blocks a side's changes took out and the ones they put in that come from them. */
-function pairsOf(base: readonly Block[], side: readonly Block[], changes: readonly Hunk<Block>[]): Pair[] {
-  // A block put in stands at the turn of the base block its change would have it follow.
-  const items = changes.flatMap((h) => h.items.map((b, k) => ({ index: h.at + k, words: b.words, turn: h.start + k })));
-  return kin(worded(base, changes), items);
-}
-const listed = (pairs: readonly Pair[], by: 0 | 1) => {
-  const out = new Map<number, number[]>();
-  for (const pair of pairs) { const list = out.get(pair[by]); if (list) list.push(pair[1 - by]); else out.set(pair[by], [pair[1 - by]]); }
-  return out;
-};
 
 /** What the clashes ask of the merged page, by block: the words each block should come to, and the paragraphs to put before and after it. */
 interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; after: Map<number, string[]>; /** Blocks the offline side wants elsewhere. */ moved: number[] }
@@ -118,14 +30,9 @@ function ask(base: readonly Block[], server: readonly Block[], offline: readonly
 
   // Each base block and what stands for it on each side: itself, or what it was made into.
   const ofServer = pairsOf(base, server, m.hunks);
-  const standing = (changes: readonly Hunk<Block>[], pairs: readonly Pair[]) => {
-    const out = listed(pairs, 0);
-    for (const [b, x] of untouched(base.length, changes).entries()) if (x !== -1) out.set(b, [x]);
-    return out;
-  };
   const allOffline = hunks(base.map((b) => b.html), offline, offline.map((b) => b.html));
-  const serverFor = standing(m.hunks, ofServer);
-  const offlineFor = standing(allOffline, ofOffline);
+  const serverFor = standing(base.length, m.hunks, ofServer);
+  const offlineFor = standing(base.length, allOffline, ofOffline);
   const [baseOfServer, baseOfOffline] = [listed(ofServer, 1), listed(ofOffline, 1)];
 
   /** The merged block an offline one's words are in, for what comes after it. */
@@ -323,18 +230,6 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], pending: 
     }
   }
   return { bytes: Buffer.from(merged.map(key).join(''), 'latin1'), suggestions, settled, moved };
-}
-
-/** The page's paragraphs as the window counts them, and where each block's start. */
-function paragraphs(list: readonly Block[]): { page: string[]; starts: number[] } {
-  const texts = list.map((block) => paragraphTexts(utf8(block.html)));
-  const page = texts.flat();
-  const whole = paragraphTexts(utf8(list.map((block) => block.html).join('')));
-  if (whole.length !== page.length || whole.some((t, i) => t !== page[i])) throw new Unkeepable();
-  const starts: number[] = [];
-  let before = 0;
-  for (const t of texts) { starts.push(before); before += t.length; }
-  return { page, starts };
 }
 
 /** What these open suggestions ask of the page, one entry for a paragraph; the ones that have lost their place go by their words. */

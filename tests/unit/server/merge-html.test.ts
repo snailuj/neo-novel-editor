@@ -2,7 +2,8 @@
 // the page or in a suggestion on it, at most one to a paragraph, or the merge is refused.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blocks, mergeHtml, pendingOn } from '../../../server/merge/html.ts';
+import { mergeHtml, pendingOn } from '../../../server/merge/html.ts';
+import { blocks } from '../../../server/merge/page.ts';
 import { paragraphTexts } from '../../../src/hoard/html.ts';
 import { acceptAll } from './accept.ts';
 
