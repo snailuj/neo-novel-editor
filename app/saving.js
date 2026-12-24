@@ -324,7 +324,8 @@ function dropCopy(key) {
 // Called as the writer leaves the book, while it is still open. Every chapter whose words
 // the disk has not confirmed is kept: a save refused, or one the last flush has only just
 // started. So is every list (Darlings, the sticky notes) still waiting for its save. The
-// store copies nothing the file already holds, and drops a copy whose words land after all. The keep is synchronous, because a closing window does not wait.
+// store copies nothing the file already holds, and drops a copy whose words land after all.
+// The keep is synchronous, because a closing window does not wait.
 function keepUnsavedWords() {
   if (!book) return [];
   const out = [];
