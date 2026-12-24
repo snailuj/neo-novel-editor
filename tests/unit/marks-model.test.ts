@@ -1,7 +1,7 @@
 // Rule: a mark changes state only along the lines of the roadmap's life of a mark, and
 // every change says who made it and when. Comments and highlights close by resolution
 // and can be reopened; suggestions are accepted, rejected or flagged, and a flagged one
-// is then accepted or rejected. Nothing a mark held is lost by a change.
+// is then accepted or rejected; an accepted one opens again when its change is undone. Nothing a mark held is lost by a change.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Mark, MarkKind, MarkState } from '../../src/generated/hoard-marks-v1.js';
@@ -15,7 +15,7 @@ const KINDS: MarkKind[] = ['comment', 'highlight', 'insertion', 'deletion', 'sub
 const STATES: MarkState[] = ['open', 'flagged', 'accepted', 'rejected', 'resolved'];
 const ALLOWED: Record<'note' | 'suggestion', string[]> = {
   note: ['open>resolved', 'resolved>open'],
-  suggestion: ['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected'],
+  suggestion: ['open>accepted', 'open>rejected', 'open>flagged', 'flagged>accepted', 'flagged>rejected', 'accepted>open'],
 };
 
 const made = (kind: MarkKind): Mark => newMark({

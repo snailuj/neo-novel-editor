@@ -118,6 +118,24 @@ test('resolving and reopening are recorded; a move the mark cannot make changes 
   assert.deepEqual(onDisk(file).marks[0].history.map((h) => `${h.state}:${h.who}`), ['resolved:author', 'open:librarian']);
 });
 
+test('Answers-What-Was-Shown: an answer to a suggestion whose words have changed since is not written, and says so', async (t) => {
+  const { store, file } = storeFor(t);
+  const { id } = await store.add({ ...ids, kind: 'substitution', anchor, proposed: 'ships' }, 'author');
+  const shown = { exact: anchor.exact, proposed: 'ships' };
+  // another device's words came into the file
+  const data = onDisk(file);
+  data.marks[0].proposed = 'ships and rafts';
+  writeFileSync(file, JSON.stringify(data));
+  const before = readFileSync(file, 'utf8');
+  for (const state of ['accepted', 'rejected'] as const) {
+    const answer = await store.setState({ ...ids, markId: id, state, shown }, 'author');
+    assert.deepEqual([answer.changed, answer.marks[0].proposed, answer.marks[0].state], [true, 'ships and rafts', 'open'], state);
+  }
+  assert.equal(readFileSync(file, 'utf8'), before);
+  const answer = await store.setState({ ...ids, markId: id, state: 'accepted', shown: { ...shown, proposed: 'ships and rafts' } }, 'author');
+  assert.deepEqual([answer.changed, answer.marks[0].state], [undefined, 'accepted']);
+});
+
 test('listing reads every chapter of a book and writes nothing', async (t) => {
   const { library, store, wrote, file } = storeFor(t);
   assert.deepEqual(await store.listBook('book-fox-1'), { chapters: {}, unreadable: [], stamp: '' });

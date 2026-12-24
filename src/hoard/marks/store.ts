@@ -15,7 +15,7 @@ import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } fro
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import { folderLinkProblem, folderLinkText, oneName, writeWhole } from '../files.ts';
 import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
-import { isSuggestion, newMark, reply, transition } from './model.ts';
+import { asksSame, isSuggestion, newMark, reply, transition, type Asked } from './model.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
 
@@ -57,7 +57,9 @@ interface Body {
 }
 export type AddRequest = MarkTarget & Body;
 export type ReplyRequest = MarkTarget & { markId: string; body: string };
-export type StateRequest = MarkTarget & { markId: string; state: MarkState };
+export type StateRequest = MarkTarget & { markId: string; state: MarkState; shown?: Asked };
+/** `changed`: nothing was written, since the mark asks for other words than the ones the writer was shown. */
+export interface StateAnswer { marks: Mark[]; changed?: true }
 
 export interface Listed {
   chapters: Record<string, Mark[]>;
@@ -180,8 +182,14 @@ export class MarkStore {
     return this.#change(req, (mark) => reply(mark, { id: this.#id('e'), who, at: this.#now(), body: req.body }), 'reply');
   }
 
-  async setState(req: StateRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => transition(mark, req.state, who, this.#now()), `state:${req.state}`);
+  async setState(req: StateRequest, who: MarkWho): Promise<StateAnswer> {
+    const { shown } = req;
+    let changed = false;
+    const answer = await this.#change(req, (mark) => {
+      changed = shown !== undefined && !asksSame(mark, shown);
+      return changed ? mark : transition(mark, req.state, who, this.#now());
+    }, `state:${req.state}`);
+    return changed ? { ...answer, changed } : answer;
   }
 
   /**
@@ -205,6 +213,7 @@ export class MarkStore {
       if (i === -1) throw new RangeError(`no mark ${req.markId} in ${labelOf(req)}`);
       const marks = data.marks.slice();
       marks[i] = change(marks[i]);
+      if (marks[i] === data.marks[i]) return { marks };
       this.#write(file, marks, { action, id: req.markId });
       return { marks };
     });
