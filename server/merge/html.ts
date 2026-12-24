@@ -9,7 +9,7 @@
 import { anchorAt, anchorPoint, CONTEXT, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import type { Pair } from './kin.ts';
 import { blocks, listed, pairsOf, paragraphs, read, sameWords, standing, Unkeepable, type Block } from './page.ts';
-import { waitsOn, type OpenMark, type Waiting, type Waits } from './pending.ts';
+import { runAt, waitsOn, type OpenMark, type Waiting, type Waits } from './pending.ts';
 import { hunks, merge3, untouched, type Hunk, type Merge3 } from '../../src/hoard/sequence.ts';
 import { mergeWords } from './words.ts';
 
@@ -24,9 +24,9 @@ interface Asked { words: Map<number, string[]>; before: Map<number, string[]>; a
 const nothingAsked = (): Asked => ({ words: new Map(), before: new Map(), after: new Map(), moved: [], wholeOn: new Map() });
 
 /** `whole` are offline paragraphs that go in whole, `toDelete` the merged blocks by the words of a paragraph that waits to be taken out. */
-interface Known { allOffline: readonly Hunk<Block>[]; ofOffline: readonly Pair[]; toDelete: Map<string, number>; whole: readonly number[] }
+interface Known { allOffline: readonly Hunk<Block>[]; ofOffline: readonly Pair[]; toDelete: Map<string, number>; whole: readonly number[]; agreed: Waits['agreed'] }
 
-function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], m: Merge3<Block>, { allOffline, ofOffline, toDelete, whole }: Known): Asked {
+function ask(base: readonly Block[], server: readonly Block[], offline: readonly Block[], m: Merge3<Block>, { allOffline, ofOffline, toDelete, whole, agreed: accepted }: Known): Asked {
   const asked = nothingAsked();
   const tookOut = new Set<number>();
   for (const c of m.clashes) for (let i = c.start; i < c.end; i += 1) tookOut.add(i);
@@ -138,8 +138,13 @@ function ask(base: readonly Block[], server: readonly Block[], offline: readonly
     const [side, where] = host >= 0 ? [asked.after, host] : [asked.before, m.merged.findIndex((b) => b.plain)];
     if (where === -1) throw new Unkeepable();
     asked.wholeOn.set(o, where);
+    const words = [...x.words];
+    for (const a of accepted) {
+      const k = baseOfOffline.get(o)?.includes(a.block) ? runAt(words, a.words) : -1;
+      if (k !== -1) words.splice(k, a.words.length);
+    }
     const there = side.get(where);
-    if (there) there.push(...x.words); else side.set(where, [...x.words]);
+    if (there) there.push(...words); else side.set(where, words);
   }
   return asked;
 }
@@ -209,7 +214,7 @@ export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer, marks: 
   }
 }
 
-function mergeBlocks(base: Block[], server: Block[], offline: Block[], { on: waiting, taken, gone, stranded }: Waits): MergedPage {
+function mergeBlocks(base: Block[], server: Block[], offline: Block[], { on: waiting, taken, gone, stranded, agreed }: Waits): MergedPage {
   const asIfTaken = server.map((block, i) => {
     const p = waiting.get(i);
     return p === undefined ? block : { ...block, words: p.words, lead: p.lead, html: Buffer.from(`<p>${escape(p.words.join(' '))}</p>`).toString('latin1') };
@@ -222,7 +227,7 @@ function mergeBlocks(base: Block[], server: Block[], offline: Block[], { on: wai
   const again = stranded.length > 0 ? rewritten(base, asIfTaken, offline, allOffline, ofOffline, m, stranded) : new Map<string, number[]>();
   for (const [id, whole] of again) if (whole.length === 0) settled.push(id);
   const toDelete = new Map([...waiting].flatMap(([i, p]) => (p.words.length === 0 ? [[server[i].words.join(' '), m.placeOfServer[i]] as const] : [])));
-  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, m, { allOffline, ofOffline, toDelete, whole: [...again.values()].flat() }) : nothingAsked();
+  const asked = m.clashes.length > 0 ? ask(base, asIfTaken, offline, m, { allOffline, ofOffline, toDelete, whole: [...again.values()].flat(), agreed }) : nothingAsked();
 
   const merged = [...m.merged];
   const marksOn = new Map<number, string[]>();

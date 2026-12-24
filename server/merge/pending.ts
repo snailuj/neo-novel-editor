@@ -33,9 +33,11 @@ export interface Waits {
   /** Deletions of a paragraph that is gone. */
   gone: string[];
   stranded: Stranded[];
+  /** Accepted words that stand in a base block among others that were rejected: the page has them, or will. */
+  agreed: Array<{ block: number; words: string[] }>;
 }
 
-export const NOTHING_WAITS: Waits = { on: new Map(), taken: [], gone: [], stranded: [] };
+export const NOTHING_WAITS: Waits = { on: new Map(), taken: [], gone: [], stranded: [], agreed: [] };
 
 /** What the anchor of an insertion shows of its own paragraph, and whether that is all of it on either side. */
 function lineOf({ prefix, suffix }: Anchor) {
@@ -101,6 +103,9 @@ export function quoteWords(quote: string, ...known: ReadonlyArray<readonly strin
   };
   return wordsOf(quote).flatMap(split);
 }
+
+/** Where a list has these words one after another, or -1. */
+export const runAt = (all: readonly string[], words: readonly string[]) => all.findIndex((_, i) => words.every((w, k) => all[i + k] === w));
 
 /** The words of `a` that `b` has not, however often it has the others. */
 const minus = (a: readonly string[], b: readonly string[]) => { const there = new Set(b); return a.filter((w) => !there.has(w)); };
@@ -173,7 +178,7 @@ function waitsFor(base: readonly Block[], server: readonly Block[], unsorted: re
   // The accepted ones first, for what waits may have been asked of a paragraph with their words in it.
   const accepted = (m: OpenMark) => m.state === 'accepted';
   const marks = [...unsorted.filter((m) => accepted(m) && m.kind !== 'deletion'), ...unsorted.filter((m) => !accepted(m))];
-  const out: Waits = { on: new Map(), taken: [], gone: [], stranded: [] };
+  const out: Waits = { on: new Map(), taken: [], gone: [], stranded: [], agreed: [] };
   const { page, starts } = paragraphs(server);
   const blockAt = new Map(starts.flatMap((p, i) => (server[i].plain ? [[p, i] as const] : [])));
   const put = (i: number, mark: OpenMark, make: (now: string[]) => string[], lead = 0) => {
@@ -231,6 +236,7 @@ function waitsFor(base: readonly Block[], server: readonly Block[], unsorted: re
     let host = end.block;
     if (own.length === 0) do host += step; while (base[host] !== undefined && (!base[host].plain || base[host].words.length === 0));
     const v = standsAs(host);
+    if (accepted(mark) && own.length > 0 && v.length === 0 && (block !== undefined || server.some((x) => runAt(x.words, words) !== -1))) out.agreed.push({ block: end.block, words });
     // Accepted words go where they were asked for, whatever the device has typed among them since.
     if (block !== undefined && (own.length === 0 || v.length > 0 || accepted(mark))) { put(block, mark, beside, lead); return; }
     if (v.length === 0) { strand(mark, Array.from({ length: run.to.block - run.from.block + 1 }, (_, k) => run.from.block + k)); return; }

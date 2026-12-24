@@ -151,8 +151,10 @@ async function seeds(h: Hoard, first: number, seen: Seen): Promise<void> {
     const there = new Set([...words(now), ...words(open.map((m) => m.proposed ?? ''))]);
     for (let i = 1; i <= made; i += 1) assert.ok(there.has(`w${i}`) || out.has(`w${i}`), `${label()}w${i} is lost`);
     const counts = (list: readonly string[]) => { const n = new Map<string, number>(); for (const w of words(list)) n.set(w, (n.get(w) ?? 0) + 1); return n; };
-    for (const [w, n] of counts(now)) assert.equal(n, 1, `${label()}${w} stands twice in the page`);
-    if (suggestedAgain) { seen.suggestedAgain += 1; continue; } // both are for the writer to answer, and may hold the same words
+    // An accepted change that was asked for again is for the writer to answer twice, and accepting both puts its words in twice.
+    const askedTwice = new Set([...counts(side.map((m) => [...new Set(words([m.proposed ?? '']))].join(' ')))].filter(([, n]) => suggestedAgain && n > 1).map(([w]) => w));
+    for (const [w, n] of counts(now)) if (!askedTwice.has(w)) assert.equal(n, 1, `${label()}${w} stands twice in the page`);
+    if (suggestedAgain) { seen.suggestedAgain += 1; continue; }
     for (const [w, n] of counts(acceptAll(now, open).paragraphs)) assert.equal(n, 1, `${label()}${w} stands twice once all is accepted`);
   }
   await tree.close();

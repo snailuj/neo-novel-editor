@@ -226,6 +226,16 @@ test('words accepted elsewhere for a deleted paragraph are not asked for again w
   assert.deepEqual(merged.suggestions.map((x) => [x.proposed, x.replaces]), [[' now. And more.', ['m-2']]]);
 });
 
+test('typing on in a paragraph of which a part was rejected and the rest accepted does not ask for the accepted words again', () => {
+  const lines = ['One is here.', 'Three.'];
+  const accepted = { id: 'm-1', kind: 'insertion', state: 'accepted', anchor: anchorPoint(lines, { pIdx: 0, off: 12 }), proposed: ' q3' };
+  const [sent, now] = ['q1 q2 q3', 'q1 q2 q3 q4'].map((mine) => page('One is here.', mine, 'Three.'));
+  for (const [name, first] of [['on its way', 'One is here.'], ['there', 'One is here. q3']]) {
+    const merged = mergeHtml(Buffer.from(sent), Buffer.from(page(first, 'Three.')), Buffer.from(now), [accepted])!;
+    assert.deepEqual(merged.suggestions.map((s) => [s.pIdx, s.proposed]), [[0, ' q1 q2 q4']], name);
+  }
+});
+
 test('words the device accepted itself go into the page with the save that has them, whatever is left of the paragraph it typed them in', () => {
   const lines = ['One is here.', 'Four.'];
   const mark = { id: 'm-1', kind: 'insertion', state: 'accepted', anchor: anchorPoint(lines, { pIdx: 0, off: 12 }), proposed: ' Three is new' };
