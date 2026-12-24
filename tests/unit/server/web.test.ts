@@ -139,6 +139,29 @@ test('text over 1 KB goes gzipped to a client that takes gzip, and everything el
   assert.deepEqual((await get('/long.js', 'gzip')).body, zipped.body);
 });
 
+/** `printf '<the script>' | openssl dgst -sha256 -binary | base64` of each script that runs below. */
+const HASHES = [
+  "'sha256-zNRG+3FNcAc3J2NLImWFqTeU7m72PetsptJqkxWCv0A='",
+  "'sha256-2xviY1wG2nqQuWWXdxJOv8FIWqit1Qp5dUbWXo4g9og='",
+  "'sha256-0bnzLGKLySOo1wL7UvSUbCpELiH/nlQ44qUdyTOOgt8='",
+];
+
+const policy = (scripts: string) => `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; `
+  + "font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+test('a page allows its own inline scripts by their hashes and no others, and only pages carry a policy', async (t) => {
+  const h = tempHoard(t);
+  const html = '<script>window.first = 1;</script>\n<script src="a.js"></script>\n<!-- <script>never();</script> -->\n'
+    + '<script type="module">\n  let two = "<!-- not a comment -->";\n</script>\r\n<SCRIPT data-src="x">const three = 3;\r\nconst four = 4;</SCRIPT >';
+  const { client } = await startServer(t, h, { web: build(h, { 'index.html': html, 'capture.html': '<script src="a.js"></script>', 'a.js': 'x' }) });
+  const shelf = await client.call('GET', '/');
+  assert.equal(shelf.headers['content-security-policy'], policy(` ${HASHES.join(' ')}`));
+  const again = await client.call('GET', '/', { headers: { 'If-None-Match': String(shelf.headers.etag) } });
+  assert.deepEqual([again.status, again.headers['content-security-policy']], [304, shelf.headers['content-security-policy']]);
+  assert.equal((await client.call('GET', '/capture')).headers['content-security-policy'], policy(''));
+  assert.equal((await client.call('GET', '/a.js')).headers['content-security-policy'], undefined);
+});
+
 const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 
 /** The real entry point on a free port; resolves with its address once it listens. */

@@ -17,7 +17,7 @@ export interface Web {
 }
 
 /** `zipped` is made on the first request that takes it, so the dictionaries do not slow the start. */
-interface Entry { file: string; type: string; tag: string; zips: boolean; zipped?: Promise<Buffer> }
+interface Entry { file: string; type: string; tag: string; zips: boolean; policy?: string; zipped?: Promise<Buffer> }
 
 const compress = promisify(gzip);
 /** Types that are text end in `charset=utf-8`; the rest are packed already or not worth it. */
@@ -35,6 +35,25 @@ const TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm',
 };
 
+/** A comment or a script element, whichever starts first, so neither is read inside the other. */
+const COMMENT_OR_SCRIPT = /<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+
+/**
+ * The Content-Security-Policy of a page: its own files, and the inline scripts it was built
+ * with, each by hash. The browser hashes a script with its line ends made `\n`.
+ * `wasm-unsafe-eval` is for the spellchecker; inline styles are the editor's own.
+ */
+function policyOf(html: string): string {
+  const hashes = [...html.matchAll(COMMENT_OR_SCRIPT)]
+    .filter(([, attributes]) => attributes !== undefined && !/(^|\s)src\s*=/i.test(attributes))
+    .map(([, , script]) => `'sha256-${createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64')}'`);
+  return [
+    "default-src 'none'", ["script-src 'self' 'wasm-unsafe-eval'", ...hashes].join(' '), "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'", "worker-src 'self' blob:", 'frame-src blob: data:',
+    "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+  ].join('; ');
+}
+
 /** Every plain file under `folder` by its URL path. A symlink is left out, so none leads outside. */
 async function indexFolder(folder: string): Promise<Map<string, Entry>> {
   const index = new Map<string, Entry>();
@@ -48,7 +67,8 @@ async function indexFolder(folder: string): Promise<Map<string, Entry>> {
     const url = `/${path.relative(folder, file).split(path.sep).join('/')}`;
     const type = TYPES[path.extname(item.name).toLowerCase()] ?? 'application/octet-stream';
     const bytes = await readFile(file);
-    index.set(url, { file, type, tag: createHash('sha1').update(bytes).digest('hex'), zips: worthZipping(type, bytes.length) });
+    const policy = type.startsWith('text/html') ? policyOf(bytes.toString('utf8')) : undefined;
+    index.set(url, { file, type, policy, tag: createHash('sha1').update(bytes).digest('hex'), zips: worthZipping(type, bytes.length) });
   }
   return index;
 }
@@ -88,6 +108,7 @@ async function fileReply(entry: Entry, headers: IncomingHttpHeaders): Promise<Re
   const etag = `"${entry.tag}${zip ? '-gz' : ''}"`;
   const out: Record<string, string> = { ...ALWAYS, 'Content-Type': entry.type, ETag: etag };
   if (entry.zips) out.Vary = 'Accept-Encoding';
+  if (entry.policy) out['Content-Security-Policy'] = entry.policy;
   if (holds(headers['if-none-match'], etag)) return { status: 304, headers: out };
   if (!zip) return { status: 200, bytes: await readFile(entry.file), headers: out };
   return { status: 200, bytes: await zippedBytes(entry), headers: { ...out, 'Content-Encoding': 'gzip' } };
