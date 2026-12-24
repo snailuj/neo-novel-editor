@@ -82,24 +82,29 @@ const restored = (page) => page.evaluate(() => window.__restore);
 const toldRestored = (page) => page.evaluate(() => window.__told.filter((m) => m.includes('restored')).length);
 const chapterFiles = async (fixture, bookId) => (await readdir(path.join(bookDir(fixture, bookId), 'chapters'))).sort();
 
-for (const c of [
-  {
-    name: 'undone', meanwhile: async (fixture) => {
-      await fixture.page.keyboard.press('ControlOrMeta+z');
-      await expect.poll(() => listedIds(fixture.page)).toContain('ch-added');
-    },
-    after: async (fixture, bookId) => {
-      const { page } = fixture;
-      await flush(page);
-      expect(await page.evaluate(() => chapterHTML['ch-added']), 'its words are in the window').toBe('<p>Foxtrot line.</p>');
-      expect(words(await page.locator('.chapter[data-id="ch-added"] .chapter-body').innerHTML())).toBe('Foxtrot line.');
-      expect(await readChapterWords(fixture, bookId, 'ch-added')).toBe('Foxtrot line.');
-      expect(await toldRestored(page), 'nothing says it was restored').toBe(0);
-      expect(await page.evaluate(() => currentTab)).toBe('darlings');
-    },
+// Ctrl+Z, and what stands after it, whichever of the restore's saves it met
+const undone = {
+  meanwhile: async (fixture) => {
+    await fixture.page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => listedIds(fixture.page)).toContain('ch-added');
   },
+  after: async (fixture, bookId) => {
+    const { page } = fixture;
+    await flush(page);
+    expect(await page.evaluate(() => chapterHTML['ch-added']), 'its words are in the window').toBe('<p>Foxtrot line.</p>');
+    expect(words(await page.locator('.chapter[data-id="ch-added"] .chapter-body').innerHTML())).toBe('Foxtrot line.');
+    expect(await readChapterWords(fixture, bookId, 'ch-added')).toBe('Foxtrot line.');
+    expect(await toldRestored(page), 'nothing says it was restored').toBe(0);
+    expect(await page.evaluate(() => currentTab)).toBe('darlings');
+  },
+};
+
+for (const c of [
+  { name: 'undone while its first save is unanswered', ...undone },
+  { name: "undone while book.json's save is unanswered", hold: 'book:writeMeta', ...undone },
+  { name: "undone while a chapter file's delete is unanswered", hold: 'chapter:delete', ...undone },
   {
-    name: 'left for another book', meanwhile: async (fixture, other) => {
+    name: 'left for another book while its first save is unanswered', meanwhile: async (fixture, other) => {
       await toShelf(fixture.page);
       await fixture.page.evaluate((id) => openBook(id), other);
     },
@@ -112,14 +117,14 @@ for (const c of [
     },
   },
   {
-    name: 'left for the shelf', meanwhile: (fixture) => toShelf(fixture.page),
+    name: 'left for the shelf while its first save is unanswered', meanwhile: (fixture) => toShelf(fixture.page),
     after: async (fixture, bookId) => {
       expect(await readChapterWords(fixture, bookId, 'ch-added'), 'no file deleted').toBe('Foxtrot line.');
       expect(await toldRestored(fixture.page)).toBe(0);
     },
   },
   {
-    name: 'with a chapter deleted', meanwhile: async (fixture) => {
+    name: 'with a chapter deleted while its first save is unanswered', meanwhile: async (fixture) => {
       await fixture.page.evaluate(() => deleteChapterToDarlings('ch-two'));
     },
     after: async (fixture, bookId) => {
@@ -129,7 +134,7 @@ for (const c of [
     },
   },
   {
-    name: 'left to finish', meanwhile: async () => {},
+    name: 'left to finish while its first save is unanswered', meanwhile: async () => {},
     after: async (fixture, bookId) => {
       await flush(fixture.page);
       expect((await onDisk(fixture, bookId)).order).toEqual(IDS);
@@ -139,12 +144,12 @@ for (const c of [
     },
   },
 ]) {
-  test(`a whole-book restore ${c.name} while its first save is unanswered`, withBook(async ({ fixture, page, bookId }) => {
+  test(`a whole-book restore ${c.name}`, withBook(async ({ fixture, page, bookId }) => {
     const other = await otherBook(page);
     await addedSinceSnapshot(page);
-    await holdReplies(fixture, 'chapter:write', true);
+    await holdReplies(fixture, c.hold || 'chapter:write', true);
     await beginRestore(page);
-    await expect.poll(() => held(fixture), 'the restore waits on its first chapter').toBe(1);
+    await expect.poll(() => held(fixture), 'the restore waits on that save').toBe(1);
     await c.meanwhile(fixture, other);
     await release(fixture);
     expect(await restored(page), 'the restore ends without an error').toBe('done');
