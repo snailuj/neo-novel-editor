@@ -1,5 +1,5 @@
-// Rules, checked at every save of random histories: two devices write in one chapter of short,
-// repetitive prose, take the page or type on, answer cards and open them again, and their
+// Rules, checked at every save of random histories: two devices write in one chapter, or in one
+// ordinary HTML note, of short, repetitive prose, take the page or type on, answer cards and open them again, and their
 // saves of the page and of the marks land in any order, with answers lost and restarts.
 // - Nothing-Lost: each paragraph the device sends is in the page or on a card that waits,
 //   unless the other device took it out;
@@ -26,7 +26,9 @@ import { change, prose, random } from './prose.ts';
 const quick = (file: string, bytes: string | Uint8Array) => writeFile(file, bytes);
 /** HISTORIES=5000 runs more of them. */
 const SEEDS = Number(process.env.HISTORIES ?? 160);
-const html = (list: readonly string[]) => list.map((t) => (t.startsWith('#') ? `<h2>${t}</h2>` : `<p>${t}</p>`)).join('');
+const lines = (list: readonly string[]) => list.map((t) => (t.startsWith('#') ? `<h2>${t}</h2>` : `<p>${t}</p>`));
+const chapter = (list: readonly string[]) => lines(list).join('');
+const note = (list: readonly string[]) => `<!doctype html>\n<meta charset="utf-8">\n<title>Tide</title>\n<body>\n${lines(list).map((t) => `${t}\n`).join('')}</body>\n`;
 const inner = (page: string) => [...page.matchAll(/<(p|h2)>(.*?)<\/\1>/g)].map((m) => m[2]);
 const count = (list: readonly string[]) => { const m = new Map<string, number>(); for (const x of list) m.set(x, (m.get(x) ?? 0) + 1); return (x: string) => m.get(x) ?? 0; };
 const waits = (m: Mark) => m.state === 'open';
@@ -48,12 +50,16 @@ test('two devices write, answer and open again over random histories, and no par
 interface Device { name: string; base: string; text: string[]; saved: string[]; marks: { version: string | null; list: Mark[]; saved: Mark[] }; own: Set<string> }
 
 async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
+  const inNote = first > 2;
+  const html = inNote ? note : chapter;
+  // The window counts no empty paragraph of a note.
+  const kept = (list: string[]) => (inNote ? list.filter((t) => t !== '') : list);
   let { tree } = await openTestTree(h, undefined, { writeFile: quick });
   for (let seed = first; seed <= SEEDS; seed += 4) {
     const r = random(seed * 104729);
     const pick = (n: number) => Math.floor(r() * n);
-    const p = `book-b1/chapters/h${seed}.html`;
-    const sidecar = `.neo/book-b1/chapters/h${seed}.json`;
+    const p = inNote ? `lore/h${seed}.html` : `book-b1/chapters/h${seed}.html`;
+    const sidecar = inNote ? `.neo/marks/${p}.json` : `.neo/book-b1/chapters/h${seed}.json`;
     const log: string[] = [];
     const page = async () => { const x = await tree.read(p); return { list: inner(x.bytes.toString()), version: x.version }; };
     const marks = async (): Promise<{ version: string | null; list: Mark[] }> => tree.read(sidecar).then((x) => ({ version: x.version, list: JSON.parse(x.bytes.toString()).marks }), () => ({ version: null, list: [] }));
@@ -70,7 +76,7 @@ async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
       seen.repeats += 1;
     };
 
-    const start = prose(r, 2 + pick(5));
+    const start = kept(prose(r, 2 + pick(5)));
     const base = (await tree.put(p, Buffer.from(html(start)), { ifNoneMatch: '*' })).version;
     const device = (name: string): Device => { const list: Mark[] = []; return { name, base, text: start, saved: start, marks: { version: null, list, saved: list }, own: new Set() }; };
     const devices = [device('laptop'), device('phone')];
@@ -158,7 +164,7 @@ async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
       const at = aim(asPage(lettersOf(html(d.text))), m);
       const accept = r() < 0.7;
       if (at === null) seen.gone += 1;
-      if (accept && d.text.some((t) => t.startsWith('#'))) return;
+      if (accept && !inNote && d.text.some((t) => t.startsWith('#'))) return;
       // Its paragraphs are gone from the page: the writer puts the card's words where the caret is.
       if (accept && at?.how !== 'done') d.text = swapped(d.text, at ?? { how: 'same', at: pick(d.text.length + 1), count: 0 }, inner(m.swap.card.join('')));
       seen[accept ? 'accepted' : 'rejected'] += 1;
@@ -178,7 +184,7 @@ async function histories(h: Hoard, first: number, seen: Seen): Promise<void> {
       for (let step = 0; step < 30; step += 1) {
         const d = devices[pick(2)];
         const x = r();
-        if (x < 0.3) { d.text = change(r, d.text, 2); log.push(`${d.name} types`); }
+        if (x < 0.3) { d.text = kept(change(r, d.text, 2)); log.push(`${d.name} types`); }
         else if (x < 0.5) await savePage(d);
         else if (x < 0.55) { if (d.text === d.saved) await take(d); }
         else if (x < 0.85) { if (d.marks.list === d.marks.saved) await takeMarks(d); if (x > 0.62) await answer(d); }

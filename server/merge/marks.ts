@@ -4,18 +4,23 @@ import { createHash } from 'node:crypto';
 import type { HoardMarksV1, Mark } from '../../src/generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../src/generated/validators.cjs';
 import { newMark } from '../../src/hoard/marks/model.ts';
+import { TREES } from '../../src/hoard/pages/identity.ts';
 import type { Suggestion } from './html.ts';
 import type { Json } from './json.ts';
 
-/** The marks sidecar of a chapter, wiki page or sources page, or null for a file that has none. */
+const PAGE = `(?:${TREES.join('|')})\\/.+\\.html`;
+const IS_PAGE = new RegExp(`^${PAGE}$`);
+const IS_MARKS = new RegExp(`^\\.neo\\/(?:book-[^/]+\\/chapters\\/[^/]+|marks\\/${PAGE})\\.json$`);
+
+/** The marks sidecar of a chapter or of a page in one of the library's trees, or null for a file that has none. */
 export function marksPathFor(p: string): string | null {
   const chapter = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/.exec(p);
   if (chapter) return `.neo/${chapter[1]}/chapters/${chapter[2]}.json`;
-  if (/^(?:wiki|sources)\/.+\.html$/.test(p)) return `.neo/marks/${p}.json`;
+  if (IS_PAGE.test(p)) return `.neo/marks/${p}.json`;
   return null;
 }
 
-export const isMarksPath = (p: string): boolean => /^\.neo\/(?:book-[^/]+\/chapters\/[^/]+|marks\/(?:wiki|sources)\/.+\.html)\.json$/.test(p);
+export const isMarksPath = (p: string): boolean => IS_MARKS.test(p);
 
 /** The page whose marks these are; `chId` names the chapter of the book, which another one's marks may be about once theirs is gone. */
 export const pageOfMarks = (p: string, chId: string): string => {

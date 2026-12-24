@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
 import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
 import { newMark, transition } from '../../../src/hoard/marks/model.ts';
+import { TREES } from '../../../src/hoard/pages/identity.ts';
 import { openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor, startServer } from './support.ts';
 
@@ -97,6 +98,35 @@ test('a clash keeps the server words and makes the offline ones a suggestion, li
   assert.deepEqual(await tree.put(CH, Buffer.from(clashing), save), r);
   assert.equal(marksOnDisk(h).length, 2);
   await tree.close();
+});
+
+test('a clash in an ordinary note of any of the library\'s trees goes in the note\'s marks, and a card is closed over it only when the server\'s note has its words', async (t) => {
+  const note = (one: string, two: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>Tide</title>\n<body>\n<p>${one}</p>\n<ul>\n<li>${two}</li>\n<li>Lamp</li>\n</ul>\n</body>\n`;
+  for (const tree_ of TREES) {
+    const h = tempHoard(t);
+    const p = `${tree_}/a/Tide.html`;
+    const sidecar = `.neo/marks/${p}.json`;
+    const theirs = note('Low, server.', 'Rope, server');
+    const { tree, v0 } = await twoSides(h, p, note('Low.', 'Rope'), theirs);
+    const mine = note('Low, offline.', 'Rope, offline').replace('Lamp', 'Oil lamp');
+    const save = { ifMatch: v0, saveId: 'a', device: 'laptop' };
+    const r = await tree.put(p, Buffer.from(mine), save);
+    assert.equal(onDisk(h, p), theirs.replace('Lamp', 'Oil lamp'), p);
+    const marks = (): Mark[] => JSON.parse(onDisk(h, sidecar)).marks;
+    assert.deepEqual(marks().map((m) => [m.state, m.swap]), [
+      ['open', { page: ['<p>Low, server.</p>'], card: ['<p>Low, offline.</p>'] }],
+      ['open', { page: ['<li>Rope, server</li>'], card: ['<li>Rope, offline</li>'] }],
+    ]);
+    assert.deepEqual(await tree.put(p, Buffer.from(mine), save), r, 'sent again, it changes nothing');
+
+    // The device closes the item's card over its own copy, which the server's does not match yet.
+    const closed = Buffer.from(JSON.stringify({ version: 1, marks: marks().map((m, i) => (i === 1 ? transition(m, 'accepted', 'author', '2026-12-04T00:00:00.000Z', p) : m)) }));
+    const states = async (saveId: string) => { await tree.put(sidecar, closed, { device: 'laptop', saveId, ifMatch: blob(h.repo, onDisk(h, sidecar)) }); return marks().map((m) => m.state); };
+    assert.deepEqual(await states('b'), ['open', 'open']);
+    await tree.put(p, Buffer.from(onDisk(h, p).replace('Rope, server', 'Rope, offline')), { ifMatch: r.version! });
+    assert.deepEqual(await states('c'), ['open', 'accepted']);
+    await tree.close();
+  }
 });
 
 test('saves of one device that types on after a clash keep to one suggestion for a paragraph, whatever happened to it meanwhile', async (t) => {

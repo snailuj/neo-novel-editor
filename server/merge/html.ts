@@ -1,6 +1,5 @@
-// A three-way merge of an HTML page (a chapter, a wiki or a sources page) by top-level
-// block, the unit tools/git/neo-lines.js gives git's merge driver. The merge runs on latin1
-// text, so every byte of a block comes out as it went in.
+// A three-way merge of an HTML page (a chapter, or a page of the library's trees) by its blocks
+// (page.ts). The merge runs on latin1 text, so every byte of a block comes out as it went in.
 //
 // A paragraph only one side changed is as that side has it. Where both sides changed the same
 // one the server's stands, and the device's whole paragraph goes on a card: a suggestion
@@ -9,10 +8,13 @@
 // the page and the cards hold every word of the device, each once. Where both sides have the
 // same words in other formatting there is nothing to ask: the server's stands, and the report
 // has the device's.
+//
+// In an ordinary HTML note a list item and a heading are paragraphs too. Lines that only open or
+// close a list or a table go where their side has them, and a page they no longer fit is refused.
 import { anchorAt, anchorPoint, CONTEXT, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import type { Mark, MarkSwap } from '../../src/generated/hoard-marks-v1.js';
 import { cellsOf, drop, isEmpty, joinCells, keyOf, sideOf, type Cells } from './cells.ts';
-import { blocks, lettersIn, onlyStyled, paragraphs, read, textIn, Unkeepable, utf8, type Block } from './page.ts';
+import { blocks, htmlOf, isNote, lettersIn, misfits, onlyStyled, opens, paragraphs, read, textIn, Unkeepable, type Block } from './page.ts';
 
 /** A card for the merged page, about its paragraph `pIdx`; it takes the place of the marks in `replaces`. */
 export interface Suggestion { kind: 'insertion' | 'deletion' | 'substitution'; pIdx: number; anchor: Anchor; proposed?: string; swap: MarkSwap; replaces: string[] }
@@ -37,9 +39,13 @@ interface Card { at: number; page: number; card: Block[]; replaces: string[] }
  * does to those paragraphs next goes on the same card.
  */
 export function mergeHtml(base: Buffer, server: Buffer, offline: Buffer, cards: readonly OpenCard[] = []): MergedPage | null {
-  const [b, s, o] = [base, server, offline].map((page) => blocks(page.toString('latin1')).map(read));
+  const pages = [base, server, offline].map((page) => page.toString('latin1'));
+  const note = isNote(pages[0]);
+  if (pages.some((page) => isNote(page) !== note)) return null;
+  const [b, s, o] = pages.map((page) => blocks(page).map((html) => read(html, note)));
   try {
-    return mergeBlocks(b, s, o, cards);
+    const merged = mergeBlocks(b, s, o, cards, note);
+    return note && misfits(merged.bytes.toString('latin1'), pages[1], pages[2]) ? null : merged;
   } catch (e) {
     if (e instanceof Unkeepable) return null;
     throw e;
@@ -73,7 +79,7 @@ function holding(base: readonly Block[], server: readonly Block[], ofServer: Cel
   return out;
 }
 
-function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: readonly Block[], cards: readonly OpenCard[]): MergedPage {
+function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: readonly Block[], cards: readonly OpenCard[], note: boolean): MergedPage {
   const [ofServer, ofOffline] = [cellsOf(base, server), cellsOf(base, offline)];
   const held = holding(base, server, ofServer, cards);
   for (const { lo, hi } of held) joinCells(ofServer, lo, hi);
@@ -177,7 +183,9 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
       inFormatOf(server[v], offline[o]);
       return false;
     };
-    const more = os.filter(unlike((a, b) => keyOf(a) === keyOf(b))).filter(unlike((a, b) => textIn(a) !== '' && textIn(a) === textIn(b)));
+    const rest = os.filter((o) => offline[o].frame || unlike((a, b) => keyOf(a) === keyOf(b))(o)).filter((o) => offline[o].frame || unlike((a, b) => textIn(a) !== '' && textIn(a) === textIn(b))(o));
+    // Of a list the server has whole, what opens and closes it goes with its items.
+    const more = rest.length < os.length && rest.every((o) => offline[o].frame) ? [] : rest;
     const first = mine?.goesOn === true && theirs?.goesOn !== true && clean;
     if (first) putOffline(more);
     putServer(vs);
@@ -198,7 +206,7 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
     }
     if (!theirs) { putOffline(os); continue; }
     const now = theirsAt(vs);
-    const [onPage, onCard] = [trim(now), trim(os.map((i) => offline[i]))];
+    const [onPage, onCard] = [trim(now), trim(os.map((i) => offline[i])).filter((b) => !note || !isEmpty(b))];
     if (sameTexts(onPage, onCard)) {
       onPage.forEach((b, k) => inFormatOf(b, onCard[k]));
       putServer(vs);
@@ -206,6 +214,8 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
       continue;
     }
     if ([...onPage, ...onCard].some((b) => !b.plain)) throw new Unkeepable();
+    // The window counts no empty paragraph of a note, and an item can only stand among items.
+    if (note && (onPage.some(isEmpty) || (onPage.length > 0 && [...onPage, ...onCard].some((b) => isItem(b) !== isItem(onPage[0]))))) throw new Unkeepable();
     const last = made[made.length - 1];
     if (onPage.length === 0) {
       putServer(vs);
@@ -234,10 +244,10 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
   const others = merged.flatMap((b, at) => (restyled.has(b) ? [{ at, offline: htmlOf(restyled.get(b)!) }] : []));
   if (others.length !== restyled.size) throw new Unkeepable();
 
-  const { page, starts } = made.length > 0 || moved.length > 0 || others.length > 0 ? paragraphs(merged) : { page: [], starts: [] };
+  const { page, starts } = made.length > 0 || moved.length > 0 || others.length > 0 ? paragraphs(merged, note) : { page: [], starts: [] };
   return {
     bytes: Buffer.from(merged.map((b) => b.html).join(''), 'latin1'),
-    suggestions: made.map((card) => suggestion(merged, page, starts, card)),
+    suggestions: made.map((card) => suggestion(merged, page, starts, card, note)),
     settled,
     moved: moved.map((at) => ({ pIdx: starts[at], text: page[starts[at]] ?? '' })),
     restyled: others.map(({ at, offline: html }) => ({ pIdx: starts[at], offline: html })),
@@ -259,9 +269,14 @@ function around(page: readonly string[], pIdx: number, make: (near: readonly str
   return { ...make(page.slice(from, pIdx + CONTEXT + 2), pIdx - from), pIdx };
 }
 
-const htmlOf = (b: Block) => utf8(keyOf(b));
+const isItem = (b: Block) => b.tag === 'li';
+/** A list item as a paragraph of its own. */
+const asParagraph = (b: Block): Block => (isItem(b) ? { ...b, tag: 'p', html: keyOf(b).replace(/^<li\b/i, '<p').replace(/<\/li\s*>$/i, '</p>') } : b);
 
-function suggestion(merged: readonly Block[], page: readonly string[], starts: readonly number[], { at, page: count, card, replaces }: Card): Suggestion {
+function suggestion(merged: readonly Block[], page: readonly string[], starts: readonly number[], { at, page: count, card: asked, replaces }: Card, note: boolean): Suggestion {
+  // Items go back in a list only after the item they followed; else they come as paragraphs.
+  const inList = count > 0 || (at > 0 && isItem(merged[at - 1]) && !isEmpty(merged[at - 1]) && asked.every(isItem));
+  const card = inList ? asked : asked.map(asParagraph);
   const proposed = card.map(lettersIn).join('\n');
   const swap: MarkSwap = { page: merged.slice(at, at + count).map(htmlOf), card: card.map(htmlOf) };
   if (count > 0) {
@@ -270,8 +285,15 @@ function suggestion(merged: readonly Block[], page: readonly string[], starts: r
     const anchor = around(page, pIdx, (near, i) => anchorAt(near, { pIdx: i, off: 0, len: 0 }));
     return card.length === 0 ? { kind: 'deletion', pIdx, anchor, swap, replaces } : { kind: 'substitution', pIdx, anchor, proposed, swap, replaces };
   }
+  // In a note a paragraph in a list or a quotation that ended before this place is passed over, or the card would go in there.
   let after = at - 1;
-  while (after >= 0 && (!merged[after].plain || isEmpty(merged[after]))) after -= 1;
+  let ended = 0;
+  for (; after >= 0; after -= 1) {
+    const b = merged[after];
+    if (b.plain && !isEmpty(b) && ended === 0 && (inList || !isItem(b))) break;
+    if (note && !b.plain) ended = Math.max(0, ended - opens(b.html));
+  }
+  if (note && after === -1) throw new Unkeepable(); // what a note starts with is not its words
   const pIdx = after === -1 ? 0 : starts[after];
   if (page.length === 0) throw new Unkeepable(); // no paragraph to put it beside
   const anchor = around(page, pIdx, (near, i) => anchorPoint(near, { pIdx: i, off: after === -1 ? 0 : near[i].length }));
