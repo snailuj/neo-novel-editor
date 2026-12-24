@@ -4,8 +4,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
 import type { Remote } from '../../../src/store/sync/remote.ts';
-import { keepHistory } from '../../../src/hoard/git/start.ts';
-import { isolateGitConfig, tempLibrary } from '../git-support.ts';
+import { keepHistory } from '../../../server/history/start.ts';
+import { isolateGitConfig, tempLibrary } from '../server/history/git-support.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device, faulty } from './sync-support.ts';
 
