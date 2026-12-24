@@ -203,6 +203,18 @@ test('typing on finds the suggestion by the words of the device\'s own page, not
   assert.deepEqual(next(three('Two is there now. q1'), 'Two is there. q1'), [[], [], ['m-1']]);
 });
 
+test('a suggestion that holds two paragraphs of the device is replaced only by both of them', () => {
+  const two = (first: string, second: string) => page('One is here.', first, ...(second === '' ? [] : [second]));
+  const sent = two('Two was here at dawn. q1', 'New words q2.');
+  const [mark, ...none] = run(page('One is here.', 'Two is here.'), page('One is here.', 'Two is here now.'), sent)!.suggestions;
+  assert.deepEqual([mark.kind, mark.proposed, none], ['substitution', 'Two was here at dawn. q1 New words q2.', []]);
+  const next = (offline: string) => mergeHtml(Buffer.from(sent), Buffer.from(page('One is here.')), Buffer.from(offline), [{ id: 'm-1', ...mark }])!;
+  const one = (r: { suggestions: { proposed?: string; replaces: string[] }[]; settled: string[] }) => [r.suggestions.map((x) => [x.proposed, x.replaces]), r.settled];
+  assert.deepEqual(one(next(two('Two was here at dawn. q1', 'New words q2. q3'))), [[[' Two was here at dawn. q1 New words q2. q3', ['m-1']]], []]);
+  assert.deepEqual(one(next(two('Two was here at dawn. q1', ''))), [[[' Two was here at dawn. q1', ['m-1']]], []], 'one of them taken out');
+  assert.deepEqual(one(next(page('One is here.'))), [[], ['m-1']], 'both');
+});
+
 test('a line break between two words keeps them apart, however the suggestion came about', () => {
   const verse = (text: string, ...more: string[]) => page(text, ...more, 'End.');
   const typed = (server: string, sent: string, more: string) => {

@@ -7,7 +7,7 @@
 // meant, never one that only stands where it stood: that may be a neighbour of a deleted one.
 import { CONTEXT, locate, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import { kin } from './kin.ts';
-import { pairsOf, paragraphs, sameWords, standing, wordsOf, type Block } from './page.ts';
+import { listed, pairsOf, paragraphs, sameWords, standing, wordsOf, type Block } from './page.ts';
 import { hunks, untouched } from './sequence.ts';
 import { mergeWordLists } from './words.ts';
 
@@ -100,6 +100,9 @@ export function quoteWords(quote: string, ...known: ReadonlyArray<readonly strin
   return wordsOf(quote).flatMap(split);
 }
 
+/** The words of `a` that `b` has not, however often it has the others. */
+const minus = (a: readonly string[], b: readonly string[]) => { const there = new Set(b); return a.filter((w) => !there.has(w)); };
+
 const alike = (a: readonly string[], b: readonly string[]) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n += 1; return n; };
 
 /**
@@ -160,7 +163,7 @@ export function waitsOn(base: readonly Block[], server: readonly Block[], unsort
   // Changes to a whole paragraph that no longer says what they were made on: by the words of the
   // device's paragraph, and of the one they were made on.
   const loose = marks.filter((m) => m.anchor.exact !== '' && at.get(m) === null && m.kind !== 'deletion');
-  const holderOf = new Map(kin(base.map((b, index) => ({ index, words: b.words, turn: index })), loose.map((m, index) => ({ index, words: asks.get(m)!, turn: m.anchor.pIdx }))).map(([b, k]) => [loose[k], b]));
+  const holdersOf = listed(kin(base.map((b, index) => ({ index, words: b.words, turn: index })), loose.map((m, index) => ({ index, words: asks.get(m)!, turn: m.anchor.pIdx }))), 1);
   // The server's paragraphs the device has not seen: one it has is some other paragraph.
   const unseen = changes.flatMap((h) => h.items.flatMap((b, k) => (b.plain ? [{ index: h.at + k, words: b.words, turn: starts[h.at + k] }] : [])));
   const quoteAt = new Map(kin(loose.map((m, index) => ({ index, words: wordsOf(m.anchor.exact), turn: m.anchor.pIdx })), unseen).reverse().map(([k, v]) => [loose[k], v]));
@@ -170,11 +173,12 @@ export function waitsOn(base: readonly Block[], server: readonly Block[], unsort
   const quoted = (mark: OpenMark, words: string[], block: number | undefined) => {
     if (block !== undefined) { put(block, mark, (now) => mergeWordLists(quoteWords(mark.anchor.exact, server[block].words, words), now, words)); return; }
     if (mark.kind === 'deletion') { out.gone.push(mark.id); return; }
-    const b = holderOf.get(mark);
-    const v = b === undefined ? undefined : standsAs(b).find((x) => sameWords(server[x].words, words));
+    const holders = holdersOf.get(loose.indexOf(mark)) ?? [];
+    const v = holders.flatMap(standsAs).find((x) => sameWords(server[x].words, words));
     const now = v ?? quoteAt.get(mark);
     if (now !== undefined) put(now, mark, (was) => mergeWordLists(quoteWords(mark.anchor.exact, was, words), was, words));
-    else if (b !== undefined) strand(mark, [b]);
+    // Paragraphs that do not hold all the device's words in it cannot stand for the mark.
+    else if (minus(words, [...wordsOf(mark.anchor.exact), ...holders.flatMap((b) => base[b].words)]).length === 0) strand(mark, holders);
   };
   const inserted = (mark: OpenMark, words: string[], block: number | undefined) => {
     const before = isBefore(mark.anchor);
