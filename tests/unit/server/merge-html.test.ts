@@ -6,6 +6,7 @@ import { mergeHtml } from '../../../server/merge/html.ts';
 import { blocks } from '../../../server/merge/page.ts';
 import type { OpenMark } from '../../../server/merge/pending.ts';
 import { paragraphTexts } from '../../../src/hoard/html.ts';
+import { anchorPoint } from '../../../src/hoard/marks/anchor.ts';
 import { acceptAll } from './accept.ts';
 
 const run = (b: string, s: string, o: string) => mergeHtml(Buffer.from(b), Buffer.from(s), Buffer.from(o));
@@ -213,6 +214,16 @@ test('a suggestion that holds two paragraphs of the device is replaced only by b
   assert.deepEqual(one(next(two('Two was here at dawn. q1', 'New words q2. q3'))), [[[' Two was here at dawn. q1 New words q2. q3', ['m-1']]], []]);
   assert.deepEqual(one(next(two('Two was here at dawn. q1', ''))), [[[' Two was here at dawn. q1', ['m-1']]], []], 'one of them taken out');
   assert.deepEqual(one(next(page('One is here.'))), [[], ['m-1']], 'both');
+});
+
+test('words accepted elsewhere for a deleted paragraph are not asked for again while the page they are in is on its way', () => {
+  const sent = page('One is here.', 'Two is here now.', 'Three.');
+  const server = page('One is here.', 'Three.');
+  const lines = ['One is here.', 'Three.'];
+  const accepted = { id: 'm-1', kind: 'insertion', state: 'accepted', anchor: anchorPoint(lines, { pIdx: 0, off: 12 }), proposed: ' Two is here' };
+  const later = { id: 'm-2', kind: 'insertion', state: 'open', anchor: anchorPoint(['One is here. Two is here', 'Three.'], { pIdx: 0, off: 24 }), proposed: ' now.' };
+  const merged = mergeHtml(Buffer.from(sent), Buffer.from(server), Buffer.from(page('One is here.', 'Two is here now. And more.', 'Three.')), [accepted, later])!;
+  assert.deepEqual(merged.suggestions.map((x) => [x.proposed, x.replaces]), [[' now. And more.', ['m-2']]]);
 });
 
 test('a line break between two words keeps them apart, however the suggestion came about', () => {

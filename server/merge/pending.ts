@@ -200,7 +200,8 @@ export function waitsOn(base: readonly Block[], server: readonly Block[], unsort
     let host = end.block;
     if (own.length === 0) do host += step; while (base[host] !== undefined && (!base[host].plain || base[host].words.length === 0));
     const v = standsAs(host);
-    if (block !== undefined && (own.length === 0 || v.length > 0)) { put(block, mark, beside, lead); return; }
+    // Accepted words go where they were asked for, whatever the device has typed among them since.
+    if (block !== undefined && (own.length === 0 || v.length > 0 || accepted(mark))) { put(block, mark, beside, lead); return; }
     if (v.length === 0) { strand(mark, Array.from({ length: run.to.block - run.from.block + 1 }, (_, k) => run.from.block + k)); return; }
     const was = own.length > 0 ? own : base[host].words;
     put(before ? Math.min(...v) : Math.max(...v), mark, (now) => besideThem(now, { words, anchor: mark.anchor }) ?? mergeWordLists(was, now, inside ? all : beside(was)), lead);
