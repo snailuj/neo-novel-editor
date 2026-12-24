@@ -46,7 +46,7 @@ export function createStatusLine({ t, storage, state }: { t: Say; storage: Stora
     if (line.textContent !== text) line.textContent = text; // said again only when it changes
     line.hidden = !text;
     box.classList.toggle('on', Boolean(text) || notices.length > 0);
-    const height = box.offsetHeight;
+    const height = Math.ceil(box.getBoundingClientRect().height); // never short by a part of a pixel
     if (height === room) return;
     makeRoom(height, room);
     room = height;

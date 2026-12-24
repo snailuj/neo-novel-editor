@@ -1,0 +1,218 @@
+// The writing page in Chromium as a phone has it: Pixel 7, the real server, and an address that
+// is not localhost, so the page is not a secure context.
+import { expect, test } from '@playwright/test';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, devices } from 'playwright';
+
+const root = path.resolve(import.meta.dirname, '../..');
+/** Set to a folder to keep a picture of each state. */
+const SHOTS = process.env.PHONE_SHOTS;
+
+let temp; let browser; let server; let url;
+
+function startServer() {
+  const host = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
+  if (!host) throw new Error('this machine has no address but localhost, where the page would be a secure context');
+  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', path.join(temp, 'repo'), '--state', path.join(temp, 'state'), '--host', host, '--port', '0', '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  return new Promise((resolve, reject) => {
+    let said = '';
+    const read = (chunk) => {
+      said += chunk;
+      const line = said.split('\n').find((l) => l.includes('"listening"'));
+      if (line) resolve({ child, port: JSON.parse(line).address.port, host });
+    };
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
+    child.on('exit', (code) => reject(new Error(`the server stopped (${code}): ${said}`)));
+  });
+}
+
+test.beforeAll(async () => {
+  temp = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-phone-'));
+  execFileSync('git', ['init', '-q', path.join(temp, 'repo')]);
+  execFileSync(process.execPath, [path.join(root, 'tools/web-www.mjs'), '--out', path.join(temp, 'www')], { stdio: 'pipe' });
+  server = await startServer();
+  url = `http://${server.host}:${server.port}/`;
+  browser = await chromium.launch();
+});
+
+test.afterAll(async () => {
+  await browser?.close();
+  server?.child.kill('SIGKILL');
+  if (temp) fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** Every file the server holds under the library, as { 'a/b.html': text }. */
+function library() {
+  const base = path.join(temp, 'repo', 'library');
+  if (!fs.existsSync(base)) return {};
+  return Object.fromEntries(fs.readdirSync(base, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && !e.name.startsWith('.neo-tmp-')) // the server's half-written files
+    .map((e) => path.join(e.parentPath, e.name))
+    .map((full) => [path.relative(base, full), fs.readFileSync(full, 'utf8')]));
+}
+/** The server's chapter files that hold these words. */
+const chaptersWith = (words) => Object.entries(library()).filter(([name, text]) => /(^|\/)ch[^/]*\.html$/.test(name) && text.includes(words)).map(([name]) => name);
+
+/** A phone with its own storage. Anything that throws, or that the page's policy blocks, fails the test. */
+async function phone({ context, blocked } = {}) {
+  const own = context ?? await browser.newContext({ ...devices['Pixel 7'] });
+  if (blocked) await own.route('**/v1/**', (route) => route.abort('connectionrefused'));
+  const page = await own.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  // the app's own line for leaving a book before the server has answered a save
+  const expected = /Failed to load resource|^save: kept the unconfirmed words of \S+ in this browser$/;
+  page.on('console', (m) => { if (m.type() === 'error' && !expected.test(m.text())) errors.push(m.text()); });
+  await page.goto(url);
+  return { context: own, page, errors };
+}
+
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `phone-${name}.png`) }); };
+const body = (page) => page.locator('.chapter-body').first();
+
+/** Onto the shelf, going through first run when this is a library's first opening. */
+async function shelf(page) {
+  await expect(page.locator('.new-book, #fr-name').first()).toBeVisible();
+  if (await page.locator('#firstrun').isVisible()) {
+    await page.locator('#fr-name').fill('Wren Ashby');
+    await page.locator('.fr-choice[data-style=pantser]').tap();
+    await page.locator('#fr-done').tap();
+  }
+  await expect(page.locator('#bookshelf-view')).toBeVisible();
+}
+
+/** A new book, open, its first chapter ready to type in. */
+async function newBook(page) {
+  await shelf(page);
+  await page.locator('.new-book').first().tap();
+  // a new book opens on its title page, and Enter there starts the first chapter
+  await expect(page.locator('#tp-title')).toBeFocused();
+  await page.keyboard.type('Crossing');
+  await page.keyboard.press('Enter');
+  await expect(body(page)).toBeVisible();
+  return page.evaluate('book.id');
+}
+
+async function openBook(page, id) {
+  await shelf(page);
+  await page.locator(`.book[data-book-id="${id}"]`).tap();
+  await expect(body(page)).toBeVisible();
+}
+
+/** Types a new paragraph at the end of the first chapter. */
+async function type(page, words) {
+  await body(page).locator('p').last().tap();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(words);
+}
+
+test('first run leads to a new book, and what is typed there is on the server and still there after a reload', async () => {
+  const { page, errors } = await phone();
+  expect(await page.evaluate(() => isSecureContext)).toBe(false);
+  await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('The ferry left at dawn without the two of them.');
+  await shot(page, 'typing');
+  // reloaded at once, before the page's own save has had its turn
+  await page.reload();
+  await expect.poll(() => chaptersWith('without the two of them').length).toBe(1);
+  await shelf(page);
+  await page.locator('.book').first().tap();
+  await expect(body(page)).toContainText('The ferry left at dawn without the two of them.');
+  expect(errors).toEqual([]);
+});
+
+test('a second page editing the same chapter keeps both pages\' words', async () => {
+  const first = await phone();
+  const id = await newBook(first.page);
+  await body(first.page).tap();
+  await first.page.keyboard.type('Shared opening line.');
+  await expect.poll(() => chaptersWith('Shared opening line.').length).toBe(1);
+
+  const second = await phone();
+  await openBook(second.page, id);
+  await expect(body(second.page)).toContainText('Shared opening line.');
+
+  await type(first.page, 'Added by the first phone.');
+  await expect.poll(() => chaptersWith('Added by the first phone.').length).toBe(1);
+  await type(second.page, 'Added by the second phone.');
+  await expect.poll(() => chaptersWith('Added by the second phone.').length).toBe(1);
+  expect(chaptersWith('Added by the first phone.').length).toBe(1);
+  await expect(second.page.locator('.chapter-body').filter({ hasText: 'Added by the first phone.' })).toHaveCount(1);
+  await expect(second.page.locator('.chapter-body').filter({ hasText: 'Added by the second phone.' })).toHaveCount(1);
+  await shot(second.page, 'conflict');
+  expect([...first.errors, ...second.errors]).toEqual([]);
+});
+
+test('words typed with the connection down are said to be waiting, and reach the server once it is back', async () => {
+  const { context, page, errors } = await phone();
+  const id = await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('Before the tunnel.');
+  await expect.poll(() => chaptersWith('Before the tunnel.').length).toBe(1);
+  await context.setOffline(true);
+  await type(page, 'Typed inside the tunnel.');
+  const line = page.locator('#web-net');
+  await expect(line).toContainText('Not connected. Your words are kept in this browser and sent when the server answers.');
+  await shot(page, 'offline');
+  // the line takes room of its own: the writing starts below it
+  const room = await page.evaluate(() => ({
+    line: document.querySelector('#web-net').getBoundingClientRect().bottom,
+    paper: document.querySelector('#paper-scroll').getBoundingClientRect().top,
+  }));
+  expect(room.paper).toBeGreaterThanOrEqual(room.line);
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('neo-unsent:')).map((k) => localStorage.getItem(k)).join(''))).toContain('Typed inside the tunnel.');
+  expect(chaptersWith('Typed inside the tunnel.')).toEqual([]);
+  // the tab is thrown away while still offline, and the page is opened again after reconnecting
+  await page.close();
+  await context.setOffline(false);
+  const again = await phone({ context });
+  await expect.poll(() => chaptersWith('Typed inside the tunnel.').length).toBe(1);
+  await openBook(again.page, id);
+  await expect(body(again.page)).toContainText('Typed inside the tunnel.');
+  await expect(again.page.locator('#web-net')).toBeHidden();
+  expect(await again.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('neo-unsent:')))).toEqual([]);
+  // the app's own report of a save the dead connection refused is the one thing it may log
+  expect([...errors, ...again.errors].filter((e) => !/^save:? refused/.test(e))).toEqual([]);
+});
+
+test('with the server unreachable at load the page says so, and Try again brings up the library', async () => {
+  const before = await phone();
+  const id = await newBook(before.page);
+  await expect.poll(() => library()['library.json'] ?? '').toContain(id);
+  await before.context.close();
+
+  const { context, page } = await phone({ blocked: true });
+  const down = page.locator('#web-down');
+  await expect(down).toHaveAttribute('role', 'alert');
+  await expect(down).toBeVisible();
+  await shot(page, 'down');
+  const again = down.getByRole('button', { name: 'Try again' });
+  await again.tap();
+  await expect(down).toBeVisible();
+  await expect(again).toBeEnabled();
+  await context.unroute('**/v1/**');
+  await again.tap();
+  await expect(down).toHaveCount(0);
+  await shelf(page);
+  await expect(page.locator(`.book[data-book-id="${id}"]`)).toBeVisible();
+});
+
+test('the Back button goes from the book to the shelf without leaving the page', async () => {
+  const { page, errors } = await phone();
+  await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('Back from here.');
+  await page.evaluate(() => { window.stillHere = true; });
+  await page.goBack();
+  await expect(page.locator('#bookshelf-view')).toBeVisible();
+  await expect(page.locator('#editor-view')).toBeHidden();
+  expect(await page.evaluate(() => window.stillHere)).toBe(true);
+  await expect.poll(() => chaptersWith('Back from here.').length).toBe(1);
+  expect(errors).toEqual([]);
+});
