@@ -13,6 +13,8 @@ export interface Config {
   repo: string; library: string; host: string; port: number; state: string; uv: string;
   /** The commit author; null takes the clone's git config. */
   author: Identity | null;
+  /** The librarian's commits carry this, and blame knows its lines by the email. */
+  librarian: Identity;
   /** Seconds without a write before the library is committed. */
   idleSeconds: number;
   /** Seconds between pulls and pushes; 0 turns the sync off. */
@@ -26,7 +28,7 @@ export class ConfigError extends Error {
   }
 }
 
-const AUTHOR = /^(.*\S)\s*<([^<>\s]+@[^<>\s]+)>$/;
+const IDENTITY = /^(.*\S)\s*<([^<>\s]+@[^<>\s]+)>$/;
 
 function wholeSeconds(name: string, text: string, min: number): number {
   const n = Number(text);
@@ -36,15 +38,23 @@ function wholeSeconds(name: string, text: string, min: number): number {
 
 const WILDCARD = /^\[?(::|::0|0(:0){7}|0(\.0){0,3})\]?$|^$/;
 
-/** The history's options: the commit author and the idle and sync periods. */
-function historyOptions(flags: { author?: string; 'idle-seconds'?: string; 'sync-seconds'?: string }, env: Record<string, string | undefined>): Pick<Config, 'author' | 'idleSeconds' | 'syncSeconds'> {
+function identity(what: string, text: string): Identity {
+  const match = IDENTITY.exec(text.trim());
+  if (!match) throw new ConfigError(`${what} must read "Name <email>", not ${JSON.stringify(text)}`);
+  return { name: match[1].trim(), email: match[2] };
+}
+
+/** The history's options: the commit identities and the idle and sync periods. */
+function historyOptions(flags: { author?: string; librarian?: string; 'idle-seconds'?: string; 'sync-seconds'?: string }, env: Record<string, string | undefined>): Pick<Config, 'author' | 'librarian' | 'idleSeconds' | 'syncSeconds'> {
   const authorText = flags.author ?? env.NEO_SERVER_AUTHOR;
-  const match = authorText === undefined ? null : AUTHOR.exec(authorText.trim());
-  if (authorText !== undefined && !match) throw new ConfigError(`author must read "Name <email>", not ${JSON.stringify(authorText)}`);
-  const author: Identity | null = match ? { name: match[1].trim(), email: match[2] } : null;
+  const author = authorText === undefined ? null : identity('author', authorText);
+  // No default: a commit under a made-up name would credit the librarian's lines to the author for good.
+  const librarianText = flags.librarian ?? env.NEO_SERVER_LIBRARIAN;
+  if (librarianText === undefined) throw new ConfigError('give the identity the librarian commits as, the one the hoard\'s own checks expect, with --librarian "Name <email>" or NEO_SERVER_LIBRARIAN');
+  const librarian = identity('librarian', librarianText);
   const idleSeconds = wholeSeconds('idle seconds (--idle-seconds)', flags['idle-seconds'] ?? env.NEO_SERVER_IDLE_SECONDS ?? '60', 1);
   const syncSeconds = wholeSeconds('sync seconds (--sync-seconds)', flags['sync-seconds'] ?? env.NEO_SERVER_SYNC_SECONDS ?? '300', 0);
-  return { author, idleSeconds, syncSeconds };
+  return { author, librarian, idleSeconds, syncSeconds };
 }
 
 export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
@@ -54,7 +64,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
       args: [...argv],
       options: {
         repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' },
-        author: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
+        author: { type: 'string' }, librarian: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
       },
       strict: true,
     }).values;
@@ -73,7 +83,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const port = Number(portText);
   if (!/^\d+$/.test(portText) || port > 65535) throw new ConfigError(`port must be an integer from 0 to 65535, not ${JSON.stringify(portText)}`);
 
-  const { author, idleSeconds, syncSeconds } = historyOptions(flags, env);
+  const { author, librarian, idleSeconds, syncSeconds } = historyOptions(flags, env);
 
   let library: string;
   try {
@@ -91,5 +101,5 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
-  return { repo, library, host, port, state, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', author, idleSeconds, syncSeconds };
+  return { repo, library, host, port, state, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', author, librarian, idleSeconds, syncSeconds };
 }

@@ -16,7 +16,7 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
-import { commits, git } from './history-support.ts';
+import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { tempDir } from './history/git-support.ts';
 import { clientFor } from './support.ts';
@@ -58,7 +58,7 @@ async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<ty
     git(h.repo, 'commit', '-q', '-m', 'seed');
   }
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
   const server = createServer(library.tree, { log, ops });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -112,7 +112,7 @@ test('Librarian-Edit-Is-Paired-On-Server: a librarian page edit is a librarian c
   const [edit, before] = commits(h.repo);
   assert.deepEqual(edit.files, [`library/${OURS}`]);
   assert.deepEqual(edit.devices, ['tablet']);
-  assert.equal(git(h.repo, 'log', '-1', '--format=%an', edit.sha).trim(), 'Librarian');
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', edit.sha).trim(), LIBRARIAN.name);
   assert.deepEqual(before.files, ['library/book-1/chapters/c1.html']);
   assert.deepEqual(before.devices, ['laptop']);
   const owners = await op('review.owners', { pages: [OURS, THEIRS] });
@@ -324,7 +324,7 @@ test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothin
   assert.deepEqual([ran.status, ran.json.result, ran.json.replayed], [200, { ok: true }, undefined]);
   const [librarian] = commits(h.repo);
   assert.deepEqual(librarian.files, [`library/${OURS}`]);
-  assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), 'Librarian');
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', librarian.sha).trim(), LIBRARIAN.name);
 });
 
 // Rule: Ops-Refuse-A-Stopped-Clone: while a rebase, merge, cherry-pick or revert is stopped in

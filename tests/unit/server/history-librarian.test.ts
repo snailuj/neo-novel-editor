@@ -10,7 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
 import { RECORD } from '../../../src/librarian/blame-text.ts';
-import { commits, git, NEW, openWithHistory } from './history-support.ts';
+import { commits, git, LIBRARIAN, NEW, openWithHistory } from './history-support.ts';
 import { tempHoard } from './hoard.ts';
 
 async function seeded(t: Parameters<typeof tempHoard>[0]) {
@@ -40,7 +40,9 @@ test('a librarian edit commits the pending writing as the author, then only its 
   assert.deepEqual(edit.files, ['library/wiki/Page.html']);
   assert.deepEqual(edit.devices, ['tablet']);
   assert.equal(edit.checkpoint, 'librarian-after');
-  assert.equal(git(h.repo, 'log', '-1', '--format=%an <%ae>', edit.sha).trim(), 'Librarian <librarian@neo-hoard.invalid>');
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an <%ae>', edit.sha).trim(), 'Shelf Hand <shelf@example.invalid>');
+  assert.match(edit.subject, /^librarian: /);
+  assert.doesNotMatch(before.subject, /^librarian:/);
   assert.equal(git(h.repo, 'log', '-1', '--format=%an', before.sha).trim(), 'Test');
   assert.equal(await lib.history.head(), edit.sha);
   assert.equal(git(h.repo, 'status', '--porcelain', '--', 'library/').trim(), '');
@@ -88,7 +90,7 @@ async function convertedPage(t: Parameters<typeof tempHoard>[0], record: string)
   put('library/lore/Tide.html', '<!doctype html>\n<title>Tide</title>\n<body>\n<p>Hers.</p>\n<p>The librarian\'s.</p>\n</body>\n');
   put(record, `${JSON.stringify({ path: 'library/lore/Tide.html', from: 'library/lore/Tide.md', owners: [[4, 4, 'Ada'], [5, 5, 'librarian']] })}\n`);
   git(h.repo, 'add', '-A');
-  git(h.repo, '-c', 'user.name=Librarian', '-c', 'user.email=librarian@neo-hoard.invalid', 'commit', '-q', '-m', 'HTML');
+  git(h.repo, '-c', `user.name=${LIBRARIAN.name}`, '-c', `user.email=${LIBRARIAN.email}`, 'commit', '-q', '-m', 'HTML');
   const lib = await openWithHistory(t, h);
   const lines = await lib.history.blame({ page: 'lore/Tide.html' });
   return lines.filter((l) => l.html.startsWith('<p>')).map((l) => [l.html, l.who]);
@@ -128,4 +130,12 @@ test('a commit made while an edit runs leaves the edit\'s page out', async (t) =
   const [edit, close] = commits(h.repo);
   assert.deepEqual([close.checkpoint, close.files], ['book-close', ['library/wiki/Other.html']]);
   assert.deepEqual([edit.checkpoint, edit.files], ['librarian-after', ['library/wiki/Page.html']]);
+});
+
+test('the server does not open when the author and the librarian are one identity, wherever the author comes from', async (t) => {
+  const h = tempHoard(t);
+  const same = { name: 'Someone', email: LIBRARIAN.email.toUpperCase() };
+  await assert.rejects(openWithHistory(t, h, { author: same }), /librarian/);
+  git(h.repo, 'config', 'user.email', LIBRARIAN.email);
+  await assert.rejects(openWithHistory(t, h), /librarian/);
 });
