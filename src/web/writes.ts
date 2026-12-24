@@ -281,6 +281,11 @@ export function createWrites(options: WriteOptions) {
       return lock(path, () => discard(path, `${bookId}-${chId}`, seen)).finally(changed);
     },
     resend,
+    /** Whether the words waiting for a file are safe in this browser, not only in this page. */
+    holds(path: string): boolean {
+      const entry = unsent.list(path).at(-1);
+      return entry !== undefined && unsent.stored(entry);
+    },
     /** The newest words still waiting for a file. */
     waiting: (path: string): Entry | undefined => unsent.list(path).at(-1),
     /** The page was given these words, which the server holds. */

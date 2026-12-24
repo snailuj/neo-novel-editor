@@ -3,7 +3,7 @@
 import { StoreError, type BookMeta, type Json, type TakenMeta } from '../store/types.ts';
 import { libName } from '../store/names.ts';
 import { bookCalls } from './books.ts';
-import type { ServerFiles } from './files.ts';
+import { SyncOffline, type ServerFiles } from './files.ts';
 import { auxPath, chapterPath, createFile, listPath, readText, type Shelf } from './shared.ts';
 import type { Notice, Writes } from './writes.ts';
 
@@ -74,9 +74,23 @@ export function createWebStore(options: WebStoreOptions) {
     return { value };
   }
 
+  /**
+   * A list the server cannot be reached for is taken once this browser holds it. The window does
+   * not expect these saves to fail, and the line at the top already says words are waiting.
+   */
+  async function sendList(path: string, text: string, base: string | null, known?: string[]): ReturnType<Writes['json']> {
+    try {
+      return await writes.json(path, text, base, known);
+    } catch (err) {
+      if (!(err instanceof SyncOffline) || !writes.holds(path)) throw err;
+      console.debug('kept until the server answers', path, err);
+      return { done: 'saved' };
+    }
+  }
+
   async function writeList(path: string, data: Json, base?: string): Promise<true> {
     const text = JSON.stringify(data); // as it is now: the window may change it during the write
-    await writes.json(path, text, base ?? bases.get(data as object) ?? seen.get(path) ?? null);
+    await sendList(path, text, base ?? bases.get(data as object) ?? seen.get(path) ?? null);
     shelf.remember(path, data, text);
     return true;
   }
@@ -129,7 +143,7 @@ export function createWebStore(options: WebStoreOptions) {
       const base = taken ? (last?.key === taken.key ? last.text : taken.text) : seen.get(path) ?? null;
       const modified = new Date(clock()).toISOString();
       const text = JSON.stringify({ ...meta, modified });
-      const sent = await writes.json(path, text, base, Array.isArray(known) ? known : undefined);
+      const sent = await sendList(path, text, base, Array.isArray(known) ? known : undefined);
       if (sent.done === 'unseen') return { unseen: sent.unseen };
       meta.modified = modified;
       if (taken) wrote.set(path, { key: taken.key, text });

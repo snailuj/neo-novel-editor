@@ -159,7 +159,7 @@ test('words still waiting are what the page is given back, and they reach the se
   assert.equal(await page.neo.readChapter('book-tide', 'ch-1'), '<p>On the train.</p>');
   await assert.rejects(page.neo.writeAux('book-tide', 'notes', 'train notes', 'notes of book-tide'), { name: 'SyncOffline' });
   assert.equal(await page.neo.readAux('book-tide', 'notes'), 'train notes');
-  await assert.rejects(page.neo.writeJSON('book-tide', 'stickies', [{ id: 's1' }]), { name: 'SyncOffline' });
+  assert.equal(await page.neo.writeJSON('book-tide', 'stickies', [{ id: 's1' }]), true);
   assert.deepEqual(await page.neo.readJSON('book-tide', 'stickies', []), [{ id: 's1' }]);
   page.net.up();
   const later = open(server, { storage, session: 'two' });
@@ -168,6 +168,29 @@ test('words still waiting are what the page is given back, and they reach the se
   assert.equal(await server.text('book-tide/notes.html'), 'train notes');
   assert.deepEqual(await server.json('book-tide/stickies.json'), [{ id: 's1' }]);
   assert.deepEqual(await unsaved(server), []);
+});
+
+test('with the server out of reach a list is taken as saved once this browser holds it, and refused when it cannot', async (t) => {
+  quiet(t);
+  const server = await testServer(t);
+  await book(server, 'book-tide');
+  const storage = memoryStorage();
+  const page = open(server, { storage });
+  const library = await page.neo.readLibrary();
+  const meta = (await page.neo.readBookMeta('book-tide'))!;
+  page.net.down();
+  library.authorName = 'Wren Ashby';
+  assert.equal(await page.neo.writeLibrary(library), true);
+  meta.subtitle = 'written on the train';
+  const stamp = await page.neo.writeBookMeta('book-tide', meta, ['ch-1', 'ch-2']);
+  assert.equal(stamp, meta.modified);
+  storage.full = true;
+  await assert.rejects(page.neo.writeJSON('book-tide', 'darlings', [{ id: 'd1' }]), { name: 'SyncOffline' });
+  storage.full = false;
+  page.net.up();
+  await open(server, { storage, session: 'two' }).neo.readLibrary();
+  assert.equal((await server.json('library.json')).authorName, 'Wren Ashby');
+  assert.equal((await server.json('book-tide/book.json')).subtitle, 'written on the train');
 });
 
 test('a page of notes or a list is absent only when the server says so', async (t) => {
