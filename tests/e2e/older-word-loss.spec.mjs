@@ -74,7 +74,8 @@ const addedSinceSnapshot = (page) => page.evaluate(async () => {
   await showSnapshot(snap.name);
   window.__told = [];
   const hint = document.querySelector('#hint');
-  new MutationObserver(() => window.__told.push(hint.textContent)).observe(hint, { childList: true });
+  // each message set, though only the last of several in a row is left on screen
+  new MutationObserver((changes) => window.__told.push(...changes.flatMap((c) => [...c.addedNodes].map((n) => n.textContent)))).observe(hint, { childList: true });
 });
 const beginRestore = (page) => page.evaluate(() => {
   window.__restore = restoreSnapshot(null).then(() => 'done', (err) => String(err));
@@ -187,7 +188,8 @@ for (const c of [
 const listen = (page) => page.evaluate(() => {
   window.__told = [];
   const hint = document.querySelector('#hint');
-  new MutationObserver(() => window.__told.push(hint.textContent)).observe(hint, { childList: true });
+  // each message set, though only the last of several in a row is left on screen
+  new MutationObserver((changes) => window.__told.push(...changes.flatMap((c) => [...c.addedNodes].map((n) => n.textContent)))).observe(hint, { childList: true });
 });
 const toldRemoved = (page) => page.evaluate(() => window.__told.filter((m) => m.includes('removed')).length);
 const darlingsOnDisk = async (fixture, bookId) =>
