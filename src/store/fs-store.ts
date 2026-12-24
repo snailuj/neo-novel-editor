@@ -494,10 +494,8 @@ export function createFsStore(options: FsStoreOptions): FsStore {
     async keepUnsavedList(bookId, name, data) {
       let onDisk: unknown = null;
       try { onDisk = JSON.parse(fs.readFileSync(sidecar(bookId, name), 'utf8')); } catch { /* not there or unreadable: keep */ }
-      const json = JSON.stringify(data);
-      if (JSON.stringify(onDisk) === json) return null;
-      const page = listPage(data, onDisk);
-      return page === null ? null : unsaved.keep(bookId, name, page, json);
+      const page = listPage(data, onDisk); // null for the list the file holds, too
+      return page === null ? null : unsaved.keep(bookId, name, page, JSON.stringify(data));
     },
 
     async dropUnsaved(file) {
