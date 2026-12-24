@@ -3,7 +3,7 @@
 // out as it went in.
 import { paragraphTexts, textOf } from '../../src/hoard/html.ts';
 import { kin, type Pair, type Worded } from './kin.ts';
-import { untouched, type Hunk } from './sequence.ts';
+import { untouched, type Hunk } from '../../src/hoard/sequence.ts';
 
 const TAG = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi;
 const LINED = /^(?:p|div|h[1-6]|blockquote)$/i;

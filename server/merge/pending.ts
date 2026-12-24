@@ -8,7 +8,7 @@
 import { CONTEXT, locate, type Anchor } from '../../src/hoard/marks/anchor.ts';
 import { kin } from './kin.ts';
 import { listed, pairsOf, paragraphs, sameWords, standing, wordsOf, type Block } from './page.ts';
-import { hunks, untouched } from './sequence.ts';
+import { hunks, untouched } from '../../src/hoard/sequence.ts';
 import { mergeWordLists } from './words.ts';
 
 /** A change to a paragraph that waits for the writer. */

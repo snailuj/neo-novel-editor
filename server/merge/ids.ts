@@ -1,4 +1,4 @@
-import { mergeLists } from './sequence.ts';
+import { mergeLists } from '../../src/hoard/sequence.ts';
 
 /**
  * Lists of unique ids. An id either side added is in, one either side removed is out, so nothing

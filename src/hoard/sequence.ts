@@ -1,7 +1,8 @@
 // A three-way merge of two lists that both started from one base list. It is narrow on
 // purpose: an offline change goes in only where there is one possible answer, and every other
 // is handed back as a clash, for the caller to keep in another way or to refuse the write.
-// Each side's changes are found as hunks against the base (Myers' diff).
+// Each side's changes are found as hunks against the base (Myers' diff). The server merges
+// with it, and the window finds which words of a suggestion differ from the page.
 
 /** Base items [start, end) become `items`, which stand at `at` in the changed list. An insert has start === end. */
 export interface Hunk<T> { start: number; end: number; items: T[]; at: number }

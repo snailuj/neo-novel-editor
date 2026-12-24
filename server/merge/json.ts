@@ -5,7 +5,7 @@
 // no merge at all, unless the caller asks for the server's value to stand and be told of it.
 import { mergeIds } from './ids.ts';
 import type { Kept } from './report.ts';
-import { mergeLists } from './sequence.ts';
+import { mergeLists } from '../../src/hoard/sequence.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Obj = { [key: string]: Json };

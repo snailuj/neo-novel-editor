@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { merge3, mergeLists } from '../../../server/merge/sequence.ts';
+import { merge3, mergeLists } from '../../../src/hoard/sequence.ts';
 
 const id = (s: string) => s;
 /** The merged list as a string, or null when it is refused. */
@@ -110,7 +110,7 @@ test('on random longer lists with repeats, moves and shared changes, a merge hol
 test('two lists too far apart to diff are one change, in bounded memory', () => {
   // A child process, so its peak memory is its own and the measurement is not this runner's.
   const script = `
-    const { mergeLists } = await import(${JSON.stringify(new URL('../../../server/merge/sequence.ts', import.meta.url).href)});
+    const { mergeLists } = await import(${JSON.stringify(new URL('../../../src/hoard/sequence.ts', import.meta.url).href)});
     const n = 15000;
     const base = Array.from({ length: n }, (_, i) => 'b' + i);
     const server = Array.from({ length: n }, (_, i) => 's' + i);

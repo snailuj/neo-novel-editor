@@ -10,7 +10,7 @@ import { anchorAt, anchorPoint, CONTEXT, type Anchor } from '../../src/hoard/mar
 import type { Pair } from './kin.ts';
 import { blocks, listed, pairsOf, paragraphs, read, sameWords, standing, Unkeepable, type Block } from './page.ts';
 import { waitsOn, type OpenMark, type Waits } from './pending.ts';
-import { hunks, merge3, untouched, type Hunk, type Merge3 } from './sequence.ts';
+import { hunks, merge3, untouched, type Hunk, type Merge3 } from '../../src/hoard/sequence.ts';
 import { mergeWords } from './words.ts';
 
 /** A change to one paragraph of the merged page that waits for the writer; it takes the place of the marks in `replaces`. */

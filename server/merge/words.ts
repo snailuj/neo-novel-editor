@@ -1,7 +1,7 @@
 // A three-way merge of one paragraph's words, for what a suggestion proposes: the server's
 // paragraph with the offline changes put in. Unlike merge3 it always gives an answer, because
 // the writer sees it before anything changes.
-import { hunks, untouched, type Hunk } from './sequence.ts';
+import { hunks, untouched, type Hunk } from '../../src/hoard/sequence.ts';
 
 /** The server's words in the result, each with the paragraph it stands in; an offline word stands with the one before it. */
 export interface Placed { word: string; owner: number; /** One of the device's own words, waiting at the start of the paragraph. */ lead?: boolean }
