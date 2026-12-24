@@ -157,9 +157,9 @@ async function seeds(h: Hoard, first: number, seen: Seen): Promise<void> {
     for (const [w, n] of counts(now)) if (!askedTwice.has(w)) assert.equal(n, 1, `${label()}${w} stands twice in the page`);
     if (suggestedAgain) { seen.suggestedAgain += 1; continue; }
     const twice = [...counts(acceptAll(now, open).paragraphs)].filter(([, n]) => n > 1).map(([w]) => w);
-    // Now and then a card asks for accepted words again, when others were typed right behind them meanwhile. The writer sees that in it.
-    const taken = new Set(words(side.filter((m) => m.state === 'accepted').map((m) => m.proposed ?? '')));
-    if (twice.length > 0 && twice.every((w) => taken.has(w))) { seen.askedAgain += 1; if (process.env.ANSWER_SHOW) console.log(`${label()}${twice} asked again`); continue; }
+    // Now and then two cards ask for the same words, or one for accepted words again. The writer sees that in them.
+    const asks = counts(side.filter((m) => m.state !== 'rejected').map((m) => [...new Set(words([m.proposed ?? '']))].join(' ')));
+    if (twice.length > 0 && twice.every((w) => (asks.get(w) ?? 0) > 1)) { seen.askedAgain += 1; continue; }
     assert.deepEqual(twice, [], `${label()}stand twice once all is accepted`);
   }
   await tree.close();
