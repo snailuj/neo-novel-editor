@@ -3,6 +3,7 @@
 // operation puts files back to what a commit holds, so a save answered 200 meanwhile would
 // be lost. The server's own pull is no such stop: requests wait for it.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -186,11 +187,14 @@ test('requests sent while the server\'s own pull has a rebase open wait for it, 
   pushFrom(h.other, { [SHARED]: 'other edit' });
   const sent: Promise<unknown>[] = [];
   const open: boolean[] = [];
+  // Sent from outside the cycle's hold, as a client's requests are: one sent inside it is the
+  // holder's own work and would run at once.
+  const fromOutside = AsyncLocalStorage.snapshot();
   const run = l.history.git.run.bind(l.history.git);
   l.history.git.run = (cwd, args, options) => {
     if (args[0] === 'pull' || (args[0] === 'rebase' && args[1] === '--abort')) {
       open.push(stopped(h, 'rebase'));
-      sent.push(l.tree.read('wiki/shared.html').then((r) => r.bytes.toString()), l.tree.put(`wiki/${args[0]}.html`, Buffer.from('new'), NEW));
+      sent.push(...fromOutside(() => [l.tree.read('wiki/shared.html').then((r) => r.bytes.toString()), l.tree.put(`wiki/${args[0]}.html`, Buffer.from('new'), NEW)]));
     }
     return run(cwd, args, options);
   };
