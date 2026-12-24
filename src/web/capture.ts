@@ -1,2 +1,468 @@
-// The quick capture page.
-export {};
+// The quick capture page: one box to write in, the newest captures below it, and a list opened
+// in place to tick off. This file is the page itself; what is kept, sent and changed is
+// capture-desk.ts, and the words of a page are capture-page.ts and capture-read.ts.
+//
+// What each control does, by what is there already. Every state looks different.
+//
+// THE BOX        type               Tick list          Save                          Save again              reload
+//   empty        a draft, kept      boxes in margin    asks for words                the same                empty
+//   draft        kept as typed      boxes, new title   on the phone, box emptied     button is off: nothing  the draft
+//   saving       a new draft        as above           button is off: nothing        nothing                 sent on load
+//   not stored   the words stay     as above           sends from the box, and only  same words, same note   lost, and the
+//                                                      an answer empties it                                  page said so
+//   Undoing a save is done in Neohoard: this page deletes nothing.
+//
+// AN OPEN PAGE   tap an item        tap it again       Add item                      Back                    changed elsewhere
+//   list         ticked, at once    ticked off         a new last line, box emptied  the list of captures    shown, with the
+//                                                                                                            waiting taps on it
+//   read-only    nothing to tap     --                 no box                        the same                shown
+//   not here     --                 --                 no box                        the same                shown once it answers
+//   An added item is undone by ticking it, or in Neohoard. Adding with no words does nothing.
+//
+// WHAT WAITS     nothing            just made          no answer in 2 s              refused                 not stored
+//   says         Saved, or nothing  Saving on button   Kept on this phone, how many  which one, and why      keep this page open
+//   tried again  --                 --                 on load, online, on showing, every 15 s, and with each new change
+import { createRemote } from '../store/sync/remote.ts';
+import { createDesk, type Notice, type Row, type View } from './capture-desk.ts';
+import { compose, item, linesOf, read } from './capture-page.ts';
+import type { Line } from './capture-read.ts';
+import { createStore } from './capture-store.ts';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const box = $<HTMLTextAreaElement>('text');
+const asList = $<HTMLInputElement>('as-list');
+const save = $<HTMLButtonElement>('save');
+const itemBox = $<HTMLInputElement>('item');
+
+const PATIENCE_MS = 2000;
+
+/** The phone has no console to read, so what should not have happened goes to the server's log too. */
+function report(err: unknown): void {
+  const message = err instanceof Error ? err.stack ?? err.message : String(err);
+  console.error(message);
+  fetch('/v1/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: message.slice(0, 4000) }) })
+    .catch((e: unknown) => { console.info(`not reported: ${String(e)}`); });
+}
+
+function openStorage(): Storage | null {
+  try { return window.localStorage; } catch (err) {
+    console.info(`no localStorage: ${String(err)}`);
+    return null;
+  }
+}
+
+const log = (message: string) => { console.info(message); };
+const store = createStore(openStorage(), log);
+
+function deviceName(): string {
+  const known = store.get<string>('device');
+  if (known) return known;
+  const name = `phone-${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+  store.spare('device', name);
+  return name;
+}
+
+const desk = createDesk({
+  remote: createRemote({ url: location.origin, device: deviceName(), timeoutMs: PATIENCE_MS * 10, fetch: (...args) => fetch(...args) }),
+  store, log, now: () => new Date(), notice: (what) => { problem = noticed(what); render(); }, changed: () => { render(); },
+});
+
+/** What went wrong last, until the next thing is done. */
+let problem = '';
+/** What was saved last, until something new is typed. */
+let done = '';
+/** While a change has only just been made, nothing is said yet about it waiting. */
+let hushed = false;
+let saidWaiting = false;
+let saving = false;
+let savedAt = 0;
+let draftStored = true;
+
+// ---- the words of the page
+
+const quote = (title: string) => `"${title}"`;
+
+function noticed({ kind, title, words }: Notice): string {
+  const all = words.map(quote).join(', ');
+  if (kind === 'missed') return `${all} ${words.length === 1 ? 'is' : 'are'} no longer in ${quote(title)}, so nothing was ticked.`;
+  if (words.length === 0) return `${quote(title)} is no longer a list in the inbox, so your ticks were not saved.`;
+  return `${quote(title)} is no longer a list in the inbox. What you added is now in a new list with the same name: ${all}.`;
+}
+
+function wrongText(): string {
+  if (problem) return problem;
+  if (desk.loose()) return 'This phone will not store that change. Keep this page open until it is saved.';
+  const [refused] = desk.refused();
+  if (refused) return `The server would not take ${quote(refused.title)} (${refused.code}). It is still on this phone: open it below to copy the words.`;
+  return draftStored ? '' : 'This phone will not keep a draft: its storage is full or blocked. Save before you leave this page.';
+}
+
+function saidText(): string {
+  const waiting = desk.waiting();
+  if (waiting === 0 || hushed || saving) return done;
+  return `Kept on this phone. ${waiting === 1 ? 'It' : 'They'} will be sent when the server answers. ${waiting} waiting.`;
+}
+
+/** "Saved" never stands beside word that something was not. */
+function said(text: string): void {
+  done = problem ? '' : text;
+}
+
+function recentText(rows: number): string {
+  if (rows > 0) return '';
+  if (desk.reached() === null) return 'Looking for your recent notes\u2026';
+  if (desk.reached()) return 'Nothing here yet. The notes and lists you save show up here.';
+  return 'The server did not answer, so your recent notes cannot be shown yet. This page keeps trying.';
+}
+
+// ---- drawing
+
+/** Changes text only when it differs, so a screen reader is not told the same thing twice. */
+function write(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** Draws one child per row and keeps the ones already there, so focus and a finger's target stay put. */
+function draw<T>(parent: HTMLElement, rows: readonly T[], key: (row: T, i: number) => string, make: (row: T) => HTMLElement, fill: (el: HTMLElement, row: T) => void): void {
+  const names = rows.map(key);
+  const old = new Map([...parent.children].map((el) => [(el as HTMLElement).dataset.key, el as HTMLElement]));
+  for (const [name, el] of old) if (!names.includes(name ?? '')) el.remove();
+  rows.forEach((row, i) => {
+    const el = old.get(names[i]) ?? make(row);
+    el.dataset.key = names[i];
+    fill(el, row);
+    if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] ?? null);
+  });
+}
+
+function child(parent: HTMLElement, tag: string, name = '', text = ''): HTMLElement {
+  const el = document.createElement(tag);
+  if (name) el.className = name;
+  if (text) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+function rowElement(): HTMLElement {
+  const li = document.createElement('li');
+  const link = child(li, 'a');
+  for (const name of ['row-title', 'row-count', 'row-preview', 'row-waits']) child(link, 'span', name);
+  link.children[0].setAttribute('dir', 'auto');
+  link.children[1].setAttribute('dir', 'auto');
+  link.children[2].setAttribute('dir', 'auto');
+  return li;
+}
+
+function fillRow(li: HTMLElement, row: Row): void {
+  const link = li.firstElementChild as HTMLAnchorElement;
+  link.href = `#${encodeURIComponent(row.key)}`;
+  const texts = [row.title, row.total > 0 ? `${row.ticked} of ${row.total} ticked` : '', row.preview, row.waiting ? 'Not sent yet' : ''];
+  texts.forEach((text, i) => {
+    const part = link.children[i] as HTMLElement;
+    write(part, text);
+    part.hidden = text === '';
+  });
+}
+
+function lineElement(line: Line): HTMLElement {
+  const li = document.createElement('li');
+  li.className = line.kind;
+  const holder = line.kind === 'item' ? child(li, 'label') : li;
+  if (line.kind === 'item') (child(holder, 'input') as HTMLInputElement).type = 'checkbox';
+  child(holder, 'span', '', line.text).setAttribute('dir', 'auto');
+  return li;
+}
+
+/** Lines that read the same are told apart by how many came before. */
+function lineKeys(lines: readonly Line[]): string[] {
+  const seen = new Map<string, number>();
+  return lines.map(({ kind, text }) => {
+    const name = `${kind} ${text}`;
+    seen.set(name, (seen.get(name) ?? 0) + 1);
+    return `${name} ${seen.get(name)}`;
+  });
+}
+
+function drawList(view: View | null): void {
+  const page = view?.page?.kind === 'list' ? view.page : null;
+  const keys = lineKeys(page?.lines ?? []);
+  draw($('lines'), page?.lines ?? [], (_, i) => keys[i], lineElement, (el, line) => {
+    const input = el.querySelector('input');
+    if (input && 'on' in line) input.checked = Boolean(line.on);
+  });
+  const items = page?.items ?? [];
+  write($('count'), page ? `${items.filter((i) => i.on).length} of ${items.length} ticked` : '');
+  $('dock-adding').hidden = page === null;
+}
+
+/** A note, or a page this phone cannot change, as paragraphs. */
+function drawWords(view: View | null): void {
+  const page = view?.page;
+  const text = page ? page.lines.map((line) => line.text) : view?.words ?? [];
+  // a note is named by its first line, which the title above has said already
+  const words = page?.kind === 'list' ? [] : text.slice(text[0] === view?.title ? 1 : 0);
+  draw($('words'), words, (_, i) => String(i), () => { const p = document.createElement('p'); p.dir = 'auto'; return p; }, (el, line) => { write(el, line); });
+}
+
+function readingText(view: View | null): string {
+  if (view) return view.page ? '' : 'You can only read this page here. Change it in Neohoard on your computer.';
+  if (missing) return 'This page is no longer in the inbox.';
+  return desk.reached() === false ? 'This page is not kept on this phone. It opens when the server answers.' : 'Opening\u2026';
+}
+
+/** The page the address asks for, or null for the box. */
+function openKey(): string | null {
+  const hash = location.hash.slice(1);
+  if (hash === '') return null;
+  try { return decodeURIComponent(hash); } catch (err) { log(`bad address: ${String(err)}`); return null; }
+}
+
+/** The title of the open page, kept for when the page itself is gone. */
+let lastTitle = '';
+/** The server has no such page. */
+let missing = false;
+
+function drawReading(key: string): void {
+  const view = desk.open(key);
+  // a capture opened while it waited has its own place on the server now
+  if (view && view.key !== key) history.replaceState(history.state, '', `#${encodeURIComponent(view.key)}`);
+  if (view) lastTitle = view.title;
+  write($('title'), lastTitle || key.replace(/^inbox\/|\.html$/g, ''));
+  drawList(view);
+  drawWords(view);
+  write($('reading-about'), readingText(view));
+}
+
+function drawWriting(): void {
+  const rows = desk.rows();
+  draw($('recent'), rows, (row) => row.id, rowElement, fillRow);
+  write($('recent-about'), recentText(rows.length));
+  $('dock-adding').hidden = true;
+  save.disabled = saving;
+  write(save, saving ? 'Saving\u2026' : asList.checked ? 'Save list' : 'Save note');
+}
+
+function render(): void {
+  const key = openKey();
+  $('writing').hidden = key !== null;
+  $('name').hidden = key !== null;
+  $('dock-writing').hidden = key !== null;
+  $('reading').hidden = key === null;
+  $('back').hidden = key === null;
+  if (key === null) drawWriting(); else drawReading(key);
+  if (saidWaiting && desk.waiting() === 0) { said('Saved. Nothing is waiting.'); saidWaiting = false; }
+  write($('wrong'), wrongText());
+  write($('said'), saidText());
+  if (desk.waiting() > 0 && !hushed && !saving) saidWaiting = true;
+  document.title = key === null ? 'Quick note in Neohoard' : `${$('title').textContent} in Neohoard`;
+}
+
+// ---- the box
+
+function about(title: string | undefined, own: boolean): string {
+  if (!asList.checked) return title === undefined ? '' : `Title: ${title}`;
+  if (own) return `Title: ${title}`;
+  return `${title === undefined ? 'One item on each line.' : `Title: ${title}.`} For your own title, start with a line like "Shopping:".`;
+}
+
+/** The title it will have, and in the margin the boxes its lines will get. */
+function drawBox(): void {
+  const reading = read(box.value, asList.checked, new Date());
+  write($('ask'), asList.checked ? "What's on the list?" : "What's on your mind?");
+  const own = asList.checked && reading !== null && /[:\uff1a]$/.test(item(linesOf(box.value).find((l) => item(l).text) ?? '').text);
+  write($('about'), about(reading?.title, own));
+  $('about').classList.remove('wrong');
+  box.removeAttribute('aria-invalid');
+  $('sheet').classList.toggle('list', asList.checked);
+  drawMargin(own);
+}
+
+/** The same words behind the box: they give it its height, and each line of a list its tick box. */
+function drawMargin(own: boolean): void {
+  const lines = box.value.split('\n').map((text) => ({ text: text || '\u200b', item: asList.checked ? item(text.trim()) : { text: '', on: false } }));
+  const title = own ? lines.findIndex((line) => line.item.text !== '') : -1;
+  const margin = $('margin');
+  // the box takes its direction from its words, and its boxes stand where its lines start
+  margin.dir = getComputedStyle(box).direction;
+  draw(margin, lines, (_, i) => String(i), () => document.createElement('div'), (el, line) => {
+    write(el, line.text);
+    const isTitle = el.dataset.key === String(title);
+    el.classList.toggle('named', isTitle);
+    el.classList.toggle('boxed', !isTitle && line.item.text !== '');
+    el.classList.toggle('on', !isTitle && line.item.on && line.item.text !== '');
+  });
+}
+
+function keepDraft(): void {
+  draftStored = store.set('draft', { text: box.value, list: asList.checked }) || box.value === '';
+}
+
+function typed(): void {
+  done = '';
+  problem = '';
+  keepDraft();
+  drawBox();
+  render();
+}
+
+function emptyBox(): void {
+  box.value = '';
+  keepDraft();
+  drawBox();
+}
+
+/** Sends, and gives the server a moment before the page says that anything waits. */
+async function push(): Promise<void> {
+  hushed = true;
+  render();
+  const sent = desk.send();
+  await Promise.race([sent, new Promise((resolve) => { setTimeout(resolve, PATIENCE_MS); })]);
+  hushed = false;
+  sent.then(render, report);
+}
+
+async function saveBox(): Promise<void> {
+  if (saving) return;
+  const capture = compose(box.value, asList.checked, new Date());
+  if (!capture) {
+    // the second tap of a double tap finds the box already emptied by the first
+    if (Date.now() - savedAt > 1000) askForWords();
+    return;
+  }
+  saving = true;
+  done = '';
+  problem = '';
+  try {
+    const id = desk.keep(capture);
+    if (id === null) await saveFromBox(capture);
+    else {
+      emptyBox();
+      await push();
+      if (!desk.waits(id)) done = `Saved ${quote(capture.title)}.`;
+    }
+  } finally {
+    saving = false;
+    savedAt = Date.now();
+    render();
+  }
+}
+
+async function saveFromBox(capture: NonNullable<ReturnType<typeof compose>>): Promise<void> {
+  const before = box.value;
+  render();
+  if (await desk.sendNow(capture)) {
+    done = `Saved ${quote(capture.title)}.`;
+    if (box.value === before) emptyBox();
+  } else problem = 'Not saved. This phone will not store the note, and the server did not answer. Your words are still in the box: keep this page open and save again in a moment.';
+}
+
+function askForWords(): void {
+  box.setAttribute('aria-invalid', 'true');
+  write($('about'), 'Write something first.');
+  $('about').classList.add('wrong');
+  box.focus();
+}
+
+// ---- an open page
+
+function ticked(input: HTMLInputElement): void {
+  const key = openKey();
+  if (key === null) return;
+  const index = [...$('lines').querySelectorAll('input')].indexOf(input);
+  problem = '';
+  done = '';
+  desk.tick(key, index, input.checked);
+  push().then(() => { if (desk.waiting() === 0) said('Saved.'); render(); }, report);
+}
+
+function added(): void {
+  const key = openKey();
+  const { text } = item(itemBox.value.trim());
+  if (key === null || text === '') return;
+  problem = '';
+  done = '';
+  desk.add(key, text);
+  itemBox.value = '';
+  $('lines').lastElementChild?.scrollIntoView({ block: 'nearest' });
+  push().then(() => { if (desk.waiting() === 0) said(`Saved ${quote(text)}.`); render(); }, report);
+}
+
+/** Where the list of captures was scrolled to, and which was opened, for coming back to. */
+let left = { key: '', top: 0 };
+
+function moved(): void {
+  const key = openKey();
+  done = '';
+  problem = '';
+  missing = false;
+  if (key !== null) left = { key, top: $('scroll').scrollTop };
+  lastTitle = '';
+  render();
+  if (key === null) {
+    $('scroll').scrollTop = left.top;
+    const from = [...$('recent').querySelectorAll('a')].find((a) => a.hash === `#${encodeURIComponent(left.key)}`);
+    (from ?? $('name')).focus({ preventScroll: true });
+    return;
+  }
+  $('scroll').scrollTop = 0;
+  $('title').focus({ preventScroll: true });
+  if (!desk.open(key)) desk.fetch(key).then((found) => { missing = !found; render(); }, (err: unknown) => { log(`not opened: ${String(err)}`); render(); });
+}
+
+function goBack(): void {
+  if (history.state === 'opened here') { history.back(); return; }
+  history.replaceState(null, '', location.pathname);
+  moved();
+}
+
+// ---- starting
+
+/** iOS lays its keyboard over the page. Pinching to zoom shrinks the same view, and is not a keyboard. */
+function liftDock(): void {
+  const view = window.visualViewport;
+  if (!view) return;
+  const covered = view.scale > 1.01 ? 0 : Math.max(0, innerHeight - view.height - view.offsetTop);
+  document.documentElement.style.setProperty('--kb', `${Math.round(covered)}px`);
+}
+
+function restoreDraft(): void {
+  const draft = store.get<{ text: string; list: boolean }>('draft');
+  // words typed before this script arrived come after the draft, not instead of it
+  if (draft?.text) box.value = box.value ? `${draft.text}\n${box.value}` : draft.text;
+  if (draft) asList.checked = draft.list;
+}
+
+const sync = () => { desk.sync().catch(report); };
+
+function listen(): void {
+  box.addEventListener('input', typed);
+  asList.addEventListener('change', typed);
+  $('compose').addEventListener('submit', (e) => { e.preventDefault(); saveBox().catch(report); });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBox().catch(report); } });
+  $('lines').addEventListener('change', (e) => { ticked(e.target as HTMLInputElement); });
+  $('dock-adding').addEventListener('submit', (e) => { e.preventDefault(); added(); });
+  $('back').addEventListener('click', goBack);
+  $('recent').addEventListener('click', () => { opening = true; });
+  window.addEventListener('hashchange', () => {
+    if (opening) history.replaceState('opened here', '');
+    opening = false;
+    moved();
+  });
+  window.addEventListener('online', sync);
+  window.addEventListener('storage', render);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { drawBox(); sync(); } });
+  window.visualViewport?.addEventListener('resize', liftDock);
+  window.visualViewport?.addEventListener('scroll', liftDock);
+  window.addEventListener('error', (e) => { report(e.error ?? e.message); });
+  window.addEventListener('unhandledrejection', (e) => { report(e.reason); });
+}
+
+/** A row was tapped, so Back has somewhere on this page to go back to. */
+let opening = false;
+
+listen();
+restoreDraft();
+liftDock();
+drawBox();
+if (openKey() === null) render(); else moved();
+sync();
