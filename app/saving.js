@@ -259,13 +259,15 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
-// The way a chapter's file goes: in its turn among the chapter's writes, and not
-// if the book lists the chapter again by then (an undo got there first). The disk
-// is known empty after it, so a refused write of the chapter counts as unsaved.
+// The way a chapter's file goes: in its turn among the chapter's writes, and only
+// while its book is still the open one and does not list it. An undo may have put
+// it back, and a book closed since cannot say: a file left over is harmless, a
+// missing one is not. The disk is known empty after it, so a refused write of the
+// chapter counts as unsaved.
 function deleteChapterFile(bookId, chId) {
   const key = bookId + '/' + chId;
   const run = async () => {
-    if (book && book.id === bookId && book.chapterOrder.includes(chId)) return;
+    if (!book || book.id !== bookId || book.chapterOrder.includes(chId)) return;
     await window.neo.deleteChapter(bookId, chId);
     knowDisk(bookId, chId, '');
   };
