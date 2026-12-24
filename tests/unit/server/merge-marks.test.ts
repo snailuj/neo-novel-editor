@@ -191,6 +191,23 @@ test('a suggestion the page has the words of is closed as accepted', () => {
   assert.deepEqual(states(r), [[one.ids[0], 'accepted']]);
 });
 
+test('an accept that was undone is not made again for the words, which leave the page after the mark says so', () => {
+  const one = add(null, [insert(' Two.')])!;
+  const data = JSON.parse(one.bytes.toString()) as { marks: Mark[] };
+  data.marks[0] = transition(transition(data.marks[0], 'accepted', 'author', T(1)), 'open', 'author', T(2));
+  const undone = Buffer.from(JSON.stringify(data));
+  assert.equal(addSuggestions(undone, { suggestions: [], settled: [], taken: one.ids }, { ...ctx, id: 's2' })!.bytes, undone);
+});
+
+test('an accept that was undone on one device opens the suggestion on the other, whatever was said about it there', () => {
+  const taken = transition(asked('m-merge-1', ' q1'), 'accepted', 'author', T(1));
+  const undone = transition(taken, 'open', 'author', T(2));
+  for (const [server, offline] of [[undone, said(taken, 'e-more', 'Yes.')], [said(taken, 'e-more', 'Yes.'), undone]]) {
+    const [mark, ...more] = answers(para('Two is now.', 'End.'), taken, server, offline);
+    assert.deepEqual([mark.state, mark.thread.at(-1)?.body, mark.history, more], ['open', 'Yes.', undone.history, []]);
+  }
+});
+
 test('each page with a sidecar is found again from it', () => {
   for (const p of ['book-x1/chapters/ch-2.html', 'wiki/places/Harbour.html', 'sources/talk.html']) assert.equal(markedPathFor(marksPathFor(p)!), p);
   for (const p of ['.neo/wiki.json', '.neo/sync-report.json', 'book-x1/book.json']) assert.equal(markedPathFor(p), null);

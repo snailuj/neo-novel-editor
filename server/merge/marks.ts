@@ -79,7 +79,9 @@ export function addSuggestions(sidecar: Buffer | null, { suggestions, settled, t
     if (m && waits(m)) marks.set(id, { ...m, state, history: [...m.history, { state, who: 'author', at: ctx.at }] });
   };
 
-  for (const id of taken) close(id, 'accepted');
+  // Open again after an accept, it stays so: the page without its words is on its way.
+  const undone = (id: string) => marks.get(id)?.history.at(-1)?.state === 'open';
+  for (const id of taken) if (!undone(id)) close(id, 'accepted');
   const ofThisSave = new Set([...marks.values()].filter((m) => m.id.startsWith(`${stem}-`)).map((m) => m.id));
   const ids: string[] = [];
   const made: string[] = [];
