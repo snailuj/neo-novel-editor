@@ -113,10 +113,30 @@ export function readGrid(source: string): Grid | null {
   let grid = known.get(source);
   if (grid === undefined) {
     grid = read(source);
-    if (known.size >= KEPT) known.delete(known.keys().next().value!);
-    known.set(source, grid);
+    keep(source, grid);
   }
   return grid;
+}
+
+function keep(source: string, grid: Grid | null): void {
+  if (known.size >= KEPT) known.delete(known.keys().next().value!);
+  known.set(source, grid);
+}
+
+const OPEN = "<table><tr><td>";
+
+/**
+ * A table's cells after the words of one changed, or null where that takes the whole table to
+ * tell. Reading a thousand rows takes longer than a letter may, so the cell is read alone:
+ * what opens and closes within a cell changes nothing outside it.
+ */
+function retyped(grid: Grid, { index }: { index: number }, content: string): Grid | null {
+  const own = grid.cells[index];
+  const alone = own && read(`${OPEN}${content}</td></tr></table>`)?.cells;
+  if (alone?.length !== 1 || own!.blocks || alone[0]!.blocks || alone[0]!.from !== OPEN.length || alone[0]!.to !== OPEN.length + content.length) return null;
+  const moved = own!.from + content.length - own!.to;
+  const cells = grid.cells.map((c) => (c.index < index ? c : { ...c, ...(c === own ? { text: alone[0]!.text } : { from: c.from + moved }), to: c.to + moved }));
+  return { cells, at: grid.at };
 }
 
 /** The cell covering a row at a column, or the last one before it in a short row. */
@@ -147,6 +167,11 @@ export function sameTable(before: string, after: string, cell: Range & { index: 
   const end = after.length - (before.length - cell.to);
   if (end < cell.from || after.slice(0, cell.from) !== before.slice(0, cell.from) || after.slice(end) !== before.slice(cell.to)) return false;
   const was = readGrid(before);
+  const quick = was && !known.has(after) && retyped(was, cell, after.slice(cell.from, end));
+  if (quick) {
+    keep(after, quick);
+    return true;
+  }
   const now = readGrid(after);
   const same = now?.cells[cell.index];
   return !!was && !!now && layout(was) === layout(now) && same?.from === cell.from && same.to === end;

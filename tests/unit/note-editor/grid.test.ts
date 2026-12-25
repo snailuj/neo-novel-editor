@@ -17,6 +17,13 @@ const WEEK = `<table>
 </tbody>
 </table>`;
 
+const SPANS = `<table>
+<tr><td rowspan="2">Bell</td><td colspan="2">Rung by</td></tr>
+<tr><td>hand</td><td>rope</td></tr>
+<tr><td colspan="3">Post</td></tr>
+<tr><td>Chain</td><td>-</td><td>iron</td></tr>
+</table>`;
+
 describe("reading a table", () => {
   it("finds what is between each cell's tags, and nothing more", () => {
     expect(words(WEEK)).toEqual(["Day", "High", "Low", "Monday", "05:10", "<em>11:20</em>", "Tuesday", "05:58", ""]);
@@ -51,12 +58,6 @@ describe("the cell above and below", () => {
   //  ^   | hand | rope
   // Post (across all three)
   // Chain| -    | iron
-  const SPANS = `<table>
-<tr><td rowspan="2">Bell</td><td colspan="2">Rung by</td></tr>
-<tr><td>hand</td><td>rope</td></tr>
-<tr><td colspan="3">Post</td></tr>
-<tr><td>Chain</td><td>-</td><td>iron</td></tr>
-</table>`;
   const grid = readGrid(SPANS)!;
   const named = (text: string) => grid.cells.find((c) => c.text === text)!;
 
@@ -119,5 +120,40 @@ describe("whether an edit kept the table", () => {
       attribute: put(cell.from - 1, cell.from - 1, " id='x'"),
       spacing: `${WEEK} `,
     })) expect([why, sameTable(WEEK, now, cell)]).toEqual([why, false]);
+  });
+});
+
+describe("a table's cells after an edit in one of them", () => {
+  // the ends that may be left out, spans, formats, links and references, a cell with blocks
+  const TABLES = [
+    WEEK, SPANS,
+    "<TABLE class=x>\n <tr ><TD >one <em>two</em></TD>\n<td\n>\n four\n</td></tr><!-- kept --></TABLE >",
+    "<table><tr><td>one <i>two</i><td>two<tr><td>three\n<td>four &lt; five<tr><th>six</table>",
+    "<table><tr><td><b>bold<td>x</b> y<td><ul><li>z</li></ul></table>",
+  ];
+  const WORDS = ["", "x", " a  b ", "<b>gull</b>", "<b>gull", "</b>", "a<br>b", "&amp", "&lt;", "<", "<a href='x'>k</a>", "a <!-- c -->", "<!--", "</td>", "</tr>", "<tr>", "<td>", "</table>", "<table></table>", "<p>x</p>", "<b x='", "<textarea>", "tide\n"];
+
+  it("are what reading it afresh gives, or it is refused", () => {
+    let [kept, refused] = [0, 0];
+    for (const before of TABLES) {
+      for (const cell of readGrid(before)!.cells) {
+        for (const words of WORDS) {
+          const after = before.slice(0, cell.from) + words + before.slice(cell.to);
+          if (after === before) continue;
+          const same = sameTable(before, after, cell);
+          // one more byte in its first tag, and it is a table not read before
+          const fresh = readGrid(after.replace(/^<table/i, "$& "));
+          const back = fresh && { at: fresh.at, cells: fresh.cells.map((c) => ({ ...c, from: c.from - 1, to: c.to - 1 })) };
+          if (same) expect([after, readGrid(after)]).toEqual([after, back]);
+          const shape = (cells: { row: number; col: number; blocks: boolean }[] | undefined) => cells?.map((c) => [c.row, c.col, c.blocks]);
+          const [own, was] = [back?.cells[cell.index], readGrid(before)!.cells];
+          const wanted = JSON.stringify(shape(back?.cells)) === JSON.stringify(shape(was)) && own!.from === cell.from && own!.to === cell.from + words.length;
+          expect([after, same]).toEqual([after, wanted]);
+          if (same) kept++;
+          else refused++;
+        }
+      }
+    }
+    expect([kept > 200, refused > 200]).toEqual([true, true]);
   });
 });
