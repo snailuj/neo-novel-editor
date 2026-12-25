@@ -224,6 +224,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   }
 
+  /** Words kept as NEO closed whose save was made after all: the file has them, so nothing waits. */
+  async function dropSaved() {
+    for (const id of kept.ids()) {
+      const waiting = kept.get(id);
+      const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
+      if (file && file.html === waiting?.typed && kept.get(id) === waiting && session?.id !== id) kept.drop(id);
+    }
+  }
+  dropSaved().catch((err: unknown) => { console.warn('hoard: wiki pane: the words kept from before were not checked against their notes', err); });
+
   // ---- opening and closing ------------------------------------------------------------
   // NEO slides its side pane away when the pointer leaves it, and a pane that narrows from
   // under the pointer counts as left: it stays wide until the pointer goes.
@@ -303,6 +313,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   theirs.addEventListener('click', () => { choose(false); });
   box.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
+  // NEO is closing, or the window is: the save goes now, but its answer may never come, so
+  // the words are kept as well. A save that does answer drops them.
+  window.addEventListener('beforeunload', () => {
+    if (!session || session.editor.getDoc() === session.base) return;
+    keep(session);
+    flush();
+  });
   pane.beforeLeave(() => (session ? flush() : saving));
   neo.on('book-close', () => (session ? flush() : saving));
 
@@ -328,7 +345,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     } else {
       close();
       const waiting = page && kept.get(page.id);
-      if (page && waiting) {
+      if (page && waiting?.typed === page.html) {
+        kept.drop(page.id);
+      } else if (page && waiting) {
         start(page, waiting.typed, waiting.base);
         take(session!, waiting.base, page.html);
       }
