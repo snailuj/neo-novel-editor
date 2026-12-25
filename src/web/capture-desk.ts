@@ -3,7 +3,7 @@
 // server has it. What the page shows is the last known page with the waiting changes on it.
 import { blobId } from '../store/sync/blob.ts';
 import { SyncOffline, type Refused, type Remote } from '../store/sync/remote.ts';
-import { createInbox, type Kept } from './capture-inbox.ts';
+import { answersOthers, createInbox, type Kept } from './capture-inbox.ts';
 import { fileName, listBody, marker, numbered, page as writePage, stamped, type Capture } from './capture-page.ts';
 import { applyEdits, countOf, plainText, readCapture, type Edit, type Page } from './capture-read.ts';
 import type { Store } from './capture-store.ts';
@@ -75,7 +75,7 @@ function previewOf({ page, title, words }: View): string {
 }
 
 export function createDesk({ remote, store, log, now, notice = () => {}, changed = () => {} }: DeskOptions): Desk {
-  const inbox = createInbox({ remote, store });
+  const inbox = createInbox({ remote, store, log });
   /** Entries the phone would not store, held while the page is open. */
   const held = new Map<string, Entry>();
   /** The last capture sent from the box with no answer: the same words sent again are the same note. */
@@ -220,7 +220,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
     tell({ kind: 'gone', title, words: added.map((e) => e.text) });
   }
 
-  /** One go at everything waiting. A file the server fails on is passed over; a dropped connection ends the go. */
+  /** One go at everything waiting. A file the server fails on is passed over; a server out of reach ends the go. */
   async function sendAll(): Promise<void> {
     refusals = new Map();
     const tried = new Set<string>();
@@ -234,10 +234,9 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
         else if (!waitingNew(about(next))) await sendEdits(about(next));
         answered = true;
       } catch (err) {
-        if (!(err instanceof SyncOffline)) throw err;
-        log(`no answer: ${err.message}`);
-        answered = false;
-        if (err.whole || err.cause !== undefined) return;
+        answered = await answersOthers(remote, err);
+        log(`no answer: ${(err as Error).message}`);
+        if (!answered) return;
       }
       changed();
     }

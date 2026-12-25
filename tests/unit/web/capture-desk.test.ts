@@ -316,6 +316,24 @@ test('what the server will not take stays on the phone, and does not hold up the
   assert.deepEqual(at.inbox(), ['Better.html', 'Good.html'], 'one file the server fails on is not the whole connection');
 });
 
+test('one entry that gets no answer does not hold up the rest, and a server that gives none to anything is asked no more', async (t) => {
+  const at = await shop(t);
+  const timedOut = () => { throw new DOMException('timed out', 'TimeoutError'); };
+  const p = phone(at.url, t, { answer: (method, address) => (method === 'PUT' && address.includes('Slow') ? timedOut() : null) });
+  const slow = p.save('Slow');
+  p.save('Quick');
+  await p.desk.send();
+  assert.deepEqual(at.inbox(), ['Quick.html']);
+  assert.equal(p.desk.waits(slow), true);
+  assert.equal(p.desk.reached(), true);
+  const away = phone(at.url, t, { answer: timedOut });
+  away.save('One');
+  away.save('Two');
+  await away.desk.send();
+  assert.deepEqual(away.asked, ['PUT /v1/files/inbox/One.html', 'GET /v1/state']);
+  assert.equal(away.desk.reached(), false);
+});
+
 test('a phone that will not store a capture says so and queues nothing', async (t) => {
   const at = await shop(t);
   const p = phone(at.url, t);
@@ -357,10 +375,10 @@ test('what waits is tried again every 15 seconds, and once nothing waits nobody 
   const p = phone('http://phone.test', t, { answer: (method) => { asked.push(method); return up ? Response.json(method === 'PUT' ? { version: 'v', seq: 1 } : { epoch: 'e', seq: 1, changes: [], more: false }) : Response.json({ code: 'internal' }, { status: 503 }); } });
   p.save('Milk');
   await p.desk.send();
-  assert.equal(asked.length, 1);
+  const first = asked.length;
   t.mock.timers.tick(14_999);
   await settle();
-  assert.equal(asked.length, 1, 'not before');
+  assert.equal(asked.length, first, 'not before');
   for (let i = 0; i < 3; i++) {
     const before = asked.filter((m) => m === 'PUT').length;
     t.mock.timers.tick(15_000);

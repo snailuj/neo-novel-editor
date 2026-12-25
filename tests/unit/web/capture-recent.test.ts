@@ -2,7 +2,8 @@
 // Rule: it shows the inbox as the server has it with this phone's waiting changes on top, and
 // what it showed last it can still show with no reception.
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { compose } from '../../../src/web/capture-page.ts';
 import { startServer, tempHoard } from '../server/support.ts';
@@ -125,4 +126,25 @@ test('a server that starts its count again is read from the start', async (t) =>
   moved.reload();
   await moved.desk.refresh();
   assert.deepEqual(moved.desk.rows().map((r) => r.title).sort(), ['A', 'C']);
+});
+
+test('a page the server cannot give is passed over and logged once, and the server is not called away', async (t) => {
+  const at = await shop(t);
+  for (const name of ['A', 'B', 'C', 'D', 'E', 'F']) await at.client.put(`inbox/${name}.html`, page(`${name}\nwords of ${name}`, false), NEW);
+  writeFileSync(path.join(at.repo, 'library/inbox/C.html'), 'changed behind the back of the server');
+  const failing = (address: string) => address === '/v1/files/inbox/E.html';
+  const p = phone(at.url, t, { answer: (_, address) => (failing(address) ? new Response('{}', { status: 500 }) : null) });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await p.desk.refresh(), true);
+    assert.equal(p.desk.reached(), true);
+    assert.deepEqual(p.desk.rows().map((r) => [r.title, r.preview]), [['F', 'words of F'], ['E', ''], ['D', 'words of D'], ['C', ''], ['B', 'words of B'], ['A', 'words of A']]);
+  }
+  assert.deepEqual(p.lines.filter((line) => /^passed over/.test(line)).map((line) => line.slice(0, 30)).sort(), ['passed over inbox/C.html: GET ', 'passed over inbox/E.html: GET ']);
+  // the twin: a server that goes away half way through is away
+  const q = phone(at.url, t);
+  q.next = ['up'];
+  q.line = 'down';
+  assert.equal(await q.desk.refresh(), false);
+  assert.equal(q.desk.reached(), false);
+  assert.deepEqual(q.lines.filter((line) => /^passed over/.test(line)), []);
 });

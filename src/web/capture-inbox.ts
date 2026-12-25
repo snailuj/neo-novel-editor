@@ -1,6 +1,6 @@
 // The server's inbox as this phone last knew it: which pages there are, newest change first, and
 // the words of the newest ones, kept so a list opens with no reception.
-import type { Remote } from '../store/sync/remote.ts';
+import { SyncOffline, type Remote } from '../store/sync/remote.ts';
 import { PAGE, type Store } from './capture-store.ts';
 
 /** `exact`: the bytes are UTF-8, so the text can be written back unchanged. `from`: the id the capture had on this phone before the server had it. */
@@ -18,6 +18,7 @@ export interface Inbox {
   landed(path: string, page: Kept, version: string): void;
   /** The page as the server has it now; null when it has none. */
   fetch(path: string): Promise<Kept | null>;
+  /** A page the server cannot give is passed over, and stays as it was last known. */
   refresh(step: () => void): Promise<void>;
 }
 
@@ -27,6 +28,16 @@ const AT_ONCE = 4;
 const LONGEST_KEPT = 100_000;
 const CAPTURE = /^inbox\/[^/]+\.html$/;
 
+/** Whether a request that failed did so on its own, with the server there for the others. Any other error is thrown on. */
+export async function answersOthers(remote: Remote, failed: unknown): Promise<boolean> {
+  if (!(failed instanceof SyncOffline)) throw failed;
+  if (failed.whole) return false;
+  try { await remote.state(); return true; } catch (err) {
+    if (!(err instanceof SyncOffline)) throw err;
+    return false;
+  }
+}
+
 interface Index { epoch: string; seq: number; files: [string, string][] }
 
 function decode(bytes: Uint8Array): { html: string; exact: boolean } {
@@ -35,13 +46,16 @@ function decode(bytes: Uint8Array): { html: string; exact: boolean } {
   }
 }
 
-export function createInbox({ remote, store }: { remote: Remote; store: Store }): Inbox {
+export function createInbox({ remote, store, log }: { remote: Remote; store: Store; log(message: string): void }): Inbox {
   let { epoch, seq, files: listed } = store.get<Index>('index') ?? { epoch: '', seq: 0, files: [] };
   /** Path to version, in the order the pages last changed. */
   const files = new Map(listed);
   const pages = new Map<string, Kept>();
   /** How many of this phone's saves of a page have landed, to tell when an answer is older than one. */
   const saves = new Map<string, number>();
+
+  /** Path to the version that could not be had, so each is logged once. */
+  const passed = new Map<string, string | undefined>();
 
   const saveIndex = () => { store.spare('index', { epoch, seq, files: [...files] } satisfies Index); };
 
@@ -77,6 +91,16 @@ export function createInbox({ remote, store }: { remote: Remote; store: Store })
     keep(path, kept);
     if (files.has(path)) files.set(path, got.version);
     return kept;
+  }
+
+  async function fetchOrPass(path: string): Promise<void> {
+    const version = files.get(path);
+    try { await fetchPage(path); } catch (err) {
+      if (!(await answersOthers(remote, err))) throw err;
+      if (passed.has(path) && passed.get(path) === version) return;
+      passed.set(path, version);
+      log(`passed over ${path}: ${(err as Error).message}`);
+    }
   }
 
   /** One page of the change feed; whether there is more to read. */
@@ -118,7 +142,7 @@ export function createInbox({ remote, store }: { remote: Remote; store: Store })
       const wanted = newest().filter((path) => page(path)?.version !== files.get(path));
       const take = async () => {
         for (let path = wanted.shift(); path !== undefined; path = wanted.shift()) {
-          await fetchPage(path);
+          await fetchOrPass(path);
           step();
         }
       };
