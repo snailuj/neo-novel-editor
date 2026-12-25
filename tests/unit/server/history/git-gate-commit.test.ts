@@ -165,6 +165,17 @@ test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now ar
   assert.equal(JSON.stringify([gate.findings(), logged]).includes('Greenheart'), false);
 });
 
+test('Gate-Judges-Regular-Files: of the names it is given, the gate judges none that is a folder or lies beyond a link', async (t) => {
+  const { library, write, gate } = await setup(t);
+  const outside = tempDir(t, 'neo-outside-');
+  writeFileSync(path.join(outside, 'Old.html'), BAD);
+  symlinkSync(outside, path.join(library, 'wiki/link'), 'junction');
+  mkdirSync(path.join(library, 'wiki/Folder.html'));
+  write('wiki/Bad.html', BAD);
+  gate.judge(['wiki/Folder.html', 'wiki/link/Old.html', 'wiki/Bad.html'], false);
+  assert.deepEqual([...new Set(gate.findings().map((f) => f.path))], ['wiki/Bad.html']);
+});
+
 test('a committed folder that is a link now, or a file that is a folder now, is left out with a word said once, the rest is committed, and nothing is read through the link', async (t) => {
   const { library, git, write, gate, logged } = await setup(t);
   write('wiki/deep/Old.html', GOOD);
