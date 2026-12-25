@@ -5,7 +5,7 @@ import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
-import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
+import { booksOf, chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
@@ -696,6 +696,20 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     });
   }
 
+  /**
+   * A book new on the shelves has yet to send its own book.json. That goes first, or another device
+   * with some of its chapters would rebuild one (fs-store.ts rebuildBookMeta). However long it takes:
+   * a shelf that is late loses nothing, and the book's title, author and order would be lost for good.
+   */
+  function waitsForBook(p: string): boolean {
+    if (p !== 'library.json') return false;
+    const unsentBooks = [...journal.pending()].filter(([q, e]) => q !== p && isList(q) && e.op === 'put' && files[q]?.version === null && !held.has(q)).map(([q]) => q);
+    if (!unsentBooks.length) return false;
+    let shelved: string[];
+    try { shelved = booksOf(fs.readFileSync(localPath(root, p))); } catch { return false; } // not readable now: its own turn says so
+    return shelved.some((id) => unsentBooks.includes(`${id}/book.json`));
+  }
+
   function nextJobOnce(tried: Set<string>): Job | null | 'again' {
     // what failed last time goes last, so a few bad files at the front never keep the rest waiting
     const pending = [...journal.pending()];
@@ -704,7 +718,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
       let gaveUp: OpenSave | undefined;
-      if (isList(p) && !journal.openSave(p) && waitsForChapter(p)) continue;
+      if (isList(p) && !journal.openSave(p) && (waitsForBook(p) || waitsForChapter(p))) continue;
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
       const open = journal.openSave(p);
       if (open) {

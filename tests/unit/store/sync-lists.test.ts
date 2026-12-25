@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createSyncedStore } from '../../../src/store/synced-store.ts';
 import { storeErrorCode } from '../../../src/store/types.ts';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { harness } from './support.ts';
 import { device, faulty, type Device, type Faulty } from './sync-support.ts';
@@ -498,7 +498,11 @@ const NOVEL = book(['c3', 'c1', 'c2'], { title: 'The Long Night', author: 'Ada A
 /** A new book as the window makes it, and what the other device's shelf then reads of it. */
 async function newBook(t: Cleanup) {
   const { client } = await startServer(t, tempHoard(t));
-  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  const real = createRemote({ url: client.url, device: 'a' });
+  /** How many more saves `a` can send before its line is cut. */
+  const line = { left: Infinity };
+  const cut: Remote = { ...real, put: async (...x) => { if (line.left <= 0) throw new SyncOffline('the line is cut', { whole: true }); line.left -= 1; return real.put(...x); } };
+  const [a, b] = [faulty(t, client.url, { remote: cut }), faulty(t, client.url)];
   const shelf = (...bookIds: string[]) => json({ shelves: [{ id: 's1', name: 'S', bookIds }] });
   await a.write(LIB, shelf());
   await settle(a, b);
@@ -516,7 +520,7 @@ async function newBook(t: Cleanup) {
       assert.deepEqual({ title, author, chapterOrder }, { title: 'The Long Night', author: 'Ada Author', chapterOrder: ['c3', 'c1', 'c2'] });
     }
   };
-  return { a, b, make, drawShelf, whole };
+  return { a, b, line, make, drawShelf, whole };
 }
 
 test('a new book whose chapter will not go keeps its title and order on both devices', async (t) => {
@@ -528,6 +532,36 @@ test('a new book whose chapter will not go keeps its title and order on both dev
   assert.deepEqual([a.faults, b.read(chapter('c1')), b.read(chapter('c2'))], [[], null, '<p>c2</p>'], 'one chapter failed, another is there');
   await drawShelf();
   await whole();
+});
+
+for (const last of ['the shelf', 'the book\'s own file'] as const) {
+  for (let sent = 0; sent <= 5; sent += 1) {
+    test(`a new book sent with the line cut after ${sent} saves keeps its title and order (${last} saved last)`, async (t) => {
+      const { a, b, line, make, drawShelf, whole } = await newBook(t);
+      await make();
+      if (last === 'the book\'s own file') await a.write(BOOK, `${NOVEL}\n`); // what is saved last goes last
+      line.left = sent;
+      await a.sync.tick();
+      line.left = 0;
+      await b.sync.tick();
+      assert.equal(a.sync.pending().length, 5 - sent, 'that many had gone');
+      await drawShelf();
+      assert.ok(!shelves(b).s1.includes('book-a') || b.read(BOOK) !== null, 'on the shelf there only with its own file');
+      line.left = Infinity;
+      await whole();
+    });
+  }
+}
+
+test('a new book whose own file will not go is on no other shelf until it has, and its chapters go meanwhile', async (t) => {
+  const { a, b, make, drawShelf, whole } = await newBook(t);
+  await make();
+  a.faults.push({ kind: 'drop', call: 'put', path: BOOK, times: 100 });
+  for (let i = 0; i < 5; i += 1) { await a.sync.tick(); await b.sync.tick(); await drawShelf(); }
+  assert.deepEqual([shelves(b).s1, b.read(BOOK), b.read(chapter('c1')), a.sync.pending().sort()], [[], null, '<p>c1</p>', [BOOK, LIB]]);
+  a.faults.length = 0;
+  await whole();
+  assert.deepEqual([shelves(b).s1, a.sync.pending()], [['book-a'], []]);
 });
 
 test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {

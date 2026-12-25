@@ -117,6 +117,11 @@ export function mergeBook(base: Json, first: Json, second: Json): Merged {
 
 /** The chapters a book.json lists, and those it names as taken out. */
 export function chaptersOf(book: Uint8Array): { ids: string[]; removed: string[] } { const b = parse(book); return { ids: idsOf(b), removed: idsOf(b, 'removedChapters') }; }
+/** The books a library.json has on its shelves. */
+export function booksOf(library: Uint8Array): string[] {
+  const l = parse(library);
+  return isObject(l) && Array.isArray(l.shelves) ? l.shelves.flatMap((shelf) => idsOf(shelf, 'bookIds')) : [];
+}
 const idsOf = (v: Json, key = 'chapterOrder'): string[] => { const list = isObject(v) ? v[key] : null; return Array.isArray(list) ? list.filter((c): c is string => typeof c === 'string') : []; };
 
 /** The book.json that lists a chapter file, and the chapter's id; null for any other path. */
