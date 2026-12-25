@@ -198,3 +198,11 @@ test('the first place of a note opened twice is the one that counts', () => {
 test('a name of any length is matched', () => {
   assert.equal(match([row('Tide', [`b${' ab'.repeat(70_000)}`])], 'bbb').length, 1);
 });
+
+test('notes of one title in different folders come in one order, whatever order the rows came in', () => {
+  const list = ['wiki/Ports/Log.html', 'wiki/Log.html', 'lore/Log.html', 'wiki/Ashore/Log.html'].map((id) => ({ ...row('Log', ['Diary']), id }));
+  const wanted = ['lore/Log.html', 'wiki/Ashore/Log.html', 'wiki/Log.html', 'wiki/Ports/Log.html'];
+  for (const rowsIn of [list, list.toReversed()]) {
+    for (const query of ['', 'log', 'diary']) assert.deepEqual(match(rowsIn, query).map((m) => m.row.id), wanted, query);
+  }
+});
