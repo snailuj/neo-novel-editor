@@ -195,24 +195,27 @@ function asShown(run: Run): { text: string; spans: Span[] } {
   return { text: text.endsWith(' ') ? text.slice(0, -1) : text, spans };
 }
 
+/** Where a sentence ends, and where its words are without the space at their ends. */
+interface Sentence { end: number; words: [number, number] }
+
 /** The sentence around each span, and where its words are in it; the spans come in order. */
 function around(text: string, spans: readonly Span[]): { sentence: string; at: [number, number] }[] {
-  if (!spans.length) return [];
-  const starts: number[] = [];
-  const words: [number, number][] = [];
-  for (const { index, segment } of sentences.segment(text)) {
-    starts.push(index);
-    words.push(tight(text, index, index + segment.length));
-  }
-  if (!starts.length) return spans.map(() => ({ sentence: '', at: [0, 0] }));
-  let first = 0;
+  if (!text) return spans.map(() => ({ sentence: '', at: [0, 0] }));
+  const segments = sentences.segment(text);
+  let first: Sentence = { end: 0, words: [0, 0] };
+  let last = first;
+  // `held` when it holds the place: the places come in order, so many links in one sentence look it up once
+  const holding = (i: number, held: Sentence): Sentence => {
+    if (i < held.end) return held;
+    const { index, segment } = segments.containing(i)!;
+    return { end: index + segment.length, words: tight(text, index, index + segment.length) };
+  };
   return spans.map(({ from, to }) => {
-    while (starts[first + 1]! <= from) first++;
-    let last = first;
-    while (starts[last + 1]! < to) last++;
+    first = holding(Math.min(from, text.length - 1), first);
+    last = holding(Math.min(Math.max(from, to - 1), text.length - 1), first.end > last.end ? first : last);
     // the space at a sentence's ends goes, unless the link's own words reach into it
-    const start = Math.min(from, words[first]![0]);
-    return { sentence: text.slice(start, Math.max(to, words[last]![1])), at: [from - start, to - start] };
+    const start = Math.min(from, first.words[0]);
+    return { sentence: text.slice(start, Math.max(to, last.words[1])), at: [from - start, to - start] };
   });
 }
 
