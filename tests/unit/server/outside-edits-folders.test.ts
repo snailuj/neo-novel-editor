@@ -25,6 +25,20 @@ async function served(t: T, h: Hoard, disk: Disk = noLinks(h.repo)) {
   return { tree, lines, since: () => tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null ? 'gone' : 'held']) };
 }
 
+test('of an edit\'s writes, one the list does not serve or a link now leads to does not stand, and only the second is told, as gone', { skip: process.platform === 'win32' }, async (t) => {
+  const h = vault(t);
+  write(h.repo, '_meta/a.html', '<p>a</p>');
+  const { tree, since } = await served(t, h);
+  const [a, b] = [tree.version('inbox/a.html')!, tree.version('lore/b.html')!];
+  const writes = [['inbox/a.html', a], ['lore/b.html', b], ['secret.txt', null], ['_meta/a.html', a]] as const;
+  assert.deepEqual(await tree.standing(writes), ['inbox/a.html', 'lore/b.html'], 'the baseline');
+  rmSync(path.join(h.repo, 'inbox'), { recursive: true });
+  // the same bytes through the link, so only the link tells
+  symlinkSync('_meta', path.join(h.repo, 'inbox'));
+  assert.deepEqual(await tree.standing(writes), ['lore/b.html']);
+  assert.deepEqual(since(), [['inbox/a.html', 'gone']]);
+});
+
 for (const [what, open] of Object.entries({
   'a list': async (t: T) => { const h = vault(t); return { h, at: 'inbox/a.html', tree: (await served(t, h)).tree }; },
   'one folder': async (t: T) => {

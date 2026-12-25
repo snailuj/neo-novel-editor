@@ -168,5 +168,6 @@ export function serveOnly(tree: Tree, folders: Folders, root: string): Tree {
     version: (p) => (folders.serves(p) ? tree.version(p) : null),
     exclusive: (job) => tree.exclusive((held) => job({ rescan: (paths) => held.rescan(served(paths)) })),
     rescan: (paths) => tree.rescan(served(paths)),
+    standing: (writes) => tree.standing([...writes].filter(([p]) => folders.serves(p))),
   };
 }
