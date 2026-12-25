@@ -1,9 +1,9 @@
-// Rule: when the note is changed from outside, the caret stays in its cell for as long as
-// that cell can be told from the others, at the same place in its words, and otherwise leaves
-// the table. It never ends in another cell. The cell on screen is not drawn again under it.
+// Rule: when the note is changed from outside, the caret stays in its cell only where that is
+// certain: its row is the one row in the note with its words, before and after, or no more
+// than one cell's words changed. Then it is at the same place in its words, and the cell on
+// screen is not drawn again under it. Otherwise it leaves the table, and so do the keys.
 
 import { afterEach, describe, expect, it } from './kit.ts';
-import { align } from '../../../src/note-editor/keep-place.ts';
 import { cellWithCaret, inCell, mount, pressOn, select, tableCell, type } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -28,7 +28,10 @@ const CHANGES: [string, string][] = [
   ['the row below taken out', note(table(HEAD, MON, TUE))],
   ['every other row changed', note(table(HEAD, ['Monday', '05:12', '11:22'], TUE, ['Wednesday', '', '']))],
   ['another cell of its row changed', note(table(HEAD, MON, ['Tuesday', '05:58', '12|:08'], WED))],
-  ['the name of its row changed', note(table(HEAD, MON, ['Tues', '05:58', '12|:08'], WED))],
+  ['the name of its row changed', note(table(HEAD, MON, ['Tues', '', '12|:08'], WED))],
+  ['the name of its row and another cell of it changed', note(table(HEAD, MON, ['Tues', '05:58', '12:08'], WED), 'Above.', '|Below.')],
+  ['its own words changed and a row put in', note(table(HEAD, MON, ['Moonday', '1', '2'], ['Tuesday', '', '12:09'], WED), 'Above.', '|Below.')],
+  ['two columns swapped', note(table(['Day', 'Low', 'High'], ['Monday', '11:20', '05:10'], ['Tuesday', '12|:08', ''], ['Wednesday', '12:58', '06:47']))],
   ['the text on both sides changed', note(table(HEAD, MON, TUE, WED), 'Over it.', 'Under it.')],
   ['words added behind the caret in its cell', note(table(HEAD, MON, ['Tuesday', '', '12|:08 or so'], WED))],
   ['words added before the caret in its cell', note(table(HEAD, MON, ['Tuesday', '', 'at 12|:08'], WED))],
@@ -79,6 +82,61 @@ describe('a change from outside, with the caret in a cell', () => {
     });
   }
 
+  const plain = (...rows: string[][]) => `<table>\n${rows.map((r) => row(...r)).join('\n')}\n</table>`;
+  const list = (...rows: string[]) => plain(...rows.map((r) => [r]));
+  const TWO = ['Day', 'High'];
+  const [W, W2] = [table(TWO, ['Monday', '1|'], ['Tuesday', '2']), table(TWO, ['Monday', '8'], ['Tuesday', '9'])];
+  const bare = (text: string) => text.replace('|', '');
+  const link = (page: string) => `<a href="${page}.html">Keeper</a>`;
+
+  // each note as it was, with the caret's cell and place marked, and as the other hand leaves it
+  const ALIKE: [string, string, string][] = [
+    ['a table with the same headings put above', W, `${W2}\n<p>x</p>\n${W}`],
+    ['the same table put above', W, `${bare(W)}\n<p>x</p>\n${bare(W)}`],
+    ['the first of two tables with the same headings taken out', `${W}\n<p>x</p>\n${W2}`, W2],
+    ['the second of two tables with the same headings taken out', `${W}\n<p>x</p>\n${W2}`, W],
+    ['the first of two tables alike taken out', `${W}\n<p>x</p>\n${bare(W)}`, bare(W)],
+    ['two tables with the same headings swapped', `${W}\n<p>x</p>\n${W2}`, `${W2}\n<p>x</p>\n${W}`],
+    ['a list with a row put in above and one taken out below', list('buy rope|', 'oil bell', 'ring tide', 'sweep'), list('wake keeper', 'buy rope|', 'oil bell', 'ring tide')],
+    ['two rows of a list swapped', list('buy rope|', 'oil bell', 'ring tide'), list('oil bell', 'buy rope|', 'ring tide')],
+    ['a list\'s own row written over', list('buy rope|', 'oil bell'), list('wake keeper', 'oil bell')],
+    ['two rows with one name swapped', table(TWO, ['Monday', '1|'], ['Monday', '2'], ['Tuesday', '3']), table(TWO, ['Monday', '2'], ['Monday', '1|'], ['Tuesday', '3'])],
+    ['with no headings, the first two rows swapped', plain(['yes', 'no'], ['no|', 'yes'], ['gull', 'tern']), plain(['no|', 'yes'], ['yes', 'no'], ['gull', 'tern'])],
+    ['with no headings, a row put in above', plain(['yes', 'no'], ['gull|', 'tern']), plain(['no', 'yes'], ['yes', 'no'], ['gull|', 'tern'])],
+    ['its row put in a second time', plain(['yes', 'no'], ['gull|', 'tern']), plain(['yes', 'no'], ['gull', 'tern'], ['gull', 'tern'])],
+    ['the first of two rows alike taken out', plain(['gull|', 'tern'], ['gull', 'tern'], ['yes', 'no']), plain(['gull', 'tern'], ['yes', 'no'])],
+    ['of rows alike, words changed in another', plain(['gull', 'tern'], ['gull|', 'tern'], ['yes', 'no']), plain(['gull', 'skua'], ['gull|', 'tern'], ['yes', 'no'])],
+    ['an empty row filled in and an empty one put under it', plain(['gull', 'tern'], ['|', '']), plain(['gull', 'tern'], ['skua', 'auk'], ['', ''])],
+    ['an empty row left as it was', plain(['gull', 'tern'], ['|', '']), plain(['gull', 'terns'], ['|', ''])],
+    ['a name put to its empty cell', plain(['gull', 'tern'], ['', '|']), plain(['gull', 'tern'], ['skua', ''])],
+    ['two rows that read alike but for where they link swapped', plain([link('a'), '1|'], [link('b'), '1']), plain([link('b'), '1'], [link('a'), '1|'])],
+    ['words put in at the caret', plain(['gull', 'tern|']), plain(['gull', 'tern| and auk'])],
+  ];
+  for (const [name, was, marked] of ALIKE) {
+    it(`${name}: the caret is in the same cell or in none`, () => {
+      const [before, now] = [note(bare(was)), note(marked)];
+      const editor = mount(before);
+      select(editor, note(was).indexOf('|'));
+      expect(cellWithCaret(editor)).not.toBe(null);
+      editor.update(bare(now));
+      expect(editor.getDoc()).toBe(bare(now));
+      const stays = now.includes('|');
+      expect(cellWithCaret(editor) !== null).toBe(stays);
+      type(stays ? inCell(editor) : editor, 'X');
+      if (stays) expect(editor.getDoc()).toBe(now.replace('|', 'X'));
+      // the letter is at the start of a paragraph under a table
+      else expect(editor.getDoc().replace(/(<\/table>\n<p>)X/, '$1')).toBe(now);
+      expect(editor.getDoc()).not.toBe(bare(now));
+    });
+  }
+
+  it('leaves the caret in no table where a note is nothing but tables', () => {
+    const editor = mount(plain(['gull', 'tern']));
+    pressOn(tableCell(editor, 0, 0));
+    editor.update(`${plain(['skua', '1'])}\n${plain(['auk', '2'])}`);
+    expect(cellWithCaret(editor)).toBe(null);
+  });
+
   it('of two rows alike but for the caret\'s cell, keeps to its own or leaves', () => {
     const twins = [['Monday', '1'], ['Monday', '2'], ['Monday', '3']];
     for (const [caret, gone] of [[1, 0], [1, 2], [2, 0], [0, 1], [1, 1]] as const) {
@@ -98,7 +156,7 @@ describe('a change from outside, with the caret in a cell', () => {
     expect(cellWithCaret(editor)).toBe(null);
   });
 
-  it('tells rows with the same first cell apart by the rest of their words', () => {
+  it('tells rows with the same first cell apart by the rest of their words, wherever they go', () => {
     const rows = [['', 'gull', '1'], ['', 'tern', '2'], ['', 'skua', '3']];
     const editor = mount(note(table(['', 'Bird', 'Seen'], ...rows)));
     pressOn(tableCell(editor, 2, 2));
@@ -116,12 +174,4 @@ describe('a change from outside, with the caret in a cell', () => {
     type(editor, 'X');
     expect(editor.getDoc()).toContain('<p>BelXow.</p>');
   });
-});
-
-it('finds where a name went only when that is certain', () => {
-  const cases: [string, string, number, number | null][] = [
-    ['abc', 'abc', 1, 1], ['abc', 'xabc', 1, 2], ['abc', 'bc', 1, 0], ['abc', 'ac', 1, null], ['abc', 'cba', 1, 1], ['abcd', 'badc', 0, 1],
-    ['abc', 'axc', 1, null], ['aba', 'a', 1, null], ['abcab', 'xbybz', 1, null], ['aa', 'aaa', 1, 1],
-  ];
-  for (const [was, now, i, to] of cases) expect([was, now, i, align([...was], [...now], i)]).toEqual([was, now, i, to]);
 });
