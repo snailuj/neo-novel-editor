@@ -674,3 +674,45 @@ for (const kind of ['lost', 'drop'] as const) {
     assert.deepEqual(clashed(a, b), []);
   });
 }
+
+// Rule: what is written after a save with no answer goes on top of that save, whether it landed or not
+// and whether the device stopped in between: the save is never taken for the other device's change.
+const REWRITES: { name: string; before: object[]; sent: object[]; after: object[]; there?: Partial<ReturnType<typeof comment>>; want: object[] }[] = [
+  { name: 'words added to a new comment', before: [], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names')] },
+  { name: 'words added to an old comment', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names')] },
+  { name: 'an old comment put back as it was', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'boat')], want: [comment('n1', 'boat')] },
+  { name: 'an old comment rewritten, then closed', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [], want: [] },
+  {
+    name: 'words added to a comment the other device moved meanwhile', there: { chapterId: 'c2' },
+    before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names', 'c2')],
+  },
+];
+const ENDINGS = [COMMENTS, DARLINGS].flatMap((file) => (['lost', 'drop'] as const).flatMap((kind) => [false, true].map((stopped) => ({ file, kind, stopped }))));
+for (const { file, kind, stopped } of ENDINGS) {
+  for (const { name, before, sent, after, there, want } of REWRITES) {
+    test(`${path.basename(file)}, ${kind === 'lost' ? 'answer lost' : 'save lost'}${stopped ? ', then a restart' : ''}: ${name}`, async (t) => {
+      const { client } = await startServer(t, tempHoard(t));
+      const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+      const old = comment('s1');
+      await a.write(file, json([old, ...before]));
+      await settle(a, b);
+      await a.write(file, json([old, ...sent]));
+      a.faults.push({ kind, call: 'put', path: file, times: 9 });
+      await a.sync.tick();
+      a.faults.length = 0;
+      await b.sync.tick();
+      const onB = JSON.parse(b.read(file)!) as { id: string }[];
+      assert.equal(onB.length, 1 + (kind === 'lost' ? sent : before).length, 'the save landed, or did not, as meant');
+      const from = comment('b1');
+      await b.write(file, json([...onB.map((e) => (e.id === 'n1' ? { ...e, ...there } : e)), from]));
+      await b.sync.tick();
+      await a.write(file, json([old, ...after]));
+      if (stopped) a.crash();
+      await settle(a, b);
+      assert.equal(a.read(file), b.read(file));
+      const byId = (list: object[]) => [...list as { id: string }[]].sort((x, y) => (x.id < y.id ? -1 : 1));
+      assert.deepEqual(byId(JSON.parse(a.read(file)!)), byId([old, from, ...want]));
+      assert.deepEqual([...a.clashes(), ...b.clashes()], []);
+    });
+  }
+}
