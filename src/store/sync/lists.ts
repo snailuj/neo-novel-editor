@@ -39,6 +39,9 @@ export function mergeList(base: Uint8Array | null, server: Uint8Array, local: Ui
   const [s, l] = [parse(server), parse(local)];
   if (!isObject(s) || !isObject(l)) return null;
   let b = base === null ? {} : parse(base);
+  // one side was rebuilt on a device the book's own had not reached (fs-store.ts): of that one only what was changed since counts
+  const mark = isObject(s.rebuilt) ? s.rebuilt : l.rebuilt;
+  if (base === null && isObject(mark) && !(s.rebuilt && l.rebuilt)) b = { ...mark, rebuilt: mark };
   let doubted: string[] = [];
   const [inS, inL, inSent] = [idsOf(s), idsOf(l), sent && idsOf(parse(sent))];
   if (inSent && isObject(b)) {

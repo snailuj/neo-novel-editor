@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createSyncedStore } from '../../../src/store/synced-store.ts';
 import { storeErrorCode } from '../../../src/store/types.ts';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { harness } from './support.ts';
 import { device, faulty, type Device, type Faulty } from './sync-support.ts';
@@ -492,13 +492,17 @@ test('a chapter taken out again before it was sent holds its list back no longer
   assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1'], null, []]);
 });
 
-// Rule: a book is never on another device's shelf with chapters and no book.json: that device would rebuild
-// one from the files (fs-store.ts rebuildBookMeta), with no title, author or order, and send it first.
+// Rule: a book's title, author and order are those its writer gave it. A device that has its chapters and no book.json
+// rebuilds one from the files (fs-store.ts rebuildBookMeta), and that one gives way when the real one comes.
 const NOVEL = book(['c3', 'c1', 'c2'], { title: 'The Long Night', author: 'Ada Author' });
 /** A new book as the window makes it, and what the other device's shelf then reads of it. */
 async function newBook(t: Cleanup) {
   const { client } = await startServer(t, tempHoard(t));
-  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  const real = createRemote({ url: client.url, device: 'a' });
+  /** How many more saves `a` can send before its line is cut. */
+  const line = { left: Infinity };
+  const cut: Remote = { ...real, put: async (...x) => { if (line.left <= 0) throw new SyncOffline('the line is cut', { whole: true }); line.left -= 1; return real.put(...x); } };
+  const [a, b] = [faulty(t, client.url, { remote: cut }), faulty(t, client.url)];
   const shelf = (...bookIds: string[]) => json({ shelves: [{ id: 's1', name: 'S', bookIds }] });
   await a.write(LIB, shelf());
   await settle(a, b);
@@ -516,7 +520,7 @@ async function newBook(t: Cleanup) {
       assert.deepEqual({ title, author, chapterOrder }, { title: 'The Long Night', author: 'Ada Author', chapterOrder: ['c3', 'c1', 'c2'] });
     }
   };
-  return { a, b, make, drawShelf, whole };
+  return { a, b, line, make, drawShelf, whole };
 }
 
 test('a new book whose chapter will not go keeps its title and order on both devices', async (t) => {
@@ -528,6 +532,67 @@ test('a new book whose chapter will not go keeps its title and order on both dev
   assert.deepEqual([a.faults, b.read(chapter('c1')), b.read(chapter('c2'))], [[], null, '<p>c2</p>'], 'one chapter failed, another is there');
   await drawShelf();
   await whole();
+});
+
+for (const last of ['the shelf', 'the book\'s own file'] as const) {
+  for (let sent = 0; sent <= 5; sent += 1) {
+    test(`a new book sent with the line cut after ${sent} saves keeps its title and order (${last} saved last)`, async (t) => {
+      const { a, b, line, make, drawShelf, whole } = await newBook(t);
+      await make();
+      if (last === 'the book\'s own file') await a.write(BOOK, `${NOVEL}\n`); // what is saved last goes last
+      line.left = sent;
+      await a.sync.tick();
+      line.left = 0;
+      await b.sync.tick();
+      assert.equal(a.sync.pending().length, 5 - sent, 'that many had gone');
+      await drawShelf();
+      line.left = Infinity;
+      await whole();
+    });
+  }
+}
+
+for (const first of ['the rebuilt one', 'the real one'] as const) {
+  test(`a new book whose own file is slow to go is on the other shelf meanwhile, and what is changed there stays: ${first} reaches the server first`, async (t) => {
+    const { a, b, make, drawShelf } = await newBook(t);
+    await make();
+    a.faults.push({ kind: 'drop', call: 'put', path: BOOK, times: 100 });
+    for (let i = 0; i < 2; i += 1) await a.sync.tick();
+    await b.sync.pull();
+    await drawShelf();
+    assert.deepEqual([shelves(b).s1, JSON.parse(b.read(BOOK)!).title, a.sync.pending()], [['book-a'], 'Untitled', [BOOK]], 'nothing else waits for it');
+    if (first === 'the rebuilt one') await b.sync.tick();
+    await b.write(chapter('c4'), '<p>c4</p>');
+    await b.write(BOOK, json({ ...JSON.parse(b.read(BOOK)!), blurb: 'of b', chapterOrder: ['c1', 'c2', 'c3', 'c4'] }));
+    a.faults.length = 0;
+    if (first === 'the rebuilt one') await settle(b, a); else await settle(a, b);
+    for (const d of [a, b]) {
+      const { title, author, blurb, chapterOrder, rebuilt } = JSON.parse(d.read(BOOK)!);
+      assert.deepEqual({ title, author, blurb, rebuilt }, { title: 'The Long Night', author: 'Ada Author', blurb: 'of b', rebuilt: undefined });
+      assert.deepEqual([[...chapterOrder].sort(), chapterOrder.filter((c: string) => c !== 'c4')], [['c1', 'c2', 'c3', 'c4'], ['c3', 'c1', 'c2']]);
+    }
+    assert.deepEqual([a.sync.pending(), b.sync.pending(), a.clashes(), b.clashes()], [[], [], [], []]);
+  });
+}
+
+test('a new device that connects while one book\'s own file will not go changes no name on the shelves', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  const lib = json({ authorName: 'Ada Author', pageTheme: 'day', shelves: [{ id: 's1', name: 'My Novels', bookIds: ['book-a'] }] });
+  await a.write(LIB, lib); await a.write(BOOK, NOVEL);
+  for (const c of ['c3', 'c1', 'c2']) await a.write(chapter(c), `<p>${c}</p>`);
+  a.faults.push({ kind: 'drop', call: 'put', path: BOOK, times: 100 });
+  await a.sync.tick();
+  await b.sync.tick();
+  const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+  await store.readLibrary(); // makes one where there is none
+  await store.readBookMeta('book-a');
+  a.faults.length = 0;
+  await settle(b, a);
+  for (const d of [a, b]) {
+    const { authorName, pageTheme, shelves: [{ name }] } = JSON.parse(d.read(LIB)!);
+    assert.deepEqual([authorName, pageTheme, name, JSON.parse(d.read(BOOK)!).title], ['Ada Author', 'day', 'My Novels', 'The Long Night']);
+  }
 });
 
 test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
