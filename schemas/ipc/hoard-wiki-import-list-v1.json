@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Import List on the server, version 1. list is the import list itself, its name and its text; the server reads the pages it names from its own checkout that from names, hoard (the server's clone) or old-vault. Without apply, or with apply false, the answer says what would come in and nothing is written; with apply true the import runs as a job.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["list", "from"],
+  "properties": {
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "text"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "text": { "type": "string", "maxLength": 5000000 }
+      }
+    },
+    "from": { "enum": ["hoard", "old-vault"] },
+    "apply": { "type": "boolean" }
+  }
+}
