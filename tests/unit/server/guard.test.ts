@@ -1,12 +1,13 @@
 // Rule: a request is answered only when it is addressed to this server by a name of its own
 // and was not sent by a page of another origin; a refused request changes nothing.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:net';
 import path from 'node:path';
 import { request } from 'node:http';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { refusal, type GuardOptions } from '../../../server/guard.ts';
 import { tempHoard } from './hoard.ts';
 import { clientAt, launch, startServer } from './support.ts';
@@ -14,17 +15,22 @@ import { clientAt, launch, startServer } from './support.ts';
 type Headers = Record<string, string>;
 type Case = [note: string, expected: string | null, headers: Headers, extra?: { method?: string; toPage?: boolean } & GuardOptions];
 
-function decide([, , headers, { method = 'GET', ...options } = {}]: Case): string | null {
-  const out = refusal(method, headers, options);
+/** `names`: what the server goes by in every case that does not say otherwise. */
+function decide([, , headers, { method = 'GET', ...options } = {}]: Case, names: GuardOptions): string | null {
+  const out = refusal(method, headers, { ...names, ...options });
   return out && `${out.status} ${out.code}`;
 }
 
-const table = (cases: Case[]) => () => {
-  assert.deepEqual(cases.map((c) => [c[0], decide(c)]), cases.map((c) => [c[0], c[1]]));
+const table = (cases: Case[], names: GuardOptions = {}) => () => {
+  assert.deepEqual(cases.map((c) => [c[0], decide(c, names)]), cases.map((c) => [c[0], c[1]]));
 };
 
 const HOST = '421 foreign_host';
 const ORIGIN = '403 foreign_origin';
+const TAILNET = 'argos.tail1234.ts.net';
+/** A computer called argos, as its system may give the name: capitals and a domain. */
+const ARGOS = { hostName: 'Argos.home.example' };
+const GIVEN = { ...ARGOS, allowHosts: [TAILNET] };
 
 test('the Host must be an address or a name that is this server\'s own', table([
   ['IPv4', null, { host: '100.64.0.5:8417' }], ['not an IPv4 address', HOST, { host: '999.64.0.5:8417' }],
@@ -32,15 +38,21 @@ test('the Host must be an address or a name that is this server\'s own', table([
   ['IPv6', null, { host: '[fd7a:115c::1]:8417' }], ['IPv6 without brackets', HOST, { host: 'fd7a:115c::1' }],
   ['IPv6 loopback', null, { host: '[::1]' }], ['not IPv6 in brackets', HOST, { host: '[cafe]' }],
   ['localhost', null, { host: 'LocalHost:8417' }], ['under another domain', HOST, { host: 'localhost.evil.example' }],
-  ['a name with no dot', null, { host: 'argos:8417' }], ['the same with a domain', HOST, { host: 'argos.example:8417' }],
-  ['a tailnet name', null, { host: 'Argos.Tail1234.TS.net:8417' }], ['ts.net inside a name', HOST, { host: 'argos.ts.net.evil.example' }],
-  ['a tailnet name, no port', null, { host: 'argos.ts.net' }], ['a look-alike of ts.net', HOST, { host: 'evil-ts.net' }],
+  ['the computer\'s name', null, { host: 'ARGOS:8417' }, ARGOS], ['another bare name', HOST, { host: 'router:8417' }, ARGOS],
+  ['a bare name, the computer\'s not told', HOST, { host: 'argos:8417' }], ['the computer\'s name, part of it', HOST, { host: 'argo' }, ARGOS],
+  ['the computer\'s name under a domain', HOST, { host: 'argos.example:8417' }, ARGOS], ['its whole name, which has dots', HOST, { host: 'argos.home.example' }, ARGOS],
+  ['a trailing dot', HOST, { host: 'argos.:8417' }, ARGOS], ['localhost with a trailing dot', HOST, { host: 'localhost.' }],
+  ['a tailnet name given', null, { host: 'Argos.Tail1234.TS.net:8417' }, GIVEN], ['a tailnet name, not given', HOST, { host: TAILNET }, ARGOS],
+  ['another machine of the tailnet', HOST, { host: 'other.tail1234.ts.net' }, GIVEN], ['the same machine name in another tailnet', HOST, { host: 'argos.tail9999.ts.net' }, GIVEN],
+  ['the given name with a trailing dot', HOST, { host: `${TAILNET}.` }, GIVEN], ['any other ts.net name', HOST, { host: 'argos.ts.net' }, ARGOS],
+  ['ts.net inside a name', HOST, { host: 'argos.ts.net.evil.example' }, GIVEN], ['a look-alike of ts.net', HOST, { host: 'evil-ts.net' }, GIVEN],
+  ['a bare bind host', null, { host: 'Shelf:8417' }, { bindHost: 'shelf' }],
   ['the bind host', null, { host: 'Books.Home.Example:8417' }, { bindHost: 'books.HOME.example' }], ['another beside the bind host', HOST, { host: 'other.home.example' }, { bindHost: 'books.home.example' }],
   ['an allowed name', null, { host: 'Books.Example.Org:8417' }, { allowHosts: ['one.example', 'books.example.org'] }],
   ['a name under an allowed one', HOST, { host: 'x.books.example.org' }, { allowHosts: ['books.example.org'] }],
   ['no Host', HOST, {}], ['an empty Host', HOST, { host: '' }],
-  ['a port that is no number', HOST, { host: 'argos:x' }], ['user info in the Host', HOST, { host: 'argos@evil' }],
-  ['a path in the Host', HOST, { host: 'argos/x' }],
+  ['a port that is no number', HOST, { host: 'argos:x' }, ARGOS], ['user info in the Host', HOST, { host: 'argos@evil' }, ARGOS],
+  ['a path in the Host', HOST, { host: 'argos/x' }, ARGOS],
 ]));
 
 const at = (origin: string, host = 'argos:8417'): Headers => ({ host, origin });
@@ -59,7 +71,7 @@ test('an Origin, when sent, must be http or https on the same host and port as t
   ['two origins', ORIGIN, at('http://argos:8417, http://evil.example')],
   ['a navigation does not excuse a foreign Origin', ORIGIN, { ...at('http://evil.example'), 'sec-fetch-mode': 'navigate' }, { toPage: true }],
   ['a good Origin does not excuse a foreign Host', HOST, at('http://evil.example', 'evil.example')],
-]));
+], { ...ARGOS, allowHosts: ['argos.tail1.ts.net'] }));
 
 const fetched = (site: string, mode?: string, dest?: string): Headers => ({
   host: 'argos:8417', 'sec-fetch-site': site, ...(mode ? { 'sec-fetch-mode': mode } : {}), ...(dest ? { 'sec-fetch-dest': dest } : {}),
@@ -75,7 +87,7 @@ test('with no Origin, a browser\'s word that another site asked is refused, exce
   ['a script\'s request to a page', ORIGIN, fetched('cross-site', 'no-cors'), { toPage: true }],
   ['a form sent to a page', ORIGIN, link, { toPage: true, method: 'POST' }], ['a HEAD dressed as a link', ORIGIN, link, { toPage: true, method: 'HEAD' }],
   ['a page framed by another site', ORIGIN, fetched('cross-site', 'navigate', 'iframe'), { toPage: true }],
-]));
+], ARGOS));
 
 /** A request with no Host at all, which only HTTP/1.0 lets through Node. */
 function bare(port: number, line: string): Promise<string> {
@@ -113,6 +125,8 @@ test('through the server a refused request changes nothing, and the same request
   assert.equal(existsSync(path.join(h.repo, 'library', 'b.html')), false);
   const warned = lines.find((l) => l.msg === 'request.refused');
   assert.deepEqual([warned?.level, warned?.code, warned?.host, warned?.origin], ['warn', 'foreign_origin', here, 'http://evil.example']);
+  // the refused name is there to be copied into --allow-host
+  assert.equal(lines.find((l) => l.msg === 'request.refused' && l.code === 'foreign_host')?.host, 'evil.example');
 
   assert.equal((await move({ Origin: `http://${here}` })).status, 200);
   assert.equal(tree.currentSeq(), before + 1);
@@ -125,10 +139,26 @@ function statusAs(port: number, host: string): Promise<number | undefined> {
   });
 }
 
-test('the started server answers to the names it was given, and to no other of the kind', async (t) => {
+/** Loaded before main.ts, so the computer is called what the test says, whichever one runs it. */
+const CALLED = (name: string) => `
+import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+os.hostname = () => ${JSON.stringify(name)};
+syncBuiltinESMExports();
+`;
+
+test('the started server answers to its computer\'s name and the names it was given, and to no other of the kind', async (t) => {
   const h = tempHoard(t);
-  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', 'books.example.org']);
-  assert.deepEqual([await statusAs(port, 'books.example.org'), await statusAs(port, 'other.example.org')], [200, 421]);
+  const preload = path.join(h.root, 'preload.mjs');
+  writeFileSync(preload, CALLED('Quill-Box.lan.example'));
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', 'books.example.org', '--allow-host', TAILNET], ['--import', pathToFileURL(preload).href]);
+  const expected: [string, number][] = [
+    ['quill-box', 200], [`QUILL-BOX:${port}`, 200], ['books.example.org', 200], [TAILNET, 200],
+    ['other-box', 421], ['quill-box.', 421], ['quill-box.lan.example', 421], ['other.example.org', 421], ['other.tail1234.ts.net', 421],
+  ];
+  const answered: [string, number | undefined][] = [];
+  for (const [host] of expected) answered.push([host, await statusAs(port, host)]);
+  assert.deepEqual(answered, expected);
 });
 
 test('on the started server an op or a job is asked for only by the page itself: anything else is refused before the op runs', async (t) => {
@@ -170,8 +200,8 @@ test('on the started server an op or a job is asked for only by the page itself:
 });
 
 // Rule: behind `tailscale serve`, which hands on plain http with the tailnet's name as Host and the
-// page's https origin, the page's own requests are answered and another origin's are not.
-const TAILNET = 'argos.tail1234.ts.net';
+// page's https origin, the page's own requests are answered, once the server was given that name,
+// and another origin's are not.
 
 /** What the proxy adds. None of it is the guard's to believe. */
 const served = (more: Headers = {}): Headers => ({
@@ -190,11 +220,12 @@ test('through tailscale serve the guard lets the page\'s own requests by, and re
   ['another tailnet\'s page', ORIGIN, served({ origin: 'https://argos.tail9999.ts.net', 'sec-fetch-site': 'cross-site' }), { method: 'POST' }],
   ['http on another port', ORIGIN, served({ origin: `http://${TAILNET}:8417`, 'sec-fetch-site': 'same-site' }), { method: 'PUT' }],
   ['a neighbour\'s script, with no Origin', ORIGIN, served({ 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'no-cors' })],
-]));
+  ['its own PUT to a server not given the name', HOST, served(own), { method: 'PUT', allowHosts: [] }],
+], GIVEN));
 
 test('through the server in that shape the page reads, writes, moves and logs, and another origin changes nothing', async (t) => {
   const h = tempHoard(t);
-  const { tree, client, lines } = await startServer(t, h);
+  const { tree, client, lines } = await startServer(t, h, { guard: { allowHosts: [TAILNET] } });
   const call = (method: string, url: string, headers: Headers, body?: string) => client.call(method, url, { headers, body });
   const json = { 'Content-Type': 'application/json' };
 

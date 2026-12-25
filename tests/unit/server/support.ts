@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import type { GuardOptions } from '../../../server/guard.ts';
 import { openHoardTools, type HoardTools, type HoardToolsOptions } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
 import { openWeb } from '../../../server/web.ts';
@@ -61,7 +62,7 @@ export function clientAt(port: number, device = 'test-device'): Client {
 
 export const clientFor = (server: Server, device?: string): Client => clientAt((server.address() as AddressInfo).port, device);
 
-export interface StartOptions { bodyLimit?: number; web?: string; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log' | 'serves'> & Partial<Pick<HoardToolsOptions, 'serves'>> }
+export interface StartOptions { bodyLimit?: number; web?: string; guard?: GuardOptions; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log' | 'serves'> & Partial<Pick<HoardToolsOptions, 'serves'>> }
 
 /** `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. `web` is a built page folder. */
 export async function startServer(t: Cleanup, hoard: Hoard, options: StartOptions = {}): Promise<{ tree: Tree; client: Client; server: Server; lines: LogLine[]; tools?: HoardTools }> {
@@ -69,7 +70,7 @@ export async function startServer(t: Cleanup, hoard: Hoard, options: StartOption
   const log = (level: string, msg: string, data?: Record<string, unknown>) => { lines.push({ level, msg, ...data }); };
   const tools = options.hoardTools ? await openHoardTools({ repo: hoard.repo, state: hoard.state, log, serves: () => true, ...options.hoardTools }) : undefined;
   const web = options.web === undefined ? undefined : await openWeb(options.web, log);
-  const server = createServer(tree, { log, bodyLimit: options.bodyLimit, hoard: tools, web });
+  const server = createServer(tree, { log, bodyLimit: options.bodyLimit, hoard: tools, web, guard: options.guard });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tools?.close(); await tree.close(); });
   return { tree, client: clientFor(server), server, lines, tools };
@@ -80,9 +81,9 @@ const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 /** The server does not start without an identity for the librarian. */
 export const LIBRARIAN_ARGS = ['--librarian', `${LIBRARIAN.name} <${LIBRARIAN.email}>`];
 
-/** The real entry point on a free loopback port; resolves with its port once it listens. */
-export function launch(t: Cleanup, args: string[]): Promise<number> {
-  const child = spawn(process.execPath, [MAIN, '--port', '0', ...LIBRARIAN_ARGS, ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+/** The real entry point on a free loopback port; resolves with its port once it listens. `nodeArgs` go to Node itself. */
+export function launch(t: Cleanup, args: string[], nodeArgs: string[] = []): Promise<number> {
+  const child = spawn(process.execPath, [...nodeArgs, MAIN, '--port', '0', ...LIBRARIAN_ARGS, ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { child.kill('SIGKILL'); });
   let out = '';
   return new Promise((resolve, reject) => {

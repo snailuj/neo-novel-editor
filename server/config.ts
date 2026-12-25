@@ -29,7 +29,7 @@ export interface Config {
   embedDevice: string;
   /** The built phone page's folder. */
   web: string;
-  /** Names the server answers to besides those that are its own by their shape. */
+  /** Names the server answers to besides addresses, localhost, the computer's own name and the host it binds. */
   allowHosts: string[];
 }
 

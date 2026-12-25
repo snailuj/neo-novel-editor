@@ -1,5 +1,6 @@
 // Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address> --librarian "Name <email>"`.
 import { realpath } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { parseConfig } from './config.ts';
 import { servesFile } from './folders.ts';
@@ -27,7 +28,7 @@ async function main(): Promise<void> {
     embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
   });
   const web = await openWeb(config.web, log);
-  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate, history: library.history, web, guard: { bindHost: config.host, allowHosts: config.allowHosts } });
+  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate, history: library.history, web, guard: { hostName: hostname(), bindHost: config.host, allowHosts: config.allowHosts } });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
