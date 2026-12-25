@@ -37,7 +37,7 @@ interface FileState {
   version: string | null;
   /** Blob id of the local bytes; null when the file is gone here, '' when it changed and could not be read. */
   hash: string | null;
-  /** size:mtime:inode of the local file when `hash` was taken, so an unchanged file is not read. */
+  /** size:mtime:ctime:inode of the local file when `hash` was taken, so an unchanged file is not read. */
   stamp: string;
   /** A server seq at which it had `version`, when newer than the last pull's; -1 when a crash lost it. */
   seq?: number;
@@ -202,9 +202,17 @@ export interface SyncOptions {
   platform?: string;
 }
 
+const CLOCK_STEP_MS = 2000;
+const FRESH = '~';
 // ctime as well as mtime: an edit can keep the size and set the modified time back, but
 // changing the bytes or the times always moves the change time
-const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
+const stampOf = (st: fs.BigIntStats) => {
+  // A disk's clock moves in steps (up to 16 ms on Windows, 2 s on FAT). A file changed this lately can change
+  // again, at the same length, with the same times, so its stamp is marked and the next scan reads it.
+  const age = Date.now() - Number(st.ctimeNs / 1_000_000n);
+  return `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}${Math.abs(age) < CLOCK_STEP_MS ? FRESH : ''}`;
+};
+const sameTimes = (a: string, b: string) => a.replace(FRESH, '') === b.replace(FRESH, '');
 
 export function createSync({ root, log, remote: initialRemote = null, saveDelayMs = 2000, nudgeDelayMs = 1000, platform = process.platform, now = Date.now }: SyncOptions): Sync {
   const dir = path.join(root, SYNC_DIR);
@@ -314,15 +322,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return true;
     }
     const stamp = stampOf(st);
-    if (known && known.hash !== null && known.stamp === stamp) return true;
+    if (known && known.hash !== null && known.stamp === stamp && !stamp.endsWith(FRESH)) return true;
     let bytes: Buffer;
     try { bytes = fs.readFileSync(file); } catch (err) {
+      if (known && known.hash !== null && sameTimes(known.stamp, stamp)) return true;
       // not readable now (locked, busy, or gone since the stat): left as the index knows it, so the next scan looks again
       trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
       return false;
     }
     const hash = blobId(bytes);
-    if (known && known.hash === hash) { known.stamp = stamp; dirty(); return true; }
+    if (known && known.hash === hash) { if (known.stamp !== stamp) { known.stamp = stamp; dirty(); } return true; }
     // a chapter written again after its file went (its page was still open): someone wants it
     if ((known?.hash ?? null) === null && !journal.latest(p) && takenOff(p)) outlived(p, REWRITTEN);
     journal.append('put', p, known?.version ?? null);
