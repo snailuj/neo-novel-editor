@@ -33,7 +33,7 @@ export function toldError(err: unknown): string {
   if (err instanceof Discreet) return err.told;
   if (err instanceof GitError) {
     const why = GIT_SAYS.exec(err.stderr)?.[0] ?? (err.kind === 'timeout' ? 'it did not answer in time' : undefined);
-    return `git ${err.args.find((arg) => /^[a-z]/.test(arg)) ?? ''} failed${why ? ` (${why})` : ''}; the server's log has its words`;
+    return `git ${err.args.find((arg) => /^[a-z][a-z-]*$/.test(arg)) ?? ''} failed${why ? ` (${why})` : ''}; the server's log has its words`;
   }
   const { syscall, code } = (err ?? {}) as NodeJS.ErrnoException;
   if (syscall) return `the server could not ${syscall} a file (${code}); its log says which`;
