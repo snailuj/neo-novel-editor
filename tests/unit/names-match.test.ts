@@ -156,7 +156,7 @@ test('the letters under the ranges are the query, in random names of awkward let
         end = to;
       }
       const picked = m.ranges.map(([from, to]) => foldQuery(written.slice(from, to))).join('').replaceAll(' ', '');
-      const words = text.split(' ').map((w) => w.replace(/^[^\p{L}\p{N}\p{So}]+/u, '')).filter(Boolean);
+      const words = text.split(' ').map((w) => w.replace(/^[^\p{L}\p{N}\p{So}]+|[^\p{L}\p{N}\p{So}\p{M}]+$/gu, '')).filter(Boolean);
       const kind = picked === text.replaceAll(' ', '') ? 'letters' : orders(words).some((o) => o.join('') === picked) ? 'words' : 'neither';
       assert.notEqual(kind, 'neither', at);
       levels.set(kind, (levels.get(kind) ?? 0) + 1);
@@ -165,11 +165,14 @@ test('the letters under the ranges are the query, in random names of awkward let
   assert.ok(levels.get('letters')! > 1000 && levels.get('words')! > 100, JSON.stringify([...levels]));
 });
 
-test('punctuation at the head of a query word is passed over, and a word of nothing else', () => {
+test('punctuation round a query word is passed over, and a word of nothing else', () => {
   assert.deepEqual(marked(rows('Neap & Ebb'), 'ebb & neap'), ['[Neap] & [Ebb]']);
   assert.deepEqual(marked(rows('Neap and Ebb'), 'neap & ebb'), ['[Neap] and [Ebb]']);
-  assert.deepEqual(marked(rows('Roads (wet)'), '(wet) roads'), ['[Roads] ([wet)]']);
+  assert.deepEqual(marked(rows('Roads (wet)'), '(wet) roads'), ['[Roads] ([wet])']);
   assert.deepEqual(marked(rows('Tide Low'), '"low \u2019tide'), ['[Tide] [Low]']);
+  for (const typed of ['"low tide"', 'low tide.', 'low, tide', '(low) tide?']) assert.deepEqual(marked(rows('Tide, low', 'Slow tide'), typed), ['[Tide], [low]'], typed);
+  // inside a word it is still a letter to find
+  assert.deepEqual(marked(rows('Half-light', 'Half light'), 'half-l'), ['[Half-l]ight']);
   // a query of punctuation alone looks for it, and finds no name without it
   assert.deepEqual(marked(rows('Neap & Ebb', 'Tide'), '&'), ['Neap [&] Ebb']);
   assert.deepEqual(marked(rows('Neap & (Ebb)', 'Tide'), '& ('), ['Neap [& (]Ebb)']);

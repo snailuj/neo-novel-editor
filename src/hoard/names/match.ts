@@ -53,7 +53,7 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const WORD = /[\p{L}\p{N}]/u;
 const ARTICLE = /^(?:the|an?) (?=.)/;
 /** Punctuation, and the signs typed as such; an emoji is a letter to find. */
-const LEADING = /^[\p{P}\p{Sm}\p{Sc}\p{Sk}]+/u;
+const OUTER = /^[\p{P}\p{Sm}\p{Sc}\p{Sk}]+|[\p{P}\p{Sm}\p{Sc}\p{Sk}]+$/gu;
 
 /** Where each word of a folded name starts. An apostrophe inside a word does not part it: the s of keeper's starts nothing. */
 function wordStarts(text: string): number[] {
@@ -212,7 +212,7 @@ function queryOf(typed: string): Query {
   // half a letter of two units is in no name, but would be found inside one
   const text = foldQuery(typed.toWellFormed());
   const all = text.split(' ');
-  const words = all.map((word) => word.replace(LEADING, '')).filter(Boolean);
+  const words = all.map((word) => word.replace(OUTER, '')).filter(Boolean);
   return { text, words: (words.length ? words : all).sort((a, b) => b.length - a.length), letters: Array.from(text.replaceAll(' ', '')) };
 }
 
