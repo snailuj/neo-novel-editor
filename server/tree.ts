@@ -3,10 +3,12 @@
 // later server code that go through it cannot disagree about either.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
+import type { Folders } from './folders.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
@@ -14,6 +16,8 @@ import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts'
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
+  /** When given, the library is the clone's top, serving these names only; `library` is not read. */
+  folders?: Folders;
   /** Folder fsync; a test records the calls. */
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
@@ -72,8 +76,15 @@ const stale = (version: string | null) => new ApiError('stale', 412, 'the base v
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
 
-/** Every file under `root` whose relative path is acceptable; the rest are logged and skipped. */
-async function walk(root: string, log: Log): Promise<string[]> {
+/** Whether a name at the clone's top is listed: as the file or folder it is, and a link as either, so a listed one is reported. */
+const listedAtTop = (folders: Folders, entry: Dirent) =>
+  (!entry.isDirectory() && folders.serves(entry.name)) || (!entry.isFile() && folders.serves(`${entry.name}/_`));
+
+/**
+ * Every file under `root` whose relative path is acceptable; the rest are logged and skipped.
+ * With `folders`, a name at the top that is not listed is passed over in silence.
+ */
+async function walk(root: string, log: Log, folders?: Folders): Promise<string[]> {
   const found: string[] = [];
   async function visit(abs: string, rel: string): Promise<void> {
     let entries;
@@ -96,6 +107,7 @@ async function walk(root: string, log: Log): Promise<string[]> {
         }
         continue;
       }
+      if (rel === '' && folders && !listedAtTop(folders, entry)) continue;
       try { checkPath(relative); } catch { log('warn', 'reconcile.skip_bad_path', { path: relative }); continue; }
       if (entry.isDirectory()) await visit(path.join(abs, entry.name), relative);
       else if (entry.isFile()) found.push(relative);
@@ -106,9 +118,16 @@ async function walk(root: string, log: Log): Promise<string[]> {
   return found.sort();
 }
 
+/** The library's folder in the clone ('' for the clone's top), and how /v1/state says what is served. */
+function servedBy({ folders, library }: TreeOptions): { libraryName: string; said: { library: string; folders?: string[] } } {
+  if (folders) return { libraryName: '', said: { library: '', folders: folders.names() } };
+  const libraryName = checkPath(library.replace(/\/+$/, ''));
+  return { libraryName, said: { library: `${libraryName}/` } };
+}
+
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
-  const libraryName = checkPath(options.library.replace(/\/+$/, ''));
+  const { libraryName, said } = servedBy(options);
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
   const sync = options.syncDir ?? makeSyncDir(log);
@@ -174,7 +193,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
   {
-    const files = await walk(libraryDir, log);
+    const files = await walk(libraryDir, log, options.folders);
     const versions = await git.hashPaths(files.map(onDisk));
     const present = new Set(files);
     let changed = 0;
@@ -298,7 +317,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
 
   return {
     async state() {
-      return { epoch, seq, head: await git.head(), library: `${libraryName}/`, serverTime: new Date().toISOString(), ...options.stateExtra?.() };
+      return { epoch, seq, head: await git.head(), ...said, serverTime: new Date().toISOString(), ...options.stateExtra?.() };
     },
 
     currentSeq: () => seq,
