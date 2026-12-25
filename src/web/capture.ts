@@ -457,6 +457,12 @@ function listen(): void {
   window.addEventListener('unhandledrejection', (e) => { report(e.reason); });
 }
 
+/** Keeps the page's files on the phone. Only https and localhost have the means; plain http stays online only. */
+function holdForOffline(): void {
+  navigator.serviceWorker?.register('/capture-sw.js', { scope: '/capture' })
+    .catch((err: unknown) => { report(new Error(`the quick note will not open offline: ${String(err)}`)); });
+}
+
 /** A row was tapped, so Back has somewhere on this page to go back to. */
 let opening = false;
 
@@ -466,3 +472,4 @@ liftDock();
 drawBox();
 if (openKey() === null) render(); else moved();
 sync();
+holdForOffline();

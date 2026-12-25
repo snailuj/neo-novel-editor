@@ -78,3 +78,22 @@ test('each page says what colour its bar is', () => {
   // the writing page's light and dark are the app's own page themes, which the bridge follows
   assert.deepEqual(meta(text('index.html'), 'theme-color'), [['', '#191919']]);
 });
+
+// Rule: the worker's own script changes when any file it holds changes, and at no other time, so a
+// phone takes up a build exactly when the quick note is different.
+test('the worker is renamed by a change to any file it holds, and by no other', () => {
+  const worker = () => { execFileSync(process.execPath, [path.join(root, 'tools', 'web-capture-sw.mjs'), out], { stdio: 'pipe' }); return text('capture-sw.js'); };
+  const first = text('capture-sw.js');
+  assert.equal(worker(), first, 'the same files make the same worker');
+  const changed = (file: string) => {
+    const was = built(file);
+    fs.appendFileSync(path.join(out, file), ' ');
+    const got = worker();
+    fs.writeFileSync(path.join(out, file), was);
+    return got !== first;
+  };
+  const held = ['capture.html', 'capture.css', 'capture.js', 'capture.webmanifest', 'fonts/gelasio-latin-400-normal.ttf', 'icons/capture-180.png', 'icons/capture-192.png', 'icons/capture-512.png'];
+  assert.deepEqual(held.map((file) => [file, changed(file)]), held.map((file) => [file, true]));
+  for (const file of ['index.html', 'web-bridge.js', 'app.webmanifest', 'icons/app-192.png']) assert.equal(changed(file), false, file);
+  assert.equal(worker(), first);
+});

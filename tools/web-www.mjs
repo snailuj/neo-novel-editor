@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCaptureWorker } from './web-capture-sw.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
@@ -52,4 +53,5 @@ await build({
   alias: { 'node:crypto': './src/web/node-crypto.ts' },
   logLevel: 'warning',
 });
+await buildCaptureWorker(out);
 console.log(JSON.stringify({ event: 'web.built', out, ms: Math.round(performance.now() - start) }));
