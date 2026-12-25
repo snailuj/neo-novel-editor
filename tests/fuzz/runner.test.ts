@@ -61,3 +61,66 @@ test('one seed reruns in this process and prints its steps', () => {
   assert.match(one.output, /^1\. A write \[create /m);
   assert.match(one.output, one.status === 0 ? /seed 3: ok/ : /seed 3: FAILED[\s\S]*^violation: /m);
 });
+
+/** A result as the runner files it. */
+const filed = (seed: number, violations: string[], without: string[] = []) => ({ seed, ok: !violations.length, violations, limits: { count: 0, words: {} }, ms: 1, without });
+const [LOST, DOUBLED] = ['Lost-Words step 4: wA1b', 'Doubled-Words step 5: wA2c'];
+
+/** A folder with a list of seeds, and a way to file results by name in it. */
+function replayIn(t: { after(fn: () => void): void }) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'neo-fuzz-out-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const at = (name: string) => path.join(dir, name);
+  const files = (name: string, results: object[]) => { writeFileSync(at(name), results.map((r) => `${JSON.stringify(r)}\n`).join('')); return at(name); };
+  const list = (text: string) => { writeFileSync(at('seeds.txt'), text); return at('seeds.txt'); };
+  return { files, list };
+}
+
+test('--seeds runs the seeds a file names, one a line, and no others', (t) => {
+  const { files, list } = replayIn(t);
+  const out = files('r.jsonl', [filed(9, [])]);
+  const { status, output } = run('--seeds', list('# found with --without undo\n3\n\n9\n3\n'), '--jobs', '2', '--without', 'undo', '--out', out);
+  assert.match(output, /ran 1, already done 1/);
+  const made = readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(made.map((r) => r.seed), [9, 3]);
+  assert.match(output, /[12] of 2 seeds ok/);
+  assert.equal(status, made.every((r) => r.ok) ? 0 : 1);
+});
+
+test('--seeds refuses a file with a line that is no seed, or with none', (t) => {
+  const { files, list } = replayIn(t);
+  for (const [text, why] of [['3\nabc\n', /not abc/], ['# nothing yet\n', /names no seed/]] as const) {
+    const { status, output } = run('--seeds', list(text), '--out', files('r.jsonl', []));
+    assert.equal(status, 1);
+    assert.match(output, why);
+  }
+});
+
+test('--against tells of each seed whose violation classes or counts are not what they were, and exits 1 for that alone', (t) => {
+  const { files, list } = replayIn(t);
+  const seeds = list('1\n2\n3\n4\n5\n');
+  const out = files('new.jsonl', [filed(1, [LOST]), filed(2, []), filed(3, [LOST, LOST]), filed(4, [DOUBLED, LOST]), filed(5, [])]);
+  const against = (old: object[]) => run('--seeds', seeds, '--out', out, '--against', files('old.jsonl', old));
+  const told = (output: string) => output.split('\n').filter((line) => /^changed seed/.test(line));
+
+  // the words and the steps may be others, and the order
+  const same = against([filed(1, ['Lost-Words step 9: wB7d']), filed(2, []), filed(3, [LOST, LOST]), filed(4, [LOST, DOUBLED]), filed(5, []), filed(6, [LOST])]);
+  assert.deepEqual(told(same.output), []);
+  assert.match(same.output, /5 seeds compared, none changed/);
+  assert.equal(same.status, 0, 'the seeds that fail as they did are no change');
+
+  const other = against([filed(1, []), filed(2, [LOST]), filed(3, [LOST]), filed(4, [LOST])]);
+  assert.deepEqual(told(other.output), [
+    'changed seed 1: ok, now Lost-Words 1', 'changed seed 2: Lost-Words 1, now ok', 'changed seed 3: Lost-Words 1, now Lost-Words 2',
+    'changed seed 4: Lost-Words 1, now Doubled-Words 1, Lost-Words 1', 'changed seed 5: not in the old results, now ok',
+  ]);
+  assert.equal(other.status, 1);
+});
+
+test('--against refuses old results of a seed that was run without other kinds of step: it is another history', (t) => {
+  const { files, list } = replayIn(t);
+  const out = files('new.jsonl', [filed(1, [], ['late'])]);
+  const { status, output } = run('--seeds', list('1\n'), '--out', out, '--against', files('old.jsonl', [filed(1, [])]));
+  assert.match(output, /changed seed 1: played without nothing, now without late/);
+  assert.equal(status, 1);
+});

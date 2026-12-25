@@ -63,6 +63,20 @@ const split = (totals: Totals) => `${sum(totals)}${named(totals)}`;
 /** What a seed failed under: each class, and how many violations of it. */
 export const failedUnder = (r: Pick<Filed, 'violations'>): string => Object.entries(classCounts([r])).map(([name, n]) => `${name} ${n.violations}`).join(', ');
 
+const outcome = (r: Filed): string => (r.ok ? 'ok' : failedUnder({ violations: [...r.violations].sort() }));
+/** What it was run without, for a file from before that was kept: unknown. */
+const kindsOff = ({ without }: Filed): string | null => (without ? [...without].sort().join(',') || 'nothing' : null);
+function changeOf(now: Filed, was: Filed | undefined): string | null {
+  if (!was) return `not in the old results, now ${outcome(now)}`;
+  const [off, wasOff] = [kindsOff(now), kindsOff(was)];
+  // it is another history then, and says nothing of this one
+  if (off !== null && wasOff !== null && off !== wasOff) return `played without ${wasOff}, now without ${off}`;
+  return outcome(now) === outcome(was) ? null : `${outcome(was)}, now ${outcome(now)}`;
+}
+/** A line for each seed that did not fail as it did in `old`: under the same classes, as often under each. */
+export const changedFrom = (results: Filed[], old: ReadonlyMap<number, Filed>): string[] =>
+  results.flatMap((r) => { const change = changeOf(r, old.get(r.seed)); return change ? [`changed seed ${r.seed}: ${change}`] : []; });
+
 /** The batch's lines. Words lost and doubled are counted at every settle, so one that comes right later is still in. */
 export function summary(results: Filed[], wanted: number): string[] {
   const bad = results.filter((r) => !r.ok);
