@@ -4,7 +4,7 @@
 // paths, never `.`, so nothing outside the library is swept in, and every name git reports
 // is mapped back to a library-relative one.
 import type { Folders } from '../folders.ts';
-import { linkOn } from './links.ts';
+import { linkOn, unreadable } from './links.ts';
 import type { Git, GitLog } from './runner.ts';
 
 /**
@@ -151,9 +151,12 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   };
   // what a commit names a file by: itself, the listed folder or file it is under, or the library
   const spoken = (name: string) => (paths ? name : repo.folders ? name.replace(/\/.*/s, '/') : '');
-  const named = (names: readonly string[]) => [...new Set(libraryNames(repo, names).map(spoken))];
-  const tracked = named(await under('ls-files', '--full-name', '--cached'));
   const others = await under('ls-files', '--full-name', '--others', '--exclude-standard');
+  // only what git would read now: a file as it was committed is not opened again
+  const stuck = libraryNames(repo, [...await under('ls-files', '--full-name', '--modified'), ...others]).filter((name) => unreadable(repo.library, name));
+  if (!paths) logLeftOut(repo, 'git.unreadable_left_out: a file cannot be read, or something else is in its place, so it is kept out of the history until that is put right', stuck, log);
+  const named = (names: readonly string[]) => [...new Set(libraryNames(repo, names).filter((name) => !stuck.includes(name)).map(spoken))];
+  const tracked = named(await under('ls-files', '--full-name', '--cached'));
   const staged = named(await under('diff', '--cached', '--name-only', '--no-renames'));
   // a folder with a repository of its own is the only one listed as a folder; adding it fails while it has no commit
   const own = others.filter((name) => name.endsWith('/')).map((name) => name.slice(repo.prefix.length));
@@ -164,6 +167,6 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   const add: CommitSpecs['add'] = [['-u', specs(tracked)], ['-A', specs(untracked)]];
   return {
     all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add: add.filter(([, names]) => names.length),
-    excludes: [...excludes, ...own.map((name) => excludeSpec(repo, name))],
+    excludes: [...excludes, ...[...own, ...stuck].map((name) => excludeSpec(repo, name))],
   };
 }

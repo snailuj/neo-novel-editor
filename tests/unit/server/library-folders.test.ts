@@ -2,7 +2,7 @@
 // feed entry or an answer of its history, while git itself still keeps the whole clone.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -170,4 +170,23 @@ test('a list opens with a warning for each name it was given that is missing or 
   assert.deepEqual(warned.map((l) => [l.msg, l.name]), [
     ['folders.wrong_kind', 'NOTES.html'], ['folders.wrong_kind', 'sources'], ['folders.missing', 'typo.html'], ['folders.missing', 'typo'],
   ]);
+});
+
+test('a file that may not be read stops neither the start nor a commit, and no device is told that it is gone or new', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const h = vault(t);
+  seedAll(h.repo);
+  const first = await openWithHistory(t, h, { folders: folders() });
+  const { seq } = await first.tree.state();
+  const known = first.tree.version('lore/b.html');
+  assert.ok(known, 'the baseline: the devices know it');
+  await first.close();
+  write(h.repo, 'inbox/locked.html', '<p>locked</p>');
+  for (const rel of ['lore/b.html', 'inbox/locked.html']) chmodSync(path.join(h.repo, rel), 0);
+  write(h.repo, 'inbox/new.html', '<p>new</p>');
+
+  const l = await openWithHistory(t, h, { folders: folders() });
+  assert.deepEqual(l.tree.changes(seq, 500).changes.map((c) => c.path), ['inbox/new.html']);
+  assert.equal(l.tree.version('lore/b.html'), known);
+  assert.deepEqual(commits(h.repo)[0].files, ['inbox/new.html']);
+  assert.deepEqual(l.lines.filter((line) => line.msg.startsWith('reconcile.unreadable')).map((line) => line.paths), [['inbox/locked.html', 'lore/b.html']]);
 });

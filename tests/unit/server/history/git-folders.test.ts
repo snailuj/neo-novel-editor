@@ -3,7 +3,7 @@
 // be made whichever of the listed names exist.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../../server/folders.ts';
@@ -262,3 +262,28 @@ test('a listed file that became a folder, and a folder that became a file, stop 
   assert.deepEqual(taken(), ['D lore/b.html', 'M inbox/a.html']);
   assert.deepEqual(status(), ['?? INDEX.html/new.html', '?? lore', 'A  INDEX.html/staged.html', 'D  INDEX.html']);
 });
+
+// root reads every file, so the second kind needs a run as anyone else
+const STUCK = {
+  'has a pipe in its place': { stick: (file: string) => { rmSync(file); execFileSync('mkfifo', [file]); }, skip: process.platform === 'win32' },
+  'may not be read': { stick: (file: string) => { write(path.dirname(file), path.basename(file), 'locked'); chmodSync(file, 0); }, skip: process.platform === 'win32' || process.getuid?.() === 0 },
+};
+for (const [how, { stick, skip }] of Object.entries(STUCK)) {
+  test(`a tracked file that ${how} is left out of commits, with a word in the log, and the rest goes in, until it is a file again`, { skip }, async (t) => {
+    const { top, save, taken } = listed(t);
+    seedVault(top);
+    write(top, 'sources/only.html', 'o');
+    await save();
+    const said: unknown[] = [];
+    const log: CommitOptions['log'] = (level, message, data) => { if (message.startsWith('git.unreadable_left_out')) said.push([level, data]); };
+    for (const rel of ['lore/b.html', 'sources/only.html']) stick(path.join(top, rel));
+    write(top, 'lore/new.html', 'n');
+    await save({ log });
+    assert.deepEqual(taken(), ['A lore/new.html']);
+    assert.equal(await save({ log }), null);
+    assert.deepEqual(said, [['warn', { names: ['lore/b.html', 'sources/only.html'] }]]);
+    for (const rel of ['lore/b.html', 'sources/only.html']) { rmSync(path.join(top, rel)); write(top, rel, 'again'); }
+    await save({ log });
+    assert.deepEqual(taken(), ['M lore/b.html', 'M sources/only.html']);
+  });
+}

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
 import type { Folders } from './folders.ts';
+import { unreadable } from './history/links.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
@@ -118,6 +119,13 @@ async function walk(root: string, log: Log, folders?: Folders): Promise<string[]
   return found.sort();
 }
 
+/** `files` without those that cannot be read, which stay as the index has them: told as gone, a device would delete its copy. */
+function readableOf(root: string, files: readonly string[], log: Log): string[] {
+  const closed = files.filter((p) => unreadable(root, p));
+  if (closed.length) log('warn', 'reconcile.unreadable: files that cannot be read are left as they were last known', { paths: closed });
+  return files.filter((p) => !closed.includes(p));
+}
+
 /**
  * The library's folder in the clone ('' for the clone's top), how /v1/state says what is
  * served, and that answer again as the scope the saved index is kept for.
@@ -197,8 +205,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   // down (or the state folder was lost), and gets a seq like any other change.
   {
     const files = await walk(libraryDir, log, options.folders);
-    const versions = await git.hashPaths(files.map(onDisk));
     const present = new Set(files);
+    const read = readableOf(libraryDir, files, log);
+    const versions = await git.hashPaths(read.map(onDisk));
     let changed = 0;
     // Vanished files first: a rename the server did not finish recording then replays as delete, then create.
     for (const [p, e] of [...index].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -207,7 +216,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       setEntry(p, null, seq);
       log('info', 'reconcile.vanished', { path: p, seq });
     }
-    files.forEach((p, i) => {
+    read.forEach((p, i) => {
       if (index.get(p)?.version === versions[i]) return;
       seq += 1; changed += 1;
       setEntry(p, versions[i], seq);

@@ -1,6 +1,6 @@
-// Whether a path is reached by a link. Here, not in server/folders.ts, since the plugin's
+// Whether a path is reached by a link, or is no file that can be read. Here, not in server/folders.ts, since the plugin's
 // build takes server/history and nothing else of the server.
-import { lstatSync } from 'node:fs';
+import { accessSync, constants, lstatSync } from 'node:fs';
 import path from 'node:path';
 
 /** The link that what exists of `p` under `root` goes through first, or is, relative to `root`; null for none. For a caller that cannot wait. */
@@ -13,4 +13,17 @@ export function linkOn(root: string, p: string): string | null {
     if (!found?.isDirectory()) return found?.isSymbolicLink() ? at : null;
   }
   return null;
+}
+
+/** Whether `p` under `root` is there and git could not add it: a pipe or the like, or a file that may not be read. One such stops a whole commit. */
+export function unreadable(root: string, p: string): boolean {
+  const file = path.join(root, p);
+  try {
+    const found = lstatSync(file);
+    if (!found.isFile()) return !found.isDirectory() && !found.isSymbolicLink();
+    accessSync(file, constants.R_OK);
+    return false;
+  } catch (err) {
+    return !['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
+  }
 }
