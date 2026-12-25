@@ -10,22 +10,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: measure-plain-windows
+  group: measure-quit
   cancel-in-progress: true
 
 jobs:
-  run:
+  quit:
     strategy:
       fail-fast: false
       matrix:
-        tests:
-          - node --test --test-timeout=60000 --test-force-exit --test-reporter=spec "scripts/*.test.js"
-          - npm run gen && node --test --test-timeout=120000 --test-force-exit --test-reporter=spec "tests/unit/**/*.test.ts"
-          - npm run test:e2e
+        case: [refused, fallback, atOnce, saves]
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 8
     steps:
-      # files as committed, and a temp folder with no short (8.3) name in its path
       - shell: bash
         run: |
           git config --global core.autocrlf false
@@ -38,4 +34,4 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: ${{ matrix.tests }}
+      - run: node scripts/diag-quit.cjs ${{ matrix.case }}

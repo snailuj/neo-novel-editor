@@ -28,7 +28,7 @@ const CASE = CASES[KEY];
 const FALLBACK = KEY === 'fallback';
 const LOCKED = KEY !== 'saves';
 const WAIT = KEY === 'refused' || KEY === 'fallback';
-const others = KEY !== 'refused' ? [] : Object.keys(CASES).filter((k) => k !== KEY).map((k) => ({
+const others = true ? [] : Object.keys(CASES).filter((k) => k !== KEY).map((k) => ({
   k, run: spawnSync(process.execPath, process.argv.slice(1), { env: { ...process.env, NEO_E2E_KEEP_CASE: k }, encoding: 'utf8', timeout: 300000 }),
 }));
 
@@ -68,6 +68,10 @@ let passed = 0;
 const check = (name, fn) => {
   try { fn(); passed++; console.log(`ok   ${name} (${CASE})`); } catch (err) { failed++; console.log(`FAIL ${name} (${CASE})\n     ${err && err.message || err}`); }
 };
+const step = (what) => fs.writeSync(2, `STEP ${Date.now() % 1e6} ${what}\n`);
+for (const ev of ['before-quit', 'will-quit', 'window-all-closed', 'quit']) app.on(ev, () => step(ev));
+app.on('browser-window-created', (_e, w) => { w.on('close', () => step('close')); w.on('closed', () => step('closed')); w.webContents.on('will-prevent-unload', () => step('will-prevent-unload')); w.webContents.on('console-message', (e) => step('console ' + (e.message || ''))); });
+for (const m of ['showMessageBoxSync', 'showMessageBox', 'showErrorBox']) { const real = require('electron').dialog[m]; require('electron').dialog[m] = (...a) => { step(m + ' ' + JSON.stringify(a[a.length - 1])); return real.apply(require('electron').dialog, a); }; }
 const finish = () => {
   console.log(`\n${passed} passed, ${failed} failed`);
   app.exit(failed ? 1 : 0);
@@ -84,7 +88,7 @@ async function main() {
   const wc = win.webContents;
   const js = (code) => wc.executeJavaScript(code, true);
   while (!(await js(`typeof library !== 'undefined' && !!library && !!library.features`).catch(() => false))) await tick(50);
-  await tick(600);
+  step('loaded'); await tick(600);
 
   const bookId = await js(`(async () => {
     await addImportedBooks([{ name: 'Locked Chapter', chapters: [
@@ -95,7 +99,7 @@ async function main() {
   })()`);
   const dir = path.join(LIB, bookId);
   const [A] = JSON.parse(fs.readFileSync(path.join(dir, 'book.json'), 'utf8')).chapterOrder;
-  await js(`openBook(${JSON.stringify(bookId)})`);
+  step('book made'); await js(`openBook(${JSON.stringify(bookId)})`);
   await tick(800);
   // the chapter is open and loaded; now its file is locked against every write
   const file = path.join(dir, 'chapters', A + '.html');
@@ -111,7 +115,7 @@ async function main() {
     getSelection().removeAllRanges();
     getSelection().addRange(r);
   })()`);
-  wc.insertText(' ' + WORDS + '.');
+  step('typing'); wc.insertText(' ' + WORDS + '.');
   if (WAIT) await tick(2000); // past the save's 800 ms wait, and its refusal
 
   const refused = await js('Object.keys(refusedTold)');
@@ -137,6 +141,6 @@ async function main() {
     check('no uncaught error on the way', () => assert.deepEqual(errors, []));
     finish();
   });
-  app.quit();
+  step('app.quit'); app.quit();
 }
 main().catch((err) => { failed++; console.error(err); finish(); });
