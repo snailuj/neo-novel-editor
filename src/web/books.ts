@@ -61,38 +61,55 @@ function binFolder(shelf: Shelf, bookId: string): string {
   }
 }
 
+/** Moves every file of a book but its list. */
+async function moveRest(shelf: Shelf, bookId: string, folder: string, started = () => {}): Promise<void> {
+  for (const path of shelf.files.list(`${bookId}/`).filter((p) => p !== `${bookId}/book.json`)) {
+    started();
+    await moveAside(shelf, path, folder + path.slice(bookId.length));
+  }
+}
+
+/** What came in too late to be in the list. */
+async function sweep(shelf: Shelf, bookId: string, folder: string): Promise<void> {
+  await shelf.files.refresh();
+  await moveRest(shelf, bookId, folder);
+}
+
 /**
  * The book list goes last, and only as it was when everything it names had been moved, so a delete
  * cut short is still on the shelf. `started`: from here on part of the book may have moved.
  */
+async function moveList(shelf: Shelf, bookId: string, folder: string, started: () => void): Promise<void> {
+  const { files } = shelf;
+  const list = `${bookId}/book.json`;
+  for (let tries = 1; ; tries++) {
+    const at = files.version(list);
+    await moveRest(shelf, bookId, folder, started);
+    if (at === null) return;
+    started();
+    const got = await askTwice(() => files.move(list, `${folder}/book.json`, at));
+    if (got.ok) return;
+    if (got.status !== 412 && got.code !== 'not_found') throw new Error(`${list}: the server would not move it (${got.status} ${got.code})`);
+    if (tries === DELETE_TRIES) throw new Error(`${list}: keeps changing on the server`);
+    await files.refresh(); // another device has added to the book, or deleted it too
+  }
+}
+
 async function moveBook(shelf: Shelf, bookId: string, started: () => void): Promise<void> {
   const { files, writes } = shelf;
   await writes.resend(`${bookId}/`); // words still waiting move with the book
   await files.refresh();
   const folder = binFolder(shelf, bookId);
-  const list = `${bookId}/book.json`;
-  const moveRest = async () => {
-    for (const path of files.list(`${bookId}/`).filter((p) => p !== list)) {
-      started();
-      await moveAside(shelf, path, folder + path.slice(bookId.length));
-    }
-  };
-  for (let tries = 1; ; tries++) {
-    const at = files.version(list);
-    await moveRest();
-    if (at === null) return;
-    started();
-    const got = await askTwice(() => files.move(list, `${folder}/book.json`, at));
-    if (got.ok) break;
-    if (got.status !== 412 && got.code !== 'not_found') throw new Error(`${list}: the server would not move it (${got.status} ${got.code})`);
-    if (tries === DELETE_TRIES) throw new Error(`${list}: keeps changing on the server`);
-    await files.refresh(); // another device has added to the book, or deleted it too
-  }
+  let moved = false;
   try {
-    await files.refresh();
-    await moveRest(); // what came in too late to be in the list
+    await writes.leaveBook(bookId, folder, async () => {
+      await moveList(shelf, bookId, folder, started);
+      moved = true;
+      await sweep(shelf, bookId, folder);
+    });
   } catch (err) {
-    console.error('delete: a file that came in late may be left where the book was', bookId, err);
+    if (!moved) throw err;
+    console.error('delete: a file that came in late is still to be moved', bookId, err); // by a resend
   }
 }
 
@@ -157,9 +174,10 @@ function summaries(shelf: Shelf, lists: { path: string; text: string }[]) {
 }
 
 export function bookCalls(shelf: Shelf) {
-  const { files, t } = shelf;
+  const { files, writes, t } = shelf;
   /** A new book the server gave no last answer about: asked for again, it is the same one. */
   let unanswered: { asked: string; book: BookMeta } | null = null;
+  writes.sweeper((bookId, folder) => sweep(shelf, bookId, folder));
 
   function newBook(meta?: { title?: string; author?: string }): BookMeta {
     const now = new Date().toISOString();

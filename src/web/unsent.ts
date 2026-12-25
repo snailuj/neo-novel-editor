@@ -1,7 +1,10 @@
 // Words this page has not yet seen the server take, kept in the browser's storage. Each revision
 // has a key of its own, so one tab can take away what it has sent and never another's newer words.
 
-/** `gone`: no words, but a chapter file still to be deleted; `words` then lists the versions of it the page had shown. */
+/**
+ * `gone`: no words, but a delete still to be finished. For a chapter `words` lists the versions of its
+ * file that the page had shown; for a book it is the folder that the rest of its files go to.
+ */
 export type Kind = 'chapter' | 'aux' | 'json' | 'gone';
 
 export interface Entry {

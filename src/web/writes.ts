@@ -156,7 +156,12 @@ export function createWrites(options: WriteOptions) {
       // what is held decides nothing but a write, which the server checks
       if (attempt === HELD && verdict !== 'clear') continue;
       const fate = await aside.fate(entry, now !== null, live);
-      if (fate) { await aside.setAside(entry, fate); done(entry); return true; }
+      if (fate) {
+        // a file still there was missed by the delete, so what was saved in it before is in no deleted book
+        await aside.setAside(now && fate === 'book' ? { ...entry, base: null } : entry, fate);
+        done(entry);
+        return true;
+      }
       if (verdict === 'there') { done(entry); return true; }
       if (verdict === 'moved') {
         const ended = await diverged(decode(now!.bytes));
@@ -275,8 +280,21 @@ export function createWrites(options: WriteOptions) {
     return unsent.add({ kind: 'gone', path: path + GONE, words: JSON.stringify([...new Set([...before, ...seen])]), base: null });
   };
 
+  /** Moves what is left of a deleted book after the rest of it (books.ts). */
+  let sweep: (bookId: string, folder: string) => Promise<void> = async () => { throw new Error('nothing here moves books'); };
+  /** Books this page is deleting now. */
+  const leaving = new Set<string>();
+
+  async function finishBook(entry: Entry, bookId: string): Promise<void> {
+    if (leaving.has(bookId)) return;
+    // with its list there the book is on the shelf: the delete never got so far, or was made again
+    if (await files.fetch(`${bookId}/book.json`) === null) await sweep(bookId, JSON.parse(entry.words));
+    unsent.drop(entry);
+  }
+
   async function finishDelete(entry: Entry): Promise<void> {
     const path = entry.path.slice(0, -GONE.length);
+    if (path.endsWith('/book.json')) return finishBook(entry, path.split('/')[0]!);
     const list = await files.fetch(listOf(path));
     if (list && aside.listing(path, list) === 'removed') await lock(path, () => discard(path, JSON.parse(entry.words)));
     else if (list && unsent.list(listOf(path)).length) return; // the list that lets go of it is still to be sent
@@ -372,6 +390,22 @@ export function createWrites(options: WriteOptions) {
       }).finally(changed);
     },
     resend,
+    sweeper(act: typeof sweep): void { sweep = act; },
+    /**
+     * Runs the end of a book's delete: its list is moved, then what came in too late to be in the
+     * list. Cut short between the two, it is finished by a later resend, of this load or the next.
+     */
+    async leaveBook(bookId: string, folder: string, act: () => Promise<void>): Promise<void> {
+      const path = `${bookId}/book.json`;
+      unsent.add({ kind: 'gone', path: path + GONE, words: JSON.stringify(folder), base: null });
+      leaving.add(bookId);
+      try {
+        await act();
+        settled(path);
+      } finally {
+        leaving.delete(bookId);
+      }
+    },
     titled: aside.titled,
     /** What there is to say of the words that wait: those that are to be sent, and those the server will not take. */
     waits(): { since: number | null; unstored: boolean; refused: Refused[] } {

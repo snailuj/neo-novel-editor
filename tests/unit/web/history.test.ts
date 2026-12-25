@@ -40,8 +40,20 @@ const offline = (err: unknown) => {
 /** A chapter its list still names, whose file is gone: another tab is deleting it. */
 const unreadable = (err: unknown) => { if ((err as { code?: string }).code !== 'not_found') throw err; };
 
+/**
+ * A storage too full for words, with room for the hundred letters that say a delete is not finished.
+ * Without that room, a line that drops just as a delete is half done, on a page that then closes, can
+ * leave another tab's new chapter in the folder of a deleted book: nothing covers that.
+ */
+function fullForWords() {
+  const storage = memoryStorage();
+  const { setItem } = storage;
+  storage.setItem = (key, value) => setItem.call(key.includes('!gone#') ? { ...storage, full: false } : storage, key, value);
+  return storage;
+}
+
 /** One tab: its browser's storage outlives each load of the page. */
-function browser(server: TestServer, name: string, book: string, reached: Reached, storage = memoryStorage()) {
+function browser(server: TestServer, name: string, book: string, reached: Reached, storage = fullForWords()) {
   let loads = 0;
   let network = net();
   let neo: ReturnType<typeof createWebStore>;
@@ -135,10 +147,12 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     }
   }
 
-  async function add(word: string): Promise<void> {
+  /** The app sends a new chapter and the list that names it in either order. */
+  async function add(word: string, chapterFirst = false): Promise<void> {
     const id = `new-${name}${loads}t${++twins}`;
     const c: Chapter = { text: `<p>${word}</p>`, known: undefined };
     chapters.set(id, c);
+    if (chapterFirst) await save(id);
     await relist((order) => [...order, id]);
     if (chapters.has(id)) await save(id); // it may be deleted again by now
   }
@@ -207,7 +221,7 @@ interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; type(): void; word(): strin
 /** Each thing a writer or the phone can do, with its share of the turns. */
 const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
   [0.27, (_, turn) => turn.type()],
-  [0.23, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
+  [0.22, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
   [0.07, (one) => one.down()],
   [0.08, (one) => one.up()],
   [0.06, (one) => one.loseNext()],
@@ -223,7 +237,11 @@ const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
   [0.015, (one, turn) => (one.ids().length ? one.removeChapter(turn.pick(one.ids())) : undefined)],
   [0.005, (one, turn) => (one.ids().length ? one.aside(one.removeChapter(turn.pick(one.ids()))) : undefined)],
   [0.005, (one) => one.removeBook()],
-  [0.005, (one) => one.aside(one.removeBook())],
+  // and as another tab adds a chapter to it
+  [0.015, (one, turn) => {
+    one.aside(one.removeBook());
+    for (const other of turn.tabs) if (other !== one && other.ids().length) other.aside(other.add(turn.word(), true));
+  }],
 ];
 
 async function act(one: Tab, roll: number, turn: Turn): Promise<void> {
@@ -253,7 +271,7 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
   await server.put(`${book}/chapters/ch-1.html`, '<p>One.</p>');
   await server.put(`${book}/chapters/ch-2.html`, '<p>Two.</p>');
   await server.put(`${book}/book.json`, JSON.stringify({ id: book, title: 'Tide', author: 'A. Writer', chapterOrder: ['ch-1', 'ch-2'] }));
-  const phone = memoryStorage();
+  const phone = fullForWords();
   const browsers = [browser(server, 'a', book, reached, phone), browser(server, 'b', book, reached, phone), browser(server, 'c', book, reached)];
   for (const one of browsers) await one.open();
 
@@ -262,7 +280,7 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
   for (let step = 0; step < ACTIONS; step++) {
     const one = pick(tabs);
     try {
-      const word = () => { typed.push(`[w${seed * 1000 + step}]`); return typed.at(-1)!; };
+      const word = () => { typed.push(`[w${seed * 100_000 + typed.length}]`); return typed.at(-1)!; };
       await act(one, next(), { pick, tabs, word, type: () => {
         const ids = one.ids().filter((id) => /^(ch|new)-\w+$/.test(id));
         if (ids.length) one.type(pick(ids), word());

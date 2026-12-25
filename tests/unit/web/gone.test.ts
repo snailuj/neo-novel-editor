@@ -247,6 +247,21 @@ test('a chapter deleted before the server has its list goes again with the list,
   assert.deepEqual(page.unsent.list(), []);
 });
 
+test('a chapter that a delete of its book missed is kept by the page that has it, though it holds nothing new', async (t) => {
+  for (const missed of [true, false]) {
+    const server = await shelf(t);
+    const page = open(server);
+    const text = await page.neo.readChapter(BOOK, 'c1');
+    await server.put(`Deleted Books/${BOOK}/book.json`, list(['c2']));
+    if (!missed) { await server.put(`Deleted Books/${CH}`, text); await server.remove(CH); }
+    await server.remove(`${BOOK}/book.json`);
+    await page.neo.readBookMeta(BOOK);
+    await page.neo.writeChapter(BOOK, 'c1', text, text);
+    assert.deepEqual(Object.values(await under(server, 'Unsaved/')), missed ? [text] : []);
+    assert.deepEqual(page.notices.map((n) => n.kind), missed ? ['book-gone'] : []);
+  }
+});
+
 test('a tab that has not heard of a delete does not make another forget it', async (t) => {
   quiet(t);
   const server = await shelf(t);

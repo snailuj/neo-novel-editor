@@ -120,3 +120,24 @@ test('a delete that another device keeps adding to is given up on, with the book
   assert.equal(notices[0]!.kind, 'half-deleted');
   assert.ok((await server.paths()).includes(`${BOOK}/book.json`));
 });
+
+test('a chapter that arrived as its book left the shelf is moved after it by a later load, when the line dropped in between', async (t) => {
+  for (const restored of [false, true]) {
+    const { neo, net, server, storage } = await open(t);
+    const late = `${BOOK}/chapters/late.html`;
+    net.before((method, path) => isMove(method, path) && net.seen.filter((line) => line === 'POST /v1/moves').length === 3, async () => {
+      await server.put(late, '<p>Late.</p>');
+      net.before((method, path) => method === 'GET' && path === '/v1/changes', async () => { net.down(); throw new TypeError('gone'); });
+    });
+    assert.equal(await neo.deleteBook(BOOK), true);
+    assert.equal(await server.text(`${BOOK}/book.json`), null);
+    assert.equal(await server.text(late), '<p>Late.</p>', 'it was cut short');
+    if (restored) await server.put(`${BOOK}/book.json`, list('late'));
+    const next = load(server, { storage, session: 'two' });
+    const again = createWebStore({ files: next.files, writes: next.writes, t: (text) => text, freshFor: 0, notify: (n) => next.notices.push(n) });
+    await again.readLibrary();
+    assert.equal(await server.text(late), restored ? '<p>Late.</p>' : null);
+    assert.equal(await server.text(`${BIN}chapters/late.html`), restored ? null : '<p>Late.</p>');
+    assert.deepEqual(next.unsent.list(), []);
+  }
+});
