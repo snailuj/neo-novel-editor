@@ -42,8 +42,11 @@ const MARKS: Record<string, string> = {
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
+/** Inclusive, or a widget at either end of the words, such as a character reference's, would be drawn outside it. */
+const over = (spec: { class: string; attributes?: Record<string, string> }): Decoration => Decoration.mark({ ...spec, inclusive: true });
+
 const linkMark = (missing: boolean, attributes: Record<string, string>): Decoration =>
-  Decoration.mark({ class: missing ? "hne-link hne-link-missing" : "hne-link", attributes });
+  over({ class: missing ? "hne-link hne-link-missing" : "hne-link", attributes });
 
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
   if (elem.tag === WIKI) {
@@ -52,7 +55,7 @@ function markFor(elem: Elem, host: NoteHost): Decoration | null {
   }
   const name = MARKS[elem.tag];
   if (!name) return null;
-  if (elem.tag !== "a") return Decoration.mark({ class: name });
+  if (elem.tag !== "a") return over({ class: name });
   const href = elem.attrs["href"];
   if (href === undefined) return null;
   return linkMark(!isExternal(href) && !host.linkExists(href), { "data-href": href, title: href });

@@ -49,6 +49,26 @@ describe("arrow keys", () => {
   });
 });
 
+describe("a format or a link is drawn over all of its words", () => {
+  const wraps = [
+    ['<a href="keeper.html">', "</a>", ".hne-link"],
+    ["[[", "]]", ".hne-link"],
+    ["[[Keeper|", "]]", ".hne-link"],
+    ["<strong>", "</strong>", ".hne-strong"],
+    ["<em>", "</em>", ".hne-em"],
+  ] as const;
+  for (const [open, close, drawn] of wraps) {
+    it(`by ${open}${close}, with a character reference first, last or alone`, () => {
+      for (const [source, text] of [["&eacute;t&eacute;", "\u00e9t\u00e9"], ["Caf&eacute;", "Caf\u00e9"], ["&#x1F6A2;", "\u{1F6A2}"], ["Salt", "Salt"]]) {
+        const editor = mount(`<p>&amp;${open}${source}${close}&amp;</p>`);
+        const marks = [...editor.view.contentDOM.querySelectorAll(drawn)];
+        expect(marks.map((m) => m.textContent)).toEqual([text]);
+        expect(editor.view.contentDOM.querySelector(".cm-line")!.textContent).toBe(`&${text}&`);
+      }
+    });
+  }
+});
+
 describe("task lists", () => {
   const NOTE = '<ul>\n<li><input type="checkbox" checked> a</li>\n<li><input type="checkbox" /> b</li>\n</ul>';
 
