@@ -8,7 +8,7 @@ import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, softBreak, splitBlock, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
-import { parseModel, type Model } from './model.ts';
+import type { Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
 import { inSource, modelField, trusted } from './state.ts';
@@ -34,7 +34,7 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   const { from, to } = view.state.selection.main;
   if (from === to) return apply(view, op(model, from), userEvent);
   const cleared = deleteRange(model, from, to);
-  const next = parseModel(applyChanges(model.source, cleared.changes));
+  const next = model.read(applyChanges(model.source, cleared.changes));
   return apply(view, chain(model, cleared, op(next, cleared.cursor)), userEvent);
 }
 

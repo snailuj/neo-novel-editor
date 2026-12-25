@@ -3,7 +3,7 @@
 // Everything is a range into the source, because the source is what gets
 // edited; the parse tree is never written back.
 
-import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { defaultTreeAdapter, html, parse, parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -64,6 +64,8 @@ export interface Model {
   comments: Range[];
   /** Set when this model was moved on from the last one: the only run that changed. */
   edited?: Run;
+  /** Reads a changed source the way this one was read: as a note, or as one table cell. */
+  read(source: string): Model;
 }
 
 type P5Location = NonNullable<P5Element["sourceCodeLocation"]>;
@@ -316,5 +318,23 @@ export function parseModel(source: string): Model {
   const walk: Walk = { source, runs: [], blocks: [] };
   walkContainer(walk, root, false);
   if (walk.runs.length === 0 && walk.blocks.length === 0) addRun(walk, root, { from: body.from, to: body.from }, false, null, []);
-  return { source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body) };
+  return { source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseModel };
+}
+
+/** True for the content of one table cell, which is a single run and holds no blocks. */
+export const isCell = (model: Model): boolean => model.root.role === "text";
+
+/** What lies between a cell's tags, as a note of one block that cannot be split or left. */
+export function parseCell(source: string): Model {
+  const doc = parseFragment(defaultTreeAdapter.createElement("td", html.NS.HTML, []), source, { sourceCodeLocationInfo: true });
+  const root: Elem = {
+    tag: "td", role: "text", from: 0, openTo: 0, closeFrom: source.length, to: source.length,
+    closed: true, isVoid: false, attrs: {}, attrRanges: {}, parent: null, children: [],
+  };
+  const elements: Elem[] = [];
+  grow(source, doc, root, elements);
+  const walk: Walk = { source, runs: [], blocks: [] };
+  walkContainer(walk, root, false);
+  const body = { from: 0, to: source.length };
+  return { source, title: null, meta: [], body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseCell };
 }
