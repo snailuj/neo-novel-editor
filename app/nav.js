@@ -780,12 +780,13 @@ async function foldNotesPage(fromId, intoId) {
   }
 }
 
-// a chapter deleted takes its notes page to Darlings, like its words
-async function notesPageToDarlings(chId, label) {
+// a chapter deleted takes its notes page to Darlings, like its words; not one
+// whose delete was undone while the page was read
+async function notesPageToDarlings(chId, label, overtaken = () => false) {
   try {
     const html = await readNotesPage(book.id, chId);
     const text = htmlText(html);
-    if (!text) return false;
+    if (!text || overtaken()) return false;
     darlings.push({
       id: 'd-' + Date.now().toString(36) + 'n',
       html,
