@@ -161,10 +161,15 @@ export function undoneText(disk: string, head: string, claim: { before: string; 
     const undo = landed || !added.some((p) => p.trim());
     const missing = undo ? removed.filter((p) => of(inDisk, p) <= of(inAfter, p) && (mayReturn?.(p) ?? true)) : [];
     if (missing.length) {
+      // beside the nearest line of `after` that is still on the page, above it or below it
+      const end = start + added.length;
       let near = start - 1;
       while (near >= 0 && place[near] === -1) near--;
+      let next = end;
+      while (next < a.length && place[next] === -1) next++;
+      const below = next < a.length && (near < 0 || next - end < start - 1 - near);
       // a line the page and the history both lack may never have been sent: only the rest of the edit tells
-      back.push({ at: landed ? Math.min(...gone) : near < 0 ? 0 : place[near]! + 1, pieces: missing, sure: landed || mayReturn !== undefined || missing.some((p) => of(inHead, p) > of(inDisk, p)) });
+      back.push({ at: landed ? Math.min(...gone) : below ? place[next]! : near < 0 ? 0 : place[near]! + 1, pieces: missing, sure: landed || mayReturn !== undefined || missing.some((p) => of(inHead, p) > of(inDisk, p)) });
     }
     start += added.length;
   }
