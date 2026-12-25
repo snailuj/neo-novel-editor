@@ -20,7 +20,7 @@ import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { dropLeftLines, linkedLog, type LogEntry } from './history/vault-log.ts';
 import { type BeforePage, currentChannel, currentDevice, recordingWrites } from './device.ts';
-import { servedOnDisk, type Folders } from './folders.ts';
+import { notServed, servedIn, type Folders, type Served } from './folders.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import { ApiError } from './errors.ts';
 import type { HoardCheck } from './hoard-check.ts';
@@ -56,7 +56,7 @@ export interface HistoryOptions {
 }
 
 export interface History {
-  readonly repo: LibraryRepo;
+  readonly repo: LibraryRepo & { serves: Served };
   /** The sync writes this file just before `pull --rebase` and removes it once the pull ends. */
   readonly pullMarker: string;
   readonly git: Git;
@@ -172,7 +172,7 @@ function logEntry(device: string, channel = currentChannel() ?? ''): LogEntry {
 }
 
 /** The library as a folder of the clone or a list of names at its top, with the tree's temp files kept out of every commit. */
-async function locate(repo: string, library: string, folders?: Folders): Promise<LibraryRepo> {
+async function locate(repo: string, library: string, folders?: Folders): Promise<LibraryRepo & { serves: Served }> {
   const top = path.resolve(await topLevel(repo));
   const inner = folders ? [] : checkPath(library.replace(/\/+$/, '')).split('/');
   const libraryDir = path.join(await realpath(repo), ...inner);
@@ -180,7 +180,7 @@ async function locate(repo: string, library: string, folders?: Folders): Promise
   if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) throw new Error(`the library ${libraryDir} is not inside the work tree ${top}`);
   // the list's names are the top's own, and git's names are all from there
   if (folders && rel !== '') throw new Error(`--folders needs --repo to be the top of its clone, ${top}`);
-  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`], ...(folders ? { folders } : {}) };
+  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`], serves: servedIn(libraryDir, folders), ...(folders ? { folders } : {}) };
 }
 
 /** The author git would commit as, or an error that names the way to give one. */
@@ -206,7 +206,6 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const gitLog = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => log(level, message, asData(data));
   const git = createGit({ hooksPath: hooks, log: gitLog });
   const repo = await locate(options.repo, options.library, options.folders);
-  const unserved = (file: string) => repo.folders !== undefined && !repo.folders.serves(file);
   const pullMarker = path.join(options.state, PULL_MARKER);
   // A crash mid-pull leaves the rebase stopped with markers in the library; the tree must
   // never read them, so the rebase is undone before it opens. Only the server's own: a
@@ -230,7 +229,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   if (link !== null) log('warn', 'history.log_linked: no line of hoard\'s log is written, as a link leads to its folder', { link });
   const left = await dropLeftLines(git, repo.top);
   if (left.length) log('info', 'history.log_lines: lines of the log whose commit was never made were removed', { lines: left });
-  const gate = new Gate({ library: () => repo.library, log: gitLog, serves: repo.folders && servedOnDisk(repo.folders, repo.library) });
+  const gate = new Gate({ library: () => repo.library, log: gitLog, serves: repo.serves });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
   /** Devices whose writes are not yet in a commit. */
@@ -258,7 +257,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const keptOut = new Set<ReadonlyMap<string, unknown>>();
   /** What HEAD holds of a library file; null when it lacks it. */
   async function show(commit: string, rel: string): Promise<string | null> {
-    if (unserved(rel)) return null;
+    if (!repo.serves(rel)) return null;
     try {
       return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
     } catch (err) {
@@ -544,17 +543,16 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       };
     },
     async credit(claim) {
-      const refuse = () => new ApiError('not_served', 403, `not served: ${claim.path}`, { path: claim.path });
-      if (unserved(claim.path)) throw refuse();
+      // first, as what follows says whether a file is there
+      if (!repo.serves(claim.path)) throw notServed(claim.path);
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
-      if (repo.folders && linkOn(repo.library, claim.path) !== null) throw refuse();
       await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() });
     },
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();
       const file = String('page' in target ? target.page : `${target.bookId}/chapters/${target.chId}.html`);
-      if (unserved(file)) throw new ApiError('not_served', 403, `not served: ${file}`, { path: file });
+      if (!repo.serves(file)) throw notServed(file);
       const lines = 'page' in target
         ? await blamePage(git, repo.library, target.page, blameOptions)
         : await blameChapter(git, repo.library, target, blameOptions);

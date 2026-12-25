@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { listFolders, noLinks, serveOnly } from '../../../server/folders.ts';
+import { listFolders } from '../../../server/folders.ts';
 import { createServer } from '../../../server/http.ts';
 import { openTree } from '../../../server/tree.ts';
 import { captureLog, openTestTree, refused, type Hoard } from './hoard.ts';
@@ -173,9 +173,7 @@ function onDisk(top: string, rel = ''): Record<string, string> {
 
 /** A served tree as the server opens it, behind its HTTP API. */
 async function serving(t: Parameters<typeof vault>[0], h: Hoard) {
-  const folders = listFolders(LIST);
-  const inner = await openTree({ repo: h.repo, library: '', state: h.state, log: captureLog().log, folders, disk: noLinks(h.repo) });
-  const tree = serveOnly(inner, folders, h.repo);
+  const tree = await openTree({ repo: h.repo, library: '', state: h.state, log: captureLog().log, folders: listFolders(LIST) });
   const server = createServer(tree, { log: () => {} });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
@@ -263,30 +261,11 @@ test('a file that is a link to one outside the list is neither listed nor read',
   assert.equal((await client.get('inbox/alias.html')).status, 403);
 });
 
-test('the wrapper answers for the version of no unserved path, whatever the index behind it holds', async (t) => {
-  const h = vault(t);
-  // a tree of everything, so the index behind the wrapper does hold the unserved files
-  write(h.repo, 'library/secret.txt', 'secret');
-  const inner = await openTestTree({ ...h, library: 'library' });
-  t.after(() => inner.tree.close());
-  assert.ok(inner.tree.version('secret.txt'), 'the baseline holds it');
-  assert.equal(serveOnly(inner.tree, listFolders(LIST), path.join(h.repo, 'library')).version('secret.txt'), null);
-});
-
-test('the wrapper refuses a path that climbs out of a listed folder by itself, without asking the tree', async (t) => {
-  const h = vault(t);
-  const asked: string[] = [];
-  const ask = async (p: string) => { asked.push(p); return { bytes: Buffer.from(''), version: 'v', seq: 1 }; };
-  // a tree that would take any path: the wrapper must not lean on the tree to check
-  write(h.repo, 'library/a.html', 'a');
-  const inner = await openTestTree({ ...h, library: 'library' });
-  t.after(() => inner.tree.close());
-  const tree = serveOnly({ ...inner.tree, read: ask, put: ask, remove: ask, move: ask }, listFolders(LIST), h.repo);
+test('a path that climbs out of a listed folder by itself is refused before the disk is looked at', async (t) => {
+  const { tree } = await serving(t, vault(t));
   const climbs = 'inbox/../_meta/tool.py';
   for (const call of [tree.read(climbs), tree.put(climbs, Buffer.from('x'), {}), tree.remove(climbs, 'v'), tree.move(climbs, 'inbox/b.html', 'v'), tree.move('inbox/a.html', climbs, 'v')]) {
     await refused(call, 'bad_path', 400);
   }
-  assert.deepEqual(asked, []);
-  await tree.read('inbox/a.html');
-  assert.deepEqual(asked, ['inbox/a.html'], 'the twin: a path that stays reaches the tree');
+  assert.equal((await tree.read('inbox/a.html')).bytes.toString(), '<p>a</p>', 'the twin: a path that stays is read');
 });

@@ -3,9 +3,11 @@
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { checkTop, noLinks, serveOnly, type Folders } from './folders.ts';
+import { checkTop, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
+import { othersLine, toldOf } from './findings.ts';
+import { servesName } from './history/pathspec.ts';
 import { openHistory, type History } from './history.ts';
 import { openHoardCheck, type Uv } from './hoard-check.ts';
 import { topLevel } from './git.ts';
@@ -59,7 +61,13 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
         throw err;
       }
     },
-    check: hoard.check,
+    check: async (asked) => {
+      const lines = await hoard.check(asked);
+      if (!lines.length) return [];
+      log('warn', 'hoard.check.findings', { lines });
+      const told = toldOf(lines, (name) => servesName(history.repo, name));
+      return [...told.lines, ...othersLine(told)];
+    },
   });
   // after the history opens, since that puts back what a pull cut short had changed
   if (folders) await checkTop(options.repo, folders, log);
@@ -73,16 +81,13 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     const operation = stoppedOperation(history.repo.top);
     return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
   };
-  const opened = await openTree({
-    repo: options.repo, library: options.library, state: options.state, log,
-    // a path that goes through a link is not the file its name says
-    ...(folders ? { folders, disk: noLinks(options.repo) } : {}),
+  const tree = await openTree({
+    repo: options.repo, library: options.library, state: options.state, log, serves: history.repo.serves,
+    ...(folders ? { folders } : {}),
     onChange: (device) => history.wrote(device),
     hold: refusal,
     stateExtra: () => ({ history: { lastCommit: history.lastCommit(), sync: late.sync?.status() } }),
   });
-  // every reader and writer of the library gets the wrapped tree, so none can leave the list
-  const tree = folders ? serveOnly(opened, folders, options.repo) : opened;
   late.tree = tree;
   const warmed = hoard.warm();
   await history.start();

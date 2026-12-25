@@ -1,13 +1,13 @@
-// The list mode (--folders): the server serves the clone's top, but only the names listed.
-// Everything else there (_meta/, .github/, a stray file) is never read, written or committed.
-import type { Dirent } from 'node:fs';
-import { lstat, readdir, stat } from 'node:fs/promises';
+// What the server may touch. In list mode (--folders) it serves the clone's top, but only the
+// names listed: everything else there (_meta/, .github/, a stray file) is never read, written or
+// committed. In both modes no request goes through a link (servedIn).
+import { lstatSync, realpathSync, type Dirent } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { linkOn } from './history/links.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey } from './paths.ts';
-import type { Disk, Tree } from './tree.ts';
 
 export interface Folders {
   /** Whether a path is one the server may touch: below a listed folder, or a listed file. Exact case. */
@@ -75,41 +75,47 @@ export async function checkTop(root: string, folders: Folders, log: Log): Promis
   }
 }
 
-/**
- * Whether what exists of `p` under `root` goes through a link or a junction, or is one: a
- * name that is listed could then lead to one that is not.
- */
-async function throughLink(root: string, p: string): Promise<boolean> {
-  let at = root;
-  for (const segment of p.split('/')) {
-    at = path.join(at, segment);
-    try {
-      if ((await lstat(at)).isSymbolicLink()) return true;
-    } catch (e) {
-      const { code } = e as NodeJS.ErrnoException;
-      if (code === 'ENOENT' || code === 'ENOTDIR') return false;
-      throw e;
-    }
+/** Where `dir` is once every link is followed; for one not there yet, where making it would put it. */
+function realOf(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch (e) {
+    // a link that leads nowhere is there, and nothing can be made in its place
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || lstatSync(dir, { throwIfNoEntry: false })) throw e;
+    return path.join(realOf(path.dirname(dir)), path.basename(dir));
   }
-  return false;
 }
 
-/** The disk as the tree's rescan sees it: nothing reached by a link is a file, so it is never hashed and is told as gone. */
-export function noLinks(root: string): Disk {
-  return {
-    async stat(file) {
-      if (await throughLink(root, path.relative(root, file).split(path.sep).join('/'))) return { isFile: () => false };
-      return stat(file);
-    },
-    readdir: (dir) => readdir(dir),
+/** Whether what exists of `p` below `root` is a link or goes through one. A name no disk takes is neither. */
+function linked(root: string, p: string): boolean {
+  try {
+    return linkOn(root, p) !== null;
+  } catch (e) {
+    if (['ENAMETOOLONG', 'EINVAL'].includes((e as NodeJS.ErrnoException).code ?? '')) return false;
+    throw e;
+  }
+}
+
+/** Whether the server may touch a library path. Throws where the library is no longer the folder it was. */
+export type Served = (p: string) => boolean;
+
+/**
+ * The one rule of what a request may reach, asked just before a file is read, written, moved,
+ * deleted or named: a good path, on the list where there is one, with no link on the way
+ * below `root`. The library's own folder may be reached by a link, as it is at the start. One
+ * put in its place later is an error, not a library whose every file is gone.
+ */
+export function servedIn(root: string, folders?: Folders): Served {
+  const base = realOf(root);
+  const moved = () => { try { return realOf(root) !== base; } catch { return true; } };
+  return (p) => {
+    if (moved()) throw new ApiError('library_moved', 503, 'the library folder is not the one the server started with: put it back, or start the server again');
+    try { checkPath(p); } catch { return false; }
+    return (folders?.serves(p) ?? true) && !linked(root, p);
   };
 }
 
-/**
- * The list as the librarian's stores ask it, which read the disk themselves: whether `p`
- * under `root` is served and reached by no link.
- */
-export const servedOnDisk = (folders: Folders, root: string) => (p: string): boolean => folders.serves(p) && linkOn(root, p) === null;
+export const notServed = (p: string) => new ApiError('not_served', 403, `not served: ${p}`, { path: p });
 
 /** A link in the folder `p` of `root`, at any depth, or null. Each folder's listing says what is a link, so no file is asked after. */
 async function linkBelow(root: string, p: string): Promise<string | null> {
@@ -133,41 +139,6 @@ async function linkBelow(root: string, p: string): Promise<string | null> {
  * before any of them runs rather than by each at every file.
  */
 export async function refuseLinked(root: string): Promise<void> {
-  const link = await throughLink(root, '.neo') ? '.neo' : await linkBelow(root, '.neo');
+  const link = linkOn(root, '.neo') ?? await linkBelow(root, '.neo');
   if (link) throw new ApiError('linked', 409, `${link} is a link, and the librarian follows none in .neo: put a plain file or folder in its place, then ask again`, { path: link });
-}
-
-/** `tree`, whose library is `root`, refusing every path the list does not serve before the tree sees it. */
-export function serveOnly(tree: Tree, folders: Folders, root: string): Tree {
-  async function refuseUnserved(...paths: string[]): Promise<void> {
-    for (const p of paths) {
-      // first, as the tree would: `inbox/../_meta` begins with a listed name
-      checkPath(p);
-      if (!folders.serves(p) || await throughLink(root, p)) throw new ApiError('not_served', 403, `not served: ${p}`, { path: p });
-    }
-  }
-  const served = (paths: readonly string[]) => paths.filter((p) => folders.serves(p));
-  return {
-    ...tree,
-    async read(p) {
-      await refuseUnserved(p);
-      return tree.read(p);
-    },
-    async put(p, bytes, pre) {
-      await refuseUnserved(p);
-      return tree.put(p, bytes, pre);
-    },
-    async remove(p, ifMatch, device) {
-      await refuseUnserved(p);
-      return tree.remove(p, ifMatch, device);
-    },
-    async move(from, to, ifMatch, device) {
-      await refuseUnserved(from, to);
-      return tree.move(from, to, ifMatch, device);
-    },
-    version: (p) => (folders.serves(p) ? tree.version(p) : null),
-    exclusive: (job) => tree.exclusive((held) => job({ rescan: (paths) => held.rescan(served(paths)) })),
-    rescan: (paths) => tree.rescan(served(paths)),
-    standing: (writes) => tree.standing([...writes].filter(([p]) => folders.serves(p))),
-  };
 }

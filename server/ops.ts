@@ -26,7 +26,7 @@ import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
-import { refuseLinked, servedOnDisk } from './folders.ts';
+import { refuseLinked } from './folders.ts';
 import { GateRefused } from './history/gate.ts';
 import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
@@ -105,9 +105,8 @@ export interface OpsOptions {
 
 export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
   const { tree, history } = library;
-  const dir = history.repo.library;
-  const serves = history.repo.folders && servedOnDisk(history.repo.folders, dir);
-  const refuseLinks = async () => { if (serves) await refuseLinked(dir); };
+  const { library: dir, serves } = history.repo;
+  const refuseLinks = () => refuseLinked(dir);
   const handlers = new Map<string, Handler>();
   const longs = new Map<string, Long>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
@@ -145,7 +144,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     return null;
   });
   host.handle('git.blame', (payload) => history.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));
-  host.handle('git.findings', () => ({ findings: history.gate.findings(), held: history.gate.held() }));
+  host.handle('git.findings', () => ({ findings: history.gate.findings().filter((f) => serves(f.path)), held: history.gate.held().filter(serves) }));
 
   const marks = startMarks(host, layer, writer, (prefix) => opId(prefix) ?? randomId(prefix));
   const { store: pages, recovery } = startPages(host, layer, refuseLinks(), writer);

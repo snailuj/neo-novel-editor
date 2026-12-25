@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { listFolders, noLinks, serveOnly } from '../../../server/folders.ts';
+import { listFolders } from '../../../server/folders.ts';
 import { openTree, type Disk } from '../../../server/tree.ts';
 import { commits, git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { captureLog, foldingDisk, openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
@@ -16,10 +16,9 @@ import { LIST, UNSERVED, vault, write } from './vault.ts';
 type T = Parameters<typeof tempHoard>[0];
 const read = (h: Hoard, rel: string) => readFileSync(path.join(h.repo, rel), 'utf8');
 
-async function served(t: T, h: Hoard, disk: Disk = noLinks(h.repo)) {
+async function served(t: T, h: Hoard, disk?: Disk) {
   const { lines, log } = captureLog();
-  const folders = listFolders(LIST);
-  const tree = serveOnly(await openTree({ repo: h.repo, library: '', state: h.state, log, folders, disk }), folders, h.repo);
+  const tree = await openTree({ repo: h.repo, library: '', state: h.state, log, folders: listFolders(LIST), disk });
   t.after(() => tree.close());
   const seq = tree.currentSeq();
   return { tree, lines, since: () => tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null ? 'gone' : 'held']) };

@@ -37,6 +37,8 @@ export interface LibraryRepo {
   ignore?: readonly string[];
   /** When the library is a list of names at the top: the list. prefix is '' and library is top. */
   folders?: Folders;
+  /** Whether the server may touch a library path (servedIn in ../folders.ts); absent in the plugin, which may touch all of it. */
+  serves?: (p: string) => boolean;
 }
 
 /** Whether the library is only part of its repository, so the rest must be kept out by name. */
@@ -44,6 +46,9 @@ export const isPart = (repo: LibraryRepo): boolean => repo.prefix !== '' || repo
 
 /** Whether a name git gave, from the top, is in a library that is part of its repository. */
 export const inLibrary = (repo: LibraryRepo, name: string): boolean => (repo.folders ? repo.folders.serves(name) : repo.prefix !== '' && name.startsWith(repo.prefix));
+
+/** `serves` of a name from the clone's top, as git and hoard's tools give it. */
+export const servesName = (repo: LibraryRepo, name: string): boolean => inLibrary(repo, name) && repo.serves?.(name.slice(repo.prefix.length)) !== false;
 
 /** What the plugin passes: a library folder that is its own repository. */
 export type RepoLike = LibraryRepo | string;
