@@ -269,18 +269,26 @@ export async function checkText(git: Git, where: RepoLike, rel: string, text: st
  * is a folder now, and a folder with committed files that is a link now. `git commit` with
  * pathspecs reads each staged name again from the disk. It takes the folder for a repository
  * of its own and fails whole, and it reads the files through the link, wherever that leads.
+ * `linked` are the links nothing was staged beyond.
  */
-function replaced(repo: LibraryRepo, staged: readonly string[], log?: GitLog): string[] {
-  const names = staged.flatMap((rel) => {
+function replaced(repo: LibraryRepo, staged: readonly string[], linked: readonly string[], log?: GitLog): string[] {
+  const names = [...linked, ...staged.flatMap((rel) => {
     const link = linkOn(repo.library, rel);
     if (link !== null) return link === rel ? [] : [link];
     const file = path.join(repo.library, rel);
     // a submodule is a folder too, and git takes it; existsSync is false below a file, where lstat throws
     return existsSync(file) && lstatSync(file).isDirectory() && !existsSync(path.join(file, '.git')) ? [rel] : [];
-  });
+  })];
   const unique = [...new Set(names)].sort();
-  logLeftOut(repo, 'git.replaced_left_out: a folder has taken the place of a committed file, or a link that of a folder, so neither is committed until one is renamed', unique, log);
+  logLeftOut(repo, 'git.replaced_left_out: a folder has taken the place of a committed file, or git finds files beyond a link, so neither is committed until one is renamed', unique, log);
   return unique;
+}
+
+/** Takes back what a commit of a whole repository staged beyond the links in `gone`: its add names no file, and Git for Windows takes a junction for the folder it leads to. */
+async function unstageLinked(git: Git, repo: LibraryRepo, gone: readonly string[], paths: readonly string[] | undefined): Promise<void> {
+  if (isPart(repo) || paths) return;
+  const links = gone.filter((place) => linkOn(repo.library, place) === place);
+  if (links.length) await git.run(repo.library, ['reset', '-q', '--', ...links.map((place) => literalSpec(repo, place))]);
 }
 
 /**
@@ -303,7 +311,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
   const out = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
-  const { excludes, ...only } = await commitSpecs(git, repo, out, options.paths, options.log);
+  const { excludes, linked, ...only } = await commitSpecs(git, repo, out, options.paths, options.log);
   if (!only.all.length) return null;
   const scope = [...excludes, ...only.all];
   for (const { args, input } of only.add) await git.run(repo.top, args, { input });
@@ -311,7 +319,8 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   // both names of a rename, since a place left out may be either
   const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...taken]);
   const staged = libraryNames(repo, stdout.split('\0').filter(Boolean), options.log);
-  const gone = whole ? [] : replaced(repo, staged, options.log);
+  const gone = whole ? [] : replaced(repo, staged, linked, options.log);
+  await unstageLinked(git, repo, gone, options.paths);
   const names = staged.filter((rel) => !gone.some((place) => rel === place || rel.startsWith(`${place}/`)));
   if (!names.length) return null;
   // A failure here must not take the place of the refusal: whoever asked puts the page back on that.

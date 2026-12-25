@@ -6,7 +6,7 @@
 import type { Folders } from '../folders.ts';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { linkOn, unreadable } from './links.ts';
+import { linkAbove, linkOn, unreadable } from './links.ts';
 import type { Git, GitLog } from './runner.ts';
 
 /**
@@ -114,6 +114,19 @@ export interface CommitSpecs {
    * no shared folder when the first pathspec is an exclude.
    */
   excludes: string[];
+  /** The links that changed files lie beyond, below the listed names: left out, and still to be logged. */
+  linked: string[];
+}
+
+/** Those of the names git lists that are not beyond a link, and the links the others are beyond. */
+function apart(repo: LibraryRepo, names: readonly string[]): { near: string[]; links: string[] } {
+  const links = new Set<string>();
+  const near = names.filter((name) => {
+    const link = linkAbove(repo.library, name.slice(repo.prefix.length));
+    if (link !== null) links.add(link);
+    return link === null;
+  });
+  return { near, links: [...links] };
 }
 
 /**
@@ -159,21 +172,26 @@ const misread = (repo: LibraryRepo, name: string): boolean => name.includes('\uf
  * New files are given to `update-index` one by one: it takes a name as it is, whatever the
  * ignore file says, and passes over one that has gone since it was listed. No name at all
  * means nothing to commit: excludes alone would take the whole repository. A library that is
- * the whole repository is named as it is.
+ * the whole repository is named as it is. Of the others nothing beyond a link is staged: Git for
+ * Windows takes a junction for the folder it leads to, and would read the files there.
  */
 export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[], log?: GitLog): Promise<CommitSpecs> {
   const asked = paths?.map((p) => literalSpec(repo, p)) ?? wholeSpecs(repo);
-  if (!asked.length) return { all: [], add: [], excludes: [] };
-  if (!isPart(repo) && !paths) return { all: asked, add: [{ args: ['add', '-A', '--', ...excludes, ...asked] }], excludes: [...excludes] };
+  if (!asked.length) return { all: [], add: [], excludes: [], linked: [] };
+  if (!isPart(repo) && !paths) return { all: asked, add: [{ args: ['add', '-A', '--', ...excludes, ...asked] }], excludes: [...excludes], linked: [] };
   const under = async (...command: string[]) => {
     const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...excludes, ...asked]);
     return stdout.split('\0').filter(Boolean);
   };
+  const listed = await under('ls-files', '--full-name', '--others', '--exclude-standard');
+  const { near: others, links: beside } = apart(repo, listed);
+  const { near: modified, links: above } = apart(repo, await under('ls-files', '--full-name', '--modified'));
+  const links = [...new Set([...beside, ...above])];
+  const beyond = (name: string) => links.some((link) => name.startsWith(`${link}/`));
   // what a commit names a file by: itself, the listed folder or file it is under, or the library
   const spoken = (name: string) => (paths ? name : repo.folders ? name.replace(/\/.*/s, '/') : '');
-  const others = await under('ls-files', '--full-name', '--others', '--exclude-standard');
   // only what git would read now: a file as it was committed is not opened again
-  const stuck = libraryNames(repo, [...await under('ls-files', '--full-name', '--modified'), ...others]).filter((name) => unreadable(repo.library, name));
+  const stuck = libraryNames(repo, [...modified, ...others]).filter((name) => unreadable(repo.library, name));
   if (!paths) logLeftOut(repo, 'git.unreadable_left_out: a file cannot be read, or something else is in its place, so it is kept out of the history until that is put right', [...stuck].sort(), log);
   const named = (names: readonly string[]) => [...new Set(libraryNames(repo, names).filter((name) => !stuck.includes(name)).map(spoken))];
   const tracked = named(await under('ls-files', '--full-name', '--cached'));
@@ -183,15 +201,15 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   if (!paths) logLeftOut(repo, 'git.own_repo_left_out: a folder holds a repository of its own, so it is kept out of the history', own, log);
   const files = others.filter((name) => !name.endsWith('/'));
   const untracked = named(files);
-  const linked = repo.folders && !paths ? linkedNames(repo, [...tracked, ...untracked, ...staged], log) : new Set();
-  const specs = (names: readonly string[]) => names.filter((name) => !linked.has(name)).map((name) => literalSpec(repo, name));
-  const left = [...excludes, ...[...own, ...stuck].map((name) => excludeSpec(repo, name))];
+  const linked = repo.folders && !paths ? linkedNames(repo, [...tracked, ...named(listed), ...staged], log) : new Set<string>();
+  const specs = (names: readonly string[]) => names.filter((name) => !linked.has(name) && !beyond(name)).map((name) => literalSpec(repo, name));
+  const left = [...excludes, ...[...links, ...own, ...stuck].map((name) => excludeSpec(repo, name))];
   const known = specs(tracked);
-  const fresh = libraryNames(repo, files).filter((name) => !stuck.includes(name) && !linked.has(spoken(name)));
+  const fresh = libraryNames(repo, files).filter((name) => !stuck.includes(name) && !links.includes(name) && !linked.has(spoken(name)));
   if (!paths) logLeftOut(repo, 'git.unnamed_left_out: the name of a new file is not UTF-8 text, so it is kept out of the history until it is renamed', fresh.filter((name) => misread(repo, name)), log);
   const add: CommitSpecs['add'] = [];
   if (known.length) add.push({ args: ['add', '-u', '--', ...left, ...known] });
   // --remove passes over a name that is not there; --replace is what `git add` does where a file and a folder change places
   if (fresh.length) add.push({ args: ['update-index', '--add', '--remove', '--replace', '-z', '--stdin'], input: fresh.map((name) => `${blobPath(repo, name)}\0`).join('') });
-  return { all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add, excludes: left };
+  return { all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add, excludes: left, linked: links.filter((link) => !linked.has(`${link}/`)) };
 }

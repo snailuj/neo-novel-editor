@@ -15,6 +15,16 @@ export function linkOn(root: string, p: string): string | null {
   return null;
 }
 
+/** The link that `p` under `root` lies beyond; null for none, for `p` being the link itself, and where a folder may not be looked into. */
+export function linkAbove(root: string, p: string): string | null {
+  const above = p.replace(/\/$/, '').split('/').slice(0, -1).join('/');
+  try {
+    return above === '' ? null : linkOn(root, above);
+  } catch {
+    return null; // `unreadable` tells of such a file
+  }
+}
+
 /** Whether `p` under `root` is there and git could not add it: a pipe or the like, or a file that may not be read. One such stops a whole commit. */
 export function unreadable(root: string, p: string): boolean {
   const file = path.join(root, p);

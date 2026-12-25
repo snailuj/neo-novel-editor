@@ -140,7 +140,7 @@ test('Librarian-Edit-Refused: a librarian edit of a wiki page citing a block of 
   assert.ok(await commitAll(git, library, { who: 'librarian', reason: 'librarian-after', librarian, gate, paths: ['wiki/Harbour.html'] }));
 });
 
-test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now are committed unread, and stop no finding on another file', async (t) => {
+test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now are committed unread, or left out, and stop no finding on another file', async (t) => {
   const { library, git, write, gate, logged } = await setup(t);
   write('wiki/flat/Old.html', GOOD);
   await commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate });
@@ -150,7 +150,9 @@ test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now ar
   rmSync(path.join(library, 'wiki/flat'), { recursive: true });
   write('wiki/flat', 'a file now');
   write('wiki/Bad.html', BAD);
-  const expected = ['A\twiki/Bad.html', 'A\twiki/flat', 'D\twiki/flat/Old.html', 'A\twiki/link'];
+  const expected = ['A\twiki/Bad.html', 'A\twiki/flat', 'D\twiki/flat/Old.html'];
+  // Windows: the link is a junction, which git cannot keep. It takes one for the folder it leads to, so it is left out, and so are the files there
+  if (process.platform !== 'win32') expected.push('A\twiki/link');
   if (process.platform !== 'win32') {
     mkdirSync(path.join(library, '.neo/book-fox-1/chapters'), { recursive: true });
     for (const [at, to] of [['wiki/Alias.html', 'Alias.html'], ['.neo/book-fox-1/chapters/c1.json', 'c1.json'], ['.neo/scheme.json', 'c1.json']] as const) {

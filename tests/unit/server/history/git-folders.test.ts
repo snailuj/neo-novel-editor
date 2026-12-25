@@ -181,7 +181,7 @@ test('a name git reports that the list does not serve is dropped and logged', (t
 // a folder was, a folder where a file was) stops no commit of the rest.
 
 test('a listed name that is a link is left out of commits, the rest goes in, and each change of such names is logged once', async (t) => {
-  const { top, run, save, taken, status } = listed(t);
+  const { top, run, save, taken } = listed(t);
   seedVault(top);
   await save();
   const logged: unknown[] = [];
@@ -199,7 +199,9 @@ test('a listed name that is a link is left out of commits, the rest goes in, and
   await next('four');
   await next('five');
   assert.deepEqual(logged, [['lore/'], ['lore/', 'sources/']]);
-  assert.ok(status().includes(' D lore/b.html'), 'what git held below the link is still its');
+  // not asked of `git status`: Git for Windows takes a junction for the folder it leads to, and sees no deletion
+  assert.equal(run('ls-files', '--', 'lore', 'sources'), 'lore/b.html\n', 'what git held below the link is still its, and no more');
+  assert.equal(run('show', 'HEAD:lore/b.html'), '<p>b</p>', 'as it was');
 
   rmSync(path.join(top, 'lore'));
   renameSync(path.join(top, '_meta/lore'), path.join(top, 'lore'));
@@ -290,6 +292,35 @@ test('a repository inside a listed folder, or that is one, is left out of commit
   assert.equal(await save({ log }), null);
   assert.deepEqual(logged, [['inbox/own/', 'lore/']]);
 });
+
+for (const [mode, at] of [['a list', ''], ['one library folder', 'library/'], ['a whole repository', null]] as const) {
+  test(`in ${mode}, no file beyond a link below a served folder is staged or committed, whatever git takes the link for`, async (t) => {
+    const { top, git, run, taken, repo } = listed(t);
+    const { folders, ...one } = repo;
+    const library = path.join(top, at ?? '');
+    const where = at === '' ? repo : { ...one, prefix: at ?? '', library };
+    write(library, 'lore/b.html', 'b');
+    write(library, 'lore/deep/Old.html', 'old');
+    const said: unknown[] = [];
+    const log: CommitOptions['log'] = (level, message, data) => { if (message.startsWith('git.replaced_left_out')) said.push([level, data]); };
+    const save = () => commitAll(git, where, { who: 'author', reason: 'idle', librarian, log });
+    await save();
+    const outside = tempDir(t, 'neo-outside-');
+    for (const rel of ['Old.html', 'New.html', 'own/x.html']) write(outside, rel, 'Greenheart');
+    // a whole repository cannot be added while a folder in it has a repository with no commit, link or none
+    if (at !== null) execFileSync('git', ['init', '-q', path.join(outside, 'own')]);
+    rmSync(path.join(library, 'lore/deep'), { recursive: true });
+    symlinkSync(outside, path.join(library, 'lore/deep'), 'junction');
+    for (const text of ['two', 'three']) {
+      write(library, 'lore/b.html', text);
+      assert.equal((await save())?.files, 1);
+      assert.deepEqual(taken(), [`M ${at ?? ''}lore/b.html`]);
+      assert.equal(run('diff', '--cached', '--name-only'), '', 'nothing waits in the index');
+    }
+    assert.equal(run('show', `HEAD:${at ?? ''}lore/deep/Old.html`), 'old');
+    assert.deepEqual(said, [['warn', { names: ['lore/deep'] }]]);
+  });
+}
 
 test('a listed file that is a link is left out of commits too', { skip: process.platform === 'win32' }, async (t) => {
   const { top, save, taken } = listed(t);
