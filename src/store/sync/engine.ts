@@ -53,6 +53,8 @@ interface SyncState { format: 1; epoch: string | null; seq: number; files: Recor
 export const STOP_AFTER = 3;
 /** A save that failed this often in a row gives way to newer text of its file. */
 const GIVE_UP_AFTER = 3;
+/** A book's list goes without a new chapter whose file has failed to go this often in a row. */
+const LIST_WAITS = 3;
 
 /** How long a chapter file may be in no list before it is put in one: its list, or its delete, may still be on the way from the device that made or deleted it. */
 const UNLISTED_MS = 10 * 60_000;
@@ -675,6 +677,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return null;
   }
 
+  /** A chapter new in `list` has yet to go. It goes first, or another device could have the list and wait for a file this one is slow to send. */
+  function waitsForChapter(list: string): boolean {
+    return [...listed(list)?.ids ?? []].some((id) => {
+      const p = chapterPath(list, id);
+      return journal.latest(p)?.op === 'put' && files[p]?.version === null && !held.has(p) && unsent.misses(p) < LIST_WAITS;
+    });
+  }
+
   function nextJobOnce(tried: Set<string>): Job | null | 'again' {
     // what failed last time goes last, so a few bad files at the front never keep the rest waiting
     const pending = [...journal.pending()];
@@ -683,6 +693,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
       let gaveUp: OpenSave | undefined;
+      if (isList(p) && !journal.openSave(p) && waitsForChapter(p)) continue;
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
       const open = journal.openSave(p);
       if (open) {
@@ -719,6 +730,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         if (!fs.existsSync(localPath(root, p))) { checkOne(p); return 'again'; } // gone since its scan: journal the delete and look again
         // there but not readable now (locked, a sharing violation): the next push tries again
         log('sync push', `could not read ${p}, trying it again later: ${(err as Error).message}`);
+        unsent.miss(p);
         tried.add(p);
         continue;
       }
@@ -734,8 +746,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function waitList(source: string, what: string) {
     const stuck = new Map<string, string>();
     const failed = new Map<string, number>();
+    const missed = new Map<string, number>();
+    const miss = (p: string): void => { missed.set(p, (missed.get(p) ?? 0) + 1); };
     return {
       add(p: string, err: unknown): void {
+        miss(p);
         const why = (err as Error)?.message ?? String(err);
         if (err instanceof SyncOffline) {
           failed.set(p, (failed.get(p) ?? 0) + 1);
@@ -745,9 +760,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         stuck.set(p, why);
         log(source, `${p} ${what}: ${why}`);
       },
-      done(p: string): void { stuck.delete(p); failed.delete(p); },
+      done(p: string): void { stuck.delete(p); failed.delete(p); missed.delete(p); },
       /** How often in a row the request for `p` has failed. */
       fails: (p: string) => failed.get(p) ?? 0,
+      miss,
+      /** The same for any reason, one on this device too, such as a locked file. */
+      misses: (p: string) => missed.get(p) ?? 0,
     };
   }
   const unsent = waitList('sync push', 'could not be synced, so its edit waits for the next try');

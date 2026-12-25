@@ -440,6 +440,58 @@ test('a chapter put in the list here with no file is blank here at once, and the
   assert.equal(await reads(b)('c2'), '<p>at last</p>');
 });
 
+// Rule: a list does not name a chapter on the server before its file is there, unless the file has failed to
+// go three times: another device would wait for a chapter that may be long in coming.
+const listThere = async ({ client }: Awaited<ReturnType<typeof pair>>) => (JSON.parse((await client.get(BOOK)).body.toString('utf8')) as { chapterOrder: string[] }).chapterOrder;
+const newChapter = async (d: Faulty) => { await d.write(BOOK, book(['c1', 'c2'])); await d.write(chapter('c2'), '<p>the second half</p>'); };
+
+test('the list of a book waits for its new chapter, and nothing else does', async (t) => {
+  const both = await pair(t, ['c1']);
+  const { a, b } = both;
+  await newChapter(a);
+  await a.write(chapter('c1'), '<p>the first half</p>');
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 2 });
+  await a.sync.tick(); // a tick pushes twice
+  await b.sync.tick();
+  assert.deepEqual([a.faults, await listThere(both), order(b), b.read(chapter('c1'))], [[], ['c1'], ['c1'], '<p>the first half</p>']);
+  await a.sync.tick(); await b.sync.tick();
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1', 'c2'], '<p>the second half</p>', []]);
+});
+
+for (const why of ['refused', 'locked here'] as const) {
+  test(`the list of a book goes without its new chapter once that has failed three times: ${why}`, async (t) => {
+    const both = await pair(t, ['c1']);
+    const { a, b } = both;
+    await newChapter(a);
+    const read = fs.readFileSync;
+    if (why === 'refused') a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 100 });
+    else {
+      t.mock.method(fs, 'readFileSync', ((file: never, ...rest: [never]) => {
+        if (String(file) === path.join(a.root, chapter('c2'))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+        return read(file, ...rest);
+      }) as typeof fs.readFileSync);
+    }
+    await a.sync.tick(); // a tick pushes twice
+    assert.deepEqual(await listThere(both), ['c1']);
+    await a.sync.tick();
+    assert.deepEqual([await listThere(both), a.sync.pending()], [['c1', 'c2'], [chapter('c2')]]);
+    a.faults.length = 0; t.mock.restoreAll();
+    await settle(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c2'))], [['c1', 'c2'], '<p>the second half</p>']);
+  });
+}
+
+test('a chapter taken out again before it was sent holds its list back no longer', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await newChapter(a);
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 1 });
+  await a.sync.tick();
+  await a.write(BOOK, book(['c1'], { title: 'A', removedChapters: ['c2'] }));
+  await a.remove(chapter('c2'));
+  await settle(a, b);
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1'], null, []]);
+});
+
 test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
   const { a } = await pair(t, ['c1', 'c2']);
   assert.equal(await reads(a)('c9'), 'not_found');
