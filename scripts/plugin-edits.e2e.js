@@ -949,7 +949,8 @@ const INPUTS = {
   delete: () => press('Delete'),
   tab: () => press('Tab'),
   bold: () => press('b', [ctl]),
-  paste: () => { clipboard.writeText('PASTED'); wc.paste(); },
+  // On Linux a paste in the same moment as the copy can hand the page an empty text
+  paste: async () => { clipboard.writeText('PASTED'); await tick(50); wc.paste(); },
   cut: () => wc.cut(),
   'input method': () => wc.insertText('IME'),
   'edit menu replace': () => wc.replace('REPL')
@@ -969,14 +970,14 @@ test('a held chapter takes no input from the writer, where one not held takes ea
       await saved();
       const free = await state(three);
       await select(three, 0, 6, 11);
-      input();
+      await input();
       await tick(150);
       await saved();
       assert.notDeepEqual(await state(three), free, `${name} changes a chapter not held`);
       // and leaves the held one as it was, on the page and on disk
       const was = await state(two);
       await select(two, 1, 2, 5);
-      input();
+      await input();
       await tick(150);
       await saved();
       assert.deepEqual(await state(two), was, `${name} leaves the held chapter alone`);
