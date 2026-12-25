@@ -51,8 +51,9 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     const watched = [...inGit, ...paths.map(onDisk)];
     const begun = (await stat(marker)).mtimeMs;
     const ours = async () => (await Promise.all(locks.map(async (file) => ((await changedAt(file)) >= begun ? file : '')))).filter(Boolean);
+    const busy = async () => !ended || (await ours()).length > 0;
     const start = Date.now();
-    while (!ended || (await ours()).length) {
+    while (await busy()) {
       // A date still to come is not the step's writing.
       const times = (await Promise.all(watched.map(changedAt))).filter((ms) => ms <= Date.now());
       if (Date.now() - Math.max(...times) >= QUIET_MS) break;
