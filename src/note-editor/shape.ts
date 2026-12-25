@@ -43,17 +43,41 @@ function columnBar(grid: Grid, line: number, beside: number): Bar | null {
   return grid.at.some((at) => at[beside] !== undefined && Object.keys(at.slice(0, line)).length < line) ? "odd" : null;
 }
 
+/** Up to the end of the headings' own group, from their last row. */
+const GROUP_END = /^(?:\s|<!--[^]*?-->)*<\/thead\s*>/i;
+
+/** What bars a row under a cell. The first one under some headings would be one of them, where the end of their group is left out. */
+function belowBar(grid: Grid, cell: Cell): Bar | null {
+  const { source, cells, rows } = grid;
+  const line = under(grid, cell);
+  const alone = cell.heading && line === rows.length;
+  const bar = rowBar(grid, line, cell.heading && !alone ? line : line - 1);
+  if (bar || !alone) return bar;
+  return /<thead\b/i.test(source.slice(0, cells[0]!.start)) && !GROUP_END.test(source.slice(rows.at(-1)!.end)) ? "odd" : null;
+}
+
+/** A tag that ends the words in front of it, where they have no end tag. */
+const ENDS = /^\s*<(?:t(?:[dhr]|body|foot)|\/t(?:r|able|body|head|foot))\b/i;
+
+/** What goes with a row or column, each with the cell before it. */
+const pieces = ({ cells, rows }: Grid, { row, col }: Cell, act: Act): [Tagged, Cell | undefined][] =>
+  act === "remove-row" ? [[rows[row]!, cells.findLast((c) => c.row < row)]] : cells.filter((c) => c.col === col).map((c) => [c, cells[c.index - 1]]);
+
+/** What bars taking out a row or column: something behind it that would become words of an unended cell before it. */
+const outBar = (grid: Grid, cell: Cell, act: Act): Bar | null =>
+  pieces(grid, cell, act).some(([{ start, to, end }, before]) => end > to && before?.to === start && !ENDS.test(grid.source.slice(end))) ? "odd" : null;
+
 /** What is in the way of an act at a cell, or null. */
 export function barred(grid: Grid, cell: Cell, act: Act): Bar | null {
   const { row, col } = cell;
   if (cell.heading && (act === "row-above" || act === "remove-row")) return "heading";
   switch (act) {
-    case "row-below": return rowBar(grid, under(grid, cell), cell.heading ? Math.min(under(grid, cell), grid.rows.length - 1) : under(grid, cell) - 1);
+    case "row-below": return belowBar(grid, cell);
     case "row-above": return rowBar(grid, row, row);
     case "column-after": return columnBar(grid, col + cell.colSpan, col + cell.colSpan - 1);
     case "column-before": return columnBar(grid, col, col);
-    case "remove-row": return grid.rows[row] ? joined(grid.cells.some((c) => c.rowSpan > 1 && c.row <= row && row < c.row + c.rowSpan)) : "odd";
-    case "remove-column": return joined(grid.cells.some((c) => c.colSpan > 1 && c.col <= col && col < c.col + c.colSpan));
+    case "remove-row": return grid.rows[row] ? joined(grid.cells.some((c) => c.rowSpan > 1 && c.row <= row && row < c.row + c.rowSpan)) ?? outBar(grid, cell, act) : "odd";
+    case "remove-column": return joined(grid.cells.some((c) => c.colSpan > 1 && c.col <= col && col < c.col + c.colSpan)) ?? outBar(grid, cell, act);
     default: return null;
   }
 }
@@ -107,7 +131,7 @@ function newRow(source: string, grid: Grid, cell: Cell, act: Act): Change {
   if (act === "row-above" || (cell.heading && grid.rows[line])) return ahead(source, grid.rows[line]!, rowLike(source, grid, line));
   const last = grid.rows[line - 1]!;
   // under headings that stand alone, past the end of their group too
-  const more = cell.heading ? (/^\s*<\/thead\s*>/i.exec(source.slice(last.end))?.[0].length ?? 0) : 0;
+  const more = cell.heading ? (GROUP_END.exec(source.slice(last.end))?.[0].length ?? 0) : 0;
   return behind(source, { ...last, end: last.end + more }, rowLike(source, grid, line - 1));
 }
 
@@ -145,8 +169,7 @@ const inside = (text: string): number[] => [...text.matchAll(/<\/t[dh]>/gi)].map
 export function reshaped(source: string, grid: Grid, cell: Cell, act: Act, col = 0): Reshaped {
   const brings = (change: Change, at: number, changes = [change]): Reshaped => ({ changes, into: { change, at } });
   if (act === "remove-table") return brings({ from: 0, to: source.length, insert: LINE }, LINE.indexOf("</"));
-  if (act === "remove-row") return { changes: [without(source, grid.rows[cell.row]!, grid.cells.findLast((c) => c.row < cell.row)?.end ?? 0)], to: nearest(grid, cell, act) };
-  if (act === "remove-column") return { changes: grid.cells.filter((c) => c.col === cell.col).map((c) => without(source, c, grid.cells[c.index - 1]?.end ?? 0)), to: nearest(grid, cell, act) };
+  if (act === "remove-row" || act === "remove-column") return { changes: pieces(grid, cell, act).map(([piece, before]) => without(source, piece, before?.end ?? 0)), to: nearest(grid, cell, act) };
   if (act === "row-below" || act === "row-above") {
     const change = newRow(source, grid, cell, act);
     return brings(change, inside(change.insert)[col]!);

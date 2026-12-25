@@ -40,6 +40,7 @@ const TABLES: Record<string, string> = {
   'a caption and a foot': '<table><caption>Bells</caption><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td>d</td></tr></tbody><tfoot><tr><td>e</td><td>f</td></tr></tfoot></table>',
   'lists and a table in its cells': '<table><tr><td><ul><li>a</li></ul></td><td><table><tr><td>b</td></tr></table></td></tr><tr><td>c</td><td>d</td></tr></table>',
   'a row over the end of its table': '<table><tr><td rowspan=3>a</td><td>b</td></tr><tr><td>c</td></tr></table>',
+  'headings with a comment before the end of their group': '<table><thead><tr><th>a</th><th>b</th></tr><!-- kept --></thead></table>',
   'a row all under another': '<table><tr><td rowspan=2>a</td><td rowspan=2>b</td></tr><tr></tr><tr><td>c</td><td>d</td></tr></table>',
 };
 const ACTS: Act[] = ['row-below', 'row-above', 'column-after', 'column-before', 'remove-row', 'remove-column'];
@@ -165,6 +166,48 @@ describe('every act at every cell of every table', () => {
     });
   }
   const firstBodyRow = (source: string) => readGrid(source)!.cells.find((c) => !c.heading)?.row ?? readGrid(source)!.rows.length;
+});
+
+// Rule: a button is on just where its press is one whole row or column more or less, whichever
+// tags are left out and wherever a comment stands.
+describe('what is on', () => {
+  const tables: { source: string; whole: boolean }[] = [];
+  for (const head of [['', ''], ['<thead>', '</thead>'], ['<thead>', '']]) {
+    for (const body of [['', ''], ['<tbody>', '</tbody>'], ['<tbody>', '']]) {
+      for (const ends of [['</td>', '</td>'], ['', ''], ['</td>', ''], ['', '</td>']]) {
+        for (const rowEnd of ['</tr>', '']) {
+          for (const gap of ['', '\n', '<!-- k -->', ' <!-- k -->\n', '</td>']) {
+            for (const rows of [0, 1, 2]) {
+              const row = (r: number, tag: string) => `<tr><${tag}>${r}a${ends[0]!.replace('d', tag[1]!)}<${tag}>${r}b${ends[1]!.replace('d', tag[1]!)}${gap}${rowEnd}${gap}`;
+              const source = `<table>${head[0]}${row(0, 'th')}${head[1]}${body[0]}${Array.from({ length: rows }, (_, r) => row(r + 1, 'td')).join('')}${body[1]}</table>`;
+              tables.push({ source, whole: [head, body].every(([open, close]) => !open || !!close) && ends.every(Boolean) && !!rowEnd && !gap.trim() });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  it('does what it says, and what is off for the way the table is written could not', () => {
+    const seen = { on: 0, odd: 0, whole: 0 };
+    for (const { source, whole } of tables) {
+      const grid = readGrid(source);
+      if (!grid) continue;
+      for (const cell of grid.cells) {
+        for (const act of ACTS) {
+          const bar = offers(grid, cell, act) ? barred(grid, cell, act) : 'joined';
+          if (bar && bar !== 'odd') continue;
+          const { changes } = done(source, cell, act);
+          expect([source, cell.text, act, bar === null]).toEqual([source, cell.text, act, oneLineApart(source, applyChanges(source, changes), asRaw(changes))]);
+          seen[bar ? 'odd' : 'on']++;
+          if (!whole) continue;
+          expect([source, cell.text, act, bar]).toEqual([source, cell.text, act, null]);
+          seen.whole++;
+        }
+      }
+    }
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(20);
+  });
 });
 
 describe('what is in the way', () => {

@@ -33,6 +33,7 @@ export interface Cell extends Tagged {
 }
 
 export interface Grid {
+  source: string;
   cells: Cell[];
   /** Each row, or null for one the source has no tag for. */
   rows: (Tagged | null)[];
@@ -107,12 +108,12 @@ function read(source: string): Grid | null {
   if (!table || !("tagName" in table) || table.tagName !== "table") return null;
   const loc = table.sourceCodeLocation;
   if (loc?.startOffset !== 0 || loc.endTag?.endOffset !== source.length) return null;
-  const grid: Reading = { cells: [], rows: [], at: [], plain: true };
+  const grid: Reading = { source, cells: [], rows: [], at: [], plain: true };
   let row = 0;
   for (const { head, rows } of groupsOf(table)) {
     for (const [i, tr] of rows.entries()) addRow(grid, tr, row++, rows.length - i, head);
   }
-  return grid.plain && grid.cells.length ? { cells: grid.cells, rows: grid.rows, at: grid.at } : null;
+  return grid.plain && grid.cells.length ? { source, cells: grid.cells, rows: grid.rows, at: grid.at } : null;
 }
 
 // The same source is asked about many times for one keystroke: by the guard, the drawing
@@ -142,7 +143,7 @@ const OPEN = "<table><tr><td>";
  * tell. Reading a thousand rows takes longer than a letter may, so the cell is read alone:
  * what opens and closes within a cell changes nothing outside it.
  */
-function retyped(grid: Grid, { index }: { index: number }, content: string): Grid | null {
+function retyped(grid: Grid, { index }: { index: number }, source: string, content: string): Grid | null {
   const own = grid.cells[index];
   const alone = own && read(`${OPEN}${content}</td></tr></table>`)?.cells;
   if (alone?.length !== 1 || own!.blocks || alone[0]!.blocks || alone[0]!.from !== OPEN.length || alone[0]!.to !== OPEN.length + content.length) return null;
@@ -151,7 +152,7 @@ function retyped(grid: Grid, { index }: { index: number }, content: string): Gri
   const shift = <T extends Tagged>(t: T): T => ({ ...t, ...(t.start > own!.start && { start: t.start + moved, from: t.from + moved }), to: t.to + moved, end: t.end + moved });
   const cells = grid.cells.map((c) => (c.index < index ? c : { ...shift(c), ...(c === own && { text: alone[0]!.text }) }));
   const rows = grid.rows.map((r) => (!r || r.end < own!.end ? r : shift(r)));
-  return { cells, rows, at: grid.at };
+  return { source, cells, rows, at: grid.at };
 }
 
 /** The cell covering a row at a column, or the last one before it in a short row. */
@@ -182,7 +183,7 @@ export function sameTable(before: string, after: string, cell: Range & { index: 
   const end = after.length - (before.length - cell.to);
   if (end < cell.from || after.slice(0, cell.from) !== before.slice(0, cell.from) || after.slice(end) !== before.slice(cell.to)) return false;
   const was = readGrid(before);
-  const quick = was && !known.has(after) && retyped(was, cell, after.slice(cell.from, end));
+  const quick = was && !known.has(after) && retyped(was, cell, after, after.slice(cell.from, end));
   if (quick) {
     keep(after, quick);
     return true;

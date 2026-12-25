@@ -26,6 +26,7 @@ export function readAfresh(source: string): Grid | null {
   const grid = readGrid(source.replace(/^<table/i, '$& '));
   return grid && {
     ...grid,
+    source,
     cells: grid.cells.map((c) => ({ ...c, start: c.start - 1, from: c.from - 1, to: c.to - 1, end: c.end - 1 })),
     rows: grid.rows.map((r) => r && { start: r.start - 1, from: r.from - 1, to: r.to - 1, end: r.end - 1 }),
   };

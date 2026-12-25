@@ -55,6 +55,7 @@ describe('what the strip offers', () => {
     ['over a joined cell', note(HEAD, JOINED), [1, 1], ['+ Row (off)', '+ Column', 'Remove row (off)', 'Remove column', DOTS], 'Joined cells cross here. Change those with Edit HTML.'],
     ['beside one', note(HEAD, JOINED), [2, 0], ['+ Row', '+ Column', 'Remove row (off)', 'Remove column', DOTS], 'Joined cells cross here. Change those with Edit HTML.'],
     ['where a row has no tag', '<table><td>a<td>b<tr><td>c<td>d</table>', [0, 0], ['+ Row (off)', '+ Column', 'Remove row (off)', 'Remove column', DOTS], 'The HTML of this table is unusual here. Change it with Edit HTML.'],
+    ['in headings whose group has no end', '<table><thead><tr><th>a</th><th>b</th></tr></table>', [0, 1], ['+ Row (off)', '+ Column', 'Remove table', 'Remove column', DOTS], 'The HTML of this table is unusual here. Change it with Edit HTML.'],
     ['in a table the librarian fills in', FILLED, [1, 1], ['+ Row (off)', '+ Column (off)', 'Remove row (off)', 'Remove column (off)', DOTS], 'The librarian sets the rows and columns of this table.'],
   ];
   for (const [name, start, [row, col], wanted, line] of CASES) {
