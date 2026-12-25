@@ -260,8 +260,9 @@ async function withLine(line, run) {
 }
 /** The caret moved by keys to just after the `n`th visible thing of the first line. */
 async function caretAt(page, n) {
-  await page.locator('.hoard-note-editor .cm-line').first().click();
-  await page.keyboard.press('Home');
+  // by keys alone, since a click on a link opens it
+  await page.locator(EDITOR).focus();
+  await page.keyboard.press('Control+Home');
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight');
 }
 /** A word as a phone keyboard or an input method sends it: composed letter by letter, then kept. */
@@ -299,6 +300,76 @@ test('what is typed or composed at the end of a link stays outside it, but for a
     await holds('By <a href="Harbour.html">the walls</a> now');
     await page.keyboard.type(' end');
     await holds('By <a href="Harbour.html">the walls</a> end now');
+  });
+});
+
+// What input methods show before the word is done: a dead key, pinyin, a quote made round.
+// None of the text on the way is all letters.
+const INTERIM = [['\u00b4', '\u00e9'], ['n', 'ni', 'ni h', 'ni ha', '\u4f60\u597d'], ['"', '"a', '\u201ca']];
+async function composeThrough(page, texts) {
+  const cdp = await page.context().newCDPSession(page);
+  for (const text of texts) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await page.waitForTimeout(40);
+    // whole at every step: nothing of the text before it is left beside it
+    const shown = await page.locator('.hoard-note-editor .cm-line').first().textContent();
+    expect(shown.split(text).length - 1, `${text} in ${shown}`).toBe(1);
+  }
+  await cdp.send('Input.insertText', { text: texts.at(-1) });
+  await page.waitForTimeout(80);
+  await cdp.detach();
+}
+
+const selectBack = async (page, count) => {
+  for (let i = 0; i < count; i++) await page.keyboard.press('Shift+ArrowLeft');
+};
+// `at` is how far the caret goes past the link's first letter; `gives` the link and what is round it.
+const COMPOSED = [
+  { where: 'after a Backspace at a link\'s end', at: 4, ready: (page) => page.keyboard.press('Backspace'), gives: (link, text) => ` ${link(`caf${text}`)} ` },
+  { where: 'at a link\'s end', at: 4, gives: (link, text) => ` ${link('cafe')}${text} ` },
+  { where: 'at a link\'s start', at: 0, gives: (link, text) => ` ${text}${link('cafe')} ` },
+  { where: 'over the space after a link', at: 5, ready: (page) => selectBack(page, 1), gives: (link, text) => ` ${link('cafe')}${text}` },
+  { where: 'over the space before a link', at: -1, ready: (page) => page.keyboard.press('Shift+ArrowRight'), gives: (link, text) => `${text}${link('cafe')} ` },
+  { where: 'over a link\'s last letters', at: 4, ready: (page) => selectBack(page, 2), gives: (link, text) => ` ${link(`ca${text}`)} ` },
+  { where: 'over all of a link\'s words', at: 4, ready: (page) => selectBack(page, 4), gives: (link, text) => ` ${link(text)} ` },
+];
+for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${words}</a>`], ['a typed link', (words) => `[[${words}]]`]]) {
+  for (const { where, at, ready, gives } of COMPOSED) {
+    test(`text composed ${where} lands whole on one side: ${kind}`, async () => {
+      const line = (part) => `By${INTERIM.map((_, i) => part(i)).join('or')}day`;
+      const before = line(() => ` ${link('cafe')} `);
+      await withLine(before, async ({ page, library }) => {
+        // the last link first, so that the places of the others stay as they were
+        for (let i = INTERIM.length - 1; i >= 0; i--) {
+          await caretAt(page, 'By '.length + i * ' cafe or'.length + at);
+          await ready?.(page);
+          await composeThrough(page, INTERIM[i]);
+        }
+        await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line((i) => gives(link, INTERIM[i].at(-1)))));
+      });
+    });
+  }
+}
+
+test('text replacing a selection that only touches a link stays outside it, and a bar typed in a name is followed by the words', async () => {
+  await withLine(`By [[Harbour]] now, ${ALONG} then, [[Quay Master]] end`, async ({ page, library }) => {
+    const holds = (line) => expect.poll(() => pageFile(library, QUAY)).toBe(quay(line));
+    await caretAt(page, 'By Harbour now, the wall then, Quay '.length);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('|the old ');
+    await holds(`By [[Harbour]] now, ${ALONG} then, [[Quay|the old Master]] end`);
+    await caretAt(page, 'By Harbour now, the wall '.length);
+    await selectBack(page, 1);
+    await page.keyboard.type(', and ');
+    await caretAt(page, 'By Harbour '.length);
+    await selectBack(page, 1);
+    await page.keyboard.type(', and ');
+    await holds(`By [[Harbour]], and now, ${ALONG}, and then, [[Quay|the old Master]] end`);
+    // all of a link's words, and the whole run typed over them
+    await caretAt(page, 'By Harbour'.length);
+    await selectBack(page, 'Harbour'.length);
+    await page.keyboard.type('Old Pier, North');
+    await holds(`By [[Old Pier, North]], and now, ${ALONG}, and then, [[Quay|the old Master]] end`);
   });
 });
 

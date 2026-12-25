@@ -22,6 +22,33 @@ export function type(editor: HtmlEditor, text: string): void {
   }
 }
 
+/** What the browser does as an input method rewrites its text: each time, only what differs changes. */
+export function composeThrough(editor: HtmlEditor, texts: readonly string[]): void {
+  const { view } = editor;
+  view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  let { from, to } = view.state.selection.main;
+  let was = "";
+  texts.forEach((text, step) => {
+    const most = Math.min(was.length, text.length);
+    let same = 0;
+    while (same < most && was[same] === text[same]) same++;
+    let tail = 0;
+    while (tail < most - same && was.at(-1 - tail) === text.at(-1 - tail)) tail++;
+    view.dispatch({
+      changes: { from: from + same, to: to - tail, insert: text.slice(same, text.length - tail) },
+      // Chrome leaves the caret before the first text it puts in
+      selection: { anchor: step ? from + text.length : from },
+      userEvent: `input.type.compose${step ? "" : ".start"}`,
+    });
+    // the editor may have put it on the other side of a link's end
+    const { head } = view.state.selection.main;
+    from = view.state.sliceDoc(head - text.length, head) === text ? head - text.length : head;
+    to = from + text.length;
+    was = text;
+  });
+  view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: was }));
+}
+
 export const select = (editor: HtmlEditor, anchor: number, head = anchor): void => editor.view.dispatch({ selection: { anchor, head } });
 
 export function press(editor: HtmlEditor, key: string, mods: Partial<KeyboardEventInit> = {}): void {

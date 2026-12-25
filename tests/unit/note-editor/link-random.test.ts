@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from './kit.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 import { snap } from '../../../src/note-editor/units.ts';
-import { mount, paste, select, type } from './mount.ts';
+import { composeThrough, mount, paste, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -57,7 +57,7 @@ function random(seed: number) {
   return { int, pick: <T>(list: readonly T[]): T => list[int(list.length)]! };
 }
 
-const RUNS = ["XY", ", and", "Z", "l's w", "-2 & 3", "\u00e9."];
+const RUNS = ["XY", ", and", "Z", "l's w", "-2 + 3", "\u00e9."];
 const LETTERS = /^[\p{L}\p{N}'-]*/u;
 
 /** Everything a text put over `gone` may give: one answer, but where the rule leaves two open. */
@@ -75,15 +75,19 @@ function allowed(before: Seen[], i: number, j: number, text: string, typed: bool
   return before[i - 1]?.link === link ? [within] : [within, put(0)];
 }
 
+/** Texts on the way to `text`, none of them all letters. */
+const towards = (text: string): string[] => ["'", "' ", `" ${text}`, `"${text}`, text];
+
 const WAYS: [string, boolean, (editor: Editor, text: string) => void][] = [
   ["typed", true, type],
   ["pasted", false, (editor, text) => paste(editor, { text })],
+  ["composed", false, (editor, text) => composeThrough(editor, towards(text))],
 ];
 
 describe("text put over a selection lands whole on one side of each link it only touches", () => {
   for (const [way, typed, put] of WAYS) {
     it(way, () => {
-      const rng = random(typed ? 1 : 2);
+      const rng = random(way.length);
       const before = seen(START);
       const met = { after: 0, before: 0, words: 0, within: 0 };
       for (let round = 0; round < 700; round++) {

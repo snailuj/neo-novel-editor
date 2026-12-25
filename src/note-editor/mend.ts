@@ -2,13 +2,17 @@
 // straight after a Backspace or Delete took a character from inside, the letters typed there
 // are the correction and go in the link. So does everything typed over all of a link's words.
 // And when an edit makes or splits a [[link]] around the caret, typing goes on where it was.
+//
+// Text being composed (accents, Chinese, a phone keyboard's words) is rewritten many times
+// before it is done, and the browser starts again beside it if it is moved meanwhile. So its
+// side of a link is settled as it starts, and each change after that is made where it stands.
 
 import { Prec, StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { chain } from './chain.ts';
+import { chain, extent } from './chain.ts';
 import { deleteRange, insertText, type Edit } from './edits.ts';
 import { escapeText } from './markup.ts';
-import { parseModel, type Elem, type Model } from './model.ts';
+import { parseModel, type Elem, type Model, type Range } from './model.ts';
 import { applyChanges } from './patch.ts';
 import { modelField, setPending } from './state.ts';
 import { isLink, linkEdge, linkOfWords, openAt, runAt } from './units.ts';
@@ -37,12 +41,7 @@ function erasedFrom(tr: Transaction, link: Elem): boolean {
 /** True when what was typed took the place of all of a link's words, and of nothing else. */
 function overWords(tr: Transaction): boolean {
   if (!tr.isUserEvent("input.type")) return false;
-  let from = Infinity;
-  let to = 0;
-  tr.changes.iterChangedRanges((a, b) => {
-    from = Math.min(from, a);
-    to = Math.max(to, b);
-  });
+  const { from, to } = extent(tr.changes).before;
   return linkOfWords(tr.startState.field(modelField), from, to) !== null;
 }
 
@@ -71,6 +70,8 @@ export interface Held {
   all: boolean;
 }
 
+export const composing = (tr: Transaction): boolean => tr.isUserEvent("input.type.compose");
+
 /** Whether an edit leaves the caret held where it now is, and for what. */
 function heldAfter(was: Held | null, tr: Transaction, head: number): Held | null {
   const model = tr.state.field(modelField);
@@ -87,8 +88,39 @@ export const held = StateField.define<Held | null>({
   update(was, tr) {
     const { head, empty } = tr.state.selection.main;
     if (!empty || tr.effects.some((e) => e.is(letGo) || e.is(setPending))) return null;
-    if (tr.docChanged) return heldAfter(was, tr, head);
+    // An input method may move the caret within its text, which lets nothing go.
+    if (tr.docChanged) return heldAfter(was ?? (composing(tr) ? (tr.startState.field(composed)?.held ?? null) : null), tr, head);
     return head === was?.at ? was : null;
+  },
+});
+
+/** True when a change from `from` to `to` is one more to the text being composed. */
+export function goesOn(was: Range | null, tr: Transaction, from: number, to: number): boolean {
+  return was !== null && composing(tr) && !tr.isUserEvent("input.type.compose.start") && was.from <= from && to <= was.to;
+}
+
+interface Composed extends Range {
+  /** How the caret was held as it started. */
+  held: Held | null;
+}
+
+/** Where the composed text is, for as long as the caret stays in it and nothing else is done. */
+export const composed: StateField<Composed | null> = StateField.define<Composed | null>({
+  create: () => null,
+  update(was, tr) {
+    if (tr.effects.some((e) => e.is(letGo))) return null;
+    if (!tr.docChanged) {
+      const { from, to } = tr.state.selection.main;
+      return was && was.from <= from && to <= was.to ? was : null;
+    }
+    if (!composing(tr)) return null;
+    const { before, after } = extent(tr.changes);
+    if (!was || !goesOn(was, tr, before.from, before.to)) {
+      // The browser may put the caret before the text it has just begun, so the caret does not say.
+      const all = overWords(tr) ? { at: after.to, all: true } : null;
+      return { ...after, held: all ?? tr.state.field(held) ?? tr.startState.field(held) };
+    }
+    return { ...was, from: tr.changes.mapPos(was.from, -1), to: tr.changes.mapPos(was.to, 1) };
   },
 });
 
@@ -100,11 +132,17 @@ export function takeBack(model: Model, hold: Held | null, pos: number): Edit | n
   return { changes: [{ from: pos - 1, to: pos, insert: "" }], cursor: pos - 1 };
 }
 
+/** Text put exactly where it is said to go, a link's edge or not. */
+export function textAt(from: number, to: number, text: string): Edit {
+  const insert = escapeText(text);
+  return { changes: [{ from, to, insert }], cursor: from + insert.length };
+}
+
 /** Text typed where the caret is held. After the letters of a correction, the rest goes outside the link. */
 export function heldText(model: Model, { at, all }: Held, text: string): Edit {
   const into = all ? text : LETTERS.exec(text)![0];
-  const inserted = escapeText(into);
-  const first: Edit = { changes: into ? [{ from: at, to: at, insert: inserted }] : [], cursor: at + inserted.length };
+  if (!into) return insertText(model, at, at, text);
+  const first = textAt(at, at, into);
   const rest = text.slice(into.length);
   if (!rest) return first;
   const next = parseModel(applyChanges(model.source, first.changes));
@@ -131,13 +169,12 @@ const types = (event: KeyboardEvent, all: boolean): boolean =>
   event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.altKey) && (all || LETTERS.exec(event.key)![0] !== "");
 
 function onKey(event: KeyboardEvent, view: EditorView): boolean {
-  const now = view.state.field(held);
-  if (now && !event.isComposing && !CARRIES_ON.has(event.key) && !types(event, now.all)) release(view);
+  if (!event.isComposing && !CARRIES_ON.has(event.key) && !types(event, view.state.field(held)?.all ?? false)) release(view);
   return false;
 }
 
 function release(view: EditorView): void {
-  if (view.state.field(held)) view.dispatch({ effects: letGo.of(null) });
+  if (view.state.field(held) || view.state.field(composed)) view.dispatch({ effects: letGo.of(null) });
 }
 
 /** Any other key, or a press even where the caret stands, lets the caret go. */

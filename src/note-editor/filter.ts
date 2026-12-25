@@ -5,8 +5,9 @@
 import { EditorSelection, EditorState, Prec, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
+import { composition } from './compose.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
-import { held, heldText, holdEvents, typedOverEnd, type Held } from './mend.ts';
+import { composed, composing, goesOn, held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
 import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
@@ -27,8 +28,11 @@ function onlyMarkup(model: Model, from: number, to: number): boolean {
 }
 
 function typedText(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null): Edit {
-  if (hold && from === to && sameSpot(model, from, hold.at)) return heldText(model, hold, text);
-  const over = from < to && typedOverEnd(model, from, to, text);
+  if (goesOn(tr.startState.field(composed), tr, from, to)) return textAt(from, to, text);
+  // A word just begun by an input method goes on one side whole, letters or not.
+  const whole = composing(tr);
+  if (hold && from === to && sameSpot(model, from, hold.at)) return heldText(model, whole ? { ...hold, all: true } : hold, text);
+  const over = !whole && from < to && typedOverEnd(model, from, to, text);
   if (over) return over;
   // Formats waiting to be typed are built for the place the text will really go.
   const wrap = pendingWrap(model, from === to ? outsideLink(model, from) : from, tr.startState.field(pending));
@@ -136,16 +140,18 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
  */
 function keepOutside(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   // Letting go of the caret moves it out too, though that says nothing of the caret.
-  if (!tr.docChanged && !tr.selection && !tr.startState.field(held)) return tr;
+  if (!tr.docChanged && !tr.selection && !tr.startState.field(held) && !tr.startState.field(composed)) return tr;
   const { head, empty } = tr.newSelection.main;
-  if (!empty || tr.state.field(held)?.at === head) return tr;
+  if (!empty || tr.state.field(held)?.at === head || tr.state.field(composed)) return tr;
   const at = outsideLink(tr.state.field(modelField), head);
   return at === head ? tr : [tr, { selection: EditorSelection.cursor(at), sequential: true }];
 }
 
 export const editFilter: Extension = [
   held,
+  composed,
   holdEvents,
+  composition,
   EditorState.transactionFilter.of(filter),
   // Filters run from the last to the first, so this one sees the edit the one above made.
   Prec.highest(EditorState.transactionFilter.of(keepOutside)),
