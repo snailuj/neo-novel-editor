@@ -13,8 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]
-        shard: [1, 2, 3, 4]
+        copy: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -22,11 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3280683c34f45c3a7c7f53ff7b3b994c570cd77a
+          ref: d9d48be1ae59f1b220c52aa09d37af8b2cdc0598
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off --shard=${{ matrix.shard }}/4
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off
