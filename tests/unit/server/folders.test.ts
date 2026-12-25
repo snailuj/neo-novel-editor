@@ -17,6 +17,7 @@ test('a list serves what is below its folders, its files by exact name, and the 
   for (const p of [
     'inbox/a.html', 'lore/People/Ann.html', 'writing/x', 'INDEX.html',
     'library.json', 'book-fox-1/chapters/c1.html', '.neo/pages/lore/a.html.json', 'Unsaved/note.html',
+    'Conflicts/note.html',
   ]) assert.equal(folders.serves(p), true, p);
 });
 
@@ -24,14 +25,14 @@ test('a list serves no other name, no case variant, no folder by itself and noth
   const folders = listFolders(LIST);
   for (const p of [
     '_meta/tool.py', '.claude/x', '_deprecated/old.html', 'secret.txt', 'wiki/a.html',
-    'Inbox/a.html', 'INBOX/a.html', '_META/tool.py', 'index.html', 'INDEX.HTML', 'Library.json', 'Book-fox-1/book.json', 'unsaved/note.html',
-    'inbox', 'inbox/', 'book-fox-1', '.neo', 'INDEX.html/x', 'library.json/x', 'inboxes/a.html', 'lore.html', '',
+    'Inbox/a.html', 'INBOX/a.html', '_META/tool.py', 'index.html', 'INDEX.HTML', 'Library.json', 'Book-fox-1/book.json', 'unsaved/note.html', 'conflicts/note.html',
+    'inbox', 'Conflicts', 'inbox/', 'book-fox-1', '.neo', 'INDEX.html/x', 'library.json/x', 'inboxes/a.html', 'lore.html', '',
   ]) assert.equal(folders.serves(p), false, p);
 });
 
 test('a list names itself in wire form, folders ending in a slash, sorted, the app\'s own among them', () => {
   assert.deepEqual(listFolders(['writing', 'INDEX.html', 'inbox']).names(),
-    ['.neo/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'writing/']);
+    ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'writing/']);
 });
 
 test('the tree of a list holds the served files only, and never lists, cleans or logs what is not served', async (t) => {
@@ -62,7 +63,7 @@ test('the state of a list names it and no library folder; the state of one folde
   t.after(() => tree.close());
   const state = await tree.state();
   assert.equal(state.library, '');
-  assert.deepEqual(state.folders, ['.neo/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
+  assert.deepEqual(state.folders, ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
 
   const one = { ...vault(t), library: 'library' };
   seedVault(path.join(one.repo, 'library'));

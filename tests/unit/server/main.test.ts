@@ -110,5 +110,5 @@ test('the server as it is started with --folders serves the listed names of the 
   assert.equal((await opDone(client, 'pages.create', { tree: 'lore', path: 'Tide.html', html: '<p>Tide.</p>' })).status, 200);
   assert.equal(existsSync(path.join(h.repo, 'lore', 'Tide.html')), true);
   const listening = said.join('').split('\n').find((line) => line.includes('"msg":"listening"'))!;
-  assert.deepEqual(JSON.parse(listening).folders, ['.neo/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
+  assert.deepEqual(JSON.parse(listening).folders, ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
 });

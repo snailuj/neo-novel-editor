@@ -53,7 +53,7 @@ function identity(what: string, text: string): Identity {
 
 const NEVER_SERVED = new Set(['backups', 'exports', 'node_modules']);
 /** Served in code whatever the list says, so a list may not claim them (folders.ts). */
-const isOwnName = (key: string) => key === 'library.json' || key === 'unsaved' || key.startsWith('book-');
+const isOwnName = (key: string) => key === 'library.json' || key === 'unsaved' || key === 'conflicts' || key.startsWith('book-');
 
 /** Why a name, its folder's trailing slash gone, cannot be listed; null when it can. */
 function unlistable(name: string): string | null {
