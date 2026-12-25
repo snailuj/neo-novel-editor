@@ -261,6 +261,32 @@ for (const [side, key, holds] of [
   });
 }
 
+for (const [what, row, change] of [
+  ['its row has another name', 1, (doc) => doc.replace('Monday', 'Moonday')],
+  ['its table is drawn again', 2, (doc) => doc.replace('<tr><td>Monday', '<tr><td>Sunday</td><td>04:20</td><td></td></tr>\n<tr><td>Moonday').replace('<table>', '<table class="tide">')],
+]) test(`a word being composed ends where it was when ${what} and the text changed too, and the rest of it goes nowhere`, async () => {
+  await withNote(NOTE, async ({ page, file, elsewhere }) => {
+    await cell(page, 1, 1).click();
+    await page.keyboard.press('End');
+    const ime = await page.context().newCDPSession(page);
+    const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    for (const text of ['a', 'ab', 'abc']) await compose(text);
+    const theirs = change(BELL).replace('Above.', 'Over it.');
+    await elsewhere(theirs);
+    await expect(cell(page, row, 0)).toHaveText('Moonday');
+    await compose('abcd');
+    await ime.send('Input.insertText', { text: 'abcd' });
+    expect(await where(page)).toBe('elsewhere');
+    await expect.poll(file).toBe(theirs.replace('05:10', '05:10abc'));
+    // letters that come as keys of their own are still of that word, up to the space
+    await page.keyboard.type('de ');
+    expect(await where(page)).toBe('the text');
+    await page.keyboard.type('Now ');
+    expect(await where(page)).toBe('the text');
+    await expect.poll(file).toBe(theirs.replace('05:10', '05:10abc').replace('Below.', 'Now Below.'));
+  });
+});
+
 test('in a table the librarian fills in, a value is typed over and a page name is not', async () => {
   await withNote(HUB, async ({ page, file }) => {
     const says = page.locator('.hne-table-say');

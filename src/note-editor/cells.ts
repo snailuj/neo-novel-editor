@@ -8,6 +8,8 @@
 //   typing     text goes to the note; Tab, Enter, the arrows and Esc move the caret on
 //   composing  as typing, and nothing redraws the cell until the word is done
 //   read-only  the same moves, no text; the strip says why (filled.ts)
+//   cut short  the caret had to leave its cell in the middle of a word: the note's box has the
+//              keyboard and the rest of the word goes nowhere (away)
 //   as HTML    the whole table as source, until the caret leaves it
 //
 // An undo or a change from outside moves the caret with the note's selection
@@ -105,9 +107,45 @@ const historyOf = (note: EditorView): Extension => [
   }),
 ];
 
+/** A pause this long, in milliseconds, and the next letter begins a word of its own. */
+const PAUSE = 1000;
+
+/**
+ * Takes the keyboard to the note's own box, which holds no text: that ends a word being
+ * composed where it is. The input method would otherwise put the whole word, or go on with the
+ * rest of it, in the text the caret has gone to. The word is over with the space or sign behind
+ * it, at any other key, at a pause, or where the writer presses, and then the note types on.
+ */
+function away(note: EditorView): void {
+  const { dom } = note;
+  let last = performance.now();
+  const key = (event: KeyboardEvent): void => {
+    if (event.target !== dom || /^(Shift|Control|Alt|Meta|AltGraph|CapsLock)$/.test(event.key)) return;
+    const going = performance.now() - last < PAUSE;
+    last = performance.now();
+    const printed = going && !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
+    const ofWord = event.isComposing || event.key === "Process" || event.key === "Dead" || (printed && /[\p{L}\p{M}\p{N}]/u.test(event.key));
+    if (!ofWord) note.focus();
+    if (ofWord || printed || runScopeHandlers(note, event, "editor")) event.preventDefault();
+  };
+  dom.tabIndex = -1;
+  dom.addEventListener("keydown", key);
+  dom.addEventListener("blur", () => {
+    dom.removeEventListener("keydown", key);
+    dom.removeAttribute("tabindex");
+  }, { once: true });
+  // with the cell drawn away the browser leaves its selection in the text, and composes there
+  dom.ownerDocument.getSelection()?.removeAllRanges();
+  dom.focus({ preventScroll: true });
+}
+
 class Keeper implements PluginValue {
   private seat: Seat | null = null;
   private focused = false;
+  /** Whether the writer has just asked for a cell. */
+  private asked = false;
+  /** Whether another hand's change takes the caret out of its cell in the middle of a word. */
+  private cutShort = false;
   /** The cell's own edit while the note is taking it in. */
   private sending: Transaction | null = null;
 
@@ -125,8 +163,10 @@ class Keeper implements PluginValue {
 
   /** Before anything is drawn, which can drop the focus. */
   update(update: ViewUpdate): void {
-    const asked = update.transactions.some((tr) => tr.effects.some((e) => e.is(enterCell)));
-    this.focused = asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
+    this.asked = update.transactions.some((tr) => tr.effects.some((e) => e.is(enterCell)));
+    this.cutShort = !!this.seat?.view?.compositionStarted && !update.state.field(placeField, false)
+      && update.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false);
+    this.focused = this.asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
   }
 
   destroy(): void {
@@ -140,6 +180,7 @@ class Keeper implements PluginValue {
   /** After the note is drawn: the caret's cell gets its editor, and the last one its words back. */
   settle(update: ViewUpdate): void {
     const typed = this.adopt(update);
+    if (this.cutShort && this.focused) away(this.note);
     const place = this.note.state.field(placeField, false) ?? null;
     if (!place && this.ashore()) return;
     const at = place && this.found(place);
@@ -216,6 +257,7 @@ class Keeper implements PluginValue {
 
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
+    if (activeElement === this.note.dom && !this.asked) return;
     if (!this.focused || (activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
     const target = this.target();
     if (target === activeElement) return;
