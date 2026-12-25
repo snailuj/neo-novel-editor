@@ -99,8 +99,8 @@ export interface History {
    */
   credit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
   /**
-   * Runs a device's save of a page. An edit the device told of is on the page from then on, and what the save took off is noted:
-   * a refused edit puts back only that, never a line someone else took off. `base`: the version the save was made on.
+   * Runs a device's save of a page, and notes what it takes off the page of the lines that edits the device told of took out:
+   * a refused edit puts back only those, never a line someone else took off. `base`: the version the save was made on.
    */
   saving<R>(page: string, by: { device?: string; base?: string }, save: () => Promise<R>): Promise<R>;
   /** Takes back a claim this device made with `credit`: the words never came. */
@@ -304,10 +304,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function creditPage(page: string, claimed: readonly StandingClaim[], reason: Reason, devices: readonly string[]): Promise<boolean> {
     const raw = await onDisk(page);
     const head = await show('HEAD', page);
-    // Nothing of these is in the page. One whose page has come can have been nowhere else; another may still land.
+    // Nothing of these is in the page. One that a save has taken lines off for has been there; another may still come.
     const absent = async (none: readonly StandingClaim[]) => {
-      await claims.drop(none.filter((c) => c.sent?.took).map((c) => c.id));
-      await claims.lapse(none.filter((c) => !c.sent?.took).map((c) => c.id));
+      await claims.drop(none.filter((c) => c.sent?.took?.length).map((c) => c.id));
+      await claims.lapse(none.filter((c) => !c.sent?.took?.length).map((c) => c.id));
     };
     const lapse = () => absent(claimed).then(() => false);
     if (raw === null || raw === head) return lapse();
@@ -346,13 +346,16 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
     // The page without the last edit, without the last two, and so on: each edit's own change is between two of them.
     let texts = [disk];
-    // A line goes back once, whichever device's save took it off. One the page never had was typed on the device that sent the edit.
+    // A line goes back once, whichever device's save took it off. One the server never had was typed on the device that sent the edit.
     const took = edits.flatMap((c) => c.sent?.took ?? []);
-    const mayReturn = ({ sent }: StandingClaim) => sent?.took && ((piece: string) => {
-      const at = took.indexOf(plain(piece));
-      if (at !== -1) took.splice(at, 1);
-      return at !== -1 || !sent.known!.includes(plain(piece));
-    });
+    const mayReturn = ({ sent }: StandingClaim) => {
+      if (!sent || sent.stood !== undefined) return undefined;
+      return (piece: string) => {
+        const at = took.indexOf(plain(piece));
+        if (at !== -1) took.splice(at, 1);
+        return at !== -1 || !sent.known?.includes(plain(piece));
+      };
+    };
     for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim, mayReturn(claim)));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
@@ -395,8 +398,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const waiting = new Set<string>();
     // a merge is committed whole or not at all, so nothing can go before it
     const stopped = stoppedOperation(repo.top) !== undefined;
-    // an edit whose page has not come is not in the library
-    const { coming = [], here = [] } = Object.groupBy(claims.all(), (c) => (c.sent && !c.sent.took && c.sent.stood === undefined ? 'coming' : 'here'));
+    // an edit whose device has saved nothing since is not in the library
+    const { coming = [], here = [] } = Object.groupBy(claims.all(), (c) => (c.sent && Object.keys(c.sent).length === 0 ? 'coming' : 'here'));
     await claims.lapse(coming.map((c) => c.id));
     for (const [page, claimed] of Map.groupBy(here, (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
@@ -560,14 +563,14 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel(), sent: {} });
     },
     async saving(page, { device, base }, save) {
-      const coming = () => claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent && !c.sent.took);
-      if (!coming().length) return save();
+      const told = () => claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent);
+      if (!told().length) return save();
       // held, so that no other write or commit comes between the save and the note of it
       return options.exclusive(async () => {
         const was = plain(await onDisk(page) ?? '');
-        const edits = coming();
+        const edits = told();
         // noted first: a stop before the end leaves the edit on a page that may hold it
-        for (const c of edits) await claims.mark(c.id, { stood: c.sent!.stood ?? was });
+        for (const c of edits) await claims.mark(c.id, { stood: was, ...c.sent });
         let saved = false;
         try {
           const answer = await save();
@@ -576,10 +579,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         } finally {
           const now = plain(await onDisk(page) ?? '');
           const on = base === undefined ? '' : plain((/^[0-9a-f]{40,64}$/.test(base) ? await blob(base) : null) ?? was);
-          for (const c of edits) {
-            const out = lost(plain(c.before ?? ''), plain(c.after));
-            const [gone, had] = [new Set(lost(c.sent!.stood ?? was, now)), new Set(piecesOf(on))];
-            await claims.mark(c.id, saved || now !== was ? { took: out.filter((p) => gone.has(p)), known: out.filter((p) => had.has(p)) } : c.sent!);
+          const had = new Set([on, was, now].flatMap(piecesOf));
+          for (const { id, before, after, sent } of edits) {
+            const { took = [], known = [], stood = was } = sent!;
+            const out = lost(plain(before ?? ''), plain(after));
+            const gone = new Set(lost(stood, now));
+            await claims.mark(id, saved || now !== was ? { took: [...took, ...out.filter((p) => gone.has(p))], known: [...known, ...out.filter((p) => had.has(p))] } : sent!);
           }
         }
       });

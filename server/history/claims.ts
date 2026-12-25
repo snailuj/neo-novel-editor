@@ -16,25 +16,25 @@ export interface Claim {
   device: string;
   /** The op that made the edit, for hoard's log. */
   channel?: string;
-  /** On an edit made away from the server and told of by its device: where the save with it in has got to. */
+  /** On an edit made away from the server and told of by its device: what that device's saves of the page have done since. */
   sent?: Sent;
 }
 
-/** Empty until the save comes; `stood` alone while it is under way, or after a stop in the middle of it. */
+/** Of the lines the edit took out. Empty before the first save, which may be one made before the edit. */
 export interface Sent {
-  /** The page as it was before the save. */
-  stood?: string;
-  /** Once the save is in: the lines it took off the page. */
+  /** Those the device's saves took off the page. */
   took?: string[];
-  /** Lines the edit took out that the page had when the save was made on it: any not in `took` were taken off, or kept, by someone else. */
+  /** Those the server has had in the page: any not in `took` is still there, or someone else took it off. */
   known?: string[];
+  /** The page as it was before a save that is under way, or that a stop cut off. */
+  stood?: string;
 }
 
 export interface Claims {
   /** Keeps a claim, and returns its id; the same edit claimed twice by one device is one. */
   add(claim: Claim): Promise<string>;
   drop(ids: readonly string[]): Promise<void>;
-  /** Notes how far the save of an edit has got. */
+  /** Notes what the saves of an edit's device have done. */
   mark(id: string, sent: Sent): Promise<void>;
   /** Drops a claim, for the device that made it; false when it holds none. */
   withdraw(claim: Claim): Promise<boolean>;

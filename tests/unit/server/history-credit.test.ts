@@ -241,10 +241,34 @@ for (const { name, elsewhere, after, sent, then, right } of [
       const when = first ? 'the other words committed before' : 'the other words not committed yet';
       assert.equal(s.page(), right, when);
       assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), right, when);
-      assert.deepEqual([claims(h), s.lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], [], ''], when);
+      assert.deepEqual([s.lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], ''], when);
     }
   });
 }
+
+test('an edit told of before a save made without it is judged once a save has it', async (t) => {
+  for (const { taken, refuses } of [{ taken: B, refuses: true }, { taken: PAD, refuses: true }, { taken: B, refuses: false }]) {
+    for (const between of ['nothing', 'a commit', 'a restart', 'the writer elsewhere takes the line out'] as const) {
+      const h = vault(t, { tools: true });
+      const fake = fakeUv(t);
+      let s = await served(t, h, fake.uv);
+      const before = HEAD.join('') + PAD;
+      const after = before.replace(taken, '') + L;
+      if (refuses) fake.steer(REFUSES);
+      await s.run('git.credit', { page: PAGE, before, after });
+      await s.save(before);
+      if (between !== 'nothing') await s.checkpoint();
+      if (between === 'a restart') { await s.lib.close(); s = await served(t, h, fake.uv); }
+      if (between.startsWith('the writer')) await s.put(before.replace(taken, ''));
+      await s.save(after);
+      await s.checkpoint();
+      const what = `${between}, ${refuses ? 'refused' : 'taken'}: ${taken}`;
+      assert.equal(s.page(), !refuses ? after : between.startsWith('the writer') ? before.replace(taken, '') : before, what);
+      if (!refuses) assert.equal((await s.who())['The gate is open.'], 'librarian', what);
+      assert.deepEqual(git(h.repo, 'status', '--porcelain').trim(), '', what);
+    }
+  }
+});
 
 test('an edit told of by a device whose page has not come changes nothing, also after a restart', async (t) => {
   const h = vault(t, { tools: true });
