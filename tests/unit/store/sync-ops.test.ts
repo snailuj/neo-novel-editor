@@ -23,6 +23,13 @@ interface Cleanup { after(fn: () => void | Promise<void>): void }
 // are the app's, on the paths they name: an edit whose `before` is not the page answers { ok: false, stale },
 // `marks.add` puts a comment on a page there is, and a rename takes the page's comments along and changes the links to it in the pages `links` names.
 // `slow` holds back the next answer, after the op has run, by that many ms.
+/** Where a new or renamed page goes: `path` as the tests write it, from the root, or as the app sends it, inside the page's tree. */
+const target = (payload: unknown): string => {
+  const { id, tree, path: p, newPath } = payload as { id?: string; tree?: string; path?: string; newPath?: string };
+  if (newPath !== undefined) return `${id!.slice(0, id!.indexOf('/'))}/${newPath}`;
+  return tree === undefined || p!.startsWith(`${tree}/`) ? p! : `${tree}/${p}`;
+};
+
 async function opsServer(t: Cleanup) {
   const { tree } = await openTestTree(tempHoard(t));
   const files = createServer(tree, { log: () => {} });
@@ -89,7 +96,8 @@ async function opsServer(t: Cleanup) {
       return [200, { result: reason ? { ok: false, reason } : { ok: true }, seq: tree.currentSeq() }];
     }
     if (channel === 'pages.create' || channel === 'pages.rename') {
-      const { id, path: to, html } = payload as unknown as { id: string; path: string; html: string };
+      const { id, html } = payload as unknown as { id: string; html: string };
+      const to = target(payload);
       const old = channel === 'pages.rename' ? await tree.read(id) : null;
       if (old && id !== to && id.toLowerCase() === to.toLowerCase()) {
         for (const [from, dest] of [[id, to], [marksOf(id), marksOf(to)]]) { const f = await tree.read(from).catch(() => null); if (f) await tree.move(from, dest, f.version); }
@@ -212,9 +220,10 @@ function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { 
   };
   const put = (to: string, html: string) => { const at = path.join(d.root, ...to.split('/')); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, html); return { id: to }; };
   handlers['marks.add'] = (raw) => { const { page, text } = raw as { page: string; text: string }; put(marksOf(page), marked(d.read(marksOf(page)), text)); return null; };
-  handlers['pages.create'] = (raw) => { const p = raw as { path: string; html: string }; return put(p.path, p.html); };
+  handlers['pages.create'] = (raw) => { return put(target(raw), (raw as { html: string }).html); };
   handlers['pages.rename'] = (raw) => {
-    const { id, path: to, links = [] } = raw as { id: string; path: string; links?: string[] };
+    const { id, links = [] } = raw as { id: string; links?: string[] };
+    const to = target(raw);
     for (const [from, dest] of [[id, to], [marksOf(id), marksOf(to)]]) {
       const text = d.read(from);
       if (text === null) continue;
@@ -1483,6 +1492,31 @@ for (const ignoring of [true, false]) {
   }
 }
 
+// Rule: what the window asks of a page in a folder renamed by case here reaches the server's page, whether the server answers or not.
+for (const connected of [true, false]) {
+  test(`a page in a folder this disk spells in another case is edited, commented on, joined and renamed from the window, ${connected ? 'connected' : 'offline'}`, async (t) => {
+    const { s, online, d, ops, call, edit } = await noteDevice(t, { ignoring: true });
+    await s.tree.put('lore/places/Quay.html', Buffer.from('<p>quay</p>'), { ifNoneMatch: '*' });
+    await d.sync.tick();
+    await d.sync.write([''], () => fs.renameSync(path.join(d.root, 'lore/places'), path.join(d.root, 'lore/Places')));
+    await d.sync.tick();
+    online.on = connected;
+    const page = 'lore/Places/Quay.html';
+    await edit('<p>quay L</p>', 'librarian', page);
+    await call('marks.add', { page, text: 'a comment' });
+    await edit('<p>quay L</p><p>typed</p>', 'author', page);
+    await call('pages.create', { tree: 'lore', path: 'Places/Pier.html', html: '<p>pier</p>' });
+    await call('pages.rename', { id: page, newPath: 'Places/Dock.html', openBookId: null });
+    online.on = true;
+    for (let i = 0; i < 4; i += 1) await d.sync.tick();
+    const want = { [NOTE]: p3('one', 'two', 'three'), 'lore/places/Dock.html': '<p>quay L</p><p>typed</p>', [marksOf('lore/places/Dock.html')]: marked(null, 'a comment'), 'lore/places/Pier.html': '<p>pier</p>' };
+    assert.deepEqual(await onServer(s.tree), want);
+    const lower = (f: Record<string, string>) => Object.fromEntries(Object.entries(f).map(([p, w]) => [p.toLowerCase(), w]));
+    assert.deepEqual(lower(d.files()), lower(want));
+    assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+  });
+}
+
 test('a librarian edit refused before the rename queued behind it makes no second note', async (t) => {
   let clock = Date.now();
   const { s, online, d, ops, call, edit, kept } = await noteDevice(t, { now: () => clock });
@@ -1551,6 +1585,59 @@ for (const how of ['a tick', 'the push after a save', 'a tick after a restart'] 
     assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
   });
 }
+
+// Rule: a librarian edit in a new note is credited to the librarian under the name the server takes the note by.
+for (const [why, page, theirs, to, ignoring] of [
+  ['its folder is spelt otherwise on the server', 'lore/Places/Pier.html', 'lore/places/Quay.html', 'lore/places/Pier.html', true],
+  ['another device took its name', 'lore/New.html', 'lore/New.html', 'lore/New (2).html', false],
+  ['another device took its name in other capitals', 'lore/New.html', 'lore/new.html', 'lore/New (2).html', false],
+] as const) {
+  for (const stop of ['none', 'before it is sent', 'once the server was told'] as const) {
+    test(`a librarian edit in a new note is credited under the name it ends with, as ${why}, stop: ${stop}`, async (t) => {
+      const one = await noteDevice(t, { ignoring });
+      const { s, online } = one;
+      online.on = false;
+      await one.call('pages.create', { tree: 'lore', path: page.slice('lore/'.length), html: '<p>mine</p>' });
+      await one.edit('<p>mine</p><p>L</p>', 'librarian', page);
+      await one.edit('<p>mine</p><p>L</p><p>typed</p>', 'author', page);
+      await s.tree.put(theirs, Buffer.from('<p>theirs</p>'), { ifNoneMatch: '*' });
+      online.on = true;
+      if (stop === 'once the server was told') {
+        s.control.credit = async () => { online.on = false; };
+        await one.d.sync.tick();
+        s.control.credit = null;
+        online.on = true;
+        assert.deepEqual(credits(s).map((c) => c.page), [page], 'told of it under the first name');
+      }
+      if (stop !== 'none') await one.d.sync.stop();
+      const { d, ops } = stop === 'none' ? one : opsDevice(t, s.url, online, { root: one.d.root, ignoring });
+      const seen: [string, boolean][] = [];
+      s.control.credit = async () => { seen.push([told(s).at(-1)!.page, to in await onServer(s.tree)]); };
+      for (let i = 0; i < 4; i += 1) await d.sync.tick();
+      const files = await onServer(s.tree);
+      assert.deepEqual([files[theirs], files[to]], ['<p>theirs</p>', '<p>mine</p><p>L</p><p>typed</p>']);
+      const last = credits(s).at(-1)!;
+      assert.deepEqual(last, { page: to, before: '<p>mine</p>', after: '<p>mine</p><p>L</p>' });
+      assert.equal(credits(s).filter((c) => c.page === to).length, 1, 'told once');
+      assert.equal(seen.find(([p]) => p === to)![1], false, 'told before the note goes up');
+      assert.deepEqual(withdrawn(s).map((c) => c.page), [...new Set(credits(s).map((c) => c.page))].filter((p) => p !== to), 'what the server was told under the first name is taken back');
+      assert.deepEqual([ops.pending(), d.sync.pending()], [0, []]);
+    });
+  }
+}
+
+test('a librarian edit made under a name another program changed the capitals of is told to the server in its spelling', async (t) => {
+  const { s, online, d, edit } = await noteDevice(t, { ignoring: true });
+  const upper = NOTE.replace(/[^/]+$/, (n) => n.toUpperCase().replace('.HTML', '.html'));
+  online.on = false;
+  await d.sync.write([''], () => fs.renameSync(path.join(d.root, NOTE), path.join(d.root, upper)));
+  await edit(p3('one A', 'two', 'three'), 'author', upper);
+  await edit(p3('one A', 'two', 'three L'), 'librarian', upper);
+  online.on = true;
+  for (let i = 0; i < 3; i += 1) await d.sync.tick();
+  assert.deepEqual(credits(s), [{ page: NOTE, before: p3('one A', 'two', 'three'), after: p3('one A', 'two', 'three L') }]);
+  assert.deepEqual(await onServer(s.tree), { [NOTE]: p3('one A', 'two', 'three L') });
+});
 
 test('a librarian op given up for the writer\'s words is credited before they go up', async (t) => {
   const { s, online, d, ops, edit, there } = await noteDevice(t);
