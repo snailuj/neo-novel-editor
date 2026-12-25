@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
   const ops = await openOps(library, { log, state: config.state });
-  const server = createServer(tree, { log, hoard, ops });
+  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
