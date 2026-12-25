@@ -3,7 +3,7 @@
 // be made whichever of the listed names exist.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../../server/folders.ts';
@@ -330,6 +330,21 @@ test('a file that takes the place of a folder is committed though git tracks a f
   assert.equal((await save())?.files, 2);
   assert.deepEqual(taken(), ['A inbox/a', 'A lore/b.html', 'D inbox/a/Exports/c'], 'git holds no file and folder of one name');
   assert.equal(await save(), null);
+});
+
+test('a new file whose name is not text is left out of commits with one word in the log, and the rest goes in', { skip: process.platform !== 'linux' }, async (t) => {
+  const { top, save, taken } = listed(t);
+  // the second name is text, and holds the sign the first is read with
+  const raw = Buffer.concat([Buffer.from(`${top}/inbox/caf`), Buffer.from([0xe9]), Buffer.from('.html')]);
+  write(top, 'inbox/caf\ufffd s.html', 's');
+  writeFileSync(raw, 'e');
+  const said: unknown[] = [];
+  const log: CommitOptions['log'] = (level, message, data) => { if (level === 'warn') said.push([message.split(':')[0], data]); };
+  assert.equal((await save({ log }))?.files, 1);
+  write(top, 'inbox/later.html', 'l');
+  assert.equal((await save({ log }))?.files, 1);
+  assert.deepEqual(taken(), ['A inbox/later.html']);
+  assert.deepEqual(said, [['git.unnamed_left_out', { names: ['inbox/caf\ufffd.html'] }]]);
 });
 
 // root reads every file, so the second kind needs a run as anyone else

@@ -4,6 +4,8 @@
 // paths, never `.`, so nothing outside the library is swept in, and every name git reports
 // is mapped back to a library-relative one.
 import type { Folders } from '../folders.ts';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { linkOn, unreadable } from './links.ts';
 import type { Git, GitLog } from './runner.ts';
 
@@ -145,6 +147,9 @@ function linkedNames(repo: LibraryRepo, held: readonly string[], log?: GitLog): 
   return new Set(names);
 }
 
+/** Whether git's answer spells a name with the sign for bytes that are not text, and no file has that name: the real one is lost, and `update-index` would pass over it in silence. */
+const misread = (repo: LibraryRepo, name: string): boolean => name.includes('\ufffd') && !existsSync(path.join(repo.library, name));
+
 /**
  * The whole library for a commit, or `paths` of it. `git add` and `git commit` fail on a
  * pathspec that matches nothing, so each is narrowed to what git has something under: in the
@@ -183,6 +188,7 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   const left = [...excludes, ...[...own, ...stuck].map((name) => excludeSpec(repo, name))];
   const known = specs(tracked);
   const fresh = libraryNames(repo, files).filter((name) => !stuck.includes(name) && !linked.has(spoken(name)));
+  if (!paths) logLeftOut(repo, 'git.unnamed_left_out: the name of a new file is not UTF-8 text, so it is kept out of the history until it is renamed', fresh.filter((name) => misread(repo, name)), log);
   const add: CommitSpecs['add'] = [];
   if (known.length) add.push({ args: ['add', '-u', '--', ...left, ...known] });
   // --remove passes over a name that is not there; --replace is what `git add` does where a file and a folder change places
