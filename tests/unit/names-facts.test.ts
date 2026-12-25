@@ -92,7 +92,7 @@ test('at picks the shown words out of the sentence wherever they sit', () => {
 const joined = (a: Sample, b: Sample): Sample => ({ html: `${a.html} ${b.html}`, shows: `${a.shows} ${b.shows}`, links: [...a.links, ...b.links] });
 
 test('the words of a link are where the sentence says, and where the block shows them', () => {
-  const blocks = [...SAMPLES, ...SAMPLES.filter((a) => !a.open).flatMap((a) => SAMPLES.map((b) => joined(a, b)))];
+  const blocks = [...SAMPLES, ...SAMPLES.filter((a) => !a.last).flatMap((a) => SAMPLES.map((b) => joined(a, b)))];
   let links = 0;
   for (const { html, shows, links: expected } of blocks) {
     // a bare paragraph, and one with white space at its ends that is not shown
@@ -105,6 +105,11 @@ test('the words of a link are where the sentence says, and where the block shows
         assert.equal(l.sentence!.slice(a, b), l.shown, page);
         // the sentence with its link stands in the block at or after the link before it
         const words = l.sentence!;
+        if (!l.shown) {
+          // an address with no words has a place, and nothing there to find it by
+          assert.ok(shows.includes(words) && a === b && b <= words.length, page);
+          continue;
+        }
         const at = shows.indexOf(l.shown, from);
         assert.equal(shows.slice(at - a, at - a + words.length), words, `${page}: ${l.shown}`);
         assert.equal(words, words.trim(), page);

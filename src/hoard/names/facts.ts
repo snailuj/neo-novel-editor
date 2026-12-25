@@ -191,8 +191,7 @@ function asShown(run: Run): { text: string; spans: Span[] } {
     // an address with no words can stand inside a typed link
     done = Math.max(done, s.to);
   }
-  text += run.text.slice(done);
-  return { text: text.endsWith(' ') ? text.slice(0, -1) : text, spans };
+  return { text: text + run.text.slice(done), spans };
 }
 
 /** Where a sentence ends, and where its words are without the space at their ends. */

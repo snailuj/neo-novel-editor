@@ -9,8 +9,8 @@ export interface Sample {
   shows: string;
   /** The words of each link, in order. */
   links: string[];
-  /** It leaves a [[ open, which takes the next ]] of its block for its own. */
-  open?: true;
+  /** Nothing can follow it in its block: it leaves a [[ open, which takes the next ]] for its own, or ends in a space, which would swallow the next one. */
+  last?: true;
 }
 
 const [WAVE, BOAT] = ['\u{1F30A}', '\u{1F6A3}'];
@@ -23,10 +23,11 @@ export const SAMPLES: readonly Sample[] = [
   { html: 'Salt &amp; tar &lt;3 [[Neap &amp; Ebb]] &#x1F30A; <a href="Gull.html">a &quot;gull&quot;</a>.', shows: `Salt & tar <3 Neap & Ebb ${WAVE} a "gull".`, links: ['Neap & Ebb', 'a "gull"'] },
   { html: 'At [[Low\t\n  Water|low\n\twater]] and <a href="Gull.html">\n\tthe\n gull </a>\n rest [[Moon\nPull]].', shows: 'At low water and the gull rest Moon Pull.', links: ['low water', 'the gull', 'Moon Pull'] },
   { html: `Open [[${' '.repeat(3000)}then [[Buoy]].`, shows: 'Open then [[Buoy.', links: ['then [[Buoy'] },
-  { html: `Open [[${'&nbsp;'.repeat(300)}`, shows: `Open [[${'\u00a0'.repeat(300)}`, links: [], open: true },
+  { html: `Open [[${'&nbsp;'.repeat(300)}`, shows: `Open [[${'\u00a0'.repeat(300)}`, links: [], last: true },
   { html: 'Left [[open for good, then <a href="Mast.html">a mast</a>.', shows: 'Left [[open for good, then a mast.', links: ['a mast'] },
   { html: 'Ring [[Be<a href="Gull.html"></a>ll]] and <a href="Net.html">a [[Net]]</a> twice.', shows: 'Ring Bell and a [[Net]] twice.', links: ['Bell', '', 'a [[Net]]'] },
   { html: 'None in [[ ]] or [[ |here]] or [[#there]], one [[Keel]]!', shows: 'None in [[ ]] or [[ |here]] or [[#there]], one Keel!', links: ['Keel'] },
   { html: 'Mr. Finch met [[Dr. Wren]] at 3.15 p.m. Was it <b>[[St. Ives|St.</b> Ives]]? Yes.', shows: 'Mr. Finch met Dr. Wren at 3.15 p.m. Was it St. Ives? Yes.', links: ['Dr. Wren', 'St. Ives'] },
+  { html: 'A mark at the end, <a href="Dory.html"></a>', shows: 'A mark at the end, ', links: [''], last: true },
   { html: 'Nothing here&nbsp;', shows: 'Nothing here\u00a0', links: [] },
 ];
