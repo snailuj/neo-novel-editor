@@ -16,6 +16,8 @@ export interface Store {
 const PREFIX = 'neo.capture.';
 export const PAGE = 'page.';
 
+export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
 export function createStore(storage: Storage | null, log: (message: string) => void): Store {
   const names = (prefix: string): string[] => {
     const found: string[] = [];

@@ -6,7 +6,7 @@ import { SyncOffline, type Refused, type Remote } from '../store/sync/remote.ts'
 import { answersOthers, createInbox, type Kept } from './capture-inbox.ts';
 import { fileName, listBody, marker, numbered, page as writePage, stamped, type Capture } from './capture-page.ts';
 import { applyEdits, countOf, plainText, readCapture, type Edit, type Page } from './capture-read.ts';
-import type { Store } from './capture-store.ts';
+import { newId, type Store } from './capture-store.ts';
 
 /** `tried`: the number of the last name asked for, so a repeat starts there and knows it may be its own. */
 interface NewEntry { op: 'new'; id: string; title: string; name: string; html: string; tried?: number }
@@ -59,7 +59,6 @@ const WAIT = 'wait.';
 const NAME_TAKEN = new Set(['stale', 'case_clash', 'path_conflict']);
 
 const encode = (html: string) => new TextEncoder().encode(html);
-const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const fileTitle = (path: string) => path.replace(/^inbox\//, '').replace(/\.html$/, '');
 
 function titleOf(html: string, page: Page | null, path: string): string {
