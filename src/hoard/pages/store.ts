@@ -97,9 +97,10 @@ const SET_ASIDE = '.neo/pages/.rename-set-aside.json';
 const RECORD = '.neo/pages/renames.json';
 const RECORD_LENGTH = 50;
 const CHAPTER = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/;
-// Folders at the library's root whose notes keep the links they have: NEO's own copies, and
-// a vault's superseded pages, which stay as they were.
-const LEFT_AS_THEY_ARE = new Set(['Backups', 'Exports', '_deprecated', 'node_modules']);
+// Folders at the library's root whose notes keep the links they have: NEO's own copies, the
+// other versions the server saved of notes that clashed (server/settle.ts), and a vault's
+// superseded pages, which stay as they were.
+const LEFT_AS_THEY_ARE = new Set(['Backups', 'Conflicts', 'Exports', '_deprecated', 'node_modules']);
 const sidecarOf = (id: string) => `.neo/pages/${id}.json`;
 // A write's base must be the bytes: text decoded from a file that is not UTF-8 does not give them back.
 const bytesNow = (file: string): Buffer | null => {
