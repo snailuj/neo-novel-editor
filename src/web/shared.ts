@@ -1,7 +1,7 @@
 // What the parts of the browser's store work with.
 import { StoreError } from '../store/types.ts';
 import { libName } from '../store/names.ts';
-import type { ServerFiles } from './files.ts';
+import { Refusal, SyncOffline, type ServerFiles } from './files.ts';
 import { decode, encode } from './text.ts';
 import type { Notice, Writes } from './writes.ts';
 
@@ -32,7 +32,18 @@ export async function readText(files: ServerFiles, path: string): Promise<string
   return got && decode(got.bytes);
 }
 
+/** Asks once more when no answer came: the first may have been acted on, and both of these ask for the same end. */
+export async function askTwice<T>(ask: () => Promise<T>): Promise<T> {
+  try { return await ask(); } catch (err) {
+    if (!(err instanceof SyncOffline)) throw err;
+    console.warn('no answer came; asking once more', err);
+    return ask();
+  }
+}
+
 export async function createFile(files: ServerFiles, path: string, text: string | Uint8Array): Promise<void> {
-  const got = await files.write(path, typeof text === 'string' ? encode(text) : text, null);
-  if (!got.ok) throw new Error(`${path}: the server would not make it (${got.status} ${got.code})`);
+  const bytes = typeof text === 'string' ? encode(text) : text;
+  // the server takes the same bytes again as the same file
+  const got = await askTwice(() => files.write(path, bytes, null));
+  if (!got.ok) throw new Refusal(path, got);
 }

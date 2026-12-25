@@ -1,10 +1,14 @@
 // The calls about whole books, snapshots and covers.
 import { StoreError, type BookMeta } from '../store/types.ts';
 import { libName } from '../store/names.ts';
-import type { Shelf } from './shared.ts';
-import { newBookId, toBase64 } from './text.ts';
+import { blobId } from '../store/sync/blob.ts';
+import { SyncOffline } from './files.ts';
+import { askTwice, type Shelf } from './shared.ts';
+import { encode, newBookId, toBase64 } from './text.ts';
 
 const BIN = 'Deleted Books';
+/** How often a delete starts over because another device is changing the book. */
+const DELETE_TRIES = 5;
 /** Kept copies and temp files are not part of a book. */
 const SPARE = /\.(tmp|bak\d*)$/;
 const COVER = /^(cover|art)-\d+\.(png|jpe?g|webp)$/;
@@ -39,9 +43,9 @@ async function moveAside(shelf: Shelf, path: string, dest: string): Promise<void
     const version = files.version(path);
     if (version === null) return;
     const to = n === 1 ? dest : `${dest}.${n}`;
-    const got = await files.move(path, to, version);
+    const got = await askTwice(() => files.move(path, to, version));
     if (got.ok) return;
-    if (got.status === 412) await files.fetch(path);
+    if (got.status === 412 || got.code === 'not_found') await files.fetch(path);
     else if (got.code !== 'exists') throw new Error(`${path}: the server would not move it (${got.status} ${got.code})`);
     else if ((await files.fetch(to))?.version === version) { await remove(shelf, path, version); return; }
     else n += 1;
@@ -57,28 +61,52 @@ function binFolder(shelf: Shelf, bookId: string): string {
   }
 }
 
-async function moveBook(shelf: Shelf, bookId: string): Promise<void> {
+/**
+ * The book list goes last, and only as it was when everything it names had been moved, so a delete
+ * cut short is still on the shelf. `started`: from here on part of the book may have moved.
+ */
+async function moveBook(shelf: Shelf, bookId: string, started: () => void): Promise<void> {
   const { files, writes } = shelf;
   await writes.resend(`${bookId}/`); // words still waiting move with the book
   await files.refresh();
   const folder = binFolder(shelf, bookId);
   const list = `${bookId}/book.json`;
-  const move = async (which: (path: string) => boolean) => {
-    for (const path of files.list(`${bookId}/`).filter(which)) await moveAside(shelf, path, folder + path.slice(bookId.length));
+  const moveRest = async () => {
+    for (const path of files.list(`${bookId}/`).filter((p) => p !== list)) {
+      started();
+      await moveAside(shelf, path, folder + path.slice(bookId.length));
+    }
   };
-  await move((path) => path !== list);
-  await files.refresh(); // another device may have added to the book meanwhile
-  await move((path) => path !== list);
-  await move(() => true); // the list last, so a delete cut short is still on the shelf
+  for (let tries = 1; ; tries++) {
+    const at = files.version(list);
+    await moveRest();
+    if (at === null) return;
+    started();
+    const got = await askTwice(() => files.move(list, `${folder}/book.json`, at));
+    if (got.ok) break;
+    if (got.status !== 412 && got.code !== 'not_found') throw new Error(`${list}: the server would not move it (${got.status} ${got.code})`);
+    if (tries === DELETE_TRIES) throw new Error(`${list}: keeps changing on the server`);
+    await files.refresh(); // another device has added to the book, or deleted it too
+  }
+  try {
+    await files.refresh();
+    await moveRest(); // what came in too late to be in the list
+  } catch (err) {
+    console.error('delete: a file that came in late may be left where the book was', bookId, err);
+  }
 }
 
-/** Undoes a copy that stopped part way. Without its book list the folder is no book anyway. */
-async function clearCopy(shelf: Shelf, made: string[]): Promise<void> {
-  for (const path of made) {
+/**
+ * Undoes a copy that stopped part way. Its list goes first: a copy still on the shelf has all its
+ * chapters, and without the list the folder is no book.
+ */
+async function clearCopy(shelf: Shelf, made: Map<string, string>): Promise<void> {
+  for (const [path, version] of [...made].reverse()) {
     try {
-      await remove(shelf, path, shelf.files.version(path)!);
+      await askTwice(() => remove(shelf, path, version));
     } catch (err) {
-      console.error('copy: a file of the unfinished copy is left on the server', path, err);
+      console.error('copy: what was made of it so far is left on the server', path, err);
+      if (path.endsWith('/book.json')) return;
     }
   }
 }
@@ -91,19 +119,21 @@ async function copyBook(shelf: Shelf, bookId: string, title?: string): Promise<B
   if (text === null) throw new StoreError('unreadable', 'That book could not be read');
   const meta = JSON.parse(text) as BookMeta;
   const id = newBookId(title);
-  const made: string[] = [];
+  const made = new Map<string, string>();
+  const make = async (path: string, bytes: Uint8Array) => {
+    made.set(path, blobId(bytes)); // before it is sent: an answer that is lost may have been a yes
+    await create(path, bytes);
+  };
   try {
     for (const path of files.list(`${bookId}/`).filter((p) => p !== `${bookId}/book.json` && !SPARE.test(p))) {
       const got = await files.fetch(path);
       if (!got) continue;
-      const to = id + path.slice(bookId.length);
-      await create(to, got.bytes);
-      made.push(to);
+      await make(id + path.slice(bookId.length), got.bytes);
     }
     const now = new Date().toISOString();
     const copy: BookMeta = { ...meta, id, title: title || (meta.title as string), created: now, modified: now };
     delete copy.uuid; // an ebook store sees a new book
-    await create(`${id}/book.json`, JSON.stringify(copy, null, 2));
+    await make(`${id}/book.json`, encode(JSON.stringify(copy, null, 2)));
     return copy;
   } catch (err) {
     console.error('copy: failed', bookId, err);
@@ -128,19 +158,33 @@ function summaries(shelf: Shelf, lists: { path: string; text: string }[]) {
 
 export function bookCalls(shelf: Shelf) {
   const { files, t } = shelf;
+  /** A new book the server gave no last answer about: asked for again, it is the same one. */
+  let unanswered: { asked: string; book: BookMeta } | null = null;
+
+  function newBook(meta?: { title?: string; author?: string }): BookMeta {
+    const now = new Date().toISOString();
+    return {
+      id: newBookId(meta?.title), title: meta?.title || t('Untitled'), subtitle: '', series: '', author: meta?.author || t('Anonymous'),
+      wordGoal: 0, created: now, modified: now, chapterOrder: [], tabNames: { notes: 'Notes', outline: 'Outline' },
+    };
+  }
+
   return {
     listBooks: async () => summaries(shelf, await bookList(shelf)),
 
     async createBook(meta?: { title?: string; author?: string }): Promise<BookMeta> {
-      const id = newBookId(meta?.title);
-      const now = new Date().toISOString();
-      const book: BookMeta = {
-        id, title: meta?.title || t('Untitled'), subtitle: '', series: '', author: meta?.author || t('Anonymous'),
-        wordGoal: 0, created: now, modified: now, chapterOrder: [], tabNames: { notes: 'Notes', outline: 'Outline' },
-      };
-      for (const [name, text] of [['notes.html', ''], ['outline.html', ''], ['darlings.json', '[]'], ['stickies.json', '[]']]) await shelf.create(`${id}/${name}`, text);
-      // the list last: a half-made book is not on the shelf
-      await shelf.create(`${id}/book.json`, JSON.stringify(book, null, 2));
+      const asked = JSON.stringify([meta?.title, meta?.author]);
+      const book = unanswered?.asked === asked ? unanswered.book : newBook(meta);
+      const { id } = book;
+      unanswered = null;
+      try {
+        for (const [name, text] of [['notes.html', ''], ['outline.html', ''], ['darlings.json', '[]'], ['stickies.json', '[]']]) await shelf.create(`${id}/${name}`, text);
+        // the list last: a half-made book is not on the shelf
+        await shelf.create(`${id}/book.json`, JSON.stringify(book, null, 2));
+      } catch (err) {
+        if (err instanceof SyncOffline) unanswered = { asked, book };
+        throw err;
+      }
       shelf.remember(`${id}/book.json`, book, JSON.stringify(book));
       return book;
     },
@@ -148,12 +192,13 @@ export function bookCalls(shelf: Shelf) {
 
     async deleteBook(bookId: string, label?: string): Promise<boolean> {
       const id = libName(bookId);
+      let started = false;
       try {
-        await moveBook(shelf, id);
+        await moveBook(shelf, id, () => { started = true; });
         return true;
       } catch (err) {
         console.error('delete: the book could not be moved', id, err);
-        shelf.notify({ kind: 'undeleted', path: id, file: label || id });
+        shelf.notify({ kind: started ? 'half-deleted' : 'undeleted', path: id, file: label || id });
         return false;
       }
     },
