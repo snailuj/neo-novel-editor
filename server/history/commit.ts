@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Gate } from './gate.ts';
-import { excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';
 
 export interface Identity {
@@ -126,11 +126,12 @@ export const stoppedOperation = (top: string): Operation | undefined => find(top
  * and the library's writes with it; so a revert is refused in a larger repository too. A
  * rebase is left out: git makes a partial commit during one, and history.ts refuses it.
  */
-function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | undefined): boolean {
+function commitsWhole(repo: LibraryRepo, paths: readonly string[] | undefined): boolean {
+  const { top } = repo;
   const operation = find(top, UNCOMMITTED);
   if (!operation) return false;
   const whole = operation !== 'revert';
-  if (prefix !== '' || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
+  if (isPart(repo) || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
   return whole;
 }
 
@@ -152,15 +153,12 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   // outside every commit but a librarian edit's, so the writer is never credited with them.
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
-  const only = options.paths ? options.paths.map((p) => literalSpec(repo, p)) : [wholeSpec(repo)];
-  const scope = [
-    '--', ...only,
-    ...ignoreSpecs(repo, IGNORED),
-    ...leftOut.map((b) => excludeSpec(repo, b)),
-    ...held.map((p) => excludeSpec(repo, p)),
-    ...(options.exclude ?? []).map((p) => excludeSpec(repo, p)),
-  ];
-  await git.run(library, ['add', '-A', ...scope]);
+  const excludes = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
+  const named = options.paths?.map((p) => literalSpec(repo, p));
+  const only = named ? { all: named, add: [['-A', named] as const] } : await commitSpecs(git, repo, excludes);
+  if (!only.all.length) return null;
+  const scope = ['--', ...only.all, ...excludes];
+  for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...specs, ...excludes]);
   const taken = whole ? [] : scope;
   const { stdout: staged } = await git.run(library, ['diff', '--cached', '--name-only', '-z', ...taken]);
   const names = libraryNames(repo, staged.split('\0').filter(Boolean), options.log);

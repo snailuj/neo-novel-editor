@@ -1,0 +1,153 @@
+// Rule: when the library is a list of names at the top of the clone, a commit takes what is
+// below those names and nothing else, whatever else there is changed or staged, and it can
+// be made whichever of the listed names exist.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { listFolders } from '../../../../server/folders.ts';
+import { commitAll, type CommitOptions } from '../../../../server/history/commit.ts';
+import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
+import { createGit } from '../../../../server/history/runner.ts';
+import { keepHistory } from '../../../../server/history/start.ts';
+import { LIST, seedVault, UNSERVED, write } from '../vault.ts';
+import { isolateGitConfig, tempDir } from './git-support.ts';
+
+const librarian = { name: 'Librarian', email: 'librarian@neo-hoard.invalid' };
+type T = { after(fn: () => void): void };
+
+/** A clone served by list, with the unserved files committed and every served folder still to be made. */
+function listed(t: T) {
+  isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
+  const top = realpathSync(tempDir(t, 'neo-list-'));
+  const git = createGit({ hooksPath: mkdtempSync(path.join(tempDir(t), 'hooks-')) });
+  const run = (...args: string[]) => execFileSync('git', args, { cwd: top, encoding: 'utf8' });
+  run('init', '-q');
+  for (const [rel, text] of Object.entries(UNSERVED)) write(top, rel, text);
+  run('add', '-A');
+  run('commit', '-q', '-m', 'seed');
+  const repo: LibraryRepo = { top, prefix: '', library: top, ignore: ['.neo-tmp-*'], folders: listFolders(LIST) };
+  const save = (extra: Partial<CommitOptions> = {}) => commitAll(git, repo, { who: 'author', reason: 'idle', librarian, ...extra });
+  const lines = (...args: string[]) => run(...args).split('\n').filter(Boolean).sort();
+  /** The files of the last commit, with what it did to each. */
+  const taken = () => lines('show', '--name-status', '--no-renames', '--format=', 'HEAD').map((l) => l.replace('\t', ' '));
+  const status = () => lines('status', '--porcelain');
+  return { top, repo, git, run, save, taken, status };
+}
+
+/** Changes what is not served in each way a work tree can: modified, untracked, staged. */
+function disturb(top: string, run: (...args: string[]) => string): string[] {
+  write(top, '_meta/tool.py', 'print(2)\n');
+  write(top, '.claude/new', 'untracked');
+  write(top, 'secret.txt', 'changed');
+  write(top, '_deprecated/staged.html', 'staged');
+  run('add', '_deprecated/staged.html');
+  return [' M _meta/tool.py', ' M secret.txt', '?? .claude/new', 'A  _deprecated/staged.html'];
+}
+
+test('a commit of a list takes what is below the listed names, and leaves everything else as it was', async (t) => {
+  const { top, run, save, taken, status } = listed(t);
+  seedVault(top);
+  const left = disturb(top, run);
+  assert.equal((await save())?.files, 6);
+  assert.deepEqual(taken(), ['A .neo/pages/lore/b.json', 'A INDEX.html', 'A book-1/book.json', 'A inbox/a.html', 'A library.json', 'A lore/b.html']);
+  assert.deepEqual(status(), [...left].sort());
+});
+
+test('a list with nothing of it in the clone commits nothing, not even what is changed beside it', async (t) => {
+  const { top, run, save, status } = listed(t);
+  const left = disturb(top, run);
+  const head = run('rev-parse', 'HEAD');
+  assert.equal(await save(), null);
+  assert.equal(run('rev-parse', 'HEAD'), head);
+  assert.deepEqual(status(), [...left].sort());
+});
+
+test('a commit goes through when a listed folder is empty, holds only ignored files, or holds only held ones', async (t) => {
+  const { top, run, save, taken } = listed(t);
+  write(top, '.gitignore', '*.log\n');
+  run('add', '.gitignore');
+  run('commit', '-q', '-m', 'ignore');
+  mkdirSync(path.join(top, 'lore'));
+  write(top, 'sources/run.log', 'ignored by git');
+  write(top, 'projects/scratch.tmp', 'ignored by the history');
+  write(top, 'projects/.neo-tmp-x', 'the tree\'s own');
+  write(top, 'writing/held.html', 'held');
+  write(top, 'book-own/book.json', '{}');
+  execFileSync('git', ['init', '-q', path.join(top, 'book-own')]);
+  write(top, 'inbox/a.html', 'a');
+  const gate = { held: () => ['writing/held.html'], judge: () => {} };
+  const made = await save({ gate });
+  assert.deepEqual(made?.leftOut, ['book-own']);
+  assert.deepEqual(taken(), ['A inbox/a.html']);
+});
+
+test('the deletion of a whole listed folder is committed, whether or not it is staged already', async (t) => {
+  const { top, run, save, taken, status } = listed(t);
+  seedVault(top);
+  write(top, 'writing/c.html', 'c');
+  await save();
+  rmSync(path.join(top, 'lore'), { recursive: true });
+  rmSync(path.join(top, 'INDEX.html'));
+  assert.equal((await save())?.files, 2);
+  assert.deepEqual(taken(), ['D INDEX.html', 'D lore/b.html']);
+  // as a commit that failed after its add leaves it: gone from the work tree and from the index
+  run('rm', '-q', '-r', 'writing');
+  run('rm', '-q', 'library.json');
+  assert.equal((await save())?.files, 2);
+  assert.deepEqual(taken(), ['D library.json', 'D writing/c.html']);
+  assert.deepEqual(status(), []);
+});
+
+test('a tracked file is committed though the clone\'s ignore file names its folder or it', async (t) => {
+  const { top, save, taken } = listed(t);
+  write(top, 'inbox/a.html', 'a');
+  write(top, 'INDEX.html', 'i');
+  await save();
+  write(top, '.gitignore', 'inbox/\nINDEX.html\n');
+  write(top, 'inbox/a.html', 'a, changed');
+  write(top, 'inbox/ignored.html', 'left out');
+  write(top, 'INDEX.html', 'i, changed');
+  assert.equal((await save())?.files, 2);
+  assert.deepEqual(taken(), ['M INDEX.html', 'M inbox/a.html']);
+});
+
+test('a commit of named paths takes those of a list and no others', async (t) => {
+  const { top, run, save, taken, status } = listed(t);
+  seedVault(top);
+  const left = disturb(top, run);
+  assert.equal((await save({ paths: ['lore/b.html'] }))?.files, 1);
+  assert.deepEqual(taken(), ['A lore/b.html']);
+  assert.ok(status().includes('?? inbox/'));
+  assert.equal(await save({ paths: [] }), null, 'no path named takes nothing, not everything');
+  for (const line of left) assert.ok(status().includes(line), line);
+});
+
+test('during a merge of the clone a commit of a list is refused and nothing is staged', async (t) => {
+  const { top, run, save, status } = listed(t);
+  run('checkout', '-q', '-b', 'away');
+  write(top, 'away.txt', 'away');
+  run('add', 'away.txt');
+  run('commit', '-q', '-m', 'away');
+  run('checkout', '-q', '-');
+  run('merge', '-q', '--no-commit', '--no-ff', 'away');
+  seedVault(top);
+  const before = status();
+  await assert.rejects(save(), /A merge is in progress/);
+  assert.deepEqual(status(), before);
+});
+
+test('keep history writes nothing into a clone served by list', async (t) => {
+  const { repo, git, status } = listed(t);
+  await assert.rejects(keepHistory(git, repo, { librarian }), /larger repository/);
+  assert.deepEqual(status(), []);
+});
+
+test('a name git reports that the list does not serve is dropped and logged', (t) => {
+  const { repo } = listed(t);
+  const logged: unknown[] = [];
+  const names = libraryNames(repo, ['inbox/a.html', '_meta/tool.py', 'secret.txt', 'INDEX.html', 'Lore/x.html'], (level, message, data) => logged.push([level, message, data]));
+  assert.deepEqual(names, ['inbox/a.html', 'INDEX.html']);
+  assert.deepEqual((logged[0] as [string, string, { names: string[] }])[2].names, ['_meta/tool.py', 'secret.txt', 'Lore/x.html']);
+});

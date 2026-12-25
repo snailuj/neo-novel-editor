@@ -1,8 +1,10 @@
 // A library that is a folder of a larger repository (the server's hoard clone keeps it at
-// `library/`), or the whole repository (the plugin). Every git command that stages,
-// commits or lists names these paths, never `.`, so nothing outside the library is swept
-// in, and every name git reports is mapped back to a library-relative one.
-import type { GitLog } from './runner.ts';
+// `library/`), a list of names at the top of one (the server's --folders), or the whole
+// repository (the plugin). Every git command that stages, commits or lists names these
+// paths, never `.`, so nothing outside the library is swept in, and every name git reports
+// is mapped back to a library-relative one.
+import type { Folders } from '../folders.ts';
+import type { Git, GitLog } from './runner.ts';
 
 /**
  * Left out of the history: NEO's temp and backup copies, Finder and iCloud litter, the
@@ -28,9 +30,17 @@ export interface LibraryRepo {
   prefix: string;
   /** The absolute library folder. */
   library: string;
-  /** Extra gitignore-style patterns kept out of commits, beside IGNORED; used only when prefix is not empty. */
+  /** Extra gitignore-style patterns kept out of commits, beside IGNORED; used only when the library is part of a larger repository. */
   ignore?: readonly string[];
+  /** When the library is a list of names at the top: the list. prefix is '' and library is top. */
+  folders?: Folders;
 }
+
+/** Whether the library is only part of its repository, so the rest must be kept out by name. */
+export const isPart = (repo: LibraryRepo): boolean => repo.prefix !== '' || repo.folders !== undefined;
+
+/** Whether a name git gave, from the top, is in a library that is part of its repository. */
+export const inLibrary = (repo: LibraryRepo, name: string): boolean => (repo.folders ? repo.folders.serves(name) : repo.prefix !== '' && name.startsWith(repo.prefix));
 
 /** What the plugin passes: a library folder that is its own repository. */
 export type RepoLike = LibraryRepo | string;
@@ -39,8 +49,14 @@ export function toRepo(repo: RepoLike): LibraryRepo {
   return typeof repo === 'string' ? { top: repo, prefix: '', library: repo } : repo;
 }
 
-/** The whole library as a pathspec. */
-export const wholeSpec = (repo: LibraryRepo): string => `:(top,literal)${repo.prefix}`;
+/**
+ * The whole library as pathspecs, for commands that accept one that matches nothing
+ * (diff, status, ls-files). A list's books are the only names that are a pattern.
+ */
+export function wholeSpecs(repo: LibraryRepo): string[] {
+  if (!repo.folders) return [`:(top,literal)${repo.prefix}`];
+  return repo.folders.names().map((name) => (name.includes('*') ? `:(top,glob)${escapeGlob(repo.prefix)}${name}**` : literalSpec(repo, name)));
+}
 
 /** One library-relative path as a pathspec. */
 export const literalSpec = (repo: LibraryRepo, rel: string): string => `:(top,literal)${repo.prefix}${rel}`;
@@ -59,7 +75,7 @@ const escapeGlob = (s: string): string => s.replace(/[\\*?[\]]/g, (c) => `\\${c}
  * .gitignore; one with a slash inside is anchored to the library.
  */
 export function ignoreSpecs(repo: LibraryRepo, patterns: readonly string[]): string[] {
-  if (repo.prefix === '') return [];
+  if (!isPart(repo)) return [];
   return [...patterns, ...(repo.ignore ?? [])].map((pattern) => {
     const dir = pattern.endsWith('/');
     const body = dir ? pattern.slice(0, -1) : pattern;
@@ -75,10 +91,38 @@ export function ignoreSpecs(repo: LibraryRepo, patterns: readonly string[]): str
  * callers a path they could not read.
  */
 export function libraryNames(repo: LibraryRepo, names: readonly string[], log?: GitLog): string[] {
-  if (repo.prefix === '') return [...names];
+  if (!isPart(repo)) return [...names];
   const inside: string[] = [];
   const outside: string[] = [];
-  for (const name of names) (name.startsWith(repo.prefix) ? inside : outside).push(name);
+  for (const name of names) (inLibrary(repo, name) ? inside : outside).push(name);
   if (outside.length) log?.('warn', 'git.outside_library: names outside the library were dropped', { prefix: repo.prefix, names: outside });
   return inside.map((name) => name.slice(repo.prefix.length));
+}
+
+export interface CommitSpecs {
+  /** For diff and commit: what names the library's part of this commit; none when it has nothing git can take. */
+  all: string[];
+  /** The `git add` runs that stage it, each with its flag. */
+  add: [flag: string, specs: string[]][];
+}
+
+/**
+ * The whole library for a commit. `git add` and `git commit` fail on a pathspec that matches
+ * nothing, so a list is narrowed to the names git has something under: in the work tree,
+ * the index, or HEAD alone (a deletion staged already, which no add may name). Tracked
+ * files are added with -u, since -A refuses a name the clone's ignore file also holds.
+ * No name at all means nothing to commit: excludes alone would take the whole repository.
+ */
+export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[]): Promise<CommitSpecs> {
+  if (!repo.folders) return { all: wholeSpecs(repo), add: [['-A', wholeSpecs(repo)]] };
+  const under = async (...command: string[]) => {
+    const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...wholeSpecs(repo), ...excludes]);
+    // the first segment of each file: the listed folder or file it is under
+    return [...new Set(libraryNames(repo, stdout.split('\0').filter(Boolean)).map((name) => literalSpec(repo, name.replace(/\/.*/s, '/'))))];
+  };
+  const tracked = await under('ls-files', '--full-name', '--cached');
+  const untracked = await under('ls-files', '--full-name', '--others', '--exclude-standard');
+  const staged = await under('diff', '--cached', '--name-only', '--no-renames');
+  const add: CommitSpecs['add'] = [['-u', tracked], ['-A', untracked]];
+  return { all: [...new Set([...tracked, ...untracked, ...staged])], add: add.filter(([, specs]) => specs.length) };
 }

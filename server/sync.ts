@@ -6,7 +6,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
-import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspec.ts';
+import { IGNORED, ignoreSpecs, inLibrary, libraryNames, wholeSpecs } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
@@ -85,10 +85,10 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   /** Library paths between two commits, relative to the library; `before` null lists everything `after` holds. */
   async function changedPaths(before: string | null, after: string): Promise<string[]> {
-    const spec = wholeSpec(repo);
+    const specs = wholeSpecs(repo);
     const { stdout } = before === null
-      ? await run(['diff-tree', '--root', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', after, '--', spec])
-      : await run(['diff', '--no-renames', '--name-only', '-z', before, after, '--', spec]);
+      ? await run(['diff-tree', '--root', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', after, '--', ...specs])
+      : await run(['diff', '--no-renames', '--name-only', '-z', before, after, '--', ...specs]);
     return libraryNames(repo, stdout.split('\0').filter(Boolean), (level, message, data) => log(level, message, data as Record<string, unknown>));
   }
 
@@ -102,12 +102,12 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const changed = async (spec: string[]) => (await run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--no-renames', '--', ...spec]))
       .stdout.split('\0').filter(Boolean).map((entry) => entry.slice(3)).sort();
     const all = await changed([]);
-    const inLibrary = (p: string) => repo.prefix !== '' && p.startsWith(repo.prefix);
+    const inside = (p: string) => inLibrary(repo, p);
     // The same exclude pathspecs the commits carry, so git decides what is ignored exactly as it does there.
-    const notIgnored = new Set(all.some(inLibrary) ? await changed([wholeSpec(repo), ...ignoreSpecs(repo, IGNORED)]) : []);
+    const notIgnored = new Set(all.some(inside) ? await changed([...wholeSpecs(repo), ...ignoreSpecs(repo, IGNORED)]) : []);
     return {
-      outside: all.filter((p) => !inLibrary(p)),
-      ignored: all.filter((p) => inLibrary(p) && !notIgnored.has(p)),
+      outside: all.filter((p) => !inside(p)),
+      ignored: all.filter((p) => inside(p) && !notIgnored.has(p)),
       held: all.filter((p) => notIgnored.has(p)),
     };
   }
