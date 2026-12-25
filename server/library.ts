@@ -46,11 +46,15 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     standing: (writes) => late.tree!.standing(writes),
-    write: async (p, text, device) => {
-      // it may have been changed by hand, which the tree has to hear of before its version can be named
-      await late.tree!.exclusive((held) => held.rescan([p]));
-      const version = late.tree!.version(p);
-      await late.tree!.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device } : { ifMatch: version, device });
+    write: async (p, text, over, device) => {
+      const tree = late.tree!;
+      try {
+        await tree.put(p, Buffer.from(text), { ifMatch: await tree.hash(Buffer.from(over)), device });
+        return true;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'stale') return false;
+        throw err;
+      }
     },
     check: hoard.check,
   });

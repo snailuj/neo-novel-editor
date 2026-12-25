@@ -5,7 +5,7 @@
 // before the page is written too, so a refused text is never on it: not while the check runs, nor
 // after git fails or the server stops at any point.
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openOps } from '../../../server/ops.ts';
@@ -146,6 +146,28 @@ test('a page changed by hand again while the check is asked what to take off it:
   assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), page());
   assert.deepEqual([lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], '']);
   assert.equal(await lib.tree.rescan([PAGE]), 0, 'the devices have heard of all of it');
+});
+
+test('a page changed by hand after the last check, right before the edit is taken off it: the new words stay, and the next commit has them', async (t) => {
+  const { h, fake, lib, ops, edit, page } = await vault(t);
+  const file = path.join(h.repo, 'library', PAGE);
+  fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file, text: BY_HAND, at: 2 } });
+  await assert.rejects(edit(), /could not put/);
+  fake.steer(REFUSED_AT_ITS_COMMIT);
+  // whatever the write asks the tree first, the page has changed by then
+  let changed = 0;
+  const { exclusive, put } = lib.tree;
+  const late = () => { if (fake.checks().length === 3 && !changed) { changed += 1; appendFileSync(file, '<p>And again.</p>'); } };
+  t.mock.method(lib.tree, 'exclusive', (job: Parameters<typeof exclusive>[0]) => { late(); return exclusive(job); });
+  t.mock.method(lib.tree, 'put', (...args: Parameters<typeof put>) => { late(); return put(...args); });
+  const checkpoint = () => ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet');
+  await checkpoint();
+  assert.equal(changed, 1, 'the baseline: the page was changed at that moment');
+  assert.match(page(), /And again/);
+  await checkpoint();
+  assert.equal(page(), `${BEFORE}${BY_HAND}<p>And again.</p>`);
+  assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), page());
+  assert.deepEqual([lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], '']);
 });
 
 test('the refused line itself changed by hand is the writer\'s, and is in the history', async (t) => {

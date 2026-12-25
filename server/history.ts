@@ -42,8 +42,8 @@ export interface HistoryOptions {
   exclusive<T>(job: () => Promise<T>): Promise<T>;
   /** The tree's standing: an edit's commit holds only those of its writes that nothing has changed since. */
   standing?: (writes: Iterable<readonly [string, string | null]>) => Promise<string[]>;
-  /** Writes a page through the tree, for a job that holds it. */
-  write(p: string, text: string, device: string): Promise<void>;
+  /** Writes a page through the tree, for a job that holds it. False when the disk no longer holds `over`: nothing is written. */
+  write(p: string, text: string, over: string, device: string): Promise<boolean>;
   /** Hoard's own commit check, asked of each librarian commit. */
   check?: HoardCheck;
   clock?: Clock;
@@ -331,7 +331,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
-    let stands: string | null = raw;
+    let stands = raw;
     for (const [i, claim] of edits.entries()) {
       if (texts[i + 1] === texts[i]) { await claims.lapse([claim.id]); continue; }
       try {
@@ -347,13 +347,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         texts = without;
         // The page first: a stop before the claim is dropped finds nothing of the edit left, and one before the page is written tries again.
         if (text !== was) {
+          const bytes = disk === raw ? text : text.replaceAll('\n', '\r\n');
           // the checks take seconds, and the tree's hold stops no other program: words typed meanwhile are not written over
-          if (await onDisk(page) !== stands) {
-            log('info', 'history.credit: the page was changed while a check ran, so it waits for the next commit', { page });
+          if (!await options.write(page, bytes, stands, claim.device)) {
+            log('info', 'history.credit: the page was changed before the edit could be taken off it, so it waits for the next commit', { page });
             return true;
           }
-          const bytes = disk === raw ? text : text.replaceAll('\n', '\r\n');
-          await options.write(page, bytes, claim.device);
           if (await onDisk(page) !== bytes) throw new Error(`${page} does not hold what was put back in it, so it is not committed`);
           stands = bytes;
         }
