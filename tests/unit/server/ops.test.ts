@@ -520,3 +520,23 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', `${way}: nothing is left for the sync to wait on`);
   }
 });
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a rename reads the record and the note of renames as they stand on the disk, so one changed outside the server is taken in, and one deleted is made again', async (t) => {
+  const { lib, library, op } = await started(t);
+  const record = path.join(lib, '.neo/pages/renames.json');
+  const journal = path.join(lib, '.neo/pages/.rename.json');
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const rename = async (from: string, to: string) => {
+    const r = await op('pages.rename', { id: `lore/${from}.html`, newPath: `${to}.html`, openBookId: null });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (JSON.parse(readFileSync(record, 'utf8')) as { from: string }[]).map((x) => x.from);
+  };
+  assert.deepEqual(await rename('One', 'Two'), ['lore/One.html']);
+  const known = library.tree.version('.neo/pages/renames.json');
+  writeFileSync(record, JSON.stringify([{ from: 'lore/Hand.html', to: 'lore/Elsewhere.html' }]));
+  writeFileSync(journal, 'left by hand');
+  assert.equal(library.tree.version('.neo/pages/renames.json'), known, 'the baseline: the tree has not heard of the edit');
+  assert.deepEqual(await rename('Two', 'Three'), ['lore/Hand.html', 'lore/Two.html']);
+  rmSync(record);
+  assert.deepEqual(await rename('Three', 'Four'), ['lore/Three.html']);
+});

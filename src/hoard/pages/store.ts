@@ -740,9 +740,8 @@ export class PageStore {
   }
 
   /** The renames recorded as finished, oldest first; empty when the record is missing or unreadable. */
-  #finished(): { from: string; to: string }[] {
+  #finished(text = readNow(path.join(this.o.library(), RECORD))): { from: string; to: string }[] {
     const file = path.join(this.o.library(), RECORD);
-    const text = readNow(file);
     if (text === null) return [];
     try {
       const data: unknown = JSON.parse(text);
@@ -779,7 +778,7 @@ export class PageStore {
     const step = this.o.onStep;
     const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
     step?.('journal', JOURNAL);
-    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`);
+    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`, readNow(abs(JOURNAL)));
     step?.('move', plan.from);
     if (plan.from !== plan.to) await this.#movePage(plan);
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
@@ -827,8 +826,11 @@ export class PageStore {
       result.rewrittenLinks += out.rewritten;
     }
     if (plan.from !== plan.to) {
-      const record = [...this.#finished().filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
-      await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`);
+      await this.#untilFresh(plan, async () => {
+        const was = readNow(abs(RECORD));
+        const record = [...this.#finished(was).filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
+        await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`, was);
+      });
     }
     await this.#writer.remove(abs(JOURNAL));
     for (const tree of new Set([parseId(plan.from).tree, parseId(plan.to).tree])) this.o.layer?.wrote(tree);
