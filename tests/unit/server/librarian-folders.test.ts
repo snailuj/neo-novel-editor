@@ -217,7 +217,11 @@ for (const [mode, at] of Object.entries(MODES)) {
     const { git: g } = s.lib.history;
     const real = g.run;
     let failed = 0;
-    g.run = (cwd, args, o) => (args.some((a) => a.includes('Neo-Checkpoint: page-rename')) ? (failed += 1, Promise.reject(new Error('the disk is full'))) : real.call(g, cwd, args, o));
+    g.run = async (cwd, args, o) => {
+      if (!args.some((a) => a.includes('Neo-Checkpoint: page-rename'))) return real.call(g, cwd, args, o);
+      failed += 1;
+      throw new Error('the disk is full');
+    };
     assert.notEqual((await s.op('pages.rename', { id: PAGE, newPath: 'Ebb.html', openBookId: null })).status, 200);
     g.run = real;
     assert.deepEqual([failed, pages(s)], [1, []], 'the baseline: the rename is in no commit');
