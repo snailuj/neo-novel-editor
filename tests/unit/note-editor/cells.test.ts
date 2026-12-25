@@ -353,7 +353,7 @@ describe('deleting beside a table', () => {
 
   it('goes into the table by an arrow from an empty paragraph too', () => {
     const start = `<body>\n<p>a</p>\n${ONE}\n<p></p>\n${TWO}\n<p>b</p>\n</body>`;
-    for (const [name, to] of [['ArrowLeft', '0,1'], ['ArrowRight', '1:0,0']]) {
+    for (const [name, to] of [['ArrowLeft', '0,1'], ['ArrowUp', '0,0'], ['ArrowRight', '1:0,0'], ['ArrowDown', '1:0,0']]) {
       const editor = mount(start);
       editor.focus();
       select(editor, start.indexOf('<p></p>') + 3);

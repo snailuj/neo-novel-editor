@@ -44,6 +44,8 @@ function slide(note: EditorView, view: EditorView, x: number | null, within: { f
 
 /** Whether the caret is on the last line on screen of a stretch of text, or going back its first. */
 function onEdgeLine(view: EditorView, run: { from: number; to: number }, way: Way): boolean {
+  // an empty line is one line, though its two sides are measured apart
+  if (run.from === run.to) return true;
   const { head, assoc } = view.state.selection.main;
   const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1);
   const edge = way > 0 ? view.coordsAtPos(run.to, -1) : view.coordsAtPos(run.from, 1);
