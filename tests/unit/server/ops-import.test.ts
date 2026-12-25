@@ -238,11 +238,19 @@ test('Idle-Commits-Leave-An-Import-Out: an idle commit mid-import takes the devi
   assert.deepEqual(files.filter((f) => f.startsWith('library/wiki/') || f.startsWith('library/.neo/')), [], 'and none of the import\'s files');
 });
 
+// Taken out after parsing, as JSON writes each backslash of a Windows path twice.
+const record = (line: string, repo: string) => JSON.parse(line, (_key, v) => (typeof v === 'string' ? v.split(repo).join('<repo>') : v)) as Record<string, unknown>;
+
+test('a record loses the clone\'s folder from its paths, a Windows one too, and nothing else', () => {
+  const line = JSON.stringify({ src: 'D:\\neo-temp\\repo\\lore\\Harbour.md', dest: 'wiki/Harbour.html', hop: 2 });
+  assert.deepEqual(record(line, 'D:\\neo-temp\\repo'), { src: '<repo>\\lore\\Harbour.md', dest: 'wiki/Harbour.html', hop: 2 });
+});
+
 // What a library holds after an import, less what differs between any two clean runs
 // (times, the clone's folder, block ids and the hashes and ids made from them), so two compare.
 function footprint(lib: string, repo: string) {
   const read = (rel: string) => readFileSync(path.join(lib, rel), 'utf8');
-  const lines = (rel: string) => read(rel).split('\n').filter(Boolean).map((l) => JSON.parse(l.split(repo).join('<repo>')) as Record<string, unknown>);
+  const lines = (rel: string) => read(rel).split('\n').filter(Boolean).map((l) => record(l, repo));
   const keep = (r: Record<string, unknown>, ...k: string[]) => JSON.stringify(Object.fromEntries(k.map((x) => [x, r[x]])));
   return {
     files: filesUnder(lib).sort(),
