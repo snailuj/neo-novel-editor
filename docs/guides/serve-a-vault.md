@@ -22,7 +22,7 @@ Spell each name exactly as the clone does. The server also refuses to start when
 
 ## What is never served
 
-A device's file requests cannot read, write, move or delete anything outside the list, and get `not_served` (403) if they try. The change feed never names what is outside the list and the server never commits it. Names are matched with their exact case.
+A device's file requests cannot read, write, move or delete anything outside the list, and get `not_served` (403) if they try. The change feed never names what is outside the list. The server never commits it either, but for [hoard's log line](#hoards-log-and-check). Names are matched with their exact case.
 
 What happens with a symbolic link in the clone:
 
@@ -30,13 +30,19 @@ What happens with a symbolic link in the clone:
 - A listed name that is itself a link is left out of commits, with a warning in the log. A link further down is committed as a link, never as what it leads to.
 - While `.neo` is a link or holds one, every librarian command is refused (409 `linked`). The message names the link. Put a plain file or folder in its place and ask again.
 
-The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for blame). Ripple's waiting work on such a page stays in its log, unlisted, until the page is served again. Import List leaves out a page bound for a tree that is not listed and says why.
+The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page stays in its log, unlisted, until the page is served again. Import List leaves out a page bound for a tree that is not listed and says why.
 
 Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. A changed tracked file outside the list blocks the pull until you commit or revert it by hand.
 
+## Hoard's log and check
+
+When the clone keeps hoard's log (`_meta/LOG.md` or `_meta/log.d/`), each librarian commit also holds one new file in `_meta/log.d/`, though `_meta` is not on the list. It is pulled and pushed like the rest, and no device can see, read or change it. If that folder is reached by a link, no line is written and the log warns at the start.
+
+When the clone holds hoard's tools, their commit check judges each librarian commit before it is made. A refused edit leaves the page, the index and the rest of the clone as they were. What you have changed or staged outside the list stays as it is, staged or not, and is in none of these commits.
+
 ## What git leaves out
 
-A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual. A folder with a git repository of its own inside is left out too, with a warning in the log.
+A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual. A folder with a git repository of its own inside is left out too, with a warning in the log. So is a file the server may not read, or a tracked file with a pipe in its place, until you put that right; a device keeps the copy it has of an unreadable file.
 
 ## Editing the server's copy by hand
 
@@ -47,6 +53,7 @@ The server learns of a file changed on its own disk only at the next pull or res
 Some hoard tools read the clone's disk directly and do not follow the list:
 
 - `lint`, `verify` and `quotes` run over the whole clone, by design.
+- Hoard's commit check can read the whole clone, by design. Its findings can name an unlisted file.
 - `/v1/hoard/projects` reads `projects/` whether or not it is listed.
 
 ## When the list changes
