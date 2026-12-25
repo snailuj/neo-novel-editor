@@ -186,3 +186,45 @@ test('a listed tree that is a link to an unlisted folder gives none of that fold
   assert.equal(ids.includes(LISTED), true);
   assert.equal((await op('pages.read', { id: 'sources/notes.html' })).json.result, null);
 });
+
+const sidecarOfMarks = (page: string) => `.neo/marks/${page}.json`;
+/** A sidecar with one comment and one suggestion, as the marks store writes them. */
+const MARKS = JSON.stringify({
+  version: 1,
+  marks: [['m-one1', 'comment'], ['m-two2', 'substitution']].map(([id, kind]) => ({
+    id, kind, state: 'open', created: { who: 'author', at: '2026-12-01T10:00:00.000Z' }, history: [],
+    anchor: { exact: 'tide', prefix: 'The ', suffix: ' is', pIdx: 0, off: 4, commit: null },
+    ...(kind === 'comment' ? {} : { proposed: 'ebb' }),
+    thread: kind === 'comment' ? [{ id: 'e-one1', who: 'author', at: '2026-12-01T10:00:00.000Z', body: 'Which?' }] : [],
+  })),
+});
+
+function marksAround(repo: string): void {
+  pagesAround(repo);
+  write(repo, sidecarOfMarks(UNLISTED), MARKS);
+  write(repo, sidecarOfMarks(LISTED), MARKS);
+}
+
+test('marks ops neither show nor change the marks of an unlisted page, and do both for a listed one', async (t) => {
+  const { h, op } = await served(t, marksAround);
+  const anchor = { exact: 'tide', prefix: 'The ', suffix: ' is', pIdx: 0, off: 4 };
+  const ask = (page: string) => [
+    ['marks.add', { page, kind: 'comment', anchor, body: 'And?' }],
+    ['marks.reply', { page, markId: 'm-one1', body: 'This one.' }],
+    ['marks.state', { page, markId: 'm-one1', state: 'resolved' }],
+    ['review.verdict', { page, markId: 'm-two2', state: 'flagged', reason: 'No.' }],
+  ] as const;
+
+  const none = await op('marks.list', { page: UNLISTED });
+  assert.deepEqual(none.json.result, [], JSON.stringify(none.json));
+  for (const [channel, payload] of ask(UNLISTED)) {
+    assert.deepEqual(answered(await op(channel, payload)), [409, 'refused', 'missing'], channel);
+  }
+  assert.equal(onDisk(h.repo, sidecarOfMarks(UNLISTED)), MARKS);
+
+  assert.equal((await op('marks.list', { page: LISTED })).json.result.length, 2);
+  for (const [channel, payload] of ask(LISTED)) {
+    const reply = await op(channel, payload);
+    assert.equal(reply.status, 200, `${channel}: ${JSON.stringify(reply.json)}`);
+  }
+});
