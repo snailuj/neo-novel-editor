@@ -5,7 +5,7 @@
 // told only the number of files that are not served. Each check has its twin on a served file, or
 // with no link.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -272,6 +272,27 @@ test('a page typed into on a device, and moved out of the served folders with th
   assert.ok(!JSON.stringify([l.tree.changes(seq, 500), l.sync.status()]).includes(SECRET));
   await refused(l.tree.read('_deprecated/a.html'), 'not_served', 403);
 });
+
+// A pull may take away a link that git keeps, so the merge itself must not put a folder in its place.
+for (const folder of [ASIDE, 'Conflicts']) {
+  test(`a copy that would go into ${folder}/ stops the pull while git keeps a link there, and the link stays`, { skip: process.platform === 'win32' }, async (t) => {
+    const { h, open } = clone(t, 'a list');
+    mkdirSync(path.join(h.root, 'elsewhere'));
+    symlinkSync(path.join(h.root, 'elsewhere'), path.join(h.repo, folder));
+    seedAll(h.repo);
+    const l = await open();
+    assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+    if (folder === ASIDE) clash(h, '_meta/tool.py');
+    else {
+      await l.tree.put('lore/a.html', Buffer.from(by('phone')), { ifMatch: l.tree.version('lore/a.html')!, device: 'phone' });
+      movedAway(h, by(SECRET));
+    }
+    const status = await l.sync.runOnce();
+    assert.match(status.message, /a link is in the way/);
+    assert.match(git(h.repo, 'ls-tree', 'HEAD', folder), /^120000 /);
+    assert.deepEqual([lstatSync(path.join(h.repo, folder)).isSymbolicLink(), readdirSync(path.join(h.root, 'elsewhere'))], [true, []]);
+  });
+}
 
 test('a page deleted on a device and moved out of the served folders elsewhere is settled without a copy', async (t) => {
   const { h, open } = clone(t, 'a list');
