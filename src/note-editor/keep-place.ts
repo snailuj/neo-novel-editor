@@ -187,11 +187,11 @@ function placed(tr: Transaction): EditorSelection | null {
     const after = tr.state.field(modelField);
     return inSameCell(tr, place, after) ?? outside(tr, place.table, after);
   }
-  // the text the caret was in can be gone, and a table come in its place
-  const { main } = tr.startState.selection;
-  if (tr.annotation(Transaction.addToHistory) !== false || !runAt(tr.startState.field(modelField), main.head)) return null;
-  const after = tr.state.field(modelField);
-  return runAt(after, tr.newSelection.main.head) ? null : outside(tr, main, after);
+  if (tr.annotation(Transaction.addToHistory) !== false) return null;
+  // the text an end of the selection was in can be gone, and a table come in its place
+  const [{ main }, now, before, after] = [tr.startState.selection, tr.newSelection.main, tr.startState.field(modelField), tr.state.field(modelField)];
+  const inTable = (["anchor", "head"] as const).some((end) => tableAround(after, now[end]) && !tableAround(before, main[end]));
+  return inTable || (runAt(before, main.head) && !runAt(after, now.head)) ? outside(tr, main, after) : null;
 }
 
 export const keepPlace: Extension = EditorState.transactionFilter.of((tr) => {
