@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { listFolders, servesFile } from '../../../server/folders.ts';
@@ -17,9 +17,9 @@ import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { fakeUv } from './fake-uv.ts';
-import { captureLog } from './hoard.ts';
+import { captureLog, refused, tempHoard } from './hoard.ts';
 import { isolateGitConfig, tempDir } from './history/git-support.ts';
-import { git, LIBRARIAN } from './history-support.ts';
+import { git, LIBRARIAN, openWithHistory } from './history-support.ts';
 import { opDone } from './ops-support.ts';
 import { clientFor, type Reply } from './support.ts';
 import { write } from './vault.ts';
@@ -195,9 +195,9 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
     kept(`${channel} ${JSON.stringify(payload)}`.slice(0, 300), { path: channel, json: payload }, JSON.stringify(reply.json));
     return reply;
   };
-  /** Takes what is there now, a link a test added, as what no request may change. */
-  const linkAdded = () => { was = unserved(); };
-  return { mode, base, repo, lib, outside, linkAdded, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, outside) };
+  /** Takes what is there now, with what a test itself changed, as what no request may change. */
+  const takeStock = () => { was = unserved(); };
+  return { mode, base, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, outside) };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -414,7 +414,7 @@ for (const mode of ['one library folder', 'a list'] as const) {
         const to = path.join(w.outside, `${HID}.html`);
         if (arrival === 'brought by a pull') await w.pull({ [p]: to });
         else { mkdirSync(path.dirname(path.join(w.lib, p)), { recursive: true }); symlinkSync(to, path.join(w.lib, p)); }
-        w.linkAdded();
+        w.takeStock();
         for (const [channel, { good }] of Object.entries(CHANNELS)) {
           const reply = await w.op(channel, good);
           assert.deepEqual([reply.status, reply.json.code], [409, 'linked'], channel);
@@ -422,6 +422,81 @@ for (const mode of ['one library folder', 'a list'] as const) {
         for (const method of ['GET', 'PUT', 'DELETE']) assert.equal((await w.call(method, filePath(p), { headers: quoted(blobId(TRUTH)) })).status, 403, method);
         assert.equal((await w.call('GET', filePath('lore/Tide.html'))).status, 200);
       });
+
+      test('a pull that unserved files stop, by a change or a conflict, is told in /v1/state with their number and no name', async () => {
+        const stopped = async (text: string) => {
+          writeFileSync(path.join(w.repo, 'wiki', `${HID}.html`), text);
+          w.takeStock();
+          await w.library.sync.runOnce();
+          return (await w.call('GET', '/v1/state')).json.history.sync as { state: string; message: string };
+        };
+        const changed = await stopped('changed by hand');
+        assert.equal(changed.state, 'error');
+        assert.match(changed.message, /1 file the server does not serve/);
+        git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
+        git(w.other, 'pull', '-q', '--rebase', 'origin', 'main');
+        writeFileSync(path.join(w.other, 'wiki', `${HID}.html`), 'changed in another clone');
+        git(w.other, 'commit', '-q', '-a', '-m', 'theirs');
+        git(w.other, 'push', '-q', 'origin', 'HEAD:main');
+        const conflict = await stopped('changed by hand');
+        assert.equal(conflict.state, 'conflict');
+        assert.match(conflict.message, /both changed 1 file the server does not serve/);
+      });
     });
   }
 }
+
+/** A clone whose library is `library/`, or its top for a list, with one page, opened by the path `repo`. */
+async function plain(t: Parameters<typeof tempHoard>[0], mode: Mode, seed: (lib: string) => void = () => {}, by = (repo: string) => repo) {
+  const h = tempHoard(t, mode === 'a list' ? '' : 'library');
+  const lib = path.join(h.repo, h.library);
+  write(lib, 'lore/Tide.html', OPEN);
+  seed(lib);
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'seed');
+  const l = await openWithHistory(t, { ...h, repo: by(h.repo) }, mode === 'a list' ? { folders: listFolders(['lore']) } : {});
+  return { ...l, h, lib };
+}
+
+for (const mode of ['one library folder', 'a list'] as const) {
+  test(`${mode}: a clone reached through a link is served from its real place, also when that link is led elsewhere later`, async (t) => {
+    let alias = '';
+    const { tree, history, lib, h } = await plain(t, mode, undefined, (repo) => { alias = `${repo}-by-link`; symlinkSync(repo, alias, 'junction'); return alias; });
+    const { version } = await tree.read('lore/Tide.html');
+    rmSync(alias);
+    write(path.join(h.root, 'elsewhere', h.library), 'lore/Tide.html', TRUTH);
+    symlinkSync(path.join(h.root, 'elsewhere'), alias, 'junction');
+    await tree.put('lore/Tide.html', Buffer.from(CHANGED), { ifMatch: version });
+    assert.equal((await tree.read('lore/Tide.html')).bytes.toString(), CHANGED);
+    assert.equal(readFileSync(path.join(lib, 'lore/Tide.html'), 'utf8'), CHANGED);
+    await history.commit('book-close');
+    assert.equal(git(h.repo, 'show', `HEAD:${path.posix.join(h.library, 'lore/Tide.html')}`), CHANGED);
+  });
+
+  test(`${mode}: what a page's path led to while it was a link is not told as the page's former words`, async (t) => {
+    const { history, h, lib } = await plain(t, mode, (dir) => symlinkSync(`../../${HID}.html`, path.join(dir, 'lore/Was.html')));
+    const linked = git(h.repo, 'rev-parse', 'HEAD').trim();
+    rmSync(path.join(lib, 'lore/Was.html'));
+    write(lib, 'lore/Was.html', 'now words');
+    git(h.repo, 'commit', '-q', '-a', '-m', 'a page in its place');
+    assert.equal(await history.show(linked, 'lore/Was.html'), null);
+    assert.equal(await history.show('HEAD', 'lore/Was.html'), 'now words', 'the twin: a page of one line is shown');
+  });
+}
+
+test('a library folder that a link has taken the place of is answered as moved, and no page is told as gone', async (t) => {
+  const { tree, h, lib } = await plain(t, 'one library folder');
+  const { version } = await tree.read('lore/Tide.html');
+  renameSync(lib, `${lib}-away`);
+  write(h.root, 'elsewhere/lore/Tide.html', TRUTH);
+  symlinkSync(path.join(h.root, 'elsewhere'), lib, 'junction');
+  await refused(tree.read('lore/Tide.html'), 'library_moved', 503);
+  await refused(tree.put('lore/New.html', Buffer.from('x'), { ifNoneMatch: '*' }), 'library_moved', 503);
+  await refused(tree.remove('lore/Tide.html', version), 'library_moved', 503);
+  await assert.rejects(tree.rescan(['lore/Tide.html']));
+  assert.equal(tree.version('lore/Tide.html'), version);
+  assert.deepEqual(readdirSync(path.join(h.root, 'elsewhere', 'lore')), ['Tide.html']);
+  rmSync(lib);
+  renameSync(`${lib}-away`, lib);
+  assert.equal((await tree.read('lore/Tide.html')).version, version, 'put back, it is served again');
+});
