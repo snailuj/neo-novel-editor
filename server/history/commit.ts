@@ -197,6 +197,12 @@ async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string
   }
 }
 
+/** Whether a commit of the whole library would take the page at `rel`: not one git ignores, or one below a folder with a repository of its own. */
+export async function canCommit(git: Git, repo: LibraryRepo, rel: string): Promise<boolean> {
+  const { all } = await commitSpecs(git, repo, ignoreSpecs(repo, IGNORED), [rel]);
+  return all.length > 0;
+}
+
 /** Stores `text` as git would for an add of `name` (from the clone's top), and returns its blob. */
 async function blobOf(git: Git, top: string, name: string, text: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-text-'));

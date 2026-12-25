@@ -11,13 +11,14 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
 import { creditedText, undoneText } from './history/credit.ts';
-import { checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
+import { canCommit, checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
+import { linkOn } from './history/links.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
-import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
+import { dropLeftLines, linkedLog, type LogEntry } from './history/vault-log.ts';
 import { type BeforePage, currentChannel, currentDevice, recordingWrites } from './device.ts';
 import { servedOnDisk, type Folders } from './folders.ts';
 import { createRepoGit, topLevel } from './git.ts';
@@ -216,6 +217,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
   if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
+  const link = linkedLog(repo.top);
+  if (link !== null) log('warn', 'history.log_linked: no line of hoard\'s log is written, as a link leads to its folder', { link });
   const left = await dropLeftLines(git, repo.top);
   if (left.length) log('info', 'history.log_lines: lines of the log whose commit was never made were removed', { lines: left });
   const gate = new Gate({ library: () => repo.library, log: gitLog, serves: repo.folders && servedOnDisk(repo.folders, repo.library) });
@@ -271,9 +274,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     }
   }
 
-  /** What the library's file holds; null where there is none, or where no file of that name can be. */
+  /** What the library's file holds; null where there is none, where no file of that name can be, or where a link leads to it, which git keeps as a link. */
   async function onDisk(rel: string): Promise<string | null> {
     try {
+      if (linkOn(repo.library, rel) !== null) return null;
       return await readFile(path.join(repo.library, ...rel.split('/')), 'utf8');
     } catch (err) {
       if (NO_FILE.has((err as NodeJS.ErrnoException).code ?? '')) return null;
@@ -365,6 +369,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const stopped = stoppedOperation(repo.top) !== undefined;
     for (const [page, claimed] of Map.groupBy(claims.all(), (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
+      // it may have been claimed under another list, or never be committed at all
+      if (unserved(page) || !await canCommit(git, repo, page)) { await claims.lapse(claimed.map((c) => c.id)); continue; }
       if (stopped ? await onDisk(page) !== await show('HEAD', page) : await creditPage(page, claimed, reason, devices)) waiting.add(page);
     }
     gate.setWaiting(waiting);
@@ -522,7 +528,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       };
     },
     async credit(claim) {
+      const refuse = () => new ApiError('not_served', 403, `not served: ${claim.path}`, { path: claim.path });
+      if (unserved(claim.path)) throw refuse();
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
+      if (repo.folders && linkOn(repo.library, claim.path) !== null) throw refuse();
       await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() });
     },
     async head() { return heads.head(); },
