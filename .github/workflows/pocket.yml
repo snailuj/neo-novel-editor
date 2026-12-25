@@ -1,11 +1,12 @@
 # Builds the NEO Pocket Android APK, signed with one stable key so every
 # build installs straight over the previous one — no uninstalling.
 #
-# Runs on every push to main that touches Pocket (or the desktop files it
-# borrows), on pocket-v* tags, and by hand from the Actions tab.
+# Runs on pocket-v* tags and by hand from the Actions tab. It does not run on
+# a push to main: Neohoard is in alpha there, and every run replaces the
+# public "pocket-latest" download. To have pushes build again, put back the
+# branches and paths filters under "on: push" from this file's history.
 #
-#   push to main  -> refreshes the rolling "pocket-latest" pre-release; the
-#                    APK link stays the same forever, so bookmark it on the phone
+#   any run       -> refreshes the rolling "pocket-latest" pre-release
 #   pocket-v* tag -> also publishes a numbered release for that version
 #
 # Needs two repo secrets (Settings -> Secrets and variables -> Actions):
@@ -18,18 +19,6 @@ name: Build NEO Pocket
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'pocket/**'
-      - 'app/**'
-      - 'covers.js'
-      - 'styles.css'
-      - 'fonts/**'
-      - 'i18n.js'
-      - 'locales/**'
-      - 'main.js'
-      - 'scripts/pocket-www.js'
-      - '.github/workflows/pocket.yml'
     tags:
       - 'pocket-v*'
   workflow_dispatch: {}
@@ -116,7 +105,7 @@ jobs:
           body: |
             NEO Pocket is an early alpha. It's an Android companion to NEO for writing on the go.
 
-            This is a rolling build from `main`, and it updates itself every time Pocket changes, so this link is always the newest.
+            This is an occasional build from `main`, made by hand, so it can be older than the code.
 
             To try it on your Android phone, download `neo-pocket.apk` below and open it (Android will warn about installing outside the Play Store). On first launch, Pocket asks for All files access so it can read the NEO Library folder. Your books live in `Documents/NEO Library`; to share them with desktop NEO, sync that folder with [Syncthing](https://syncthing.net). Updates install straight over the old version.
 

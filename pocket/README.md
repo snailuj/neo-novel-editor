@@ -18,9 +18,13 @@ plain files as the desktop, no accounts.
 
 ## Building
 
-Robots build it. Every push to `main` that touches `pocket/`, `app.js`, or
-`styles.css` produces a fresh, signed APK and drops it on the rolling
-**pocket-latest** pre-release:
+In this fork a push to `main` does not build Pocket, because Neohoard is in
+alpha there. Run **Build NEO Pocket** by hand from the Actions tab, or push a
+`pocket-v*` tag; either one replaces the fork's **pocket-latest** pre-release.
+
+In upstream NEO, robots build it. Every push to `main` that touches `pocket/`,
+`app.js`, or `styles.css` produces a fresh, signed APK and drops it on the
+rolling **pocket-latest** pre-release:
 
     https://github.com/hughhowey/neo/releases/download/pocket-latest/neo-pocket.apk
 

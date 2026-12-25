@@ -8,7 +8,7 @@ import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openTree, type Disk } from '../../../server/tree.ts';
-import { captureLog, openTestTree, refused, tempHoard } from './hoard.ts';
+import { captureLog, foldingDisk, openTestTree, refused, tempHoard } from './hoard.ts';
 
 const NEW = { ifNoneMatch: '*' } as const;
 const blob = (repo: string, text: string) => execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: repo, input: text }).toString().trim();
@@ -30,7 +30,11 @@ test('a write and a read that arrive while an exclusive job runs wait until it e
   assert.deepEqual(order, ['job starts']);
   release();
   await Promise.all([job, write, read]);
-  assert.deepEqual(order, ['job starts', 'job ends', 'late write', 'read a2']);
+  assert.deepEqual(order.slice(0, 2), ['job starts', 'job ends']);
+  // `put` hashes in a git process before it queues, so where that is slow (Windows) the read may be
+  // served first. It must then hold the old bytes, and the new ones only once the write is in.
+  const after = order.slice(2);
+  assert.deepEqual(after, after[0] === 'late write' ? ['late write', 'read a2'] : ['read a1', 'late write']);
   await tree.close();
 });
 
@@ -134,22 +138,6 @@ test('the state reply carries what stateExtra gives, without losing its own fiel
   assert.equal(state.seq, 0);
   await tree.close();
 });
-
-/** The disk of a case-insensitive file system: a name in any case finds the entry, and a folder lists names as stored. */
-function foldingDisk(): Disk {
-  const resolve = (file: string): string => {
-    const parts = path.resolve(file).split(path.sep);
-    let at = parts[0] + path.sep;
-    for (const part of parts.slice(1)) {
-      if (!part) continue;
-      let names: string[] = [];
-      try { names = readdirSync(at); } catch { /* left as written, so the real call fails */ }
-      at = path.join(at, names.find((n) => n === part) ?? names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part);
-    }
-    return at;
-  };
-  return { stat: (file) => stat(resolve(file)), readdir: (dir) => readdir(resolve(dir)) };
-}
 
 test('on a disk that folds case, rescan of a case-only rename made outside the tree leaves only the new name live', async (t) => {
   const h = tempHoard(t);

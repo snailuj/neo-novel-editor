@@ -1,0 +1,37 @@
+# Every test on a Mac, once a week and from the Actions tab. It is not a check
+# on a pull request: GitHub is short of Macs, and a check with no Mac after
+# about 15 minutes is cancelled and shown as failed, with nothing run.
+name: Tests on a Mac
+
+on:
+  schedule:
+    - cron: '20 15 * * 0' # early Monday in New Zealand
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # one kind of test failing does not hide the next
+      - name: Quick tests
+        run: npm test
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm run gen && npm run test:unit
+      - name: End-to-end tests
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e

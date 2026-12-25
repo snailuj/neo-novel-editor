@@ -93,7 +93,8 @@ test('the library folder is created when missing, and leftover temp files are re
   await first.tree.close();
   write(h, 'wiki/.git/config', 'x');
   write(h, 'wiki/.neo-tmp-abc', 'half written');
-  write(h, 'wiki/bad:name.html', 'x');
+  // Windows reads a colon as a hidden stream of the file `bad`, so it gets another name that is refused.
+  write(h, process.platform === 'win32' ? 'wiki/bad~1.html' : 'wiki/bad:name.html', 'x');
   write(h, 'wiki/ok.html', 'ok');
   const { tree, lines } = await openTestTree(h);
   assert.deepEqual(tree.changes(0, 10).changes.map((c) => c.path), ['wiki/ok.html']);

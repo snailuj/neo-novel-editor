@@ -1360,7 +1360,7 @@ async function lookAtDisk(forUndo) {
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);
       // (a chapter taken out here, its file gone, that a book.json written
       // before it heard of that still lists: it stays out)
-      const order = mine ? [...book.chapterOrder] : meta.chapterOrder.filter((c) => !(myRemoved.has(c) && chapterHTML[c] === undefined && !hasWords(incoming[c])));
+      const order = mine ? [...book.chapterOrder] : meta.chapterOrder.filter((c) => !(myRemoved.has(c) && chapterHTML[c] === undefined && !hasWords(incoming[c]) && !chapterUnloaded(bookId, c)));
       const other = mine ? meta.chapterOrder : book.chapterOrder;
       const kept = []; // chapters of this device's that their book.json doesn't list, and stay
       other.forEach((chId, i) => {

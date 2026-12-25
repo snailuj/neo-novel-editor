@@ -126,3 +126,14 @@ test('a read that overlaps a write returns bytes and the version of the same wri
   assert.equal(got.bytes.toString(), 'new');
   await tree.close();
 });
+
+// Rule: the bytes of a refused save stay in the object store. A device relies on it: to have words merged that were
+// typed on a copy the server never held, it first sends that copy as a save that is refused (engine.ts `lend`).
+test('a refused save leaves its bytes to be found by their version', async (t) => {
+  const h = tempHoard(t);
+  const { tree } = await openTestTree(h);
+  await tree.put('a.html', Buffer.from('a'), NEW);
+  await refused(tree.put('a.html', Buffer.from('never here'), NEW), 'stale', 412);
+  assert.equal(execFileSync('git', ['cat-file', 'blob', blob(h.repo, 'never here')], { cwd: h.repo, encoding: 'utf8' }), 'never here');
+  await tree.close();
+});

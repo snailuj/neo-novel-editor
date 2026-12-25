@@ -61,6 +61,8 @@ export interface Brief {
 }
 
 export interface Answer {
+  /** The model that judged. */
+  model: string;
   proposals: Proposed[];
 }
 
@@ -98,5 +100,5 @@ export function readAnswer(text: string, brief: Brief, packet: string): Answer {
     if (value.kind === 'preflight') throw new AnswerError(`line ${n} is a second preflight`);
     proposals.push(value);
   }
-  return { proposals };
+  return { model: pre.model, proposals };
 }

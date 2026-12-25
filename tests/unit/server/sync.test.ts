@@ -4,7 +4,7 @@
 // once and on /v1/state.
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -435,4 +435,208 @@ test('while a stuck rebase holds the library, a rebase check that fails keeps th
   assert.equal((await l.sync.runOnce()).state, 'conflict', 'a clean check lifts the hold');
   await l.tree.put('wiki/new.html', Buffer.from('new'), NEW);
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
+});
+
+// Rule: after any cycle, whatever becomes of its pull, what the clients are told is what was on
+// the disk when the cycle looked, whether git ever saw the change or not.
+const raised = (l: { tree: { changes(since: number, limit: number): { changes: { path: string; version: string | null }[] } } }, seq: number) => l.tree.changes(seq, 500).changes.map((c) => c.path);
+
+test('an outside edit is raised at the next cycle, whether that cycle\'s own commit, an idle commit or a commit made by hand took it up, and a cycle that finds none raises nothing', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const takenUp = {
+    sync: async () => {},
+    idle: async () => {
+      await l.tree.put('wiki/other.html', Buffer.from('a save'), { ...NEW, device: 'tablet' });
+      await l.time.advance(60_000);
+      await l.history.drained();
+    },
+    hand: async () => { git(h.repo, 'commit', '-qam', 'by hand'); },
+  };
+  for (const [who, commit] of Object.entries(takenUp)) {
+    writeFileSync(lib(h, 'wiki/shared.html'), `edited, ${who}`);
+    await commit();
+    assert.equal(git(h.repo, 'status', '--porcelain').trim() === '', who !== 'sync', `the baseline: ${who} has committed the edit, or nothing has`);
+    const seq = l.tree.currentSeq();
+    assert.equal((await l.sync.runOnce()).state, 'ok');
+    assert.deepEqual(raised(l, seq), ['wiki/shared.html'], who);
+    assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), `edited, ${who}`);
+    const after = l.tree.currentSeq();
+    assert.equal((await l.sync.runOnce()).state, 'ok');
+    assert.equal(l.tree.currentSeq(), after, 'the twin: a quiet cycle raises nothing');
+  }
+});
+
+test('an outside edit is raised by the cycle whose pull conflicts, and by one whose pull fails', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  writeFileSync(lib(h, 'wiki/shared.html'), 'edited by hand');
+  pushFrom(h.other, { 'library/wiki/shared.html': 'edited elsewhere' });
+  const seq = l.tree.currentSeq();
+  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
+  git(h.repo, 'remote', 'set-url', 'origin', path.join(h.root, 'nowhere.git'));
+  writeFileSync(lib(h, 'wiki/more.html'), 'made by hand');
+  const before = l.tree.currentSeq();
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.deepEqual(raised(l, before), ['wiki/more.html']);
+});
+
+test('an outside edit put back by hand before the next cycle is raised when a client had been told of it, though the two commits cancel out', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'edited by hand');
+  await l.tree.read('wiki/shared.html');
+  git(h.repo, 'commit', '-qam', 'by hand');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'shared v1');
+  git(h.repo, 'commit', '-qam', 'put back');
+  const seq = l.tree.currentSeq();
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
+});
+
+test('commits undone by hand are compared too: a file that a reset took out of the history and off the disk is raised as gone', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, { ...SYNC });
+  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+  git(h.repo, 'remote', 'set-url', '--push', 'origin', path.join(h.root, 'nowhere.git'));
+  assert.equal((await l.sync.runOnce()).state, 'error', 'the baseline: the commit is made and not pushed');
+  git(h.repo, 'reset', '-q', '--hard', 'HEAD~1');
+  assert.equal(existsSync(lib(h, 'wiki/mine.html')), false);
+  const seq = l.tree.currentSeq();
+  await l.sync.runOnce();
+  assert.deepEqual(l.tree.changes(seq, 500).changes, [{ path: 'wiki/mine.html', version: null }]);
+});
+
+test('a compare that fails fails the cycle, and the next cycle does it again', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  writeFileSync(lib(h, 'wiki/shared.html'), 'edited by hand');
+  const seq = l.tree.currentSeq();
+  const { exclusive } = l.tree;
+  t.mock.method(l.tree, 'exclusive', (job: Parameters<typeof exclusive>[0]) => exclusive((held) => job({ ...held, rescan: async () => { throw new Error('the disk did not answer'); } })), { times: 1 });
+  const failed = await l.sync.runOnce();
+  assert.deepEqual([failed.state, failed.message], ['error', 'the disk did not answer']);
+  assert.deepEqual(raised(l, seq), []);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
+});
+
+test('files a reset by hand took off the disk and the same cycle\'s pull brought back are live for every client, even with the commit the server last knew pruned', async (t) => {
+  for (const prune of [false, true]) {
+    const h = syncHoard(t);
+    const l = await openWithHistory(t, h, SYNC);
+    const { version } = await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+    if (prune) git(h.repo, 'remote', 'set-url', '--push', 'origin', path.join(h.root, 'nowhere.git'));
+    assert.equal((await l.sync.runOnce()).state, prune ? 'error' : 'ok');
+    const known = l.history.lastCommit()!;
+    git(h.repo, 'reset', '-q', '--hard', 'HEAD~1');
+    assert.equal(existsSync(lib(h, 'wiki/mine.html')), false);
+    if (prune) {
+      git(h.repo, 'reflog', 'expire', '--expire=now', '--all');
+      git(h.repo, 'gc', '-q', '--prune=now');
+      assert.throws(() => git(h.repo, 'cat-file', '-e', known), 'the baseline: the commit is gone');
+      git(h.repo, 'remote', 'set-url', '--push', 'origin', h.remote);
+      pushFrom(h.other, { 'library/wiki/mine.html': 'mine' });
+    }
+    const after = await l.sync.runOnce();
+    assert.equal(after.state, 'ok', after.message);
+    assert.equal(existsSync(lib(h, 'wiki/mine.html')), true);
+    assert.equal(l.tree.changes(0, 500).changes.find((c) => c.path === 'wiki/mine.html')?.version, version);
+    assert.equal(l.history.lastCommit(), git(h.repo, 'rev-parse', 'HEAD').trim());
+  }
+});
+
+test('a change no commit ever holds is raised too: a page deleted, read and put back; a client\'s new page deleted before a commit; a file the history ignores', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const live = () => l.tree.changes(0, 500).changes.filter((c) => c.version !== null).map((c) => c.path).sort();
+  rmSync(lib(h, 'wiki/shared.html'));
+  await refused(l.tree.read('wiki/shared.html'), 'not_found', 404);
+  await l.tree.put('Exports/x.html', Buffer.from('v1'), { ...NEW, device: 'tablet' });
+  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+  assert.deepEqual(live(), ['Exports/x.html', 'wiki/mine.html'], 'the baseline: every client has the page as deleted');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'shared v1');
+  rmSync(lib(h, 'wiki/mine.html'));
+  writeFileSync(lib(h, 'Exports/x.html'), 'by hand');
+  const seq = l.tree.currentSeq();
+  assert.equal(git(h.repo, 'status', '--porcelain', '--untracked-files=no').trim(), '', 'the baseline: no commit will hold any of it');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(live(), ['Exports/x.html', 'wiki/shared.html']);
+  assert.deepEqual(raised(l, seq).sort(), ['Exports/x.html', 'wiki/mine.html', 'wiki/shared.html']);
+  assert.equal((await l.tree.read('Exports/x.html')).bytes.toString(), 'by hand');
+});
+
+test('an edit that lands after the cycle has looked and before its commit is raised by the next cycle', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const { exclusive } = l.tree;
+  t.mock.method(l.tree, 'exclusive', (job: Parameters<typeof exclusive>[0]) => {
+    writeFileSync(lib(h, 'wiki/shared.html'), 'by hand, late');
+    return exclusive(job);
+  }, { times: 1 });
+  const seq = l.tree.currentSeq();
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(git(h.repo, 'show', 'HEAD:library/wiki/shared.html'), 'by hand, late', 'the baseline: this cycle committed the edit');
+  assert.deepEqual(raised(l, seq), []);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
+});
+
+test('conflict markers a hand-run merge left are never raised by a cycle, and what the merge ended with is raised by the first cycle after it', async (t) => {
+  const h = syncHoard(t);
+  git(h.repo, 'checkout', '-q', '-b', 'side');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'side');
+  git(h.repo, 'commit', '-qam', 'side');
+  git(h.repo, 'checkout', '-q', 'main');
+  writeFileSync(lib(h, 'wiki/shared.html'), 'main');
+  git(h.repo, 'commit', '-qam', 'main');
+  const l = await openWithHistory(t, h, SYNC);
+  assert.throws(() => git(h.repo, 'merge', '-q', 'side'));
+  assert.match(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), /<<<<<<</);
+  const seq = l.tree.currentSeq();
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.deepEqual(raised(l, seq), []);
+  writeFileSync(lib(h, 'wiki/shared.html'), 'both');
+  git(h.repo, 'commit', '-qam', 'merged');
+  // The pull's rebase takes the merge apart and meets the same conflict, which is no matter here.
+  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
+});
+
+test('a library folder that is not there fails the cycle and raises nothing: a folder moved away for a minute is not every page deleted', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  const seq = l.tree.currentSeq();
+  renameSync(lib(h, ''), path.join(h.root, 'away'));
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.deepEqual(raised(l, seq), []);
+  renameSync(path.join(h.root, 'away'), lib(h, ''));
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(raised(l, seq), []);
+});
+
+test('an outside edit made while the server opens, after the tree read the disk and before the first commit, is raised at the first cycle, in a clone with no commit yet too', async (t) => {
+  for (const born of [true, false]) {
+    const h = syncHoard(t);
+    if (!born) git(h.repo, 'checkout', '-q', '--orphan', 'fresh');
+    if (!born) git(h.repo, 'update-ref', '-d', 'refs/remotes/origin/fresh');
+    let edits = 0;
+    const lines: string[] = [];
+    const l = await openWithHistory(t, h, {
+      ...SYNC,
+      log: (level, msg) => {
+        lines.push(`${level} ${msg}`);
+        if (msg !== 'reconcile.done') return;
+        edits += 1;
+        writeFileSync(lib(h, 'wiki/shared.html'), 'edited by hand');
+      },
+    });
+    assert.equal(edits, 1);
+    assert.equal(git(h.repo, 'status', '--porcelain').includes('library/'), false, 'the baseline: the first commit took the edit up');
+    const seq = l.tree.currentSeq();
+    await l.sync.runOnce();
+    assert.deepEqual(raised(l, seq), ['wiki/shared.html'], `born: ${born}`);
+  }
 });
