@@ -97,7 +97,6 @@ export function say(box: HTMLElement, words: string, news = false): void {
   if (news || line.textContent !== words) line.textContent = words;
 }
 
-
 export class TableWidget extends WidgetType {
   readonly source: string;
   readonly filled: Filled | null;
