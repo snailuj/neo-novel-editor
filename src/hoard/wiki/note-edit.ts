@@ -182,6 +182,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (asideWords.textContent !== (words ?? '')) {
       asideWords.textContent = words ?? '';
       removing(false);
+      if (words) inView();
     }
     text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
   }
@@ -195,6 +196,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.';
   }
   removing(false);
+
+  /** The words beside a note scrolled to once the pane is laid out; its buttons first, where there is not room for all of it. */
+  function inView() {
+    requestAnimationFrame(() => {
+      aside.scrollIntoView({ block: 'nearest' });
+      (remove.hidden ? removeNow : remove).scrollIntoView({ block: 'nearest' });
+    });
+  }
 
   // ---- links --------------------------------------------------------------------------
   const pageAt = (href: string): string | null => {
@@ -430,8 +439,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   toggle.addEventListener('click', () => { if (session) done(); else open(); });
   mine.addEventListener('click', () => { choose(true); });
   theirs.addEventListener('click', () => { choose(false); });
-  remove.addEventListener('click', () => { removing(true); keepThem.focus(); });
-  keepThem.addEventListener('click', () => { removing(false); remove.focus(); });
+  remove.addEventListener('click', () => { removing(true); keepThem.focus(); inView(); });
+  keepThem.addEventListener('click', () => { removing(false); remove.focus(); inView(); });
   removeNow.addEventListener('click', () => {
     const page = o.page();
     if (page) beside.drop(page.id);

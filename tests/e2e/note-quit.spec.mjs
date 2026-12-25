@@ -229,6 +229,45 @@ test('words beside a note stay past a move, a restart and more typing, until the
   });
 });
 
+// Rule: words beside a note, and what can be done with them, are in view when the note is
+// opened and at each step after, whatever the size of the window.
+for (const [size, { width, height, zoom, lines }] of Object.entries({
+  'an ordinary window': { width: 1280, height: 800, zoom: 1, lines: 1 },
+  'the smallest window, with many words': { width: 700, height: 600, zoom: 1, lines: 40 },
+  'the smallest window, made larger to read': { width: 700, height: 600, zoom: 1.5, lines: 40 },
+})) {
+  test(`the buttons of words beside a note are in view when it is opened and as they are used: ${size}`, async () => {
+    const { fixture, page } = await pageBeside(VELL_HTML, { extra: { [NOTE]: HARBOUR.replace('</body>', `${'<p>More of the note.</p>\n'.repeat(40)}</body>`) } });
+    try {
+      const words = Array.from({ length: lines }, (_, n) => `The wall is old, ${n}.`).join('\n');
+      await page.evaluate(([id, words]) => localStorage.setItem('hoard-note-beside', JSON.stringify({ [id]: words })), [NOTE, words]);
+      await page.reload();
+      await page.waitForFunction(() => !!window.hoard);
+      await fixture.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height]);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await page.evaluate(async (zoom) => {
+        document.documentElement.style.setProperty('--ui-zoom', zoom);
+        await openBook((await neo.readLibrary()).shelves[0].bookIds[0]);
+      }, zoom);
+      await openPage(page, NOTE);
+      await expect(page.locator(BESIDE)).toBeVisible();
+      const remove = page.getByRole('button', { name: 'Remove these words' });
+      const whole = { ratio: 0.99 };
+      await expect(remove).toBeInViewport(whole);
+      // some of the words as well, not the buttons alone
+      await expect(page.locator(`${BESIDE}-words`)).toBeInViewport();
+      // a click would scroll to what it is made on
+      await remove.evaluate((button) => button.click());
+      await expect(page.getByRole('button', { name: 'Leave them here' })).toBeInViewport(whole);
+      await expect(page.getByRole('button', { name: 'Remove them for good' })).toBeInViewport(whole);
+      await page.getByRole('button', { name: 'Leave them here' }).evaluate((button) => button.click());
+      await expect(remove).toBeInViewport(whole);
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
 for (const [where, seen] of Object.entries({ 'before the pane has seen it': false, 'and the pane has shown it': true })) {
   test(`words put back never go over a change made to their line while the question is open, ${where}`, async () => {
     await sentThenChanged(HARBOUR, async ({ page, library }) => {
