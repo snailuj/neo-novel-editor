@@ -115,8 +115,10 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
       if (kept.lost) { reached.lostWords += 1; for (const w of words(c.text)) lost.add(w); }
       if (kept.file) reached.keptOnClose += 1;
     }
-    if (restoring.size) await relist((order) => [...order, ...restoring]).catch(offline);
+    const back = [...restoring];
     restoring.clear();
+    chapters = new Map(); // nothing is typed in a book that is being left
+    if (back.length) await relist((order) => [...order, ...back]).catch(offline);
   }
 
   async function close(): Promise<void> {
@@ -239,7 +241,6 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   /** From the shelf, so the book has been left first. */
   async function removeBook(): Promise<void> {
     await leave();
-    chapters = new Map();
     if (await neo.deleteBook(book)) reached.booksDeleted += 1;
   }
 
