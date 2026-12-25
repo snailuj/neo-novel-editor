@@ -8,6 +8,7 @@
 // The state is `conflict` only for a clash that cannot be settled: nothing is written, and
 // nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
 // checked once at open.
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
@@ -182,6 +183,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
   async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
+    await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {
       await run(['merge', '--ff-only', '-q', commit]);

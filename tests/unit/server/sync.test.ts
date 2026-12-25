@@ -18,7 +18,7 @@ const lib = (h: { repo: string }, rel: string) => path.join(h.repo, 'library', r
 const remoteFiles = (h: { remote: string }) => git(h.remote, 'log', 'main', '--format=', '--name-only').split('\n').filter(Boolean).sort();
 const SYNC = { syncSeconds: 300 };
 /** The sync's next move writes one file, stops, and cannot be undone, until the returned function is called. */
-function stick(h: { repo: string }, l: Awaited<ReturnType<typeof openWithHistory>>, atMove = () => {}): () => void {
+function stick(h: { repo: string }, l: Lib, atMove = () => {}): () => void {
   const run = l.history.git.run.bind(l.history.git);
   l.history.git.run = (cwd, args, options) => {
     if (args[0] === 'checkout-index') return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'the file is locked' }));
@@ -28,6 +28,15 @@ function stick(h: { repo: string }, l: Awaited<ReturnType<typeof openWithHistory
     return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'unable to create file' }));
   };
   return () => { l.history.git.run = run; };
+}
+type Lib = Awaited<ReturnType<typeof openWithHistory>>;
+/** Runs `then` once, just before the next fetch: after the cycle's commit, before its pull. */
+function whenFetching(l: Lib, then: () => void): void {
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => {
+    if (args[0] === 'fetch') { l.history.git.run = run; then(); }
+    return run(cwd, args, options);
+  };
 }
 /** The other clone puts a folder where the server is editing a file: a clash the server cannot settle (settle.test.ts has those it can). */
 const FOLDER_IN_THE_WAY = { 'library/wiki/shared.html': null, 'library/wiki/shared.html/inside.html': 'inside' };
@@ -692,6 +701,21 @@ test('a library folder that is not there fails the cycle and raises nothing: a f
   renameSync(path.join(h.root, 'away'), lib(h, ''));
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.deepEqual(raised(l, seq), []);
+});
+
+test('a library folder moved away while the cycle fetches is not made again by the pull, and no page is raised as deleted', async (t) => {
+  const h = syncHoard(t);
+  const l = await openWithHistory(t, h, SYNC);
+  pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
+  const seq = l.tree.currentSeq();
+  const away = path.join(h.root, 'away');
+  whenFetching(l, () => renameSync(lib(h, ''), away));
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.equal(existsSync(lib(h, '')), false);
+  assert.deepEqual(raised(l, seq), []);
+  renameSync(away, lib(h, ''));
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(raised(l, seq), ['wiki/theirs.html']);
 });
 
 test('an outside edit made while the server opens, after the tree read the disk and before the first commit, is raised at the first cycle, in a clone with no commit yet too', async (t) => {
