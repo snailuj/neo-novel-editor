@@ -8,7 +8,7 @@ import { access, mkdir, readFile, readdir, rename, rmdir, stat, unlink } from 'n
 import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type RenameOptions, type SyncDir } from './durable.ts';
-import { notServed, servedIn, type Folders, type Served } from './folders.ts';
+import { keptFor, notServed, pageOf, servedIn, type Folders, type Served } from './folders.ts';
 import { unreadable } from './history/links.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
@@ -205,6 +205,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   const folds = new Map<string, string>();
   for (const [p, e] of index) if (e.version !== null) folds.set(p, foldKey(p));
 
+  const version = (p: string) => (isListed(p) ? index.get(p)?.version ?? null : null);
   function setEntry(p: string, version: string | null, at: number): void {
     index.set(p, { version, seq: at });
     if (version === null) folds.delete(p); else folds.set(p, foldKey(p));
@@ -234,14 +235,16 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
+  /** The library's files, without the marks and details of a page that is not served. */
+  const files = async (said: Log, clearTemps: boolean) => (await walk(libraryDir, said, clearTemps, options.folders)).filter((p) => pageOf(p) === null || serves(p));
   const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
   {
-    const files = await walk(libraryDir, log, true, options.folders);
-    const present = new Set(files);
-    const read = readableOf(libraryDir, files, log);
+    const found = await files(log, true);
+    const present = new Set(found);
+    const read = readableOf(libraryDir, found, log);
     const versions = await git.hashPaths(read.map(onDisk));
     let changed = 0;
     // Vanished files first: a rename the server did not finish recording then replays as delete, then create.
@@ -259,7 +262,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     });
     // an index from before the scope was recorded gets it at once, so that the next start can tell a change
     if (changed > 0 || loaded?.scope !== scope) await persist();
-    log('info', 'reconcile.done', { files: files.length, changed, seq });
+    log('info', 'reconcile.done', { files: found.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }
 
@@ -360,6 +363,10 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     for (const p of [...new Set(paths)].sort()) {
       try { wanted.push(checkPath(p)); } catch { log('warn', 'rescan.skip_bad_path', { path: p }); }
     }
+    // a page that is new here, or that a link has taken the place of, brings or takes what is kept for it
+    const kept = wanted.filter((p) => p.endsWith('.html') && (version(p) === null || !serves(p))).flatMap(keptFor);
+    const asked = new Set(wanted);
+    wanted.push(...kept.filter((p) => !asked.has(p)));
     // A name the disk now spells in another case is gone, or a case-only rename would leave both live.
     const spelt = speller();
     const present: string[] = [];
@@ -440,8 +447,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     const start = performance.now();
     const found: string[] = [];
     // What it skips was logged at open; a warning every cycle would fill the log.
-    const files = await walk(libraryDir, (_level, msg, data) => log('debug', msg, data), false, options.folders);
-    for (const p of files) {
+    const there = await files((_level, msg, data) => log('debug', msg, data), false);
+    for (const p of there) {
       try {
         const bytes = await bytesAt(p);
         if (bytes === null || await git.blobId(bytes) !== index.get(p)?.version) found.push(p);
@@ -449,9 +456,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         log('warn', 'differing.unread: the file is looked at again next time', { path: p, code: (e as NodeJS.ErrnoException).code });
       }
     }
-    const present = new Set(files);
+    const present = new Set(there);
     for (const [p, e] of index) if (e.version !== null && !present.has(p)) found.push(p);
-    log('info', 'differing.done', { files: files.length, differing: found.length, ms: Math.round(performance.now() - start) });
+    log('info', 'differing.done', { files: there.length, differing: found.length, ms: Math.round(performance.now() - start) });
     return found;
   }
 
@@ -637,7 +644,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       return (insideHold() ? run() : enqueue([], run)).finally(() => { exclusives -= 1; });
     },
 
-    version: (p) => (isListed(p) ? index.get(p)?.version ?? null : null),
+    version,
 
     hash: (bytes) => git.blobId(bytes),
 

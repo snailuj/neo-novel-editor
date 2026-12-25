@@ -96,22 +96,39 @@ function linked(root: string, p: string): boolean {
   }
 }
 
+/**
+ * The page whose marks (`.neo/marks/<id>.json`) or details (`.neo/pages/<id>.json`) a path holds, or
+ * null for another path: `.neo/pages/renames.json` is of no one page. In any case, as some disks see it.
+ */
+export function pageOf(p: string): string | null {
+  const [top, kind, ...id] = p.split('/');
+  return foldKey(top!) === '.neo' && ['marks', 'pages'].includes(foldKey(kind ?? '')) && id.length > 1 ? id.join('/').replace(/\.json$/, '') : null;
+}
+
+/** The files kept for a page beside it. */
+export const keptFor = (page: string): string[] => ['marks', 'pages'].map((kind) => `.neo/${kind}/${page}.json`);
+
 /** Whether the server may touch a library path. Throws where the library is no longer the folder it was. */
 export type Served = (p: string) => boolean;
 
 /**
  * The one rule of what a request may reach, asked just before a file is read, written, moved,
  * deleted or named: a good path, on the list where there is one, with no link on the way
- * below `root`. The library's own folder may be reached by a link, as it is at the start. One
+ * below `root`. A page's marks and details are served where the page is; `Folders.serves`, which
+ * a commit goes by, takes them all. The library's own folder may be reached by a link, as it is at the start. One
  * put in its place later is an error, not a library whose every file is gone.
  */
 export function servedIn(root: string, folders?: Folders): Served {
   const base = realOf(root);
   const moved = () => { try { return realOf(root) !== base; } catch { return true; } };
+  const reaches = (p: string): boolean => {
+    try { checkPath(p); } catch { return false; }
+    const page = pageOf(p);
+    return (folders?.serves(p) ?? true) && !linked(root, p) && (page === null || reaches(page));
+  };
   return (p) => {
     if (moved()) throw new ApiError('library_moved', 503, 'the library folder is not the one the server started with: put it back, or start the server again');
-    try { checkPath(p); } catch { return false; }
-    return (folders?.serves(p) ?? true) && !linked(root, p);
+    return reaches(p);
   };
 }
 
