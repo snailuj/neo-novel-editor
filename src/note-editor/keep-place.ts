@@ -1,16 +1,17 @@
 // The rule: a cell is still the same one after a change from outside only when its row is the
 // one row in the note with its words under its headings, before the change and after it, or
-// when all that changed in the note's tables is the words of one cell. The caret of any other
-// cell goes to the text below its table, where a letter is easily moved: one typed into the
-// wrong cell may never be noticed. Undo holds the cells it remembers to the same (guard.ts).
+// when all that changed in the note is the words of one cell or the text in one place around
+// the tables. The caret of any other cell goes to the text below its table, where a letter is
+// easily moved: one typed into the wrong cell may never be noticed. Undo holds the cells it
+// remembers to the same (guard.ts).
 
-import { ChangeSet, EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { ChangeSet, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { gridOf, placeField, tableAround, type Place } from './cell-state.ts';
 import type { Cell, Grid } from './grid.ts';
 import type { Model, Range } from './model.ts';
 import { difference } from './patch.ts';
 import { modelField, throughCell } from './state.ts';
-import { runAfter, runBefore } from './units.ts';
+import { runAfter, runAt, runBefore } from './units.ts';
 
 interface Table {
   from: number;
@@ -26,7 +27,7 @@ interface Row {
   row: number;
 }
 
-/** A cell of a note, and where it is among them all. */
+/** A cell of a note, with its table. */
 interface Spot {
   table: Table;
   cell: Cell;
@@ -47,17 +48,22 @@ function read(model: Model): Table[] {
 
 const at = ({ table, row }: Row, col: number): string => table.held[table.grid.at[row]?.[col] ?? -1] ?? "";
 
-/** The columns two tables share, in pairs, or null where one has not all the headings of the other. */
-function columns(a: Table, b: Table): [number, number][] | null {
-  if (a.heads.length === b.heads.length && a.heads.every((h, i) => h === b.heads[i])) return a.heads.map((_, i) => [i, i]);
+type Columns = (a: Table, b: Table) => [number, number][] | null;
+
+/** The columns of two tables with the same headings, in pairs, or null where they are not the same. */
+const sameColumns: Columns = (a, b) =>
+  a.heads.length === b.heads.length && a.heads.every((h, i) => h === b.heads[i]) ? a.heads.map((_, i) => [i, i]) : null;
+
+/** The columns two tables share where one has been given more, or others in between, or null where that cannot be. */
+const sharedColumns: Columns = (a, b) => {
   const [few, many] = a.heads.length <= b.heads.length ? [a, b] : [b, a];
   const once = (table: Table, head: string | null) => head !== null && table.heads.filter((h) => h === head).length === 1;
   if (!few.heads.every((h) => once(few, h) && once(many, h))) return null;
   return few.heads.map((h) => [a.heads.indexOf(h), b.heads.indexOf(h)]);
-}
+};
 
-/** The rows with some words, and the same ones, under the headings they share with a row. */
-function alike(tables: readonly Table[], own: Row): Row[] {
+/** The rows with some words, and the same ones as a row, in the columns they have in common. */
+function alike(tables: readonly Table[], own: Row, columns: Columns): Row[] {
   return tables.flatMap((table) => {
     const shared = columns(own.table, table);
     if (!shared?.some(([col]) => at(own, col))) return [];
@@ -68,40 +74,55 @@ function alike(tables: readonly Table[], own: Row): Row[] {
 const spots = (tables: readonly Table[]): Spot[] => tables.flatMap((table) => table.grid.cells.map((cell) => ({ table, cell })));
 const heldBy = ({ table, cell }: Spot): string => table.held[cell.index]!;
 
-/** The cells before and after in pairs, where no more than the words of one changed, and which that was. */
-function oneChanged(before: readonly Table[], after: readonly Table[]): { now: Spot[]; changed: number } | null {
+/** What a note holds between its tables, and before and after them. */
+function around({ source, blocks }: Model): string[] {
+  const tables = blocks.filter((b) => b.tag === "table");
+  return [0, ...tables.map((b) => b.to)].map((from, i) => source.slice(from, tables[i]?.from));
+}
+
+/** The cells before and after in pairs, where no more than the words of one or the text in one place changed, and which cell that was. */
+function oneChanged(old: Model, model: Model, before: readonly Table[], after: readonly Table[]): { now: Spot[]; changed: number } | null {
   const [was, now] = [spots(before), spots(after)];
+  const texts = around(model);
+  const moved = around(old).filter((text, i) => text !== texts[i]).length;
   const lies = ({ table, cell }: Spot, tables: readonly Table[]) => [tables.indexOf(table), cell.row, cell.col, cell.rowSpan, cell.colSpan].join();
   if (was.length !== now.length || was.some((spot, i) => lies(spot, before) !== lies(now[i]!, after))) return null;
   const changed = was.flatMap((spot, i) => (heldBy(spot) === heldBy(now[i]!) ? [] : [i]));
-  return changed.length > 1 ? null : { now, changed: changed[0] ?? -1 };
+  return changed.length + moved > 1 ? null : { now, changed: changed[0] ?? -1 };
 }
 
 /** Whether a row has words in some cell but one, and so is known without it. */
 const namedWithout = ({ table, cell }: Spot, but: Cell): boolean =>
   table.grid.at[cell.row]!.some((i) => i !== but.index && table.held[i]);
 
+/** The one cell that has a cell's row's words around it, or null where there are none or several, before or after. */
+function byWords(before: readonly Table[], after: readonly Table[], { table, cell }: Spot): Spot | null {
+  const own = { table, row: cell.row };
+  const columns = alike(after, own, sameColumns).length ? sameColumns : sharedColumns;
+  const [only, ...more] = alike(after, own, columns);
+  if (!only || more.length || alike(before, only, columns).length !== 1) return null;
+  const column = columns(table, only.table)!.find(([col]) => col === cell.col)?.[1] ?? -1;
+  const found = only.table.grid.cells[only.table.grid.at[only.row]![column] ?? -1];
+  return found ? { table: only.table, cell: found } : null;
+}
+
 /** Finds the cells of one note in a later version of it: where the cell whose words start at a place is now, if that is certain. */
 export function follow(was: Model, now: Model): (start: number) => Range | null {
   const [before, after] = [read(was), read(now)];
-  const one = oneChanged(before, after);
+  const one = oneChanged(was, now, before, after);
   const all = spots(before);
   const range = ({ table, cell }: Spot): Range => ({ from: table.from + cell.from, to: table.from + cell.to });
   return (start) => {
     const index = all.findIndex(({ table, cell }) => table.from + cell.from === start);
     const own = all[index];
     if (!own) return null;
-    const { table, cell } = own;
     if (one) {
       const other = one.changed < 0 ? null : all[one.changed]!;
-      const ownRow = other?.table === table && other.cell.row === cell.row;
+      const ownRow = other?.table === own.table && other.cell.row === own.cell.row;
       return ownRow && !namedWithout(own, other.cell) ? null : range(one.now[index]!);
     }
-    const [only, ...more] = alike(after, { table, row: cell.row });
-    if (!only || more.length || alike(before, only).length !== 1) return null;
-    const column = columns(table, only.table)!.find(([col]) => col === cell.col)?.[1];
-    const found = only.table.grid.cells[only.table.grid.at[only.row]![column ?? -1] ?? -1];
-    return found ? range({ table: only.table, cell: found }) : null;
+    const found = byWords(before, after, own);
+    return found && range(found);
   };
 }
 
@@ -116,16 +137,29 @@ function inSameCell(tr: Transaction, place: Place, after: Model): EditorSelectio
   return EditorSelection.single(cell.from + mapped.anchor, cell.from + mapped.head);
 }
 
-/** The text nearest to where the table was, never in another table. */
-function outside(tr: Transaction, place: Place, after: Model): EditorSelection {
-  const end = tr.changes.mapPos(place.table.to, 1);
-  const text = runAfter(after, end)?.from ?? runBefore(after, tr.changes.mapPos(place.table.from, -1))?.to;
+/** The text nearest to a stretch of the note as it was, never in a table. */
+function outside(tr: Transaction, { from, to }: Range, after: Model): EditorSelection {
+  const end = tr.changes.mapPos(to, 1);
+  const text = runAfter(after, end)?.from ?? runBefore(after, tr.changes.mapPos(from, -1))?.to;
   return EditorSelection.single(text ?? tableAround(after, end)?.to ?? end);
 }
 
-export const keepPlace: Extension = EditorState.transactionFilter.of((tr) => {
-  const place = tr.docChanged && !tr.selection ? tr.startState.field(placeField) : null;
-  if (!place || tr.effects.some((e) => e.is(throughCell))) return tr;
+/** Where the selection goes, or null where it may simply move with the text around it. */
+function placed(tr: Transaction): EditorSelection | null {
+  const place = tr.startState.field(placeField);
+  if (place) {
+    const after = tr.state.field(modelField);
+    return inSameCell(tr, place, after) ?? outside(tr, place.table, after);
+  }
+  // the text the caret was in can be gone, and a table come in its place
+  const { main } = tr.startState.selection;
+  if (tr.annotation(Transaction.addToHistory) !== false || !runAt(tr.startState.field(modelField), main.head)) return null;
   const after = tr.state.field(modelField);
-  return [tr, { selection: inSameCell(tr, place, after) ?? outside(tr, place, after), sequential: true }];
+  return runAt(after, tr.newSelection.main.head) ? null : outside(tr, main, after);
+}
+
+export const keepPlace: Extension = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.selection || tr.effects.some((e) => e.is(throughCell))) return tr;
+  const selection = placed(tr);
+  return selection ? [tr, { selection, sequential: true }] : tr;
 });

@@ -205,6 +205,21 @@ describe("undo in a cell after another hand changed the table", () => {
     }
   }
 
+  it("goes on to the edit before one it had to leave, in a cell of the same table", () => {
+    quiet();
+    const editor = mount(tableOf([["a"], ["b"], ["c"]], ""));
+    pressOn(tableCell(editor, 1, 0));
+    typeIn(editor);
+    pressOn(tableCell(editor, 0, 0));
+    wipe(editor);
+    editor.update(tableOf([["Xb"], ["c"]], ""));
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(tableOf([["Xb"], ["c"]], ""));
+    expect(warned).toHaveLength(1);
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(tableOf([["b"], ["c"]], ""));
+  });
+
   it("leaves the caret where it is when another hand has left nothing of the edit", () => {
     const start = tableOf(ROWS, "\n");
     const editor = mount(start);

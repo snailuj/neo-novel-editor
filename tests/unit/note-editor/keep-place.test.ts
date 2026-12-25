@@ -130,6 +130,30 @@ describe('a change from outside, with the caret in a cell', () => {
     });
   }
 
+  it('knows neither of two tables alike once the text around them has moved', () => {
+    const twin = plain(['gull', 'tern']);
+    const editor = mount(`<p>a</p>\n${twin}\n<p>b</p>\n${twin}\n<p>c</p>`);
+    pressOn(tableCell(editor, 0, 0));
+    editor.update(`${twin}\n<p>a</p>\n${twin}\n<p>b</p>\n<p>c</p>`);
+    expect(cellWithCaret(editor)).toBe(null);
+  });
+
+  it('keeps a caret from the text out of a table that comes where its text was', () => {
+    const [first, second] = [plain(['gull']), table(TWO, ['tern', '2'], ['auk', '3'])];
+    const before = `<body>\n<p>Above.</p>\n${first}\n<p>Under.</p>\n${second}\n<p>End.</p>\n</body>\n`;
+    for (const at of [0, 3, 6]) {
+      const editor = mount(before);
+      select(editor, before.indexOf('Under.') + at);
+      const now = `<body>\n<p>Above.</p>\n${second}\n<p>Under.</p>\n${first}\n<p>End.</p>\n</body>\n`;
+      editor.update(now);
+      expect(cellWithCaret(editor)).toBe(null);
+      type(editor, 'X');
+      expect(editor.getDoc().replace(/(<p>\w*)X/, '$1')).toBe(now);
+      expect(editor.getDoc()).not.toBe(now);
+      editor.destroy();
+    }
+  });
+
   it('leaves the caret in no table where a note is nothing but tables', () => {
     const editor = mount(plain(['gull', 'tern']));
     pressOn(tableCell(editor, 0, 0));
