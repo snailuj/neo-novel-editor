@@ -58,6 +58,12 @@ export function makeSyncDir(log: Log): SyncDir {
   };
 }
 
+/**
+ * Writes a whole file so that after a crash it holds either the old bytes or the new ones.
+ * `options` say what happens while another program has the file open.
+ */
+export type WriteDurable = (file: string, bytes: Buffer | string, options?: RenameOptions) => Promise<void>;
+
 export async function writeFileDurable(file: string, bytes: Buffer | string, sync: SyncDir, options?: RenameOptions): Promise<void> {
   const dir = path.dirname(file);
   const temp = path.join(dir, `${TEMP_PREFIX}${randomUUID()}`);

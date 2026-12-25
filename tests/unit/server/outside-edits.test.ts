@@ -99,7 +99,7 @@ test('a save of what the disk already holds, and a retried save an outside edit 
   const retry = await changedOutside(t, edited);
   const answer = await retry.tree.put('wiki/a.html', Buffer.from('v1'), NEW);
   // The seq from before the edit, so a client that reads changes from it still hears of the edit.
-  assert.deepEqual(answer, { version: retry.v1, seq: retry.seq });
+  assert.deepEqual(answer, { version: retry.v1, seq: retry.seq, sent: retry.v1 });
   assert.equal(onDisk(retry.h, 'wiki/a.html'), 'by hand');
   assert.deepEqual(retry.tree.changes(answer.seq, 50).changes, [{ path: 'wiki/a.html', version: hand }]);
   await retry.tree.close();
@@ -127,7 +127,7 @@ test('a save that names the outside edit it replaces is written, also when it pu
   };
   for (const [name, { outside, pre }] of Object.entries(cases)) {
     const { h, tree, v1, seq, since } = await changedOutside(t, outside);
-    assert.deepEqual(await tree.put('wiki/a.html', Buffer.from('v1'), pre(h)), { version: v1, seq: seq + 2 }, `${name}: one seq for the edit, one for the save`);
+    assert.deepEqual(await tree.put('wiki/a.html', Buffer.from('v1'), pre(h)), { version: v1, seq: seq + 2, sent: v1 }, `${name}: one seq for the edit, one for the save`);
     assert.equal(onDisk(h, 'wiki/a.html'), 'v1', name);
     assert.deepEqual(since(), [{ path: 'wiki/a.html', version: v1 }], name);
     await tree.close();

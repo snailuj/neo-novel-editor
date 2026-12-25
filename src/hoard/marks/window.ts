@@ -9,6 +9,13 @@
 // redraw never rebuilds a box the writer is typing in. Every write goes through the main
 // half, which answers with the chapter's marks as the file now holds them. Each action
 // runs once at a time: its button is disabled and its handler refuses while it is out.
+// The files are looked at again every few seconds, and when the window gets the focus, since
+// another device's marks and the suggestions a clash leaves come down into them at any time.
+//
+// A chapter that was merged into another or deleted leaves its marks file behind, and an
+// undo brings the chapter back to it. Its waiting marks stay in the list meanwhile: where
+// their words now are if the caret's chapter has them, else at the end of the list.
+//
 // The state machine this follows is in the plan (Marks-Live-In-Sidecars, "Comments
 // section states").
 import type { Mark, MarkState } from '../../generated/hoard-marks-v1.js';
@@ -17,13 +24,16 @@ import type { BlameLine } from '../../../server/history/blame.ts';
 import { claim, submitKey } from '../keys.ts';
 import { linksIn } from '../wiki/links.ts';
 import { anchorAt } from './anchor.ts';
-import { drawChapter, label, markAt, NAMES, orderForList, type Drawn, type Place } from './view.ts';
+import { isSuggestion } from './model.ts';
+import { pageLetters } from './swap.ts';
+import { drawChapter, isIn, label, markAt, NAMES, orderForList, straysOf, type Drawn, type PageText, type Place } from './view.ts';
 
-interface Listed { chapters: Record<string, Mark[]>; unreadable: string[] }
+interface Listed { chapters: Record<string, Mark[]>; unreadable: string[]; stamp: string }
 interface Composing { place: Place; anchor: Omit<Mark['anchor'], 'commit'> }
 interface Item {
   root: HTMLDivElement;
   quote: HTMLButtonElement;
+  note: HTMLParagraphElement;
   thread: HTMLDivElement;
   shown: string;
   reply: HTMLTextAreaElement;
@@ -41,8 +51,10 @@ export interface CardAction {
 
 /** What another part of the plugin adds to the Comments section. */
 export interface MarksExtension {
-  /** The buttons a card shows beside Reply, for a mark of the chapter chId. */
+  /** The buttons a card shows beside Reply, for a mark kept with the chapter chId, which may be gone from the book. */
   cardActions?(mark: Mark, chId: string): CardAction[];
+  /** A line under what a card's mark is about; '' for none. */
+  cardNote?(mark: Mark, chId: string): string;
   /** Told after the section has drawn, for a part that keeps its own line in it. */
   rendered?(): void;
 }
@@ -50,6 +62,7 @@ export interface MarksExtension {
 const REDRAW_MS = 300;
 const BLAME_EVERY_MS = 15_000;
 const STATUS_MS = 4_000;
+const LOOK_EVERY_MS = 5_000;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -100,11 +113,14 @@ function linkedWords(text: string, follow?: (target: string) => void): Node[] {
   return out;
 }
 
-export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void } = {}) {
+export function startMarks(neo: NeoApiV6, o: { follow?: (target: string) => void } = {}) {
   const pane = neo.addPane({ id: 'comments', title: 'Comments', side: true });
   let bookId: string | null = null;
   let marks: Record<string, Mark[]> = {};
   let unreadable = new Set<string>();
+  let stamp = '';
+  // a read of the files that started before the last answer to an action is dropped
+  let generation = 0;
   const drawn = new Map<string, Drawn>();
   let here: Place | null = null;
   let active: string | null = null;
@@ -157,10 +173,35 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
   };
 
   // ---- drawing -------------------------------------------------------------------
-  const redraw = (chId: string) => {
-    const paragraphs = neo.chapter(chId)?.paragraphs;
-    if (!paragraphs || !marks[chId]) drawn.delete(chId);
-    else drawn.set(chId, drawChapter(chId, marks[chId], paragraphs));
+  // A suggestion answered in this window stays listed until the book closes, so that it can be opened again though its chapter is gone.
+  const answered = new Set<string>();
+  const strays = () => straysOf(marks, neo.book()?.chapterOrder ?? null, answered);
+  /** The chapter whose file holds a mark in the list. */
+  const homeOf = (id: string): string | null => {
+    if (here && marks[here.chId]?.some((m) => m.id === id)) return here.chId;
+    return Object.keys(marks).find((chId) => marks[chId].some((m) => m.id === id)) ?? null;
+  };
+
+  /** A chapter's paragraphs as they are now; none for one that is not in the book. Each kind is read once, when asked for. */
+  const textOf = (chId: string): PageText => {
+    const once = <T>(read: () => T) => {
+      let had: { it: T } | null = null;
+      return () => {
+        had ??= { it: read() };
+        return had.it;
+      };
+    };
+    return {
+      paragraphs: once(() => neo.chapter(chId)?.paragraphs ?? []),
+      letters: once(() => pageLetters(neo.paragraphHTML(chId) ?? [])),
+    };
+  };
+
+  const redraw = (chId: string, gone = strays()) => {
+    const text = textOf(chId);
+    if (!neo.book()?.chapterOrder.includes(chId) || (!marks[chId] && gone.length === 0)) { drawn.delete(chId); return; }
+    const cameHere = gone.filter((m) => isIn(m, text));
+    drawn.set(chId, drawChapter(chId, [...(marks[chId] ?? []), ...cameHere], text));
   };
 
   const paint = () => {
@@ -192,7 +233,9 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   const redrawAll = () => {
     drawn.clear();
-    for (const chId of Object.keys(marks)) redraw(chId);
+    const gone = strays();
+    const order = neo.book()?.chapterOrder ?? [];
+    for (const chId of gone.length > 0 ? order : order.filter((id) => marks[id])) redraw(chId, gone);
     paint();
     render();
   };
@@ -205,6 +248,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     itemRoot.dataset.mark = mark.id;
     const quote = button('s-ch hoard-quote', '');
     quote.addEventListener('click', () => goTo(mark.id));
+    const note = el('p', 'hoard-note');
     const thread = el('div', 'hoard-thread');
     const reply = el('textarea', 'hoard-reply');
     reply.id = `hoard-reply-${mark.id}`;
@@ -215,7 +259,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     const stateButton = button('', '');
     const extra = el('span', 'hoard-extra');
     actions.append(replyButton, el('span', 's-sep', '·'), stateButton, extra);
-    itemRoot.append(quote, thread, label, reply, actions);
+    itemRoot.append(quote, note, thread, label, reply, actions);
     const send = () => sendReply(mark.id, reply);
     replyButton.addEventListener('click', send);
     reply.addEventListener('keydown', (e) => {
@@ -225,19 +269,20 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
       const now = currentMark(mark.id);
       if (now) changeState(mark.id, now.state === 'resolved' ? 'open' : 'resolved');
     });
-    const item: Item = { root: itemRoot, quote, thread, shown: '', reply, replyButton, stateButton, extra, extraShown: '' };
+    const item: Item = { root: itemRoot, quote, note, thread, shown: '', reply, replyButton, stateButton, extra, extraShown: '' };
     items.set(mark.id, item);
     return item;
   };
 
-  const fill = (item: Item, mark: Mark, stale: boolean) => {
+  const fill = (item: Item, mark: Mark, stale: boolean, stray: boolean) => {
     const closed = mark.state !== 'open' && mark.state !== 'flagged';
     item.root.classList.toggle('stale', stale);
     item.root.classList.toggle('resolved', closed);
+    item.root.classList.toggle('waiting', isSuggestion(mark.kind) && !closed);
     item.root.classList.toggle('active', mark.id === active);
     if (mark.id === active) item.root.setAttribute('aria-current', 'true');
     else item.root.removeAttribute('aria-current');
-    item.quote.textContent = `${stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : ''}`;
+    item.quote.textContent = `${stray ? 'From a chapter no longer in the book: ' : stale ? 'Not found: ' : ''}${label(mark)}${closed ? ` · ${mark.state}` : ''}`;
     item.quote.disabled = stale;
     item.quote.title = stale ? 'These words are no longer in the chapter; the comment stays here.' : 'Go to these words';
     const shown = mark.thread.map((e) => e.id).join(' ');
@@ -260,8 +305,10 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   // Buttons rebuilt only when their labels change, so one holding the focus keeps it.
   function fillExtra(item: Item, mark: Mark) {
-    const chId = here?.chId;
+    const chId = homeOf(mark.id);
     const wanted = chId ? extensions.flatMap((x) => x.cardActions?.(mark, chId) ?? []) : [];
+    const note = chId ? extensions.map((x) => x.cardNote?.(mark, chId) ?? '').filter(Boolean).join(' ') : '';
+    if (item.note.textContent !== note) item.note.textContent = note;
     const shown = wanted.map((a) => a.label).join('\n');
     if (shown !== item.extraShown) {
       item.extra.replaceChildren(...wanted.map((action) => {
@@ -295,21 +342,28 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   function render() {
     const chId = here?.chId ?? null;
-    const chapterMarks = chId ? marks[chId] ?? [] : [];
+    const own = chId ? marks[chId] ?? [] : [];
     const d = chId ? drawn.get(chId) : undefined;
-    const ordered = d ? orderForList(chapterMarks, d) : chapterMarks;
+    const gone = chId ? strays() : [];
+    const [found, lost] = [gone.filter((m) => d?.found.has(m.id)), gone.filter((m) => !d?.found.has(m.id))];
+    const ordered = [...(d ? orderForList([...own, ...found], d) : own), ...lost];
     const wanted = ordered.map((mark) => {
       const item = itemFor(mark);
-      fill(item, mark, d ? d.stale.includes(mark.id) : false);
+      const stray = lost.includes(mark);
+      fill(item, mark, stray || (d?.stale.includes(mark.id) ?? false), stray);
       return item.root;
     });
     for (const [id, item] of items) {
       if (!ordered.some((m) => m.id === id)) { item.root.remove(); items.delete(id); }
     }
-    // moving a box that holds the focus would take the focus from it: reorder only when
-    // the order really changed
+    // moving a box that holds the focus would take the focus from it: the others are put
+    // in order around it
     const now = [...list.children];
-    if (now.length !== wanted.length || now.some((node, i) => node !== wanted[i])) list.replaceChildren(...wanted);
+    if (now.length !== wanted.length || now.some((node, i) => node !== wanted[i])) {
+      const still = wanted.findIndex((node) => node.contains(document.activeElement));
+      if (still < 0) list.replaceChildren(...wanted);
+      else { wanted[still].before(...wanted.slice(0, still)); wanted[still].after(...wanted.slice(still + 1)); }
+    }
     empty.hidden = wanted.length > 0 || !bookId || (chId !== null && unreadable.has(chId));
     if (chId && unreadable.has(chId)) {
       warn('This chapter\'s comments file could not be read, so it is left untouched and no comment can be added here. neo-errors.log names the file; mend or move it, then open the book again.');
@@ -318,7 +372,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     for (const x of extensions) x.rendered?.();
   }
 
-  const currentMark = (id: string) => (here ? marks[here.chId]?.find((m) => m.id === id) : undefined);
+  const currentMark = (id: string) => marks[homeOf(id) ?? '']?.find((m) => m.id === id);
 
   // ---- who wrote the caret's paragraph ----------------------------------------------
   function renderBlame() {
@@ -356,27 +410,38 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   // ---- actions -------------------------------------------------------------------
   const settle = (chId: string, answer: { marks: Mark[] }) => {
+    generation += 1;
+    const waited = new Set((marks[chId] ?? []).filter((m) => m.state === 'open' || m.state === 'flagged').map((m) => m.id));
+    for (const m of answer.marks) if (isSuggestion(m.kind) && waited.has(m.id) && m.state !== 'open') answered.add(m.id);
     marks[chId] = answer.marks;
     unreadable.delete(chId);
-    redraw(chId);
-    paint();
-    render();
+    if (neo.book()?.chapterOrder.includes(chId)) { redraw(chId); paint(); render(); } else redrawAll();
   };
 
-  // After a refusal the file may hold what another device wrote: read it again.
-  const relist = async () => {
+  // The marks read again from their files, if any changed: every few seconds, and after a
+  // refusal, when a file may hold what another device wrote. Left for the next look while an
+  // action is out, whose answer is newer than what this would read.
+  const look = async () => {
     if (!bookId) return;
-    const forBook = bookId;
+    const [forBook, asked] = [bookId, generation];
     try {
-      const listed = await neo.invoke('marks.list', { bookId }) as Listed;
-      if (bookId !== forBook) return;
-      marks = listed.chapters;
-      unreadable = new Set(listed.unreadable);
+      const listed = await neo.invoke('marks.list', { bookId, stamp }) as Listed | { unchanged: true };
+      if (bookId !== forBook || generation !== asked || 'unchanged' in listed) return;
+      if (here && unreadable.has(here.chId) && !listed.unreadable.includes(here.chId)) warn('');
+      take(listed);
       redrawAll();
     } catch (err) {
       console.debug('hoard: marks.list', err);
     }
   };
+  const take = (listed: Listed) => {
+    marks = listed.chapters;
+    unreadable = new Set(listed.unreadable);
+    stamp = listed.stamp;
+  };
+  setInterval(() => { if (!document.hidden && busy.size === 0 && !submitting) look(); }, LOOK_EVERY_MS);
+  window.addEventListener('focus', () => { if (busy.size === 0 && !submitting) look(); });
+  const relist = () => { stamp = ''; return look(); };
 
   function goTo(id: string) {
     const span = here ? drawn.get(here.chId)?.found.get(id) : null;
@@ -387,8 +452,8 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
 
   async function sendReply(id: string, box: HTMLTextAreaElement) {
     const body = box.value.trim();
-    if (!body || !bookId || !here || busy.has(id)) return;
-    const chId = here.chId;
+    const chId = homeOf(id);
+    if (!body || !bookId || !chId || busy.has(id)) return;
     busy.add(id);
     render();
     try {
@@ -406,8 +471,8 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
   }
 
   async function changeState(id: string, state: MarkState) {
-    if (!bookId || !here || busy.has(id)) return;
-    const chId = here.chId;
+    const chId = homeOf(id);
+    if (!bookId || !chId || busy.has(id)) return;
     busy.add(id);
     render();
     try {
@@ -501,9 +566,12 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     bookId = null;
     marks = {};
     unreadable = new Set();
+    stamp = '';
+    generation += 1;
     drawn.clear();
     blame.clear();
     busy.clear();
+    answered.clear();
     here = null;
     active = null;
     stopComposing(false);
@@ -519,8 +587,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     try {
       const listed = await neo.invoke('marks.list', { bookId: opened }) as Listed;
       if (bookId !== opened) return;
-      marks = listed.chapters;
-      unreadable = new Set(listed.unreadable);
+      take(listed);
     } catch (err) {
       warn(`This book's comments could not be read: ${message(err)}. Open the book again to retry.`);
     }
@@ -529,7 +596,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
   neo.on('book-close', () => { reset(); render(); });
   neo.on('rendered', () => redrawAll());
   neo.on('chapter-change', ({ chId }) => {
-    if (!marks[chId]) return;
+    if (!marks[chId] && !drawn.has(chId) && strays().length === 0) return;
     clearTimeout(redrawTimer);
     redrawTimer = setTimeout(() => {
       redraw(chId);
@@ -543,7 +610,7 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     const movedParagraph = switched || here?.pIdx !== place.pIdx;
     here = { chId: place.chId, pIdx: place.pIdx, off: place.off, len: place.len };
     const d = drawn.get(place.chId);
-    const under = d ? markAt(d, marks[place.chId] ?? [], here) : null;
+    const under = d ? markAt(d, [...(marks[place.chId] ?? []), ...strays()], here) : null;
     const changed = under !== active && (under !== null || switched);
     if (changed) active = under;
     if (changed || switched) { paint(); render(); }
@@ -577,6 +644,9 @@ export function startMarks(neo: NeoApiV3, o: { follow?: (target: string) => void
     setHidden,
     /** The marks read again from their files, after another part of the plugin added some. */
     relist: () => relist(),
+    /** The same, if any changed, as the section does every few seconds. */
+    look,
+    textOf,
     activate(id: string | null) { active = id; paint(); render(); },
     /** For tests and the console: what the window holds and draws now. */
     state: () => structuredClone({
