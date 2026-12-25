@@ -59,7 +59,7 @@ async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<ty
     git(h.repo, 'commit', '-q', '-m', 'seed');
   }
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -506,10 +506,9 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     move: () => client.move(OURS, 'wiki/Moved.html', version()),
   };
   for (const [way, change] of Object.entries(ways)) {
-    await assert.rejects(library.history.around([OURS, THEIRS], async () => {
-      await writer.write(path.join(lib, OURS), BAD);
-      await writer.write(path.join(lib, THEIRS), BAD);
-    }), /gate refused/);
+    // as an edit refused at its commit leaves them, before whoever asked has put them back
+    for (const page of [OURS, THEIRS]) await writer.write(path.join(lib, page), BAD);
+    assert.throws(() => gate.refuse([OURS, THEIRS], []), /gate refused/);
     assert.deepEqual(gate.held(), [THEIRS, OURS].sort(), `${way}: both pages are held`);
     assert.equal((await client.put(OURS, AFTER, { 'If-Match': '"stale"' })).status, 412);
     assert.ok(gate.held().includes(OURS), `${way}: a refused save frees nothing`);
@@ -519,4 +518,61 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     await library.tree.exclusive(() => library.history.commit('idle'));
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', `${way}: nothing is left for the sync to wait on`);
   }
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a rename reads the record and the note of renames as they stand on the disk, so one changed outside the server is taken in, and one deleted is made again', async (t) => {
+  const { lib, library, op } = await started(t);
+  const record = path.join(lib, '.neo/pages/renames.json');
+  const journal = path.join(lib, '.neo/pages/.rename.json');
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const rename = async (from: string, to: string) => {
+    const r = await op('pages.rename', { id: `lore/${from}.html`, newPath: `${to}.html`, openBookId: null });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (JSON.parse(readFileSync(record, 'utf8')) as { from: string }[]).map((x) => x.from);
+  };
+  assert.deepEqual(await rename('One', 'Two'), ['lore/One.html']);
+  const known = library.tree.version('.neo/pages/renames.json');
+  writeFileSync(record, JSON.stringify([{ from: 'lore/Hand.html', to: 'lore/Elsewhere.html' }]));
+  writeFileSync(journal, 'left by hand');
+  assert.equal(library.tree.version('.neo/pages/renames.json'), known, 'the baseline: the tree has not heard of the edit');
+  assert.deepEqual(await rename('Two', 'Three'), ['lore/Hand.html', 'lore/Two.html']);
+  rmSync(record);
+  assert.deepEqual(await rename('Three', 'Four'), ['lore/Three.html']);
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a record or a note of renames that is not UTF-8 is logged and started again, and the rename after it reads the new record', async (t) => {
+  const { lib, op, lines } = await started(t);
+  const at = (rel: string) => path.join(lib, '.neo/pages', rel);
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const rename = async (from: string, to: string) => {
+    const r = await op('pages.rename', { id: `lore/${from}.html`, newPath: `${to}.html`, openBookId: null });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (JSON.parse(readFileSync(at('renames.json'), 'utf8')) as { from: string }[]).map((x) => x.from);
+  };
+  const restarts = () => lines.filter((l) => l.level === 'warn' && /is not a record of renames/.test(l.msg)).length;
+  assert.deepEqual(await rename('One', 'Two'), ['lore/One.html']);
+  assert.equal(restarts(), 0);
+  const utf16 = Buffer.from(`\ufeff${readFileSync(at('renames.json'), 'utf8')}`, 'utf16le');
+  assert.notDeepEqual(Buffer.from(utf16.toString('utf8')), utf16, 'the baseline: its text does not give its bytes back');
+  writeFileSync(at('renames.json'), utf16);
+  writeFileSync(at('.rename.json'), utf16);
+  assert.deepEqual(await rename('Two', 'Three'), ['lore/Two.html']);
+  assert.ok(restarts() > 0, 'the loss of the old record is logged');
+  assert.deepEqual(await rename('Three', 'Four'), ['lore/Two.html', 'lore/Three.html']);
+});
+
+test('Outside-Edits-Do-Not-Stop-A-Rename: a record changed between the rename\'s read of it and its write is read again, and both renames are kept', async (t) => {
+  const { lib, library, op } = await started(t);
+  const RECORD = '.neo/pages/renames.json';
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'One.html', html: note('One', '<p>.</p>') })).status, 200);
+  const put = library.tree.put.bind(library.tree);
+  let writes = 0;
+  t.mock.method(library.tree, 'put', (...args: Parameters<typeof put>) => {
+    if (args[0] === RECORD && (writes += 1) === 1) writeFileSync(path.join(lib, RECORD), JSON.stringify([{ from: 'lore/Hand.html', to: 'lore/Elsewhere.html' }]));
+    return put(...args);
+  });
+  const renamed = await op('pages.rename', { id: 'lore/One.html', newPath: 'Two.html', openBookId: null });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+  assert.equal(writes, 2, 'the first write met the change, the second had read it');
+  assert.deepEqual((JSON.parse(readFileSync(path.join(lib, RECORD), 'utf8')) as { from: string }[]).map((x) => x.from), ['lore/Hand.html', 'lore/One.html']);
 });

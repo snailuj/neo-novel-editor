@@ -72,6 +72,20 @@ type Computer = ReturnType<typeof computer>;
 
 type Timer = { fn: () => unknown; ms: number };
 
+// Some tests play a Mac. On Windows a small file shows no blocks, which on a Mac means iCloud
+// has taken it, so there main.js gets a store whose iCloud finds nothing away.
+function storeModule() {
+  const real = localRequire('./src/store/index.ts');
+  if (process.platform !== 'win32') return real;
+  const icloud = real.createICloud({ platform: 'darwin', detect: () => new Set() });
+  return {
+    ...real,
+    createICloud: () => icloud,
+    createFsStore: (options: object) => real.createFsStore({ ...options, icloud }),
+    moveLibrary: (from: string, to: string, options: object) => real.moveLibrary(from, to, { ...options, icloud }),
+  };
+}
+
 function loadMain(seen: Seen[], pc: Computer, platform = 'darwin') {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const trashed: string[] = [];
@@ -137,6 +151,7 @@ function loadMain(seen: Seen[], pc: Computer, platform = 'darwin') {
   const requireFor = (name: string) => {
     if (name === 'electron') return electron;
     if (name === './art.js') return art;
+    if (name === './src/store/index.ts') return storeModule();
     if (name in proxied) return proxied[name];
     if (fsLike(name)) {
       seen.push({ fn: `require(${JSON.stringify(name)}), a file module the guard does not watch`, path: pc.library });

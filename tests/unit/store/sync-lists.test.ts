@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createSyncedStore } from '../../../src/store/synced-store.ts';
 import { storeErrorCode } from '../../../src/store/types.ts';
-import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { harness } from './support.ts';
 import { device, faulty, type Device, type Faulty } from './sync-support.ts';
@@ -333,6 +333,56 @@ test('words written in a chapter whose delete was just pulled bring it back', as
   assert.deepEqual(order(a), ['c1', 'c2']);
 });
 
+/** `a` makes c3 in a new book. Its save reaches the server, and the line goes before the answer. `b` has the book, and takes c3 out of it. */
+async function takenOutUnheard(t: Cleanup, wrap?: (r: Remote) => Remote) {
+  const { client } = await startServer(t, tempHoard(t));
+  const clock = { at: Date.now() };
+  const own = { now: () => clock.at };
+  const a = faulty(t, client.url, { ...own, ...(wrap ? { remote: wrap(createRemote({ url: client.url, device: 'a' })) } : {}) });
+  const b = faulty(t, client.url, own);
+  await a.write(BOOK, book(['c1', 'c3']));
+  await a.write(chapter('c1'), '<p>c1</p>'); await a.write(chapter('c3'), '<p>c3</p>');
+  a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes' });
+  await a.sync.tick();
+  await settle(b);
+  assert.deepEqual([order(b), b.read(chapter('c3')), a.sync.pending()], [['c1', 'c3'], '<p>c3</p>', [chapter('c3')]], 'there, and only a has not heard');
+  await drop(b, ['c1'], 'c3'); await settle(b);
+  assert.deepEqual(Object.keys(b.files()).sort(), [BOOK, chapter('c1')]);
+  return { a, b, clock };
+}
+for (const typed of ['before the save goes again', 'after it went again', 'not at all'] as const) {
+  test(`a new chapter whose answer was lost, taken out on another device, is in the book again: words typed ${typed}`, async (t) => {
+    const { a, b, clock } = await takenOutUnheard(t);
+    const more = '<p>c3 and more of a</p>';
+    if (typed === 'before the save goes again') await a.write(chapter('c3'), more);
+    if (typed === 'after it went again') a.faults.push({ kind: 'during', call: 'put', path: chapter('c3'), run: () => a.write(chapter('c3'), more) });
+    await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], typed === 'not at all' ? '<p>c3</p>' : more]);
+  });
+}
+
+test('the same when the device stops right after the save went again, or the server\'s index was built anew meanwhile', async (t) => {
+  for (const how of ['stops', 'index'] as const) {
+    const index = { anew: false };
+    const { a, b } = await takenOutUnheard(t, (r) => ({ ...r, changes: async (since, limit) => { const page = await r.changes(since, limit); return index.anew ? { ...page, epoch: 'anew' } : page; } }));
+    await a.write(chapter('c3'), '<p>c3 and more of a</p>');
+    if (how === 'index') index.anew = true;
+    else { a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes', times: 1 }); await a.sync.push(); a.crash(); }
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], '<p>c3 and more of a</p>'], how);
+  }
+});
+
+test('a new chapter whose save goes again stays out when it is taken out here', async (t) => {
+  const { a, b, clock } = await takenOutUnheard(t);
+  await drop(a, ['c1'], 'c3');
+  await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
+
 test('a chapter put back, then taken off again before the next pull, stays off', async (t) => {
   const { a, b, clock } = await pair(t, ['c1', 'c2']);
   await drop(a, ['c1'], 'c2'); await settle(a, b);
@@ -440,6 +490,161 @@ test('a chapter put in the list here with no file is blank here at once, and the
   assert.equal(await reads(b)('c2'), '<p>at last</p>');
 });
 
+// Rule: a list does not name a chapter on the server before its file is there, unless the file has failed to
+// go three times: another device would wait for a chapter that may be long in coming.
+const listThere = async ({ client }: Awaited<ReturnType<typeof pair>>) => (JSON.parse((await client.get(BOOK)).body.toString('utf8')) as { chapterOrder: string[] }).chapterOrder;
+const newChapter = async (d: Faulty) => { await d.write(BOOK, book(['c1', 'c2'])); await d.write(chapter('c2'), '<p>the second half</p>'); };
+
+test('the list of a book waits for its new chapter, and nothing else does', async (t) => {
+  const both = await pair(t, ['c1']);
+  const { a, b } = both;
+  await newChapter(a);
+  await a.write(chapter('c1'), '<p>the first half</p>');
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 2 });
+  await a.sync.tick(); // a tick pushes twice
+  await b.sync.tick();
+  assert.deepEqual([a.faults, await listThere(both), order(b), b.read(chapter('c1'))], [[], ['c1'], ['c1'], '<p>the first half</p>']);
+  await a.sync.tick(); await b.sync.tick();
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1', 'c2'], '<p>the second half</p>', []]);
+});
+
+for (const why of ['refused', 'locked here'] as const) {
+  test(`the list of a book goes without its new chapter once that has failed three times: ${why}`, async (t) => {
+    const both = await pair(t, ['c1']);
+    const { a, b } = both;
+    await newChapter(a);
+    const read = fs.readFileSync;
+    if (why === 'refused') a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 100 });
+    else {
+      t.mock.method(fs, 'readFileSync', ((file: never, ...rest: [never]) => {
+        if (String(file) === path.join(a.root, chapter('c2'))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+        return read(file, ...rest);
+      }) as typeof fs.readFileSync);
+    }
+    await a.sync.tick(); // a tick pushes twice
+    assert.deepEqual(await listThere(both), ['c1']);
+    await a.sync.tick();
+    assert.deepEqual([await listThere(both), a.sync.pending()], [['c1', 'c2'], [chapter('c2')]]);
+    a.faults.length = 0; t.mock.restoreAll();
+    await settle(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c2'))], [['c1', 'c2'], '<p>the second half</p>']);
+  });
+}
+
+test('a chapter taken out again before it was sent holds its list back no longer', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await newChapter(a);
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 1 });
+  await a.sync.tick();
+  await a.write(BOOK, book(['c1'], { title: 'A', removedChapters: ['c2'] }));
+  await a.remove(chapter('c2'));
+  await settle(a, b);
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1'], null, []]);
+});
+
+// Rule: a book's title, author and order are those its writer gave it. A device that has its chapters and no book.json
+// rebuilds one from the files (fs-store.ts rebuildBookMeta), and that one gives way when the real one comes.
+const NOVEL = book(['c3', 'c1', 'c2'], { title: 'The Long Night', author: 'Ada Author' });
+/** A new book as the window makes it, and what the other device's shelf then reads of it. */
+async function newBook(t: Cleanup) {
+  const { client } = await startServer(t, tempHoard(t));
+  const real = createRemote({ url: client.url, device: 'a' });
+  /** How many more saves `a` can send before its line is cut. */
+  const line = { left: Infinity };
+  const cut: Remote = { ...real, put: async (...x) => { if (line.left <= 0) throw new SyncOffline('the line is cut', { whole: true }); line.left -= 1; return real.put(...x); } };
+  const [a, b] = [faulty(t, client.url, { remote: cut }), faulty(t, client.url)];
+  const shelf = (...bookIds: string[]) => json({ shelves: [{ id: 's1', name: 'S', bookIds }] });
+  await a.write(LIB, shelf());
+  await settle(a, b);
+  const make = async () => {
+    await a.write(BOOK, NOVEL);
+    await a.write(LIB, shelf('book-a'));
+    for (const c of ['c3', 'c1', 'c2']) await a.write(chapter(c), `<p>${c}</p>`);
+  };
+  const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+  const drawShelf = async () => { for (const id of shelves(b).s1) await store.readBookMeta(id); };
+  const whole = async () => {
+    await settle(b, a); // what b rebuilt would go first
+    for (const text of [a.read(BOOK), b.read(BOOK), (await client.get(BOOK)).body.toString('utf8')]) {
+      const { title, author, chapterOrder } = JSON.parse(text!);
+      assert.deepEqual({ title, author, chapterOrder }, { title: 'The Long Night', author: 'Ada Author', chapterOrder: ['c3', 'c1', 'c2'] });
+    }
+  };
+  return { a, b, line, make, drawShelf, whole };
+}
+
+test('a new book whose chapter will not go keeps its title and order on both devices', async (t) => {
+  const { a, b, make, drawShelf, whole } = await newBook(t);
+  await make();
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c1'), times: 2 });
+  await a.sync.tick();
+  await b.sync.tick();
+  assert.deepEqual([a.faults, b.read(chapter('c1')), b.read(chapter('c2'))], [[], null, '<p>c2</p>'], 'one chapter failed, another is there');
+  await drawShelf();
+  await whole();
+});
+
+for (const last of ['the shelf', 'the book\'s own file'] as const) {
+  for (let sent = 0; sent <= 5; sent += 1) {
+    test(`a new book sent with the line cut after ${sent} saves keeps its title and order (${last} saved last)`, async (t) => {
+      const { a, b, line, make, drawShelf, whole } = await newBook(t);
+      await make();
+      if (last === 'the book\'s own file') await a.write(BOOK, `${NOVEL}\n`); // what is saved last goes last
+      line.left = sent;
+      await a.sync.tick();
+      line.left = 0;
+      await b.sync.tick();
+      assert.equal(a.sync.pending().length, 5 - sent, 'that many had gone');
+      await drawShelf();
+      line.left = Infinity;
+      await whole();
+    });
+  }
+}
+
+for (const first of ['the rebuilt one', 'the real one'] as const) {
+  test(`a new book whose own file is slow to go is on the other shelf meanwhile, and what is changed there stays: ${first} reaches the server first`, async (t) => {
+    const { a, b, make, drawShelf } = await newBook(t);
+    await make();
+    a.faults.push({ kind: 'drop', call: 'put', path: BOOK, times: 100 });
+    for (let i = 0; i < 2; i += 1) await a.sync.tick();
+    await b.sync.pull();
+    await drawShelf();
+    assert.deepEqual([shelves(b).s1, JSON.parse(b.read(BOOK)!).title, a.sync.pending()], [['book-a'], 'Untitled', [BOOK]], 'nothing else waits for it');
+    if (first === 'the rebuilt one') await b.sync.tick();
+    await b.write(chapter('c4'), '<p>c4</p>');
+    await b.write(BOOK, json({ ...JSON.parse(b.read(BOOK)!), blurb: 'of b', chapterOrder: ['c1', 'c2', 'c3', 'c4'] }));
+    a.faults.length = 0;
+    if (first === 'the rebuilt one') await settle(b, a); else await settle(a, b);
+    for (const d of [a, b]) {
+      const { title, author, blurb, chapterOrder, rebuilt } = JSON.parse(d.read(BOOK)!);
+      assert.deepEqual({ title, author, blurb, rebuilt }, { title: 'The Long Night', author: 'Ada Author', blurb: 'of b', rebuilt: undefined });
+      assert.deepEqual([[...chapterOrder].sort(), chapterOrder.filter((c: string) => c !== 'c4')], [['c1', 'c2', 'c3', 'c4'], ['c3', 'c1', 'c2']]);
+    }
+    assert.deepEqual([a.sync.pending(), b.sync.pending(), a.clashes(), b.clashes()], [[], [], [], []]);
+  });
+}
+
+test('a new device that connects while one book\'s own file will not go changes no name on the shelves', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  const lib = json({ authorName: 'Ada Author', pageTheme: 'day', shelves: [{ id: 's1', name: 'My Novels', bookIds: ['book-a'] }] });
+  await a.write(LIB, lib); await a.write(BOOK, NOVEL);
+  for (const c of ['c3', 'c1', 'c2']) await a.write(chapter(c), `<p>${c}</p>`);
+  a.faults.push({ kind: 'drop', call: 'put', path: BOOK, times: 100 });
+  await a.sync.tick();
+  await b.sync.tick();
+  const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+  await store.readLibrary(); // makes one where there is none
+  await store.readBookMeta('book-a');
+  a.faults.length = 0;
+  await settle(b, a);
+  for (const d of [a, b]) {
+    const { authorName, pageTheme, shelves: [{ name }] } = JSON.parse(d.read(LIB)!);
+    assert.deepEqual([authorName, pageTheme, name, JSON.parse(d.read(BOOK)!).title], ['Ada Author', 'day', 'My Novels', 'The Long Night']);
+  }
+});
+
 test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
   const { a } = await pair(t, ['c1', 'c2']);
   assert.equal(await reads(a)('c9'), 'not_found');
@@ -538,4 +743,129 @@ for (const kind of ['lost', 'drop'] as const) {
     assert.deepEqual([...darlingsOf(a)].sort(), ['a2', 'b1', 'd1', 'd2']);
     assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()].map((c) => c.kind), []);
   });
+}
+
+// Rule: comments are entries too. What either device wrote while they were apart is on both, what either
+// closed is gone unless the other changed it, and a comment's place and its words are changed apart.
+const COMMENTS = 'book-a/stickies.json';
+const comment = (id: string, text = `words of ${id}`, chapterId = 'c1') => ({ id, chapterId, text, resolved: false });
+const com = (...entries: (string | object)[]) => json(entries.map((e) => (typeof e === 'string' ? comment(e) : e)));
+const commentsOf = (d: Device): ReturnType<typeof comment>[] => JSON.parse(d.read(COMMENTS)!);
+const agree = (a: Device, b: Device) => { assert.equal(a.read(COMMENTS), b.read(COMMENTS)); assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]); };
+const clashed = (...ds: Device[]) => ds.flatMap((d) => d.sync.clashes().map((c) => fs.readFileSync(path.join(d.root, ...c.kept!.split('/')), 'utf8')));
+
+for (const [server, remote] of [['a server that merges', undefined], ['a server that refuses every stale save', refusing]] as const) {
+  test(`comments added and closed on two devices while apart come to one list (${server})`, async (t) => {
+    const { a, b } = await two(t, { [COMMENTS]: com('s1', 's2', 's3') }, remote);
+    await a.write(COMMENTS, com('s1', 's3', 'a1'));
+    await b.write(COMMENTS, com('s1', 's2', 'b1', 'b2'));
+    await settle(a, b);
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a1', 'b1', 'b2', 's1']);
+    assert.equal(commentsOf(a)[0].id, 's1', 'the new ones are below the old, as when they are written');
+    assert.deepEqual(clashed(a, b), [], 'nothing to tell the writer');
+  });
+}
+
+test('the first comments of a book, written on two devices at once, are all in the list', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book([]) });
+  await a.write(COMMENTS, com('a1'));
+  await b.write(COMMENTS, com('b1'));
+  await settle(a, b);
+  agree(a, b);
+  assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a1', 'b1']);
+});
+
+test('a comment moved to another chapter on one device and rewritten on the other is both; one closed here and rewritten there stays', async (t) => {
+  const { a, b } = await two(t, { [COMMENTS]: com('s1', 's2') });
+  await a.write(COMMENTS, com(comment('s1', 'words of s1', 'c2')));
+  await b.write(COMMENTS, com(comment('s1', 'new words'), comment('s2', 'more here')));
+  await settle(a, b);
+  agree(a, b);
+  assert.deepEqual(commentsOf(a), [comment('s1', 'new words', 'c2'), comment('s2', 'more here')]);
+});
+
+test('a comment rewritten on both devices has one side in the list and the other kept aside', async (t) => {
+  const { a, b } = await two(t, { [COMMENTS]: com('s1') });
+  await a.write(COMMENTS, com(comment('s1', 'as a has it')));
+  await b.write(COMMENTS, com(comment('s1', 'as b has it')));
+  await settle(a, b);
+  agree(a, b);
+  const all = [a.read(COMMENTS)!, ...clashed(a, b)].join(' ');
+  for (const words of ['as a has it', 'as b has it']) assert.match(all, new RegExp(words));
+});
+
+// app/footnotes.js reconcileMarks: a mark whose comment has not arrived gets an empty one
+for (const first of ['the empty one', 'the words'] as const) {
+  test(`an empty comment made for a mark whose comment had not arrived gives way to it, with ${first} on the server first`, async (t) => {
+    const { a, b } = await two(t, { [COMMENTS]: com('s1') });
+    await a.write(COMMENTS, com('s1', comment('n1', '', 'c2')));
+    await b.write(COMMENTS, com('s1', comment('n1', 'what it says')));
+    await settle(...(first === 'the empty one' ? [a, b] as const : [b, a] as const));
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.text), ['words of s1', 'what it says']);
+    assert.deepEqual(clashed(a, b), []);
+  });
+}
+
+for (const kind of ['lost', 'drop'] as const) {
+  test(`comments saved with ${kind === 'lost' ? 'the answer lost' : 'the save lost'}, then changed on both devices: each change counts once`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.write(COMMENTS, com('s1', 's2'));
+    await settle(a, b);
+    await a.write(COMMENTS, com('s1', 'a1')); // a1 in, s2 out
+    a.faults.push({ kind, call: 'put', path: COMMENTS });
+    await a.sync.tick();
+    await b.sync.tick();
+    await b.write(COMMENTS, com(...commentsOf(b), 'b1'));
+    await b.sync.tick();
+    await a.write(COMMENTS, com('s1', 's2', 'a2')); // a1 out again, s2 put back
+    await settle(a, b);
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a2', 'b1', 's1', 's2']);
+    assert.deepEqual(clashed(a, b), []);
+  });
+}
+
+// Rule: what is written after a save with no answer goes on top of that save, whether it landed or not
+// and whether the device stopped in between: the save is never taken for the other device's change.
+const REWRITES: { name: string; before: object[]; sent: object[]; after: object[]; there?: Partial<ReturnType<typeof comment>>; want: object[] }[] = [
+  { name: 'words added to a new comment', before: [], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names')] },
+  { name: 'words added to an old comment', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names')] },
+  { name: 'an old comment put back as it was', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'boat')], want: [comment('n1', 'boat')] },
+  { name: 'an old comment rewritten, then closed', before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [], want: [] },
+  {
+    name: 'words added to a comment the other device moved meanwhile', there: { chapterId: 'c2' },
+    before: [comment('n1', 'boat')], sent: [comment('n1', 'the boat')], after: [comment('n1', 'the boat has two names')], want: [comment('n1', 'the boat has two names', 'c2')],
+  },
+];
+const ENDINGS = [COMMENTS, DARLINGS].flatMap((file) => (['lost', 'drop'] as const).flatMap((kind) => [false, true].map((stopped) => ({ file, kind, stopped }))));
+for (const { file, kind, stopped } of ENDINGS) {
+  for (const { name, before, sent, after, there, want } of REWRITES) {
+    test(`${path.basename(file)}, ${kind === 'lost' ? 'answer lost' : 'save lost'}${stopped ? ', then a restart' : ''}: ${name}`, async (t) => {
+      const { client } = await startServer(t, tempHoard(t));
+      const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+      const old = comment('s1');
+      await a.write(file, json([old, ...before]));
+      await settle(a, b);
+      await a.write(file, json([old, ...sent]));
+      a.faults.push({ kind, call: 'put', path: file, times: 9 });
+      await a.sync.tick();
+      a.faults.length = 0;
+      await b.sync.tick();
+      const onB = JSON.parse(b.read(file)!) as { id: string }[];
+      assert.equal(onB.length, 1 + (kind === 'lost' ? sent : before).length, 'the save landed, or did not, as meant');
+      const from = comment('b1');
+      await b.write(file, json([...onB.map((e) => (e.id === 'n1' ? { ...e, ...there } : e)), from]));
+      await b.sync.tick();
+      await a.write(file, json([old, ...after]));
+      if (stopped) a.crash();
+      await settle(a, b);
+      assert.equal(a.read(file), b.read(file));
+      const byId = (list: object[]) => [...list as { id: string }[]].sort((x, y) => (x.id < y.id ? -1 : 1));
+      assert.deepEqual(byId(JSON.parse(a.read(file)!)), byId([old, from, ...want]));
+      assert.deepEqual([...a.clashes(), ...b.clashes()], []);
+    });
+  }
 }

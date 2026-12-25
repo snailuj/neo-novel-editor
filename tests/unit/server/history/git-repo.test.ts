@@ -2,7 +2,7 @@
 // Every other state (no repository, a repository in a folder above, no git at all) is
 // told apart, so none of them is mistaken for the library's own history.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -10,7 +10,8 @@ import { repoState, syncedFolder } from '../../../../server/history/repo.ts';
 import { createGit } from '../../../../server/history/runner.ts';
 
 function tempDir(t: { after(fn: () => void): void }): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'hoard-repo-'));
+  // git answers with real paths, and a Mac's temp folder is behind a link
+  const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'hoard-repo-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
