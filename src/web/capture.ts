@@ -23,7 +23,7 @@
 //   says         Saved, or nothing  Saving on button   Kept on this phone, how many  which one, and why      keep this page open
 //   tried again  --                 --                 on load, online, on showing, every 15 s, and with each new change
 import { createRemote } from '../store/sync/remote.ts';
-import { createDesk, type Notice, type Row, type View } from './capture-desk.ts';
+import { createDesk, type Notice, type Row, type Tapped, type View } from './capture-desk.ts';
 import { compose, item, linesOf, read } from './capture-page.ts';
 import type { Line } from './capture-read.ts';
 import { createStore } from './capture-store.ts';
@@ -123,14 +123,14 @@ function write(el: HTMLElement, text: string): void {
 }
 
 /** Draws one child per row and keeps the ones already there, so focus and a finger's target stay put. */
-function draw<T>(parent: HTMLElement, rows: readonly T[], key: (row: T, i: number) => string, make: (row: T) => HTMLElement, fill: (el: HTMLElement, row: T) => void): void {
+function draw<T>(parent: HTMLElement, rows: readonly T[], key: (row: T, i: number) => string, make: (row: T) => HTMLElement, fill: (el: HTMLElement, row: T, i: number) => void): void {
   const names = rows.map(key);
   const old = new Map([...parent.children].map((el) => [(el as HTMLElement).dataset.key, el as HTMLElement]));
   for (const [name, el] of old) if (!names.includes(name ?? '')) el.remove();
   rows.forEach((row, i) => {
     const el = old.get(names[i]) ?? make(row);
     el.dataset.key = names[i];
-    fill(el, row);
+    fill(el, row, i);
     if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] ?? null);
   });
 }
@@ -173,20 +173,25 @@ function lineElement(line: Line): HTMLElement {
   return li;
 }
 
-/** Lines that read the same are told apart by how many came before. */
-function lineKeys(lines: readonly Line[]): string[] {
+/** For each line, how many of its kind above it read the same. */
+function repeats(lines: readonly Line[]): number[] {
   const seen = new Map<string, number>();
   return lines.map(({ kind, text }) => {
-    const name = `${kind} ${text}`;
-    seen.set(name, (seen.get(name) ?? 0) + 1);
-    return `${name} ${seen.get(name)}`;
+    const nth = seen.get(`${kind} ${text}`) ?? 0;
+    seen.set(`${kind} ${text}`, nth + 1);
+    return nth;
   });
 }
 
+/** What each row said when it was drawn: a tap means those words, whatever page has come since. */
+const drawnItems = new WeakMap<HTMLElement, Tapped>();
+
 function drawList(view: View | null): void {
   const page = view?.page?.kind === 'list' ? view.page : null;
-  const keys = lineKeys(page?.lines ?? []);
-  draw($('lines'), page?.lines ?? [], (_, i) => keys[i], lineElement, (el, line) => {
+  const lines = page?.lines ?? [];
+  const nths = repeats(lines);
+  draw($('lines'), lines, ({ kind, text }, i) => `${kind} ${text} ${nths[i]}`, lineElement, (el, line, i) => {
+    drawnItems.set(el, { text: line.text, nth: nths[i] });
     const input = el.querySelector('input');
     if (input && 'on' in line) input.checked = Boolean(line.on);
   });
@@ -235,11 +240,32 @@ function drawReading(key: string): void {
 
 function drawWriting(): void {
   const rows = desk.rows();
-  draw($('recent'), rows, (row) => row.id, rowElement, fillRow);
+  if (!fingerDown) draw($('recent'), rows, (row) => row.id, rowElement, fillRow);
   write($('recent-about'), recentText(rows.length));
   $('dock-adding').hidden = true;
   save.disabled = saving;
   write(save, saving ? 'Saving\u2026' : asList.checked ? 'Save list' : 'Save note');
+}
+
+/** While a finger is on the page its rows stay where they are, so it lifts off the one it came down on. */
+let fingerDown = false;
+let lifting: ReturnType<typeof setTimeout> | undefined;
+
+/** The tap a finger made comes just after it lifts, and is on the rows as they were. */
+const TAP_MS = 150;
+
+function touched(): void {
+  clearTimeout(lifting);
+  fingerDown = true;
+}
+
+function lifted(): void {
+  clearTimeout(lifting);
+  lifting = setTimeout(() => {
+    if (!fingerDown) return;
+    fingerDown = false;
+    render();
+  }, TAP_MS);
 }
 
 function render(): void {
@@ -249,7 +275,7 @@ function render(): void {
   $('dock-writing').hidden = key !== null;
   $('reading').hidden = key === null;
   $('back').hidden = key === null;
-  if (key === null) drawWriting(); else drawReading(key);
+  if (key === null) drawWriting(); else if (!fingerDown) drawReading(key);
   if (saidWaiting && desk.waiting() === 0) { said('Saved. Nothing is waiting.'); saidWaiting = false; }
   write($('wrong'), wrongText());
   write($('said'), saidText());
@@ -368,10 +394,10 @@ function askForWords(): void {
 function ticked(input: HTMLInputElement): void {
   const key = openKey();
   if (key === null) return;
-  const index = [...$('lines').querySelectorAll('input')].indexOf(input);
   problem = '';
   done = '';
-  desk.tick(key, index, input.checked);
+  fingerDown = false;
+  desk.tick(key, drawnItems.get(input.closest('li')!)!, input.checked);
   push().then(() => { if (desk.waiting() === 0) said('Saved.'); render(); }, report);
 }
 
@@ -392,6 +418,7 @@ let left = { key: '', top: 0 };
 
 function moved(): void {
   const key = openKey();
+  fingerDown = false;
   done = '';
   problem = '';
   missing = false;
@@ -439,6 +466,8 @@ function listen(): void {
   asList.addEventListener('change', typed);
   $('compose').addEventListener('submit', (e) => { e.preventDefault(); saveBox().catch(report); });
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveBox().catch(report); } });
+  $('scroll').addEventListener('pointerdown', touched);
+  for (const name of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(name, lifted);
   $('lines').addEventListener('change', (e) => { ticked(e.target as HTMLInputElement); });
   $('dock-adding').addEventListener('submit', (e) => { e.preventDefault(); added(); });
   $('back').addEventListener('click', goBack);

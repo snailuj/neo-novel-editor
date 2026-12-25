@@ -28,7 +28,7 @@ export class PhoneStorage implements Storage {
 
 /** `up`; `down`: nothing is sent; `lost`: the server acts and the answer never arrives. */
 export type Line = 'up' | 'down' | 'lost';
-export interface Phone { storage: PhoneStorage; line: Line; next: Line[]; asked: string[]; lines: string[]; notices: Notice[]; desk: Desk; reload(): Desk; save(text: string, asList?: boolean): string }
+export interface Phone { storage: PhoneStorage; line: Line; next: Line[]; asked: string[]; lines: string[]; notices: Notice[]; desk: Desk; changed?(): void; reload(): Desk; save(text: string, asList?: boolean): string }
 
 export const DAY = new Date(2026, 11, 24, 22, 47);
 
@@ -49,13 +49,19 @@ export function phone(url: string, t: Cleanup, options: { answer?: (method: stri
   const log = (message: string) => { self.lines.push(message); };
   self.reload = () => {
     self.desk?.close();
-    self.desk = createDesk({ remote: createRemote({ url, device: 'phone', fetch: flaky }), store: createStore(self.storage, log), log, now: () => DAY, notice: (n) => { self.notices.push(n); } });
+    self.desk = createDesk({ remote: createRemote({ url, device: 'phone', fetch: flaky }), store: createStore(self.storage, log), log, now: () => DAY, notice: (n) => { self.notices.push(n); }, changed: () => { self.changed?.(); } });
     return self.desk;
   };
   self.save = (text, asList = false) => self.desk.keep(compose(text, asList, DAY)!)!;
   self.reload();
   t.after(() => self.desk.close());
   return self;
+}
+
+/** A tap on the item at `index`, on a page drawn just now. */
+export function tap(desk: Desk, key: string, index: number, on: boolean): void {
+  const items = desk.open(key)!.page!.items;
+  desk.tick(key, { text: items[index].text, nth: items.slice(0, index).filter((i) => i.text === items[index].text).length }, on);
 }
 
 export interface Shop { client: Client; url: string; repo: string; inbox(): string[]; text(name: string): string }

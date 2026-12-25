@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compose, stamped } from '../../../src/web/capture-page.ts';
 import { readCapture } from '../../../src/web/capture-read.ts';
-import { DAY, phone, shop, type Phone } from './capture-support.ts';
+import { DAY, phone, shop, tap, type Phone } from './capture-support.ts';
 
 const items = (html: string) => readCapture(html)!.items.map((i) => (i.on ? '+' : '') + i.text);
 const page = (text: string, asList = true) => compose(text, asList, DAY)!.html;
@@ -153,14 +153,14 @@ test('a tick shows at once and changes only its own line on the server', async (
   const at = await shop(t);
   const { p, key } = await withList(at, t);
   const before = at.text('Shopping.html').split('\n');
-  p.desk.tick(key, 1, true);
+  tap(p.desk, key, 1, true);
   assert.deepEqual(p.desk.open(key)!.page!.items.map((i) => i.on), [false, true, false], 'before the server has heard');
   assert.equal(p.desk.waiting(), 1);
   await p.desk.send();
   assert.equal(p.desk.waiting(), 0);
   const after = at.text('Shopping.html').split('\n');
   assert.deepEqual(after.filter((line, i) => line !== before[i]), ['<li><input type="checkbox" checked> Bread</li>']);
-  p.desk.tick(key, 1, false);
+  tap(p.desk, key, 1, false);
   await p.desk.send();
   assert.equal(at.text('Shopping.html'), before.join('\n'), 'the second tap takes the first one back');
 });
@@ -170,23 +170,59 @@ test('a tick made against old words lands on its item in the new ones, and keeps
   const { p, key } = await withList(at, t);
   const theirs = at.text('Shopping.html').replace('<ul>\n', '<ul>\n<li><input type="checkbox"> Eggs</li>\n').replace('<body>', '<body>\n<p>For Sunday.</p>');
   await at.client.put('inbox/Shopping.html', theirs, { 'If-Match': String((await at.client.get('inbox/Shopping.html')).headers.etag) });
-  p.desk.tick(key, 0, true);
+  tap(p.desk, key, 0, true);
   p.desk.add(key, 'Jam');
   await p.desk.send();
   assert.equal(at.text('Shopping.html'), theirs.replace('"> Milk', '" checked> Milk').replace('</ul>', '<li><input type="checkbox"> Jam</li>\n</ul>'));
   assert.deepEqual(items(p.desk.open(key)!.html), ['Eggs', '+Milk', 'Bread', 'Tea', 'Jam'], 'and the phone shows the new words');
 });
 
+test('a tap lands on the words that were tapped, or says that they are gone, whatever page has come since', async (t) => {
+  const at = await shop(t);
+  const { p, key } = await withList(at, t, 'Shopping:\nMilk\nMilk\nBread\nJam');
+  const change = async (from: string, to: string) => {
+    assert.equal((await at.client.put(key, at.text('Shopping.html').replace(from, () => to), { 'If-Match': String((await at.client.get(key)).headers.etag) })).status, 200);
+    await p.desk.fetch(key);
+  };
+  // each tap is on the list as it was drawn at first
+  await change('<ul>\n', '<ul>\n<li><input type="checkbox"> Eggs</li>\n');
+  p.desk.tick(key, { text: 'Milk', nth: 1 }, true);
+  await change('<li><input type="checkbox"> Bread</li>\n', '');
+  p.desk.tick(key, { text: 'Jam', nth: 0 }, true);
+  await p.desk.send();
+  assert.deepEqual(items(at.text('Shopping.html')), ['Eggs', 'Milk', '+Milk', '+Jam']);
+  assert.equal(p.notices.length, 0);
+  p.desk.tick(key, { text: 'Bread', nth: 0 }, true);
+  await p.desk.send();
+  assert.deepEqual(items(at.text('Shopping.html')), ['Eggs', 'Milk', '+Milk', '+Jam']);
+  assert.deepEqual(p.notices.map((n) => [n.kind, n.words]), [['missed', ['Bread']]]);
+});
+
+test('a new page read while a tick is sent is shown before the tick is sent again', async (t) => {
+  const at = await shop(t);
+  let drawn = '';
+  const shown: string[] = [];
+  const p = phone(at.url, t, { answer: (method) => { if (method === 'PUT') shown.push(drawn); return null; } });
+  p.save('Shopping:\nMilk\nBread', true);
+  await p.desk.send();
+  const { key } = p.desk.rows()[0];
+  p.changed = () => { drawn = items(p.desk.open(key)!.html).join(); };
+  await at.client.put(key, at.text('Shopping.html').replace('Bread', 'Rye'), { 'If-Match': String((await at.client.get(key)).headers.etag) });
+  tap(p.desk, key, 0, true);
+  await p.desk.send();
+  assert.deepEqual(shown, ['', '+Milk,Bread', '+Milk,Rye']);
+});
+
 test('ticks and items made with no reception are kept through a reload and all arrive, once each', async (t) => {
   const at = await shop(t);
   const { p, key } = await withList(at, t);
   p.line = 'down';
-  p.desk.tick(key, 0, true);
+  tap(p.desk, key, 0, true);
   p.desk.add(key, 'Jam');
   p.desk.add(key, 'Jam');
-  p.desk.tick(key, 3, true);
-  p.desk.tick(key, 0, false);
-  p.desk.tick(key, 0, true);
+  tap(p.desk, key, 3, true);
+  tap(p.desk, key, 0, false);
+  tap(p.desk, key, 0, true);
   await p.desk.send();
   p.reload();
   assert.deepEqual(items(p.desk.open(key)!.html), ['+Milk', 'Bread', 'Tea', '+Jam', 'Jam']);
@@ -206,7 +242,7 @@ test('a list made, ticked and added to with no reception arrives as one file wit
   p.line = 'down';
   const id = p.save('Shopping:\nMilk\nBread', true);
   await p.desk.send();
-  p.desk.tick(id, 0, true);
+  tap(p.desk, id, 0, true);
   p.desk.add(id, 'Tea');
   p.reload();
   assert.deepEqual(items(p.desk.open(id)!.html), ['+Milk', 'Bread', 'Tea']);
@@ -214,12 +250,12 @@ test('a list made, ticked and added to with no reception arrives as one file wit
   p.next = ['lost'];
   p.line = 'up';
   await p.desk.send();
-  p.desk.tick(id, 1, true); // while the page still knows it by the phone's own name
+  tap(p.desk, id, 1, true); // while the page still knows it by the phone's own name
   await p.desk.send();
   assert.deepEqual(at.inbox(), ['Shopping.html']);
   assert.deepEqual(items(at.text('Shopping.html')), ['+Milk', '+Bread', 'Tea']);
   assert.equal(p.desk.waiting(), 0);
-  p.desk.tick(id, 1, false);
+  tap(p.desk, id, 1, false);
   assert.equal(p.desk.open(id)!.key, 'inbox/Shopping.html', 'and the old name still opens it');
   await p.desk.send();
   assert.deepEqual(items(at.text('Shopping.html')), ['+Milk', 'Bread', 'Tea']);
@@ -231,9 +267,9 @@ test('items added to a list that has gone, or that no longer reads as a list, ar
     const { p, key } = await withList(at, t, `${name}:\nrope\noil`);
     const etag = { 'If-Match': String((await at.client.get(key)).headers.etag) };
     if (change === null) await at.client.del(key, etag['If-Match'].slice(1, -1)); else await at.client.put(key, change, etag);
-    p.desk.tick(key, 0, true);
+    tap(p.desk, key, 0, true);
     p.desk.add(key, 'nails');
-    p.desk.tick(key, 2, true);
+    tap(p.desk, key, 2, true);
     await p.desk.send();
     await p.desk.send();
     const made = change === null ? `${name}.html` : `${name} 2.html`;
@@ -282,7 +318,7 @@ test('a tick on an item another device removed is reported and changes nothing',
   const { p, key } = await withList(at, t);
   const theirs = at.text('Shopping.html').replace('<li><input type="checkbox"> Milk</li>\n', '');
   await at.client.put(key, theirs, { 'If-Match': String((await at.client.get(key)).headers.etag) });
-  p.desk.tick(key, 0, true);
+  tap(p.desk, key, 0, true);
   await p.desk.send();
   assert.equal(at.text('Shopping.html'), theirs);
   assert.equal(p.desk.waiting(), 0);
@@ -349,7 +385,7 @@ test('a phone that will not store a capture says so and queues nothing', async (
   assert.deepEqual(at.inbox(), ['Shopping.html'], 'and the second try is the same note');
   const key = p.desk.rows()[0].key;
   p.line = 'down';
-  p.desk.tick(key, 0, true);
+  tap(p.desk, key, 0, true);
   assert.equal(p.desk.loose(), true, 'a tick it cannot store is held by the page, which must stay open');
   await p.desk.send();
   p.line = 'up';

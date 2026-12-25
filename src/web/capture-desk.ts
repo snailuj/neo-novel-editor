@@ -22,12 +22,15 @@ export interface Row { key: string; id: string; title: string; preview: string; 
 /** `page` null: this page's shape is not one the phone can change, so its `words` are shown read-only. */
 export interface View { key: string; title: string; html: string; page: Page | null; words: string[]; waiting: boolean }
 
+/** An item as it was drawn: its words, and how many above it read the same. The page may have changed since, so not its place. */
+export interface Tapped { text: string; nth: number }
+
 export interface Desk {
   /** Keeps a capture on the phone; its id, or null when the phone would not store it. */
   keep(capture: Capture): string | null;
   /** Sends a capture the phone would not store. false: no answer, so the words are only where they were typed. */
   sendNow(capture: Capture): Promise<boolean>;
-  tick(key: string, index: number, on: boolean): void;
+  tick(key: string, item: Tapped, on: boolean): void;
   add(key: string, text: string): void;
   waits(id: string): boolean;
   /** How many captures and changes the server does not have yet. */
@@ -121,6 +124,13 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
 
   // ---- sending
 
+  /** The server's page, on the screen before anything else is done with it. */
+  async function fetchPage(path: string): Promise<Kept | null> {
+    const page = await inbox.fetch(path);
+    changed();
+    return page;
+  }
+
   /** The next name nobody is known to have. A page of these very bytes counts as free: it would be ours. */
   function freeFrom(name: string, version: string, from: number): number {
     let n = from;
@@ -141,7 +151,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       if (result.ok) return land(waiting, path, { version, html: entry.html, exact: true }, result.version ?? version);
       if (!NAME_TAKEN.has(result.code)) return refuse([waiting], result);
       if (!repeat) continue;
-      const found = await inbox.fetch(path);
+      const found = await fetchPage(path);
       if (found?.html.includes(marker(entry.id))) return land(waiting, path, found, found.version);
     }
   }
@@ -166,7 +176,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       const group = editsOf(path);
       if (group.length === 0) return;
       if (!page) {
-        page = await inbox.fetch(path);
+        page = await fetchPage(path);
         fresh = true;
       }
       const done = page?.exact ? applyEdits(page.html, group.map((e) => e.entry.edit)) : null;
@@ -326,11 +336,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
         return unanswered === null;
       } finally { held.delete(key); }
     },
-    tick(key, index, on) {
-      const items = open(key)?.page?.items ?? [];
-      const { text } = items[index];
-      change(key, { op: 'tick', text, nth: items.slice(0, index).filter((i) => i.text === text).length, on });
-    },
+    tick(key, { text, nth }, on) { change(key, { op: 'tick', text, nth, on }); },
     add(key, text) {
       // words are kept even for a page the phone cannot show just now; sending finds where they go
       const page = open(key)?.page;
@@ -351,7 +357,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       return [...waiting.map((e) => row(e.id)).reverse(), ...inbox.newest().filter((path) => !unheard.has(path)).map(row)];
     },
     open,
-    async fetch(key) { const path = pathOf(key); return path !== null && (await inbox.fetch(path)) !== null; },
+    async fetch(key) { const path = pathOf(key); return path !== null && (await fetchPage(path)) !== null; },
     send, refresh, sync,
     close() { closed = true; clearTimeout(timer); },
   };

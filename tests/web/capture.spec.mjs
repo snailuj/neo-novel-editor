@@ -346,6 +346,63 @@ test('a list changed on another device shows the change, and one it cannot chang
   expect(file('Shopping.html')).toContain('<table>');
 });
 
+test('no row moves under a finger that is down, and the tap lands on the words it was on', async () => {
+  const { context, page, box, asList, save, recent, status, back, errors } = await phone();
+  await asList.tap();
+  await box.fill('Shopping:\nMilk\nBread\nJam');
+  await save.tap();
+  await expect(status).toHaveText('Saved "Shopping".');
+  const elsewhere = async (name, change) => {
+    const at = `http://${server.host}:${server.port}/v1/files/inbox/${encodeURIComponent(name)}`;
+    const old = await fetch(at);
+    const headers = old.ok ? { 'If-Match': old.headers.get('etag') } : { 'If-None-Match': '*' };
+    expect((await fetch(at, { method: 'PUT', body: change(await old.text()), headers })).status).toBe(200);
+  };
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const middle = async (row) => { const { x, y, width, height } = await row.boundingBox(); return { x: x + width / 2, y: y + height / 2 }; };
+  /** A page the phone asks for, and has had time to draw. */
+  const arrives = async (name) => {
+    const read = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().endsWith(encodeURIComponent(name)));
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await (await read).finished();
+    await page.waitForTimeout(150);
+  };
+
+  await recent.first().tap();
+  const bread = page.locator('#lines li', { hasText: 'Bread' });
+  const at = await middle(bread);
+  await touch('touchStart', [at]);
+  await elsewhere('Shopping.html', (html) => html.replace('<ul>\n', '<ul>\n<li><input type="checkbox"> Eggs</li>\n'));
+  await arrives('Shopping.html');
+  expect(await middle(bread)).toEqual(at);
+  await touch('touchEnd', []);
+  await expect(page.getByRole('checkbox', { name: 'Eggs' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Bread' })).toBeChecked();
+  await expect.poll(() => lines('Shopping.html').map((l) => /checked/.test(l))).toEqual([false, false, true, false]);
+
+  // the twin: a finger that lifts without a tap, here a scroll, lets the new page in
+  await touch('touchStart', [await middle(bread)]);
+  await elsewhere('Shopping.html', (html) => html.replace('Milk', 'Oat milk'));
+  await arrives('Shopping.html');
+  await expect(page.getByRole('checkbox', { name: 'Oat milk' })).toHaveCount(0);
+  await touch('touchCancel', []);
+  await expect(page.getByRole('checkbox', { name: 'Oat milk' })).toBeVisible();
+
+  // the list of captures is held in the same way
+  await back.tap();
+  const row = recent.filter({ hasText: 'Shopping' });
+  await touch('touchStart', [await middle(row)]);
+  await elsewhere('Newer.html', () => '<title>Newer</title><p>Newer</p>');
+  await arrives('Newer.html');
+  await expect(recent).toHaveCount(1);
+  await touch('touchEnd', []);
+  await expect(page.getByRole('heading', { name: 'Shopping' })).toBeVisible();
+  await back.tap();
+  await expect(recent).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
 test('the server away from the start: the page still takes a note, and says why Recent is empty', async () => {
   const { page, box, save, status, recent } = await phone();
   await page.route('**/v1/**', (route) => route.abort());

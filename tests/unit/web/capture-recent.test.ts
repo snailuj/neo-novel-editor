@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { compose } from '../../../src/web/capture-page.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { DAY, phone, shop } from './capture-support.ts';
+import { DAY, phone, shop, tap } from './capture-support.ts';
 
 const page = (text: string, asList = true) => compose(text, asList, DAY)!.html;
 const NEW = { 'If-None-Match': '*' };
@@ -104,7 +104,7 @@ test('an answer that set out before a tick was saved does not take the tick back
   };
   const refreshing = p.desk.refresh();
   while (waiting.length === 0) await new Promise((resolve) => { setTimeout(resolve, 5); });
-  p.desk.tick('inbox/Shopping.html', 0, true);
+  tap(p.desk, 'inbox/Shopping.html', 0, true);
   await p.desk.send();
   waiting[0]();
   await refreshing;
