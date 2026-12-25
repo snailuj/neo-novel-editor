@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 
-interface Op { device: string; key?: string; made: Map<string, number> }
+interface Op { device: string; key?: string; channel?: string; made: Map<string, number> }
 const op = new AsyncLocalStorage<Op>();
 
 /** Runs `job` with `name` (the X-Neo-Device header, or the server's own work) as its device. */
@@ -12,13 +12,16 @@ export function asDevice<T>(name: string | undefined, job: () => Promise<T>): Pr
   return asOp(name, undefined, job);
 }
 
-/** asDevice for an op sent with an Idempotency-Key: the ids it makes come from the key (opId). */
-export function asOp<T>(name: string | undefined, key: string | undefined, job: () => Promise<T>): Promise<T> {
-  return op.run({ device: name ?? 'server', key, made: new Map() }, job);
+/** asDevice for an op on `channel`, sent with an Idempotency-Key or none: the ids it makes come from the key (opId). */
+export function asOp<T>(name: string | undefined, key: string | undefined, job: () => Promise<T>, channel?: string): Promise<T> {
+  return op.run({ device: name ?? 'server', key, channel, made: new Map() }, job);
 }
 
 /** The device of the op running now, or `server`. */
 export const currentDevice = (): string => op.getStore()?.device ?? 'server';
+
+/** The channel of the op running now, if it is one. */
+export const currentChannel = (): string | undefined => op.getStore()?.channel;
 
 /**
  * The next id with `prefix` for the op running now, made from its key and how many such ids
