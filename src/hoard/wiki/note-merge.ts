@@ -1,6 +1,8 @@
 // Two changes to one note, brought together: what the writer typed, and what another device
-// or the librarian wrote to the file meanwhile. Each is taken as the one stretch of the
-// file it changed; when the stretches do not meet, both are kept. Pure.
+// or the librarian wrote to the file meanwhile. Each line typed in is looked for in the file
+// as it now is; a line changed on both sides is brought together cell by cell, sentence by
+// sentence and then letter by letter. Where a place cannot be told, nothing is guessed. Pure.
+import { cells, changes, lines, places, sentences } from './note-lines.ts';
 
 interface Span { from: number; to: number; insert: string }
 
@@ -15,16 +17,79 @@ export function difference(was: string, now: string): Span | null {
   return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
 }
 
-/** Both changes made to `base`, or null when they touch the same place. */
+const PARTS = [lines, cells, sentences];
+
+/**
+ * Both changes made to `base`, or null when they touch the same place, or when the place typed
+ * in cannot be told from another like it.
+ */
 export function merge(base: string, mine: string, theirs: string): string | null {
-  const a = difference(base, mine);
-  const b = difference(base, theirs);
-  if (!a || mine === theirs) return theirs;
-  if (!b) return mine;
+  return mergeBy(0, base, mine, theirs);
+}
+
+function mergeBy(level: number, base: string, mine: string, theirs: string): string | null {
+  if (mine === theirs || base === theirs) return mine;
+  if (base === mine) return theirs;
+  const split = PARTS[level];
+  if (!split) return mergeLetters(base, mine, theirs);
+  const [was, typed, now] = [split(base), split(mine), split(theirs)];
+  const at = places(was, now);
+  const before = now.map(() => '').concat('');
+  const text = [...now];
+  for (const [from, to, start, end] of changes(was, typed)) {
+    const put = typed.slice(start, end).join('');
+    const k = from === to ? gap(at, from, now.length) : run(at.slice(from, to));
+    if (k === undefined) return null;
+    if (from === to) {
+      before[k] = put;
+      continue;
+    }
+    const [old, there] = [was.slice(from, to).join(''), now.slice(k, k + to - from).join('')];
+    const both = level === 0 && isAnotherRow(old, there) ? null : mergeBy(level + 1, old, put, there);
+    if (both === null) return null;
+    text.fill('', k, k + to - from)[k] = both;
+  }
+  return before.map((put, k) => put + (text[k] ?? '')).join('');
+}
+
+/** Where what was added before part `i` goes: between the same two parts, with nothing new between them. */
+function gap(at: Array<number | undefined>, i: number, end: number): number | undefined {
+  const left = i === 0 ? -1 : at[i - 1];
+  const right = i === at.length ? end : at[i];
+  return left !== undefined && right === left + 1 ? right : undefined;
+}
+
+/** The first of the places of parts that still follow each other. */
+function run(at: Array<number | undefined>): number | undefined {
+  const [first] = at;
+  return first !== undefined && at.every((k, n) => k === first + n) ? first : undefined;
+}
+
+/** Whether a table's row has had another put in its place: nothing is left of the first words in it. */
+function isAnotherRow(was: string, now: string): boolean {
+  if (!/^\s*<tr\b/i.test(was)) return false;
+  const words = (html: string) => split(html).filter(isWord);
+  const name = cells(was).map(words).find((cell) => cell.length) ?? [];
+  const there = new Set(words(now));
+  return name.length > 0 && !name.some((word) => there.has(word));
+}
+
+/** Each change as one stretch of letters. Null when they meet, or when either could as well stand where they would. */
+function mergeLetters(base: string, mine: string, theirs: string): string | null {
+  const a = difference(base, mine)!;
+  const b = difference(base, theirs)!;
   const [first, second] = a.from <= b.from ? [a, b] : [b, a];
   // two that touch are the same place: there is no telling which words come first
-  if (first.to >= second.from) return null;
+  if (first.to >= earliest(base, second === a ? mine : theirs, second)) return null;
   return base.slice(0, first.from) + first.insert + base.slice(first.to, second.from) + second.insert + base.slice(second.to);
+}
+
+/** The first place a change could stand and give the same text: one more "open" after "open" could be before it. */
+function earliest(was: string, now: string, { from }: Span): number {
+  const most = Math.min(was.length, now.length);
+  let tail = 0;
+  while (tail < most && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  return Math.min(from, most - tail);
 }
 
 /** The change from `base` to `sent`: in the file, out of it, or not to be told from what the file has. */
@@ -55,7 +120,7 @@ function linesHold(base: string, sent: string, file: string): boolean {
   return changed.length > 0 && changed.every((line) => (count(put, line) > count(was, line) ? count(now, line) >= count(put, line) : count(now, line) <= count(put, line)));
 }
 
-const splitLines = (html: string) => html.split(/\n|(?<=<\/(?:p|li|h[1-6])>)/).filter((line) => line.trim());
+const splitLines = (html: string) => lines(html).map((line) => line.trimEnd()).filter(Boolean);
 
 /** How often each line stands in a note, blank ones aside. A paragraph is a line though nothing breaks after it. */
 function countLines(html: string): Map<string, number> {
