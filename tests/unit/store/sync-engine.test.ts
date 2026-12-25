@@ -507,10 +507,7 @@ test('a 4xx that is not a permanent refusal keeps the edit pending and its words
 
 test('a permanent refusal keeps a copy of the local bytes in the clash folder', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
-  const a = device(t, client.url);
-  const b = device(t, client.url);
-  await a.write('Wiki/Page.html', 'a');
-  await a.sync.tick();
+  const b = device(t, client.url, { remote: { ...createRemote({ url: client.url, device: 'b' }), put: async () => ({ ok: false, status: 400, code: 'bad_path' }) } });
   await b.write('wiki/other.html', 'words of b');
   await b.sync.tick();
   const [clash] = b.sync.clashes();
