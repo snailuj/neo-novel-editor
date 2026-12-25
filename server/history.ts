@@ -106,6 +106,14 @@ export interface History {
   held(paths: readonly string[]): string[];
   /** Gives held paths back to the writer's commits: a refused edit's, once its pages are as they were. */
   release(paths: readonly string[]): Promise<void>;
+  /**
+   * Takes over a refused edit's paths that were not all put back, someone having changed one
+   * meanwhile. Holding such a page would keep what they wrote out of the history until a device
+   * saves it. Its claim says which words are the edit's, so the next commit takes those off
+   * (creditPage) and commits the rest. A file that is as HEAD has it was put back. Any other
+   * without a claim stays held: nothing tells the edit's words in it from the author's.
+   */
+  handOver(paths: readonly string[]): Promise<void>;
   /** A library file (relative to the library) as `commit` holds it; null when it lacks it. */
   show(commit: string, rel: string): Promise<string | null>;
   /**
@@ -532,6 +540,19 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       const ids = paths.flatMap((p) => refused.get(p) ?? []);
       for (const p of paths) refused.delete(p);
       await claims.drop(ids);
+    },
+    async handOver(paths) {
+      const free: string[] = [];
+      for (const p of paths) {
+        const ids = refused.get(p) ?? [];
+        if (await onDisk(p) === await show('HEAD', p)) await claims.drop(ids);
+        else if (!ids.length) continue;
+        refused.delete(p);
+        free.push(p);
+      }
+      if (!free.length) return;
+      gate.release(free, 'a refused edit could not all be put back, so the next commit takes its words off');
+      checkpoints.wrote();
     },
     show,
     async changed(from, to, under) {

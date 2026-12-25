@@ -5,10 +5,12 @@
 // before the page is written too, so a refused text is never on it: not while the check runs, nor
 // after git fails or the server stops at any point.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openOps } from '../../../server/ops.ts';
+import { asDevice, treeWriter } from '../../../server/writer.ts';
+import { asLibrarian } from '../../../src/hoard/review/edit.ts';
 import { fakeUv } from './fake-uv.ts';
 import { commits, git, LIBRARIAN, openWithHistory } from './history-support.ts';
 import { tempHoard } from './hoard.ts';
@@ -96,6 +98,69 @@ test('a page saved by hand while the check runs is not written over', async (t) 
   const was = head();
   assert.deepEqual(await edit(), { ok: false, reason: 'stale' });
   assert.deepEqual([head(), page()], [was, `${BEFORE}<p>By hand.</p>`]);
+});
+
+// Rule: a refused edit never keeps a page out of the history. Changed by hand before it could be put back,
+// the page is committed as it stands without the edit, and nobody has to save it first.
+const REFUSED_AT_ITS_COMMIT = { exit: 1, findings: [`library/${PAGE}: GC2 human span changed`], from: 2 };
+const BY_HAND = '<p>By hand.</p>';
+const EDITS = {
+  'the next checkpoint': ({ ops }: Awaited<ReturnType<typeof vault>>) => ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet'),
+  'the idle commit, which nobody asks for': async ({ lib }: Awaited<ReturnType<typeof vault>>) => { await lib.time.advance(61_000); await lib.history.drained(); },
+};
+for (const [how, commit] of Object.entries(EDITS)) {
+  test(`a page changed by hand while its refused commit is checked is in the history without the edit, by ${how}`, async (t) => {
+    const v = await vault(t);
+    const { h, fake, lib, edit, page } = v;
+    const file = path.join(h.repo, 'library', PAGE);
+    fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file, text: BY_HAND, at: 2 } });
+    await assert.rejects(edit(), /could not put/);
+    assert.equal(page(), `${AFTER}${BY_HAND}`, 'the baseline: the words typed by hand are on the page, beside the refused edit');
+    await commit(v);
+    assert.equal(page(), `${BEFORE}${BY_HAND}`, 'the line the edit replaced is back');
+    assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), page());
+    assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', `library/${PAGE}`).trim(), 'Test', 'as the writer\'s');
+    assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
+    assert.deepEqual([lib.history.gate.held(), readdirSync(path.join(h.state, 'librarian-claims'))], [[], []]);
+    assert.equal(readdirSync(path.join(h.state, 'librarian-claims-refused')).length, 1, 'the refused edit is kept');
+    fake.steer({});
+    assert.deepEqual(await edit(page(), `${AFTER}${BY_HAND}`), { ok: true }, 'the librarian may edit the page again');
+  });
+}
+
+test('the refused line itself changed by hand is the writer\'s, and is in the history', async (t) => {
+  const { h, fake, ops, edit, page } = await vault(t);
+  fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file: path.join(h.repo, 'library', PAGE), text: BY_HAND, at: 2 } });
+  await assert.rejects(edit(), /could not put/);
+  const mine = `<p data-block="b1">The quay is new, says I.</p>${BY_HAND}`;
+  writeFileSync(path.join(h.repo, 'library', PAGE), mine);
+  await ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet');
+  assert.deepEqual([page(), git(h.repo, 'show', `HEAD:library/${PAGE}`)], [mine, mine]);
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', `library/${PAGE}`).trim(), 'Test');
+});
+
+test('of a refused edit of two files, the one put back leaves no claim, and the one changed by hand is in the history without the edit', async (t) => {
+  const { h, fake, lib, ops } = await vault(t);
+  const OTHER = 'wiki/Tide.html';
+  const dir = path.join(h.repo, 'library');
+  const at = (p: string) => path.join(dir, ...p.split('/'));
+  const text = (p: string) => readFileSync(at(p), 'utf8');
+  const writer = treeWriter(dir, lib.tree);
+  await lib.tree.put(OTHER, Buffer.from(BEFORE), { ifNoneMatch: '*' });
+  await ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet');
+  fake.steer({ ...REFUSED_AT_ITS_COMMIT, from: 3, append: { file: at(PAGE), text: BY_HAND, at: 3 } });
+  await assert.rejects(asDevice('tablet', () => asLibrarian({ layer: lib.history, log: () => {} }, 'two files', {}, [PAGE, OTHER], async () => {
+    for (const p of [PAGE, OTHER]) await writer.write(at(p), AFTER, BEFORE);
+    return null;
+  }, async () => {
+    await writer.write(at(OTHER), BEFORE, AFTER);
+    throw new Error('one is changed');
+  })), /one is changed/);
+  assert.equal(fake.checks().length, 3, 'the baseline: refused at the commit');
+  assert.equal(readdirSync(path.join(h.state, 'librarian-claims')).length, 1, 'the page changed by hand alone is claimed');
+  await ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet');
+  assert.deepEqual([text(PAGE), text(OTHER)], [`${BEFORE}${BY_HAND}`, BEFORE]);
+  assert.deepEqual([lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], '']);
 });
 
 test('the author\'s commit never asks the check', async (t) => {
