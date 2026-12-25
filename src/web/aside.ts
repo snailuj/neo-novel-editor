@@ -92,13 +92,18 @@ export function createAside({ files, session, notify }: AsideOptions) {
     return false;
   }
 
-  /** A page that goes on typing into what is gone keeps one copy up to date, not one for each save. */
+  /**
+   * A page that goes on typing into what is gone keeps one copy up to date, not one for each save. Words
+   * made from others, as an old snapshot is, would take away what the writer was told is kept there.
+   */
   async function keepCopy(entry: Entry): Promise<string> {
     const words = text(entry);
     const last = entry.by === session ? copies.get(entry.path) : undefined;
-    if (last && await replace(last, words)) return last.file;
+    const goesOn = entry.kind === 'json' || (entry.base !== null && last?.sent.includes(blobId(encode(entry.base))));
+    if (last && goesOn && await replace(last, words)) return last.file;
     const file = await park(entry.path, entry.at, words);
-    if (entry.by === session) copies.set(entry.path, { file, at: blobId(encode(words)), sent: [] });
+    const at = blobId(encode(words));
+    if (entry.by === session) copies.set(entry.path, { file, at, sent: [at] });
     return file;
   }
 

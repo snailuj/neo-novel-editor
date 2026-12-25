@@ -89,6 +89,19 @@ test('a copy whose last answer was lost is still this page\'s to bring up to dat
   assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One. a b c</p>']);
 });
 
+test('words that do not go on from a copy kept of a deleted chapter get a file of their own', async (t) => {
+  const server = await shelf(t);
+  const page = open(server);
+  await page.neo.readBookMeta(BOOK);
+  await page.neo.readChapter(BOOK, 'c1');
+  await deleteBook(server);
+  await page.neo.writeChapter(BOOK, 'c1', '<p>One. a</p>', '<p>One.</p>');
+  await page.neo.writeChapter(BOOK, 'c1', '<p>One. a b</p>', '<p>One. a</p>');
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One. a b</p>']);
+  await page.neo.writeChapter(BOOK, 'c1', '<p>An old snapshot.</p>', '<p>One.</p>');
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')).sort(), ['<p>An old snapshot.</p>', '<p>One. a b</p>']);
+});
+
 test('a chapter that is new, or put back by an undo, is saved where it belongs', async (t) => {
   const server = await shelf(t);
   const page = open(server);
