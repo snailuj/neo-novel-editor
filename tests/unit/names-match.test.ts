@@ -46,6 +46,9 @@ test('each level outranks the next', () => {
   const list = rows('a r o p e', 'Tether rope', 'Europe', 'Rope walk', 'Rope');
   assert.deepEqual(found(list, 'rope'), ['Rope', 'Rope walk', 'Tether rope', 'Europe', 'a r o p e']);
   assert.deepEqual(found([...list].reverse(), 'rope'), ['Rope', 'Rope walk', 'Tether rope', 'Europe', 'a r o p e']);
+  // having opened the worse matches lately lifts none of them over a better level
+  const recent = ['a r o p e', 'Europe', 'Tether rope', 'Rope walk'].map((title) => `wiki/${title}.html`);
+  assert.deepEqual(found(list, 'rope', { recent }), ['Rope', 'Rope walk', 'Tether rope', 'Europe', 'a r o p e']);
   // every query word starting a word, in either order, beats the same letters inside one
   assert.deepEqual(found(rows('Allow waiting', 'Water, low'), 'low wa'), ['Water, low', 'Allow waiting']);
   // two query words want two words of the name
@@ -73,6 +76,11 @@ test('ranges sit on word starts and runs before scattered letters', () => {
   assert.deepEqual(marked(rows('Swan water'), 'wa'), ['Swan [wa]ter']);
   assert.deepEqual(marked(rows('Watergate'), 'ate'), ['W[ate]rgate']);
   assert.deepEqual(marked(rows('Low water'), 'lowwat'), ['[Low] [wat]er']);
+  // a space in the query parts its words and is no letter to find
+  assert.deepEqual(marked(rows('Lowwater'), 'low wat'), ['[Lowwat]er']);
+  assert.deepEqual(marked(rows('Bat tower'), 'bt'), ['[B]at [t]ower']);
+  // a run of letters beats the same letters scattered before it
+  assert.deepEqual(marked(rows('Faxby Oxyden key'), 'xyk'), ['Faxby O[xy]den [k]ey']);
   // the s after an apostrophe starts no word, so a name with a word in s comes first
   assert.deepEqual(marked(rows("Tom's", 'Old sail'), 's'), ['Old [s]ail', "Tom'[s]"]);
 });
