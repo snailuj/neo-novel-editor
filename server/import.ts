@@ -74,7 +74,7 @@ export function serverImport(o: {
   library: string;
   writer: LibraryWriter;
   history: Pick<History, 'head' | 'commit' | 'keepOut'>;
-  tree: Pick<Tree, 'exclusive' | 'version'>;
+  tree: Pick<Tree, 'exclusive' | 'standing'>;
   pages: Pick<PageStore, 'announce' | 'list'>;
   marks: PageMarks;
   ripple: Pick<Ripple, 'watch'>;
@@ -83,8 +83,8 @@ export function serverImport(o: {
   log: Log;
 }): ServerImport {
   // The files the running import wrote, with the version each write left, so its commits
-  // hold those alone, and only while the tree still holds that version: a device's write that
-  // lands mid-import, on any file, waits for the next commit, as the author's. Imports run one
+  // hold those alone, and only while the disk still holds that version: a write by anything
+  // else that lands mid-import, on any file, waits for the next commit, as the author's. Imports run one
   // at a time (the jobs refuse a second), so one pair of records serves. Ripple's cursor is
   // the librarian's, so it waits for the librarian's commit.
   let wrote: { pages: Map<string, string | null>; ripple: Map<string, string | null> } | null = null;
@@ -98,10 +98,11 @@ export function serverImport(o: {
     commit: async (part) => {
       const reason = part === 'author' ? 'import-author' : 'import';
       const writes = wrote ? [...wrote.pages, ...(part === 'author' ? [] : wrote.ripple)] : [];
-      const paths = writes.filter(([p, version]) => o.tree.version(p) === version).map(([p]) => p);
-      if (paths.length < writes.length) o.log('info', 'wiki.import: files a device wrote over mid-import wait for the author\'s next commit', { paths: writes.filter(([p]) => !paths.includes(p)).map(([p]) => p) });
-      if (!paths.length) return;
-      await o.tree.exclusive(() => o.history.commit(reason, { who: whoFor(reason), paths, device: deviceName(currentDevice()) }));
+      await o.tree.exclusive(async () => {
+        const paths = await o.tree.standing(writes);
+        if (paths.length < writes.length) o.log('info', 'wiki.import: files changed mid-import wait for the author\'s next commit', { paths: writes.filter(([p]) => !paths.includes(p)).map(([p]) => p) });
+        if (paths.length) await o.history.commit(reason, { who: whoFor(reason), paths, device: deviceName(currentDevice()) });
+      });
     },
     writer: o.writer,
     log: o.log,

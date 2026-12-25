@@ -105,7 +105,8 @@ test('move carries the pin to the new path and repoints what named the old one',
 
 test('repair rewrites this checkout\'s absolute dests with --apply, and only then', (t) => {
   const { root, write, run, manifest, records } = vault(t);
-  const line = (dest: string) => `{"dest": "${dest}", "method": "rename", "reason": "caf\\u00e9"}\n`;
+  // a Windows root holds backslashes, so the dest is escaped as JSON; the rest is spelled as the librarian writes it
+  const line = (dest: string) => `{"dest": ${JSON.stringify(dest)}, "method": "rename", "reason": "caf\\u00e9"}\n`;
   const before = line(`${root}/lore/Tides.html`) + line('/elsewhere/x.html');
   write('_meta/MANIFEST.jsonl', before);
   const report = run('repair');

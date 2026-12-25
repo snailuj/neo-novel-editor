@@ -90,6 +90,7 @@ test('a test run is cut off from the developer\'s system', async () => {
         outsideWrite: writeOutside(),
         pluginDirs: process.env.NEO_PLUGIN_DIRS ?? null,
         neoVariables: Object.keys(process.env).filter((key) => key.toUpperCase().startsWith('NEO_')).sort(),
+        server: process.env.NEO_SERVER,
         variables: Object.fromEntries(variables.map((name) => [name, process.env[name] ?? null])),
         paths: Object.fromEntries(names.map((name) => [name, app.getPath(name)])),
         unstubbedShell: unstubbed(shell),
@@ -114,7 +115,8 @@ test('a test run is cut off from the developer\'s system', async () => {
     expect.soft(seen.forkRefused).toMatch(/disabled in tests/);
     // the write guard: nothing outside the profile can be written
     expect.soft(seen.outsideWrite).toBe('TEST_WRITE_OUTSIDE_PROFILE');
-    expect.soft(seen.neoVariables).toEqual(['NEO_TEST_PROFILE', 'NEO_TEST_VISIBLE']);
+    expect.soft(seen.neoVariables).toEqual(['NEO_SERVER', 'NEO_TEST_PROFILE', 'NEO_TEST_VISIBLE']);
+    expect.soft(seen.server).toBe('http://127.0.0.1:9'); // the discard port: no hoard server is reached
     const allStubs = (list) => Object.fromEntries(list.map((name) => [name, 'stub']));
     expect.soft(seen.shell).toEqual(allStubs(SHELL));
     expect.soft(seen.dialog).toEqual(allStubs(DIALOG));
