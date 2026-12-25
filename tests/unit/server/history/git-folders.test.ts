@@ -128,6 +128,26 @@ test('a commit of named paths takes those of a list and no others', async (t) =>
   for (const line of [...left, 'A  inbox/a.html']) assert.ok(status().includes(line), line);
 });
 
+test('a commit of named paths takes a tracked one the clone\'s ignore file names, and leaves out what git or the history ignores, one named or many', async (t) => {
+  const { top, run, save, taken } = listed(t);
+  seedVault(top);
+  await save();
+  write(top, '.gitignore', 'lore/\n');
+  run('add', '.gitignore');
+  run('commit', '-q', '-m', 'ignore');
+  const change = (text: string) => { for (const p of ['lore/b.html', 'lore/new.html', 'inbox/x.tmp', 'inbox/a.html']) write(top, p, text); };
+  change('one');
+  assert.equal(await save({ paths: ['lore/new.html'] }), null);
+  assert.equal(await save({ paths: ['inbox/x.tmp'] }), null);
+  assert.equal((await save({ paths: ['lore/b.html'] }))?.files, 1);
+  assert.deepEqual(taken(), ['M lore/b.html']);
+  change('two');
+  assert.equal((await save({ paths: ['lore/b.html', 'lore/new.html'] }))?.files, 1);
+  assert.deepEqual(taken(), ['M lore/b.html']);
+  assert.equal((await save({ paths: ['inbox/x.tmp', 'inbox/a.html'] }))?.files, 1);
+  assert.deepEqual(taken(), ['M inbox/a.html']);
+});
+
 test('during a merge of the clone a commit of a list is refused and nothing is staged', async (t) => {
   const { top, run, save, status } = listed(t);
   run('checkout', '-q', '-b', 'away');

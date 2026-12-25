@@ -154,8 +154,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
   const excludes = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
-  const named = options.paths?.map((p) => literalSpec(repo, p));
-  const only = named ? { all: named, add: [['-A', named] as const] } : await commitSpecs(git, repo, excludes);
+  const only = await commitSpecs(git, repo, excludes, options.paths);
   if (!only.all.length) return null;
   const scope = ['--', ...only.all, ...excludes];
   for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...specs, ...excludes]);

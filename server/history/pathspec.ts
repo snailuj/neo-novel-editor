@@ -107,18 +107,23 @@ export interface CommitSpecs {
 }
 
 /**
- * The whole library for a commit. `git add` and `git commit` fail on a pathspec that matches
- * nothing, so a list is narrowed to the names git has something under: in the work tree,
- * the index, or HEAD alone (a deletion staged already, which no add may name). Tracked
- * files are added with -u, since -A refuses a name the clone's ignore file also holds.
- * No name at all means nothing to commit: excludes alone would take the whole repository.
+ * The whole library for a commit, or `paths` of it. `git add` and `git commit` fail on a
+ * pathspec that matches nothing, so a list or paths are narrowed to what git has something
+ * under: in the work tree, the index, or HEAD alone (a deletion staged already, which no add
+ * may name). Tracked files are added with -u, since -A refuses a name the clone's ignore
+ * file also holds; a file that is ignored and not tracked is in none of the three. No name
+ * at all means nothing to commit: excludes alone would take the whole repository.
  */
-export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[]): Promise<CommitSpecs> {
-  if (!repo.folders) return { all: wholeSpecs(repo), add: [['-A', wholeSpecs(repo)]] };
+export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[]): Promise<CommitSpecs> {
+  const asked = paths?.map((p) => literalSpec(repo, p)) ?? wholeSpecs(repo);
+  if (!asked.length) return { all: [], add: [] };
+  if (!repo.folders && !paths) return { all: asked, add: [['-A', asked]] };
+  // ls-files drops the folder its pathspecs share from each of them, and so misreads the
+  // excludes; a name at the top, one git never has a file under, leaves nothing shared
   const under = async (...command: string[]) => {
-    const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...wholeSpecs(repo), ...excludes]);
-    // the first segment of each file: the listed folder or file it is under
-    return [...new Set(libraryNames(repo, stdout.split('\0').filter(Boolean)).map((name) => literalSpec(repo, name.replace(/\/.*/s, '/'))))];
+    const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...asked, ':(top,literal).git', ...excludes]);
+    // of a list, the first segment of each file: the listed folder or file it is under
+    return [...new Set(libraryNames(repo, stdout.split('\0').filter(Boolean)).map((name) => literalSpec(repo, paths ? name : name.replace(/\/.*/s, '/'))))];
   };
   const tracked = await under('ls-files', '--full-name', '--cached');
   const untracked = await under('ls-files', '--full-name', '--others', '--exclude-standard');

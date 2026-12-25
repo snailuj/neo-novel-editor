@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { listFolders } from '../../../server/folders.ts';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
 import { RECORD } from '../../../src/librarian/blame-text.ts';
 import { commits, git, LIBRARIAN, NEW, openWithHistory } from './history-support.ts';
@@ -47,6 +48,41 @@ test('a librarian edit commits the pending writing as the author, then only its 
   assert.equal(await lib.history.head(), edit.sha);
   assert.equal(git(h.repo, 'status', '--porcelain', '--', 'library/').trim(), '');
 });
+
+for (const [mode, prefix] of [['one library folder', 'library/'], ['a list of names', '']] as const) {
+  test(`on ${mode}, a librarian edit of a tracked page the clone's .gitignore names is committed as the librarian's, alone, and what is ignored and untracked is left on disk`, async (t) => {
+    const h = tempHoard(t, prefix.slice(0, -1));
+    const at = (rel: string) => path.join(h.repo, prefix, ...rel.split('/'));
+    const put = (rel: string, text: string) => { mkdirSync(path.dirname(at(rel)), { recursive: true }); writeFileSync(at(rel), text); };
+    put('lore/Tide.html', '<p data-block="a">slow</p>');
+    put('lore/Old.html', '<p data-block="a">old</p>');
+    git(h.repo, 'add', '-A');
+    writeFileSync(path.join(h.repo, '.gitignore'), 'lore/\n.neo/\n');
+    git(h.repo, 'add', '.gitignore');
+    git(h.repo, 'commit', '-q', '-m', 'seed');
+    const lib = await openWithHistory(t, h, prefix ? {} : { folders: listFolders(['lore', 'inbox']) });
+    const writer = treeWriter(path.join(h.repo, prefix), lib.tree);
+    await lib.tree.put('inbox/dev.html', Buffer.from('<p>pending</p>'), { ...NEW, device: 'laptop' });
+
+    // a page changed, one deleted, one new beside them, and a sidecar
+    const paths = ['lore/Tide.html', 'lore/Old.html', 'lore/New.html', '.neo/pages/lore/Tide.html.json', 'inbox/Made.html'];
+    const paired = await lib.history.around(paths, async () => {
+      await writer.write(at('lore/Tide.html'), '<p data-block="a">fast</p>', '<p data-block="a">slow</p>');
+      await writer.remove(at('lore/Old.html'), '<p data-block="a">old</p>');
+      for (const p of paths.slice(2)) await writer.write(at(p), p.endsWith('.json') ? '{}' : '<p>new</p>');
+    });
+    const [edit, before] = commits(h.repo);
+    assert.deepEqual([edit.sha, before.sha], [paired.after, paired.before]);
+    assert.deepEqual([before.files, edit.files], [[`${prefix}inbox/dev.html`], [`${prefix}inbox/Made.html`, `${prefix}lore/Old.html`, `${prefix}lore/Tide.html`]]);
+    assert.equal(git(h.repo, 'log', '-2', '--format=%an').trim(), `${LIBRARIAN.name}\nTest`);
+    assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
+    assert.equal(git(h.repo, 'status', '--porcelain', '--ignored').includes(`${prefix}lore/New.html`), true, 'saved, and still ignored');
+    // an edit of ignored files alone has nothing git may take, and that is no failure
+    const none = await lib.history.around(['lore/New.html'], () => writer.write(at('lore/New.html'), '<p>newer</p>', '<p>new</p>'));
+    assert.equal(none.after, null);
+    assert.equal(commits(h.repo).length, 3);
+  });
+}
 
 test('an edit that wrote nothing makes no second commit', async (t) => {
   const { h, lib } = await seeded(t);
