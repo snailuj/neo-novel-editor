@@ -403,6 +403,7 @@ test('a pull blocked by changed tracked files names each in its own bucket: an i
   const outside = bucket(/files the server does not commit/);
   assert.match(held, /librarian edit the gate refused/);
   assert.match(held, /fixed and committed or reverted/);
+  assert.match(held, /cannot be read, or has a pipe, a folder or a link in its place/);
   const named = { 'library/wiki/old.bak': untrack, 'library/wiki/shared.html': held, 'README.md': outside };
   for (const [file, home] of Object.entries(named)) {
     for (const part of parts) assert.equal(part.includes(file), part === home, `${file} is named only in its own bucket: ${part}`);

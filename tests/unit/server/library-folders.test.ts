@@ -88,6 +88,23 @@ test('a pull that brings links to an unserved page, a new one and one in a serve
   for (const at of ['inbox/link.html', 'lore/b.html', 'inbox/folder/secret.html']) assert.equal((await client.get(at)).json.code, 'not_served', at);
 });
 
+test('a tracked page with a pipe in its place stops the pull and the push, and the state names it, until it is a file again', { skip: process.platform === 'win32' }, async (t) => {
+  const h = syncVault(t);
+  const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  rmSync(path.join(h.repo, 'lore/b.html'));
+  execFileSync('mkfifo', [path.join(h.repo, 'lore/b.html')]);
+  await l.sync.runOnce();
+  const told = async () => ((await l.tree.state()).history as { sync: { state: string; message: string } }).sync;
+  const { state, message } = await told();
+  assert.equal(state, 'error');
+  assert.match(message, /has a pipe, a folder or a link in its place, must be a file the server can read again\): lore\/b\.html$/);
+  rmSync(path.join(h.repo, 'lore/b.html'));
+  write(h.repo, 'lore/b.html', '<p>again</p>');
+  await l.sync.runOnce();
+  assert.equal((await told()).state, 'ok');
+});
+
 test('a blocked pull of a served vault says which changed files are unserved, ignored and held back, each with its own cure', async (t) => {
   const h = syncVault(t);
   const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });

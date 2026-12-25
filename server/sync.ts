@@ -95,7 +95,8 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   /**
    * Tracked files with changes the history did not commit, which `pull --rebase` refuses
    * over: outside the library, inside it and matching the ignore patterns, or inside it and
-   * held back for another reason (the gate refused a librarian edit). They are the person's
+   * held back for another reason (the gate refused a librarian edit, or the file cannot be read, or something else has its
+   * place). They are the person's
    * to deal with, so they are named and never touched.
    */
   async function blockers(): Promise<{ outside: string[]; ignored: string[]; held: string[] }> {
@@ -119,7 +120,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${list(outside)}`);
     // Committing an ignored file by hand would only block its next change, so the cure is to stop tracking it.
     if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
-    if (held.length) why.push(`library files are held back from history, for example a librarian edit the gate refused, so it cannot pull until each edit is fixed and committed or reverted: ${list(held)}`);
+    if (held.length) why.push(`library files are held back from history, so it cannot pull until each is put right (a librarian edit the gate refused must be fixed and committed or reverted, and a file that cannot be read, or has a pipe, a folder or a link in its place, must be a file the server can read again): ${list(held)}`);
     return why.join('; ');
   }
 
