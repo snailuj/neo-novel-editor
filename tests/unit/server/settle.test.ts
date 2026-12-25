@@ -8,7 +8,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { toRepo } from '../../../server/history/pathspec.ts';
 import { createGit, GitError } from '../../../server/history/runner.ts';
+import { newLine } from '../../../server/history/vault-log.ts';
 import { copyPath, settle } from '../../../server/settle.ts';
+import { treeWriter } from '../../../server/writer.ts';
 import { git, LIBRARIAN, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 
@@ -463,6 +465,35 @@ test('two sides that changed different files, or different lines of one, merge w
   assert.equal(onDisk(h, 'notes/a.html'), LINES.replace('two', 'two, server').replace('eight', 'eight, laptop'));
   assert.deepEqual([onDisk(h, 'notes/mine.html'), onDisk(h, 'notes/theirs.html')], ['mine', 'theirs']);
   assert.deepEqual([copies(h), settledLines(l)], [[], []]);
+});
+
+test('librarian edits on two machines in the same second never stop the sync over hoard\'s log, nor does a laptop that folds the lines into LOG.md', async (t) => {
+  const h = syncHoard(t);
+  const FOLDER_OF_LINES = '_meta/log.d';
+  const linesOf = (repo: string, ref: string) => git(repo, 'ls-tree', '-r', '--name-only', ref, FOLDER_OF_LINES).split('\n').filter(Boolean);
+  seed(h, { '_meta/LOG.md': '# Log\n', 'library/notes/a.html': LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  const writer = treeWriter(path.join(h.repo, 'library'), l.tree);
+  const every: string[] = [];
+  let folded = '# Log\n';
+  for (const round of [1, 2, 3]) {
+    const before = linesOf(h.repo, 'HEAD');
+    await l.history.around(['notes/a.html'], () => writer.write(lib(h, 'notes/a.html'), LINES.replace('two', `two, librarian ${round}`)));
+    const [mine] = linesOf(h.repo, 'HEAD').filter((p) => !before.includes(p));
+    assert.ok(mine, 'the baseline: the server wrote a line');
+    const [, day, h2, m2, s2] = /(\d{4}-\d\d-\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(mine)!;
+    const theirs = newLine({ operation: 'edit', text: 'Edited on the laptop.' }, ['library/notes/a.html'], new Date(`${day}T${h2}:${m2}:${s2}Z`));
+    const fold = Object.fromEntries(before.map((p) => [p, null]));
+    folded += before.map((p) => git(h.repo, 'show', `HEAD:${p}`)).join('');
+    pushFrom(h.other, { ...fold, '_meta/LOG.md': folded, [theirs.rel]: theirs.text }, `laptop ${round}`);
+    const status = await l.sync.runOnce();
+    assert.deepEqual([status.state, status.message], ['ok', 'in sync with the remote']);
+    assertWhole(h);
+    every.push(mine, theirs.rel);
+    assert.deepEqual(linesOf(h.repo, 'HEAD').sort(), [mine, theirs.rel].sort(), 'both lines are there, and the folded ones are gone');
+    assert.equal(readFileSync(path.join(h.repo, '_meta/LOG.md'), 'utf8'), folded);
+  }
+  assert.equal(new Set(every).size, 6);
 });
 
 /** Makes every push fail while the returned function has not been called. */

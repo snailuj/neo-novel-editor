@@ -718,6 +718,41 @@ test('a library folder moved away while the cycle fetches is not made again by t
   assert.deepEqual(raised(l, seq), ['wiki/theirs.html']);
 });
 
+for (const [when, during] of [['after the scan and before the hold', (l: Lib, edit: () => void) => {
+  const { differing } = l.tree;
+  l.tree.differing = async () => { const found = await differing(); l.tree.differing = differing; edit(); return found; };
+}], ['after the commit and before the pull', whenFetching]] as const) {
+  test(`a page edited by hand ${when} keeps its words, reaches the clients and the remote, and loses the laptop none, whether or not the pull changes it`, async (t) => {
+    const h = syncHoard(t);
+    pushFrom(h.other, { 'library/wiki/quiet.html': 'quiet' });
+    git(h.repo, 'pull', '-q', 'origin', 'main');
+    const l = await openWithHistory(t, h, SYNC);
+    pushFrom(h.other, { 'library/wiki/shared.html': 'shared, laptop' });
+    const seq = l.tree.currentSeq();
+    let edits = 0;
+    during(l, () => {
+      edits += 1;
+      writeFileSync(lib(h, 'wiki/shared.html'), 'shared, by hand');
+      writeFileSync(lib(h, 'wiki/quiet.html'), 'quiet, by hand');
+      writeFileSync(lib(h, 'wiki/new.html'), 'new, by hand');
+    });
+    await l.sync.runOnce();
+    assert.equal(edits, 1);
+    const byHand = { shared: 'shared, by hand', quiet: 'quiet, by hand', new: 'new, by hand' };
+    for (const [name, text] of Object.entries(byHand)) assert.equal(readFileSync(lib(h, `wiki/${name}.html`), 'utf8'), text, 'the first cycle leaves the words');
+    assert.equal((await l.sync.runOnce()).state, 'ok');
+    const told = l.tree.changes(seq, 500).changes;
+    for (const [name, text] of Object.entries(byHand)) {
+      assert.equal(git(h.remote, 'show', `main:library/wiki/${name}.html`), text);
+      assert.equal(told.find((c) => c.path === `wiki/${name}.html`)?.version, await l.tree.hash(Buffer.from(text)), name);
+    }
+    const copies = git(h.remote, 'ls-tree', '-r', '--name-only', 'main', 'library/Conflicts').trim().split('\n');
+    assert.equal(copies.length, 1);
+    assert.equal(git(h.remote, 'show', `main:${copies[0]}`), 'shared, laptop');
+    assert.equal(git(h.repo, 'status', '--porcelain'), '');
+  });
+}
+
 test('an outside edit made while the server opens, after the tree read the disk and before the first commit, is raised at the first cycle, in a clone with no commit yet too', async (t) => {
   for (const born of [true, false]) {
     const h = syncHoard(t);

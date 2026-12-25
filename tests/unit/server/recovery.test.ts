@@ -323,6 +323,7 @@ test('files that cannot be put back hold every read, write and commit until a cy
   const repair = stopPartWay(h, l);
   const half = l.history.git.run;
   l.history.git.run = (cwd, args, options) => (args[0] === 'checkout-index' ? Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'the file is locked' })) : half(cwd, args, options));
+  const [seq, last] = [l.tree.currentSeq(), l.history.lastCommit()];
   const status = await l.sync.runOnce();
   assert.equal(status.state, 'rebase_in_progress');
   assert.match(status.message, /the file is locked/);
@@ -333,6 +334,7 @@ test('files that cannot be put back hold every read, write and commit until a cy
   await assert.rejects(l.tree.exclusive(() => l.history.commit('idle')), /not committed until it is undone/);
   longAgo(h); // or each cycle would first wait to see that no git is left
   assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'and still does at the next cycle');
+  assert.deepEqual([l.tree.currentSeq(), l.history.lastCommit()], [seq, last], 'nothing half written is raised or committed');
   assert.equal(git(h.repo, 'rev-parse', 'HEAD').trim(), from);
   repair();
   assert.equal((await l.sync.runOnce()).state, 'ok');
