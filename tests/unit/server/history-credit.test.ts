@@ -98,11 +98,11 @@ test('a device\'s save that joins the edit before its commit takes only its own 
   const s = await served(t, h);
   const real = s.lib.tree.put.bind(s.lib.tree);
   let joined = false;
-  s.lib.tree.put = async (name, bytes, pre) => {
+  s.lib.tree.put = (async (name: string, bytes: Buffer, pre: Parameters<typeof real>[2]) => {
     const done = await real(name, bytes, pre);
     if (name === PAGE && !joined) { joined = true; await s.put(EDITED + typed('d', 'Typed since.')); }
     return done;
-  };
+  }) as typeof real;
   await s.edit();
   assert.deepEqual(made(h), [], 'the baseline: the librarian\'s commit was not made');
   await s.checkpoint();
