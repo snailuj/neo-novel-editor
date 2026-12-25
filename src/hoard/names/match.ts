@@ -85,8 +85,8 @@ function namesOf(row: NameRow): Name[] {
   return names;
 }
 
-/** Where a name is taken to begin: past a leading the, a or an, unless the query begins with that word. */
-const beginning = (name: Name, q: Query) => (`${q.text} `.startsWith(name.text.slice(0, name.main)) ? 0 : name.main);
+/** Where a name is taken to begin for this query: at its first letter, or past a leading the, a or an. */
+const beginning = (name: Name, q: Query) => (name.text.startsWith(q.text) ? 0 : name.main);
 
 /** Where each query word starts a word of its own, no letter in two of them, or null when one finds none. */
 function wordSpans(name: Name, words: readonly string[]): [number, number][] | null {

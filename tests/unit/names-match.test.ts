@@ -180,6 +180,8 @@ test('a leading the, a or an is passed over, unless the query begins with it', (
   assert.deepEqual(marked(list, 'lighthouse'), ['An  [Lighthouse]', '[Lighthouse] glass', 'The [lighthouse] keeper', 'Old [lighthouse]']);
   assert.deepEqual(marked(rows('Bell', 'The Bell', 'Bell rope'), 'the bell'), ['[The Bell]']);
   assert.deepEqual(marked(rows('Over the sea', 'The sea', 'Theatre'), 'the'), ['[The] sea', '[The]atre', 'Over [the] sea']);
+  // typing the article keeps the row in its place at every letter
+  for (const typed of ['t', 'th', 'the', 'the ', 'the s']) assert.equal(found(rows('Over the sea', 'The sea'), typed)[0], 'The sea', typed);
   assert.deepEqual(marked(rows('A rope', 'Anchor'), 'a'), ['[A] rope', '[A]nchor']);
   // no more than the one word goes, and never the whole name
   assert.deepEqual(found(rows('The', 'The A road'), 'road'), ['The A road']);
