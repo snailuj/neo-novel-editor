@@ -165,6 +165,18 @@ test('what the server changed, added and deleted while a name was off the list m
   assert.deepEqual(a.sync.pending(), []);
 });
 
+// Rule: only the deletes from before the server started again are unknown to it.
+test('a file deleted on the server after it started again goes here too, also one of a name deleted there before', async (t) => {
+  const { a, server, other } = await setup(t, LORE);
+  await other('lore/a.html', 'one'); await other('lore/a.html', null); await other('lore/b.html', 'b');
+  await server.restart(NO_LORE); await server.restart(LORE);
+  await other('lore/a.html', 'two'); await ticks(1, a);
+  assert.deepEqual(a.files(), { 'lore/a.html': 'two', 'lore/b.html': 'b' });
+  await other('lore/a.html', null); await ticks(1, a);
+  assert.deepEqual(a.files(), { 'lore/b.html': 'b' });
+  calm(a);
+});
+
 // Rule: a file taken away here while its name was off the list was taken away on this device only.
 test('a file deleted here while its name was off the list comes back from the server, which keeps it', async (t) => {
   for (const crash of [false, true]) {

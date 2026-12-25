@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
-import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Change, type Remote } from '../../../src/store/sync/remote.ts';
 
 interface Cleanup { after(fn: () => void | Promise<void>): void }
 
@@ -106,13 +106,17 @@ export function lister(url: string, first?: unknown): Lister {
   const real = createRemote({ url, device: 'fixture', timeoutMs: 5000 });
   let folders = first;
   let starts = 0;
-  let gone = new Set<string>(); // deletes a new index does not know of
+  // deletes from before the new index, which does not know of them, and where it began
+  let gone = new Set<string>();
+  let began = 0;
   let due: { left: number; folders: unknown } | null = null;
   const asked: string[] = [];
   const serves = (p: string) => !Array.isArray(folders) || (folders as string[]).some((f) => (f.endsWith('*/') ? p.includes('/') && p.startsWith(f.slice(0, -2)) : f.endsWith('/') ? p.startsWith(f) : p === f));
   const restart = async (next: unknown) => {
     folders = next; starts += 1; due = null;
-    gone = new Set((await real.changes(0, 5000)).changes.filter((c) => c.version === null).map((c) => c.path));
+    const page = await real.changes(0, 5000);
+    gone = new Set(page.changes.filter((c) => c.version === null).map((c) => c.path));
+    began = page.seq;
   };
   const refused: string[] = [];
   const arrive = async (method?: string, p = '') => {
@@ -131,7 +135,9 @@ export function lister(url: string, first?: unknown): Lister {
       async changes(since, limit) {
         await arrive();
         const page = await real.changes(since, limit);
-        return { ...page, epoch: `${page.epoch}.${starts}`, changes: page.changes.filter((c) => serves(c.path) && !(c.version === null && gone.has(c.path))) };
+        const later = new Set((await real.changes(began, 5000)).changes.map((c) => c.path));
+        const unknown = (c: Change) => c.version === null && gone.has(c.path) && !later.has(c.path);
+        return { ...page, epoch: `${page.epoch}.${starts}`, changes: page.changes.filter((c) => serves(c.path) && !unknown(c)) };
       },
       async get(p) { await arrive('GET', p); if (!serves(p)) throw new SyncOffline(`GET ${p}: 403`); return real.get(p); },
       async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) ? real.put(p, bytes, base, key) : notServed; },
