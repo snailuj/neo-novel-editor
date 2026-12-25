@@ -77,4 +77,7 @@ test('at picks the shown words out of the sentence wherever they sit', () => {
   assert.equal(note.links[0]!.sentence, 'Go past St. Bride. Light at dusk.');
   assert.equal(note.links[1]!.sentence, 'The gull waits.');
   assert.equal(note.links[3]!.sentence, 'Rope', 'a table cell is a block of its own');
+  // white space inside a link is not part of its words
+  const spaced = readNote('wiki/Route.html', '<p>Past the<a href="Gull.html"> gull </a>rock.</p>').links[0]!;
+  assert.deepEqual([spaced.shown, spaced.sentence, spaced.at], ['gull', 'Past the gull rock.', [9, 13]]);
 });
