@@ -156,3 +156,107 @@ test('after the server rebuilds its index nothing remembered from the old one su
   assert.deepEqual(files.list(''), ['book-x/kept.html']);
   assert.equal(dec(await files.read('book-x/kept.html')), 'as it is now');
 });
+
+/** A server whose index can be rebuilt under the page: the next requests go to another one, which counts from its own start. */
+async function rebuildable(t: Parameters<typeof testServer>[0]) {
+  const [before, rebuilt] = [await testServer(t), await testServer(t)];
+  let now = before;
+  let left = Infinity;
+  const network = net();
+  const fetcher: typeof fetch = async (input, init) => {
+    if (String(input).includes('/v1/changes') && left-- <= 0) throw new TypeError('cut');
+    return network.fetch(String(input).replace(before.url, now.url), init);
+  };
+  const files = createServerFiles({ url: before.url, device: 'phone', fetch: fetcher, pageSize: 2 });
+  return { before, rebuilt, files, network, rebuild() { now = rebuilt; }, cutAfter(looks: number) { left = looks; }, mend() { left = Infinity; } };
+}
+
+test('a look cut short while the server\'s index is being read again leaves the page every file it knew', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { before, rebuilt, files, rebuild, cutAfter, mend } = await rebuildable(t);
+  const names = ['a', 'b', 'c', 'd', 'e'].map((n) => `book-x/${n}.html`);
+  for (const name of names) { await before.put(name, name); await rebuilt.put(name, name); }
+  await rebuilt.remove('book-x/e.html');
+  await files.refresh();
+  rebuild();
+  for (const looks of [1, 2]) {
+    cutAfter(looks);
+    await assert.rejects(files.refresh(), { name: 'SyncOffline' });
+    await files.fetch(names[0]!); // something else gets through, so the page is online
+    assert.equal(files.online, true);
+    assert.deepEqual(files.list('').sort(), names, `cut after ${looks}`);
+  }
+  mend();
+  await files.refresh();
+  assert.deepEqual(files.list('').sort(), names.slice(0, 4));
+});
+
+test('what a save was answered stands at once when the server has begun to count again, and later changes still arrive', async (t) => {
+  const { before, rebuilt, files, rebuild } = await rebuildable(t);
+  for (let i = 0; i < 20; i++) await before.put('busy.txt', `${i}`);
+  await before.put('a.txt', 'one');
+  await rebuilt.put('a.txt', 'one');
+  await files.refresh();
+  const at = files.version('a.txt');
+  rebuild();
+  assert.ok((await files.write('a.txt', enc('two'), at)).ok);
+  assert.equal(dec(await files.read('a.txt')), 'two');
+  await files.refresh();
+  assert.equal(dec(await files.read('a.txt')), 'two');
+  await rebuilt.put('a.txt', 'three');
+  await files.refresh();
+  assert.equal(dec(await files.read('a.txt')), 'three');
+});
+
+test('a save that lands while the new index is being read is in it', async (t) => {
+  const { before, rebuilt, files, network, rebuild } = await rebuildable(t);
+  for (const name of ['a', 'b', 'c', 'd']) { await before.put(`${name}.txt`, name); await rebuilt.put(`${name}.txt`, name); }
+  await files.refresh();
+  const at = files.version('a.txt');
+  rebuild();
+  let looks = 0;
+  // after the page of the new index that names a.txt has been read
+  network.before((_, path) => path === '/v1/changes' && ++looks === 3, async () => { assert.ok((await files.write('a.txt', enc('mine'), at)).ok); });
+  await files.refresh();
+  assert.equal(looks, 3);
+  assert.equal(dec(await files.read('a.txt')), 'mine');
+});
+
+test('a long save has the time a slow line needs, and one that runs out of it is not the server gone', async (t) => {
+  const server = await testServer(t);
+  const slowly = (bytesPerSecond: number): typeof fetch => async (input, init) => {
+    const size = (init?.body as Uint8Array | undefined)?.byteLength ?? 0;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, (size / bytesPerSecond) * 1000);
+      init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal!.reason as Error); });
+    });
+    return fetch(input, init);
+  };
+  const line = (rate: number) => createServerFiles({ url: server.url, device: 'phone', fetch: slowly(rate), timeoutMs: 100 });
+  const long = enc('w'.repeat(20_000));
+  assert.ok((await line(40_000).write('a.txt', long, null)).ok, 'half a second, on a line of 40 KB a second');
+  const crawling = line(1_000);
+  await assert.rejects(crawling.write('b.txt', long, null), { name: 'SyncOffline' });
+  assert.equal(await crawling.answers(), true);
+  assert.equal(crawling.online, true);
+});
+
+test('a file that is not the version the server names is asked for once more after a new look, then given up on', async (t) => {
+  const server = await testServer(t);
+  await server.put('a.txt', 'words');
+  await server.put('b.txt', 'others');
+  const network = net();
+  let wrong = 0;
+  const files = createServerFiles({ url: server.url, device: 'phone', fetch: async (input, init) => {
+    const res = await network.fetch(input, init);
+    return String(input).endsWith('/a.txt') && wrong-- > 0 ? new Response('edited by hand', { headers: { etag: res.headers.get('etag')! } }) : res;
+  } });
+  await files.refresh();
+  wrong = 1;
+  assert.equal(dec(await files.fetch('a.txt')), 'words');
+  wrong = 2;
+  network.seen.length = 0;
+  await assert.rejects(files.fetch('a.txt'), /not the bytes of the version/);
+  assert.deepEqual(network.seen, ['GET /v1/files/a.txt', 'GET /v1/changes', 'GET /v1/files/a.txt']);
+  assert.equal(dec(await files.fetch('b.txt')), 'others');
+});

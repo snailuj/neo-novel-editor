@@ -12,6 +12,7 @@ export interface FilesOptions {
   url: string;
   device: string;
   fetch?: typeof fetch;
+  /** For a small request; a long body is given the time a slow line needs. */
   timeoutMs?: number;
   cacheBytes?: number;
   pageSize?: number;
@@ -21,6 +22,8 @@ export interface FilesOptions {
 
 export interface ServerFiles {
   readonly online: boolean;
+  /** Whether the server answers a small request now. */
+  answers(): Promise<boolean>;
   /** Brings the index up to date; callers at the same moment share one. */
   refresh(): Promise<void>;
   /** As refresh, but an index already held stands when the server cannot be reached. */
@@ -41,6 +44,17 @@ export interface ServerFiles {
 
 /** `seq`: the server state this entry is known to be no older than. */
 interface Known { version: string | null; seq: number }
+/** The server's files under one epoch. Its counts mean nothing beside those of another. */
+interface Index { epoch: string; files: Map<string, Known>; cursor: number; top: number; restart: boolean }
+
+const newIndex = (epoch = ''): Index => ({ epoch, files: new Map(), cursor: 0, top: 0, restart: false });
+
+/** The slowest upload worth waiting for, in bytes a millisecond. */
+const SLOWEST = 20;
+/** A longer body than this may run out of time on a line that is slow and not gone. */
+const SMALL = 16 * 1024;
+
+const sizeOf = (init?: RequestInit) => (init?.body as Uint8Array | undefined)?.byteLength ?? 0;
 
 const nfc = (path: string) => path.normalize('NFC');
 
@@ -87,64 +101,102 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
       setOnline(res.status < 500 && res.status !== 429);
       return res;
     } catch (err) {
-      setOnline(false);
+      if (sizeOf(init) > SMALL) void answers();
+      else setOnline(false);
       throw err;
     }
   };
-  const remote = createRemote({ url: base, device, timeoutMs, fetch: tracked });
+  const remoteWith = (ms: number) => createRemote({ url: base, device, timeoutMs: ms, fetch: tracked });
+  const remote = remoteWith(timeoutMs);
+  const remoteFor = (bytes: Uint8Array) => (bytes.byteLength / SLOWEST > timeoutMs ? remoteWith(bytes.byteLength / SLOWEST) : remote);
+  /** The request says for itself, through `tracked`, whether the server is there. */
+  async function answers(): Promise<boolean> {
+    try {
+      await remote.state();
+      return true;
+    } catch (err) {
+      console.debug('the server does not answer', err);
+      return false;
+    }
+  }
   const cache = createCache(cacheBytes);
-  const index = new Map<string, Known>();
-  let epoch = '';
-  let cursor = 0;
+  let index = newIndex();
+  /** The server's new index while it is read from its start; the one before it stands until then. */
+  let building: Index | null = null;
   let loaded = false;
   let refreshing: Promise<void> | null = null;
   const fetching = new Map<string, Promise<FileData | null>>();
 
+  const hold = (into: Index, path: string, version: string | null, seq: number) => {
+    const held = into.files.get(path);
+    if (!held || seq >= held.seq) into.files.set(path, { version, seq });
+  };
+  /** The index a request is sent under, and the server's count by then. */
+  const sentUnder = () => { const to = building ?? index; return { to, top: to.top }; };
   /** What a write was answered, unless the index has since seen the server later than that. */
-  function settle(path: string, version: string | null, seq: number): void {
-    const held = index.get(path);
-    if (!held || seq > held.seq) index.set(path, { version, seq });
+  function settle(path: string, version: string | null, seq: number, { to, top }: ReturnType<typeof sentUnder>): void {
+    for (const into of building ? [index, building] : [index]) {
+      if (into === to && seq >= top) {
+        hold(into, path, version, seq);
+        into.top = Math.max(into.top, seq);
+      } else {
+        // counted by another index than this one: it stands until this one is read again from its start
+        into.files.set(path, { version, seq: 0 });
+        into.restart = true;
+      }
+    }
   }
   /** What an answer with no seq says, unless the entry changed while it was on its way. */
   function noted(path: string, before: Known | undefined, version: string | null): void {
-    if (index.get(path) === before) index.set(path, { version, seq: before?.seq ?? 0 });
+    if (index.files.get(path) === before) index.files.set(path, { version, seq: before?.seq ?? 0 });
   }
 
+  /** One page of the server's changes into the index it belongs to; false when there are no more. */
   async function page(): Promise<boolean> {
-    const got = await remote.changes(cursor, pageSize);
-    if (epoch && got.epoch !== epoch) {
-      // the server's index was rebuilt: what was seen of the old one means nothing
-      index.clear();
-      cursor = 0;
-      epoch = got.epoch;
+    const into = building ?? index;
+    if (into.restart) Object.assign(into, { cursor: 0, restart: false });
+    const got = await remote.changes(into.cursor, pageSize);
+    if (into.epoch && got.epoch !== into.epoch) {
+      building = newIndex(got.epoch);
       return true;
     }
-    epoch = got.epoch;
-    for (const change of got.changes) {
-      const held = index.get(change.path);
-      // a page made before a write this page has had answered is older than the index
-      if (!held || got.seq >= held.seq) index.set(change.path, { version: change.version, seq: got.seq });
-    }
-    cursor = got.seq;
-    return got.more;
+    into.epoch = got.epoch;
+    // a page made before a write this page has had answered is older than the index
+    for (const change of got.changes) hold(into, change.path, change.version, got.seq);
+    into.top = Math.max(into.top, got.seq);
+    into.cursor = got.seq;
+    return got.more || into.restart;
   }
   async function readChanges(): Promise<void> {
-    while (await page());
-    loaded = true;
+    try {
+      while (await page());
+      index = building ?? index;
+      loaded = true;
+    } finally {
+      building = null;
+    }
   }
   function refresh(): Promise<void> {
     refreshing ??= readChanges().finally(() => { refreshing = null; });
     return refreshing;
   }
 
+  /** A file changed on the server's disk is not the version its index names until the server has looked. */
+  async function getNamed(path: string): Promise<FileData | null> {
+    try { return await remote.get(path); } catch (err) {
+      if (!(err as Error).message.includes('not the bytes of the version')) throw err;
+      await refresh();
+      return remote.get(path);
+    }
+  }
   async function get(path: string): Promise<FileData | null> {
-    const before = index.get(path);
-    const got = await remote.get(path);
+    const before = index.files.get(path);
+    const got = await getNamed(path);
     noted(path, before, got?.version ?? null);
     if (got) cache.set(got.version, got.bytes);
     return got;
   }
-  const version = (path: string) => index.get(nfc(path))?.version ?? null;
+  const version = (path: string) => index.files.get(nfc(path))?.version ?? null;
 
   async function read(path: string): Promise<FileData | null> {
     if (!loaded) await refresh();
@@ -173,6 +225,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
 
   async function move(from: string, to: string, at: string): Promise<MoveResult> {
     let res: Response;
+    const sent = sentUnder();
     try {
       res = await tracked(base + '/v1/moves', {
         method: 'POST',
@@ -186,13 +239,14 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
     if (res.status >= 500 || res.status === 429) throw new SyncOffline(`POST /v1/moves: ${res.status}`);
     const body = await res.json().catch((err) => { throw new SyncOffline('POST /v1/moves: unreadable answer', { cause: err }); });
     if (!res.ok) return { ok: false, status: res.status, code: String(body.code ?? 'unknown') };
-    settle(nfc(from), null, body.seq);
-    settle(nfc(to), body.version, body.seq);
+    settle(nfc(from), null, body.seq, sent);
+    settle(nfc(to), body.version, body.seq, sent);
     return { ok: true, version: body.version, seq: body.seq };
   }
 
   return {
     get online() { return online; },
+    answers,
     refresh,
     async refreshIfReachable() {
       try { await refresh(); } catch (err) {
@@ -201,16 +255,17 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
       }
     },
     version,
-    list: (prefix) => [...index].filter(([path, held]) => held.version !== null && path.startsWith(nfc(prefix))).map(([path]) => path),
+    list: (prefix) => [...index.files].filter(([path, held]) => held.version !== null && path.startsWith(nfc(prefix))).map(([path]) => path),
     read,
     fetch: (path) => get(nfc(path)),
     prefetch,
     async write(path, bytes, at) {
       const name = nfc(path);
-      const before = index.get(name);
-      const got = await remote.put(name, bytes, at);
+      const before = index.files.get(name);
+      const sent = sentUnder();
+      const got = await remoteFor(bytes).put(name, bytes, at);
       if (got.ok) {
-        settle(name, got.version, got.seq);
+        settle(name, got.version, got.seq, sent);
         // a merged save left other bytes there than the ones sent
         if (!got.merged && got.version === blobId(bytes)) cache.set(got.version, bytes);
       } else if (got.status === 412 && got.version !== undefined) noted(name, before, got.version);
@@ -218,11 +273,12 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
     },
     async remove(path, at) {
       const name = nfc(path);
+      const sent = sentUnder();
       const got = await remote.remove(name, at);
-      if (got.ok) settle(name, null, got.seq);
+      if (got.ok) settle(name, null, got.seq, sent);
       else if (got.status === 404 && got.code === 'not_found') {
-        index.set(name, { version: null, seq: index.get(name)?.seq ?? 0 });
-        return { ok: true, seq: cursor };
+        index.files.set(name, { version: null, seq: index.files.get(name)?.seq ?? 0 });
+        return { ok: true, seq: index.cursor };
       }
       return got;
     },
