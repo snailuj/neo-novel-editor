@@ -497,6 +497,36 @@ for (const c of [
   }
 }
 
+// Rule: a paragraph another device adds to the page stays in it, however much the writer
+// types before the pane has shown it.
+test('a paragraph added to the page elsewhere is kept by every save made here', async () => {
+  const { fixture, page, library } = await pageBeside(TEXT);
+  const NEW = '<p data-block="n1">New from elsewhere.</p>';
+  const [first, second] = TEXT.split(/(?<=<\/p>)/);
+  try {
+    await holdReads(fixture, ['pages.list']);
+    await writeFile(path.join(library, ...VELL.split('/')), first + NEW + second);
+    await caretAt(page, 'keeper');
+    await page.keyboard.type(' one');
+    const has = (words) => first + NEW + second.replace('keeper', `keeper ${words}`);
+    await expect.poll(() => pageFile(library), 'the first save').toBe(has('one'));
+    // the pane is reading the page again, and does not show the new paragraph yet
+    await expect.poll(() => waiting(fixture)).toBeGreaterThan(0);
+    await expect(page.locator(LINES)).toHaveCount(2);
+    await page.keyboard.type(' two');
+    const letting = setInterval(() => { letThrough(fixture).catch(() => {}); }, 50);
+    try {
+      await expect.poll(() => pageFile(library), 'the second').toBe(has('one two'));
+      await expect(page.locator(LINES)).toHaveText(['The harbour of Vell faces west.', 'New from elsewhere.', 'Its keeper one two rows at dawn.']);
+      await page.keyboard.type(' three');
+      await expect.poll(() => pageFile(library), 'one after it is shown').toBe(has('one two three'));
+    } finally { clearInterval(letting); }
+    await expect(page.locator(paneAlert)).toHaveText('');
+  } finally {
+    await fixture.close();
+  }
+});
+
 // Rule: the page shown drawn again, renamed here, leaves the box the writer is typing in as
 // it is: its words, the keyboard in it, and what it is sent for.
 for (const c of [

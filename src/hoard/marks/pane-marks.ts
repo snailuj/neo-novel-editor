@@ -316,26 +316,35 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   // again once the round of saves is done (settle). A change from elsewhere is never
   // written over.
   let readAgain = false;
+  // The page as its lines show it: a save that takes in a change made elsewhere puts it in
+  // the page's HTML, and the lines are without it until the page is shown again.
+  let inLines = '';
   async function saveBlocks(id: string, now: NowBlock[]): Promise<string | null> {
     const why = cannotWrite();
     if (why) return why;
     const shown = page!;
     if (shown.id !== id) return 'another page is shown';
     let before = shown.html;
-    let after = patchBlocks(before, now);
-    if (after === null) return 'the page\'s paragraphs could not be told apart in its file, so the pane does not write it';
+    const mine = patchBlocks(inLines, now);
+    if (mine === null) return 'the page\'s paragraphs could not be told apart in its file, so the pane does not write it';
+    const CHANGED = 'a paragraph you changed was changed elsewhere meanwhile, so the page is shown as it is now';
+    let after = patchBlocks(before, now, inLines);
+    if (after === null) return CHANGED;
     let written = await edit(id, before, after, 'author');
     if (!written.ok && written.reason === 'stale') {
       readAgain = true;
       const fresh = await neo.invoke('pages.read', { id }) as { html: string } | null;
       if (!fresh) return REFUSED.missing;
-      after = patchBlocks(fresh.html, now, before);
-      if (after === null) return 'a paragraph you changed was changed elsewhere meanwhile, so the page is shown as it is now';
+      after = patchBlocks(fresh.html, now, inLines);
+      if (after === null) return CHANGED;
       before = fresh.html;
       written = await edit(id, before, after, 'author');
     }
     if (!written.ok) return refusal(written);
-    if (page === shown) shown.html = after;
+    if (page === shown) {
+      shown.html = after;
+      inLines = mine;
+    }
     o.saved?.({ page: id, before, after });
     return null;
   }
@@ -366,6 +375,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   function wrote(id: string, from: string, to: string) {
     if (page?.id === id && page.html !== to) {
       page.html = to;
+      inLines = to;
       // its comments and suggestions are placed by the lines as they now read
       pane.took(to);
       redraw();
@@ -576,6 +586,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     cannotWrite,
     isLibrarians: (id) => librarians.has(id),
     suggest: (typed) => suggestChange(typed),
+    inLines: () => inLines,
     saveBlocks,
     redraw: () => redraw(),
     settle: async () => {
@@ -617,6 +628,7 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
   pane.onShown((shown) => {
     const samePage = !!shown && page?.id === shown.id;
     page = shown;
+    inLines = shown?.html ?? '';
     readAgain = false;
     if (!samePage) ownerKnown = false;
     editing.shown();

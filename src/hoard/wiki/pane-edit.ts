@@ -36,6 +36,8 @@ interface Pane {
 export interface PaneEditOptions {
   /** The page shown, its HTML as last saved, or null. */
   page(): ShownPage | null;
+  /** The page's HTML as its lines show it: page's, less what a save took in from elsewhere since. */
+  inLines(): string;
   /** Why the page shown cannot be written now, or null. */
   cannotWrite(): string | null;
   isLibrarians(id: string): boolean;
@@ -310,7 +312,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     fresh = false;
     const ls = lines();
     const serials = ls.map(innerHtml);
-    const stored = blockKeys(page.html);
+    const stored = blockKeys(o.inLines());
     const keys = new Set(stored);
     const claimed = new Set<string>();
     const now: NowBlock[] = ls.map((line, i) => {
@@ -341,7 +343,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
       return;
     }
     // what was saved is what the lines read when the round began, not what they read now
-    rebase(ls, serials, o.page()!.html);
+    rebase(ls, serials, o.inLines());
     await ending(() => o.settle());
   }
 
