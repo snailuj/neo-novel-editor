@@ -318,6 +318,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         trace(`${op.channel} ${because}; what it wrote here goes up as files`);
         credit(op.channel, op.payload, op.id);
         sync.unhold(op.touched);
+        dropCopies(op);
         append({ done: op.id });
         return false;
       };
@@ -352,6 +353,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
       }
       op.sent = out.ok && failed === null ? { result: out.result } : { result: out.ok ? out.result : null, refused: why! };
+      if (op.sent.refused !== undefined) dropCopies(op);
       append({ sent: op.id, ...op.sent });
       if (op.sent.refused === undefined) {
         const learned = learnedId(op.local, op.sent.result);
@@ -363,6 +365,25 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       } else log('sync ops', `${op.channel} queued at ${op.at} was refused by the server (${op.sent.refused}); what it wrote here is kept under ${SYNC_DIR}/clashes/`);
     }
     return true;
+  }
+
+  /**
+   * An op that did not run leaves its words in what the later ops on the same note made here, and
+   * the server's note lacks them. Lent as a copy both sides started from, they would read as taken
+   * out by the other device. Called before the op's end is written down, so a crash cannot skip it.
+   */
+  function dropCopies(op: Queued): void {
+    const lacks = new Set(op.touched.map((t) => t.path).filter((p) => p.endsWith('.html')));
+    let dropped = false;
+    for (const later of queue!.slice(queue!.indexOf(op) + 1)) {
+      const renames = later.channel === 'pages.rename' && lacks.has(pageOf(later.payload) ?? '');
+      for (const t of later.touched) {
+        if (!t.path.endsWith('.html') || !(renames || lacks.has(t.path))) continue;
+        lacks.add(t.path);
+        if (t.made) { delete t.made; dropped = true; }
+      }
+    }
+    if (dropped) compact();
   }
 
   /** Brings the server's copy of the op's files down. False when some must wait; throws SyncOffline when asking on is no use. */

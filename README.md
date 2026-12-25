@@ -7,7 +7,7 @@ Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free 
 > [!WARNING]
 > **Neohoard is in alpha. Don't use it for real writing yet.** It has known faults that can lose words you have typed, and some of the fixes are still to come. Try it with a made-up book.
 
-![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
+![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
 
 *The notes screen being built now. This is a working mock, and it is not in the app yet. Everything under "Works today" is.*
 
@@ -50,6 +50,10 @@ These pictures come from the mock too. The design is agreed and building has sta
 
 **A hub for each book.** Its stage, word goal, submissions and every piece that belongs to it, open beside the chapter. Change a draft status in the table and the piece's own note changes with it.
 
+![A note with links to the harbour and the boy. A link to the drowned bell, which has no note, is paler and dashed, and the name is in a list called Not written yet. Below, a square bracket and the word bell open a list of notes to link to.](docs/readme/links.png)
+
+**Links as fast as you type.** `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler, and the name waits in a list until you write it. Links to web pages work the same way.
+
 ![Three phone screens: reading a note, finding one by a few letters, and typing in a table](docs/readme/phone.png)
 
 **Your library on your phone.** The same books and notes in a phone's browser, served from your own computer.
@@ -58,7 +62,6 @@ These pictures come from the mock too. The design is agreed and building has sta
 - **Two keys to anywhere.** Ctrl+O goes to any note or book, Ctrl+P runs any command, and you can set your own keys.
 - **Tables you can type in,** with properties, an outline and a list of what links here.
 - **Writing offline on several devices.** Changes meet up later, and neither side's words are lost.
-- **Better links.** Still being designed.
 
 ## Added lately
 
