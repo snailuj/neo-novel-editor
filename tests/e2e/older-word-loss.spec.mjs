@@ -800,3 +800,39 @@ test('a chapter with no words in it, refused, makes no file in Unsaved', withBoo
   expect(await unsavedWords(fixture)).toEqual([]);
   expect(await told(page, NOT_SAVED), 'and nothing says it was').toBe(0);
 }));
+
+// Rule: a list still waiting for its save when its book is opened again takes in
+// what another device put in the file meanwhile, and no later save undoes that.
+const STICKY = (id, text) => ({ id: 's-' + id, chapterId: 'ch-one', text, resolved: false });
+const DARLING = (id, text) => ({ id: 'd-' + id, chapterId: 'ch-one', chapterLabel: 'One', html: `<p>${text}</p>`, text });
+for (const c of [
+  { list: 'stickies', entry: STICKY, act: (page) => addNote(page, 'Check the harbour.'), typed: 'Check the harbour.', order: (typed, remote, both) => [both, typed, remote] },
+  { list: 'darlings', entry: DARLING, act: footnote, typed: 'Kite words.', order: (typed, remote, both) => [remote, typed, both] },
+]) {
+  for (const willing of [true, false]) {
+    test(`${c.list} refused, then changed by another device, are both there once the book is opened again${willing ? '' : ' with the file still locked'}`, withBook(async ({ fixture, page, bookId }) => {
+      const both = c.entry('both', 'On both devices.');
+      const gone = c.entry('gone', 'Taken out over there.');
+      await page.evaluate(async ({ id, list, entries }) => {
+        await neo.writeJSON(id, list, entries);
+        await openBook(id);
+      }, { id: bookId, list: c.list, entries: [both, gone] });
+      await lock(fixture, c.list + '.json');
+      await c.act(page);
+      await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+      await page.waitForTimeout(1000);
+      await toShelf(page);
+      // the other device: one entry added, one taken out
+      await writeFile(path.join(bookDir(fixture, bookId), c.list + '.json'), JSON.stringify([both, c.entry('remote', 'Over there.')]));
+      if (willing) await unlock(fixture);
+      await page.evaluate((id) => openBook(id), bookId);
+      const all = c.order(c.typed, 'Over there.', 'On both devices.');
+      expect(await page.evaluate((list) => (list === 'stickies' ? stickies : darlings).map((e) => e.text), c.list), 'shown').toEqual(all);
+      await page.waitForTimeout(500);
+      await unlock(fixture);
+      await flush(page);
+      await expect.poll(() => listOnDisk(fixture, bookId, c.list)).toEqual(all);
+      expect(await page.evaluate(() => Object.keys(sidecarPending)), 'nothing left to write').toEqual([]);
+    }));
+  }
+}

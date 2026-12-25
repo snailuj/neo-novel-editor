@@ -5,9 +5,21 @@
 /* ================================================================== */
 
 let openGeneration = 0;
-// A list still waiting for its save is newer than its file: shown from the file, the
-// next change would write over it
-const stillWaiting = (bookId, name, read) => (sidecarPending[bookId + '/' + name] || { data: read }).data;
+// A list beside the book (Darlings, the sticky notes) as the book opens. `read` is what
+// its file holds, null with none. A list still waiting for its save has words the file lacks,
+// and another device may have written the file since: the two are merged, and the merged
+// list waits in place of the old one, whose next try would write over the other device's.
+function openedList(bookId, name, read) {
+  const key = bookId + '/' + name;
+  const job = sidecarPending[key];
+  const base = sidecarBase[key];
+  sidecarBase[key] = JSON.stringify(read || []);
+  if (!job) return read || [];
+  if (!Array.isArray(read)) return job.data;
+  const list = mergeSidecar(JSON.parse(base || '[]'), job.data, read, name === 'darlings');
+  writeSidecar(bookId, name, list).catch(() => {}); // logged, and tried again
+  return list;
+}
 async function openBook(bookId) {
   // a book being exported from the shelf finishes first (it borrows the
   // open book's place for the moment it takes)
@@ -30,8 +42,8 @@ async function openBook(bookId) {
     html[chId] = got === null ? '' : got;
     if (got === null) unread.push(chId);
   }
-  const sideStickies = await window.neo.readJSON(bookId, 'stickies', []);
-  const sideDarlings = await window.neo.readJSON(bookId, 'darlings', []);
+  const sideStickies = await window.neo.readJSON(bookId, 'stickies', null);
+  const sideDarlings = await window.neo.readJSON(bookId, 'darlings', null);
   if (gen !== openGeneration) return;
   tabPlaces = {}; // a fresh book starts with fresh places
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
@@ -50,10 +62,8 @@ async function openBook(bookId) {
   savedMetaSig = metaSig(book); // what disk holds; NEO's own defaults don't count as edits
   knownChapters = new Set(book.chapterOrder);
   savedOrder = [...book.chapterOrder];
-  stickies = stillWaiting(bookId, 'stickies', sideStickies);
-  darlings = stillWaiting(bookId, 'darlings', sideDarlings);
-  sidecarBase[bookId + '/stickies'] = JSON.stringify(sideStickies);
-  sidecarBase[bookId + '/darlings'] = JSON.stringify(sideDarlings);
+  stickies = openedList(bookId, 'stickies', sideStickies);
+  darlings = openedList(bookId, 'darlings', sideDarlings);
   if (window.NeoPlugins) NeoPlugins.emit('book-open', { bookId });
 
   $('#bookshelf-view').hidden = true;
