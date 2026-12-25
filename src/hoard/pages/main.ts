@@ -2,12 +2,14 @@
 // a write, a new page or a rename; each payload is checked against its schema (schemas/ipc)
 // before the store sees it.
 import {
-  validateHoardPagesCreateV1, validateHoardPagesReadV1, validateHoardPagesRenameV1, validateHoardPagesWriteV1,
+  validateHoardPagesBacklinksV1, validateHoardPagesCreateV1, validateHoardPagesReadV1, validateHoardPagesRenameV1,
+  validateHoardPagesWriteV1,
 } from '../../generated/validators.cjs';
 import { checked } from '../checked.ts';
 import type { ChannelHost } from '../host.ts';
 import type { LibraryWriter } from '../writer.ts';
 import type { GitLayer } from '../../../server/history/layer.ts';
+import { NoteIndex } from '../names/note-index.ts';
 import { PageStore } from './store.ts';
 import { typedNotes } from './typed.ts';
 
@@ -27,6 +29,15 @@ export function startPages(
   const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host) });
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
+  const notes = new NoteIndex(store, host.log.bind(host));
+  host.handle('pages.names', async () => {
+    const answer = await notes.names();
+    // what a sync or another editor changed is looked for after the answer, for the next ask
+    notes.refresh().catch((err: unknown) => host.log('warn', 'pages.names: the look for changes made outside NEO failed', String(err)));
+    return answer;
+  });
+  host.handle('pages.backlinks', (payload) => notes.backlinks(checked('pages.backlinks', validateHoardPagesBacklinksV1, payload).id));
+  host.handle('pages.dead-names', () => notes.deadNames());
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));
   host.handle('pages.write', async (payload) => {
     const { id, before, after } = checked('pages.write', validateHoardPagesWriteV1, payload);

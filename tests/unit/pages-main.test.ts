@@ -28,7 +28,9 @@ test('the channels list, read, write, create and rename pages, and list the note
   put('sources/Notes.html', '<p>[[Tide]]</p>');
   const h = host(library);
   startPages(h.fake, undefined);
-  assert.deepEqual([...h.handlers.keys()].sort(), ['pages.create', 'pages.list', 'pages.read', 'pages.rename', 'pages.typed', 'pages.write']);
+  assert.deepEqual([...h.handlers.keys()].sort(), [
+    'pages.backlinks', 'pages.create', 'pages.dead-names', 'pages.list', 'pages.names', 'pages.read', 'pages.rename', 'pages.typed', 'pages.write',
+  ]);
 
   const listed = (await h.call('pages.list')) as { id: string }[];
   assert.deepEqual(listed.map((p) => p.id), ['sources/Notes.html', 'wiki/Tide.html']);
