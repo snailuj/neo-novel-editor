@@ -17,6 +17,7 @@ export const isBareWiki = (elem: Elem): boolean => elem.tag === WIKI && elem.ope
 const TAG = "\u0001"; // markup, which may stand among a link's words but not in its name
 const CODE = "\u0002"; // code, which a link may not touch
 const REST = "\u0003"; // the rest of a character reference
+const OPENING = "\u0004"; // a "[" written as a reference: part of a name, never of the link's brackets
 
 /** A run's source with markup and code blanked and references read, every offset unmoved. */
 function masked(model: Model, run: Run): string {
@@ -35,8 +36,9 @@ function masked(model: Model, run: Run): string {
   for (const c of model.comments) blank(c.from, c.to, TAG);
   const text = chars.join("").replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z][a-zA-Z\d]*);/g, (reference) => {
     const char = decodeEntity(reference);
-    // A bracket or bar written as a reference is not one of the link's own.
-    return char.length === 1 && !"[]|".includes(char) ? char + REST.repeat(reference.length - 1) : reference;
+    // The reading view would take a "]" for the end of the link, which cannot be drawn here.
+    const standsFor = char === "]" ? CODE : char === "[" ? OPENING : char;
+    return standsFor + REST.repeat(reference.length - standsFor.length);
   });
   // A "[[" with another before any "]]" is just text: the link starts at the last one.
   return text.replace(/\[\[(?=(?:(?!\]\]).)*?\[\[)/g, REST.repeat(WIKI.length));
@@ -57,12 +59,13 @@ function found(run: Run, m: RegExpExecArray): Found | null {
   if (embed || whole.includes(CODE) || target!.includes(TAG)) return null;
   const from = run.from + m.index;
   const to = from + whole.length;
-  const words = display === undefined ? WIKI.length : whole.length - WIKI.length - display.length + display.indexOf("|") + 1;
+  let words = display === undefined ? WIKI.length : whole.length - WIKI.length - display.length + display.indexOf("|") + 1;
+  while (whole[words] === REST) words++; // the bar was a reference
   const seen = whole.slice(words, -WIKI.length);
   // A bare name is all words, its heading included, so none of it may be markup.
   if (display === undefined && seen.includes(TAG)) return null;
   if (seen.replaceAll(TAG, "").replaceAll(REST, "") === "") return null;
-  const name = target!.replaceAll(REST, "").trim();
+  const name = target!.replaceAll(REST, "").replaceAll(OPENING, "[").trim();
   return name ? { from, openTo: from + words, closeFrom: to - WIKI.length, to, name } : null;
 }
 

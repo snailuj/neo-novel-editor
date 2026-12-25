@@ -1,6 +1,7 @@
 // A link typed as [[Name]] or [[Name|words]]: drawn as a link, edited as one.
 
 import { afterEach, describe, expect, it } from './kit.ts';
+import { linksIn } from '../../../src/hoard/wiki/links.ts';
 import { copy, host, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
@@ -75,6 +76,46 @@ describe("a typed link draws as a link, showing only its words and changing no b
     type(editor, "] now");
     expect(drawn(editor)).toEqual([["Keeper", false]]);
     expect(editor.getDoc()).toBe(note("by [[Keeper]] now"));
+  });
+});
+
+describe("a name written with character references is the name the reading view reads", () => {
+  /** The names the reading view finds in the words a browser shows for the note. */
+  const read = (body: string): string[] => {
+    const page = document.createElement("p");
+    page.innerHTML = body;
+    return linksIn([page.textContent!]).map((link) => link.target);
+  };
+  const named = (editor: Editor) => links(editor).map((a) => a.dataset["name"]);
+
+  const cases = [
+    ["a decimal one", "by [[Ke&#101;per]] now", ["Keeper"]],
+    ["one beyond the basic plane", "by [[Keep&#x1F6A2;er]] now", ["Keep\u{1F6A2}er"]],
+    ["one at either end, and a heading after", "[[&#128674;Quay&#X1f6a2;#Early]]", ["\u{1F6A2}Quay\u{1F6A2}"]],
+    ["one that stands for two characters", "[[Quay&NotEqualTilde;]]", ["Quay\u2242\u0338"]],
+    ["one that starts a heading", "[[Keeper&#35;Early]]", ["Keeper"]],
+    ["one that is the bar", "[[Keeper&#124;the man]] now", ["Keeper"]],
+    ["one that is an opening bracket", "[[Kee&#91;per]]", ["Kee[per"]],
+    ["one that is a closing bracket", "[[Kee&#93;per]]", []],
+    ["one among its words", "[[Keeper|the &#x1F6A2; man]]", ["Keeper"]],
+    ["one that is no reference", "[[Salt &nosuch; Road]]", ["Salt &nosuch; Road"]],
+  ] as const;
+  for (const [name, body, names] of cases) {
+    it(name, () => {
+      expect(read(body)).toEqual([...names]);
+      const editor = mount(note(body));
+      expect(named(editor)).toEqual([...names]);
+      expect(shown(editor)[0]).not.toContain("&#");
+      expect(editor.getDoc()).toBe(note(body));
+    });
+  }
+
+  it("and one is never cut in two to make a link's own bracket", () => {
+    for (const body of ["[&#91;Keeper]]", "[[Keeper]&#93;"]) expect(named(mount(note(body)))).toEqual([]);
+  });
+
+  it("showing none of the bar in its words", () => {
+    expect(drawn(mount(note("[[Keeper&#124;the man]] now")))).toEqual([["the man", false]]);
   });
 });
 
