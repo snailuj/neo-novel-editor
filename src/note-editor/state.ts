@@ -1,14 +1,14 @@
 // State shared by the drawing and the editing halves of live mode.
 
-import { Annotation, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state';
+import { Annotation, MapMode, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state';
 import { typedInCell, typedInPlace } from './incremental.ts';
 import { parseModel, type Model, type Range } from './model.ts';
 
 /** Marks a change the editor built itself, which the filter lets through. */
 export const trusted = Annotation.define<boolean>();
 
-/** Marks an edit as made through one table cell, by where that cell's content starts. */
-export const throughCell = StateEffect.define<number>({ map: (start, changes) => changes.mapPos(start, -1) });
+/** Marks an edit as made through one table cell, by where that cell's content starts, or -1 once that place is gone. */
+export const throughCell = StateEffect.define<number>({ map: (start, changes) => (start < 0 ? -1 : (changes.mapPos(start, -1, MapMode.TrackDel) ?? -1)) });
 
 /** One stretch a transaction replaced, and what with. */
 export interface Raw extends Range {

@@ -9,7 +9,7 @@ import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { editorAtCaret } from './cell-state.ts';
 import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
-import { heldToCell } from './guard.ts';
+import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
@@ -95,6 +95,8 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         noteHost.of(options.host),
         theme,
         linkState,
+        // in HTML view too, where an undo reaches the same edits
+        cellGuard,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
         locks.of(locked(readOnly)),
         modes.of(mode === "live" ? page : source),

@@ -6,7 +6,7 @@ import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Transaction } from '@codemirror/state';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import { throughCell, trusted } from '../../../src/note-editor/state.ts';
-import { mount, select, type } from './mount.ts';
+import { cellWithCaret, inCell, mount, press, pressOn, select, tableCell, type } from './mount.ts';
 
 const TABLE = "<table>\n<tr><td>Bell</td><td>three</td></tr>\n<tr><td>Chain</td><td></td></tr>\n</table>";
 const NOTE = `<p>a</p>\n${TABLE}\n<p>b</p>`;
@@ -153,5 +153,81 @@ describe("undo of an edit made through a cell", () => {
     expect(editor.getDoc()).toBe(without.replace("a!</p>", "a</p>"));
     while (redoDepth(editor.view.state)) redo(editor.view);
     expect(editor.getDoc()).toBe(without);
+  });
+});
+
+describe("undo in a cell after another hand changed the table", () => {
+  type Rows = string[][];
+  const ROWS: Rows = [["Mon", "5"], ["Tue", "7"], ["Wed", "8"]];
+  const tableOf = (rows: Rows, between: string) => `<body>\n<p>a</p>\n<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join(between)}</tr>`).join(between)}</table>\n<p>b</p>\n</body>`;
+  const typeIn = (editor: ReturnType<typeof mount>) => type(inCell(editor), "X");
+  const wipe = (editor: ReturnType<typeof mount>) => {
+    select(inCell(editor), 0, inCell(editor).view.state.doc.length);
+    press(inCell(editor), "Backspace");
+  };
+
+  // where the edit is made, and the rows as the other hand leaves them; `true` where the cell can still be told
+  const CASES: [string, [number, number], (rows: Rows) => Rows, boolean][] = [
+    ["its row written over", [0, 1], (r) => [["Sun", "9"], r[1]!, r[2]!], false],
+    ["its row taken out", [1, 1], (r) => [r[0]!, r[2]!], false],
+    ["its row taken out, from the first cell", [1, 0], (r) => [r[0]!, r[2]!], false],
+    ["a row put in above", [1, 1], (r) => [["Sun", "9"], ...r], true],
+    ["a row put in above, from the first cell", [1, 0], (r) => [["Sun", "9"], ...r], true],
+    ["its row put in twice", [1, 1], (r) => [r[0]!, r[1]!, r[1]!, r[2]!], false],
+    ["a column put in before it", [1, 1], (r) => r.map(([a, b]) => [a!, "w", b!]), false],
+    ["another cell changed", [1, 1], (r) => [r[0]!, r[1]!, ["Wed", "9"]], true],
+  ];
+  for (const [how, act] of [["typed in", typeIn], ["wiped", wipe]] as const) {
+    for (const [name, [row, col], change, stays] of CASES) {
+      it(`${how}, then ${name}: gives that cell its words back or changes nothing, and moves the caret to no other cell`, () => {
+        quiet();
+        for (const between of ["\n", ""]) {
+          const editor = mount(tableOf(ROWS, between));
+          pressOn(tableCell(editor, row, col));
+          act(editor);
+          const doc = editor.getDoc();
+          const rows = [...doc.matchAll(/<tr>.*?<\/tr>/gs)].map((m) => [...m[0].matchAll(/<td>(.*?)<\/td>/gs)].map((c) => c[1]!));
+          expect(rows).not.toEqual(ROWS);
+          const theirs = tableOf(change(rows), between);
+          editor.update(theirs);
+          const caret = [editor.view.state.selection.main.head, cellWithCaret(editor)?.textContent];
+          editor.run("undo");
+          if (stays) {
+            expect(editor.getDoc()).toBe(tableOf(change(ROWS), between));
+            expect(cellWithCaret(editor)?.textContent).toBe(ROWS[row]![col]);
+          } else {
+            expect(editor.getDoc()).toBe(theirs);
+            expect([editor.view.state.selection.main.head, cellWithCaret(editor)?.textContent]).toEqual(caret);
+          }
+          editor.destroy();
+        }
+      });
+    }
+  }
+
+  it("leaves the caret where it is when another hand has left nothing of the edit", () => {
+    const start = tableOf(ROWS, "\n");
+    const editor = mount(start);
+    pressOn(tableCell(editor, 1, 1));
+    typeIn(editor);
+    editor.update(start);
+    select(editor, start.indexOf("b</p>") + 1);
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(start);
+    expect(editor.view.state.selection.main.head).toBe(start.indexOf("b</p>") + 1);
+  });
+
+  it("does the same for an edit undone in HTML view and made again in the page", () => {
+    quiet();
+    const editor = mount(tableOf(ROWS, ""));
+    pressOn(tableCell(editor, 1, 0));
+    typeIn(editor);
+    editor.setMode("source");
+    editor.run("undo");
+    editor.setMode("live");
+    const theirs = tableOf([ROWS[0]!, ROWS[2]!], "");
+    editor.update(theirs);
+    editor.run("redo");
+    expect(editor.getDoc()).toBe(theirs);
   });
 });
