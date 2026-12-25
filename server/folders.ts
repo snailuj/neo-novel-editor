@@ -1,9 +1,10 @@
 // The list mode (--folders): the server serves the clone's top, but only the names listed.
 // Everything else there (_meta/, .github/, a stray file) is never read, written or committed.
-import { lstatSync, type Dirent } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { lstat, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
+import { linkOn } from './history/links.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey } from './paths.ts';
 import type { Disk, Tree } from './tree.ts';
@@ -102,18 +103,6 @@ export function noLinks(root: string): Disk {
     },
     readdir: (dir) => readdir(dir),
   };
-}
-
-/** The link that what exists of `p` under `root` goes through first, or is, relative to `root`; null for none. For a caller that cannot wait. */
-export function linkOn(root: string, p: string): string | null {
-  const segments = p.split('/');
-  for (let n = 1; n <= segments.length; n += 1) {
-    const at = segments.slice(0, n).join('/');
-    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
-    // nothing lies below a file or below nothing, and lstat would throw for the first
-    if (!found?.isDirectory()) return found?.isSymbolicLink() ? at : null;
-  }
-  return null;
 }
 
 /**

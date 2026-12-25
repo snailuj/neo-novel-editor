@@ -3,7 +3,8 @@
 // repository (the plugin). Every git command that stages, commits or lists names these
 // paths, never `.`, so nothing outside the library is swept in, and every name git reports
 // is mapped back to a library-relative one.
-import { linkOn, type Folders } from '../folders.ts';
+import type { Folders } from '../folders.ts';
+import { linkOn } from './links.ts';
 import type { Git, GitLog } from './runner.ts';
 
 /**

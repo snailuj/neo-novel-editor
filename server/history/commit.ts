@@ -6,7 +6,7 @@
 // edit with a finding is refused, and any other commit goes ahead with its findings logged.
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { linkOn } from '../folders.ts';
+import { linkOn } from './links.ts';
 import type { Gate } from './gate.ts';
 import { commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, logLeftOut, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';

@@ -18,7 +18,7 @@ import { ManifestError, parseManifest } from '../../src/librarian/manifest.ts';
 import { type Scheme, schemeFrom } from '../../src/librarian/scheme.ts';
 import { PageRefused, parseId, titleOf, TREES, type Tree } from '../../src/hoard/pages/identity.ts';
 import { titleIndex, type Titled } from '../../src/hoard/pages/titles.ts';
-import { linkOn } from '../folders.ts';
+import { linkOn } from './links.ts';
 import { blockIds, citationsIn } from './citations.ts';
 import { LIBRARY_LAYOUT, PAGE_PATH } from './layout.ts';
 
