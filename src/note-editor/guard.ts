@@ -2,6 +2,10 @@
 // (filter.ts) counts tags that do not match, which cannot tell that two cells were joined
 // or one was lost, so each of these edits is held against the table itself: the same rows
 // and cells after it as before, no other byte changed, and no tag left open in the cell.
+//
+// The rule for undo and redo: one writes only where the cell its edit was made in certainly is
+// (keep-place.ts says when that is), and otherwise the note is not touched at all. A cell not
+// known to be there is not certain.
 
 import { historyField, invertedEffects } from '@codemirror/commands';
 import { Compartment, EditorState, MapMode, StateEffect, StateField, Transaction, type Extension, type StateEffectType } from '@codemirror/state';
@@ -18,8 +22,18 @@ const faultsBefore = StateEffect.define<number>();
 const modelOf = (state: EditorState): Model => state.field(modelField, false) ?? parseModel(state.sliceDoc());
 const cellBefore = ({ startState }: Transaction, start: number): CellInNote | null => cellStarting(modelOf(startState), start);
 
-/** Where each cell typed into starts now, by a number of its own, or -1 once a change from outside left that uncertain. */
-type Typed = ReadonlyMap<number, number>;
+/** A cell the writer took out, by the note it was last in and where it started there. */
+interface TakenOut {
+  was: Model;
+  start: number;
+}
+
+/**
+ * Each cell typed into, by a number of its own: where it starts now, or -1 for good once a
+ * change from outside left that uncertain. One the writer took out is not lost, since undoing
+ * that brings it back.
+ */
+type Typed = ReadonlyMap<number, number | TakenOut>;
 
 /** Names the cell of an edit in the history, which knows it only by a place that moves with the text. */
 const cellNamed = StateEffect.define<number>();
@@ -28,17 +42,30 @@ let names = 0;
 const effectsOf = <T>(tr: Transaction, kind: StateEffectType<T>): T[] =>
   tr.effects.flatMap((e) => (e.is(kind) ? [e.value] : []));
 
-/** After a change from outside each cell is looked for again, as the caret's is; the writer's own only moves them. */
+const goesBack = (tr: Transaction): boolean => tr.isUserEvent("undo") || tr.isUserEvent("redo");
+
+/** Finds cells of one note or several in the note as it is now, reading each note once. */
+function finder(state: EditorState): (was: Model, start: number) => number | null {
+  const finds = new Map<Model, ReturnType<typeof follow>>();
+  return (was, start) => {
+    if (!finds.has(was)) finds.set(was, follow(was, modelOf(state)));
+    return finds.get(was)!(start)?.from ?? null;
+  };
+}
+
+/** After a change from outside each cell is looked for again, as the caret's is; the writer's own only moves them, or takes them out. */
 function moveOn(typed: Typed, tr: Transaction): Typed {
   const outside = tr.annotation(Transaction.addToHistory) === false && !effectsOf(tr, throughCell).length;
-  const find = outside && typed.size ? follow(modelOf(tr.startState), modelOf(tr.state)) : null;
-  const out = new Map<number, number>();
-  for (const [name, start] of typed) {
-    const now = find ? (find(start)?.from ?? -1) : start < 0 ? -1 : tr.changes.mapPos(start, -1, MapMode.TrackDel);
-    // one the writer took out can come back by an undo, at the place the history keeps
-    if (now !== null) out.set(name, now);
-  }
-  return out;
+  const find = finder(tr.state);
+  let was: Model | undefined;
+  const before = () => (was ??= modelOf(tr.startState));
+  const next = (at: number | TakenOut): number | TakenOut => {
+    if (typeof at !== "number") return (goesBack(tr) ? find(at.was, at.start) : null) ?? at;
+    if (at < 0) return at;
+    if (outside) return find(before(), at) ?? -1;
+    return tr.changes.mapPos(at, -1, MapMode.TrackBefore) ?? { was: before(), start: at };
+  };
+  return new Map([...typed].map(([name, at]) => [name, next(at)]));
 }
 
 const typedCells = StateField.define<Typed>({
@@ -53,12 +80,16 @@ const typedCells = StateField.define<Typed>({
 
 const nameAt = (typed: Typed, start: number): number | null => [...typed].find(([, at]) => at === start)?.[0] ?? null;
 
-/** Whether the cell an undo or redo was made in is certainly the one it would write to now. */
+/**
+ * Whether an edit's cell is certainly the one it would write to now. The writer's own is, made
+ * where the caret is. An undo or redo goes by the name kept with it: a cell with none, or one
+ * that is not where it would write, is not certain.
+ */
 function known(tr: Transaction, start: number): boolean {
+  if (!goesBack(tr)) return true;
   const typed = tr.startState.field(typedCells, false);
-  const [name] = effectsOf(tr, cellNamed);
-  const now = name === undefined ? undefined : typed?.get(name);
-  return now === undefined || now === start;
+  const names = effectsOf(tr, cellNamed);
+  return names.length > 0 && names.every((name) => typed?.get(name) === start);
 }
 
 const contentOf = ({ table, cell }: CellInNote): Range => ({ from: table.from + cell.from, to: table.from + cell.to });
@@ -109,7 +140,7 @@ export const cellGuard: Extension = [
  */
 export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] {
   const last = trs.at(-1);
-  if (!last || !(last.isUserEvent("undo") || last.isUserEvent("redo")) || !effectsOf(last, throughCell).length) return trs;
+  if (!last || !goesBack(last) || !effectsOf(last, throughCell).length) return trs;
   if (last.docChanged && !strays(last)) return trs;
   // the edits before it are kept by their places in the text it would have made, so the
   // history is worked out by doing it and taking it back, away from the note

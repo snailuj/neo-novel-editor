@@ -2,7 +2,7 @@
 // is made, undone or redone, and whatever has happened to the table since.
 
 import { afterEach, describe, expect, it, mock } from './kit.ts';
-import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Transaction } from '@codemirror/state';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import { throughCell, trusted } from '../../../src/note-editor/state.ts';
@@ -243,6 +243,82 @@ describe("undo in a cell after another hand changed the table", () => {
       }
     });
   }
+
+  // what the writer takes out after wiping "7", each given back by an undo before the other hand comes
+  type Cut = (editor: ReturnType<typeof mount>) => void;
+  const inHtml = (cut: (doc: string) => [string, string]): Cut => (editor) => {
+    editor.setMode("source");
+    const doc = editor.getDoc();
+    const [first, last] = cut(doc);
+    const from = doc.indexOf(first);
+    editor.view.dispatch({ changes: { from, to: doc.indexOf(last, from) + last.length }, userEvent: "delete.cut", annotations: isolateHistory.of("full") });
+  };
+  const CUTS: [string, Cut][] = [
+    ["nothing", () => {}],
+    ["a selection over the table", (editor) => {
+      const doc = editor.getDoc();
+      editor.view.dispatch({ selection: { anchor: doc.indexOf("a</p>"), head: doc.indexOf("b</p>") + 1 }, annotations: isolateHistory.of("full") });
+      press(editor, "Backspace");
+      expect(editor.getDoc()).not.toContain("<table>");
+    }],
+    ["the table, in HTML view", inHtml(() => ["<table>", "</table>"])],
+    ["the row, in HTML view", inHtml(() => ["<tr><td>Tue", "</tr>"])],
+    ["what stands before the cell's words, in HTML view", inHtml(() => ["<tr><td>Tue", "</td><td>"])],
+    ["the cell, in HTML view", inHtml(() => ["<td></td>", "<td></td>"])],
+  ];
+  const HANDS: [string, (rows: Rows) => Rows, boolean][] = [
+    ["nothing changed", (r) => r, true],
+    ["a row put in above", (r) => [["Sun", "9"], ...r], true],
+    ["its row taken out", (r) => [r[0]!, r[2]!], false],
+    ["its row replaced", (r) => [r[0]!, ["Zed", ""], r[2]!], false],
+    ["two rows swapped", (r) => [r[0]!, r[2]!, r[1]!], false],
+  ];
+  for (const [taken, cut] of CUTS) {
+    it(`wiped, then ${taken} taken out and given back: undo writes in that very cell or not at all`, () => {
+      quiet();
+      for (const [hand, change, stays] of HANDS) for (const step of ["undo", "redo"] as const) {
+        const editor = mount(tableOf(ROWS, ""));
+        const wiped: Rows = [ROWS[0]!, ["Tue", ""], ROWS[2]!];
+        pressOn(tableCell(editor, 1, 1));
+        wipe(editor);
+        const doc = editor.getDoc();
+        expect(doc).toBe(tableOf(wiped, ""));
+        cut(editor);
+        if (taken !== "nothing") {
+          expect(editor.getDoc()).not.toBe(doc);
+          editor.run("undo");
+        }
+        editor.setMode("live");
+        expect(editor.getDoc()).toBe(doc);
+        if (step === "redo") editor.run("undo");
+        const [now, then] = step === "undo" ? [wiped, ROWS] : [ROWS, wiped];
+        editor.update(tableOf(change(now), ""));
+        editor.run(step);
+        // a row that has gone takes its undo with it, and a new one in its place gets nothing
+        expect([hand, step, editor.getDoc()]).toEqual([hand, step, tableOf(change(stays ? then : now), "")]);
+        assertHeld(editor);
+        editor.destroy();
+      }
+    });
+  }
+
+  it("does not find a cell taken out in another put there before the undo", () => {
+    quiet();
+    const editor = mount(tableOf(ROWS, "\n"));
+    pressOn(tableCell(editor, 1, 1));
+    wipe(editor);
+    inHtml(() => ["<tr><td>Tue", "</tr>\n"])(editor);
+    const zed = tableOf([ROWS[0]!, ["Zed", ""], ROWS[2]!], "\n");
+    editor.update(zed);
+    editor.setMode("live");
+    editor.run("undo");
+    expect(editor.getDoc()).toContain("Tue");
+    const both = editor.getDoc();
+    editor.update(both.replace(/<tr><td>Tue.*?<\/tr>\n/s, ""));
+    expect(editor.getDoc()).toBe(zed);
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(zed);
+  });
 
   it("goes on to the edit before one it had to leave, in a cell of the same table", () => {
     quiet();
