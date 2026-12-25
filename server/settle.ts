@@ -8,9 +8,9 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { listedPath, refuseLinks } from './clone-files.ts';
 import { identityEnv, type Identity } from './history/commit.ts';
-import { onList } from './folders.ts';
-import { blobPath, libraryNames, type LibraryRepo } from './history/pathspec.ts';
+import { blobPath, type LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import { checkPath } from './paths.ts';
 
@@ -106,12 +106,6 @@ export function copyPath(library: string, rel: string, remote: string): string {
   return cut;
 }
 
-/** A path from the clone's top as a library path, or undefined when it is outside the library or not on its list of folders: the only place that tells. */
-export function listedPath(repo: LibraryRepo, name: string): string | undefined {
-  const [rel] = libraryNames(repo, [name]);
-  return rel !== undefined && onList(repo.folders, rel) ? rel : undefined;
-}
-
 /** Throws Unsettled unless every clash is one the rule covers: ordinary files the server serves, changed or deleted. A copy of any other would put its words in Conflicts/, which every device gets. */
 function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
   const paths = clashes.map((c) => c.path);
@@ -154,6 +148,8 @@ export async function settle({ git, repo, author, timeoutMs, server, remote }: S
       copies.push(copyPath(repo.library, listedPath(repo, c.path)!, remote));
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
+    // No link is excused here: one that git keeps has the place in the tree too.
+    refuseLinks(repo, copies.map((p) => blobPath(repo, p)));
     tree = await withFiles(run, merged.tree, files);
   }
   const paths = plain.clashes.map((c) => listedPath(repo, c.path)!);

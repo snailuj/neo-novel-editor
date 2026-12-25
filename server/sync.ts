@@ -9,6 +9,7 @@
 // nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
 // checked once at open.
 import { access } from 'node:fs/promises';
+import { refuseLinks, telling, unnamed } from './clone-files.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
 import { Discreet, toldError } from './errors.ts';
@@ -17,7 +18,7 @@ import { IGNORED, ignoreSpecs, inLibrary, libraryNames, wholeSpecs } from './his
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
-import { listedPath, settle, Unsettled, type Settled } from './settle.ts';
+import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
 
 export type SyncState = 'ok' | 'conflict' | 'error' | 'rebase_in_progress' | 'off';
@@ -54,9 +55,6 @@ const LISTED = 10;
 
 /** The first git whose merge-tree takes -X, which settle.ts needs. */
 const NEEDS = [2, 43];
-
-/** Files the server does not serve, as a device is told of them. */
-const unnamed = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} the server does not serve, named in its log`;
 
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
@@ -147,12 +145,6 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     return why.join('; ');
   }
 
-  /** Files as a device is told of them: those on the list by name, the others by their number. */
-  function telling(names: string[]): string {
-    const named = names.filter((name) => listedPath(repo, name) !== undefined);
-    return [...named, ...(named.length < names.length ? [unnamed(names.length - named.length)] : [])].join(', ');
-  }
-
   const holds = async (commit: string, other: string) => (await run(['rev-list', '-n1', other, `^${commit}`])).stdout.trim() === '';
 
   /**
@@ -177,7 +169,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     } catch (err) {
       if (!(err instanceof Unsettled)) throw err;
       const why = (what: string) => `the remote and the server ${what ? `both changed ${what}` : 'could not be merged'}; the server's version stays until the remote's is merged by hand`;
-      throw new Conflict(why(telling(err.paths)), why(err.paths.join(', ')), { cause: err });
+      throw new Conflict(why(telling(repo, err.paths)), why(err.paths.join(', ')), { cause: err });
     }
   }
 
@@ -198,11 +190,22 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   function assertGone(left: string[]): void {
     if (!left.length) return;
     const why = (names: string) => `files deleted on the other side are held open by a program on the server, so nothing is committed or synced until it closes them: ${names}`;
-    throw new Discreet(why(telling(left)), why(left.join(', ')));
+    throw new Discreet(why(telling(repo, left)), why(left.join(', ')));
+  }
+
+  /** Throws when the move would write or delete a file beyond a link, outside the library too: the whole clone moves. */
+  async function assertNoLink({ server, commit }: Settled): Promise<void> {
+    const names = async (args: string[]) => (await run(args)).stdout.split('\0').filter(Boolean);
+    const paths = await names(server ? ['diff', '--no-renames', '--name-only', '-z', server, commit] : ['ls-tree', '-r', '--name-only', '-z', commit]);
+    // A link's mode is 120000.
+    const kept = (await names(['ls-files', '-s', '-z'])).filter((entry) => entry.startsWith('120000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+    refuseLinks(repo, paths, new Set(kept));
   }
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
-  async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
+  async function move(next: Settled): Promise<void> {
+    const { server, remote, commit, paths, copies } = next;
+    await assertNoLink(next);
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {

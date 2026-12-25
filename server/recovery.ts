@@ -10,7 +10,9 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, whileLocked, writeFileDurable } from './durable.ts';
+import { Discreet } from './errors.ts';
 import { stoppedOperation } from './history/commit.ts';
+import { linkAbove } from './history/links.ts';
 import type { LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import type { Log } from './log.ts';
@@ -80,7 +82,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
 
   /** The file is cut off part way through what git would write for this commit. */
   async function startOf(side: Side, p: string): Promise<boolean> {
-    if (!side.has.has(p)) return false;
+    if (!side.has.has(p) || !(await lstat(onDisk(p))).isFile()) return false;
     const found = await readFile(onDisk(p));
     await run(['checkout-index', '-f', '-q', `--prefix=${scratch.split(path.sep).join('/')}/whole/`, '--', p], { GIT_INDEX_FILE: side.index });
     const whole = await readFile(path.join(scratch, 'whole', ...p.split('/')));
@@ -93,6 +95,11 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     for (const side of sides) if (await startOf(side, p)) return true;
     return false;
   }
+
+  /** Beyond a link that took a folder's place, nothing is git's: the file there is read, removed and put back by no one here. */
+  const beyondLink = (p: string) => linkAbove(top, p) !== null;
+  const fileHere = async (p: string) => !beyondLink(p) && await isFile(onDisk(p));
+  const mayRestore = async (p: string, ...sides: Side[]) => !beyondLink(p) && (!await isFile(onDisk(p)) || await gitWrote(p, ...sides));
 
   async function removeFile(p: string): Promise<void> {
     await unlink(onDisk(p));
@@ -110,17 +117,17 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     const left: string[] = [];
     const removed: string[] = [];
     for (const p of paths.filter((name) => !old.has.has(name))) {
-      if (!await isFile(onDisk(p))) continue;
+      if (!await fileHere(p)) continue;
       if (await gitWrote(p, next)) { await removeFile(p); removed.push(p); } else left.push(p);
     }
     // Looked at again, since on a disk that folds case a removed file may have been the old one's other spelling.
     if (removed.length) old = await compare(from);
     const restored: string[] = [];
-    for (const p of paths.filter((name) => old.differs.has(name))) (!await isFile(onDisk(p)) || await gitWrote(p, old, next) ? restored : left).push(p);
+    for (const p of paths.filter((name) => old.differs.has(name))) (await mayRestore(p, old, next) ? restored : left).push(p);
     for (let i = 0; i < restored.length; i += BATCH) await run(['checkout-index', '-f', '-q', '--', ...restored.slice(i, i + BATCH)], { GIT_INDEX_FILE: old.index });
     // The step only began with nothing staged. An index that never moved is not written, so another git's lock does no harm.
     if (await run(['diff-index', '--cached', '--name-only', from])) await run(['reset', '-q']);
-    if (left.length) log('warn', 'recovery.left: files edited since the server stopped are left as they are', { paths: left });
+    if (left.length) log('warn', 'recovery.left: files edited since the server stopped, or that a link now leads to, are left as they are', { paths: left });
     if (restored.length || removed.length) log('warn', 'recovery.put_back: a sync stopped part way, so the library is as it was before it', { from, restored: restored.length, removed: removed.length });
   }
 
@@ -128,7 +135,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
   async function begun(): Promise<Step | null> {
     const text = await readFile(marker, 'utf8');
     if (text.trim() === '') return null;
-    const unclear = (cause?: unknown) => new Error(`${path.resolve(marker)} does not say what was begun; if the clone is in order, delete that file`, { cause });
+    const unclear = (cause?: unknown) => new Discreet('what the server wrote down of it cannot be read; its log names the file', `${path.resolve(marker)} does not say what was begun; if the clone is in order, delete that file`, { cause });
     let step: Partial<Step> | null;
     try { step = JSON.parse(text) as Partial<Step> | null; } catch (err) { throw unclear(err); }
     if (typeof step?.from !== 'string' || typeof step.to !== 'string') throw unclear();
@@ -173,7 +180,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
       // On a disk that folds case the old name of a renamed file finds the new one.
       const kept = new Set(split(await run(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).map(foldKey));
       for (const p of paths.filter((name) => dates.get(name) && !old.differs.has(name) && !kept.has(foldKey(name)))) {
-        await whileLocked(async () => { if (await changedAt(onDisk(p)) === dates.get(p)) await removeFile(p); }).catch(() => held.push(p));
+        await whileLocked(async () => { if (!beyondLink(p) && await changedAt(onDisk(p)) === dates.get(p)) await removeFile(p); }).catch(() => held.push(p));
       }
       await rm(scratch, { recursive: true, force: true });
     }
