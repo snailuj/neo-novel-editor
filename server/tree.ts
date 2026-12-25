@@ -98,9 +98,15 @@ async function walk(root: string, log: Log): Promise<string[]> {
   return found.sort();
 }
 
+/** How the tree writes to disk: durably, unless a test watches or fails it. */
+function writing({ log, syncDir, writeFile }: TreeOptions): { sync: SyncDir; writeBytes: WriteDurable } {
+  const sync = syncDir ?? makeSyncDir(log);
+  return { sync, writeBytes: writeFile ?? ((file, bytes) => writeFileDurable(file, bytes, sync)) };
+}
+
 export async function openTree(options: TreeOptions): Promise<Tree> {
-  const { repo, state: stateDir, log, syncDir: sync = makeSyncDir(options.log) } = options;
-  const { writeFile: writeBytes = (file: string, bytes: Buffer | string) => writeFileDurable(file, bytes, sync) } = options;
+  const { repo, state: stateDir, log } = options;
+  const { sync, writeBytes } = writing(options);
   const libraryName = checkPath(options.library.replace(/\/+$/, ''));
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
