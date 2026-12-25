@@ -1224,6 +1224,18 @@ async function saveRestored(chIds, gone, overtaken) {
   return !overtaken();
 }
 
+// The manuscript with the restored chapter in view, or from the top for the whole book
+function showRestored(chId) {
+  showDarlingsAgain();
+  switchTab('manuscript');
+  renderChapters();
+  const el = chId && document.querySelector(`.chapter[data-id="${chId}"]`);
+  if (el) { el.scrollIntoView({ block: 'start' }); focusChapterStart(chId); breakRun = 1; } // ⌘Z, before any typing, undoes it
+  else $('#paper-scroll').scrollTop = 0;
+  updateCounters();
+  scheduleNavRefresh();
+}
+
 // A chapter (chId) or the whole book (null) as the shown snapshot had it.
 // The book as it stands is snapshotted first, and ⌘Z undoes the restore.
 async function restoreSnapshot(chId) {
@@ -1261,15 +1273,10 @@ async function restoreSnapshot(chId) {
     gone = putBookBack(meta, byId);
   }
   wordCache = {};
+  // the page before any save: what's typed while one is slow or refused must go
+  // into a chapter the book lists
+  showRestored(chId);
   if (!(await saveRestored(chId ? [chId] : book.chapterOrder, gone, overtaken))) return;
-  showDarlingsAgain();
-  switchTab('manuscript');
-  renderChapters();
-  const el = chId && document.querySelector(`.chapter[data-id="${chId}"]`);
-  if (el) { el.scrollIntoView({ block: 'start' }); focusChapterStart(chId); breakRun = 1; } // ⌘Z, before any typing, undoes it
-  else $('#paper-scroll').scrollTop = 0;
-  updateCounters();
-  scheduleNavRefresh();
   const undo = IS_MAC ? '⌘Z' : 'Ctrl+Z';
   toast(chId ? t('Chapter restored from {when}. {undo} undoes it; the text it replaced is in a snapshot too.', { when: snapWhen(snap.at), undo })
     : t('Book restored from {when}. {undo} undoes it; the book as it was is in a snapshot too.', { when: snapWhen(snap.at), undo }), 7000);

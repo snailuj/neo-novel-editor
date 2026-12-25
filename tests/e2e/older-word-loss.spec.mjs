@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
 import {
-  IDS, words, bookDir, readChapterWords, onDisk, seed, flush, listedIds, merge, holdReplies, held, release,
+  IDS, words, bookDir, readChapterWords, pageIds, onDisk, seed, flush, listedIds, merge, holdReplies, held, release,
   errorLog, paragraph, split, lock, refused, unlock,
 } from '../support/undo-words.mjs';
 import path from 'node:path';
@@ -109,7 +109,7 @@ const undone = {
     expect(words(await page.locator('.chapter[data-id="ch-added"] .chapter-body').innerHTML())).toBe('Foxtrot line.');
     expect(await readChapterWords(fixture, bookId, 'ch-added')).toBe('Foxtrot line.');
     expect(await toldRestored(page), 'nothing says it was restored').toBe(0);
-    expect(await page.evaluate(() => currentTab)).toBe('darlings');
+    expect(await page.evaluate(() => currentTab), 'the page came up with the restore, not after its saves').toBe('manuscript');
   },
 };
 
@@ -1051,6 +1051,39 @@ for (const c of [
       await flush(page);
       const everywhere = [await readChapterWords(fixture, of.id, of.ch), ...(await darlingsOnDisk(fixture, of.id))].join(' ');
       for (const line of [of.above, of.in, ...(c.type ? ['Zulu words.'] : [])]) expect(everywhere).toContain(line);
+    }));
+  }
+}
+
+// Rule: a restore shows the book it lists at once, so while its saves are slow or refused
+// nothing can be typed into a chapter that is on no list. It is told once it is saved.
+for (const c of [
+  { name: 'the whole book', chId: null, order: IDS },
+  { name: 'one chapter', chId: 'ch-one', order: [...IDS, 'ch-added'] },
+]) {
+  for (const trouble of ['slow', 'refused']) {
+    test(`a restore of ${c.name} is on the page at once with its first save ${trouble}`, withBook(async ({ fixture, page, bookId }) => {
+      await addedSinceSnapshot(page);
+      await setChapter(page, 'ch-one', '<p>Alpha line.</p><p>Changed line.</p>');
+      if (trouble === 'slow') await holdReplies(fixture, 'chapter:write', false);
+      else await lock(fixture, 'chapters/ch-one.html');
+      await page.evaluate((chId) => { window.__restore = restoreSnapshot(chId).then(() => 'done', (err) => String(err)); }, c.chId);
+      if (trouble === 'slow') await expect.poll(() => held(fixture)).toBeGreaterThan(0);
+      else await expect.poll(() => refused(fixture)).toBeGreaterThan(0);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => [currentTab, $('#snap-view').hidden])).toEqual(['manuscript', true]);
+      expect(await listedIds(page)).toEqual(c.order);
+      expect(await pageIds(page)).toEqual(c.order);
+      expect(await toldRestored(page), 'not told before it is saved').toBe(0);
+      await typeAfter(page, 'Bravo line.', ' Zulu words.');
+      if (trouble === 'slow') await release(fixture);
+      else await unlock(fixture);
+      expect(await restored(page)).toMatch(trouble === 'slow' ? /^done$/ : /EPERM/);
+      expect(await toldRestored(page)).toBe(trouble === 'slow' ? 1 : 0);
+      await flush(page);
+      const disk = await onDisk(fixture, bookId);
+      expect(disk.order).toEqual(c.order);
+      expect(disk.files['ch-one']).toBe('Alpha line. Bravo line. Zulu words.');
     }));
   }
 }
