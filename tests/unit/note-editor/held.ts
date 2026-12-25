@@ -30,6 +30,8 @@ function readAfresh(source: string): Grid | null {
 /** Holds the editor's model, its blocks, positions and table cells, to what a fresh read gives. */
 export function assertHeld(editor: HtmlEditor): void {
   const [doc, held] = [editor.getDoc(), editor.view.state.field(modelField)];
+  const { from, to } = editor.view.state.selection.main;
+  expect(from <= to, `the selection's ends are crossed, ${from} to ${to}`).toBe(true);
   expect(plain(held), 'the model held is not what the text reads as').toEqual(plain(parseModel(doc)));
   for (const table of held.blocks.filter((b) => b.tag === 'table')) {
     expect(gridOf(held, table), 'the cells held are not what the text reads as').toEqual(readAfresh(doc.slice(table.from, table.to)));

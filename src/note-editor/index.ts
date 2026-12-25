@@ -11,6 +11,7 @@ import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
+import { heldUncrossed } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { differences } from './patch.ts';
@@ -111,7 +112,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     return state.update({ selection: EditorSelection.cursor(firstText(state)) }).state;
   };
 
-  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldToCell(trs)) });
+  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldToCell(trs))) });
 
   /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */
   const formatted = (): EditorView | null => {

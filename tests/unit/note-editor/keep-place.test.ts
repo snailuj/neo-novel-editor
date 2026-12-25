@@ -4,7 +4,8 @@
 // screen is not drawn again under it. Otherwise it leaves the table, and so do the keys.
 
 import { afterEach, describe, expect, it } from './kit.ts';
-import { cellWithCaret, inCell, mount, pressOn, select, tableCell, type } from './mount.ts';
+import type { HtmlEditor } from '../../../src/note-editor/index.ts';
+import { cellWithCaret, inCell, mount, press, pressOn, select, tableCell, type } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -227,4 +228,31 @@ describe('a change from outside, with the caret in a cell', () => {
     type(editor, 'X');
     expect(editor.getDoc()).toContain('<p>BelXow.</p>');
   });
+});
+
+// Rule: a selection never holds words the writer did not select. When another hand writes over
+// the words around it, nothing of it is left but the caret, and the other hand's words are safe.
+describe('a selection inside words another hand writes over', () => {
+  const text = '<body>\n<p>Above.</p>\n<p>Middle</p>\n</body>\n';
+  const cell = '<body>\n<table><tr><td>Day</td><td>Middle</td></tr></table>\n<p>Below.</p>\n</body>\n';
+  const ways: [string, string, (editor: HtmlEditor, anchor: number, head: number, over: () => void) => void][] = [
+    ['in the text', text, (e, anchor, head, over) => { select(e, anchor, head); over(); }],
+    ['in the text as HTML', text, (e, anchor, head, over) => { e.setMode('source'); select(e, anchor, head); over(); }],
+    ['that an undo gives back', text, (e, anchor, head, over) => { select(e, anchor, head); select(e, text.indexOf('Above')); over(); press(e, 'u', { ctrlKey: true }); }],
+    ['in a cell', cell, (e, anchor, head, over) => { select(e, anchor, head); over(); expect(cellWithCaret(e)?.textContent).toBe('Tap'); }],
+  ];
+  for (const [name, start, act] of ways) {
+    it(`is a caret there, and a letter takes none of them: ${name}`, () => {
+      const at = start.indexOf('iddl');
+      for (const [anchor, head] of [[at, at + 4], [at + 4, at]] as const) {
+        const editor = mount(start);
+        act(editor, anchor, head, () => editor.update(start.replace('Middle', 'Tap')));
+        const { main } = editor.view.state.selection;
+        expect([main.empty, main.from, main.to]).toEqual([true, at - 1, at - 1]);
+        type(cellWithCaret(editor) ? inCell(editor) : editor, 'x');
+        expect(editor.getDoc()).toBe(start.replace('Middle', 'xTap'));
+        editor.destroy();
+      }
+    });
+  }
 });

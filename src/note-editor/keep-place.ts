@@ -6,7 +6,7 @@
 // below its table, where a letter is easily moved: one typed into the wrong cell may never be
 // noticed. Undo holds the cells it remembers to the same (guard.ts).
 
-import { ChangeSet, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
+import { ChangeSet, EditorSelection, EditorState, Transaction, type Extension, type SelectionRange } from '@codemirror/state';
 import { gridOf, placeField, tableAround, type Place } from './cell-state.ts';
 import type { Cell, Grid } from './grid.ts';
 import type { Model, Range } from './model.ts';
@@ -147,6 +147,21 @@ export function follow(was: Model, now: Model): (start: number) => Range | null 
   };
 }
 
+/**
+ * A selection moved along with a change, or a caret where another hand wrote over all the words
+ * around it: CodeMirror moves its two ends past each other then, so that it would hold the
+ * other hand's words, and a letter typed over it is an error.
+ */
+const uncrossed = (range: SelectionRange): SelectionRange => (range.from > range.to ? EditorSelection.cursor(range.to) : range);
+
+/** Mends a selection that a change, or an undo of one, has left crossed. */
+export function heldUncrossed(trs: readonly Transaction[]): readonly Transaction[] {
+  const last = trs.at(-1);
+  const main = last?.newSelection.main;
+  if (!last || !main || uncrossed(main) === main) return trs;
+  return [...trs, last.state.update({ selection: EditorSelection.create([uncrossed(main)]), annotations: Transaction.addToHistory.of(false), filter: false })];
+}
+
 /** The caret's selection in the same cell after a change, or null where that cell cannot be told. */
 function inSameCell(tr: Transaction, place: Place, after: Model): EditorSelection | null {
   const before = tr.startState.field(modelField);
@@ -154,7 +169,7 @@ function inSameCell(tr: Transaction, place: Place, after: Model): EditorSelectio
   if (!cell) return null;
   const change = difference(before.source.slice(place.from, place.to), after.source.slice(cell.from, cell.to));
   const { anchor, head } = tr.startState.selection.main;
-  const mapped = EditorSelection.single(anchor - place.from, head - place.from).map(ChangeSet.of(change ?? [], place.to - place.from)).main;
+  const mapped = uncrossed(EditorSelection.single(anchor - place.from, head - place.from).map(ChangeSet.of(change ?? [], place.to - place.from)).main);
   return EditorSelection.single(cell.from + mapped.anchor, cell.from + mapped.head);
 }
 
