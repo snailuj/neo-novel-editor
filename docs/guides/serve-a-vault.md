@@ -48,6 +48,14 @@ Import List reads new pages from the old vault (`--old-vault`) only, and follows
 
 Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. A changed tracked file outside the list blocks the pull until you commit or revert it by hand.
 
+A pull that would write or delete a file beyond a link is not made, outside the list too, and the clone stays as it was. `/v1/state` names a link in a served folder, and the log names every one. Take the link away and the next pull goes ahead. A link that git itself keeps does not stop a pull.
+
+## When both sides changed a page
+
+When GitHub and the server both changed the same lines of a served page, the server's lines stay in the page. GitHub's version is saved whole in `Conflicts/`, under the page's own path with the commit in its name. `Conflicts/` is always served, whatever the list says, so every device gets these copies. It may hold copies of pages from a folder you take off the list later: they stay, and are served, until you delete them.
+
+A clash in a file outside the list makes no copy. The sync stops with the state `conflict`, and nothing is pulled or pushed until you merge by hand in the clone. The same goes for the marks and details of a page outside the list. `/v1/state` gives the number of such files and the log names them.
+
 ## Hoard's log and check
 
 When the clone keeps hoard's log (`_meta/LOG.md` or `_meta/log.d/`), each librarian commit also holds one new file in `_meta/log.d/`, though `_meta` is not on the list. It is pulled and pushed like the rest, and no device can see, read or change it. If that folder is reached by a link, no line is written and the log warns at the start.
@@ -74,13 +82,13 @@ The server does not look at files outside the list, and a change to one is yours
 
 Hoard's `lint`, `verify`, `quotes` and commit check read the whole clone, since their rules need it. A device gets one line for each finding about a served file: its path, its line and what the rule says, without the names and passages hoard adds. The findings about other files are only counted, in `others` for the three tools. All that a tool printed is in the server's log, so keep the log as private as the clone.
 
-The sync works the same way. When a file outside the list stops a pull, `/v1/state` gives the number of such files and the log names them. When git fails, the device is told which command failed and the log has git's own words. A device is told a file by its path in the library, not where the clone is on the server's disk.
+The sync works the same way. When a file outside the list stops a pull, by a change, a clash, a link or a program that holds it open, `/v1/state` gives the number of such files and the log names them. When git fails, the device is told which command failed and the log has git's own words. A device is told a file by its path in the library, not where the clone is on the server's disk.
 
 ## Gaps so far
 
 - The server looks for links just before it touches a file. If you, or a program other than the server, put a link in the clone in the instant between, one request can go through it. The server's own pulls cannot do this to a device's read, save, move or delete, which wait for the pull to end. A librarian command reads pages without waiting. The two that open a page or say who wrote its lines look for a link again afterwards, and tell nothing if one has come. The others, such as the list of pages or Ripple's, do not look again, so there it can.
 - A hard link is not a symbolic link. The server cannot tell it from an ordinary file and serves it.
-- On Windows a pull writes through a junction. If you move a served folder elsewhere and leave a junction in its place, a change to one of its pages in another clone is written where the junction leads.
+- On Windows git writes through a junction. The server looks for links just before a pull and makes no pull that would go through one, but a junction made in the instant between is not seen. A pull you run by hand in the clone has no such check.
 - On Windows without `core.symlinks`, a page written over a file that git keeps as a link goes into the history as that link's target, and another clone gets a broken link. Delete the link from the history in one commit, then add the page in the next.
 - When the clone's top holds a name that differs from a listed one only by case, the refusal says so (409 `case_clash`).
 
