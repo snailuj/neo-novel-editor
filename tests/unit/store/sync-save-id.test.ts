@@ -31,7 +31,9 @@ async function server(t: Cleanup, options: { ids: boolean }) {
   const known = new Map<string, { base: string | null; sent: string }>();
   const puts: Put[] = [];
   const faults: Fault[] = [];
-  const control = { failGets: 0, down: false, asks: 0 };
+  // `goesAfter`: how many more requests are answered before the server is down; `unheard`: what was asked while it was
+  const control = { failGets: 0, down: false, goesAfter: Infinity, unheard: [] as string[] };
+  const isDown = () => control.down || (control.goesAfter -= 1) < 0;
   const always = new Map<string, Fault>();
   const versionOf = (p: string) => tree.changes(0, 100000).changes.find((c) => c.path === p)?.version ?? null;
   const read = async (p: string) => (await tree.read(p).catch(() => null))?.bytes.toString('utf8') ?? null;
@@ -57,7 +59,7 @@ async function server(t: Cleanup, options: { ids: boolean }) {
   const send = (res: ServerResponse, status: number, body: string) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(body); };
   const http = createHttp(async (req, res) => {
     const m = /^\/v1\/files\/(.+)$/.exec(req.url ?? '');
-    if (control.down) { control.asks += 1; req.socket.destroy(); return; }
+    if (isDown()) { control.unheard.push(`${req.method} ${req.url}`); req.socket.destroy(); return; }
     if (m && req.method === 'GET' && control.failGets > 0) { control.failGets -= 1; req.socket.destroy(); return; }
     if (!m || req.method !== 'PUT') { files.emit('request', req, res); return; }
     const p = m[1].split('/').map(decodeURIComponent).join('/');
@@ -309,9 +311,22 @@ test('with no server there, a push asks once and stops', async (t) => {
   for (const p of ['a.html', 'b.html', 'c.html']) await d.write(p, p);
   s.control.down = true;
   await d.sync.tick();
-  assert.equal(s.control.asks, 1);
+  assert.deepEqual(s.control.unheard, ['GET /v1/state']);
   assert.equal(d.sync.status().online, false);
   s.control.down = false;
+  await d.sync.tick();
+  settled(d);
+});
+
+test('a server that goes away right after a push begins is sent one save and no more', async (t) => {
+  const s = await server(t, { ids: false });
+  const d = copy(t, s.url);
+  for (const p of ['a.html', 'b.html', 'c.html', 'd.html']) await d.write(p, p);
+  s.control.goesAfter = 1; // the question what it serves
+  await d.sync.tick();
+  assert.equal(s.control.unheard.filter((r) => r.startsWith('PUT')).length, 1, s.control.unheard.join(', '));
+  assert.deepEqual([d.sync.status().online, d.sync.pending().length], [false, 4]);
+  s.control.goesAfter = Infinity;
   await d.sync.tick();
   settled(d);
 });
