@@ -135,6 +135,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       chapterOrder: order,
       tabNames: { notes: 'Notes', outline: 'Outline' },
     };
+    meta.rebuilt = { ...meta };
     log('recovered', `${bookId}/book.json was lost; rebuilt from ${order.length} chapter files`);
     try { writeJSON(path.join(dir, 'book.json'), meta); } catch (err) { log('recover write', err); }
     return meta;
