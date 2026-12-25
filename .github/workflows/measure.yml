@@ -9,34 +9,24 @@ permissions:
   contents: read
 
 jobs:
-  jobtimes:
+  browser:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4]
-    runs-on: windows-latest
-    timeout-minutes: 30
+        copy: [1, 2, 3]
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ELECTRON_DISABLE_SANDBOX: 1
     steps:
-      - shell: bash
-        run: |
-          mkdir -p /d/neo-temp
-          echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
-          echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: claude/project-thread-xp5kly
-          path: measure
-      - uses: actions/checkout@v4
-        with:
-          ref: 7b71b9919716d45e34cada7f439f63f4b2f66349
+          ref: 3280683c34f45c3a7c7f53ff7b3b994c570cd77a
           fetch-depth: 0
-          path: app
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
-        working-directory: app
-      - run: python ../measure/measure/time-jobs.py
-        working-directory: app
-      - run: npm run gen && npm run test:unit
-        working-directory: app
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off --shard=${{ matrix.shard }}/4
