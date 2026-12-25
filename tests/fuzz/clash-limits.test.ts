@@ -7,6 +7,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
 import { failOnce, lockFile } from './lib/device-disk.ts';
+import { wrote } from './lib/gone.ts';
+import { lettingGo } from './lib/old-copy.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, limited, played, type Script } from './lib/play.ts';
 import { detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
@@ -14,7 +16,7 @@ import { adds, cutAtEnd, doubled, last, plants, splitAt, splits, wordOf } from '
 import { clashesOf, copyOf, rest, settle } from './lib/settle.ts';
 import { sharedBook, tick } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
-import { addBlank, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, redo, reopen, savePlace, undo, typeIn, type Win } from './lib/window.ts';
+import { addBlank, closeWindow, copyOn, deleteChapter, deleteToDarlings, look, mergeUp, redo, reopen, savePlace, undo, typeIn, type Win } from './lib/window.ts';
 
 const limit = { timeout: 120_000 };
 const UNDONE = 'Undone-Split-Against-A-Merge';
@@ -28,6 +30,8 @@ interface UndoneSplit {
   first?: 'undo' | 'merge';
   /** What the second had heard of the first: nothing, or its device had it and its window had not looked. */
   heard?: boolean;
+  /** B puts no blank chapter in between, so the new one goes back to where its words came from. */
+  home?: boolean;
   /** B types in the new chapter before it runs it up. */
   types?: boolean;
   /** B takes its merge back; or A does it all, and B nothing. */
@@ -37,7 +41,7 @@ interface UndoneSplit {
   then?: Then;
 }
 /** A splits its last chapter, and both have that. A takes it back, and B runs the new chapter into a blank one it has put above it. */
-const undoneSplit = ({ first = 'undo', heard = false, back = false, alone = false, types = false, stopped, then = async () => {} }: UndoneSplit): Script => async (run) => {
+const undoneSplit = ({ first = 'undo', heard = false, back = false, alone = false, types = false, home = false, stopped, then = async () => {} }: UndoneSplit): Script => async (run) => {
   const { A, B } = run.world.devices;
   run.steps.push('1. A and B have a book open');
   for (const p of await sharedBook(run, A, 'book-a', 2)) { await adds(run, A, p); await adds(run, A, p); }
@@ -64,7 +68,7 @@ const undoneSplit = ({ first = 'undo', heard = false, back = false, alone = fals
   };
   const merges = async () => {
     if (types) words.typed = typesAhead(theirs, made);
-    await addBlank(theirs, theirs.meta.chapterOrder.indexOf(made));
+    if (!home) await addBlank(theirs, theirs.meta.chapterOrder.indexOf(made));
     const above = theirs.meta.chapterOrder[theirs.meta.chapterOrder.indexOf(made) - 1];
     if (stopped === 'merge') await refusing(theirs, above, () => mergeUp(theirs, made)); else await mergeUp(theirs, made);
     detail(run, `${theirs.d.name} runs ${made} into ${above}`);
@@ -113,6 +117,10 @@ test(`${UNDONE} covers what both had in it: one the other device typed there, wh
 test(`${UNDONE}: a word that stands three times fails, before the settle or after it`, limit, async () => {
   assert.deepEqual((await planted({}, 'went')).limits, []);
   assert.deepEqual((await planted({}, 'went', true)).limits, [UNDONE]);
+});
+test(`${UNDONE} is over at the settle: with nothing doubled by then, a word doubled there later fails`, limit, async () => {
+  await clean(undoneSplit({ home: true }), null);
+  assert.deepEqual((await planted({ home: true }, 'went', true)).limits, []);
 });
 test(`${UNDONE}: a save of either was refused, so what stands twice is Half-Saved-Undo-Doubles or Refused-Merge-Leaves-A-Chapter-That-Returns, and fails`, limit, async () => {
   for (const first of ['undo', 'merge'] as const) for (const stopped of ['undo', 'merge'] as const) {
@@ -262,6 +270,20 @@ test(`${OLD}: a word that stands three times fails, before the settle or after i
   assert.deepEqual((await oldPlanted({}, 'went')).limits, []);
   assert.deepEqual((await oldPlanted({}, 'went', true)).limits, [OLD]);
 });
+
+test('a delete whose file stayed, for the window had put the chapter back, is none', limit, () => clean(async (run) => {
+  const { A } = run.world.devices;
+  const [p] = await sharedBook(run, A, 'book-a', 1);
+  for (const goes of [false, true]) {
+    wrote(run.gone, p, 'A', 'delete');
+    const went = lettingGo(run.limits, run.gone, p, A, { copy: copyOn(A, 'book-a'), aside: false });
+    const text = readText(fileOf(A, p))!;
+    if (goes) rmSync(fileOf(A, p));
+    went();
+    if (goes) writeText(fileOf(A, p), text);
+    assert.equal(run.limits.letGo.get(p)?.has('A') ?? false, goes);
+  }
+}, null));
 
 test('a word lost under either limit fails, though the limit covers it', limit, async () => {
   for (const story of [undoneSplit, oldCopy]) {

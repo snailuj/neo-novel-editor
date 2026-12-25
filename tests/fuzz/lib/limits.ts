@@ -50,7 +50,7 @@ export interface Limits {
   marks: Map<string, Limited>;
   /** The words of each clash since the last settle, and the chapter it was over. */
   clashes: Map<string, { action: Limited; p: string }>;
-  /** The deletes of each chapter since the last settle, by device: the last of each, unless it has written there since. */
+  /** Each device's last delete of a chapter, unless it has written there since. By the next settle all have heard of it. */
   letGo: Map<string, Map<string, LetGo>>;
   /** Each split or merge that was not taken back. */
   acts: Act[];
@@ -136,12 +136,13 @@ export function clash(limits: Limits, name: LimitName, p: string, words: string[
 }
 
 /**
- * `who` runs the chapter into the one above, or takes back the split that made it, and another device has done the
- * other of the two unheard. `knew` is what the device has heard by now, its window or not. The words that both had in it stand in both places.
+ * A device runs the chapter into the one above, or takes back the split that made it, and another device has done the
+ * other of the two unheard. `knew` is what the device has heard by now, its window or not: its own acts are among
+ * that, and after a settle everyone's. The words that both had in the chapter stand in both places.
  */
-export function clashesOver(limits: Limits, name: Act['name'], { p, knew }: Held, { who, page }: { who: string; page: string }): void {
+export function clashesOver(limits: Limits, name: Act['name'], { p, knew }: Held, page: string): void {
   const other = name === UNDONE ? MERGE : name === MERGE ? UNDONE : null;
-  const act = limits.acts.find((a) => a.name === other && a.p === p && a.by !== who && !a.stopped && !hadHeard(knew, a.by, a.writes + 1));
+  const act = limits.acts.find((a) => a.name === other && a.p === p && !a.stopped && !hadHeard(knew, a.by, a.writes + 1));
   if (act) clash(limits, 'Undone-Split-Against-A-Merge', p, wordsIn(act.page).filter((x) => wordsIn(page).includes(x)));
 }
 
@@ -220,7 +221,6 @@ export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
   limits.clashes.clear();
-  limits.letGo.clear();
   for (const act of limits.acts) { act.met = true; act.covered = false; }
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }

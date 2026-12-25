@@ -494,7 +494,7 @@ function noteAct(w: Win, id: string, { name, shows, went, made }: Pick<Act, 'nam
   const held = { p, knew: w.knew.get(id) ?? knowsNow(w, id) };
   const changed = others.some((other) => changedByOther(run.gone, held, other.name));
   if (name === 'Merge-Of-A-Changed-Chapter-Doubles' && mergedByOther(run.limits, held, d.name)) bothActed(run.limits, page);
-  clashesOver(run.limits, name, { p, knew: knowsIfAsked(run.gone.heard, p, d.name) }, { who: d.name, page });
+  clashesOver(run.limits, name, { p, knew: knowsIfAsked(run.gone.heard, p, d.name) }, page);
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
   return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map((other) => other.name), shows, went, made, covers: [] }, changed);

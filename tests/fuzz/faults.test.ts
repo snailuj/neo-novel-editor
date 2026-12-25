@@ -215,3 +215,20 @@ test('a line about a lost call is looked for only from a file whose call was los
   await assert.rejects(put(remote), SyncOffline);
   assert.deepEqual([said('a.md'), said('b.md'), said('a.md', 'offline')].map((line) => isRepeated(link, line)), [true, false, false]);
 });
+
+// Rule: a file is refused when somebody answered no to it, and not when the call or its answer was lost, or the server asks for a newer send.
+test('a put that is answered no is told of with its bytes, whoever answered, and no other is', async () => {
+  const told = async (reply: unknown, arm: (link: ReturnType<typeof newLink>) => void = () => {}) => {
+    const { link, remote } = wrapped(reply);
+    const heard: string[] = [];
+    link.refused = (p, bytes) => heard.push(`${p} ${bytes[0]}`);
+    arm(link);
+    await put(remote).catch((err) => assert.ok(err instanceof SyncOffline));
+    return heard;
+  };
+  const refusal = { ok: false, status: 413, code: 'too_large' };
+  const wall = (status: 503 | 413) => (link: ReturnType<typeof newLink>) => { link.wall = { path: 'a.md', answer: () => ({ status, body: HTML }) }; };
+  for (const [reply, arm] of [[refusal, undefined], [undefined, wall(503)], [undefined, wall(413)]] as const) assert.deepEqual(await told(reply, arm), ['a.md 9']);
+  const loses = (kind: 'drop-before' | 'drop-after') => (link: ReturnType<typeof newLink>) => { link.fault = { kind, after: 0 }; };
+  for (const [reply, arm] of [[undefined, undefined], [{ ok: false, status: 412, code: 'stale', version: 'v9' }, undefined], [{ ok: false, status: 422, code: 'key_reused' }, undefined], [refusal, loses('drop-before')], [refusal, loses('drop-after')]] as const) assert.deepEqual(await told(reply, arm), []);
+});
