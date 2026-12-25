@@ -12,6 +12,7 @@ import { openTree, type Tree } from './tree.ts';
 export interface LibraryOptions {
   repo: string; library: string; state: string; log: Log;
   author: Identity | null;
+  librarian: Identity;
   idleSeconds: number;
   syncSeconds: number;
   /** Timers for the idle commit and the sync; a test passes a fake. */
@@ -22,6 +23,8 @@ export interface OpenLibrary {
   tree: Tree;
   history: History;
   sync: Sync;
+  /** Why no library file may be read or written now, or null: the refusal the tree answers with. */
+  refusal(): ApiError | null;
   /** Stops the timers, waits for the tree, then makes the history's last commit. */
   close(): Promise<void>;
 }
@@ -31,23 +34,25 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   // The history needs the tree's exclusive and the tree needs the history's wrote; each reaches the other late.
   const late: { tree?: Tree; sync?: Sync } = {};
   const history = await openHistory({
-    repo: options.repo, library: options.library, state: options.state, author: options.author,
+    repo: options.repo, library: options.library, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
+    version: (p) => late.tree!.version(p),
   });
+  // A stopped operation may have put conflict markers in the library, and ending it puts
+  // files back over any write. The clone's own state is looked at each time, since the sync
+  // sees a rebase only at its next cycle; the sync's status holds on after the rebase, until
+  // a cycle has re-read what it changed. The clients know the one code for all of them.
+  const refusal = () => {
+    const sync = late.sync?.status();
+    if (sync?.state === 'rebase_in_progress') return new ApiError('rebase_in_progress', 503, sync.message);
+    const operation = stoppedOperation(history.repo.top);
+    return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
+  };
   const tree = await openTree({
     repo: options.repo, library: options.library, state: options.state, log,
     onChange: (device) => history.wrote(device),
-    // A stopped operation may have put conflict markers in the library, and ending it puts
-    // files back over any write. The clone's own state is looked at each time, since the sync
-    // sees a rebase only at its next cycle; the sync's status holds on after the rebase, until
-    // a cycle has re-read what it changed. The clients know the one code for all of them.
-    hold: () => {
-      const sync = late.sync?.status();
-      if (sync?.state === 'rebase_in_progress') return new ApiError('rebase_in_progress', 503, sync.message);
-      const operation = stoppedOperation(history.repo.top);
-      return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
-    },
+    hold: refusal,
     stateExtra: () => ({ history: { lastCommit: history.lastCommit(), sync: late.sync?.status() } }),
   });
   late.tree = tree;
@@ -56,7 +61,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   late.sync = sync;
   sync.start();
   return {
-    tree, history, sync,
+    tree, history, sync, refusal,
     async close() {
       sync.stop();
       await sync.settled();

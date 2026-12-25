@@ -1,6 +1,7 @@
 // The library tree: the only module that writes library files. It owns the path-to-version
 // index and the seq, and one queue serialises every write, so the HTTP handlers and any
 // later server code that go through it cannot disagree about either.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +18,8 @@ export interface TreeOptions {
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Runs in the queue ahead of every step, which does not run if it throws; a test fails it. */
+  beforeStep?: () => Promise<void>;
   /** Looks at the disk for rescan; a test folds case as NTFS and APFS do. */
   disk?: Disk;
   /** Called after every accepted put, delete and move, and once for the changes reconcile found, with the writing device. */
@@ -51,9 +54,14 @@ export interface Tree {
   /**
    * Runs `job` once the queued writes are done, and holds every later write and file read
    * until it ends. For work that changes the library from outside the tree (a pull) or
-   * must see it still (a commit).
+   * must see it still (a commit). The job's own writes and reads (put, remove, move,
+   * read) run at once inside the hold, so a librarian edit can write between two commits.
    */
   exclusive<T>(job: (held: Held) => Promise<T>): Promise<T>;
+  /** The version the tree holds for `p`, or null when it holds none. */
+  version(p: string): string | null;
+  /** The version `bytes` would have, without storing them. */
+  hash(bytes: Buffer): Promise<string>;
   /** `Held.rescan` for a caller that holds nothing: it waits its turn like a write. */
   rescan(paths: readonly string[]): Promise<number>;
   /** Waits for queued writes to finish. */
@@ -195,14 +203,19 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   let exclusives = 0;
   /** A read of `p` must wait: a write of it is queued, or an exclusive job holds the tree. */
   const mustWait = (p: string) => busy.has(p) || exclusives > 0;
+  /** Set while an exclusive job runs; work started from inside it sees `active` until the job ends. */
+  const holder = new AsyncLocalStorage<{ active: boolean }>();
+  const insideHold = () => holder.getStore()?.active === true;
   /** Checked inside each queued write, since the hold can begin while the write waits. */
   const checkHold = () => {
     const held = options.hold?.();
     if (held) throw held;
   };
   function enqueue<T>(paths: string[], job: () => Promise<T>): Promise<T> {
+    // The job holding the tree is the only writer now; queueing behind itself would never run.
+    if (insideHold()) return job();
     for (const p of paths) busy.set(p, (busy.get(p) ?? 0) + 1);
-    const result = tail.then(job);
+    const result = tail.then(async () => { await options.beforeStep?.(); return job(); });
     tail = result.then(() => {}, () => {});
     const release = () => { for (const p of paths) { const n = (busy.get(p) ?? 1) - 1; if (n === 0) busy.delete(p); else busy.set(p, n); } };
     result.then(release, release);
@@ -313,7 +326,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       // Reads do not queue, so a write can land while the bytes are being read. The read
       // counts only if no write touched the path meanwhile; otherwise it starts again.
       for (let attempt = 0; attempt < 10; attempt += 1) {
-        while (mustWait(p)) await tail;
+        while (mustWait(p) && !insideHold()) await tail;
         checkHold();
         const entry = index.get(p);
         if (entry?.version == null) throw notFound(p);
@@ -323,7 +336,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
         }
-        if (mustWait(p) || index.get(p)?.seq !== entry.seq) continue;
+        if ((mustWait(p) && !insideHold()) || index.get(p)?.seq !== entry.seq) continue;
         if (bytes === null) {
           log('warn', 'read.missing_on_disk', { path: p, version: entry.version });
           throw notFound(p);
@@ -439,15 +452,23 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       // Counted from the call, so reads arriving while the job still waits for earlier writes wait too.
       exclusives += 1;
       const start = performance.now();
-      return enqueue([], async () => {
+      const run = async () => {
+        const hold = { active: true };
         try {
           log('debug', 'exclusive.begin', { waitedMs: Math.round(performance.now() - start) });
-          return await job({ rescan: rescanNow });
+          return await holder.run(hold, () => job({ rescan: rescanNow }));
         } finally {
-          exclusives -= 1;
+          hold.active = false;
         }
-      });
+      };
+      // A hold asked for from inside a hold is part of it: it runs now, as the holder's writes do.
+      // Lowered out here, since the job never runs when the step ahead of it in the queue throws.
+      return (insideHold() ? run() : enqueue([], run)).finally(() => { exclusives -= 1; });
     },
+
+    version: (p) => index.get(p)?.version ?? null,
+
+    hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
 

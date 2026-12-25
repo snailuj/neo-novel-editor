@@ -168,7 +168,7 @@ test('an import is committed at once, the author\'s part and then the librarian\
   lib.write('book-wiki-1/chapters/c1.html', '<p>Quoted.</p><p>Imported.</p>');
   await layer.commitNow('import');
   assert.deepEqual(await log(lib.git, lib.library, '%s|%an|%(trailers:key=Neo-Checkpoint,valueonly)'), [
-    'Pages imported to the wiki|Librarian|import',
+    'librarian: pages imported to the wiki|Librarian|import',
     'Pages imported to the wiki: quotations and code, as the author\'s|Ada|import-author',
     'Writing found uncommitted at start|Ada|recovered',
   ]);

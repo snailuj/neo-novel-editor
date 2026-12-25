@@ -13,8 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardPingV1 } from '../generated/ipc/hoard-ping-v1.js';
 import {
-  validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardMarksAddV1, validateHoardMarksListV1,
-  validateHoardMarksReplyV1, validateHoardMarksStateV1, validateHoardPingV1, validateHoardSearchQueryV1,
+  validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardSearchQueryV1,
 } from '../generated/validators.cjs';
 import { checked } from './checked.ts';
 import { startCompanion } from './companion/main.ts';
@@ -24,7 +23,8 @@ import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { LibrarianPairs } from '../../server/history/pair.ts';
 import { createGit } from '../../server/history/runner.ts';
 import { ATTRIBUTES } from '../../server/history/start.ts';
-import { MarkStore, targeted } from './marks/store.ts';
+import { startMarks } from './marks/main.ts';
+import { targeted } from './marks/store.ts';
 import { startPages } from './pages/main.ts';
 import { signalPageChanges } from './pages/signals.ts';
 import type { PageStore } from './pages/store.ts';
@@ -91,25 +91,6 @@ function startHistory(host: NeoMainHost): GitLayer {
     });
   });
   return layer;
-}
-
-// Marks the writer makes in the window. The window sends ids and words; the store adds
-// the time, the commit and who made it, which from this channel is always the author.
-function startMarks(host: NeoMainHost, layer: GitLayer): MarkStore {
-  const store = new MarkStore({
-    library: () => host.paths.library(),
-    head: () => layer.head(),
-    wrote: (name) => layer.wrote(name),
-    log: host.log.bind(host),
-  });
-  host.handle('marks.list', (payload) => {
-    const { page, bookId } = checked('marks.list', validateHoardMarksListV1, payload);
-    return page !== undefined ? store.list(page) : store.listBook(bookId as string);
-  });
-  host.handle('marks.add', (payload) => store.add(targeted(checked('marks.add', validateHoardMarksAddV1, payload)), 'author'));
-  host.handle('marks.reply', (payload) => store.reply(targeted(checked('marks.reply', validateHoardMarksReplyV1, payload)), 'author'));
-  host.handle('marks.state', (payload) => store.setState(targeted(checked('marks.state', validateHoardMarksStateV1, payload)), 'author'));
-  return store;
 }
 
 // Search: the library's files are read in a worker process, started on the first

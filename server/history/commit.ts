@@ -32,7 +32,8 @@ export type Reason =
   | 'page-before'
   | 'page-rename';
 
-const SUBJECTS: Record<Reason, string> = {
+/** The librarian's subjects start `librarian:`, and no other does: hoard tells whose lines a commit wrote by it. */
+export const SUBJECTS: Record<Reason, string> = {
   start: 'Library history starts',
   idle: 'Writing, after a pause',
   'chapter-switch': 'Writing, on moving to another chapter',
@@ -41,9 +42,9 @@ const SUBJECTS: Record<Reason, string> = {
   recovered: 'Writing found uncommitted at start',
   sync: 'Writing, before a sync with the remote',
   'librarian-before': 'Writing, before a librarian edit',
-  'librarian-after': 'Librarian edit',
+  'librarian-after': 'librarian: edit',
   'import-author': 'Pages imported to the wiki: quotations and code, as the author\'s',
-  import: 'Pages imported to the wiki',
+  import: 'librarian: pages imported to the wiki',
   'page-before': 'Writing, before a page rename',
   'page-rename': 'Page renamed, and the links to it rewritten',
 };
@@ -62,6 +63,8 @@ export interface CommitOptions {
   paths?: readonly string[];
   /** Judges the staged files; none, and nothing is judged. */
   gate?: Pick<Gate, 'held' | 'judge'>;
+  /** Paths (library-relative) kept out of this commit, as the gate's held paths are. */
+  exclude?: readonly string[];
   /** Trailer lines (`Neo-Device: tablet`) added under Neo-Checkpoint, in the order given. */
   trailers?: readonly string[];
   log?: GitLog;
@@ -155,6 +158,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     ...ignoreSpecs(repo, IGNORED),
     ...leftOut.map((b) => excludeSpec(repo, b)),
     ...held.map((p) => excludeSpec(repo, p)),
+    ...(options.exclude ?? []).map((p) => excludeSpec(repo, p)),
   ];
   await git.run(library, ['add', '-A', ...scope]);
   const taken = whole ? [] : scope;

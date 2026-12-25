@@ -4,14 +4,18 @@
 // holds in a `Neo-Device` trailer. Commits run inside the tree's exclusive hold, so no
 // write lands between staging and committing and the trailers are exact.
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rm } from 'node:fs/promises';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, type Identity, type Reason } from './history/commit.ts';
+import { commitAll, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
-import { DEFAULT_LIBRARIAN } from './history/layer.ts';
+import type { Paired } from './history/layer.ts';
+import { attributeLines } from './history/start.ts';
 import type { LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
+import { currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
@@ -25,10 +29,14 @@ export interface HistoryOptions {
   state: string;
   /** The commit author; null takes the clone's git config, and a missing identity fails the start. */
   author: Identity | null;
+  /** Who the librarian's commits are by, and whose lines blame gives to the librarian. */
+  librarian: Identity;
   idleMs: number;
   log: Log;
   /** The tree's exclusive: runs a job with every write and read held. */
   exclusive<T>(job: () => Promise<T>): Promise<T>;
+  /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
+  version?: (p: string) => string | null;
   clock?: Clock;
   /** How long close waits for its last commit. Default 30 s. */
   closeTimeoutMs?: number;
@@ -53,7 +61,31 @@ export interface History {
   drained(): Promise<void>;
   /** Stops the timer and makes one last commit, waiting at most closeTimeoutMs. */
   close(): Promise<void>;
+  /** The gate every commit runs; told of the author's page saves, it gives held pages back. */
+  readonly gate: Gate;
+  /**
+   * An edit between two commits: the pending writing as the author's, then `apply`, then
+   * those of `paths` (library-relative) that the edit wrote as `as`'s. The tree is held only
+   * for each commit, never while `apply` runs, so a store queue `apply` waits on can never
+   * wait on the tree in turn. While the edit runs its paths are kept out of every other
+   * commit, and its second commit takes a path only while the tree still holds the version
+   * the edit wrote: a device's write that lands on top is left for the author's next commit.
+   * The second commit names the device the edit was asked from (`asDevice`). As
+   * GitLayer.around: a failed first commit refuses the edit, a failed apply still has what it
+   * wrote committed, and `wrote` returning false means no second commit.
+   */
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
+  /** HEAD of the clone, or null before the first commit. */
+  head(): Promise<string | null>;
+  /** Who wrote each line of a chapter or a page, as the plugin's blame. */
+  blame(target: { bookId: unknown; chId: unknown } | { page: unknown }): Promise<BlameLine[]>;
+  /** Of `paths`, those the gate holds out of the writer's commits. */
+  held(paths: readonly string[]): string[];
+  /** Gives held paths back to the writer's commits. */
+  release(paths: readonly string[]): void;
 }
+
+const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
 
 /**
  * In the state folder while the server's own `pull --rebase` runs. A rebase found at open
@@ -134,6 +166,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   if (ours) await rm(pullMarker, { force: true });
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
+  // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
+  if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
   const gate = new Gate({ library: () => repo.library, log: gitLog });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
@@ -153,15 +187,20 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     retryMs = 0;
   };
 
-  async function commit(reason: Reason): Promise<string | null> {
+  /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
+  const editing = new Map<string, number>();
+  async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
-    const devices = pending;
-    pending = new Set();
+    // An edit's commit holds only its paths, so the writers' pending devices wait for the next one.
+    const devices = edit ? new Set([edit.device]) : pending;
+    if (!edit) pending = new Set();
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
       const made = await commitAll(git, repo, {
-        who: 'author', reason, librarian: DEFAULT_LIBRARIAN, author: options.author, gate, log: gitLog,
+        who: edit?.who ?? 'author', reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
+        paths: edit?.paths,
+        exclude: edit ? undefined : [...editing.keys()],
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
       lastFailure = '';
@@ -176,7 +215,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       return made.commit;
     } catch (err) {
       // The writes are still uncommitted: the next commit must name their devices.
-      for (const d of devices) pending.add(d);
+      if (!edit) for (const d of devices) pending.add(d);
       throw err;
     }
   }
@@ -207,10 +246,69 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       checkpoints.now(reason);
     }, wait);
   }
-  log('info', 'history.open', { top: repo.top, prefix: repo.prefix, author: identity.email, idleMs: options.idleMs, head: last });
+  log('info', 'history.open', { top: repo.top, prefix: repo.prefix, author: identity.email, librarian: options.librarian.email, idleMs: options.idleMs, head: last });
+
+  // Blame reads a paragraph per line; a global attributes file names paths from the clone's top.
+  const attributesFile = path.join(options.state, 'blame-attributes');
+  await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
+  const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
+
+  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
+    const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
+    const device = deviceName(currentDevice());
+    const start = performance.now();
+    // The pending writing on these paths, before the edit, is the author's.
+    const before = await options.exclusive(() => commit(first));
+    for (const p of paths) editing.set(p, (editing.get(p) ?? 0) + 1);
+    const writes = new Map<string, string | null>();
+    const commitEdit = () => options.exclusive(async () => {
+      const current = options.version ?? (() => undefined);
+      const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
+      const dropped = paths.filter((p) => !standing.includes(p));
+      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or a device wrote over, wait for the author\'s next commit', { paths: dropped });
+      if (!standing.length) return null;
+      return commit(second, { who: as, paths: standing, device });
+    });
+    try {
+      let result: T;
+      try {
+        result = await recordingWrites(writes, apply);
+      } catch (err) {
+        await commitEdit().catch((late: unknown) => {
+          log('error', 'history.edit: the edit failed, and so did its commit', { message: String(late) });
+        });
+        throw err;
+      }
+      if (!wrote(result)) {
+        log('info', 'history.edit: the edit wrote nothing, so no commit follows it', { paths, before });
+        return { result, before, after: null };
+      }
+      const after = await commitEdit();
+      log('info', 'history.edit', { as, paths, before, after, device, ms: Math.round(performance.now() - start) });
+      return { result, before, after };
+    } finally {
+      for (const p of paths) {
+        const n = (editing.get(p) ?? 1) - 1;
+        if (n === 0) editing.delete(p); else editing.set(p, n);
+      }
+      // A device write held out while the edit ran is the author's: let the idle commit take it.
+      if (pending.size) checkpoints.wrote();
+    }
+  }
 
   return {
-    repo, git, author: options.author, pullMarker,
+    repo, git, author: options.author, pullMarker, gate, around,
+    async head() { return heads.head(); },
+    async blame(target) {
+      const start = performance.now();
+      const lines = 'page' in target
+        ? await blamePage(git, repo.library, target.page, blameOptions)
+        : await blameChapter(git, repo.library, target, blameOptions);
+      log('debug', 'history.blame', { ...target, lines: lines.length, ms: Math.round(performance.now() - start) });
+      return lines;
+    },
+    held: (paths) => { const held = new Set(gate.held()); return paths.filter((p) => held.has(p)); },
+    release: (paths) => gate.release(paths),
     wrote(device) {
       pending.add(deviceName(device));
       checkpoints.wrote();

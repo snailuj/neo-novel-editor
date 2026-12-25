@@ -3,6 +3,7 @@
 // conflict is aborted before it can put markers on disk, and every outcome is reported
 // once and on /v1/state.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -327,9 +328,12 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
   const run = l.history.git.run.bind(l.history.git);
   // A write that arrives while the cycle holds the tree waits in the queue, then meets the stuck rebase.
+  // It is started in the test's own context, as a device's request would be: one started from inside
+  // the hold is the holder's own write and runs at once.
+  const outside = AsyncLocalStorage.snapshot();
   let queued: Promise<unknown> | null = null;
   l.history.git.run = (cwd, args, options) => {
-    if (args[0] === 'pull') queued = l.tree.put('wiki/queued.html', Buffer.from('queued'), NEW);
+    if (args[0] === 'pull') queued = outside(() => l.tree.put('wiki/queued.html', Buffer.from('queued'), NEW));
     if (args[0] === 'rebase' && args[1] === '--abort') return Promise.reject(new Error('index.lock exists'));
     return run(cwd, args, options);
   };
