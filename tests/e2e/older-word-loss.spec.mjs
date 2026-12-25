@@ -38,6 +38,7 @@ for (const c of [
   { name: 'undone, then another book opened', undo: true, leave: async (page, other) => { await toShelf(page); await page.evaluate((id) => openBook(id), other); }, file: WORDS_TWO },
   { name: 'undone with the book still open', undo: true, leave: stay, file: WORDS_TWO },
   { name: 'not undone, the writer back on the shelf', undo: false, leave: toShelf, file: WORDS_TWO },
+  { name: 'not undone, its book opened again', undo: false, leave: async (page, other, bookId) => { await toShelf(page); await page.evaluate((id) => openBook(id), bookId); }, file: WORDS_TWO },
   { name: 'not undone, the book still open', undo: false, leave: stay, file: 'NO FILE' },
 ]) {
   test(`a merge ${c.name} before book.json answers`, withBook(async ({ fixture, page, bookId }) => {
@@ -50,7 +51,7 @@ for (const c of [
       await page.keyboard.press('ControlOrMeta+z');
       await expect.poll(async () => (await onDisk(fixture, bookId)).order).toEqual(IDS);
     }
-    await c.leave(page, other);
+    await c.leave(page, other, bookId);
     await release(fixture);
     await page.waitForTimeout(500); // the merge goes on to its delete
     expect(await readChapterWords(fixture, bookId, 'ch-two')).toBe(c.file);
@@ -96,14 +97,16 @@ const countSaves = (fixture) => fixture.app.evaluate(({ ipcMain }) => {
 });
 const savesSince = (fixture) => fixture.app.evaluate(() => [...globalThis.__saves].sort());
 
-// Ctrl+Z, and what stands after it, whichever of the restore's saves it met
+// Ctrl+Z, and what stands after it, whichever of the restore's saves it met. The restore is told
+// at once; the undo itself waits for this window's own chapter files, as it looks at them first.
 const undone = {
   meanwhile: async (fixture) => {
     await fixture.page.keyboard.press('ControlOrMeta+z');
-    await expect.poll(() => listedIds(fixture.page)).toContain('ch-added');
+    expect(await fixture.page.evaluate(() => undoCount), 'the undo is asked for').toBe(1);
   },
   after: async (fixture, bookId) => {
     const { page } = fixture;
+    await expect.poll(() => listedIds(page)).toContain('ch-added');
     await flush(page);
     expect(await page.evaluate(() => chapterHTML['ch-added']), 'its words are in the window').toBe('<p>Foxtrot line.</p>');
     expect(words(await page.locator('.chapter[data-id="ch-added"] .chapter-body').innerHTML())).toBe('Foxtrot line.');
@@ -122,10 +125,16 @@ for (const c of [
     },
     after: async (fixture, bookId) => {
       await undone.after(fixture, bookId);
-      expect(await savesSince(fixture), "only the undo's own saves follow it").toEqual(['ch-added', 'ch-one', 'ch-three', 'ch-two']);
+      expect(await savesSince(fixture), "only the undo's own save follows it, of the chapter it brings back").toEqual(['ch-added']);
     },
   },
-  { name: "undone while book.json's save is unanswered", hold: 'book:writeMeta', ...undone },
+  {
+    name: "undone while book.json's save is unanswered", hold: 'book:writeMeta', ...undone,
+    meanwhile: async (fixture) => {
+      await undone.meanwhile(fixture);
+      await expect.poll(() => listedIds(fixture.page), 'which it does not wait for').toContain('ch-added');
+    },
+  },
   { name: "undone while a chapter file's delete is unanswered", hold: 'chapter:delete', ...undone },
   {
     name: 'left for another book while its first save is unanswered', meanwhile: async (fixture, other) => {
@@ -851,6 +860,14 @@ const typedSinceMerge = async (fixture, bookId) => {
   expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
 };
 
+// an undo Darlings refused: the book as it was, the words in their chapter and in no other file
+const stillMerged = async (fixture, bookId) => {
+  expect(await listedIds(fixture.page)).toEqual(['ch-one', 'ch-three']);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+};
+
 test('words an undo sends to Darlings are there before the chapter they leave is shortened', withBook(async ({ fixture, page, bookId }) => {
   await typedSinceMerge(fixture, bookId);
   await holdReplies(fixture, 'json:write', true); // carried out, and unanswered
@@ -859,7 +876,7 @@ test('words an undo sends to Darlings are there before the chapter they leave is
   await page.waitForTimeout(500);
   expect(await darlingsOnDisk(fixture, bookId)).toEqual([ZULU]);
   expect(await readChapterWords(fixture, bookId, 'ch-one'), 'nothing is shortened yet').toBe(ZULU);
-  expect(await readChapterWords(fixture, bookId, 'ch-two'), 'a chapter coming back does not wait').toBe(WORDS_TWO);
+  expect(await listedIds(page), 'nor undone: a refusal would leave the book as it is').toEqual(['ch-one', 'ch-three']);
   await release(fixture);
   await flush(page);
   await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
@@ -869,14 +886,15 @@ test('words an undo sends to Darlings are there before the chapter they leave is
 test('words an undo sends to Darlings do not wait for a chapter that is slow to save', withBook(async ({ fixture, page, bookId }) => {
   await typedSinceMerge(fixture, bookId);
   await holdChapter(fixture, 'ch-three');
-  await page.evaluate(() => { structuralUndo(); });
+  // a save of ch-three is owed, or the undo, which leaves it as it was, would not write it
+  await page.evaluate(() => { chapterHTML['ch-three'] = '<p>Echo line. Yankee.</p>'; structuralUndo(); });
   await expect.poll(() => held(fixture)).toBe(1);
   await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
   expect(await darlingsOnDisk(fixture, bookId)).toEqual([ZULU]);
   await release(fixture);
 }));
 
-test('words an undo sends to Darlings and Darlings refuses are in Unsaved before the chapter is shortened', withBook(async ({ fixture, page, bookId }) => {
+test('words an undo sends to Darlings and Darlings refuses stay in their chapter: nothing is undone, and no copy is left', withBook(async ({ fixture, page, bookId }) => {
   await typedSinceMerge(fixture, bookId);
   await holdRefusal(fixture);
   await page.evaluate(() => { structuralUndo(); });
@@ -884,8 +902,26 @@ test('words an undo sends to Darlings and Darlings refuses are in Unsaved before
   await page.waitForTimeout(500);
   expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
   await release(fixture);
-  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
-  expect(await unsavedWords(fixture)).toEqual(['Chapter 1 ' + ZULU]);
+  await flush(page);
+  await stillMerged(fixture, bookId);
+  expect(await page.evaluate(() => [darlings.length, Object.keys(sidecarPending)]), 'and nothing waits to be written').toEqual([0, []]);
+}));
+
+// The list may have waited for its save already: those words need their copy in Unsaved still
+test('words Darlings refused before an undo it refuses too keep their one copy, until they are saved', withBook(async ({ fixture, page, bookId }) => {
+  await typedSinceMerge(fixture, bookId);
+  await lock(fixture, 'darlings.json');
+  await footnote(page);
+  await expect.poll(() => unsavedWords(fixture)).toEqual(['Footnote Kite words.']);
+  const before = await refused(fixture);
+  await page.evaluate(() => structuralUndo());
+  expect(await refused(fixture), 'the undo really was refused').toBeGreaterThan(before);
+  expect(await listedIds(page)).toEqual(['ch-one', 'ch-three']);
+  await expect.poll(() => unsavedWords(fixture)).toEqual(['Footnote Kite words.']);
+  await unlock(fixture);
+  await flush(page);
+  await expect.poll(() => darlingsOnDisk(fixture, bookId)).toEqual(['Kite words.']);
+  await expect.poll(() => unsavedWords(fixture)).toEqual([]);
 }));
 
 test("a delete redone has the chapter's words in Darlings while its saves are unanswered", withBook(async ({ fixture, page, bookId }) => {
@@ -911,6 +947,57 @@ test('two deletes undone at once: Darlings keeps each chapter until it is saved,
   expect(await darlingsOnDisk(fixture, bookId)).toContain(WORDS_TWO);
   await release(fixture);
   await expect.poll(() => darlingsOnDisk(fixture, bookId)).toEqual([]);
+}));
+
+// Rule: what is done while an undo is still saving is a step of its own, in its own book.
+test("an action while an undo waits for its chapter, then undone too, puts nothing back in Darlings", withBook(async ({ fixture, page, bookId }) => {
+  await remove(fixture, bookId);
+  await flush(page);
+  await holdChapter(fixture, 'ch-two');
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBe(1);
+  expect(await darlingsOnDisk(fixture, bookId), 'baseline: the words are there until the chapter is saved').toEqual([WORDS_TWO]);
+  await page.evaluate(() => { snapshotStructure('new chapter'); newChapter(); });
+  await release(fixture);
+  await flush(page);
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+  expect(await listedIds(page), 'baseline: the new chapter is there to undo').toHaveLength(4);
+  expect(await page.evaluate(() => structuralUndo())).toBe(true);
+  await flush(page);
+  expect(await listedIds(page)).toHaveLength(3);
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+  expect((await onDisk(fixture, bookId)).files['ch-two']).toBe(WORDS_TWO);
+}));
+
+test('an undo whose save never answers holds back no undo in the next book', withBook(async ({ fixture, page, bookId }) => {
+  const other = await otherBook(page);
+  await join(fixture, bookId);
+  await flush(page);
+  await holdChapter(fixture, 'ch-two');
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBe(1);
+  await toShelf(page);
+  await page.evaluate((id) => openBook(id), other);
+  await page.evaluate(() => { snapshotStructure('reorder'); newChapter(); });
+  await expect.poll(() => listedIds(page)).toHaveLength(2);
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => listedIds(page)).toEqual(['ch-other']);
+  await release(fixture);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+}));
+
+test('a darling whose chapter was merged away belongs to it again once the merge is undone', withBook(async ({ fixture, page, bookId }) => {
+  const from = async () => JSON.parse(await readFile(path.join(bookDir(fixture, bookId), 'darlings.json'), 'utf8')).map((d) => d.chapterId);
+  await page.evaluate(async () => {
+    darlings.push({ id: 'd-old', html: '<p>Old line.</p>', text: 'Old line.', chapterId: 'ch-two' });
+    await writeSidecar(book.id, 'darlings', darlings);
+  });
+  await join(fixture, bookId);
+  await flush(page);
+  await expect.poll(from).toEqual(['ch-one']);
+  await page.evaluate(() => structuralUndo());
+  await flush(page);
+  await expect.poll(from).toEqual(['ch-two']);
 }));
 
 // the notes wait for no chapter, so a book opened again straight after shows them
@@ -1395,30 +1482,32 @@ for (const typing of [false, true]) {
 }
 
 // Rule: words a redo takes out of Darlings are in a file until their chapter is saved, also
-// when the undo's own write of Darlings, which put them there, has not landed yet.
+// when it is asked for before the undo's own write of Darlings, which put them there, has landed.
+// An undo whose write of Darlings is refused is none: the book stays, and there is nothing to redo.
 const zuluKept = async (fixture, bookId) =>
   [...await darlingsOnDisk(fixture, bookId), ...await unsavedWords(fixture)].some((w) => w.includes(ZULU));
 const undoRefused = async (fixture, bookId) => {
   await lock(fixture, 'darlings.json');
   await fixture.page.evaluate(() => { structuralUndo(); });
   await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
-  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+  await fixture.page.evaluate(() => structuralRedo());
+  await stillMerged(fixture, bookId);
+  await unlock(fixture);
 };
 for (const c of [
-  { name: 'is still unanswered', skip: 1 },
-  { name: 'was refused, and is refused again', undo: undoRefused },
-  { name: 'was refused, the file being free by then', undo: async (fixture, bookId) => { await undoRefused(fixture, bookId); await unlock(fixture); } },
+  { name: 'is still unanswered' },
+  { name: 'is unanswered, one refused before it', refusals: 1 },
+  { name: 'is unanswered, two refused before it', refusals: 2 },
 ]) {
   test(`an undo redone while its write of Darlings ${c.name} keeps the words in a file until their chapter has them`, withBook(async ({ fixture, page, bookId }) => {
     await typedSinceMerge(fixture, bookId);
-    await c.undo?.(fixture, bookId);
-    await holdWrite(fixture, 'ch-one', c.skip); // skipped: the undo's own write of it
-    await page.evaluate((both) => { if (both) structuralUndo(); structuralRedo(); }, !c.undo);
+    for (let i = 0; i < (c.refusals || 0); i++) await undoRefused(fixture, bookId);
+    await holdWrite(fixture, 'ch-one', 1); // skipped: the undo's own write of it
+    await page.evaluate(() => { structuralUndo(); structuralRedo(); });
     await expect.poll(() => held(fixture), 'the chapter is not saved yet').toBe(1);
     await page.waitForTimeout(500);
     expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
     expect(await zuluKept(fixture, bookId)).toBe(true);
-    await unlock(fixture);
     await release(fixture);
     await flush(page);
     await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
@@ -1426,19 +1515,20 @@ for (const c of [
   }));
 }
 
-// Rule: an undo whose chapters are saved only after its book was left writes the list as the
-// writer left it, and once the book was opened again it writes nothing: another page has it.
+// Rule: Darlings holds the words an undo takes out of it until their chapter is saved, whatever
+// else the writer changes there. Saved only after the book was left, the list ends as the writer
+// left it; once the book was opened again the undo writes nothing: another page has the list, and
+// showed those words in it.
 for (const c of [
   { name: 'left', go: async () => {}, darlings: ['Kite words.'] },
   { name: 'left for another', go: async (page, id, other) => page.evaluate((id) => openBook(id), other), darlings: ['Kite words.'] },
-  { name: 'left and opened again', go: (page, id) => page.evaluate((id) => openBook(id), id), darlings: ['Kite words.'] },
-  // (the page showed the chapter's words in Darlings too, and the writer may count on them there)
+  { name: 'left and opened again', go: (page, id) => page.evaluate((id) => openBook(id), id), darlings: ['Kite words.', WORDS_TWO] },
   {
     name: 'left, opened again and left again', untouched: true, darlings: ['Old line.', WORDS_TWO],
     go: async (page, id) => { await page.evaluate((id) => openBook(id), id); await toShelf(page); },
   },
   {
-    name: 'left, opened again, written in and left again', darlings: ['Lima words.', 'Kite words.'],
+    name: 'left, opened again, written in and left again', darlings: ['Lima words.', 'Kite words.', WORDS_TWO],
     go: async (page, id) => {
       await page.evaluate((id) => openBook(id), id);
       await page.evaluate(() => footnoteToDarlings({ dataset: { note: 'Lima words.' } }, 'ch-one'));
@@ -1451,14 +1541,14 @@ for (const c of [
     await withOldDarling(page);
     await remove(fixture, bookId);
     await flush(page);
-    await holdWrite(fixture, 'ch-three');
+    await holdWrite(fixture, 'ch-two');
     await page.evaluate(() => { structuralUndo(); });
     await expect.poll(() => held(fixture)).toBe(1);
     if (!c.untouched) {
       await footnote(page);
       await page.evaluate(() => switchTab('darlings'));
       await page.locator('.darling', { hasText: 'Old line.' }).locator('.d-del').click();
-      await expect.poll(() => darlingsOnDisk(fixture, bookId), 'the list as the writer has it').toEqual(['Kite words.']);
+      await expect.poll(() => darlingsOnDisk(fixture, bookId), 'the list as the writer has it, and the words no chapter file has yet').toEqual(['Kite words.', WORDS_TWO]);
     }
     await toShelf(page);
     await c.go(page, bookId, other);

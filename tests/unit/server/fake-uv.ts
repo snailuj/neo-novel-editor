@@ -4,12 +4,12 @@
 // a run wait until a `release` file appears.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tempDir } from '../git-support.ts';
+import { tempDir } from './history/git-support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
 const SCRIPT = `
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,21 @@ if (args[0] === '--version') {
   if (control.hangVersion) setInterval(() => {}, 1000);
   else { console.log('uv 0.0.0-fake'); process.exit(0); }
 } else {
+if (args.includes('guard-commit')) {
+  // Hoard's commit check: what it was asked, and the tree the index it was given would commit.
+  const nth = existsSync(path.join(dir, 'checks.jsonl')) ? readFileSync(path.join(dir, 'checks.jsonl'), 'utf8').split('\\n').length : 1;
+  const git = (...a) => execFileSync('git', a, { cwd: args[args.indexOf('--vault') + 1], encoding: 'utf8' }).trim();
+  appendFileSync(path.join(dir, 'checks.jsonl'), JSON.stringify({
+    tree: git('write-tree'), author: process.env.GIT_AUTHOR_EMAIL, message: readFileSync(args[args.indexOf('--message-file') + 1], 'utf8'),
+    ...(control.watch ? { seen: readFileSync(control.watch, 'utf8') } : {}),
+  }) + '\\n');
+  if (control.append && nth === (control.append.at ?? 1)) appendFileSync(control.append.file, control.append.text);
+  const passes = nth < (control.from ?? 1) || nth > (control.until ?? Infinity);
+  if (passes) process.exit(0);
+  for (const line of control.findings ?? []) console.log(line);
+  if (control.hangCheck) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }
+  else process.exit(control.exit ?? 0);
+}
 if (control.ignoreTerm) process.on('SIGTERM', () => {});
 if (control.grandchildMs) {
   // Outlives this process while holding its stdout, as a python child of a real uv would.
@@ -41,8 +56,11 @@ if (existsSync(path.join(dir, 'hold'))) {
 
 export interface FakeUv {
   uv: { command: string; args: string[] };
+  /** Of the checks, counted from 1 since the start: those before `from` and after `until` pass, and `append` is written during the one at `at` (the first). `watch` names a file each check records as `seen`. */
   /** Next runs exit with `code`; `stdoutBytes` adds that many bytes of filler to stdout. */
-  steer(control: { exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
+  steer(control: { findings?: string[]; from?: number; until?: number; watch?: string; append?: { file: string; text: string; at?: number }; hangCheck?: boolean; exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
+  /** Each run of hoard's commit check so far: the tree it was shown, as whom, and the message. */
+  checks(): { tree: string; author: string; message: string; seen?: string }[];
   /** Runs started after this wait until `release()`. */
   hold(): void;
   release(): void;
@@ -68,6 +86,7 @@ export function fakeUv(t: Cleanup, { installed = true } = {}): FakeUv {
   return {
     uv: { command: process.execPath, args: [script] },
     steer: (c) => writeFileSync(path.join(control, 'control.json'), JSON.stringify(c)),
+    checks: () => { const file = path.join(control, 'checks.jsonl'); return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; },
     hold: () => writeFileSync(path.join(control, 'hold'), ''),
     waitHeld: async (n) => {
       for (let i = 0; i < 500; i++) {

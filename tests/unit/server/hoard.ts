@@ -1,10 +1,12 @@
 // A temporary hoard repo and state folder for the server's tests, and a log that keeps its lines.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from '../../../server/errors.ts';
-import { openTree, type Tree } from '../../../server/tree.ts';
-import { isolateGitConfig, tempDir } from '../git-support.ts';
+import { openTree, type Disk, type Tree } from '../../../server/tree.ts';
+import { isolateGitConfig, tempDir } from './history/git-support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -38,4 +40,20 @@ export async function refused(p: Promise<unknown>, code: string, status: number)
   assert.equal(e.code, code);
   assert.equal(e.status, status);
   return e;
+}
+
+/** The disk of a case-insensitive file system: a name in any case finds the entry, and a folder lists names as stored. */
+export function foldingDisk(): Disk {
+  const resolve = (file: string): string => {
+    const parts = path.resolve(file).split(path.sep);
+    let at = parts[0] + path.sep;
+    for (const part of parts.slice(1)) {
+      if (!part) continue;
+      let names: string[] = [];
+      try { names = readdirSync(at); } catch { /* left as written, so the real call fails */ }
+      at = path.join(at, names.find((n) => n === part) ?? names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part);
+    }
+    return at;
+  };
+  return { stat: (file) => stat(resolve(file)), readdir: (dir) => readdir(resolve(dir)) };
 }

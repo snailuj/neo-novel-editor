@@ -417,11 +417,12 @@ async function deleteChapterQuiet(chId) {
   stickies = stickies.filter((s) => s.chapterId !== chId);
   writeSidecar(book.id, 'stickies', stickies);
   const bookId = book.id;
+  const left = leftSince();
   renderChapters();
   renderStickies();
   // book.json lets go of the chapter before its file goes
   await saveMeta();
-  if (book && book.id === bookId) await deleteChapterFile(bookId, chId);
+  if (!left()) await deleteChapterFile(bookId, chId);
 }
 
 function focusChapter(chId) {

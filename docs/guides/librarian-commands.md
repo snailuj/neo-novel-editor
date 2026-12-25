@@ -4,6 +4,8 @@
 
 No command commits. Those that write leave the changes for you to look at.
 
+The commands write files straight to the disk. Use them on a notes vault, not on the `library/` folder of a running server (`server/`): the server learns of a file changed around it only at its next pull or restart, and until then a device can save over the change.
+
 ## Status tables
 
 A page can hold a table that lists other notes by their properties, between two `hoard-table` comments.

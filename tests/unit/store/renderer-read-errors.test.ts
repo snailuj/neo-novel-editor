@@ -23,6 +23,7 @@ const saving = read('app/saving.js');
 const editor = read('app/editor.js');
 const cards = read('app/cards.js');
 const vim = read('app/vim.js');
+const undo = read('app/undo.js');
 
 const slice = (source: string, from: string, to: string) => {
   const a = source.indexOf(from);
@@ -103,15 +104,15 @@ function windowFor(store: FsStore, bookId: string) {
     chapterName: (id: string) => `Chapter ${id}`,
     bookWordCount: () => 0, sprint: null, wordMode: 'book', refreshOpenAux: async () => {}, flushAux: none, flushStickiesSave: none, flushSidecars: none,
     bookMetaCache: { clear: none, set: none }, shelfExport: false, library: { shelves: [], hintShown: true }, libraryGeneration: 0, libraryWritesPending: 0, lastHereActivity: 0,
-    onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a !== b, mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
-    undoStack: [], redoStack: [], tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
+    onlyDrops: () => false, wordsBeyond: (a: string, b: string) => a.replace(/<p>|<br>|<\/p>/g, '') !== b.replace(/<p>|<br>|<\/p>/g, ''), mergeSidecar: (_b: unknown, _l: unknown, r: unknown) => r,
+    undoStack: [], redoStack: [], undoAfresh() {}, undoTakesInList() {}, tabPlaces: {}, currentTab: 'manuscript', currentChapterId: null,
     chapterTitles: {}, chapterKind: () => 'chapter',
     showWindowTitle: none, forgetSnapshots: none, forgetSpelling: none, applyBright: none, spEditorMode: none, migrateDarlingAnchors: none, reconcileMarks: none,
     switchTab: none, isScript: () => false, vimRest: none, requestAnimationFrame: none, KHELP: 'Ctrl', spReportState: none, writeLibrary: async () => {},
   });
   // the window's state, and the code under test
   vm.runInContext(`
-    let book = null, chapterHTML = {}, savedHTML = {}, savedMetaSig = '', knownChapters = new Set(), savedOrder = [], diskStamps = {}, writing = {};
+    let book = null, chapterHTML = {}, savedHTML = {}, savedMetaSig = '', knownChapters = new Set(), savedOrder = [], tookMeta = () => {}, diskStamps = {}, writing = {};
     let stickies = [], darlings = [], wordCache = {}, saveTimers = {}, sidecarPending = {}, sidecarBase = {}, daySeen = null, auxDirty = false;
     const metaSig = (b) => JSON.stringify(b.chapterOrder);
     const todayStr = () => '2026-11-19';
@@ -120,6 +121,7 @@ function windowFor(store: FsStore, bookId: string) {
   vm.runInContext(slice(saving, 'const diskKnown = {};', '// Another device\'s version of a chapter'), context);
   vm.runInContext(slice(saving, 'function worthKeeping(', 'async function keepOtherDeviceVersion('), context);
   vm.runInContext(slice(saving, 'async function keepOtherDeviceVersion(', '// book.json minus the parts'), context);
+  vm.runInContext(slice(saving, 'function noteRemovedChapters(', 'async function saveMeta('), context);
   vm.runInContext(slice(saving, 'const dayWords = ', '// ---- end of daily words rules ----'), context);
   vm.runInContext('function wordsFromDisk() {}', context);
   vm.runInContext(slice(saving, 'let refreshing = false;', 'window.addEventListener(\'focus\''), context);
@@ -377,6 +379,7 @@ test('deleting a chapter that is not loaded is refused: it stays in the book and
   const h = library();
   const book = await bookWith(h, { a: '<p>one</p>', odd: '<p>words only the disk holds</p>' }, ['a', 'odd']);
   const w = windowFor(h.store, book.id);
+  w.run(slice(undo, 'function leftSince(', '// Counts the undos'));
   w.run(slice(vim, 'async function deleteChapterQuiet(', 'function focusChapter('));
   const heal = failRead(w, h, 'odd', stuckCodes.cloud_only);
   await w.run(`openBook(${JSON.stringify(book.id)})`);
@@ -552,3 +555,60 @@ for (const answer of [{ lost: true }, null]) {
     assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be kept')).length, 1, 'the writer is told');
   });
 }
+
+// Rule: a chapter whose file is still to come from the other device is not loaded either, but nothing
+// went wrong: the window says it is not here yet, logs no error, and is open for writing once the file
+// is in, or once the store says there is none to wait for.
+for (const way of ['opening the book', 'a look at the disk']) {
+  for (const ends of ['its file comes', 'there is no file to wait for']) {
+    test(`${way} with a chapter that is not here yet, until ${ends}`, async () => {
+      const h = library();
+      const book = await bookWith(h, { a: '<p>one</p>' }, way === 'opening the book' ? ['a', 'late'] : ['a']);
+      const w = windowFor(h.store, book.id);
+      const heal = failRead(w, h, 'late', "Error invoking remote method 'chapter:read': StoreError: [store:not_here] its file has not arrived yet");
+      if (way === 'opening the book') await w.run(`openBook(${JSON.stringify(book.id)})`);
+      else {
+        await w.open({ a: '<p>one</p>' });
+        await h.store.writeBookMeta(book.id, { ...(await h.store.readBookMeta(book.id))!, chapterOrder: ['a', 'late'] });
+        await w.run('refreshFromDisk()');
+      }
+      const id = JSON.stringify(book.id);
+      const late = () => w.plain(`[book.chapterOrder.includes('late'), chapterUnloaded(${id}, 'late'), chapterOnItsWay(${id}, 'late')]`);
+      assert.deepEqual(late(), [true, true, true]);
+      await w.run('refreshFromDisk()');
+      assert.deepEqual([late(), w.logged, w.toasts.filter((m) => m.includes('late'))], [[true, true, true], [], []], 'nothing to log, and nothing to tell');
+      assert.equal(w.run("refuseNotLoaded(['a', 'late'])"), true);
+      assert.deepEqual(w.toasts.filter((m) => m.includes('late')), ['“Chapter late” has not arrived from your other device yet. It opens for writing once it is here.']);
+      await assert.rejects(w.run('persistChapter("late")'), /\[not_loaded\]/);
+      heal();
+      if (ends === 'its file comes') fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'late.html'), '<p>written there</p>');
+      await w.run('refreshFromDisk()');
+      const html = ends === 'its file comes' ? '<p>written there</p>' : '';
+      assert.deepEqual([late(), w.run('chapterHTML.late'), w.run(`diskKnown[${id} + '/late']`)], [[true, false, false], html, html]);
+      assert.equal(writesOf(w, 'late').length, 0);
+      w.run('chapterHTML.late = "<p>typed here</p>"');
+      await w.run('persistChapter("late")');
+      assert.equal(writesOf(w, 'late')[0].expected, html);
+    });
+  }
+}
+
+test('a chapter open here whose file went and comes back from the other device: a blank one is not here yet, one with words or typing keeps its page', async () => {
+  const h = library();
+  const book = await bookWith(h, { a: '<p>one</p>' }, ['a', 'blank', 'note', 'words', 'typed']);
+  const w = windowFor(h.store, book.id);
+  await w.open({ a: '<p>one</p>', blank: '<p><br></p>', note: '<p><span class="fn" data-note="mine"></span></p>', words: '<p>mine</p>', typed: '' });
+  w.run('chapterHTML.typed = "<p>not saved yet</p>"');
+  w.neo.readChapter = async (b: string, c: string) => {
+    if (c !== 'a') throw new Error("Error invoking remote method 'chapter:read': StoreError: [store:not_here] its file has not arrived yet");
+    return h.store.readChapter(b, c);
+  };
+  await w.run('refreshFromDisk()');
+  assert.deepEqual(w.plain(`['blank', 'note', 'words', 'typed'].filter((c) => chapterOnItsWay(${JSON.stringify(book.id)}, c))`), ['blank']);
+  assert.deepEqual(w.plain('[chapterHTML.note, chapterHTML.words, chapterHTML.typed].map((x) => /mine|not saved/.test(x))'), [true, true, true]);
+  assert.deepEqual([w.writes.length, w.logged], [0, []]);
+  fs.writeFileSync(path.join(h.dir, book.id, 'chapters', 'blank.html'), '<p>written there</p>');
+  w.neo.readChapter = (b: string, c: string) => h.store.readChapter(b, c).catch(overIpc('chapter:read'));
+  await w.run('refreshFromDisk()');
+  assert.deepEqual(w.plain(`[chapterHTML.blank, chapterUnloaded(${JSON.stringify(book.id)}, 'blank')]`), ['<p>written there</p>', false]);
+});

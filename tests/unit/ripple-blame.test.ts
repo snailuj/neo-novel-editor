@@ -8,15 +8,15 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { textconvCommand } from '../../src/hoard/git/blame.ts';
-import { GitLayer, resolveSettings } from '../../src/hoard/git/layer.ts';
-import { ATTRIBUTES } from '../../src/hoard/git/start.ts';
+import { textconvCommand } from '../../server/history/blame.ts';
+import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
+import { ATTRIBUTES } from '../../server/history/start.ts';
 import { MarkStore } from '../../src/hoard/marks/store.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
 import { DEFAULT_BRIEF } from '../../src/hoard/ripple/engine.ts';
 import { sha256 } from '../../src/hoard/ripple/rulings.ts';
 import { makeRipple } from '../../src/hoard/ripple/wire.ts';
-import { isolateGitConfig, tempDir, tempLibrary } from './git-support.ts';
+import { isolateGitConfig, tempDir, tempLibrary } from './server/history/git-support.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const ECHO = 'When you are unsure, say nothing about the page: the writer would rather miss a ripple than undo a wrong one.';
@@ -51,7 +51,7 @@ test('a claim on a paragraph the author last changed is a suggestion; one on an 
 
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
   writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [
-    { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    { kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'at the tide', text: 'at dawn', reason: 'r', quote: 'Boats now come in at dawn' },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' },
   ].map((l) => JSON.stringify(l)).join('\n'));

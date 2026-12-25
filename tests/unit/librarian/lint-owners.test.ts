@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { main } from '../../../src/librarian/cli.ts';
-import { isolateGitConfig, tempDir } from '../git-support.ts';
+import { isolateGitConfig, tempDir } from '../server/history/git-support.ts';
 
 const DASH = '\u2014';
 const LIBRARIAN = 'librarian@example.com';

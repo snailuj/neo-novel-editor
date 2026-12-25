@@ -41,6 +41,7 @@ export const listedIds = (page) => page.evaluate(() => [...book.chapterOrder]);
 // every save the window owes, to the end
 export const flush = async (page) => {
   await page.evaluate(async () => {
+    await undoTurn; // an undo asked for looks at the disk before it saves
     flushAllSaves();
     await Promise.all(Object.values(chapterChain));
   });

@@ -22,10 +22,12 @@ function openedList(bookId, name, read) {
   writeSidecar(bookId, name, list).catch(() => {}); // logged, and tried again
   return list;
 }
+// The chapter saves of a book still on their way
+const savesOf = (bookId) => Object.keys(chapterChain).filter((key) => key.startsWith(bookId + '/')).map((key) => chapterChain[key]);
 // The book's chapters this window is still saving: its files are the old ones until those
 // saves land. Not waited on for long, as a save may never answer.
 async function savesLanded(bookId) {
-  const saves = Object.keys(chapterChain).filter((key) => key.startsWith(bookId + '/')).map((key) => chapterChain[key]);
+  const saves = savesOf(bookId);
   if (!saves.length) return;
   await Promise.race([Promise.allSettled(saves), new Promise((resolve) => setTimeout(resolve, 3000))]);
 }
@@ -59,6 +61,7 @@ async function openBook(bookId) {
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
   if (window.NeoPlugins && book && !shelfExport) NeoPlugins.emit('book-close', { bookId: book.id });
   book = meta;
+  tookMeta(meta);
   lastOpened[bookId] = ++booksOpened;
   showWindowTitle();
   forgetSnapshots();
@@ -96,7 +99,8 @@ async function openBook(bookId) {
   migrateDarlingAnchors(); // sweep legacy invisible markers out of the prose
   reconcileMarks();        // re-adopt any note marks orphaned by cut/paste
   updateCounters();
-  if (unread.length) toastChaptersNotRead(unread);
+  const failed = unread.filter((c) => !chapterOnItsWay(bookId, c)); // one on its way says so on the page
+  if (failed.length) toastChaptersNotRead(failed);
 
   // Plotters land in the outline for a brand-new book
   const isNew = book.chapterOrder.length === 0;
@@ -216,7 +220,7 @@ function renderChapters() {
       // into, so nothing is saved over it, until a look at the disk loads it
       sec.classList.add('unloaded');
       body.contentEditable = 'false';
-      body.dataset.ph = t('Not read on this device yet');
+      body.dataset.ph = chapterOnItsWay(book.id, chId) ? t('Not here yet') : t('Not read on this device yet');
       return;
     }
     body.contentEditable = 'true';
