@@ -2,6 +2,7 @@
 // never made again, and what only this page held is in Unsaved/ with a notice that says so.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
 import { createWebStore } from '../../../src/web/store.ts';
 import { load, memoryStorage, testServer, type TestServer } from './store-support.ts';
 
@@ -260,6 +261,54 @@ test('a chapter that a delete of its book missed is kept by the page that has it
     assert.deepEqual(Object.values(await under(server, 'Unsaved/')), missed ? [text] : []);
     assert.deepEqual(page.notices.map((n) => n.kind), missed ? ['book-gone'] : []);
   }
+});
+
+const cutShort = { v: 1, kind: 'gone', path: `${CH}!gone`, words: JSON.stringify([blobId(new TextEncoder().encode('<p>One.</p>'))]), base: null, at: 1, by: 'gone', n: 1, sent: [] };
+
+test('a delete finished later gives back a chapter that was put back in the same moment, and nothing else', async (t) => {
+  quiet(t);
+  for (const { back, offline } of [{ back: true, offline: false }, { back: true, offline: true }, { back: false, offline: true }]) {
+    const server = await shelf(t);
+    const storage = memoryStorage();
+    storage.setItem(`neo-unsent:${CH}!gone#gone.1`, JSON.stringify(cutShort));
+    await server.put(`${BOOK}/book.json`, list(['c2'], { removedChapters: ['c1'] }));
+    const page = open(server, { storage });
+    page.net.before((method) => method === 'DELETE', async () => {
+      if (back) await server.put(`${BOOK}/book.json`, list(['c1', 'c2']));
+      // the line drops between the delete and the look at the list
+      if (offline) page.net.before((method, path) => method === 'GET' && path.endsWith('/book.json'), async () => { throw new TypeError('cut'); });
+    });
+    await page.writes.resend();
+    if (offline) assert.equal(await server.text(CH), null);
+    await open(server, { storage, session: 'two' }).writes.resend();
+    assert.equal(await server.text(CH), back ? '<p>One.</p>' : null);
+    assert.deepEqual([await under(server, 'Unsaved/'), page.notices, storage.length], [{}, [], 0]);
+  }
+});
+
+test('a delete made here gives back a chapter another device put back in the same moment', async (t) => {
+  const server = await shelf(t);
+  const page = open(server);
+  await page.neo.readChapter(BOOK, 'c1');
+  const meta = (await page.neo.readBookMeta(BOOK))!;
+  await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+  page.net.before((method) => method === 'DELETE', () => server.put(`${BOOK}/book.json`, list(['c1', 'c2'])));
+  await page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']);
+  assert.equal(await server.text(CH), '<p>One.</p>');
+  assert.deepEqual(page.unsent.list(), []);
+});
+
+test('a chapter put back here is not taken again by a delete that an earlier load left unfinished', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  await server.put(`${BOOK}/book.json`, list(['c2'], { removedChapters: ['c1'] }));
+  const page = open(server, { storage });
+  await page.neo.readBookMeta(BOOK);
+  storage.setItem(`neo-unsent:${CH}!gone#gone.1`, JSON.stringify(cutShort));
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One.</p>'), true);
+  await page.writes.resend(); // the timer's, before the list is saved
+  assert.equal(await server.text(CH), '<p>One.</p>');
 });
 
 test('a tab that has not heard of a delete does not make another forget it', async (t) => {

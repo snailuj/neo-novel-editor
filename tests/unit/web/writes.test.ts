@@ -261,6 +261,7 @@ test('a delete keeps any words the window had not seen, from the server and from
   assert.equal(page.unsent.list(CH).length, 1, 'nothing is dropped while the server cannot be asked');
   page.net.up();
   await server.put(CH, '<p>Added on the desk.</p>');
+  await server.put(`${BOOK}/book.json`, listing()); // the app's list lets go of a chapter before its file goes
   assert.equal(await page.writes.discardChapter(BOOK, 'ch-a', [was]), true);
   assert.equal(await server.text(CH), null);
   assert.deepEqual((await unsaved(server)).map((f) => f.words).sort(), ['<p>Added on the desk.</p>', '<p>Waiting words.</p>']);
@@ -271,6 +272,7 @@ test('a delete of words the window saw leaves no copy, and a change arriving und
   const server = await shelf(t);
   const page = load(server);
   const was = (await read(page))!;
+  await server.put(`${BOOK}/book.json`, listing());
   page.net.before((method) => method === 'DELETE', () => server.put(CH, '<p>Just arrived.</p>'));
   await page.writes.discardChapter(BOOK, 'ch-a', [was]);
   assert.equal(await server.text(CH), null);

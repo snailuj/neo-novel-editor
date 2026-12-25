@@ -22,6 +22,7 @@ const VOLATILE = ['modified', 'lastPosition', 'wordCount', 'dailyCounts'];
 
 export const bookOf = (path: string): string => path.split('/')[0]!;
 export const listOf = (path: string) => `${bookOf(path)}/book.json`;
+const fileOf = (path: string, id: string) => `${bookOf(path)}/chapters/${id}.html`;
 const idOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.html$/, '');
 const stemOf = (path: string) => path.replace(/\.(json|html)$/, '').replace('/chapters/', '/').replaceAll('/', '-');
 const text = (entry: Entry) => (entry.kind === 'json' ? JSON.stringify(JSON.parse(entry.words), null, 2) : entry.words);
@@ -51,8 +52,13 @@ export function createAside({ files, session, notify }: AsideOptions) {
   /** This page's own last copy of each file with nowhere to go, and the versions it has sent for it. */
   const copies = new Map<string, { file: string; at: string; sent: string[] }>();
   const told = new Set<string>();
-  /** Chapters this page took off a list itself: one it saves again is an undo, which writes the chapter before the list. */
-  const tookOut = new Set<string>();
+  /** What each book's list held as the page was last given it or gave it. */
+  const shown = new Map<string, ReturnType<typeof idsIn>>();
+  /**
+   * Chapters this page took off a list itself, or puts back on one that let go of them. A chapter put
+   * back is written before the list that names it, so until the server has that list its own word on it is old.
+   */
+  const mine = new Set<string>();
 
   /** Writes `words` to the first of these names that is free, or already holds them. */
   async function createNew(name: (n: number) => string, words: string): Promise<string> {
@@ -156,7 +162,7 @@ export function createAside({ files, session, notify }: AsideOptions) {
     async fate(entry: Entry, there: boolean, live: boolean): Promise<Fate | null> {
       if (await bookGone(entry.path, there)) return 'book';
       if (entry.kind !== 'chapter') return null;
-      if (entry.by === session && tookOut.has(entry.path)) return null;
+      if (entry.by === session && mine.has(entry.path)) return null;
       const vanished = !there && hasWords(entry.base ?? '');
       // the list as last read costs a save nothing
       if (live && !vanished) return listing(entry.path, await files.read(listOf(entry.path))) === 'removed' ? 'chapter' : null;
@@ -164,23 +170,43 @@ export function createAside({ files, session, notify }: AsideOptions) {
       if (said === 'listed') return null;
       return vanished || said === 'removed' ? 'chapter' : 'unlisted';
     },
-    /** Keeps what would be lost with the place, once, and tells the writer where. */
+    /**
+     * Keeps what would be lost with the place, once, and tells the writer where. Text is kept though
+     * it holds nothing new: the save is answered with a yes, and its place is gone with what it held.
+     */
     async setAside(entry: Entry, fate: Fate): Promise<void> {
       if (empty(entry)) return;
-      if (fate !== 'unlisted' && entry.base !== null && within(entry, entry.base)) return;
+      if (fate === 'book' && entry.kind === 'json' && entry.base !== null && within(entry, entry.base)) return;
       if (fate === 'book' && (await deleted(entry.path)).some((theirs) => within(entry, theirs))) return;
       await tell(entry, fate, await keepCopy(entry));
     },
     listing,
-    /** The page saves its book list as `words`, made from `base`: the chapter files it takes out, and those it names. */
-    relisted(path: string, words: string, base: string | null): { out: string[]; named: string[] } {
+    /** The page was given or gave a book's list; `held`: the server has it so. */
+    showedList(path: string, words: string, held: boolean): void {
+      const ids = idsIn(words);
+      shown.set(bookOf(path), ids);
+      if (held) for (const id of ids.listed) mine.delete(fileOf(path, id));
+    },
+    /** Whether the list the page was last given or gave had let go of this chapter. */
+    letGo(path: string): boolean {
+      const { listed, removed } = shown.get(bookOf(path)) ?? { listed: [], removed: [] };
+      return !listed.includes(idOf(path)) && removed.includes(idOf(path));
+    },
+    puttingBack: (path: string): void => { mine.add(path); },
+    /** The server has this list: the chapters it names that this page was putting back. */
+    landed(path: string, words: string): string[] {
+      const back = idsIn(words).listed.map((id) => fileOf(path, id)).filter((chapter) => mine.has(chapter));
+      for (const chapter of back) mine.delete(chapter);
+      return back;
+    },
+    /** The page saves its book list as `words`, made from `base`: the chapter files it takes out, those it names, and those of them it puts back. */
+    relisted(path: string, words: string, base: string | null): { out: string[]; named: string[]; back: string[] } {
       const [now, was] = [idsIn(words), idsIn(base ?? '{}')];
-      const file = (id: string) => `${bookOf(path)}/chapters/${id}.html`;
-      const out = now.removed.filter((id) => !was.removed.includes(id)).map(file);
-      const named = now.listed.map(file);
-      for (const chapter of out) tookOut.add(chapter);
-      for (const chapter of named) tookOut.delete(chapter);
-      return { out, named };
+      const files = (ids: string[]) => ids.map((id) => fileOf(path, id));
+      const out = files(now.removed.filter((id) => !was.removed.includes(id)));
+      const back = files(now.listed.filter((id) => was.removed.includes(id) && !was.listed.includes(id)));
+      for (const chapter of [...out, ...back]) mine.add(chapter);
+      return { out, named: files(now.listed), back };
     },
     /** The page was given or gave this title. */
     titled: (bookId: string, title: string): void => { titles.set(bookId, title); },

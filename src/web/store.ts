@@ -50,6 +50,7 @@ export function createWebStore(options: WebStoreOptions) {
     remember(path, value, text) {
       seen.set(path, text);
       const title = path.endsWith('/book.json') && (value as BookMeta | null)?.title;
+      if (path.endsWith('/book.json')) writes.showedList(path, text);
       if (typeof title === 'string' && title) writes.titled(path.split('/')[0]!, title);
       if (value && typeof value === 'object') bases.set(value, text);
     },

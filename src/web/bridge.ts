@@ -4,7 +4,7 @@ import { appHeld } from './app-held.ts';
 import { installBack } from './back.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
-import { pageState, unsavedPages } from './page.ts';
+import { pageState, puttingBack, unsavedPages } from './page.ts';
 import { createWebStore } from './store.ts';
 import type { Say } from './status.ts';
 import { keepTyping } from './typing.ts';
@@ -76,7 +76,7 @@ const line = createStatusLine({
     return { offline: !files.online || navigator.onLine === false, waitingSince: since, unstored, refused, unreadable: unsent.unreadable() };
   },
 });
-const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld) });
+const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld), putBack: puttingBack(appHeld) });
 const store = createWebStore({ files, writes, t, notify: (notice) => line.notify(notice), pageBase: (bookId, name) => appHeld()?.sidecarBase[`${bookId}/${name}`] });
 const extras = extraCalls({
   t,

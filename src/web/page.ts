@@ -3,7 +3,7 @@ import type { Entry } from './unsent.ts';
 import type { PageState } from './writes.ts';
 
 export interface AppHeld {
-  book: { id: string; chapterOrder: string[] } | null;
+  book: { id: string; chapterOrder: string[]; removedChapters?: string[] } | null;
   chapterHTML: Record<string, string>;
   savedHTML: Record<string, string>;
   /** Chapter saves on their way. */
@@ -39,6 +39,20 @@ export function pageState(held: () => AppHeld | null): PageState {
     if (entry.kind === 'chapter') return chapterState(app, bookId, file.replace(/\.html$/, ''));
     const key = `${bookId}/${second.replace(/\.(html|json)$/, '')}`;
     return { busy: entry.kind === 'aux' ? key in app.auxPending || app.openAux === key : key in app.sidecarPending };
+  };
+}
+
+/**
+ * Whether the open book had let go of this chapter and has it in its list again, as an undo or a
+ * restored snapshot leaves it until its list is saved. One the page never let go of, because it held
+ * unsaved words, is taken off `removedChapters` (app/saving.js refreshFromDisk).
+ */
+export function puttingBack(held: () => AppHeld | null): (path: string) => boolean {
+  return (path) => {
+    const book = held()?.book;
+    const [bookId, , file = ''] = path.split('/');
+    const id = file.replace(/\.html$/, '');
+    return book?.id === bookId && book.chapterOrder.includes(id) && (book.removedChapters ?? []).includes(id);
   };
 }
 

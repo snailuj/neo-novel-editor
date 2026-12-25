@@ -150,10 +150,10 @@ export function memoryStorage(): MemoryStorage {
 }
 
 /** One load of the page: its own index and cache, over the storage a browser keeps between loads. */
-export function load(server: TestServer, { storage = memoryStorage(), network = net(), session = 'one', page, clock }: { storage?: MemoryStorage; network?: Net; session?: string; page?: PageState; clock?: () => number } = {}) {
+export function load(server: TestServer, { storage = memoryStorage(), network = net(), session = 'one', page, putBack, clock }: { storage?: MemoryStorage; network?: Net; session?: string; page?: PageState; putBack?: (path: string) => boolean; clock?: () => number } = {}) {
   const files = createServerFiles({ url: server.url, device: `browser-${session}`, fetch: network.fetch });
   const unsent = createUnsent(storage, { session, clock });
   const notices: Notice[] = [];
-  const writes = createWrites({ files, unsent, session, notify: (notice) => notices.push(notice), page, clock });
+  const writes = createWrites({ files, unsent, session, notify: (notice) => notices.push(notice), page, putBack, clock });
   return { files, unsent, writes, notices, net: network, storage };
 }

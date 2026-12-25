@@ -3,7 +3,8 @@
 
 /**
  * `gone`: no words, but a delete still to be finished. For a chapter `words` lists the versions of its
- * file that the page had shown; for a book it is the folder that the rest of its files go to.
+ * file that the page had shown, and `base` is what the file held if that may have to go back; for a
+ * book `words` is the folder that the rest of its files go to.
  */
 export type Kind = 'chapter' | 'aux' | 'json' | 'gone';
 
