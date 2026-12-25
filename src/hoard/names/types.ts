@@ -3,12 +3,15 @@
 
 export type LinkKind = 'href' | 'typed' | 'topic';
 
-/** One link as its own note states it, before asking whether anything is there. */
+/** One link as its own note states it, before asking whether anything is there. A note has one entry per link, a repeated one included. */
 export interface ReadLink {
   kind: LinkKind;
   /** An address as written, or the name between the brackets. */
   name: string;
-  /** Where an address leads, written as a page id is; null for a link by name. */
+  /**
+   * Where an address leads, written as a page id is; null for a link by name. It is resolved
+   * exactly: only the note with this very id answers it.
+   */
   path: string | null;
   shown: string;
   /** The sentence the link stands in; null for a topic, which stands in none. */
@@ -44,6 +47,7 @@ export interface NameRow {
   folder: string;
   aliases: string[];
   words: number;
+  /** When the file last changed, in milliseconds since the epoch. */
   mtime: number;
 }
 
@@ -51,6 +55,9 @@ export interface Names {
   revision: number;
   rows: NameRow[];
 }
+
+/** What pages.names answers: no rows when `since` names the revision that still holds. */
+export type NamesAnswer = Names | { revision: number; rows?: undefined };
 
 export interface Backlink {
   id: string;
@@ -61,12 +68,17 @@ export interface Backlink {
   sentences: { text: string; at: [number, number] }[];
 }
 
+/**
+ * A name that links use and no note answers to, by title, in any tree. An address that
+ * leads nowhere while a note of its name exists is left out: it is a wrong address, and a
+ * new note would not mend it.
+ */
 export interface DeadName {
-  /** As the first link to it writes it. */
+  /** As the first link to it writes it, without a page's extension. */
   name: string;
   count: number;
   /** The ids of the notes that use it. */
   notes: string[];
-  /** It reads as an image or a PDF, which is a file to add and no note to write. */
+  /** It reads as an image, a PDF, a sound or a film, which is a file to add and no note to write. */
   file: boolean;
 }

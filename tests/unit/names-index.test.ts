@@ -4,6 +4,11 @@
 // - Only-What-Moved-Is-Reread: a note is read again only when its file changed;
 // - Links-Follow-The-Notes: a link leads where a note of that name or address is now, never
 //   by an old name, without the note that holds it being read again;
+// - Questions-Wait-For-No-Look: a question waits for the first build and for the store's own
+//   changes, and never for a look at the disk; one that fails leaves the answers standing;
+// - A-Failed-Walk-Loses-Nothing: what a failed walk was to find, the next one finds;
+// - One-Order: whatever order the disk lists notes in, the answers come in one order;
+// - Edits-Are-Cheap: a note that is edited costs no other note's links a second reading;
 // - One-Bad-Note-Costs-One-Note: a note that does not read is logged and left out;
 // - The-Build-Lets-Others-In: no more than a batch of notes is read in one turn of the loop.
 // Every name here is made up.
@@ -28,6 +33,7 @@ function indexed(t: T) {
     entries: () => library.store.entries(),
     read: (id) => { read.push(id); return library.store.read(id); },
     onChange: (fn) => library.store.onChange(fn),
+    onStopped: (fn) => library.store.onStopped(fn),
   };
   const index = new NoteIndex(source, library.log);
   const readSince = () => read.splice(0).sort();
@@ -191,6 +197,7 @@ test('a note that does not read is logged and left out, and is read again at the
       return store.read(id);
     },
     onChange: (fn) => store.onChange(fn),
+    onStopped: (fn) => store.onStopped(fn),
   }, log);
   assert.deepEqual(ids((await index.names()).rows), ['wiki/Tide.html']);
   assert.deepEqual(logged('pages.names: a note does not read, so it is left out').map((l) => [l.level, l.data]),
@@ -216,6 +223,7 @@ test('a large library is read a batch at a time, with a turn of the loop between
         return { id, tree: 'wiki', path: id.slice(5), title: id.slice(5, -5), html: '<p>a</p>' };
       },
       onChange: () => () => {},
+      onStopped: () => () => {},
     }, () => {});
     setImmediate(tick);
     assert.equal((await index.names()).rows.length, count);
@@ -225,4 +233,196 @@ test('a large library is read a batch at a time, with a turn of the loop between
   assert.deepEqual(await perTurn(5), [5]);
   const large = await perTurn(100);
   assert.ok(large.length >= 4 && Math.max(...large) <= 32, `reads in each turn: ${large}`);
+});
+
+/** A library of made-up pages in memory, whose walk and reads a test can hold back or break. */
+function inMemory(pages: Record<string, string>, held: { page?: () => Promise<void> | void; read?: (id: string) => Promise<void> | void } = {}) {
+  const files = new Map(Object.entries(pages));
+  let tell: (page: string) => void = () => {};
+  let time = 0;
+  const seen: string[] = [];
+  const source: NoteSource = {
+    async *entries() {
+      for (const [id, html] of [...files]) {
+        await held.page?.();
+        seen.push(id);
+        yield { id, tree: 'wiki', path: id.slice(5), title: id.slice(5, -5), size: html.length, mtime: time };
+      }
+    },
+    read: async (id) => {
+      const html = files.get(id)!;
+      await held.read?.(id);
+      return { id, tree: 'wiki', path: id.slice(5), title: id.slice(5, -5), html };
+    },
+    onChange: (fn) => {
+      tell = (page) => fn({ page, kind: 'edit', who: 'author', before: '', after: '' });
+      return () => {};
+    },
+    onStopped: () => () => {},
+  };
+  return {
+    index: new NoteIndex(source, () => {}), files, held, seen,
+    /** A change through the store. */
+    save: (id: string, html: string) => { files.set(id, html); tell(id); },
+    /** A change made outside. */
+    outside: (id: string, html: string) => { files.set(id, html); time++; },
+  };
+}
+
+const wordsOf = async (index: NoteIndex) => (await index.names()).rows.map((r) => [r.id, r.words]);
+/** A gate that holds what waits on it until it is opened. */
+function gate() {
+  let open!: () => void;
+  const shut = new Promise<void>((resolve) => { open = resolve; });
+  return { shut, open };
+}
+
+test('a question is answered while a look at the disk runs, and the store\'s own change waits for no such look', async () => {
+  const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`wiki/N${i}.html`, '<p>[[N1]]</p>']));
+  const lib = inMemory(many);
+  assert.equal((await lib.index.names()).rows.length, 50);
+  const slow = gate();
+  lib.held.page = () => (lib.seen.length >= 60 ? slow.shut : undefined);
+  lib.outside('wiki/N3.html', '<p>one two three</p>');
+  const look = lib.index.refresh();
+  // the look never gets past its tenth note, and all four questions are answered
+  assert.equal((await lib.index.names()).rows[0]!.words, 1);
+  assert.equal((await lib.index.backlinks('wiki/N1.html')).length, 49);
+  assert.deepEqual(await lib.index.deadNames(), []);
+  assert.equal((await lib.index.facts('wiki/N3.html'))!.words, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lib.seen.length, 60);
+
+  lib.save('wiki/N4.html', '<p>one two</p>');
+  const asked = lib.index.facts('wiki/N4.html');
+  lib.held.page = undefined;
+  slow.open();
+  assert.equal((await asked)!.words, 2);
+  // the look gave way at its next note, and one whole walk did for both
+  assert.equal(lib.seen.length, 61 + 50);
+  await look;
+  assert.equal((await lib.index.facts('wiki/N3.html'))!.words, 3, 'the look settles once what it was asked to see is seen');
+  assert.equal(lib.seen.length, 61 + 50);
+});
+
+test('a look at the disk that fails is told to its caller, and the old answers stand', async () => {
+  const lib = inMemory({ 'wiki/Tide.html': '<p>one</p>' });
+  await lib.index.names();
+  lib.outside('wiki/Tide.html', '<p>one two</p>');
+  lib.held.page = () => { throw new Error('the disk said no'); };
+  const look = lib.index.refresh();
+  const beside = wordsOf(lib.index);
+  await assert.rejects(look, /the disk said no/);
+  assert.deepEqual(await beside, [['wiki/Tide.html', 1]]);
+  assert.deepEqual(await wordsOf(lib.index), [['wiki/Tide.html', 1]]);
+  lib.held.page = undefined;
+  await lib.index.refresh();
+  assert.deepEqual(await wordsOf(lib.index), [['wiki/Tide.html', 2]]);
+});
+
+test('a first build or a needed walk that fails is thrown to every question that waits, and tried again at the next', async () => {
+  const lib = inMemory({ 'wiki/Tide.html': '<p>one</p>', 'wiki/Bell.html': '<p>a</p>' });
+  const broken = () => { throw new Error('the disk said no'); };
+  lib.held.page = broken;
+  const asked = await Promise.allSettled([lib.index.names(), lib.index.deadNames(), lib.index.backlinks('wiki/Tide.html')]);
+  assert.deepEqual(asked.map((a) => a.status), ['rejected', 'rejected', 'rejected']);
+  lib.held.page = undefined;
+  assert.deepEqual(await wordsOf(lib.index), [['wiki/Bell.html', 1], ['wiki/Tide.html', 1]]);
+
+  // the file keeps its size and time, so only what the store told can bring it in
+  lib.save('wiki/Tide.html', '<p>a b</p>');
+  lib.held.page = broken;
+  await assert.rejects(lib.index.names(), /the disk said no/);
+  await assert.rejects(lib.index.names(), /the disk said no/);
+  lib.held.page = undefined;
+  assert.deepEqual(await wordsOf(lib.index), [['wiki/Bell.html', 1], ['wiki/Tide.html', 2]]);
+});
+
+test('a change made while a walk reads is in the answer to the next question', async () => {
+  const slow = gate();
+  const lib = inMemory({ 'wiki/Tide.html': '<p>one</p>' }, { read: () => slow.shut });
+  const first = wordsOf(lib.index);
+  await new Promise((resolve) => setImmediate(resolve));
+  // the walk holds the old words of the note by now, and size and time do not show the change
+  lib.save('wiki/Tide.html', '<p>a b</p>');
+  const second = wordsOf(lib.index);
+  slow.open();
+  assert.deepEqual(await first, [['wiki/Tide.html', 1]]);
+  assert.deepEqual(await second, [['wiki/Tide.html', 2]]);
+});
+
+test('a rename that stops part way shows in the next answer as far as it got', async (t) => {
+  const { library, store, put, log } = pagesLibrary(t, { onStep: (step) => { if (step === 'rewrite') throw new Error('power cut'); } });
+  put('wiki/Tide.html', '<p>x</p>');
+  put('wiki/Quay.html', '<p>[[Tide]]</p>');
+  const index = new NoteIndex(store, log);
+  assert.equal((await index.backlinks('wiki/Tide.html')).length, 1);
+  await assert.rejects(store.rename('wiki/Tide.html', 'Surf.html', null), /power cut/);
+  assert.deepEqual(ids((await index.names()).rows), ['wiki/Quay.html', 'wiki/Surf.html'], library);
+  assert.deepEqual((await index.deadNames()).map((d) => d.name), ['Tide']);
+});
+
+test('a name a note answers to is not dead, whatever address misses it, and an extension is no part of a name', async (t) => {
+  const { index, put, library } = indexed(t);
+  put('wiki/Tide.html', '<p>x</p>');
+  put('wiki/Log.html', note('<p><a href="Tide.md">a</a> <a href="../lore/Tide.html">b</a> <a href="Tide.HTML">c</a> <a href="Moon.HTML">d</a> [[moon]] <a href="../lore/Moon.Md">e</a> [[ ]] [[ |x]] [[/]]</p>'));
+  put('wiki/Reel.html', note('<p>[[Memo.m4a]] ![[Clip.MP4]] [[Notes on mp4]]</p>'));
+  assert.deepEqual((await index.deadNames()).map((d) => [d.name, d.count, d.file]),
+    [['Moon', 3, false], ['Clip.MP4', 1, true], ['Memo.m4a', 1, true], ['Notes on mp4', 1, false]]);
+  // an address is still resolved exactly
+  assert.deepEqual((await leads(index, 'wiki/Log.html')).slice(0, 3), [['Tide.md', null], ['../lore/Tide.html', null], ['Tide.HTML', null]]);
+  // once the note goes, its name is dead by all three
+  rmSync(path.join(library, 'wiki/Tide.html'));
+  await index.refresh();
+  assert.deepEqual((await index.deadNames())[1], { name: 'Tide', count: 3, notes: ['wiki/Log.html'], file: false });
+});
+
+test('notes of one title come in one order, whatever order the disk lists them in', async () => {
+  const pages = Object.entries({
+    'wiki/Ports/Log.html': '<p>[[Bell]]</p>', 'wiki/Log.html': '<p>[[Bell]]</p>', 'wiki/Ashore/Log.html': '<p>[[Bell]]</p>',
+    'wiki/Ports/Bell.html': '<p>x</p>', 'wiki/Ashore/Bell.html': '<p>x</p>', 'wiki/Reef.html': '<p>[[Log]] [[Kelp]]</p>',
+  });
+  const answersOf = async (list: typeof pages) => {
+    const { index } = inMemory(Object.fromEntries(list));
+    return [ids((await index.names()).rows), ids(await index.backlinks('wiki/Ashore/Bell.html')), (await index.backlinks('wiki/Ports/Bell.html')).length,
+      await leads(index, 'wiki/Reef.html')];
+  };
+  const wanted = [
+    ['wiki/Ashore/Bell.html', 'wiki/Ashore/Log.html', 'wiki/Log.html', 'wiki/Ports/Bell.html', 'wiki/Ports/Log.html', 'wiki/Reef.html'],
+    ['wiki/Ashore/Log.html', 'wiki/Log.html', 'wiki/Ports/Log.html'], 0, [['Log', 'wiki/Ashore/Log.html'], ['Kelp', null]],
+  ];
+  assert.deepEqual(await answersOf(pages), wanted);
+  assert.deepEqual(await answersOf(pages.toReversed()), wanted);
+});
+
+test('the names come without rows to a caller who has them', async () => {
+  const lib = inMemory({ 'wiki/Tide.html': '<p>one</p>' });
+  const { revision } = await lib.index.names();
+  assert.deepEqual(await lib.index.names(revision), { revision });
+  assert.equal((await lib.index.names(revision - 1)).rows!.length, 1);
+  lib.save('wiki/Tide.html', '<p>one two</p>');
+  const next = await lib.index.names(revision);
+  assert.notEqual(next.revision, revision);
+  assert.equal(next.rows![0]!.words, 2);
+});
+
+test('after an edit the links of the other notes are not worked out again', async () => {
+  // names whose folding is the greater part of the work
+  const pages = Object.fromEntries(Array.from({ length: 1000 }, (_, i) =>
+    [`wiki/N${i}.html`, `<p>${Array.from({ length: 100 }, (_, k) => `[[Cafe\u0301 e\u0301tale\u0301 ${i} ${k}]]`).join(' ')}</p>`]));
+  const lib = inMemory(pages);
+  await lib.index.names();
+  const timed = async () => {
+    const start = performance.now();
+    await lib.index.backlinks('wiki/N1.html');
+    return performance.now() - start;
+  };
+  const first = await timed();
+  const later: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    lib.save('wiki/N2.html', `<p>${i}</p>`);
+    await lib.index.names();
+    later.push(await timed());
+  }
+  assert.ok(Math.min(...later) < first / 3, `${first} ms at first, then ${later} ms`);
 });

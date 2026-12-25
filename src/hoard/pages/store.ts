@@ -143,6 +143,7 @@ export class PageStore {
   // came by sync: the next title check walks again, from inside the queue
   #stale = false;
   readonly #listeners = new Set<(change: PageChange) => void>();
+  readonly #stopListeners = new Set<() => void>();
 
   get #writer(): LibraryWriter {
     return this.o.writer ?? diskWriter;
@@ -279,6 +280,12 @@ export class PageStore {
     return () => { this.#listeners.delete(fn); };
   }
 
+  /** Tells `fn` when a rename threw, since pages may have moved or changed by then that onChange said nothing of. `fn` must not throw. */
+  onStopped(fn: () => void): () => void {
+    this.#stopListeners.add(fn);
+    return () => { this.#stopListeners.delete(fn); };
+  }
+
   /**
    * Tells the listeners of a change made outside the store, such as an import's page
    * files, once the queue has run what came before it.
@@ -412,6 +419,7 @@ export class PageStore {
     try {
       return await run();
     } catch (err) {
+      for (const fn of this.#stopListeners) fn();
       if (!(err instanceof PageRefused)) this.#titles = null;
       throw err;
     }

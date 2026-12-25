@@ -2,49 +2,77 @@
 // chooser, backlinks and the shade on links that lead nowhere. Built at the first ask.
 //
 // A walk stats every page and reads only those whose size or time moved, so it also finds
-// what a rename rewrote, which the store tells nobody of. Where a link leads is not kept
-// with the note: it is worked out over the whole set, so it follows notes as they come
-// and go without the linking note being read again.
+// what a rename rewrote, which the store tells nobody of. A file changed outside the app
+// that keeps both its size and its time is therefore not noticed until one of them moves.
+//
+// A question waits for the first build, and for a walk that a change through the store
+// needs. It never waits for a look at the disk that nobody's question needs (refresh).
+//
+// Where a link leads is not kept with the note: it is looked up at each question, a name
+// once for as long as the same notes are there, so it follows notes as they come and go
+// without the linking note being read again.
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { key, pageName } from '../../librarian/links.ts';
 import { TREES, type Tree } from '../pages/identity.ts';
 import type { PageEntry, PageStore } from '../pages/store.ts';
-import { titleIndex } from '../pages/titles.ts';
+import { titleIndex, type Titled, type TitleIndex } from '../pages/titles.ts';
 import { readNote } from './facts.ts';
-import type { Backlink, DeadName, Names, NoteFacts, NoteLink, ReadLink, ReadNote } from './types.ts';
+import type { Backlink, DeadName, Names, NamesAnswer, NoteFacts, ReadLink, ReadNote } from './types.ts';
 
-export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange'>;
+export type NoteSource = Pick<PageStore, 'entries' | 'read' | 'onChange' | 'onStopped'>;
 type Log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
 
 /** Notes read between two turns of the loop: enough to keep the disk busy, few enough to parse in a few milliseconds. */
 const BATCH = 16;
-const FILE = /\.(?:avif|bmp|gif|heic|jpe?g|pdf|png|svg|tiff?|webp)$/i;
+const FILE = /\.(?:aac|aiff?|avi|avif|bmp|flac|gif|heic|jpe?g|m4a|m4v|mkv|mov|mp3|mp4|oga|ogg|ogv|opus|pdf|png|svg|tiff?|wav|webm|webp)$/i;
 
 interface Kept { stamp: string; mtime: number; note: ReadNote }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const treeOf = (id: string) => id.slice(0, id.indexOf('/')) as Tree;
 
-/** The name a link waits for, or null where no new note could answer it (an address outside the trees). */
+/** The name a link waits for, without a page's extension; null where no new note could answer it (an address outside the trees). */
 function awaited(link: ReadLink): string | null {
-  if (link.path === null) return link.name;
-  return (TREES as readonly string[]).includes(treeOf(link.path)) ? pageName(link.path) : null;
+  const plain = (name: string) => name.replace(/\.(?:html|md)$/i, '');
+  if (link.path === null) return plain(link.name);
+  return (TREES as readonly string[]).includes(treeOf(link.path)) ? plain(pageName(link.path)) : null;
+}
+
+/** Which note a name reaches among one set of notes; each name is worked out once. */
+class Leads {
+  readonly #titles: TitleIndex<Titled>;
+  readonly #byName = new Map<string, string | null>();
+
+  constructor(notes: ReadonlyMap<string, Kept>) {
+    this.#titles = titleIndex([...notes].map(([id, { note }]) => ({ id, tree: treeOf(id), title: note.title })));
+  }
+
+  named(name: string): string | null {
+    let to = this.#byName.get(name);
+    if (to === undefined) this.#byName.set(name, to = this.#titles.resolve(name)?.id ?? null);
+    return to;
+  }
 }
 
 export class NoteIndex {
   readonly #source: NoteSource;
   readonly #log: Log;
+  /** By id, in the order of the ids. */
   #notes: ReadonlyMap<string, Kept> = new Map();
-  /** Where each note's links lead, worked out at the first ask after a change. */
-  #resolved: ReadonlyMap<string, NoteLink[]> | null = null;
+  /** Made at the first question after a note came or went; an edit moves no name. */
+  #leads: Leads | null = null;
   // begins at the time, so a window that outlives a restart of the server never takes the new count for its own
   #revision = Date.now();
   #built = false;
+  /** A question needs a walk that has not begun: the first build, or one for a change through the store. */
   #dirty = true;
   /** Pages the store told of, read again whatever their stamp says. */
   #told = new Set<string>();
-  #latest: Promise<void> = Promise.resolve();
+  /** The last walk a question needed. One that fails leaves #dirty set, so nothing waits on it twice. */
+  #needed: Promise<unknown> = Promise.resolve();
+  /** A question waits for a walk behind the one that runs. */
+  #waiting = false;
   #tail: Promise<unknown> = Promise.resolve();
   #queued: Promise<void> | null = null;
 
@@ -55,25 +83,34 @@ export class NoteIndex {
       this.#dirty = true;
       this.#told.add(change.page);
     });
+    // what a stopped rename moved and rewrote is told by nobody
+    source.onStopped(() => { this.#dirty = true; });
   }
 
-  /** Looks at the disk again, for what was changed outside the store. */
+  /** Looks at the disk again, for what was changed outside the store. No question waits for it, and one that fails leaves the answers as they were. */
   refresh(): Promise<void> {
-    this.#dirty = false;
     // a walk not yet begun will see everything this caller wants seen
     if (!this.#queued) {
-      this.#queued = this.#tail.then(() => {
+      const walk = this.#tail.then(() => {
         this.#queued = null;
-        return this.#walk();
+        const needed = this.#dirty;
+        const run = this.#walk(needed);
+        if (needed) this.#needed = run;
+        return run;
       });
-      this.#tail = this.#queued.catch(() => {});
+      this.#tail = walk.catch(() => {});
+      // one that gave way did not see it all, so its caller waits for the walk it gave way to
+      this.#queued = walk.then((whole) => (whole ? undefined : this.refresh()));
     }
-    this.#latest = this.#queued;
-    return this.#latest;
+    return this.#queued;
   }
 
-  #current(): Promise<void> {
-    return this.#dirty ? this.refresh() : this.#latest;
+  /** Settles once the answers hold every change the store made before now. */
+  async #current(): Promise<void> {
+    if (this.#dirty) {
+      this.#waiting = true;
+      await this.refresh();
+    } else await this.#needed;
   }
 
   async #htmlOf(id: string): Promise<string | null> {
@@ -85,14 +122,15 @@ export class NoteIndex {
     }
   }
 
-  async #read(due: readonly PageEntry[], into: Map<string, Kept>): Promise<void> {
-    for (let i = 0; i < due.length; i += BATCH) {
+  /** Reads the notes that are due into `next`, until `givesWay` says to stop. */
+  async #read(due: readonly PageEntry[], next: Map<string, Kept>, givesWay: () => boolean): Promise<void> {
+    for (let i = 0; i < due.length && !givesWay(); i += BATCH) {
       if (i) await nextTurn();
       await Promise.all(due.slice(i, i + BATCH).map(async (page) => {
         const html = await this.#htmlOf(page.id);
         if (html === null) return;
         try {
-          into.set(page.id, { stamp: `${page.mtime}:${page.size}`, mtime: page.mtime, note: readNote(page.id, html) });
+          next.set(page.id, { stamp: `${page.mtime}:${page.size}`, mtime: page.mtime, note: readNote(page.id, html) });
         } catch (err) {
           this.#log('warn', 'pages.names: a note does not parse, so it is left out', { id: page.id, why: String(err) });
         }
@@ -100,84 +138,103 @@ export class NoteIndex {
     }
   }
 
-  async #walk(): Promise<void> {
+  /** Walks the library. False when it gave way to a walk that a question waits for, and so changed nothing. */
+  async #walk(needed: boolean): Promise<boolean> {
     const start = performance.now();
     const told = this.#told;
     this.#told = new Set();
+    this.#dirty = false;
+    this.#waiting = false;
+    const givesWay = () => !needed && this.#waiting;
     const next = new Map<string, Kept>();
     const due: PageEntry[] = [];
     try {
       for await (const page of this.#source.entries()) {
+        if (givesWay()) return false;
         const was = this.#notes.get(page.id);
         if (was?.stamp === `${page.mtime}:${page.size}` && !told.has(page.id)) next.set(page.id, was);
         else due.push(page);
       }
-      await this.#read(due, next);
+      await this.#read(due, next, givesWay);
     } catch (err) {
-      this.#dirty = true;
+      if (needed) this.#dirty = true;
       for (const id of told) this.#told.add(id);
       throw err;
     }
-    const same = next.size === this.#notes.size && [...next].every(([id, kept]) => isDeepStrictEqual(this.#notes.get(id), kept));
-    if (!same) {
-      this.#notes = next;
-      this.#resolved = null;
-      this.#revision++;
-    }
+    if (givesWay()) return false;
+    const changed = this.#keep(next);
     this.#log('info', this.#built ? 'pages.names.refresh' : 'pages.names.build',
-      { notes: next.size, read: due.length, changed: !same, ms: Math.round(performance.now() - start) });
+      { notes: next.size, read: due.length, changed, ms: Math.round(performance.now() - start) });
     this.#built = true;
+    return true;
   }
 
-  #links(): ReadonlyMap<string, NoteLink[]> {
-    if (this.#resolved) return this.#resolved;
-    const titles = titleIndex([...this.#notes].map(([id, { note }]) => ({ id, tree: treeOf(id), title: note.title })));
-    const leads = (link: ReadLink) => {
-      if (link.path === null) return titles.resolve(link.name)?.id ?? null;
-      return this.#notes.has(link.path) ? link.path : null;
-    };
-    this.#resolved = new Map([...this.#notes.keys()].sort(byText)
-      .map((id) => [id, this.#notes.get(id)!.note.links.map((link) => ({ ...link, to: leads(link) }))]));
-    return this.#resolved;
+  /** Takes what a walk found for the answers from now on; whether it differs from what was held. */
+  #keep(next: ReadonlyMap<string, Kept>): boolean {
+    const sameIds = next.size === this.#notes.size && [...next.keys()].every((id) => this.#notes.has(id));
+    const same = (id: string, kept: Kept) => this.#notes.get(id) === kept || isDeepStrictEqual(this.#notes.get(id), kept);
+    if (sameIds && [...next].every(([id, kept]) => same(id, kept))) return false;
+    this.#notes = new Map([...next].sort(([a], [b]) => byText(a, b)));
+    if (!sameIds) this.#leads = null;
+    this.#revision++;
+    return true;
   }
 
-  async names(): Promise<Names> {
+  #named(name: string): string | null {
+    this.#leads ??= new Leads(this.#notes);
+    return this.#leads.named(name);
+  }
+
+  /** The note a link leads to. An address is taken exactly: another case, folder or extension of a note's own leads nowhere. */
+  #to(link: ReadLink): string | null {
+    if (link.path === null) return this.#named(link.name);
+    return this.#notes.has(link.path) ? link.path : null;
+  }
+
+  /** The names, or the revision alone when it is still the one the caller has. */
+  names(): Promise<Names>;
+  names(since: number | undefined): Promise<NamesAnswer>;
+  async names(since?: number): Promise<NamesAnswer> {
     await this.#current();
-    const rows = [...this.#notes].sort(([a], [b]) => byText(a, b)).map(([id, { mtime, note }]) =>
+    const revision = this.#revision;
+    if (since === revision) return { revision };
+    const rows = [...this.#notes].map(([id, { mtime, note }]) =>
       ({ id, title: note.title, folder: note.folder, aliases: note.aliases, words: note.words, mtime }));
-    return { revision: this.#revision, rows };
+    return { revision, rows };
   }
 
   async facts(id: string): Promise<NoteFacts | null> {
     await this.#current();
-    const kept = this.#notes.get(id);
-    return kept ? { ...kept.note, id, links: this.#links().get(id)! } : null;
+    const note = this.#notes.get(id)?.note;
+    return note ? { ...note, id, links: note.links.map((link) => ({ ...link, to: this.#to(link) })) } : null;
   }
 
   /** The other notes that link to `id`, by title. */
   async backlinks(id: string): Promise<Backlink[]> {
     await this.#current();
     const found: Backlink[] = [];
-    for (const [from, links] of this.#links()) {
-      const here = from === id ? [] : links.filter((l) => l.to === id);
+    for (const [from, { note }] of this.#notes) {
+      const here = from === id ? [] : note.links.filter((l) => this.#to(l) === id);
       if (!here.length) continue;
-      const { title, folder } = this.#notes.get(from)!.note;
       const sentences = here.flatMap((l) => (l.sentence === null ? [] : [{ text: l.sentence, at: l.at! }]));
-      found.push({ id: from, title, folder, topic: here.some((l) => l.kind === 'topic'), sentences });
+      found.push({ id: from, title: note.title, folder: note.folder, topic: here.some((l) => l.kind === 'topic'), sentences });
     }
-    return found.sort((a, b) => byText(a.title, b.title) || byText(a.id, b.id));
+    // the notes come by id, and a sort keeps the order of equals
+    return found.sort((a, b) => byText(a.title, b.title));
   }
 
-  /** Every name no note answers to, the most used first. */
+  /** Every name that is used and that no note answers to, the most used first. */
   async deadNames(): Promise<DeadName[]> {
     await this.#current();
     const found = new Map<string, DeadName>();
-    for (const [from, links] of this.#links()) {
-      for (const link of links) {
-        const name = link.to === null ? awaited(link) : null;
-        if (name === null) continue;
-        let dead = found.get(key(name));
-        if (!dead) found.set(key(name), dead = { name, count: 0, notes: [], file: FILE.test(name) });
+    for (const [from, { note }] of this.#notes) {
+      for (const link of note.links) {
+        const name = this.#to(link) === null ? awaited(link) : null;
+        // an address can miss a note whose name is there: the address is wrong, the name is not dead
+        const at = name && key(name);
+        if (!name || !at || this.#named(name) !== null) continue;
+        let dead = found.get(at);
+        if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: FILE.test(name) });
         dead.count++;
         if (dead.notes.at(-1) !== from) dead.notes.push(from);
       }
