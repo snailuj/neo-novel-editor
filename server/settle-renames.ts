@@ -49,7 +49,7 @@ export function withoutRenames(clashes: Clash[], { pairs, taken }: Renames, here
   const made = pairs.flatMap((pair) => [pair.here, pair.there]).filter((name) => !taken.includes(name));
   return [
     ...clashes.filter((c) => !names.has(c.path) && (c.ours ?? c.theirs)),
-    ...[...new Set(made)].map((name) => ({ path: name, ours: here.get(name), theirs: there.get(name) })).filter((c) => c.ours && c.theirs),
+    ...[...new Set(made)].map((name) => ({ path: name, ours: here.get(name), theirs: there.get(name) })).filter((c) => c.ours && c.theirs && c.ours.oid !== c.theirs.oid),
   ];
 }
 
@@ -75,11 +75,17 @@ export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[],
     list.push(at);
     out.files.push({ oid: blob.oid, mode: '100644', at });
   };
+  /** Takes the file away from a name it does not keep, unless both sides have a file there: then the server's own stays. */
+  const leave = (name: string) => {
+    const own = here.get(name);
+    if (own && there.has(name)) out.files.push({ ...own, at: name });
+    else out.gone.push(name);
+  };
   const settlePair = async (pair: Pair) => {
     const [mine, other, base] = [here.get(pair.here), there.get(pair.there), clashes.find((c) => c.path === pair.from)?.base];
     if (!mine || !other || !base) throw new Unsettled(`git merge-tree names a rename that a side does not have: ${pair.from}`, [pair.from]);
     if (pair.out) {
-      out.gone.push(pair.here);
+      leave(pair.here);
       // Another file that the server has at that place stays, and the page is set aside like any that clashes with one.
       if (!here.has(pair.there)) out.files.push({ ...other, at: pair.there });
       if (mine.oid !== base.oid) copy(pair.there, mine, out.moved, movedOf(pair.here));
@@ -88,7 +94,7 @@ export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[],
     const both = await joined(run, [mine, base, other]);
     // Lines of both may not parse as JSON.
     const lines = both ?? (/\.json$/i.test(pair.here) ? null : await joined(run, [mine, base, other], ['--ours']));
-    out.gone.push(pair.there);
+    leave(pair.there);
     out.files.push({ ...(lines ?? mine), at: pair.here });
     if (!both) copy(served(pair.here) ? pair.here : pair.there, other, out.copies, copyOf(pair.there));
   };
@@ -99,8 +105,5 @@ export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[],
     else out.gone.push(name);
     if (other && other.oid !== mine?.oid) copy(name, other, out.copies, copyOf(name));
   }
-  // One side may have a file of its own at a name that the other gave away.
-  const stands = new Set([...out.files.map((f) => f.at), ...withoutRenames([], { pairs, taken }, here, there).map((c) => c.path)]);
-  out.gone = out.gone.filter((name) => !stands.has(name));
   return out;
 }

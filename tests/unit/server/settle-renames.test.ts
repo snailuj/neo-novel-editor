@@ -11,7 +11,8 @@ const HERE = 'lore/here.html', THERE = 'lore/there.html', OUT = '_deprecated/a.h
 const early = (who: string) => LINES.replace('one', `one ${who}`);
 const late = (who: string) => LINES.replace('eight', `eight ${who}`);
 const both = LINES.replace('one', 'one phone').replace('eight', 'eight laptop');
-const json = (text: string) => JSON.stringify({ comments: [{ id: 'c1', text }], pad: Array.from({ length: 40 }, (_, i) => `pad ${i}`) }, null, 1);
+/** The last line but two is far enough from the comment that git would join a change there. */
+const json = (text: string, last = 'old') => JSON.stringify({ comments: [{ id: 'c1', text }], pad: [...Array.from({ length: 40 }, (_, i) => `pad ${i}`), last] }, null, 1);
 const MARKS = '.neo/marks/lore/a.json', MARKS_HERE = '.neo/marks/lore/here.json', MARKS_THERE = '.neo/marks/lore/there.json';
 
 const save = (l: Lib, rel: string, words: string) => {
@@ -53,6 +54,10 @@ const CASES: Record<string, Case> = {
     laptop: { 'lore/a.html': null, [THERE]: LINES, [HERE]: 'new, laptop' },
     left: { [HERE]: LINES, [THERE]: 'new, phone', 'Conflicts/lore/here (from GitHub x).html': 'new, laptop', 'Conflicts/lore/there (from GitHub x).html': LINES }, says: KEPT,
   },
+  'to another name each, where the device made the same page at the other name': {
+    device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, THERE, LINES); },
+    laptop: { 'lore/a.html': null, [THERE]: LINES }, left: { [HERE]: LINES, [THERE]: LINES }, says: KEPT,
+  },
   'and moved out there': { device: (l) => rename(l, 'lore/a.html', HERE), laptop: { 'lore/a.html': null, [OUT]: LINES }, left: { [OUT]: LINES }, says: /^in sync with the remote$/ },
   'and moved out there, with changes apart': {
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, early('phone')); },
@@ -77,8 +82,8 @@ const CASES: Record<string, Case> = {
   'to another name each, with its marks, both changed': {
     seed: { [MARKS]: json('old') },
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await rename(l, MARKS, MARKS_HERE); await save(l, MARKS_HERE, json('phone')); },
-    laptop: { 'lore/a.html': null, [THERE]: LINES, [MARKS]: null, [MARKS_THERE]: json('laptop') },
-    left: { [HERE]: LINES, [MARKS_HERE]: json('phone'), 'Conflicts/.neo/marks/lore/there (from GitHub x).json': json('laptop') }, says: /2 files renamed both here and on GitHub kept the names they have here/,
+    laptop: { 'lore/a.html': null, [THERE]: LINES, [MARKS]: null, [MARKS_THERE]: json('laptop', 'laptop') },
+    left: { [HERE]: LINES, [MARKS_HERE]: json('phone'), 'Conflicts/.neo/marks/lore/there (from GitHub x).json': json('laptop', 'laptop') }, says: /2 files renamed both here and on GitHub kept the names they have here/,
   },
 };
 
@@ -118,6 +123,20 @@ for (const mode of ['a list', 'a library folder'] as const) {
     });
   }
 }
+
+test('a page renamed on a device and moved out to where the server\'s clone has another file loses neither, and that file stays', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const l = await open();
+  write(h.repo, OUT, 'by hand');
+  seedAll(h.repo);
+  await rename(l, 'lore/a.html', HERE);
+  await save(l, HERE, by('phone'));
+  pushFrom(h.other, { 'lore/a.html': null, [OUT]: by(SECRET) });
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'ok', status.message);
+  const left = standing(h, '', []);
+  assert.deepEqual([left[OUT], left['_conflicts/_deprecated/a.html (from GitHub x).clash'], left['Conflicts/lore/here (moved on GitHub x).html'], left[HERE]], ['by hand', by(SECRET), by('phone'), undefined]);
+});
 
 test('an unserved file renamed here by hand and changed there, where its new name is taken there too, loses no words', async (t) => {
   const { h, open } = clone(t, 'a list', { '_meta/long.md': LINES });
