@@ -34,10 +34,11 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // what other devices put on the page meanwhile, a comment say, moves only with the server's own rename.
 // Those words are kept as they were before the rename and go up as files right before it (`ahead`).
 //
-// A librarian edit of a page can end up inside a file instead: the page had unsent words, or the op was
-// let go. The server is then told of the edit (`git.credit`) right before it is sent that file, so its
-// commit gives those lines to the librarian. This is not queued with the ops, since the file does not
-// wait for them; and a server that will not take it still gets the file. One that gives no answer is asked again
+// A librarian edit of a page can end up inside a file instead: the page had unsent words, the op was
+// let go, or the server refused it and the writer had typed on the page since. The server is then told
+// of the edit (`git.credit`) right before it is sent that file, so its commit gives those lines to the
+// librarian. This is not queued with the ops, since the file does not wait for them; and a server that
+// will not take it still gets the file. One that gives no answer is asked again
 // under the same key, a few ticks long.
 //
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
@@ -103,7 +104,7 @@ const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; ahead?: (Ahead & { went?: true })[]; at: string }
 /** A librarian edit that goes up inside its page's file. */
-interface Credit { credit: string; page: string; before: string; after: string; at: number }
+interface Credit { credit: string; page: string; before: string; after: string; at: number; /** its place among the ops */ n: number }
 type Line = QueuedOp | Credit | { credited: string } | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
   | { putOff: number; at: number } | { went: number; path: string } | { left: number; touched: Touched[] };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
@@ -184,7 +185,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       let line: Line;
       try { line = JSON.parse(raw); } catch { log('sync ops', 'dropped an unreadable line of ops.jsonl'); continue; }
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
-      else if ('credit' in line) credits.push(line);
+      else if ('credit' in line) { credits.push(line); next = Math.max(next, line.n + 1); }
       else if ('credited' in line) credits = credits.filter((c) => c.credit !== line.credited);
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
@@ -216,11 +217,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
 
-  /** Has the server told of a librarian edit before it is sent the page's file. */
-  function credit(channel: string, payload: unknown): void {
-    if (!isLibrarianEdit(channel, payload)) return;
+  /** Has the server told of a librarian edit before it is sent the page's file. `n`: the id of the op that made it, if one did. */
+  function credit(channel: string, payload: unknown, n = next++): void {
+    // noted already: this device stopped before the op was marked done
+    if (!isLibrarianEdit(channel, payload) || credits.some((c) => c.n === n)) return;
     const { page, before, after } = payload;
-    const line: Credit = { credit: randomUUID(), page, before, after, at: now() };
+    const line: Credit = { credit: randomUUID(), page, before, after, at: now(), n };
     append(line);
     credits.push(line);
   }
@@ -234,9 +236,24 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
 
   /** How often each credit got no answer, or one that may pass, from a server that answered other requests. */
   const unanswered = new Map<string, number>();
-  sync.setBeforePut(async (r, p) => {
+  sync.setBeforePut(async (r, p, takes) => {
     load();
-    for (const c of credits.filter((x) => x.page === p)) {
+    // in the order they were made: an op can be refused, or let go, after a later edit went into the file
+    const told = credits.filter((x) => x.page === p).sort((a, b) => a.n - b.n);
+    if (!told.length) return;
+    // The page goes aside here, with the edits in it. Told of them, the server would look for them in what others wrote.
+    let version: string | null = null;
+    try { version = (await r.get(p))?.version ?? null; } catch (err) {
+      if (!(err instanceof SyncOffline) || err.whole) throw err;
+      trace(`${p}: ${err.message}`); // only this read is refused: the file may still go
+    }
+    if (!takes(version)) {
+      trace(`${p} changed on the server, so it is not told of ${told.length} librarian edit(s) made here`);
+      for (const c of told) append({ credited: c.credit });
+      credits = credits.filter((c) => !told.includes(c));
+      return;
+    }
+    for (const c of told) {
       let why: string | null = null;
       try {
         const out = await r.op('git.credit', { page: c.page, before: c.before, after: c.after }, c.credit);
@@ -268,7 +285,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // what it wrote here stands, and goes up as files
       const letGo = (because: string): false => {
         trace(`${op.channel} ${because}; what it wrote here goes up as files`);
-        credit(op.channel, op.payload);
+        credit(op.channel, op.payload, op.id);
         sync.unhold(op.touched);
         append({ done: op.id });
         return false;
@@ -337,7 +354,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         trace(`${p}: ${err.message}`);
       }
     }
-    op.touched = await sync.release(op.touched, server, op.sent!.refused ?? null, op.ahead);
+    op.touched = await sync.release(op.touched, server, op.sent!.refused ?? null, op.ahead, (p) => { if (p === pageOf(op.payload)) credit(op.channel, op.payload, op.id); });
     if (!op.touched.length) { append({ done: op.id }); return true; }
     if (JSON.stringify(op.touched) !== before) append({ left: op.id, touched: op.touched });
     if (stop) throw stop;
