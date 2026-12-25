@@ -38,6 +38,8 @@ npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoar
 - `--library` names the library folder inside the repository. Leave it out if the folder is called `library`.
 - Leave `--host` and `--port` out. The server then listens on `127.0.0.1`, port `8417`, where only this computer can reach it.
 
+The server commits what you save to that git repository once nothing has been saved for a minute, under the name and email the repository's git settings give you. If the repository has a remote called `origin`, the server also pulls from it and pushes to it every five minutes. Add `--sync-seconds 0` to the command to keep everything on this computer.
+
 The server hands out that one library folder and nothing else in the repository. Quick note saves into the `inbox` folder inside it, not into an `inbox` beside it.
 
 The other flags are listed in `server/config.ts`.
