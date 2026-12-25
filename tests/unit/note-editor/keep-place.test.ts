@@ -195,6 +195,21 @@ describe('a change from outside, with the caret in a cell', () => {
     }
   });
 
+  it('keeps neither end of a selection in the text in a table that comes where its words were', () => {
+    const before = '<body>\n<p>Above 66.</p>\n<p>End.</p>\n</body>\n';
+    const own = plain(['gull', 'tern']);
+    const now = before.replace('66.</p>', `319.</p>\n${own}`);
+    const [word, close, next] = [before.indexOf('66.') + 2, before.indexOf('</p>') + 4, before.indexOf('End.') + 1];
+    for (const [anchor, head] of [[word, close], [close, word], [word, next], [next, word]] as const) {
+      const editor = mount(before);
+      select(editor, anchor, head);
+      editor.update(now);
+      type(editor, 'X');
+      expect(editor.getDoc()).toContain(own);
+      editor.destroy();
+    }
+  });
+
   it('leaves the caret in no table where a note is nothing but tables', () => {
     const editor = mount(plain(['gull', 'tern']));
     pressOn(tableCell(editor, 0, 0));

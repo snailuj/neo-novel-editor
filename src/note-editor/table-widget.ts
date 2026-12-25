@@ -60,15 +60,14 @@ export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled
 /** Shows the buttons with a use in the caret's cell, or none where this table does not have it, and turns off those that cannot work there. Gives the reasons. */
 export function showActs(box: HTMLElement, place: Place | null): string[] {
   const open = box.querySelector(".hne-table-more")!.getAttribute("aria-expanded") === "true";
-  const why = [...box.querySelectorAll<HTMLElement>(".hne-table-act")].map((el, i) => {
+  return [...new Set([...box.querySelectorAll<HTMLElement>(".hne-table-act")].map((el, i) => {
     const [act] = ACTS[i]!;
     const bar = place && inTheWay(place, act);
     el.hidden = !place || !offers(place.grid, place.cell, act) || (i > 4 && !open);
     el.setAttribute("aria-disabled", String(!!bar));
     if (el.hidden) el.blur();
     return bar && !el.hidden ? BARRED[bar] : "";
-  });
-  return [...new Set(why)];
+  }))];
 }
 
 /** Shows or hides what the "..." under a table holds. */

@@ -27,10 +27,7 @@ const modelOf = (state: EditorState): Model => state.field(modelField, false) ??
 const cellBefore = ({ startState }: Transaction, start: number): CellInNote | null => cellStarting(modelOf(startState), start);
 
 /** A cell the writer took out, by the note it was last in and where it started there. */
-interface TakenOut {
-  was: Tables;
-  start: number;
-}
+type TakenOut = { was: Tables; start: number };
 
 /**
  * Each cell typed into, or that a row or column went in or out beside, by a number of its own:
@@ -148,9 +145,13 @@ function keepsShape(tr: Transaction): boolean {
   return kept && known(tr, standsOn(model, changes));
 }
 
+/** The undos and redos that were not let through. Doing one again would write what it never took out, so that goes through no cell there is. */
+const refused = new WeakSet<Transaction>();
+
 /** What the history keeps with an edit, so an undo can be held to the same cells. */
 function toUndo(tr: Transaction): StateEffect<unknown>[] {
   if (!tr.docChanged) return [];
+  if (refused.has(tr)) return [throughCell.of(-1)];
   const [was, now] = [tr.startState.field(typedCells), tr.state.field(typedCells)];
   const out = [...was.keys()].filter((name) => typeof was.get(name) === "number" && typeof now.get(name) !== "number");
   return [...(out.length ? [tookOut.of(out)] : []), ...stoodOn(tr, namesOf(now))];
@@ -195,8 +196,8 @@ export const cellGuard: Extension = [
  */
 export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] {
   const last = trs.at(-1);
-  if (!last || !goesBack(last) || !ofTable(last)) return trs;
-  if (last.docChanged && !strays(last)) return trs;
+  if (!last || !goesBack(last) || !ofTable(last) || (last.docChanged && !strays(last))) return trs;
+  refused.add(last);
   // the edits before it are kept by their places in the text it would have made, so the
   // history is worked out by doing it and taking it back, away from the note
   const back = last.state.update({ changes: last.changes.invert(last.startState.doc), annotations: Transaction.addToHistory.of(false), filter: false });

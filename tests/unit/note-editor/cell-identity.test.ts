@@ -194,8 +194,6 @@ interface Shaped {
   carets: [number | null, number | null];
   /** How many times another hand had been at the note, or an undo was refused, by then. */
   outsides: number;
-  /** How many times it was undone or done again since. CodeMirror keeps the caret for the first of each; later ones have it in a cell beside. */
-  turns: number;
 }
 
 /** What one event of the history did. */
@@ -209,6 +207,8 @@ interface Done {
   shaped?: Shaped;
   /** What was undone on top of this one, or could not be, left the caret in the text or beside its cell, and CodeMirror keeps that as where a redo of this one has it. */
   astray?: boolean;
+  /** How many times it was undone or done again. CodeMirror keeps the caret for the first of each; after later ones it can be where it was before or after another edit. */
+  turns?: number;
 }
 
 /** Whether what an undo or redo brought or took out stands where it did, by the rows or columns beside it, and nothing else is moved. */
@@ -473,7 +473,7 @@ class Trial {
     this.keep(before, { cells: new Set([null]), out });
     expect(this.done.length, `${name} is not one step`).toBe(before + 1);
     const { way } = want!;
-    this.done.at(-1)!.shaped = { way, own: [...out, ...ids.filter((id) => !had.has(id))], notes: [note, next], carets: [own, want!.again ?? want!.caret], outsides: this.outsides, turns: 0 };
+    this.done.at(-1)!.shaped = { way, own: [...out, ...ids.filter((id) => !had.has(id))], notes: [note, next], carets: [own, want!.again ?? want!.caret], outsides: this.outsides };
     this.tally[`${way}s`]++;
   }
 
@@ -490,11 +490,12 @@ class Trial {
     if (depth()[1]! > to.length) to.push(event);
     to.length = depth()[1]!;
     const { cells } = event;
+    event.turns = (event.turns ?? 0) + 1;
     // what was cut in the HTML goes back wherever its place has moved to, into a cell too
     this.over ||= !event.shaped && came.length > 0 && changed.length > 0;
     if (this.over) return;
     expect(changed.filter((id) => !cells.has(id)), `${command} changed a cell its edit was not made in`).toEqual([]);
-    if (event.shaped) return this.shapedBack(event.shaped, command, note, at, out, came);
+    if (event.shaped) return this.shapedBack(event.shaped, event.turns, command, note, at, out, came);
     if (cells.has(null) && this.done.length) this.done.at(-1)!.astray = true;
     if (out.length || came.length) return this.brought(event, out, came);
     if (this.editor.getDoc() === before && !cells.has(null)) {
@@ -502,15 +503,14 @@ class Trial {
       if (!live || !cells.has(this.caret())) expect(caret(), `${command} did nothing and moved the caret`).toEqual(at);
       this.tally.refused++;
       this.outsides++;
-    } else if (changed.length && live && !cells.has(null) && !event.astray) {
+    } else if (changed.length && live && !cells.has(null) && !event.astray && event.turns < 3) {
       expect(this.caret(), `${command} left the caret in another cell than the one it changed`).toBe(changed[0]);
       this.tally.undone++;
     }
   }
 
   /** An undo or redo of a row, column or table: exact, or none at all once another hand has been there, and never between other rows or columns. */
-  private shapedBack(shaped: Shaped, command: 'undo' | 'redo', was: Block[], caret: (number | null)[], out: number[], came: number[]): void {
-    const { way, own, notes, carets, outsides } = shaped;
+  private shapedBack({ way, own, notes, carets, outsides }: Shaped, turns: number, command: 'undo' | 'redo', was: Block[], caret: (number | null)[], out: number[], came: number[]): void {
     const to = command === 'undo' ? 0 : 1;
     const clean = outsides === this.outsides;
     const live = this.editor.getMode() === 'live';
@@ -519,7 +519,7 @@ class Trial {
       expect([this.editor.view.state.selection.main.head, live ? this.caret() : null], `${command} did nothing and moved the caret`).toEqual(caret);
       this.tally.turned++;
       this.outsides++;
-      if (this.done.length) this.done.at(-1)!.astray = true;
+      for (const event of [...this.done.slice(-1), ...this.gone.slice(-2)]) event.astray = true;
       return;
     }
     if (out.length) expect(out, `${command} took out other cells`).toEqual(own);
@@ -531,10 +531,9 @@ class Trial {
     if (clean) expect(this.editor.getDoc(), `${command} is not exact`).toBe(drawn(notes[to]));
     const now = this.caret();
     const beside = tablesIn(notes[to]).map((t) => numbers(t).flat()).filter((ids) => carets.some((id) => id !== null && ids.includes(id))).flat();
-    if (live && clean && shaped.turns < 2) expect(now, `${command} left the caret elsewhere`).toBe(carets[to]);
-    else if (live && now !== null) expect(numbers(placeIn(this.note, now).table).flat().some((id) => beside.includes(id)), `${command} left the caret in another table`).toBe(true);
+    if (live && clean && turns < 3) expect(now, `${command} left the caret elsewhere`).toBe(carets[to]);
+    else if (live && turns < 3 && now !== null) expect(numbers(placeIn(this.note, now).table).flat().some((id) => beside.includes(id)), `${command} left the caret in another table`).toBe(true);
     if (now !== carets[to] && this.done.length) this.done.at(-1)!.astray = true;
-    shaped.turns++;
     this.tally[clean ? 'exact' : 'between']++;
   }
 

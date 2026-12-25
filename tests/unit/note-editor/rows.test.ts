@@ -324,6 +324,22 @@ describe('undo and redo after another hand changed the note', () => {
     }
   });
 
+  it('does nothing again where it did nothing: a refused undo leaves no redo that writes', () => {
+    quiet();
+    const close = (...rows: string[]) => note(HEAD, ...rows).replaceAll('</tr>\n', '</tr>');
+    const editor = mount(close(BLANK, BLANK));
+    enter(editor, 2, 0);
+    type(inCell(editor), 'x');
+    editor.update(close(BLANK, BLANK, BLANK.replace('<td>', '<td>x')));
+    type(inCell(editor), 'y');
+    const typed = editor.getDoc();
+    expect(typed).toContain('<tr><td></td><td></td></tr><tr><td>xy</td><td></td></tr>');
+    run(editor, 'undo');
+    const undone = editor.getDoc();
+    run(editor, 'redo');
+    expect([undone, editor.getDoc()]).toEqual([undone, typed]);
+  });
+
   it('holds the words typed in a row to that row, when it has been out and is back', () => {
     quiet();
     const editor = mount(NOTE);

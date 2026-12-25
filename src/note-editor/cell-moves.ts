@@ -1,6 +1,5 @@
-// Moving between cells, into a table and out of it, and the rows and columns that go in or
-// come out on the way. Every move only sets the note's own selection; the cell's editor
-// follows it (cells.ts).
+// Moving between cells, into a table and out of it, and putting rows and columns in or out. Every
+// move only sets the note's own selection; the cell's editor follows it (cells.ts).
 
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory } from '@codemirror/commands';
 import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
@@ -198,11 +197,7 @@ const updown = (way: Way) => inPlace((note, place) => {
 const inBlank = (note: EditorView, { table, grid, cell }: Place): boolean => grid.at[cell.row + cell.rowSpan - 1]!.every((i) =>
   /^(?:\s|&nbsp;|<br\s*\/?>)*$/i.test(note.state.sliceDoc(table.from + grid.cells[i]!.from, table.from + grid.cells[i]!.to)));
 
-/**
- * On past the last row: into a new one, or, from one that was left blank, to the text, and the
- * blank row goes if the body has others. False where no row can be added. One press does one of
- * these, however long it is held.
- */
+/** On past the last row: into a new one, or, from one left blank, to the text, and the blank row goes if the body has others. False where no row can be added. One press does one of these, however long it is held. */
 function pastEnd(note: EditorView, place: Place, col: number): boolean {
   if (inBlank(note, place)) {
     alter(note, "remove-row");
@@ -218,10 +213,9 @@ const tab = inPlace((note, place) => (place.cell.index === place.grid.cells.leng
 const enter = inPlace((note, place) => {
   if (place.lock === "blocks") showSource(note, place.table.from, place.table.to - place.table.from);
   else {
-    const { table, grid, cell } = place;
-    const next = below(grid, cell);
-    if (next) toCell(note, table, next, "end");
-    else if (cell.row + cell.rowSpan === grid.at.length) pastEnd(note, place, cell.col);
+    const next = below(place.grid, place.cell);
+    if (next) toCell(note, place.table, next, "end");
+    else if (place.cell.row + place.cell.rowSpan === place.grid.at.length) pastEnd(note, place, place.cell.col);
   }
   return true;
 });

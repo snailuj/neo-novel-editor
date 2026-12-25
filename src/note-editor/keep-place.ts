@@ -61,10 +61,8 @@ type Columns = (a: Table, b: Table) => [number, number][] | null;
 const sameColumns: Columns = (a, b) =>
   a.heads.length === b.heads.length && a.heads.every((h, i) => h === b.heads[i]) ? a.heads.map((_, i) => [i, i]) : null;
 
-/** The columns two tables share, also where one has been given more, or others in between, or null where that cannot be told. */
+/** The columns two tables share where one has been given more, or others in between, or null where that cannot be. */
 const sharedColumns: Columns = (a, b) => {
-  const same = sameColumns(a, b);
-  if (same) return same;
   const [few, many] = a.heads.length <= b.heads.length ? [a, b] : [b, a];
   const once = (table: Table, head: string | null) => head !== null && table.heads.filter((h) => h === head).length === 1;
   if (!few.heads.every((h) => once(few, h) && once(many, h))) return null;
@@ -125,7 +123,7 @@ function byWords(before: readonly Table[], after: readonly Table[], { table, cel
   const own = { table, row: cell.row };
   const columns = alike(after, own, sameColumns).length ? sameColumns : sharedColumns;
   const [only, ...more] = alike(after, own, columns);
-  if (!only || more.length || alike(before, only, columns).length !== 1) return null;
+  if (!only || more.length || alike(before, only, (a, b) => sameColumns(a, b) ?? columns(a, b)).length !== 1) return null;
   const column = columns(table, only.table)!.find(([col]) => col === cell.col)?.[1] ?? -1;
   const found = only.table.grid.cells[only.table.grid.at[only.row]![column] ?? -1];
   return found ? { table: only.table, cell: found } : null;
@@ -193,11 +191,11 @@ function placed(tr: Transaction): EditorSelection | null {
     const after = tr.state.field(modelField);
     return inSameCell(tr, place, after) ?? outside(tr, place.table, after);
   }
-  // the text the caret was in can be gone, and a table come in its place
-  const { main } = tr.startState.selection;
-  if (tr.annotation(Transaction.addToHistory) !== false || !runAt(tr.startState.field(modelField), main.head)) return null;
-  const after = tr.state.field(modelField);
-  return runAt(after, tr.newSelection.main.head) ? null : outside(tr, main, after);
+  if (tr.annotation(Transaction.addToHistory) !== false) return null;
+  // the text an end of the selection was in can be gone, and a table come in its place
+  const [{ main }, now, before, after] = [tr.startState.selection, tr.newSelection.main, tr.startState.field(modelField), tr.state.field(modelField)];
+  const inTable = (["anchor", "head"] as const).some((end) => tableAround(after, now[end]) && !tableAround(before, main[end]));
+  return inTable || (runAt(before, main.head) && !runAt(after, now.head)) ? outside(tr, main, after) : null;
 }
 
 export const keepPlace: Extension = EditorState.transactionFilter.of((tr) => {

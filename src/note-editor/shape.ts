@@ -143,20 +143,18 @@ const inside = (text: string): number[] => [...text.matchAll(/<\/t[dh]>/gi)].map
 
 /** What an act does at a cell of a table, where nothing bars it. The caret goes to a column of a new row. */
 export function reshaped(source: string, grid: Grid, cell: Cell, act: Act, col = 0): Reshaped {
-  if (act === "remove-table") {
-    const change = { from: 0, to: source.length, insert: LINE };
-    return { changes: [change], into: { change, at: LINE.indexOf("</") } };
-  }
+  const brings = (change: Change, at: number, changes = [change]): Reshaped => ({ changes, into: { change, at } });
+  if (act === "remove-table") return brings({ from: 0, to: source.length, insert: LINE }, LINE.indexOf("</"));
   if (act === "remove-row") return { changes: [without(source, grid.rows[cell.row]!, grid.cells.findLast((c) => c.row < cell.row)?.end ?? 0)], to: nearest(grid, cell, act) };
   if (act === "remove-column") return { changes: grid.cells.filter((c) => c.col === cell.col).map((c) => without(source, c, grid.cells[c.index - 1]?.end ?? 0)), to: nearest(grid, cell, act) };
   if (act === "row-below" || act === "row-above") {
     const change = newRow(source, grid, cell, act);
-    return { changes: [change], into: { change, at: inside(change.insert)[col]! } };
+    return brings(change, inside(change.insert)[col]!);
   }
   const [line, beside] = act === "column-after" ? [cell.col + cell.colSpan, cell.col + cell.colSpan - 1] : [cell.col, cell.col];
   const cells = grid.rows.map((_, row) => newCell(source, grid, row, line, beside));
-  const change = cells[cell.row]!;
-  return { changes: cells.filter((c) => c !== null), into: { change, at: inside(change.insert)[0]! } };
+  const own = cells[cell.row]!;
+  return brings(own, inside(own.insert)[0]!, cells.filter((c) => c !== null));
 }
 
 /** The cells an edit to a table's rows or columns stands on: all of each row it writes in or has beside it. The stretches are in order. */
@@ -176,8 +174,8 @@ export function footing({ cells }: Grid, parts: readonly Range[]): Cell[] {
 const standing = (source: string, c: Cell, way?: "row" | "col", gone = 0) =>
   [source.slice(c.start, c.end), c.row - (way === "row" && c.row > gone ? 1 : 0), c.col - (way === "col" && c.col > gone ? 1 : 0), c.rowSpan, c.colSpan];
 
-/** The one row or column that some stretches of a table are, each a row or a cell of its own, or null. */
-function lineAt(source: string, grid: Grid, parts: readonly Range[]): { way: "row" | "col"; at: number; cells: Set<Cell> } | null {
+/** The one row or column that some stretches of a table are, each a row or a cell of its own, or none. */
+function lineAt(source: string, grid: Grid, parts: readonly Range[]): { way: "row" | "col"; at: number; cells: Set<Cell> } {
   const first = (part: Range) => part.from + space(source, part.from, 1).length;
   const is = (part: Range, { start, end }: Tagged) => first(part) === start && source.slice(part.from, part.to).trim() === source.slice(start, end).trim();
   const row = parts.length === 1 ? grid.rows.findIndex((r) => r && is(parts[0]!, r)) : -1;
@@ -186,7 +184,7 @@ function lineAt(source: string, grid: Grid, parts: readonly Range[]): { way: "ro
   const cells = parts.map((part) => starts.get(first(part)));
   const at = cells[0]?.col ?? -1;
   const whole = cells.every((c, i) => c?.col === at && c.colSpan === 1 && is(parts[i]!, c));
-  return whole ? { way: "col", at, cells: new Set(cells as Cell[]) } : null;
+  return { way: "col", at, cells: new Set(whole ? (cells as Cell[]) : []) };
 }
 
 /** Whether the changes that made `after` of a table put in or took out one whole row or column, and every other cell is as it was. */
@@ -202,11 +200,8 @@ export function oneLineApart(before: string, after: string, changes: readonly (R
     if (grew) moved += text.length;
     return { from: start, to: grew ? start + text.length : to };
   });
-  const line = lineAt(more, large, parts);
-  if (!line) return false;
-  const { way, at, cells } = line;
+  const { way, at, cells } = lineAt(more, large, parts);
   const covered = way === "row" ? (large.at[at] ?? []) : large.at.flatMap((r) => r[at] ?? []);
   if (!cells.size || covered.some((i) => i !== undefined && !cells.has(large.cells[i]!))) return false;
-  const rest = large.cells.filter((c) => !cells.has(c)).map((c) => standing(more, c, way, at));
-  return JSON.stringify(rest) === JSON.stringify(small.cells.map((c) => standing(less, c)));
+  return JSON.stringify(large.cells.filter((c) => !cells.has(c)).map((c) => standing(more, c, way, at))) === JSON.stringify(small.cells.map((c) => standing(less, c)));
 }
