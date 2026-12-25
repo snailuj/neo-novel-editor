@@ -759,7 +759,8 @@ test('words of another device survive a server copy that could not be put here, 
     await a.write(p, '<p>one mine</p>'); a.sync.saveIndex();
     const rename = fs.renameSync;
     let hit = false;
-    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => { if (to === path.join(a.root, p) && !hit) { hit = true; throw Object.assign(new Error('EPERM: in use'), { code: 'EPERM' }); } return rename(from, to); });
+    // in use for the whole push: on Windows the swap is tried again
+    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => { if (to === path.join(a.root, p)) { hit = true; throw Object.assign(new Error('EPERM: in use'), { code: 'EPERM' }); } return rename(from, to); });
     await a.sync.push();
     t.mock.restoreAll();
     assert.ok(hit, 'the server copy was refused by the disk');
