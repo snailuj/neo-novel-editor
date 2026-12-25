@@ -337,6 +337,23 @@ describe('deleting beside a table', () => {
     expect(editor.getDoc()).toContain('<p>z</p>');
   });
 
+  it('takes no words from a cell the caret came into while the key was held, until it is pressed again', () => {
+    for (const [line, key, at] of [['<p>b</p>', 'Backspace', 4], ['<p>a</p>', 'Delete', 3]] as const) {
+      const start = `<body>\n<p>a</p>\n${ONE}\n<p>b</p>\n</body>`;
+      const editor = mount(start);
+      editor.focus();
+      select(editor, start.indexOf(line) + at);
+      const held = () => (cellWithCaret(editor) ? inCell(editor) : editor);
+      press(editor, key);
+      for (let i = 0; i < 5; i++) press(held(), key, { repeat: true });
+      expect([key, !!cellWithCaret(editor), tablesIn(editor.getDoc())[0]![0]]).toEqual([key, true, ONE]);
+      press(held(), key);
+      expect(tablesIn(editor.getDoc())[0]![0]).not.toBe(ONE);
+      editor.run('undo');
+      expect(tablesIn(editor.getDoc())[0]![0]).toBe(ONE);
+    }
+  });
+
   it('removes a selected table with either key, and one undo brings it back', () => {
     const start = `<body>\n<p>a</p>\n${ONE}\n<p>b</p>\n</body>`;
     const [from, to] = [start.indexOf('<table'), start.indexOf('\n<p>b')];

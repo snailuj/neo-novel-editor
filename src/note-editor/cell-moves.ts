@@ -290,10 +290,24 @@ function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
   };
 }
 
+/** Keeps a key that goes on being held from doing more, until it is let go or another is pressed. */
+export function dropRepeats({ dom }: EditorView): void {
+  const held = (event: KeyboardEvent): void => {
+    if (event.type === "keydown" && event.repeat) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else for (const type of ["keydown", "keyup"] as const) dom.removeEventListener(type, held, true);
+  };
+  for (const type of ["keydown", "keyup"] as const) dom.addEventListener(type, held, true);
+}
+
 const eraseBeside = (way: Way): Move => (note) => {
   const spec = erasedBeside(note.state, way);
-  if (spec) note.dispatch(spec);
-  return !!spec;
+  if (!spec) return false;
+  note.dispatch(spec);
+  // held to clear the line, it would go on to clear the cell
+  dropRepeats(note);
+  return true;
 };
 
 /** Whether an edit in the text writes in a table the caret is not in. */

@@ -18,7 +18,7 @@
 import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
-import { cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
+import { cellMoves, dropRepeats, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
@@ -109,17 +109,6 @@ const historyOf = (note: EditorView): Extension => [
 
 /** A pause this long, in milliseconds, and the next key is no longer of the word before it. */
 const PAUSE = 1000;
-
-/** Keeps a key that goes on being held from doing in the note what its first press did not. */
-function dropRepeats({ dom }: EditorView): void {
-  const held = (event: KeyboardEvent): void => {
-    if (event.type === "keydown" && event.repeat) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    } else for (const type of ["keydown", "keyup"] as const) dom.removeEventListener(type, held, true);
-  };
-  for (const type of ["keydown", "keyup"] as const) dom.addEventListener(type, held, true);
-}
 
 const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
 
