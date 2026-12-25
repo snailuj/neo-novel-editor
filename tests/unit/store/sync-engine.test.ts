@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
 import type { Remote } from '../../../src/store/sync/remote.ts';
-import { keepHistory } from '../../../src/hoard/git/start.ts';
-import { isolateGitConfig, tempLibrary } from '../git-support.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device, faulty } from './sync-support.ts';
 
@@ -260,24 +260,41 @@ test('a sync made for a folder that is not there creates nothing until it is use
 // Rule: nothing sync keeps for itself enters the library's own history, with a server or without, in a sync folder of any age.
 for (const [server, older] of [[false, false], [true, false], [false, true]]) {
   test(`a library that keeps its history leaves the sync folder out of it: ${server ? 'a' : 'no'} server${older ? ', a sync folder from before it was left out' : ''}`, async (t) => {
-    isolateGitConfig(t, { name: 'Ada Author', email: 'ada@example.com' });
-    const cleanups: (() => void)[] = [];
     const { client } = await startServer(t, tempHoard(t));
-    // the folder goes after the device has stopped
-    const { library, git, write } = tempLibrary({ after: (fn) => cleanups.push(fn) });
-    if (older) write('.neo-sync/sync.log', 'an old line\n');
-    const a = device(t, server ? client.url : null, { root: library });
-    t.after(() => cleanups.forEach((fn) => fn()));
-    await a.write('book-fox-1/chapters/c1.html', '<p>one</p>');
+    const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
+    if (older) { fs.mkdirSync(path.join(root, '.neo-sync')); fs.writeFileSync(path.join(root, '.neo-sync', 'sync.log'), 'an old line\n'); }
+    const a = device(t, server ? client.url : null, { root });
+    await a.write('book-a/chapters/c1.html', '<p>one</p>');
     await a.sync.tick();
-    a.sync.keepAside('book-fox-1/chapters/c1.html', 'test');
-    assert.ok(fs.existsSync(path.join(library, '.neo-sync', 'journal.jsonl')) && a.sync.clashes()[0].kept);
-    await keepHistory(git, library, { librarian: { name: 'Librarian', email: 'librarian@neo-hoard.invalid' } });
-    const kept = (await git.run(library, ['ls-files'])).stdout.split('\n').filter(Boolean);
-    assert.ok(kept.includes('book-fox-1/chapters/c1.html'));
+    a.sync.keepAside('book-a/chapters/c1.html', 'test');
+    assert.ok(fs.existsSync(path.join(root, '.neo-sync', 'journal.jsonl')) && a.sync.clashes()[0].kept);
+    // as Keep Library History does: everything git is not told to leave out
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.excludesFile=', ...args], { cwd: root, encoding: 'utf8' });
+    git('init', '-q');
+    git('add', '-A');
+    const kept = git('ls-files').split('\n').filter(Boolean);
+    assert.ok(kept.includes('book-a/chapters/c1.html'));
     assert.deepEqual(kept.filter((p) => p.startsWith('.neo-sync')), []);
   });
 }
+
+// Rule: a library that can be read but not written opens, whatever its sync folder holds.
+test('a read-only library whose sync folder has no ignore file opens, and says so once', async (t) => {
+  const before = device(t, null);
+  await before.write('book-a/chapters/c1.html', '<p>one</p>');
+  before.sync.saveIndex();
+  fs.rmSync(path.join(before.root, '.neo-sync', '.gitignore'));
+  const readOnly = (file: unknown) => { if (String(file).startsWith(before.root)) throw Object.assign(new Error(`EROFS: read-only file system, open '${String(file)}'`), { code: 'EROFS' }); };
+  const [write, append, open] = [fs.writeFileSync, fs.appendFileSync, fs.openSync];
+  t.mock.method(fs, 'writeFileSync', ((file: never, ...rest: [never]) => { readOnly(file); write(file, ...rest); }) as typeof fs.writeFileSync);
+  t.mock.method(fs, 'appendFileSync', ((file: never, ...rest: [never]) => { readOnly(file); append(file, ...rest); }) as typeof fs.appendFileSync);
+  t.mock.method(fs, 'openSync', ((file: never, flags: string, ...rest: never[]) => { if (flags !== 'r') readOnly(file); return open(file, flags, ...rest); }) as typeof fs.openSync);
+  const a = device(t, null, { root: before.root });
+  assert.deepEqual(a.sync.pending(), ['book-a/chapters/c1.html']);
+  assert.equal(await a.sync.onItsWay('book-a/chapters/c2.html'), false);
+  assert.equal(a.logs.filter((l) => /\.gitignore/.test(l)).length, 1, a.logs.join('\n'));
+  t.mock.restoreAll();
+});
 
 test('routine lines go to the sync log in the sync folder, not to the problem log', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
