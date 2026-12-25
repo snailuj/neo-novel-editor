@@ -181,9 +181,9 @@ const key = (name: string): [string, KeyboardEventInit] => [name.replace(/^(?:Sh
 describe('moving between cells', () => {
   // from a cell, with the caret at its start or end, to a cell or a line of text
   const MOVES: [string, 'start' | 'end', string, string][] = [
-    ['1,1', 'end', 'Tab', '1,2'], ['1,2', 'end', 'Tab', '2,0'], ['0,2', 'start', 'Tab', '1,0'], ['2,2', 'end', 'Tab', '<p>Below.</p>'],
+    ['1,1', 'end', 'Tab', '1,2'], ['1,2', 'end', 'Tab', '2,0'], ['0,2', 'start', 'Tab', '1,0'],
     ['1,1', 'end', 'Shift-Tab', '1,0'], ['2,0', 'end', 'Shift-Tab', '1,2'], ['0,0', 'end', 'Shift-Tab', '<p>Above.</p>'],
-    ['0,1', 'end', 'Enter', '1,1'], ['1,1', 'start', 'Enter', '2,1'], ['2,1', 'end', 'Enter', '2,1'],
+    ['0,1', 'end', 'Enter', '1,1'], ['1,1', 'start', 'Enter', '2,1'],
     ['1,1', 'end', 'ArrowDown', '2,1'], ['2,1', 'end', 'ArrowDown', '<p>Below.</p>'], ['1,1', 'start', 'ArrowUp', '0,1'], ['0,1', 'end', 'ArrowUp', '<p>Above.</p>'],
     ['1,1', 'end', 'ArrowRight', '1,2'], ['1,1', 'start', 'ArrowRight', '1,1'], ['1,2', 'end', 'ArrowRight', '2,0'], ['2,2', 'end', 'ArrowRight', '<p>Below.</p>'],
     ['1,1', 'start', 'ArrowLeft', '1,0'], ['1,1', 'end', 'ArrowLeft', '1,1'], ['2,0', 'start', 'ArrowLeft', '1,2'], ['0,0', 'start', 'ArrowLeft', '<p>Above.</p>'],
@@ -228,7 +228,6 @@ describe('moving between cells', () => {
     const walk = (...names: string[]) => names.map((name) => { press(inCell(editor), ...key(name)); return words(); });
     enter(editor, 0, 0);
     expect(walk('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab')).toEqual(['c', 'tall', 'b', 'c', 'd', 'e']);
-    expect(walk('Enter')).toEqual(['e']);
     enter(editor, 0, 0);
     expect(walk('ArrowDown', 'ArrowUp', 'Tab', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Shift-Tab', 'ArrowDown', 'ArrowUp', 'ArrowUp')).toEqual(['tall', 'wide', 'c', 'c', 'e', 'c', 'b', 'd', 'b', 'wide']);
     expect(walk('ArrowDown', 'ArrowDown')).toEqual(['tall', 'out']);
@@ -237,7 +236,7 @@ describe('moving between cells', () => {
   it('with nothing under the table goes beside it, where typing starts a paragraph', () => {
     const editor = mount(`<body>\n${TABLE}\n</body>`);
     enter(editor, 2, 2);
-    press(inCell(editor), 'Tab');
+    press(inCell(editor), 'ArrowDown');
     expect(document.activeElement).toBe(editor.view.contentDOM);
     type(editor, 'x');
     expect(editor.getDoc()).toBe(`<body>\n${TABLE}<p>x</p>\n</body>`);
@@ -427,6 +426,19 @@ describe('the caret, the note and its history', () => {
     }
     expect(states).toEqual(['<p>Above.A</p>', '1,1', '1,2', '<p>DBelow.</p>']);
     expect(editor.getDoc()).toBe(full);
+  });
+
+  it('gives back words selected from their end, still selected, and types over them', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 0);
+    const { length } = inCell(editor).view.state.doc;
+    select(inCell(editor), length, 0);
+    type(inCell(editor), 'tide');
+    select(inCell(editor), 1, 3);
+    editor.run('undo');
+    expect(editor.getDoc()).toBe(NOTE);
+    type(inCell(editor), 'x');
+    expect(editor.getDoc()).toBe(NOTE.replace('Monday', 'x'));
   });
 
   it('undoes a paste apart from the letters typed before it', () => {

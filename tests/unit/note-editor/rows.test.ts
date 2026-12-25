@@ -10,7 +10,7 @@ import { alter } from '../../../src/note-editor/cell-moves.ts';
 import { throughCell, reshape, trusted } from '../../../src/note-editor/state.ts';
 import type { Act } from '../../../src/note-editor/shape.ts';
 import { assertHeld } from './held.ts';
-import { cellWithCaret, inCell, mount, pressOn, select, tableCell, type } from './mount.ts';
+import { cellWithCaret, inCell, mount, press, pressOn, select, tableCell, type } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); mock.restoreAll(); });
 
@@ -97,6 +97,22 @@ describe('adding and taking out', () => {
     expect([editor.getDoc(), where(editor)]).toEqual([bare, '<p></p>']);
   });
 
+  it('tells a blank row that comes back from another that stood in its place meanwhile', () => {
+    const start = note(HEAD, MON, BLANK);
+    const editor = mount(start);
+    enter(editor, 1, 0);
+    act(editor, 'row-below');
+    enter(editor, 3, 0);
+    act(editor, 'remove-row');
+    enter(editor, 1, 0);
+    act(editor, 'row-below');
+    expect(editor.getDoc()).toBe(note(HEAD, MON, BLANK, BLANK));
+    enter(editor, 1, 0);
+    type(inCell(editor), 'x');
+    while (undoDepth(editor.view.state)) run(editor, 'undo');
+    expect(editor.getDoc()).toBe(start);
+  });
+
   it('does nothing, and says no, where it is barred or not offered, or no cell has the caret', () => {
     const editor = mount(NOTE);
     const nothing = (what: Act) => { expect([what, act(editor, what), editor.getDoc(), undoDepth(editor.view.state)]).toEqual([what, false, NOTE, 0]); };
@@ -106,6 +122,64 @@ describe('adding and taking out', () => {
     nothing('row-above');
     nothing('remove-table');
   });
+});
+
+describe('Tab and Enter past the last row', () => {
+  const FILLED = `<!-- hoard-table\ncolumns: [page]\n-->\n${NOTE.slice(NOTE.indexOf('<table>'), NOTE.indexOf('<p>Below'))}<!-- /hoard-table 0123abcd -->\n<p>Below.</p>\n`;
+  const TALL = '<tr><td rowspan="0">Monday</td><td>05:10</td></tr>\n';
+  // a note, the cell and the key; the note then, and the caret's cell or its line
+  const KEYS: [string, string, [number, number], string, string, string][] = [
+    ['Tab in the last cell adds a row', NOTE, [3, 1], 'Tab', note(HEAD, MON, TUE, WED, BLANK), '4,0:0'],
+    ['Tab in another cell of the last row goes on', NOTE, [3, 0], 'Tab', NOTE, '3,1:5'],
+    ['Enter in the last row adds one, in the same column', NOTE, [3, 1], 'Enter', note(HEAD, MON, TUE, WED, BLANK), '4,1:0'],
+    ['Tab in a blank last row takes it out and leaves', note(HEAD, MON, BLANK), [2, 1], 'Tab', note(HEAD, MON), '<p>Below.</p>'],
+    ['Enter in a blank last row takes it out and leaves', note(HEAD, MON, BLANK), [2, 0], 'Enter', note(HEAD, MON), '<p>Below.</p>'],
+    ['a row of spaces and line breaks is blank', note(HEAD, MON, '<tr><td>&nbsp;<br></td><td>\n  </td></tr>\n'), [2, 0], 'Enter', note(HEAD, MON), '<p>Below.</p>'],
+    ['a row with a picture is not', note(HEAD, '<tr><td></td><td><img src="harbour.png" alt=""></td></tr>\n'), [1, 0], 'Enter', note(HEAD, '<tr><td></td><td><img src="harbour.png" alt=""></td></tr>\n', BLANK), '2,0:0'],
+    ['the only row of the body stays, blank as it is', note(HEAD, BLANK), [1, 1], 'Tab', note(HEAD, BLANK), '<p>Below.</p>'],
+    ['the same with Enter', note(HEAD, BLANK), [1, 0], 'Enter', note(HEAD, BLANK), '<p>Below.</p>'],
+    ['headings alone get a first row', note(HEAD), [0, 1], 'Tab', note(HEAD, BLANK), '1,0:0'],
+    ['Tab leaves a table the librarian fills in', FILLED, [3, 1], 'Tab', FILLED, '<p>Below.</p>'],
+    ['Enter stays in it', FILLED, [3, 1], 'Enter', FILLED, '3,1:5'],
+    ['Tab leaves where a joined cell would take the row in', note(HEAD, TALL), [1, 1], 'Tab', note(HEAD, TALL), '<p>Below.</p>'],
+    ['Tab over a row with no cells adds one between', note(HEAD, MON, '<tr></tr>\n'), [1, 1], 'Tab', note(HEAD, MON, BLANK, '<tr></tr>\n'), '2,0:0'],
+    ['Enter stays there', note(HEAD, MON, '<tr></tr>\n'), [1, 1], 'Enter', note(HEAD, MON, '<tr></tr>\n'), '1,1:5'],
+    ['a joined cell with nothing in it is not a blank row', note(HEAD, '<tr><td rowspan="2"></td><td></td></tr>\n<tr><td>05:10</td></tr>\n'), [1, 0], 'Enter', note(HEAD, '<tr><td rowspan="2"></td><td></td></tr>\n<tr><td>05:10</td></tr>\n', '<tr><td></td><td></td></tr>\n'), '3,0:0'],
+    ['Enter stays there too', note(HEAD, TALL), [1, 1], 'Enter', note(HEAD, TALL), '1,1:5'],
+  ];
+  for (const [name, start, [row, col], key, after, at] of KEYS) {
+    it(name, () => {
+      const editor = mount(start);
+      enter(editor, row, col);
+      select(inCell(editor), inCell(editor).view.state.doc.length);
+      const from = where(editor);
+      press(inCell(editor), key);
+      assertHeld(editor);
+      expect([editor.getDoc(), where(editor)]).toEqual([after, at]);
+      expect(undoDepth(editor.view.state)).toBe(after === start ? 0 : 1);
+      if (after === start) return;
+      run(editor, 'undo');
+      expect([editor.getDoc(), where(editor)]).toEqual([start, from]);
+    });
+  }
+
+  for (const [key, rows] of [['Tab', [HEAD, MON, TUE, WED, BLANK]], ['Enter', [HEAD, MON, TUE, WED, BLANK]]] as const) {
+    it(`one press of ${key} does one thing, however long it is held`, () => {
+      const editor = mount(NOTE);
+      enter(editor, 2, 1);
+      const down = (repeat: boolean) => (cellWithCaret(editor) ? inCell(editor) : editor).view.contentDOM
+        .dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+      down(false);
+      for (let i = 0; i < 9; i++) down(true);
+      expect(editor.getDoc()).toBe(note(...rows));
+      expect(where(editor)).toBe(key === 'Tab' ? '4,0:0' : '4,1:0');
+      // pressed again it leaves, and types nothing in the text it comes to
+      if (key === 'Tab') down(false);
+      down(false);
+      for (let i = 0; i < 9; i++) down(true);
+      expect([editor.getDoc(), where(editor)]).toEqual([NOTE, '<p>Below.</p>']);
+    });
+  }
 });
 
 describe('undo and redo after another hand changed the note', () => {

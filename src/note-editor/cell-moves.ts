@@ -197,12 +197,34 @@ const updown = (way: Way) => inPlace((note, place) => {
   return true;
 });
 
-/** Enter goes down a cell, as filling in a column does. In the last row it stays, so a second press makes no paragraph. */
+/** Whether the caret's row, the lowest one of a joined cell, holds nothing to see. */
+const inBlank = (note: EditorView, { table, grid, cell }: Place): boolean => grid.at[cell.row + cell.rowSpan - 1]!.every((i) =>
+  /^(?:\s|&nbsp;|<br\s*\/?>)*$/i.test(note.state.sliceDoc(table.from + grid.cells[i]!.from, table.from + grid.cells[i]!.to)));
+
+/**
+ * On past the last row: into a new one, or, from one that was left blank, to the text, and the
+ * blank row goes if the body has others. False where no row can be added. One press does one of
+ * these, however long it is held.
+ */
+function pastEnd(note: EditorView, place: Place, col: number): boolean {
+  if (inBlank(note, place)) {
+    alter(note, "remove-row");
+    leave(note, note.state.field(placeField)!.table, 1);
+  } else if (!alter(note, "row-below", col)) return false;
+  dropRepeats(note);
+  return true;
+}
+
+const tab = inPlace((note, place) => (place.cell.index === place.grid.cells.length - 1 && pastEnd(note, place, 0)) || step(1, "end")(note, place));
+
+/** Enter goes down a cell, as filling in a column does. Where there can be no row to go to it stays, so a second press makes no paragraph. */
 const enter = inPlace((note, place) => {
   if (place.lock === "blocks") showSource(note, place.table.from, place.table.to - place.table.from);
   else {
-    const next = below(place.grid, place.cell);
-    if (next) toCell(note, place.table, next, "end");
+    const { table, grid, cell } = place;
+    const next = below(grid, cell);
+    if (next) toCell(note, table, next, "end");
+    else if (cell.row + cell.rowSpan === grid.at.length) pastEnd(note, place, cell.col);
   }
   return true;
 });
@@ -233,7 +255,7 @@ const toStrip = inPlace((note, { table }) => {
 
 /** What each key does in a cell before anything else gets it. */
 export const cellMoves: readonly (readonly [string, Move])[] = [
-  ["Tab", inPlace(step(1, "end"))],
+  ["Tab", tab],
   ["Shift-Tab", inPlace(step(-1, "end"))],
   ["Enter", enter],
   ["Mod-Enter", openName],

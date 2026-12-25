@@ -37,7 +37,11 @@ function rowBar(grid: Grid, line: number, like: number): Bar | null {
   return joined(grid.cells.some((c) => c.row < line && c.row + c.rowSpan + (c.grows ? 1 : 0) > line));
 }
 
-const columnBar = (grid: Grid, line: number): Bar | null => joined(grid.cells.some((c) => c.col < line && c.col + c.colSpan > line));
+/** What bars a new column in front of a line, with one of the columns beside it. A row that falls short of a cell joined down past it would take the new cell too far left. */
+function columnBar(grid: Grid, line: number, beside: number): Bar | null {
+  if (grid.cells.some((c) => c.col < line && c.col + c.colSpan > line)) return "joined";
+  return grid.at.some((at) => at[beside] !== undefined && Object.keys(at.slice(0, line)).length < line) ? "odd" : null;
+}
 
 /** What is in the way of an act at a cell, or null. */
 export function barred(grid: Grid, cell: Cell, act: Act): Bar | null {
@@ -46,8 +50,8 @@ export function barred(grid: Grid, cell: Cell, act: Act): Bar | null {
   switch (act) {
     case "row-below": return rowBar(grid, under(grid, cell), cell.heading ? Math.min(under(grid, cell), grid.rows.length - 1) : under(grid, cell) - 1);
     case "row-above": return rowBar(grid, row, row);
-    case "column-after": return columnBar(grid, col + cell.colSpan);
-    case "column-before": return columnBar(grid, col);
+    case "column-after": return columnBar(grid, col + cell.colSpan, col + cell.colSpan - 1);
+    case "column-before": return columnBar(grid, col, col);
     case "remove-row": return grid.rows[row] ? joined(grid.cells.some((c) => c.rowSpan > 1 && c.row <= row && row < c.row + c.rowSpan)) : "odd";
     case "remove-column": return joined(grid.cells.some((c) => c.colSpan > 1 && c.col <= col && col < c.col + c.colSpan));
     default: return null;

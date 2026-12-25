@@ -25,6 +25,7 @@ const PRETTY = `<table>
 const OPEN_ENDED = "<table><tr><td>one<td>two\n<tr><td>three\n<td>four\n</table>";
 const JOINED = '<table>\n<tr><th colspan=2>wide</th><th>c</th></tr>\n<tr><td rowspan="2">tall</td><td>b</td><td>d</td></tr>\n<tr><td>e</td><td>f</td></tr>\n<tr><td>g</td><td>h</td><td>i</td></tr>\n</table>';
 const TABLES: Record<string, string> = {
+  'a row short of a joined cell': '<table><tr><td>a</td><td>b</td><td rowspan="2">c</td><td>d</td></tr><tr><td>e</td></tr></table>',
   'laid out over lines': PRETTY,
   'on one line': '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td></td></tr></table>',
   'ends left out': OPEN_ENDED,
@@ -171,6 +172,9 @@ describe('what is in the way', () => {
   });
 
   it('is a row with no tag of its own in the source', () => {
+    const short = TABLES['a row short of a joined cell']!;
+    expect(['a', 'b', 'c', 'd'].map((text) => Object.keys(bars(short, text)).filter((act) => act.startsWith('column')).sort())).toEqual([[], [], ['column-after', 'column-before'], []]);
+    expect(bars(short, 'c')).toEqual(expect.objectContaining({ 'column-after': 'odd', 'column-before': 'odd' }));
     expect(bars('<table><td>a<td>b<tr><td>c<td>d</table>', 'a')).toEqual({ 'row-below': 'odd', 'row-above': 'odd', 'remove-row': 'odd' });
     expect(bars('<table><td>a<td>b<tr><td>c<td>d</table>', 'c')).toEqual({});
   });

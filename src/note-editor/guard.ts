@@ -41,6 +41,8 @@ type Typed = ReadonlyMap<number, number | TakenOut>;
 
 /** Names the cell of an edit in the history, which knows it only by a place that moves with the text. */
 const cellNamed = StateEffect.define<number>();
+/** Names the cells an edit took out. Undoing that one edit brings them back, and nothing else does, however like them another row may be. */
+const tookOut = StateEffect.define<readonly number[]>();
 let names = 0;
 
 const effectsOf = <T>(tr: Transaction, kind: StateEffectType<T>): T[] =>
@@ -63,13 +65,14 @@ function moveOn(typed: Typed, tr: Transaction): Typed {
   const find = finder(tr.state);
   let was: Tables | undefined;
   const before = () => (was ??= tablesIn(modelOf(tr.startState)));
-  const next = (at: number | TakenOut): number | TakenOut => {
-    if (typeof at !== "number") return (goesBack(tr) ? find(at.was, at.start) : null) ?? at;
+  const back = effectsOf(tr, tookOut).flat();
+  const next = (name: number, at: number | TakenOut): number | TakenOut => {
+    if (typeof at !== "number") return (back.includes(name) ? find(at.was, at.start) : null) ?? at;
     if (at < 0) return at;
     if (outside) return find(before(), at) ?? -1;
     return tr.changes.mapPos(at, -1, MapMode.TrackBefore) ?? { was: before(), start: at };
   };
-  return new Map([...typed].map(([name, at]) => [name, next(at)]));
+  return new Map([...typed].map(([name, at]) => [name, next(name, at)]));
 }
 
 const typedCells = StateField.define<Typed>({
@@ -145,8 +148,13 @@ function keepsShape(tr: Transaction): boolean {
 /** What the history keeps with an edit, so an undo can be held to the same cells. */
 function toUndo(tr: Transaction): StateEffect<unknown>[] {
   if (!tr.docChanged) return [];
+  const [was, now] = [tr.startState.field(typedCells), tr.state.field(typedCells)];
+  const out = [...was.keys()].filter((name) => typeof was.get(name) === "number" && typeof now.get(name) !== "number");
+  return [...(out.length ? [tookOut.of(out)] : []), ...stoodOn(tr, namesOf(now))];
+}
+
+function stoodOn(tr: Transaction, named: ReturnType<typeof namesOf>): StateEffect<unknown>[] {
   const starts = leaves(tr);
-  const named = namesOf(tr.state.field(typedCells));
   if (effectsOf(tr, reshape).length) return [reshape.of(""), ...starts.map((at) => cellNamed.of(named.get(at)!))];
   const [start] = starts;
   if (start === undefined) return [];
