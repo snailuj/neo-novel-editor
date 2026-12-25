@@ -31,7 +31,7 @@ test('the start-up screen says what is wrong and offers no reset, and says when 
 });
 
 test('a notice names the file the words are in, or the book left on the shelf', () => {
-  assert.match(noticeLine(t, { kind: 'parked', path: 'b/chapters/c.html', file: 'Unsaved/b-c-1.html' }), /Unsaved\/b-c-1\.html/);
+  assert.match(noticeLine(t, { kind: 'parked', path: 'b/chapters/c.html', file: 'Unsaved/b-c-1.html' }), /could not go where they belong.*Unsaved\/b-c-1\.html/);
   assert.match(noticeLine(t, { kind: 'kept', path: 'b/x.json', file: 'Unsaved/b-x-1.json' }), /Another device.*Unsaved\/b-x-1\.json/);
   assert.match(noticeLine(t, { kind: 'undeleted', path: 'book-tide', file: 'Tide' }), /“Tide” could not be moved/);
 });
