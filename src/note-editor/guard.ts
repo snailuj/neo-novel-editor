@@ -104,8 +104,12 @@ function keepsTo(tr: Transaction, start: number): boolean {
   return defects(after.slice(from, to + after.length - before.length)) <= allowed;
 }
 
+/** The undos and redos that were not let through. Doing one again would write what it never took out, so that goes through no cell there is. */
+const refused = new WeakSet<Transaction>();
+
 /** What the history keeps with an edit, so an undo can be held to the same cell. */
 function toUndo(tr: Transaction): StateEffect<number>[] {
+  if (refused.has(tr)) return [throughCell.of(-1)];
   const [start] = effectsOf(tr, throughCell);
   if (start === undefined || !tr.docChanged) return [];
   const found = cellBefore(tr, start);
@@ -142,6 +146,7 @@ export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] 
   const last = trs.at(-1);
   if (!last || !goesBack(last) || !effectsOf(last, throughCell).length) return trs;
   if (last.docChanged && !strays(last)) return trs;
+  refused.add(last);
   // the edits before it are kept by their places in the text it would have made, so the
   // history is worked out by doing it and taking it back, away from the note
   const back = last.state.update({ changes: last.changes.invert(last.startState.doc), annotations: Transaction.addToHistory.of(false), filter: false });

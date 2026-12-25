@@ -376,6 +376,24 @@ describe("undo in a cell after another hand changed the table", () => {
     expect(editor.view.state.selection.main.head).toBe(start.indexOf("b</p>") + 1);
   });
 
+  it("does nothing again where it did nothing: a refused undo leaves no redo that writes", () => {
+    quiet();
+    const blank = ["", ""];
+    const editor = mount(tableOf([["Day", "High"], blank, blank], ""));
+    pressOn(tableCell(editor, 2, 0));
+    type(inCell(editor), "x");
+    // the row typed in went up, or a new one came above it: nothing written says which
+    editor.update(tableOf([["Day", "High"], blank, blank, ["x", ""]], ""));
+    type(inCell(editor), "y");
+    const typed = editor.getDoc();
+    expect(typed).toContain("<tr><td>xy</td><td></td></tr>");
+    editor.run("undo");
+    const undone = editor.getDoc();
+    editor.run("redo");
+    expect([undone, editor.getDoc()]).toEqual([undone, typed]);
+    assertHeld(editor);
+  });
+
   it("does the same for an edit undone in HTML view and made again in the page", () => {
     quiet();
     const editor = mount(tableOf(ROWS, ""));
