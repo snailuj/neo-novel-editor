@@ -195,7 +195,8 @@ async function firstFetchFails(run: Run, { d, other, book, o, fails }: Meeting):
 async function withEmpty(w: Win, id: string, does: Does): Promise<void> {
   const { run, d } = w;
   detail(run, `${d.name} shows ${id} ${wordsIn(w.pages.get(id) ?? '').length ? 'with its words' : 'empty'}`);
-  if (does === 'leave') return;
+  // not open for writing until it arrives
+  if (does === 'leave' || w.unloaded.has(id)) return;
   if (does === 'type') { await types(w, id); return; }
   detail(run, `${d.name} ${does === 'delete' ? 'deletes it' : 'runs it into the chapter above'}`);
   await (does === 'delete' ? deleteChapter : mergeUp)(w, id);

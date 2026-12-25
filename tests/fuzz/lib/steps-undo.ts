@@ -11,7 +11,7 @@ import { changeOn, crash, detail, duringCall, fileOf, mintFor, readText, runTick
 import { rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, split, stick, typeIn, undo, type Win } from './window.ts';
+import { introduce, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, split, stick, typeIn, undo, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 /** One of the big actions on a chapter that has one above it. */
@@ -78,6 +78,10 @@ export async function acts(w: Win, does: Does, id: string): Promise<void> {
   if (does === 'split') { await splits(w, id); return; }
   detail(w.run, `${w.d.name} ${{ merge: 'runs', delete: 'deletes', darlings: 'sends' }[does]} ${id}${{ merge: ' into the chapter above it', delete: '', darlings: ' to Darlings' }[does]}`);
   if (does === 'darlings') { await deleteToDarlings(w, id); w.run.events.windowDarlings += 1; return; }
+  // a window just opened learns only now which chapters have not arrived; app/typing.js refuses to join onto one, or to take one out
+  await introduce(w);
+  const order = w.meta.chapterOrder;
+  if (w.unloaded.has(id) || (does === 'merge' && w.unloaded.has(order[order.indexOf(id) - 1]))) return;
   await (does === 'merge' ? mergeUp : deleteChapter)(w, id);
 }
 /** The writer takes the last action back, or `again` does it again. False when that gave up, and the step says why. */

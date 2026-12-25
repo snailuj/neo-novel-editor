@@ -35,6 +35,8 @@ export interface Win {
   unsaved: Set<string>;
   /** The chapters whose file is there and could not be read here (app/core.js chapterUnloaded): never typed in, saved or deleted until a look reads them. */
   unloaded: Set<string>;
+  /** Of those, the ones whose file is still to come from the other device (app/core.js onItsWay). */
+  late: Set<string>;
   /** Words typed here that no save has put on the disk yet. */
   fresh: Set<string>;
   /** Every chapter it has ever seen listed, which it tells the store with each save. */
@@ -95,6 +97,7 @@ export async function introduce(w: Win): Promise<void> {
   if (w.introduced) return;
   w.introduced = true;
   await w.store.readBookMeta(w.book);
+  for (const id of w.meta.chapterOrder) if (!w.pages.get(id) && !w.unloaded.has(id) && !fs.existsSync(path.join(w.d.root, ...pathOf(w, id).split('/')))) { await readChapter(w, id); if (w.late.has(id)) { w.unloaded.add(id); w.disk.delete(id); w.run.events.windowUnloaded += 1; } }
   for (const name of Object.keys(w.sides) as SideName[]) await w.store.readJSON(w.book, name, []);
 }
 
@@ -119,7 +122,7 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   return {
     run, d, book, sides, store: storeOf(run, d, meta, sides), introduced: false, meta, pages, disk,
     knew: new Map(meta.chapterOrder.map((id) => [id, knows(run.gone.heard, chapterPath(book, id), d.name)])),
-    unsaved: new Set(), unloaded: new Set(meta.chapterOrder.filter(held)), fresh: new Set(), known: new Set(meta.chapterOrder),
+    unsaved: new Set(), unloaded: new Set(meta.chapterOrder.filter(held)), late: new Set(), fresh: new Set(), known: new Set(meta.chapterOrder),
     savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), taken: took(meta), undo: [], redo: [],
   };
 }
@@ -292,11 +295,12 @@ export async function persist(w: Win, id: string, html: string): Promise<boolean
 async function readChapter(w: Win, id: string): Promise<string | null> {
   try {
     const html = await w.store.readChapter(w.book, id);
-    w.unloaded.delete(id);
+    w.unloaded.delete(id); w.late.delete(id);
     return html;
   } catch (err) {
     if (!(err instanceof StoreError)) throw err;
-    if (err.code === 'not_found') return null;
+    if (err.code === 'not_here') { w.late.add(id); return null; }
+    if (err.code === 'not_found') { if (w.late.delete(id) && w.unloaded.delete(id)) return ''; return null; }
     if (!isInjected(err)) throw err;
     return null;
   }
@@ -304,7 +308,7 @@ async function readChapter(w: Win, id: string): Promise<string | null> {
 /** A chapter new to this window. */
 async function readNew(w: Win, id: string): Promise<string> {
   const html = await readChapter(w, id);
-  if (html === null && unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.add(id); w.run.events.windowUnloaded += 1; }
+  if (html === null && (w.late.has(id) || unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/'))))) { w.unloaded.add(id); w.run.events.windowUnloaded += 1; }
   return html ?? '';
 }
 
@@ -356,12 +360,20 @@ async function meetUnsaved(w: Win, id: string, disk: string): Promise<void> {
   await persist(w, id, page);
 }
 
+/** A blank page whose file went and is coming back with the other device's words is no longer all there is: it is closed until they are here (app/saving.js lookAtDisk). */
+function shutsLate(w: Win, id: string): void {
+  if (w.unloaded.has(id) || !w.late.has(id) || w.unsaved.has(id) || hasWords(w.pages.get(id))) return;
+  w.unloaded.add(id);
+  afresh(w);
+  w.run.events.windowUnloaded += 1;
+}
+
 /** One page of the look (app/saving.js lookAtDisk): one not changed since its last save is what the disk holds. Returns a page that loses words by that. */
 async function takeInPage(w: Win, id: string): Promise<string | null> {
   const wasUnloaded = w.unloaded.has(id);
   const disk = await readChapter(w, id);
   const page = w.pages.get(id) ?? '';
-  if (disk === null || w.unloaded.has(id)) return null;
+  if (disk === null) { shutsLate(w, id); return null; }
   const before = w.disk.get(id) ?? '';
   const unsaved = !wasUnloaded && w.unsaved.has(id);
   if (!wasUnloaded && (disk === before || disk === '')) {
