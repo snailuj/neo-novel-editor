@@ -230,12 +230,20 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     credits.push(line);
   }
 
-  /** The page is sent under another name from here on. */
-  function creditsMoved(from: string, to: string): void {
-    // what the server is still to hear of is about the page it was told of
-    const moves = (c: Credit) => c.page === from && !c.refused;
-    if (!credits.some(moves)) return;
-    credits = credits.map((c) => (moves(c) ? { ...c, page: to } : c));
+  /**
+   * The page is sent under another name from here on. `refused`: the server took no page under the old
+   * one, so what it was told of there it is to forget, and to hear again under the new name.
+   */
+  function creditsMoved(from: string, to: string, refused = false): void {
+    if (!credits.some((c) => c.page === from && (refused || !c.refused))) return;
+    credits = credits.flatMap((c) => {
+      if (c.page !== from) return [c];
+      if (!refused || !c.told) return [c.refused ? c : { ...c, page: to }];
+      const { credit: _, told: __, refused: ___, ...edit } = c;
+      // a stop part way can leave the new one already made
+      const made = credits.some((x) => x.page === to && x.n === c.n);
+      return [{ ...c, refused: true as const }, ...(made ? [] : [{ ...edit, credit: randomUUID(), page: to }])];
+    });
     compact();
   }
 
@@ -418,7 +426,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   sync.setOnMoved((moved, from, to) => {
     secondNames.set(from, to);
     const q = load();
-    creditsMoved(from, to);
+    creditsMoved(from, to, true);
     if (!q.length) return;
     const name = new Map([[from, { to }]]);
     for (const op of q) {
@@ -441,13 +449,29 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return text(from!) !== before && text(to) === before ? mapIds(payload, new Map([[from!, { to }]])) : payload;
   }
 
+  /**
+   * What the window asks of a page by the disk's spelling of its folder, in the server's: the two can differ
+   * where the disk ignores case, and the server knows only its own. A rename that is one of case stays as asked.
+   */
+  function inServersNames(payload: unknown): unknown {
+    const page = pageOf(payload);
+    const name = page === null ? null : sync.serversName(page);
+    const mapped = page !== name ? mapIds(payload, new Map([[page!, { to: name! }]])) : payload;
+    const { tree, path: made, newPath } = (mapped ?? {}) as { tree?: unknown; path?: unknown; newPath?: unknown };
+    const within = (top: string, p: string): string => { const to = sync.inServersFolder(`${top}/${p}`); return to === name ? p : to.slice(top.length + 1); };
+    if (name === null && typeof tree === 'string' && typeof made === 'string') return { ...mapped as object, path: within(tree, made) };
+    if (name !== null && typeof newPath === 'string') return { ...mapped as object, newPath: within(name.slice(0, name.indexOf('/')), newPath) };
+    return mapped;
+  }
+
   /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
   const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
 
   const ops: OpsQueue = {
     async call(channel, asked, local) {
       if (!channels.has(channel)) return local(asked);
-      const payload = atItsName(asked);
+      const here = atItsName(asked);
+      const payload = inServersNames(here);
       const q = load();
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key
@@ -468,7 +492,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
             return out.result;
           }
           // run here, and its files go up as files
-          if (notServed(out)) return local(payload);
+          if (notServed(out)) return local(here);
           if (isFinal(out)) throw new OpRefused(channel, out);
           // any other refusal: queued as if offline, under the same key, since the send may have reached the server
           mayHaveRun = out.code === 'internal';
@@ -477,8 +501,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           mayHaveRun = !err.refused;
         }
       }
-      if (writers && !mayHaveRun) return sync.write([''], () => local(payload));
-      const { out, touched, mixed, ahead } = await sync.writeHeld(() => local(payload), sentAt, isRename ? pageOf(payload) ?? undefined : undefined);
+      if (writers && !mayHaveRun) return sync.write([''], () => local(here));
+      const { out, touched, mixed, ahead } = await sync.writeHeld(() => local(here), sentAt, isRename ? pageOf(payload) ?? undefined : undefined);
       if (mixed.length) {
         // its change travels inside those files instead of as an op
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
