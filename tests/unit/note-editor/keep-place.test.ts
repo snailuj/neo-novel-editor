@@ -168,6 +168,17 @@ describe('a change from outside, with the caret in a cell', () => {
     }
   });
 
+  it('does not take a row of a table with headings that repeat for its own, gone with its table', () => {
+    const [short, long] = [table(['Day', 'Low'], ['Tuesday', '12:08']), table(['', '', 'Day', '', 'Low'], ['', '', 'Tuesday', '', '12:08'])];
+    for (const [was, now, own] of [[`${short}\n${long}`, long, 0], [`${long}\n${short}`, short, 0], [`${short}\n${long}`, short, 1]] as const) {
+      const editor = mount(note(was));
+      const cells = [...editor.view.dom.querySelectorAll('.hne-table')][own]!.querySelectorAll('td');
+      pressOn(cells[cells.length - 1]!);
+      editor.update(note(now));
+      expect(cellWithCaret(editor)).toBe(null);
+    }
+  });
+
   it('keeps a caret from the text out of a table that comes where its text was', () => {
     const [first, second] = [plain(['gull']), table(TWO, ['tern', '2'], ['auk', '3'])];
     const before = `<body>\n<p>Above.</p>\n${first}\n<p>Under.</p>\n${second}\n<p>End.</p>\n</body>\n`;

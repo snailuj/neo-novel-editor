@@ -119,7 +119,7 @@ function byWords(before: readonly Table[], after: readonly Table[], { table, cel
   const own = { table, row: cell.row };
   const columns = alike(after, own, sameColumns).length ? sameColumns : sharedColumns;
   const [only, ...more] = alike(after, own, columns);
-  if (!only || more.length || alike(before, only, columns).length !== 1) return null;
+  if (!only || more.length || alike(before, only, (a, b) => sameColumns(a, b) ?? columns(a, b)).length !== 1) return null;
   const column = columns(table, only.table)!.find(([col]) => col === cell.col)?.[1] ?? -1;
   const found = only.table.grid.cells[only.table.grid.at[only.row]![column] ?? -1];
   return found ? { table: only.table, cell: found } : null;
