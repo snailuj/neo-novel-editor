@@ -2,7 +2,7 @@
 // names as they do in one library folder, and an op that would write outside them is refused
 // with nothing written.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -17,7 +17,8 @@ import { opDone } from './ops-support.ts';
 import { clientFor } from './support.ts';
 import { LIST, vault, write } from './vault.ts';
 
-async function served(t: Parameters<typeof tempHoard>[0]) {
+/** `extra` is run on the clone before it is committed and the server opens it. */
+async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) => void = () => {}, oldVault?: string) {
   const h = vault(t);
   write(h.repo, 'writing/Field Notes.md', '# Field Notes\n');
   write(h.repo, '_deprecated/Gone.md', '# Gone\n');
@@ -28,11 +29,12 @@ async function served(t: Parameters<typeof tempHoard>[0]) {
     version: 1, source: { path: '/vault/Tide.md', name: 'Tide', sha256: 'a'.repeat(64) },
     frontmatter: { type: 'lore', provenance: { author: 'librarian' } }, imported: '2026-10-15T10:00:00Z',
   }));
+  extra(h.repo);
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const { log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
-  const ops = await openOps(library, { log, state: h.state });
+  const ops = await openOps(library, { log, state: h.state, oldVault });
   const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, uv: { command: process.execPath } });
   const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -93,8 +95,94 @@ test('a librarian op on a tree the list does not serve is refused, with nothing 
   const { h, op } = await served(t);
   const head = git(h.repo, 'rev-parse', 'HEAD');
   const refusedOp = await op('pages.create', { tree: 'wiki', path: 'New.html', html: '<p>new</p>' });
-  assert.deepEqual([refusedOp.status, refusedOp.json.code], [403, 'not_served'], JSON.stringify(refusedOp.json));
+  assert.deepEqual([refusedOp.status, refusedOp.json.code, refusedOp.json.reason], [409, 'refused', 'unsafe'], JSON.stringify(refusedOp.json));
   assert.equal(existsSync(path.join(h.repo, 'wiki')), false);
   assert.equal(git(h.repo, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.neo'), '');
   assert.equal(git(h.repo, 'rev-parse', 'HEAD'), head);
+});
+
+// Rule: on a server given a list, no librarian op reads, lists, links to, marks or writes a
+// page outside the list. Each check has its twin on a listed page.
+
+const note = (body: string, type = 'lore') => `<meta name="type" content="${type}">\n${body}`;
+// an existing page outside the list, which the librarian's own rules would take as its own
+const WHARF = note('<p data-block="w1">Zebrawood {++piles++}.</p>');
+const TIDE = note('<p data-block="t1">The tide is slow {++today++}.</p>');
+const REF = note('<p data-block="r1">See [[Tide]].</p>');
+const META = '<p>See [[Tide]].</p>';
+const UNLISTED = 'wiki/Wharf.html';
+const LISTED = 'lore/Tide.html';
+
+function pagesAround(repo: string): void {
+  write(repo, UNLISTED, WHARF);
+  write(repo, LISTED, TIDE);
+  write(repo, 'lore/Ref.html', REF);
+  write(repo, '_meta/notes.html', META);
+}
+const onDisk = (repo: string, rel: string) => readFileSync(path.join(repo, rel), 'utf8');
+/** What an op answered, for one line of assertion. */
+const answered = (reply: { status: number; json: any }) => [reply.status, reply.json.code, reply.json.reason];
+
+test('pages ops neither list, read nor write an unlisted page, and do all three to a listed one', async (t) => {
+  const { h, op } = await served(t, pagesAround);
+  const list = await op('pages.list', null);
+  const ids = list.json.result.map((p: { id: string }) => p.id);
+  assert.deepEqual(ids, ['lore/Ref.html', 'lore/Tide.html', 'lore/b.html', 'inbox/a.html'].sort((a, b) => (a < b ? -1 : 1)));
+  const typed = await op('pages.typed', null);
+  assert.deepEqual(typed.json.result.map((n: { id: string }) => n.id), [LISTED]);
+
+  assert.equal((await op('pages.read', { id: UNLISTED })).json.result, null);
+  assert.equal((await op('pages.read', { id: LISTED })).json.result.html, TIDE);
+
+  const wrote = await op('pages.write', { id: UNLISTED, before: WHARF, after: `${WHARF}<p>more</p>` });
+  assert.deepEqual(wrote.json.result, { ok: false, reason: 'missing' }, JSON.stringify(wrote.json));
+  assert.deepEqual((await op('pages.write', { id: LISTED, before: TIDE, after: `${TIDE}<p>more</p>` })).json.result, { ok: true });
+
+  // an existing page and a new one are refused alike, so the answer does not say which is there
+  for (const file of ['Wharf.html', 'New.html']) {
+    assert.deepEqual(answered(await op('pages.create', { tree: 'wiki', path: file, html: '<p>x</p>' })), [409, 'refused', 'unsafe'], file);
+  }
+  assert.equal((await op('pages.create', { tree: 'lore', path: 'New.html', html: '<p>x</p>' })).status, 200);
+  assert.deepEqual(answered(await op('pages.rename', { id: UNLISTED, newPath: 'Pier.html', openBookId: null })), [409, 'refused', 'unsafe']);
+  assert.equal(onDisk(h.repo, UNLISTED), WHARF);
+  assert.equal(existsSync(path.join(h.repo, 'wiki', 'Pier.html')), false);
+
+  // a path that goes below a file is the store's own refusal, listed or not
+  assert.deepEqual(answered(await op('pages.read', { id: `${LISTED}/x.html` })), [409, 'refused', 'unsafe']);
+});
+
+test('a rename of a listed page changes the listed links to it and leaves an unlisted one byte for byte', async (t) => {
+  const { h, op } = await served(t, pagesAround);
+  const renamed = await op('pages.rename', { id: LISTED, newPath: 'Ebb.html', openBookId: null });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+  assert.equal(renamed.json.result.rewrittenFiles, 1);
+  assert.equal(onDisk(h.repo, 'lore/Ref.html'), REF.replace('[[Tide]]', '[[Ebb]]'));
+  assert.equal(onDisk(h.repo, '_meta/notes.html'), META);
+  assert.equal(existsSync(path.join(h.repo, 'lore', 'Ebb.html')), true);
+  assert.equal(existsSync(path.join(h.repo, '.neo', 'pages', '.rename.json')), false);
+  assert.equal(git(h.repo, 'status', '--porcelain', '--', '_meta', 'wiki'), '');
+});
+
+test('a rename left part way, its note naming an unlisted file, is finished at the start without touching that file', async (t) => {
+  const { h, op } = await served(t, (repo) => {
+    pagesAround(repo);
+    write(repo, '.neo/pages/.rename.json', JSON.stringify({
+      version: 1, from: LISTED, to: 'lore/Ebb.html', files: ['_meta/notes.html', 'lore/Ref.html'], titles: true, at: '2026-12-24T10:00:00Z',
+    }));
+  });
+  assert.equal(existsSync(path.join(h.repo, '.neo', 'pages', '.rename.json')), false);
+  assert.equal(onDisk(h.repo, 'lore/Ref.html'), REF.replace('[[Tide]]', '[[Ebb]]'));
+  assert.equal(onDisk(h.repo, '_meta/notes.html'), META);
+  assert.equal((await op('pages.read', { id: 'lore/Ebb.html' })).json.result.html, TIDE);
+});
+
+test('a listed tree that is a link to an unlisted folder gives none of that folder\'s pages', async (t) => {
+  const { op } = await served(t, (repo) => {
+    pagesAround(repo);
+    symlinkSync(path.join(repo, '_meta'), path.join(repo, 'sources'), 'junction');
+  });
+  const ids = (await op('pages.list', null)).json.result.map((p: { id: string }) => p.id);
+  assert.equal(ids.includes('sources/notes.html'), false, String(ids));
+  assert.equal(ids.includes(LISTED), true);
+  assert.equal((await op('pages.read', { id: 'sources/notes.html' })).json.result, null);
 });

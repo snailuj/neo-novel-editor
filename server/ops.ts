@@ -26,6 +26,7 @@ import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
+import { servedOnDisk } from './folders.ts';
 import { GateRefused } from './history/gate.ts';
 import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
@@ -104,6 +105,7 @@ export interface OpsOptions {
 export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
   const { tree, history } = library;
   const dir = history.repo.library;
+  const serves = history.repo.folders && servedOnDisk(history.repo.folders, dir);
   const handlers = new Map<string, Handler>();
   const longs = new Map<string, Long>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
@@ -113,7 +115,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       handlers.set(channel, fn);
     },
     log,
-    paths: { library: () => dir },
+    paths: { library: () => dir, serves },
   };
   const writer = treeWriter(dir, tree);
   // The tree tells the history of every write itself, so the stores' wrote() has nothing to add.

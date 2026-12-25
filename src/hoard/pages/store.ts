@@ -35,6 +35,8 @@ export interface PageStoreOptions {
   writer?: LibraryWriter;
   /** Told before each step of a rename, so a test can stop it part way; the step may throw. */
   onStep?: (step: 'journal' | 'move' | 'sidecar' | 'marks' | 'rewrite', file: string) => void;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
 }
 
 export interface PageEntry {
@@ -152,6 +154,11 @@ export class PageStore {
     this.o = options;
   }
 
+  /** Whether a path, or a page id, is part of the library as served. */
+  serves(rel: string): boolean {
+    return this.o.serves?.(rel) ?? true;
+  }
+
   protected file(ref: PageRef): string {
     return path.join(this.o.library(), ref.tree, ...ref.path.split('/'));
   }
@@ -162,6 +169,7 @@ export class PageStore {
    * a file not there yet, the nearest folder that is decides; a dangling link is refused.
    */
   protected inside(ref: PageRef): string {
+    if (!this.serves(idOf(ref))) throw new PageRefused('unsafe', `${idOf(ref)} is not a page path: the server does not serve it`);
     const file = this.file(ref);
     const problem = folderLinkProblem(this.o.library(), ref.tree, file);
     if (problem) throw new PageRefused('unsafe', `${idOf(ref)} is not a page path: ${folderLinkText(problem, ref.tree)}`);
@@ -206,7 +214,7 @@ export class PageStore {
           this.o.log('debug', `pages: ${path.join(dir, d.name)} is a link, so it is not followed`);
         } else if (d.isDirectory()) {
           yield* this.#walk(tree, at);
-        } else if (d.isFile() && d.name.endsWith('.html')) {
+        } else if (d.isFile() && d.name.endsWith('.html') && this.serves(`${tree}/${at}`)) {
           try {
             const s = await stat(path.join(dir, d.name));
             yield { id: `${tree}/${at}`, tree, path: at, title: titleOf(at), size: s.size, mtime: s.mtimeMs };
@@ -261,6 +269,8 @@ export class PageStore {
   read(id: string): Promise<PageFile | null> {
     return this.op('read', async () => {
       const ref = parseId(id);
+      // as a page that is not there, which every caller handles
+      if (!this.serves(id)) return null;
       const html = await readFile(this.inside(ref), 'utf8').catch((err: NodeJS.ErrnoException) => {
         if (err.code === 'ENOENT' || err.code === 'EISDIR') return null;
         throw err;
@@ -301,12 +311,13 @@ export class PageStore {
   write(id: string, before: string, after: string, who: Who = 'author'): Promise<Written> {
     return this.#serial(() => this.op('write', async () => {
       const ref = parseId(id);
-      const file = this.inside(ref);
-      const now = await readFile(file, 'utf8').catch(() => null);
       const refuse = (reason: 'missing' | 'stale'): Written => {
         this.o.log('warn', 'pages.write.refused', { id, reason });
         return { ok: false, reason };
       };
+      if (!this.serves(id)) return refuse('missing');
+      const file = this.inside(ref);
+      const now = await readFile(file, 'utf8').catch(() => null);
       if (now === null) return refuse('missing');
       if (now !== before) return refuse('stale');
       // a page nobody changed is not rewritten: synced libraries would see it move
@@ -438,7 +449,8 @@ export class PageStore {
       const data: unknown = JSON.parse(text);
       if (validateHoardRenameV1(data)) {
         const unsafe = this.#unsafeIn(data);
-        if (!unsafe) return data;
+        // a note written before the list, or by NEO on the whole library, can name a file outside it
+        if (!unsafe) return { ...data, files: data.files.filter((rel) => this.serves(rel)) };
         this.o.log('warn', `pages: ${file} is not a safe rename note, so it is ignored`, { path: unsafe });
         return null;
       }
@@ -525,6 +537,7 @@ export class PageStore {
   async #filesToRewrite(id: string, newId: string, retarget: Retarget | null): Promise<string[]> {
     const files: string[] = [];
     for await (const rel of this.#linkFiles()) {
+      if (!this.serves(rel)) continue;
       const html = await readFile(path.join(this.o.library(), rel), 'utf8').catch(() => null);
       if (html === null) continue;
       const out = relink(rel, html, { id, newId, retarget });

@@ -24,7 +24,7 @@ export function startPages(
   ready: Promise<unknown> = Promise.resolve(),
   writer?: LibraryWriter,
 ): { store: PageStore; recovery: Promise<void> } {
-  const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host) });
+  const store = new PageStore({ library: () => host.paths.library(), layer, writer, log: host.log.bind(host), serves: host.paths.serves });
   host.handle('pages.list', () => store.list());
   host.handle('pages.typed', typedNotes(store, host.log.bind(host)));
   host.handle('pages.read', (payload) => store.read(checked('pages.read', validateHoardPagesReadV1, payload).id));

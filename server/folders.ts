@@ -1,5 +1,6 @@
 // The list mode (--folders): the server serves the clone's top, but only the names listed.
 // Everything else there (_meta/, .github/, a stray file) is never read, written or committed.
+import { lstatSync } from 'node:fs';
 import { lstat, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
@@ -62,6 +63,24 @@ export function noLinks(root: string): Disk {
     },
     readdir: (dir) => readdir(dir),
   };
+}
+
+/**
+ * The list as the librarian's stores ask it, which read the disk themselves: whether `p`
+ * under `root` is served and reached by no link. Synchronous, for their walks.
+ */
+export function servedOnDisk(folders: Folders, root: string): (p: string) => boolean {
+  const linked = (p: string) => {
+    let at = root;
+    for (const segment of p.split('/')) {
+      at = path.join(at, segment);
+      const found = lstatSync(at, { throwIfNoEntry: false });
+      // nothing lies below a file or below nothing, and lstat would throw for the first
+      if (!found?.isDirectory()) return found?.isSymbolicLink() ?? false;
+    }
+    return false;
+  };
+  return (p) => folders.serves(p) && !linked(p);
 }
 
 /** `tree`, whose library is `root`, refusing every path the list does not serve before the tree sees it. */
