@@ -78,7 +78,8 @@ test('a write through a link inside the library lands in the file it leads to, a
   assert.equal(v.run('setkey', 'lore/sub/Tides.html', 'role', 'writer').code, 0);
   assert.equal(lstatSync(v.at('lore/Linked.html')).isSymbolicLink(), true);
   assert.match(readFileSync(v.at('lore/Tides.html'), 'utf8'), /content="baby"[\s\S]*content="writer"/);
-  assert.equal(statSync(v.at('lore/Tides.html')).mode & 0o777, 0o600);
+  // Windows keeps no 0600: a writable file there reads back 0666
+  if (process.platform !== 'win32') assert.equal(statSync(v.at('lore/Tides.html')).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(v.at('lore')).filter((f) => f.startsWith('.')), []);
 });
 
@@ -138,7 +139,7 @@ test('--fix-links refuses a page that leads out of the library, and writes nothi
 
 test('no command that keeps a file under _meta/ writes it outside the library', (t) => {
   const v = vault(t);
-  writeFileSync(path.join(v.out, 'MANIFEST.jsonl'), `{"dest": "${v.root}/lore/Tides.html", "method": "split"}\n`);
+  writeFileSync(path.join(v.out, 'MANIFEST.jsonl'), `${JSON.stringify({ dest: `${v.root}/lore/Tides.html`, method: 'split' })}\n`);
   v.link('_meta', v.out);
   v.commit();
   const before = v.outside();

@@ -8,6 +8,9 @@ import { createFsStore, createICloud } from '../../../src/store/index.ts';
 // Rule: a look over the whole library asks iCloud for every file it has taken off this Mac,
 // without reading a word of any, and only on a Mac. Backups and Exports are not the books.
 
+// These need a file that reads as a placeholder, with a size and no blocks, beside one that doesn't.
+const NO_PLACEHOLDERS = process.platform === 'win32' && 'Windows shows blocks for a truncated file and none for a small one, so no placeholder can be played';
+
 function library(platform: string) {
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'neo-fetch-'));
   const asked: string[] = [];
@@ -36,7 +39,7 @@ function library(platform: string) {
   return { dir, asked, logs, away, here, store, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('every placeholder in the books is asked for, and what is here, and Backups and Exports, are not', async () => {
+test('every placeholder in the books is asked for, and what is here, and Backups and Exports, are not', { skip: NO_PLACEHOLDERS }, async () => {
   const lib = library('darwin');
   try {
     const a = lib.away('book-a', 'chapters', 'c1.html');
@@ -50,7 +53,7 @@ test('every placeholder in the books is asked for, and what is here, and Backups
   } finally { lib.done(); }
 });
 
-test('a library with nothing in iCloud asks for nothing and says nothing', async () => {
+test('a library with nothing in iCloud asks for nothing and says nothing', { skip: NO_PLACEHOLDERS }, async () => {
   const lib = library('darwin');
   try {
     lib.here('book-a', 'book.json');
@@ -63,7 +66,8 @@ test('a library with nothing in iCloud asks for nothing and says nothing', async
 test('off a Mac there is no iCloud to ask, and the folder is not walked', async () => {
   const lib = library('linux');
   try {
-    lib.away('book-a', 'chapters', 'c1.html');
+    // On Windows a few written bytes are what shows no blocks, as a placeholder does.
+    (process.platform === 'win32' ? lib.here : lib.away)('book-a', 'chapters', 'c1.html');
     assert.equal(await lib.store.fetchFromICloud(), 0);
     assert.deepEqual(lib.asked, []);
   } finally { lib.done(); }

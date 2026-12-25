@@ -1003,10 +1003,12 @@ test('moving, selecting and copying on a held chapter', async () => {
     assert.deepEqual(await caret(), [], 'no caret drawn over a selection');
     press('Right', ['shift', wordKey]);
     await tick(80);
-    assert.equal((await selection()).text, text.slice(0, text.indexOf(' ')));
+    // Windows takes the space after the word along with it
+    const word = text.slice(0, text.indexOf(' ') + (process.platform === 'win32' ? 1 : 0));
+    assert.equal((await selection()).text, word);
     wc.copy();
     await tick(150);
-    assert.equal(clipboard.readText(), text.slice(0, text.indexOf(' ')));
+    assert.equal(clipboard.readText(), word);
     press('Right');
     await tick(80);
     const here = at(await where());
