@@ -164,13 +164,13 @@ export type Share = 'Read' | 'None';
 
 /**
  * Another program holds `file` open for `ms` from the moment this resolves; `released` resolves
- * once it has let go. With `text` it writes that in the file just before. On Linux the file is
- * made immutable instead, which needs root.
+ * once it has let go, with the time it did (0 on Linux). With `text` it writes that in the file
+ * just before. On Linux the file is made immutable instead, which needs root.
  */
-export async function hold(file: string, share: Share, ms: number, text?: string): Promise<{ released: Promise<void> }> {
+export async function hold(file: string, share: Share, ms: number, text?: string): Promise<{ released: Promise<number> }> {
   if (!WINDOWS) {
     execFileSync('chattr', ['+i', file]);
-    return { released: sleep(ms).then(() => { execFileSync('chattr', ['-i', file]); if (text !== undefined) writeFileSync(file, text); }) };
+    return { released: sleep(ms).then(() => { execFileSync('chattr', ['-i', file]); if (text !== undefined) writeFileSync(file, text); return 0; }) };
   }
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -179,6 +179,7 @@ export async function hold(file: string, share: Share, ms: number, text?: string
     `Start-Sleep -Milliseconds ${ms}`,
     ...(text === undefined ? [] : [`$b = [System.Text.Encoding]::UTF8.GetBytes('${text.replaceAll("'", "''")}')`, '$f.SetLength(0)', '$f.Write($b, 0, $b.Length)', '$f.Flush()']),
     '$f.Close()',
+    "[Console]::Out.WriteLine('closed ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); [Console]::Out.Flush()",
   ].join('\n');
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let said = '', complaint = '';
@@ -188,7 +189,7 @@ export async function hold(file: string, share: Share, ms: number, text?: string
     child.stdout.on('data', (d) => { said += d; if (said.includes('held')) resolve(); });
     ended.then((code) => reject(new Error(`the holder ended with ${code} before it held the page: ${complaint}`)), reject);
   });
-  return { released: ended.then((code) => { if (code !== 0) throw new Error(`the holder ended with ${code}: ${complaint}`); }) };
+  return { released: ended.then((code) => { if (code !== 0) throw new Error(`the holder ended with ${code}: ${complaint}`); return Number(/closed (\d+)/.exec(said)?.[1] ?? 0); }) };
 }
 
 /** Whether a file can be opened: 'r' to read it, 'r+' to write it. */

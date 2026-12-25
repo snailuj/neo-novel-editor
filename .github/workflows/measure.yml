@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [settle-fuzz.ts, kill.ts, held.ts]
+        ref: [1e3cd0404741f23e290c62a1bc9576e44c7c8e5e, 78ab301a224ee0e35307d4d3551ba9637d78f9aa]
+        slow: ['', '--slow 400']
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -29,7 +30,7 @@ jobs:
           path: measure
       - uses: actions/checkout@v4
         with:
-          ref: 78ab301a224ee0e35307d4d3551ba9637d78f9aa
+          ref: ${{ matrix.ref }}
           path: app
       - uses: actions/setup-node@v4
         with:
@@ -37,4 +38,4 @@ jobs:
       - run: npm ci --ignore-scripts && npm run gen
         working-directory: app
       - working-directory: measure/measure/pr64
-        run: node ${{ matrix.script }} ../../../app
+        run: node held-write.ts ../../../app ${{ matrix.slow }}

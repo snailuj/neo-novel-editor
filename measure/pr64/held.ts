@@ -63,7 +63,7 @@ function typing(w: World): Saves {
 }
 
 /** Runs cycles until one that began after the page was let go ends `ok`, or the time is up. */
-async function cycles(w: World, released: Promise<void>): Promise<{ states: string[]; slowestCycleMs: number; okAfterMs: number | null }> {
+async function cycles(w: World, released: Promise<number>): Promise<{ states: string[]; slowestCycleMs: number; okAfterMs: number | null }> {
   let letGo = 0;
   const waits = released.then(() => { letGo = performance.now(); });
   const states: string[] = [];
