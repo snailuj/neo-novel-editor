@@ -13,6 +13,7 @@ export interface Copied { app: string; name: string; model: string; hash: string
 const WINDOW = 'lib/window.ts';
 const SIDES = 'lib/window-sides.ts';
 const LEAVE = 'lib/window-leave.ts';
+const NOTES = 'lib/footnotes.ts';
 const UNDO = 'lib/steps-undo.ts';
 const of = (app: string, name: string, model: string, hash: string): Copied => ({ app: `app/${app}`, name, model, hash });
 export const COPIED: Copied[] = [
@@ -58,6 +59,9 @@ export const COPIED: Copied[] = [
   of('undo.js', 'structuralRedo', `${WINDOW} redo`, 'cf3d1c6b0a02'),
   of('footnotes.js', 'footnoteToDarlings', `${WINDOW} footnoteOut`, 'ffeffa23fbe5'),
   of('footnotes.js', 'insertPlaceholder', `${WINDOW} stick`, 'a98075dd66d3'),
+  of('footnotes.js', 'footnoteMark', `${NOTES} footnoteMark`, 'd5ee943951d8'),
+  of('footnotes.js', 'insertFootnote', `${NOTES} withNewNote`, '46990a6b36c0'),
+  of('footnotes.js', 'openFootnote', `${NOTES} wordedAnew`, '6e84ad59117a'),
   of('cards.js', 'renderDarlings', `${WINDOW} throwAway`, 'e7b621f5403f'),
   of('cards.js', 'moveChapterCard', `${WINDOW} moveTo`, 'eb7456764411'),
   of('cards.js', 'mergeSidecar', `${SIDES} mergeSidecar`, 'e36ccee3dbc6'),

@@ -1,16 +1,18 @@
-// The steps that came with round 8: a chapter whose file does not come for ten
-// minutes, and an entry deleted from Darlings while the other device puts
+// The steps that came with round 8: a footnote that the other device's typing meets, a chapter whose
+// file does not come for ten minutes, and an entry deleted from Darlings while the other device puts
 // one in. Each reaches the state it is there for and ends clean, by the ledger alone.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LATEST } from './lib/actions.ts';
 import { chapterPath } from './lib/books.ts';
 import { failOnce, lockFile } from './lib/device-disk.ts';
+import { footnoteMark, markersIn, missesNotes, noted, noteWords } from './lib/footnotes.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, played, type Script } from './lib/play.ts';
 import { fileOf, readText, writeText, type Run } from './lib/run.ts';
+import { rng } from './lib/rng.ts';
 import { rest, settle } from './lib/settle.ts';
-import { stepThrow } from './lib/steps-both.ts';
+import { stepFootnote, stepThrow } from './lib/steps-both.ts';
 import { stepLate } from './lib/steps-late.ts';
 import { addDarling } from './lib/steps-tries.ts';
 import { acts, opened, takesBack } from './lib/steps-undo.ts';
@@ -20,6 +22,35 @@ import { runHistory } from './sync-history.ts';
 
 const limit = { timeout: 180_000 };
 const BOOK = 'book-a';
+
+// ---- a footnote ----
+
+test('a footnote is made of a new word of a paragraph, new or in one that is there, and no word goes or comes twice', () => {
+  const before = `<h2>wA1b</h2><p>wA2c${footnoteMark('wA3d')}</p><p>***</p>`;
+  const after = `<h2>wA1b wA4f</h2><p>wA2c${footnoteMark('wA3d')} wA5g</p><p>*** wA6h</p><p>wA7j</p>`;
+  const made = Array.from({ length: 600 }, (_, seed) => noted(rng(seed), before, after)).filter((m) => m !== null);
+  assert.ok(made.length > 50 && made.length < 150, `${made.length} of 600`);
+  for (const { html, word, how } of made) {
+    assert.deepEqual(wordsIn(html).sort(), wordsIn(after).sort(), html);
+    assert.ok(['wA5g', 'wA7j'].includes(word), `${word} was no new word of a paragraph`);
+    assert.ok(noteWords(html).includes(word), html);
+    assert.equal(markersIn(html), how === 'new' ? 2 : 1, html);
+    assert.ok(!html.includes('<p></p>'), html);
+  }
+  assert.deepEqual([...new Set(made.map(({ how, word }) => `${how} ${word}`))].sort(), ['new wA5g', 'new wA7j', 'worded anew wA5g', 'worded anew wA7j']);
+  assert.ok(Array.from({ length: 600 }, (_, seed) => noted(rng(seed), before, before)).every((m) => m === null), 'with nothing new there is none');
+});
+
+test('what a page misses of the footnotes on the disk', () => {
+  const [plain, one, more] = ['<p>wA1b</p>', `<p>wA1b${footnoteMark('wA2c')}</p>`, `<p>wA1b${footnoteMark('wA2c wA3d')}</p>`];
+  assert.deepEqual([missesNotes(plain, one), missesNotes(one, more), missesNotes(one, one), missesNotes(one, plain), missesNotes(plain, '<p>wA1b wA2c</p>')], ['new', 'worded anew', null, null, null]);
+});
+
+for (const ahead of [false, true]) {
+  const when = ahead ? 'and has not saved when it looks' : 'and saves before it looks';
+  test(`a new footnote meets what the other device types, ${when}`, limit, () => clean((run) => stepFootnote(run, { how: 'new', ahead }), 'footnotesMet'));
+  test(`a footnote worded anew meets what the other device types, ${when}`, limit, () => clean((run) => stepFootnote(run, { how: 'worded anew', ahead }), 'footnotesMetWordedAnew'));
+}
 
 // ---- a file that does not come ----
 
@@ -105,13 +136,13 @@ test('a delete the disk refuses once is tried again by the next flush', limit, (
 
 // ---- in seeded histories ----
 
-test('seeded histories delete from Darlings inside other steps; with the latest kinds off they do not', limit, async () => {
+test('seeded histories put words in footnotes and delete from Darlings inside other steps; with the latest kinds off they do neither', limit, async () => {
   const sums = async (without: readonly string[]) => {
     const all = [];
     for (const seed of [1, 2, 3, 4, 5, 6]) all.push((await runHistory(seed, { without })).events);
-    return all.reduce((n, e) => ({ thrown: n.thrown + e.darlingsThrownAway }), { thrown: 0 });
+    return all.reduce((n, e) => ({ notes: n.notes + e.footnotesTyped, thrown: n.thrown + e.darlingsThrownAway }), { notes: 0, thrown: 0 });
   };
   const on = await sums([]);
-  assert.ok(on.thrown > 0, JSON.stringify(on));
-  assert.deepEqual(await sums(LATEST), { thrown: 0 });
+  assert.ok(on.notes > 0 && on.thrown > 0, JSON.stringify(on));
+  assert.deepEqual(await sums(LATEST), { notes: 0, thrown: 0 });
 });

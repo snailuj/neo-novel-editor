@@ -9,11 +9,12 @@ import { createSyncedStore, type SyncedStore } from '../../../src/store/synced-s
 import { StoreError } from '../../../src/store/types.ts';
 import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.ts';
 import { isInjected, unreadable } from './device-disk.ts';
+import { missesNotes } from './footnotes.ts';
 import { wrote, type Wrote } from './gone.ts';
 import { knows, landed, type Knew } from './heard.ts';
 import { acted, bar, bothActed, changedByOther, mergedByOther, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
-import { detail, type Run } from './run.ts';
+import { detail, withNote, type Run } from './run.ts';
 import { putBackIn } from './thrown.ts';
 import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoNotes, writeSide, flushSides, mergeSidecar, copyList, keyOfEntry, type Entry, type Lists, type SideName, type Sides } from './window-sides.ts';
 import type { Device } from './world.ts';
@@ -283,6 +284,12 @@ const onPage = (w: Win, id: string, what: Wrote): void => wrote(w.run.gone, path
 /** app/saving.js worthKeeping. */
 const worthKeeping = (w: Win, id: string, disk: string, mine: string) => wordsBeyond(disk, mine) && ![...w.pages].some(([c, text]) => c !== id && text === disk);
 
+/** The disk has a page this window has not shown, and words were typed here meanwhile: counted when it has footnotes the page misses. */
+function countNotes(w: Win, disk: string, mine: string): void {
+  const how = wordsBeyond(mine, disk) ? missesNotes(mine, disk) : null;
+  if (how) w.run.events[how === 'new' ? 'footnotesMet' : 'footnotesMetWordedAnew'] += 1;
+}
+
 /** app/saving.js persistChapter: a file the window has not seen as it is now becomes a chapter of its own first (keepOtherDeviceVersion). Throws when the disk refuses it. */
 async function putPage(w: Win, id: string, html: string): Promise<void> {
   if (w.unloaded.has(id)) throw new Error(`harness: a save of ${id}, which is not loaded here`);
@@ -293,6 +300,7 @@ async function putPage(w: Win, id: string, html: string): Promise<void> {
   for (let tries = 0; typeof out === 'object' && tries < 3; tries += 1) {
     const { conflict } = out;
     w.disk.set(id, conflict);
+    countNotes(w, conflict, html);
     if (worthKeeping(w, id, conflict, html)) {
       await putPage(w, addTwin(w, id, conflict, html), conflict);
       await putMeta(w);
@@ -382,6 +390,7 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
 /** A page changed here and not saved, whose file holds something new (app/saving.js lookAtDisk): an older copy is written over, and any other becomes a chapter of its own. */
 async function meetUnsaved(w: Win, id: string, disk: string): Promise<void> {
   const page = w.pages.get(id)!;
+  countNotes(w, disk, page);
   const twin = worthKeeping(w, id, disk, page) ? addTwin(w, id, disk, page) : null;
   w.disk.set(id, disk);
   w.knew.set(id, knowsNow(w, id));
@@ -492,8 +501,9 @@ function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Ac
 export const pageOf = (w: Win, id: string): string => w.pages.get(id) ?? '';
 
 /** Types in a chapter, and the pause after which it is saved has not come yet. */
-export function typeAhead(w: Win, id: string, html: string): void {
+export function typeAhead(w: Win, id: string, typed: string): void {
   input(w);
+  const html = withNote(w.run, pathOf(w, id), pageOf(w, id), typed);
   const { ledger } = w.run;
   for (const word of wordsIn(html)) if (!ledger.written.has(word)) w.fresh.add(word);
   note(ledger, pathOf(w, id), pageOf(w, id), html, w.d.name);
@@ -503,8 +513,9 @@ export function typeAhead(w: Win, id: string, html: string): void {
   if (w.meta.chapterOrder.includes(id)) w.unsaved.add(id);
 }
 /** Types in a chapter: the page changes, and is saved after a pause. */
-export async function typeIn(w: Win, id: string, html: string): Promise<void> {
+export async function typeIn(w: Win, id: string, typed: string): Promise<void> {
   input(w);
+  const html = withNote(w.run, pathOf(w, id), pageOf(w, id), typed);
   for (const word of wordsIn(html)) if (!w.run.ledger.written.has(word)) w.fresh.add(word);
   note(w.run.ledger, pathOf(w, id), w.pages.get(id)!, html, w.d.name);
   // its device may have pulled the split, and the page typed in is still the whole one

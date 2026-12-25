@@ -23,7 +23,7 @@ import { stepFailing } from './steps-stuck.ts';
 import { stepRepeat } from './steps-repeat.ts';
 import { stepTries } from './steps-tries.ts';
 import { stepFree } from './steps-free.ts';
-import { stepThrow } from './steps-both.ts';
+import { stepFootnote, stepThrow } from './steps-both.ts';
 import { stepLate } from './steps-late.ts';
 import { stepTrouble } from './steps-trouble.ts';
 import { stepUndo } from './steps-undo.ts';
@@ -110,12 +110,12 @@ async function stepIdle(run: Run): Promise<void> {
   run.events.idles += 1;
 }
 
-const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5, reorder: 2, state: 3, window: 12, stale: 3, time: 4, failing: 3, repeat: 3, undo: 6, tries: 7, trouble: 6, free: 9, late: 4, throw: 4 };
+const WEIGHTS = { edit: 44, toggle: 9, tick: 27, interleave: 7, crash: 4, save: 3, diskCrash: 4, restart: 3, idle: 4, clash: 4, outside: 3, mark: 7, reply: 6, crossed: 2, race: 3, origin: 4, sync: 4, stuck: 2, person: 2, move: 3, refused: 3, disk: 5, insert: 4, opOutside: 3, shelf: 3, chapter: 14, list: 8, words: 5, wall: 3, stop: 5, reorder: 2, state: 3, window: 12, stale: 3, time: 4, failing: 3, repeat: 3, undo: 6, tries: 7, trouble: 6, free: 9, footnote: 4, late: 4, throw: 4 };
 export const STEP_KINDS = Object.keys(WEIGHTS);
 /** The kinds that came last. Without them, and what they mix into other steps, a seed plays the history it played before they came. */
-export const LATEST = ['late', 'throw'] as const;
+export const LATEST = ['footnote', 'late', 'throw'] as const;
 /** Of those, the kinds whose doings come up inside other steps too (Run.mixed). */
-export const MIXED = ['throw'] as const;
+export const MIXED = ['footnote', 'throw'] as const;
 const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = {
   edit: stepEdit, toggle: stepToggle, tick: stepTick, interleave: stepInterleave, crash: stepCrash,
   save: stepSave, diskCrash: stepDiskCrash, restart: stepServerRestart, idle: stepIdle, clash: (run) => stepClash(run), outside: (run) => stepOutside(run),
@@ -124,7 +124,7 @@ const STEPS: Record<keyof typeof WEIGHTS, (run: Run) => void | Promise<void>> = 
   chapter: (run) => stepChapter(run), list: (run) => stepList(run), words: (run) => stepWords(run), wall: (run) => stepBlocked(run), stop: (run) => stepStop(run),
   window: (run) => stepWindow(run), stale: (run) => stepStale(run), time: stepTime, failing: (run) => stepFailing(run), repeat: (run) => stepRepeat(run),
   undo: (run) => stepUndo(run), tries: (run) => stepTries(run), trouble: (run) => stepTrouble(run), free: async (run) => { await stepFree(run); },
-  late: (run) => stepLate(run), throw: (run) => stepThrow(run),
+  footnote: (run) => stepFootnote(run), late: (run) => stepLate(run), throw: (run) => stepThrow(run),
 };
 
 /** The kinds named are switched off, for a run that asks what the others reach without them. */

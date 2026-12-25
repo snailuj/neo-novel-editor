@@ -6,6 +6,7 @@ import { BOOKS, chapterIn, isBookJson, parseBook, readText, rebuiltBook, writesF
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
+import { noted } from './footnotes.ts';
 import { newGone, wrote, type Gone } from './gone.ts';
 import { rests, sending } from './heard.ts';
 import { newLimits, writtenIn, type Limits } from './limits.ts';
@@ -130,10 +131,23 @@ function otherChapters(file: string, p: string): string {
   return order.filter((c) => c !== id).map((c) => readText(path.join(path.dirname(file), `${c}.html`)) ?? '').join('\n');
 }
 
+/** What a writer typed in the chapter `p`, with a word of it in a footnote where one is drawn. */
+export function withNote(run: Run, p: string, before: string, after: string): string {
+  const made = run.mixed.has('footnote') && chapterIn(p) ? noted(run.rng, before, after) : null;
+  if (!made) return after;
+  run.events.footnotesTyped += 1;
+  detail(run, `${made.word} is in a footnote, ${made.how}`);
+  return made.html;
+}
+
+/** The edit as planned, with a footnote in it where a writer typed and one is drawn. */
+const drawn = (run: Run, p: string, before: string | null, made: Edit): Edit =>
+  (made.typed && made.after !== null ? { ...made, after: withNote(run, p, before ?? '', made.after) } : made);
+
 /** Plans one change of the file `p` at `file` and records its words; `said` is its name and the words it added. */
 function planned(run: Run, file: string, p: string, who: string, plan: Plan): { said: string; writes: (() => void)[] } {
   const before = readText(file) ?? (isBookJson(p) ? rebuiltBook(file) : null);
-  const made = plan(before, mintFor(run, who));
+  const made = drawn(run, p, before, plan(before, mintFor(run, who)));
   if (made.after === null && isBookJson(p)) throw new Error(`harness: no step deletes ${p}`);
   if (made.back && made.after !== null) putBackBeside(run.ledger, made.after, otherChapters(file, p));
   note(run.ledger, p, before, made.after, who, made.back);

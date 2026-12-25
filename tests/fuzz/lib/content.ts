@@ -14,6 +14,8 @@ export interface Edit {
   name: string; after: string | null;
   /** A chapter put back: its words are owed again, whether or not its file had gone. */
   back?: true;
+  /** A writer typed it as it came: some of its words may be a footnote's. */
+  typed?: true;
 }
 /** What a clash does to the unit both devices edit. */
 export type ClashHow = 'append' | 'delete';
@@ -275,7 +277,7 @@ export function edit(rng: Rng, p: string, before: string | null, mint: Mint): Ed
   if (before === null) return create(rng, p, mint);
   // a book goes by its folder, never by its book.json alone
   if (!isBook(p) && rng.chance(0.06)) return { name: 'delete file', after: null };
-  return isJson(p, before) ? editFields(rng, before, mint) : editBlocks(rng, p, before, mint);
+  return isJson(p, before) ? editFields(rng, before, mint) : { ...editBlocks(rng, p, before, mint), typed: true };
 }
 
 /** The words of each block that holds any, in the order the file has them. */

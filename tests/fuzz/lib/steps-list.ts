@@ -55,7 +55,7 @@ export async function moveChapter(run: Run, d: Device, book: string): Promise<bo
 
 /** Types in the unit at `at` of a page that is there. */
 export async function typeIn(run: Run, d: Device, p: string, at: number): Promise<void> {
-  detail(run, `${d.name}: ${await changeOn(run, d, p, (before, mint) => editUnit(run.rng, p, before!, at, 'append', mint))} in ${p}`);
+  detail(run, `${d.name}: ${await changeOn(run, d, p, (before, mint) => ({ ...editUnit(run.rng, p, before!, at, 'append', mint), typed: true }))} in ${p}`);
 }
 
 type Single = 'add' | 'delete' | 'restore' | 'move';

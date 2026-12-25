@@ -35,6 +35,8 @@ const KINDS = [
   'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowAdds', 'windowMoves', 'windowTitles',
   // of those: a thing done while a call is on its way, one call that fails time after time, a pull with no send, and a long break with the app open
   'freeMeanwhile', 'freeRepeats', 'freePulls', 'freeBreaks', 'freeThirds',
+  // words typed in a footnote; and a footnote, new or with more words in it, that a window finds on the disk with words of its own typed over the page without it
+  'footnotesTyped', 'footnotesMet', 'footnotesMetWordedAnew',
   // a chapter in a list whose file does not come for ten minutes, so that it is blank and open; of those, a file that came after that, and one that was lost for good
   'filesNeverCame', 'filesCameLate', 'filesLost',
   // an entry deleted from Darlings forever; and one device's delete and the other's new entry that met, the second to send refused as stale
