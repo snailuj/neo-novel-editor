@@ -8,7 +8,7 @@ import { sound } from './filter.ts';
 import type { CommandName } from './index.ts';
 import { startLink } from './links.ts';
 import { addMark, enclosing, MARKS, removeMark, wordAt, type MarkName } from './marks.ts';
-import type { Model, Run } from './model.ts';
+import { isCell, type Model, type Run } from './model.ts';
 import { Patch } from './patch.ts';
 import { inSource, modelField, pending, setPending, trusted } from './state.ts';
 import { nextUnit, prevUnit, runAt, snap } from './units.ts';
@@ -105,6 +105,8 @@ export function runCommand(view: EditorView, command: CommandName): boolean {
   if (command === "bold" || command === "italic" || command === "strike" || command === "code") {
     return from === to ? formatCursor(view, model, from, command) : formatRange(view, model, from, to, command);
   }
+  // the rest make blocks, and a cell holds one run of words
+  if (isCell(model)) return false;
   const patch = new Patch(model.source);
   if (command === "rule") return send(view, patch, addRule(model, patch, from));
   setBlock(model, patch, from, to, command as BlockName);

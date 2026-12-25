@@ -6,7 +6,7 @@ import { ChangeSet, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { addRule, setBlock, type BlockName } from './blocks.ts';
 import { sound } from './filter.ts';
-import { isBare, parseModel, type Model, type Run } from './model.ts';
+import { isBare, type Model, type Run } from './model.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { modelField, trusted } from './state.ts';
 
@@ -35,7 +35,7 @@ function blockShortcut(model: Model, run: Run, cursor: number): Result | null {
   if (!plain && !(run.block.tag === "li" && target === "taskList" && !run.task)) return null;
   if (run.block.tag === "p" && run.block.parent?.tag === "blockquote" && target === "quote") return null;
   const strip = [{ from: run.from, to: cursor, insert: "" }];
-  const next = parseModel(applyChanges(model.source, strip));
+  const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   setBlock(next, patch, run.from, run.from, target);
   const first = ChangeSet.of(strip, model.source.length);
@@ -46,7 +46,7 @@ function blockShortcut(model: Model, run: Run, cursor: number): Result | null {
 function ruleShortcut(model: Model, run: Run): Result | null {
   if (model.source.slice(run.from, run.to) !== "---" || !(run.block.tag === "p" || isBare(run.block))) return null;
   const strip = [{ from: run.from, to: run.to, insert: "" }];
-  const next = parseModel(applyChanges(model.source, strip));
+  const next = model.read(applyChanges(model.source, strip));
   const patch = new Patch(next.source);
   const cursor = addRule(next, patch, run.from);
   const first = ChangeSet.of(strip, model.source.length);

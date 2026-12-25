@@ -10,7 +10,62 @@ const codeBg = "var(--hne-code-bg, #f6f8fa)";
 const border = "var(--hne-border, #d0d7de)";
 const mono = "var(--hne-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
 
+/** How code and small letters look, in the text and in a cell at rest alike. */
+const looks = {
+  code: { fontFamily: mono, fontSize: "0.9em", backgroundColor: codeBg, borderRadius: "3px", padding: "0.1em 0.25em" },
+  sub: { verticalAlign: "sub", fontSize: "0.8em" },
+  sup: { verticalAlign: "super", fontSize: "0.8em" },
+  small: { fontSize: "0.85em" },
+};
+
+/** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
+const table = {
+  // the text around it breaks long words anywhere, which would squeeze a column to a letter
+  ".hne-table": { whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
+  // a table too wide for the page scrolls by itself, and does not widen the text's lines
+  ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
+  ".hne-table td, .hne-table th": { padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
+  // its first words stand under the text's
+  ".hne-table tr > :first-child": { paddingInlineStart: "6px" },
+  ".hne-table td": { borderBlockStart: `1px solid ${border}` },
+  ".hne-table th": { fontWeight: "inherit" },
+  ".hne-table thead th": { fontSize: "0.85em", fontWeight: "400", color: muted, padding: "6px 10px" },
+  ".hne-table code, .hne-table kbd, .hne-table samp": looks.code,
+  ".hne-table sub": looks.sub,
+  ".hne-table sup": looks.sup,
+  ".hne-table small": looks.small,
+  // a list's bullets stand inside its cell, as far in as the text's own
+  ".hne-table ul, .hne-table ol": { margin: "0", paddingInlineStart: "1.6em" },
+  ".hne-table caption": { color: muted, fontSize: "0.9em" },
+  ".hne-table .hne-cell-locked": { cursor: "default" },
+  ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
+  // only read: a thinner, broken line, and no caret
+  ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
+  "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },
+  // `pre-wrap` breaks lines where the resting cell does, so words stay put when it is clicked
+  "&.hne-cell .cm-content": { padding: "0", whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: "normal" },
+  "&.hne-cell .cm-line": { padding: "0" },
+  ".hne-cell-read .cm-cursorLayer": { display: "none" },
+  "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
+  ".hne-table-strip": { display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, opacity: "0" },
+  ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
+  ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
+  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 8px", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-strip button:hover": { color: accent },
+  ".hne-table-strip button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-4px" },
+  ".hne-table-strip .hne-block-edit": { position: "static", textDecoration: "underline", textUnderlineOffset: "3px" },
+  ".hne-table-strip [hidden]": { display: "none" },
+  // beside the dots on a phone too, so the text below does not move
+  ".hne-table-say": { flex: "1 1 12em", padding: "4px 6px" },
+  // its dots stand under the text's first letters
+  ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
+  // a finger needs more room than a pointer
+  "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },
+};
+
 export const theme = EditorView.baseTheme({
+  ...table,
   "&": { color: text, backgroundColor: "var(--hne-bg, transparent)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--hne-font, system-ui, sans-serif)", lineHeight: "1.6" },
@@ -50,10 +105,10 @@ export const theme = EditorView.baseTheme({
   ".hne-em": { fontStyle: "italic" },
   ".hne-strike": { textDecoration: "line-through" },
   ".hne-underline": { textDecoration: "underline" },
-  ".hne-code": { fontFamily: mono, fontSize: "0.9em", backgroundColor: codeBg, borderRadius: "3px", padding: "0.1em 0.25em" },
-  ".hne-sub": { verticalAlign: "sub", fontSize: "0.8em" },
-  ".hne-sup": { verticalAlign: "super", fontSize: "0.8em" },
-  ".hne-small": { fontSize: "0.85em" },
+  ".hne-code": looks.code,
+  ".hne-sub": looks.sub,
+  ".hne-sup": looks.sup,
+  ".hne-small": looks.small,
   ".hne-link": { color: accent, textDecoration: "underline", cursor: "pointer" },
   ".hne-link-missing": { opacity: "0.6", textDecorationStyle: "dashed" },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
