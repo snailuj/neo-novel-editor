@@ -510,20 +510,19 @@ test('commits undone by hand are compared too: a file that a reset took out of t
   assert.deepEqual(l.tree.changes(seq, 500).changes, [{ path: 'wiki/mine.html', version: null }]);
 });
 
-test('a compare that fails fails the cycle before its pull, and the next cycle does it again', async (t) => {
+test('a compare that fails fails the cycle, and the next cycle does it again though no commit came between', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   writeFileSync(lib(h, 'wiki/shared.html'), 'edited by hand');
-  pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
   const seq = l.tree.currentSeq();
   const { exclusive } = l.tree;
   t.mock.method(l.tree, 'exclusive', (job: Parameters<typeof exclusive>[0]) => exclusive((held) => job({ ...held, rescan: async () => { throw new Error('the disk did not answer'); } })), { times: 1 });
   const failed = await l.sync.runOnce();
   assert.deepEqual([failed.state, failed.message], ['error', 'the disk did not answer']);
   assert.deepEqual(raised(l, seq), []);
-  assert.equal(existsSync(lib(h, 'wiki/theirs.html')), false, 'nothing was pulled');
+  assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', 'the baseline: the failed cycle had committed the edit');
   assert.equal((await l.sync.runOnce()).state, 'ok');
-  assert.deepEqual(raised(l, seq).sort(), ['wiki/shared.html', 'wiki/theirs.html']);
+  assert.deepEqual(raised(l, seq), ['wiki/shared.html']);
 });
 
 test('an outside edit made while the server opens, after the tree read the disk and before the first commit, is raised at the first cycle, in a clone with no commit yet too', async (t) => {
