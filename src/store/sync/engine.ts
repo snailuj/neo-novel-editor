@@ -53,6 +53,8 @@ interface SyncState { format: 1; epoch: string | null; seq: number; files: Recor
 export const STOP_AFTER = 3;
 /** A save that failed this often in a row gives way to newer text of its file. */
 const GIVE_UP_AFTER = 3;
+/** The most bytes of unsent edits held in memory while an op runs here. */
+const AHEAD_BYTES = 64 * 1024 * 1024;
 /** A book's list goes without a new chapter whose file has failed to go this often in a row. */
 const LIST_WAITS = 3;
 
@@ -82,8 +84,12 @@ export interface Clash {
  * A path that changed while a local op ran, and the journal entry of that change. `moved`: the
  * server's version of it came in between the op's first send and its run here, so it may hold
  * the op's result already. `aside`: its bytes were kept under clashes/ by a release not finished yet.
+ * `made`: the version of the bytes the op left here.
  */
-export interface Touched { path: string; upTo: number; moved?: true; aside?: true }
+export interface Touched { path: string; upTo: number; made?: string; moved?: true; aside?: true }
+
+/** Words written in a page before an op changed it here, to be sent before the op: the page's bytes then, kept by version under ahead/, and the entry they had. */
+export interface Ahead { path: string; upTo: number; version: string }
 
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
@@ -122,27 +128,36 @@ export interface Sync {
    * scanned first, so an edit made outside the store counts as one of those. One made while
    * `fn` runs cannot be told from the op's own writes here; `release` looks for it.
    * `sentAt`: the server versions (`versions`) when the op was first sent.
+   * `about`: a page the server has or will have by then. The unsent edits are then kept as they were before the op and
+   * come back as `ahead`, for `sendAhead` before the op goes up, and the op holds what it changed after all.
    */
-  writeHeld<T>(fn: () => Promise<T> | T, sentAt?: ReadonlyMap<string, string | null>): Promise<{ out: T; touched: Touched[]; mixed: string[] }>;
+  writeHeld<T>(fn: () => Promise<T> | T, sentAt?: ReadonlyMap<string, string | null>, about?: string): Promise<{ out: T; touched: Touched[]; mixed: string[]; ahead: Ahead[] }>;
+  /** Sends words kept by `writeHeld`. Once it returns they are on the server, or kept aside with a clash record; it throws SyncOffline while they cannot go. */
+  sendAhead(r: Remote, ahead: Ahead): Promise<void>;
+  /** Drops the kept bytes of every version not named here, but for those of an op this has not been told of yet. */
+  keepAhead(versions: Iterable<string>): void;
   /** The server version each file of the copy is based on. */
   versions(): Map<string, string | null>;
   /** Holds paths again, as the ops journal lists them after a restart. */
   hold(touched: Touched[]): void;
   /** Lets held paths go up as files after all: the server does not serve their op. */
   unhold(touched: Touched[]): void;
+  /** Whether any of these was written again after the op, by something that is not one. */
+  writtenSince(touched: Touched[]): boolean;
   /**
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
    * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
-   * keeps that newer edit, which is sent as usual. So does a path the accepted op did not change
+   * keeps that newer edit, which is sent as usual, on top of the op's result where that is the
+   * same on the server as it was here. So does a path the accepted op did not change
    * on the server, and a page with words the server's copy lacks: something else changed it
    * while the op ran here. A JSON file with such words is kept aside instead, as sending it
    * would add the op's own entry a second time under its local id.
    * Answers the paths still held, to call again with: those with no entry in `server` (it could
    * not be fetched; a refused op's bytes are kept aside all the same) and those that could not be
-   * read or written here.
+   * read or written here. `ahead`: what was sent before the op; its words have been dealt with.
    */
-  release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null): Promise<Touched[]>;
+  release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null, ahead?: Ahead[]): Promise<Touched[]>;
   /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
   setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
   pending(): string[];
@@ -383,6 +398,45 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     log('sync push', `${p}: the bytes of a save with no answer are gone from here, so the file goes up as it is now`);
     return null;
   }
+  // --- words that go up before an op: the bytes a page had before the op changed it here
+  const aheadFile = (version: string) => path.join(dir, 'ahead', version);
+  /** Kept since the queue last said which it needs, so by an op it may not have written down yet. */
+  const justKept = new Set<string>();
+  function aheadBytes({ path: p, version }: Ahead): Buffer | null {
+    try { const bytes = fs.readFileSync(aheadFile(version)); if (blobId(bytes) === version) return bytes; } catch { /* gone */ }
+    log('sync ops', `${p}: the words kept to go before an op are gone from here, so the op goes without them`);
+    return null;
+  }
+  /** The unsent edits of now, read before an op runs over them; none when they are too much to hold at once. */
+  function unsentBytes(): Map<string, Ahead & { bytes: Buffer }> {
+    const out = new Map<string, Ahead & { bytes: Buffer }>();
+    let size = 0;
+    for (const [p, e] of journal.pending()) {
+      if (e.op !== 'put' || e.id <= (held.get(p) ?? 0)) continue;
+      let bytes: Buffer;
+      try { bytes = fs.readFileSync(localPath(root, p)); } catch { continue; }
+      size += bytes.length;
+      if (size > AHEAD_BYTES) { trace('sync ops', 'too much is unsent to keep a copy of, so an op that changes any of it goes up as files'); return new Map(); }
+      out.set(p, { path: p, upTo: e.id, version: blobId(bytes), bytes });
+    }
+    return out;
+  }
+  /** What goes next for `ahead`: a save of the page still open, then the kept words; null when both are done. */
+  function nextAhead(ahead: Ahead): Job & { op: 'put' } | null {
+    const { path: p, upTo, version } = ahead;
+    const open = journal.openSave(p);
+    // one that never reached the server gives way to the kept words, which are newer
+    const sent = open && !(open.refused && open.version !== version) ? savedBytes(p, open) : null;
+    if (open && sent) return { op: 'put', path: p, upTo: open.upTo, base: open.base, bytes: sent, key: open.key, again: true, seq: open.seq, over: open.over };
+    if (open) journal.unsent(p);
+    if (files[p]?.version === version) return null;
+    const bytes = aheadBytes(ahead);
+    if (!bytes) return null;
+    const base = files[p]?.version ?? null;
+    const { key, seq, over } = openSave(p, bytes, upTo, base, open);
+    return { op: 'put', path: p, upTo, base, bytes, key, again: false, seq, over };
+  }
+
   /** Removes the bytes of saves that ended. */
   function sweepSends(): void {
     const open = new Set(journal.openSaves().map((s) => s.key));
@@ -611,7 +665,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   const unreleased = waitList('sync ops', 'could not be taken from the server after its op, so it waits for the next tick');
   /** One path of `release`; false when the server's copy of it is not known yet. */
-  function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null): boolean {
+  function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null, ahead: Buffer[]): boolean {
     const { path: p, upTo, moved } = t;
     localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
     const latest = journal.latest(p);
@@ -632,18 +686,30 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       // the server's version is still the one this copy was based on: the op did not change it there
       const base = files[p]?.version ?? latest.base ?? null;
       if (!moved && (got?.version ?? null) === base) { trace('sync ops', `${p} changed while an op ran here, but not by it: it goes up as a file`); return true; }
-      if (latest.op === 'put' && holdsMore(p, fs.readFileSync(localPath(root, p)), got?.bytes ?? null, { prose: true })) {
+      if (latest.op === 'put' && holdsMore(p, fs.readFileSync(localPath(root, p)), p.endsWith('.json') ? got?.bytes ?? null : Buffer.concat([got?.bytes ?? Buffer.alloc(0), ...ahead]), { prose: true })) {
         if (!p.endsWith('.json')) { trace('sync ops', `${p} has words the server's copy lacks: it goes up as a file`); return true; }
         setAside({ kind: 'stale', ...(got ? { version: got.version } : {}) });
       }
     }
-    if (newer) return true;
+    if (newer) {
+      if (refused === null && got && got.version === t.made && files[p]) {
+        keepBase(p, got.version, got.bytes);
+        files[p].version = got.version; files[p].seq = got.seq; dirty();
+      }
+      return true;
+    }
     if (refused !== null) keepCopies(p);
     if (got) writeServerCopy(p, got);
     else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
     if (latest) journal.ack(p, upTo);
     unreleased.done(p);
     return true;
+  }
+
+  /** Words sent before an op met a refusal: they are kept aside, and the file here stays as the op left it. */
+  function asideAhead(p: string, bytes: Buffer, why: Pick<Clash, 'kind'> & Partial<Clash>): void {
+    const at = new Date().toISOString();
+    record({ at, path: p, ...why, kept: keepBytes(p, at, bytes) });
   }
 
   function refusedNow(p: string, upTo: number, status: number, code: string): void {
@@ -700,7 +766,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (open) {
         // one that keeps being refused (too big for a proxy, say) gives way to newer text on the same base
         const newer = entry.id > open.upTo && (entry.op === 'delete' || !holds(p, open.version));
-        const bytes = newer && open.refused && unsent.fails(p) >= GIVE_UP_AFTER ? null : savedBytes(p, open);
+        // a new file that never reached the server and is gone again here has no reason to go
+        const over = newer && open.refused && (unsent.fails(p) >= GIVE_UP_AFTER || (entry.op === 'delete' && open.base === null));
+        const bytes = over ? null : savedBytes(p, open);
         if (bytes) return { op: 'put', path: p, upTo: open.upTo, base: open.base, bytes, key: open.key, again: true, seq: open.seq, over: open.over };
         journal.unsent(p);
         gaveUp = open;
@@ -811,7 +879,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
       const later = journal.latest(p);
       // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
-      const newer = later !== undefined && later.id > job.upTo && !(later.op === 'put' && holds(p, sent));
+      const newer = later !== undefined && later.id > job.upTo && (held.has(p) || !(later.op === 'put' && holds(p, sent)));
       const upTo = newer ? job.upTo : Math.max(job.upTo, later?.id ?? 0);
       if (out.merged && got && !newer) {
         writeServerCopy(p, got);
@@ -834,8 +902,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         keepBase(p, sent, job.bytes);
         if (files[p]) { files[p].version = sent; files[p].seq = out.seq; }
         journal.landed(p, sent, upTo, out.seq);
-        // a delete made since takes away the bytes sent and nothing the other side added
-        if (newer && later.op === 'delete') journal.append('delete', p, sent, later.after);
+        // a delete made since takes away the bytes sent and nothing the other side added; one a queued op made is that op's
+        if (newer && later.op === 'delete' && !held.has(p)) journal.append('delete', p, sent, later.after);
       }
       dirty();
     });
@@ -924,6 +992,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             files[p].version = got.version; files[p].seq = got.seq; dirty();
             return true;
           }
+          if (!stale && held.has(p)) { asideAhead(p, job.bytes, { kind: 'refused', code: `${out.status} ${out.code}` }); return false; }
           if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
           if (out.code === 'key_reused') { log('sync push', `${p}: the server says key_reused for this save's id; sending it under a new one`); return true; }
           if (!got) {
@@ -933,6 +1002,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             trace('sync push', `${p} was deleted on the server; sending it again as a new file`);
             return true;
           }
+          if (held.has(p)) { asideAhead(p, job.bytes, { kind: 'stale', version: got.version }); return false; }
           if (isMerged(p) && mergeStaleList(p, got, job.again ? job.bytes : null)) return true;
           // deleted here since, while the other device wrote in it: it stays, and its list must name it
           localFirst(p); // or taken out by another program
@@ -1173,39 +1243,78 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     saveIndex: () => saveNow(),
     refresh: () => run(pullRun),
     versions: () => { open(); return new Map(Object.entries(files).map(([p, f]) => [p, f.version])); },
-    async writeHeld(fn, sentAt) {
+    async writeHeld(fn, sentAt, about) {
       const out = await lock(async () => {
         open();
         // an edit made outside the store since the last scan is journalled before the op, or it
         // would count as the op's own and be replaced by the server's copy; if this fails, the op does not run
         scanNow(['']);
         const before = new Map([...journal.pending()].map(([p, e]) => [p, e.id]));
+        const save = about === undefined ? undefined : journal.openSave(about);
+        const known = about !== undefined && (files[about]?.version != null || held.has(about) || (save !== undefined && !save.refused));
+        const kept = known ? unsentBytes() : new Map<string, Ahead & { bytes: Buffer }>();
         let value: Awaited<ReturnType<typeof fn>>;
         try { value = await fn(); } finally {
           try { scanNow(['']); } catch (err) { log('sync scan', err); }
         }
         const touched: Touched[] = [];
-        const mixed: string[] = [];
+        const unsentToo: string[] = [];
         for (const [p, e] of journal.pending()) {
           if (before.get(p) === e.id) continue;
           // a file with an unsent edit from before the op now holds both: it goes up as a file.
           // An entry an earlier queued op made is no such edit; one newer than that op's is.
           const moved = sentAt !== undefined && (sentAt.get(p) ?? null) !== (files[p]?.version ?? null);
-          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) mixed.push(p); else touched.push({ path: p, upTo: e.id, ...(moved ? { moved } : {}) });
+          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) unsentToo.push(p);
+          touched.push({ path: p, upTo: e.id, ...(files[p]?.hash ? { made: files[p].hash } : {}), ...(moved ? { moved } : {}) });
         }
-        if (!mixed.length) for (const t of touched) held.set(t.path, t.upTo);
-        return { out: value, touched: mixed.length ? [] : touched, mixed };
+        if (!unsentToo.every((p) => kept.has(p))) return { out: value, touched: [], mixed: unsentToo, ahead: [] };
+        const ahead = unsentToo.map((p) => {
+          const { bytes, ...rest } = kept.get(p)!;
+          fs.mkdirSync(path.dirname(aheadFile(rest.version)), { recursive: true });
+          justKept.add(rest.version);
+          writeFileDurable(aheadFile(rest.version), bytes, platform);
+          return rest;
+        });
+        for (const t of touched) held.set(t.path, t.upTo);
+        return { out: value, touched, mixed: [], ahead };
       });
       return out;
     },
     hold(touched) { for (const t of touched) held.set(t.path, Math.max(held.get(t.path) ?? 0, t.upTo)); },
-    unhold(touched) { for (const t of touched) if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); },
-    release: (touched, server, refused) => lock(() => {
+    unhold(touched) {
+      for (const { path: p, upTo } of touched) {
+        if ((held.get(p) ?? 0) > upTo) continue;
+        held.delete(p);
+        // words sent since moved the server's version on
+        const latest = journal.latest(p);
+        if (latest?.op === 'delete' && files[p]?.version && latest.base !== files[p].version) journal.append('delete', p, files[p].version, latest.after);
+      }
+    },
+    async sendAhead(r, ahead) {
+      for (let tries = 0; tries < 5; tries += 1) {
+        const job = await lock(() => nextAhead(ahead));
+        if (!job) return;
+        const tried = new Set([ahead.path]);
+        await sendJob(r, job, tried, new Set());
+        if (blobId(job.bytes) === ahead.version && tried.has(ahead.path)) return;
+      }
+      throw new SyncOffline(`${ahead.path}: the words before an op could not be sent yet`);
+    },
+    keepAhead(versions) {
+      const keep = new Set(versions);
+      for (const version of keep) justKept.delete(version);
+      let names: string[] = [];
+      try { names = fs.readdirSync(path.join(dir, 'ahead')); } catch { return; }
+      for (const name of names) if (!keep.has(name) && !justKept.has(name)) { try { fs.rmSync(aheadFile(name), { force: true }); } catch (err) { log('sync ops', err); } }
+    },
+    writtenSince: (touched) => { open(); return touched.some(({ path: p }) => (journal.latest(p)?.id ?? 0) > (held.get(p) ?? 0)); },
+    release: (touched, server, refused, ahead = []) => lock(() => {
       open();
+      const words = ahead.filter((a) => !a.path.endsWith('.json')).flatMap((a) => aheadBytes(a) ?? []);
       const left: Touched[] = [];
       for (const t of touched) {
         try {
-          if (releaseOne(t, server, refused)) { if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); } else left.push(t);
+          if (releaseOne(t, server, refused, words)) { if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); } else left.push(t);
         } catch (err) {
           // locked, or a full disk: this file waits and the others go on
           left.push(t);
