@@ -31,7 +31,7 @@ export function clientAt(port: number, device = 'test-device'): Client {
       res.on('end', () => {
         const body = Buffer.concat(chunks);
         let json: unknown = null;
-        if (String(res.headers['content-type']).startsWith('application/json')) json = JSON.parse(body.toString('utf8'));
+        if (body.length > 0 && String(res.headers['content-type']).startsWith('application/json')) json = JSON.parse(body.toString('utf8'));
         resolve({ status: res.statusCode ?? 0, headers: res.headers, body, json });
       });
     });

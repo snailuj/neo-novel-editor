@@ -1,6 +1,6 @@
 // A stand-in for `uv`, run as `node fake-uv.mjs ...` so it behaves the same on Windows and Linux.
-// The test steers it through a control folder named by FAKE_UV_DIR (set on the test process,
-// which the server passes down): `control.json` holds { exit, stdoutBytes, hangVersion, ignoreTerm, grandchildMs }, and a `hold` file makes
+// The test steers it through the folder `control` beside it, so two servers in one test process
+// each have their own: `control.json` holds { exit, stdoutBytes, hangVersion, ignoreTerm, grandchildMs }, and a `hold` file makes
 // a run wait until a `release` file appears.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 const args = process.argv.slice(2);
-const dir = process.env.FAKE_UV_DIR;
+const dir = path.join(import.meta.dirname, 'control');
 const control = existsSync(path.join(dir, 'control.json')) ? JSON.parse(readFileSync(path.join(dir, 'control.json'), 'utf8')) : {};
 if (args[0] === '--version') {
   if (control.hangVersion) setInterval(() => {}, 1000);
@@ -81,9 +81,6 @@ export function fakeUv(t: Cleanup, { installed = true } = {}): FakeUv {
   mkdirSync(control);
   const install = () => writeFileSync(script, SCRIPT);
   if (installed) install();
-  const saved = process.env.FAKE_UV_DIR;
-  process.env.FAKE_UV_DIR = control;
-  t.after(() => { if (saved === undefined) delete process.env.FAKE_UV_DIR; else process.env.FAKE_UV_DIR = saved; });
   return {
     uv: { command: process.execPath, args: [script] },
     steer: (c) => writeFileSync(path.join(control, 'control.json'), JSON.stringify(c)),

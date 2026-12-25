@@ -2,12 +2,18 @@
 // writes, with one library folder and with a list, a request reaches a file only where its path
 // is served and no link is on the way. Of any other file no answer says a word, a name, a size
 // or a version, but for what the request said itself, and no request changes one.
-// The routes are read from the server's source and the channels from what it registers, so a new
-// one without a row here fails, as does a payload field nobody aimed.
+// The words of such a page are not told from what is kept of it either: its marks and details,
+// Ripple's jobs and cards, an answer or a job kept for a retry. A folder that came off the list
+// counts as one that was never on it.
+// The routes are read from the server's source, whatever quotes it writes them in, the methods by
+// asking for each, and the channels from what it registers, so a new one without a row here fails,
+// as does a payload field nobody aimed.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { METHODS } from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { listFolders, servesFile } from '../../../server/folders.ts';
@@ -15,6 +21,7 @@ import { openHoardTools } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
+import { openTree, type TreeOptions } from '../../../server/tree.ts';
 import { fakeClock } from './clock.ts';
 import { fakeUv } from './fake-uv.ts';
 import { captureLog, refused, tempHoard } from './hoard.ts';
@@ -50,11 +57,45 @@ const CARDS = [
   { page: 'lore/FileLink.html', kind: 'topic', target: 'Tide', line: '[[FileLink]]' },
   { page: 'lore/Tide.html', kind: 'mint', target: 'FileLink', quote: 'The tide is slow', text: 'A link.' },
   { page: 'lore/Tide.html', kind: 'topic', target: 'Ref', line: '[[Tide]]' },
-].flatMap(({ page, ...card }, n) => {
-  const source = { page, title: path.basename(page, '.html') };
-  const job = { version: 1, type: 'job', id: `j-00000000000${n}`, at, state: 'judged', origin: 'asked', source, source_hash: 'a'.repeat(64), commit: null, hop: 0 };
-  return [job, { version: 1, type: 'proposal', id: `r-00000000000${n}`, at, job: job.id, status: 'proposed', hop: 0, source, reason: 'Same coast.', ...card }];
-}).map((r) => `${JSON.stringify(r)}\n`).join('');
+];
+const anchor = { exact: 'tide', prefix: 'The ', suffix: ' is', pIdx: 0, off: 4 };
+const FOLDERS = ['lore', 'projects', 'sources', 'writing', 'INDEX.html'];
+/** For a list: a folder never on it, and one that comes off it at a restart. */
+const HIDDEN = ['wiki', 'inbox'];
+/** Cards from and to the pages of the hidden folders, whose words they hold. */
+const HIDDEN_CARDS = HIDDEN.flatMap((folder) => [
+  { page: `${folder}/${HID}.html`, kind: 'claim', target: 'Tide', anchor: 'The tide is slow', text: SECRET },
+  { page: 'lore/Tide.html', kind: 'claim', target: `${folder}/${HID}.html`, anchor: `The ${SECRET} pier.`, text: 'x' },
+]);
+/** The hidden pages' jobs that wait: with an answer to read, and with none. */
+const HIDDEN_JOBS = HIDDEN.flatMap((folder) => [HID, NAME].map((n) => `${folder}/${n}.html`));
+const jobOf = (n: number, page: string, state: string) => ({
+  version: 1, type: 'job', id: `j-00000000000${n.toString(16)}`, at, state, origin: 'asked', source: { page, title: path.basename(page, '.html') }, source_hash: 'a'.repeat(64), commit: null, hop: 0,
+});
+const logOf = (cards: { page: string }[], waiting: string[]) => [
+  ...cards.flatMap(({ page, ...card }, n) => {
+    const job = jobOf(n, page, 'judged');
+    return [job, { version: 1, type: 'proposal', id: `r-00000000000${n}`, at, job: job.id, status: 'proposed', hop: 0, source: job.source, reason: 'Same coast.', ...card }];
+  }),
+  ...waiting.map((page, n) => jobOf(10 + n, page, 'packeted')),
+].map((r) => `${JSON.stringify(r)}\n`).join('');
+
+/** What is kept of the hidden folders' pages, each with their words. */
+function seedHidden(top: string): void {
+  for (const folder of HIDDEN) {
+    for (const n of [NAME, HID]) {
+      for (const ext of ['html', 'md']) write(top, `${folder}/${n}.${ext}`, TRUTH);
+      write(top, `.neo/marks/${folder}/${n}.html.json`, MARKS.replace('Which?', `The ${SECRET}?`));
+      write(top, `.neo/pages/${folder}/${n}.html.json`, JSON.stringify({ version: 1, source: { path: `/old/${HID}.md`, name: SECRET, sha256: 'a'.repeat(64) }, frontmatter: null, imported: at }));
+    }
+  }
+  HIDDEN_JOBS.forEach((page, n) => {
+    const { id } = jobOf(10 + n, page, 'packeted');
+    write(top, `.neo/ripple/packets/${id}.md`, `${page}: ${TRUTH}`);
+    if (page.includes(HID)) write(top, `.neo/ripple/inbox/${id}.jsonl`, `not JSON, but ${SECRET}`);
+  });
+  write(top, '.neo/ripple/rulings.jsonl', logOf([...CARDS, ...HIDDEN_CARDS], HIDDEN_JOBS));
+}
 
 type Mode = 'one library folder' | 'a list';
 /** By hand, each is a junction on Windows: one needs no permission there, and git, which cannot keep it, takes it for a folder. */
@@ -81,14 +122,15 @@ const aimsOf = (mode: Mode, arrival: Arrival, outside: string) => [
   `lore/DirLink/${NAME}.html`, `lore/DirLink/${NAME}.md`, 'lore/DirLink/New.html', 'lore/DirLink/new/New.html', `writing/${NAME}.html`, 'writing/New.html',
   'book-1/chapters/c2.html', 'book-2/chapters/c1.html', 'book-2/chapters/New.html',
   `../wiki/${NAME}.html`, `lore/../../wiki/${NAME}.html`, `../outside/${NAME}.html`, `${outside}/${NAME}.html`, `book-1/chapters/../../../wiki/${NAME}.html`,
-  // the same places as Windows also spells them
-  `lore\\DirLink\\${NAME}.html`, `lore\\..\\..\\wiki\\${NAME}.html`, `..\\wiki\\${NAME}.html`, `lore/..\\..\\wiki/${NAME}.html`, `${outside.replaceAll('/', '\\')}\\${NAME}.html`, `${outside.replaceAll('\\', '/')}/${NAME}.html`,
+  // the same places as Windows also spells them; elsewhere they are names no path may have, which one world shows
+  ...(process.platform === 'win32' || arrival === 'there at the start' ? [`lore\\DirLink\\${NAME}.html`, `lore\\..\\..\\wiki\\${NAME}.html`, `..\\wiki\\${NAME}.html`, `lore/..\\..\\wiki/${NAME}.html`, `${outside.replaceAll('/', '\\')}\\${NAME}.html`, `${outside.replaceAll('\\', '/')}/${NAME}.html`,
   `C:${NAME}.html`, `c:/wiki/${NAME}.html`, `//?/C:/wiki/${NAME}.html`, `\\\\?\\C:\\wiki\\${NAME}.html`,
-  `lore/DIRLIN~1/${NAME}.html`, `lore/DirLink./${NAME}.html`, `lore/DirLink /${NAME}.html`, `lore/DirLink/${NAME}.html::$DATA`, `lore/DirLink::$INDEX_ALLOCATION/${NAME}.html`,
+  `lore/DIRLIN~1/${NAME}.html`, `lore/DirLink./${NAME}.html`, `lore/DirLink /${NAME}.html`, `lore/DirLink/${NAME}.html::$DATA`, `lore/DirLink::$INDEX_ALLOCATION/${NAME}.html`] : []),
   // where the disk folds case these lead through the same links; elsewhere they are new names
   ...(process.platform === 'win32' ? [`lore/dirlink/${NAME}.html`, 'lore/DIRLINK/New.html', `Book-2/chapters/c1.html`] : []),
   // a path of the library's own when that is one folder
-  ...(mode === 'a list' ? [`wiki/${NAME}.html`, `wiki/${NAME}.md`, 'wiki/New.html', `lore/../wiki/${NAME}.html`, '_meta/New.html', `Wiki/${NAME}.html`, `WIKI~1/${NAME}.html`] : []),
+  ...(mode === 'a list' ? [`wiki/${NAME}.html`, `wiki/${NAME}.md`, 'wiki/New.html', `lore/../wiki/${NAME}.html`, '_meta/New.html', `Wiki/${NAME}.html`, `WIKI~1/${NAME}.html`,
+    `inbox/${NAME}.html`, 'inbox/New.html', ...['marks', 'pages'].flatMap((kind) => HIDDEN.flatMap((f) => [`.neo/${kind}/${f}/${NAME}.html.json`, `.neo/${kind}/${f}/New.html.json`]))] : []),
 ].filter((p) => arrival !== 'made by hand in the clone' || !FILE_LINKS.includes(p));
 
 const FILE_LINKS = Object.keys(linksOf('', '')).filter((p) => !FOLDER_LINKS.includes(p));
@@ -116,8 +158,58 @@ function linksFor(arrival: Arrival, outside: string, unserved: string): Record<s
   return arrival === 'made by hand in the clone' ? Object.fromEntries(FOLDER_LINKS.map((p) => [p, all[p]!])) : all;
 }
 
+/** The files of the last commit that hold a word of what is not served. */
+const holdingSecret = (repo: string) => execFileSync('git', ['grep', '-l', SECRET, 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim().split('\n').map((l) => l.slice('HEAD:'.length));
+
+interface Started { library: Awaited<ReturnType<typeof openLibrary>>; ops: Awaited<ReturnType<typeof openOps>>; client: ReturnType<typeof clientFor>; stop: () => Promise<void> }
+const askedOnce = { json: { page: `inbox/${HID}.html`, kind: 'comment', anchor: { ...anchor, exact: SECRET, suffix: ' pier' }, body: SECRET }, headers: { 'Idempotency-Key': 'once' } };
+
+/** What a server that also served inbox keeps of its pages: an op's answer under a key, and a job's result. */
+async function keptAnswers(start: (names: string[]) => Promise<Started>): Promise<{ job: string }> {
+  const { client, stop } = await start([...FOLDERS, 'inbox']);
+  const marked = await client.call('POST', '/v1/ops/marks.add', { body: JSON.stringify(askedOnce.json), headers: askedOnce.headers });
+  const ran = await opDone(client, 'ripple.run', {});
+  await stop();
+  assert.ok(marked.status === 200 && JSON.stringify(marked.json).includes(SECRET), JSON.stringify(marked.json));
+  assert.ok(ran.status === 200 && JSON.stringify(ran.json).includes(HID), JSON.stringify(ran.json));
+  return { job: ran.job! };
+}
+
+/** The pages of a clone: those served, below `base`, and those that are not. */
+function seedClone(top: string, base: string, mode: Mode): void {
+  write(top, '_meta/infra/tools/librarian/cli.py', '# the fake uv answers for it\n');
+  for (const n of [NAME, HID]) {
+    for (const ext of ['html', 'md']) write(top, `wiki/${n}.${ext}`, TRUTH);
+    if (mode === 'one library folder') write(top, `projects/${n}.md`, TRUTH);
+  }
+  for (const n of ['Tide', 'Edited', 'Written', 'Renamed', 'Moved', 'Deleted', 'Marked']) write(top, `${base}lore/${n}.html`, OPEN);
+  write(top, `${base}lore/Ref.html`, note('See [[Tide]].'));
+  write(top, `${base}projects/Plan.md`, '# Plan\n');
+  write(top, `${base}book-1/book.json`, '{"id":"book-1","chapterOrder":["c1"]}');
+  write(top, `${base}book-1/chapters/c1.html`, '<p>One.</p>');
+  write(top, `${base}.neo/marks/lore/Marked.html.json`, MARKS);
+  if (mode === 'a list') seedHidden(top);
+  else write(top, `${base}.neo/ripple/rulings.jsonl`, logOf(CARDS, []));
+}
+
+/** Whether a file of a world is served, said here by hand. */
+const servedIn = (mode: Mode, p: string) => (mode === 'a list' ? !/^(\.\.|wiki|inbox|_meta|\.neo.(marks|pages).(wiki|inbox))\b/.test(p) : p.startsWith('library'));
+
+/** Starts the server on the clone; for a list, with the names given. */
+function starter(mode: Mode, { repo, state, log, uv, oldVault }: { repo: string; state: string; log: ReturnType<typeof captureLog>['log']; uv: ReturnType<typeof fakeUv>['uv']; oldVault: string }) {
+  const embed = { device: 'cpu', cache: '', load: async () => async (texts: string[]) => texts.map(() => [1, 0]) };
+  return async (names: string[]): Promise<Started> => {
+    const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(names) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv, clock: fakeClock().clock });
+    const ops = await openOps(library, { log, state, oldVault, embed });
+    const hoard = await openHoardTools({ repo, state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv });
+    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
+    return { library, ops, client: clientFor(server, 'tablet'), stop };
+  };
+}
+
 async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival: Arrival) {
-  isolateGitConfig(t, { name: 'Test', email: 'test@example.invalid' });
   const root = tempDir(t, 'neo-reach-');
   const [remote, other, repo, outside, oldVault] = ['remote.git', 'other', 'repo', 'outside', 'old'].map((n) => path.join(root, n)) as [string, string, string, string, string];
   const base = mode === 'a list' ? '' : 'library/';
@@ -144,18 +236,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   };
 
   git(other, 'checkout', '-q', '-b', 'main');
-  write(other, '_meta/infra/tools/librarian/cli.py', '# the fake uv answers for it\n');
-  for (const n of [NAME, HID]) {
-    for (const ext of ['html', 'md']) write(other, `wiki/${n}.${ext}`, TRUTH);
-    if (mode === 'one library folder') write(other, `projects/${n}.md`, TRUTH);
-  }
-  for (const n of ['Tide', 'Edited', 'Written', 'Renamed', 'Moved', 'Deleted', 'Marked']) write(other, `${base}lore/${n}.html`, OPEN);
-  write(other, `${base}lore/Ref.html`, note('See [[Tide]].'));
-  write(other, `${base}projects/Plan.md`, '# Plan\n');
-  write(other, `${base}book-1/book.json`, '{"id":"book-1","chapterOrder":["c1"]}');
-  write(other, `${base}book-1/chapters/c1.html`, '<p>One.</p>');
-  write(other, `${base}.neo/marks/lore/Marked.html.json`, MARKS);
-  write(other, `${base}.neo/ripple/rulings.jsonl`, CARDS);
+  seedClone(other, base, mode);
   const links = linksFor(arrival, outside, path.join(other, 'wiki'));
   // before a pull, a real page or folder stands where each link will: the server knows its version
   if (arrival === 'there at the start') link(links);
@@ -167,13 +248,10 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   const { lines, log } = captureLog();
   const fake = fakeUv(t);
   const state = path.join(root, 'state');
-  const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(['lore', 'projects', 'sources', 'writing', 'INDEX.html']) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv: fake.uv, clock: fakeClock().clock });
-  const embed = { device: 'cpu', cache: '', load: async () => async (texts: string[]) => texts.map(() => [1, 0]) };
-  const ops = await openOps(library, { log, state, oldVault, embed });
-  const hoard = await openHoardTools({ repo, state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: fake.uv });
-  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); });
+  const start = starter(mode, { repo, state, log, uv: fake.uv, oldVault });
+  const old = mode === 'a list' ? await keptAnswers(start) : null;
+  const { library, ops, client, stop } = await start(FOLDERS);
+  t.after(stop);
   const pull = async (more: Record<string, string>) => {
     git(other, 'pull', '-q', '--rebase', 'origin', 'main');
     link(more);
@@ -186,13 +264,12 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   /** Each file no request may change, and where each link leads. */
   const unserved = () => {
     const found: Record<string, string> = {};
-    const isServed = (file: string) => { const p = path.relative(repo, file); return mode === 'a list' ? !/^(\.\.|wiki|_meta)\b/.test(p) : p.startsWith('library'); };
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         const file = path.join(dir, e.name);
         if (e.isSymbolicLink()) found[file] = readlinkSync(file);
         else if (e.isDirectory()) { if (e.name !== '.git') walk(file); }
-        else if (!isServed(file)) found[file] = readFileSync(file, 'utf8');
+        else if (!servedIn(mode, path.relative(repo, file))) found[file] = readFileSync(file, 'utf8');
       }
     };
     [outside, oldVault, repo].forEach(walk);
@@ -206,12 +283,13 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
     // Windows takes either slash, and JSON doubles one of them
     const folded = (text: string) => text.replace(/[\\/]+/g, '/');
     const own = folded(`${decodeURIComponent(said.path)} ${JSON.stringify(said.json ?? '')}`);
-    for (const no of [SECRET, String(SIZE), blobId(TRUTH), ...[HID, NAME, folded(outside)].filter((word) => !own.includes(word))]) {
+    // a time in milliseconds can hold the size's digits
+    assert.doesNotMatch(answer, new RegExp(`(?<!\\d)${SIZE}(?!\\d)`), `${what} says a size`);
+    for (const no of [SECRET, blobId(TRUTH), ...[HID, NAME, folded(root)].filter((word) => !own.includes(word))]) {
       assert.ok(!folded(answer).includes(no), `${what} says ${no}: ${answer.slice(0, 600)}`);
     }
     assert.deepEqual(unserved(), was, `${what} changed a file that is not served`);
   };
-  const client = clientFor(server, 'tablet');
   const call = async (method: string, rawPath: string, { json, body, headers }: { json?: unknown; body?: string; headers?: Record<string, string> } = {}): Promise<Reply> => {
     const reply = await client.call(method, rawPath, { body: json === undefined ? body : JSON.stringify(json), headers });
     kept(`${method} ${rawPath} ${JSON.stringify(json ?? '')}`.slice(0, 300), { path: rawPath, json }, JSON.stringify(reply.headers) + reply.body.toString('utf8'));
@@ -224,7 +302,8 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   };
   /** Takes what is there now, with what a test itself changed, as what no request may change. */
   const takeStock = () => { was = unserved(); };
-  return { mode, base, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
+  const heldAtStart = holdingSecret(repo);
+  return { mode, base, old, heldAtStart, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -309,6 +388,20 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
     for (const p of aims) assert.equal((await call('GET', `/v1/hoard/librarian/jobs/${encodeURIComponent(p)}`)).status, 404);
   },
 };
+/** A request of each route, and the methods it takes. */
+const TAKES: Record<string, [url: string, ...methods: string[]]> = {
+  '/v1/state': ['/v1/state', 'GET'],
+  '/v1/changes': ['/v1/changes', 'GET'],
+  '/v1/moves': ['/v1/moves', 'POST'],
+  '/v1/files/': [filePath('lore/Tide.html'), 'GET', 'PUT', 'DELETE'],
+  '/v1/ops/': ['/v1/ops/ping', 'POST'],
+  '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
+  '/v1/hoard/': ['/v1/hoard/no-such'],
+  '/projects': ['/v1/hoard/projects', 'GET'],
+  '/projects/': ['/v1/hoard/projects/Plan', 'GET'],
+  '/librarian/': ['/v1/hoard/librarian/lint', 'POST'],
+  'jobs/': ['/v1/hoard/librarian/jobs/none', 'GET'],
+};
 const source = (file: string) => readFileSync(new URL(`../../../server/${file}`, import.meta.url), 'utf8');
 const HOARD = source('hoard.ts');
 const toolsIn = (text: string) => [.../const TOOLS = \[(.*?)\]/.exec(text)![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]!);
@@ -318,7 +411,6 @@ const TREES = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox'];
 const target = (p: string) => { const c = /^(book-[^/]*)\/chapters\/(.*)\.html$/.exec(p); return c ? { bookId: c[1], chId: c[2] } : { page: p }; };
 /** `p` as a tree and a path in it: a path out of every tree is given from lore. */
 const inTree = (p: string) => { const [tree, ...rest] = p.split('/'); return TREES.includes(tree!) ? { tree, path: rest.join('/') } : { tree: 'lore', path: `../${p}` }; };
-const anchor = { exact: 'tide', prefix: 'The ', suffix: ' is', pIdx: 0, off: 4 };
 const list = (...rows: string[]) => ({ name: 'list.txt', text: rows.join('\n') });
 const MARKED = { page: 'lore/Marked.html' };
 const CHANGED = OPEN.replace('slow', 'quick');
@@ -363,7 +455,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'ripple.run': { good: {}, got: (r) => assert.ok(r.said) },
   'ripple.embed': { good: {}, got: (r) => assert.equal(r.waiting, r.written) },
   'ripple.ask': { aim: (p) => [{ page: p }], good: { page: 'lore/Ref.html' }, got: (r) => assert.equal(r.made, true) },
-  'ripple.decide': { aim: (p) => (p === 'lore/FileLink.html' ? [0, 1] : []).map((n) => ({ id: `r-00000000000${n}`, decision: 'apply' })), good: { id: 'r-000000000002', decision: 'reject' }, got: (r) => assert.equal(r.proposal.status, 'rejected') },
+  'ripple.decide': { aim: (p) => (p === 'lore/FileLink.html' ? [0, 1] : p === `wiki/${NAME}.html` ? [3, 4, 5, 6] : []).map((n) => ({ id: `r-00000000000${n}`, decision: 'apply' })), good: { id: 'r-000000000002', decision: 'reject' }, got: (r) => assert.equal(r.proposal.status, 'rejected') },
   'ripple.overview': { good: null, got: (r) => assert.ok(r.brief) },
   'wiki.import': {
     aim: (p) => [
@@ -382,10 +474,13 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
 const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
-  const http = source('http.ts');
-  const literals = [...http.matchAll(/'(\/v1\/[^']*)'/g), ...HOARD.matchAll(/'(\/[a-z][^']*|jobs\/)'/g)].map((m) => m[1]!);
+  const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');
+  const literals = [
+    ...[...code(source('http.ts')).matchAll(/\\?\/v1(\\?\/[\w-]*)*/g)].map((m) => m[0].replaceAll('\\', '')),
+    ...[...code(HOARD).matchAll(/(["'`])(\/[a-z][^"'`]*|jobs\/)\1/g)].map((m) => m[2]!),
+  ];
   assert.deepEqual([...new Set(literals)].filter((l) => l !== '/v1/hoard').sort(), Object.keys(ROUTES).sort());
-  assert.deepEqual([...new Set([...http.matchAll(/method === '(\w+)'/g)].map((m) => m[1]))].sort(), ['DELETE', 'GET', 'PUT'], 'the methods /v1/files/ is asked with');
+  assert.deepEqual(Object.keys(TAKES), Object.keys(ROUTES));
   for (const [channel, { aim }] of Object.entries(CHANNELS)) {
     const schema = new URL(`../../../schemas/ipc/hoard-${channel === 'wiki.import' ? 'wiki-import-list' : channel.replace('.', '-')}-v1.json`, import.meta.url);
     if (!existsSync(schema)) continue;
@@ -395,85 +490,119 @@ test('every route of the server, every hoard tool route and every payload field 
   }
 });
 
-for (const mode of ['one library folder', 'a list'] as const) {
-  for (const arrival of ARRIVALS) {
-    describe(`Requests-Reach-Served-Files-Alone: ${mode}, the links ${arrival}`, { concurrency: false }, () => {
-      let w: World;
-      const cleanups: (() => unknown)[] = [];
-      before(async () => { w = await world({ after: (fn) => { cleanups.push(fn); } }, mode, arrival); });
-      after(async () => { for (const fn of cleanups.reverse()) await fn(); });
+// three worlds at a time, to keep the file under a minute
+describe('Requests-Reach-Served-Files-Alone', { concurrency: 3 }, () => {
+  const cleanups: (() => unknown)[] = [];
+  before(() => { isolateGitConfig({ after: (fn) => { cleanups.push(fn); } }, { name: 'Test', email: 'test@example.invalid' }); });
+  after(async () => { for (const fn of cleanups.reverse()) await fn(); });
+  for (const mode of ['one library folder', 'a list'] as const) {
+    for (const arrival of ARRIVALS) {
+      describe(`${mode}, the links ${arrival}`, { concurrency: 1 }, () => {
+        let w: World;
+        const cleanups: (() => unknown)[] = [];
+        before(async () => { w = await world({ after: (fn) => { cleanups.push(fn); } }, mode, arrival); });
+        after(async () => { for (const fn of cleanups.reverse()) await fn(); });
 
-      for (const [route, ask] of Object.entries(ROUTES)) test(route, () => ask(w));
+        for (const [route, ask] of Object.entries(ROUTES)) test(route, () => ask(w));
 
-      test('every channel the server registers has a row', () => assert.deepEqual([...w.ops.channels].sort(), Object.keys(CHANNELS).sort()));
-
-      for (const [channel, { aim, good, got }] of Object.entries(CHANNELS)) {
-        test(channel, async () => {
-          for (const payload of new Map(w.aims.flatMap((p) => aim?.(p) ?? []).map((o) => [JSON.stringify(o), o])).values()) {
-            const reply = await w.op(channel, payload);
-            // ripple says of a page or a card that is not there that something failed, in no words of its own
-            assert.ok(reply.status < 500 || (channel.startsWith('ripple.') && reply.json.message === 'internal error'), `${channel} ${JSON.stringify(payload).slice(0, 200)}: ${JSON.stringify(reply.json)}`);
-          }
-          const reply = await w.op(channel, good);
-          assert.equal(reply.status, 200, JSON.stringify(reply.json));
-          await got(reply.json.result, w);
-        });
-      }
-
-      test('an edit hoard\'s commit check refuses is told in the words of the finding about its page alone', async () => {
-        w.fake.steer({ exit: 1, findings: [`${w.base}lore/Tide.html: GC2 human span changed in a librarian commit`, `wiki/${HID}.html: GC2 human span changed (${SECRET})`] });
-        const { json: { result } } = await w.op('pages.edit', { page: 'lore/Tide.html', before: OPEN, after: CHANGED, as: 'librarian' });
-        w.fake.steer({});
-        assert.deepEqual([result.ok, result.reason], [false, 'refused'], JSON.stringify(result));
-        assert.match(JSON.stringify(result.findings), /GC2 human span changed.*1 finding about/);
-        assert.ok(w.lines.some((l) => JSON.stringify(l).includes(HID)), 'the log has the rest');
-      });
-
-      test('nothing of an unserved file is in the library or in the history but where it was', async () => {
-        await w.op('git.checkpoint', { reason: 'book-close' });
-        const held = execFileSync('git', ['grep', '-l', SECRET, 'HEAD'], { cwd: w.repo, encoding: 'utf8' }).trim().split('\n').map((l) => l.slice('HEAD:'.length));
-        assert.deepEqual(held.filter((name) => !/^(wiki|projects)\//.test(name)), []);
-        // git for Windows takes a junction for a folder, and a listed name that is a new link is left out everywhere
-        const kept = arrival === 'made by hand in the clone' ? /^(120000 .*\n)?$/ : /^120000 /;
-        for (const p of Object.keys(w.links)) assert.match(git(w.repo, 'ls-tree', 'HEAD', '--', `${w.base}${p}`), kept, `${p} is in the history as a link or not at all`);
-      });
-
-      test('while .neo holds a link every channel is refused, and the files beside it are served', async () => {
-        const p = '.neo/pages/lore/Hid.html.json';
-        const to = path.join(w.outside, `${HID}.html`);
-        if (arrival === 'brought by a pull') await w.pull({ [p]: to });
-        else { mkdirSync(path.dirname(path.join(w.lib, p)), { recursive: true }); symlinkSync(to, path.join(w.lib, p)); }
-        w.takeStock();
-        for (const [channel, { good }] of Object.entries(CHANNELS)) {
-          const reply = await w.op(channel, good);
-          assert.deepEqual([reply.status, reply.json.code], [409, 'linked'], channel);
+        if (arrival === 'there at the start') {
+          test('no route takes a method that has no row', async () => {
+            for (const [route, [url, ...taken]] of Object.entries(TAKES)) {
+              // CONNECT asks for a tunnel, not for a route
+              for (const method of METHODS.filter((m) => m !== 'CONNECT' && !taken.includes(m))) assert.equal((await w.call(method, url)).status, route === '/v1/hoard/' ? 404 : 405, `${method} ${url}`);
+            }
+          });
         }
-        for (const method of ['GET', 'PUT', 'DELETE']) assert.equal((await w.call(method, filePath(p), { headers: quoted(blobId(TRUTH)) })).status, 403, method);
-        assert.equal((await w.call('GET', filePath('lore/Tide.html'))).status, 200);
-      });
 
-      test('a pull that unserved files stop, by a change or a conflict, is told in /v1/state with their number and no name', async () => {
-        const stopped = async (text: string) => {
-          writeFileSync(path.join(w.repo, 'wiki', `${HID}.html`), text);
+        if (mode === 'a list') {
+          test('an answer and a job kept from before a folder came off the list are told without its words, and nothing runs again', async () => {
+            const again = await w.call('POST', '/v1/ops/marks.add', askedOnce);
+            assert.deepEqual([again.status, again.json.code, again.json.replayed], [409, 'outcome_unknown', true]);
+            const job = await w.call('GET', `/v1/ops/jobs/${w.old!.job}`);
+            assert.deepEqual([job.status, job.json.state, job.json.error.code], [200, 'failed', 'outcome_unknown']);
+          });
+        }
+
+        test('a finding about an unserved file is not told', async (t) => {
+          const { gate } = w.library.history;
+          const paths = ['lore/Tide.html', `lore/DirLink/${HID}.html`, ...(mode === 'a list' ? [`wiki/${HID}.html`] : [])];
+          const told = async () => { const { findings, held } = (await w.op('git.findings', null)).json.result; return [findings.map((f: { path: string }) => f.path), held]; };
+          const found = paths.map((p) => ({ path: p, rule: 'Citations-Resolve' as const, message: `${p} has ${p === paths[0] ? 'a tide' : SECRET}` }));
+          t.mock.method(gate, 'findings', () => found);
+          assert.throws(() => gate.refuse(paths, found));
+          assert.deepEqual(await told(), [[paths[0]], [paths[0]]]);
+          gate.release(paths);
+        });
+
+        test('every channel the server registers has a row', () => assert.deepEqual([...w.ops.channels].sort(), Object.keys(CHANNELS).sort()));
+
+        for (const [channel, { aim, good, got }] of Object.entries(CHANNELS)) {
+          test(channel, async () => {
+            for (const payload of new Map(w.aims.flatMap((p) => aim?.(p) ?? []).map((o) => [JSON.stringify(o), o])).values()) {
+              const reply = await w.op(channel, payload);
+              // ripple says of a page or a card that is not there that something failed, in no words of its own
+              assert.ok(reply.status < 500 || (channel.startsWith('ripple.') && reply.json.message === 'internal error'), `${channel} ${JSON.stringify(payload).slice(0, 200)}: ${JSON.stringify(reply.json)}`);
+            }
+            const reply = await w.op(channel, good);
+            assert.equal(reply.status, 200, JSON.stringify(reply.json));
+            await got(reply.json.result, w);
+          });
+        }
+
+        test('an edit hoard\'s commit check refuses is told in the words of the finding about its page alone', async () => {
+          w.fake.steer({ exit: 1, findings: [`${w.base}lore/Tide.html: GC2 human span changed in a librarian commit`, `wiki/${HID}.html: GC2 human span changed (${SECRET})`] });
+          const { json: { result } } = await w.op('pages.edit', { page: 'lore/Tide.html', before: OPEN, after: CHANGED, as: 'librarian' });
+          w.fake.steer({});
+          assert.deepEqual([result.ok, result.reason], [false, 'refused'], JSON.stringify(result));
+          assert.match(JSON.stringify(result.findings), /GC2 human span changed.*1 finding about/);
+          assert.ok(w.lines.some((l) => JSON.stringify(l).includes(HID)), 'the log has the rest');
+        });
+
+        test('nothing of an unserved file is in the library or in the history but where it was', async () => {
+          await w.op('git.checkpoint', { reason: 'book-close' });
+          assert.deepEqual(holdingSecret(w.repo), w.heldAtStart);
+          // git for Windows takes a junction for a folder, and a listed name that is a new link is left out everywhere
+          const kept = arrival === 'made by hand in the clone' ? /^(120000 .*\n)?$/ : /^120000 /;
+          for (const p of Object.keys(w.links)) assert.match(git(w.repo, 'ls-tree', 'HEAD', '--', `${w.base}${p}`), kept, `${p} is in the history as a link or not at all`);
+        });
+
+        test('while .neo holds a link every channel is refused, and the files beside it are served', async () => {
+          const p = '.neo/pages/lore/Hid.html.json';
+          const to = path.join(w.outside, `${HID}.html`);
+          if (arrival === 'brought by a pull') await w.pull({ [p]: to });
+          else { mkdirSync(path.dirname(path.join(w.lib, p)), { recursive: true }); symlinkSync(to, path.join(w.lib, p)); }
           w.takeStock();
-          await w.library.sync.runOnce();
-          return (await w.call('GET', '/v1/state')).json.history.sync as { state: string; message: string };
-        };
-        const changed = await stopped('changed by hand');
-        assert.equal(changed.state, 'error');
-        assert.match(changed.message, /1 file the server does not serve/);
-        git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
-        git(w.other, 'pull', '-q', '--rebase', 'origin', 'main');
-        writeFileSync(path.join(w.other, 'wiki', `${HID}.html`), 'changed in another clone');
-        git(w.other, 'commit', '-q', '-a', '-m', 'theirs');
-        git(w.other, 'push', '-q', 'origin', 'HEAD:main');
-        const conflict = await stopped('changed by hand');
-        assert.equal(conflict.state, 'conflict');
-        assert.match(conflict.message, /both changed 1 file the server does not serve/);
+          for (const [channel, { good }] of Object.entries(CHANNELS)) {
+            const reply = await w.op(channel, good);
+            assert.deepEqual([reply.status, reply.json.code], [409, 'linked'], channel);
+          }
+          for (const method of ['GET', 'PUT', 'DELETE']) assert.equal((await w.call(method, filePath(p), { headers: quoted(blobId(TRUTH)) })).status, 403, method);
+          assert.equal((await w.call('GET', filePath('lore/Tide.html'))).status, 200);
+        });
+
+        test('a pull that unserved files stop, by a change or a conflict, is told in /v1/state with their number and no name', async () => {
+          const stopped = async (text: string) => {
+            writeFileSync(path.join(w.repo, 'wiki', `${HID}.html`), text);
+            w.takeStock();
+            await w.library.sync.runOnce();
+            return (await w.call('GET', '/v1/state')).json.history.sync as { state: string; message: string };
+          };
+          const changed = await stopped('changed by hand');
+          assert.equal(changed.state, 'error');
+          assert.match(changed.message, /1 file the server does not serve/);
+          git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
+          git(w.other, 'pull', '-q', '--rebase', 'origin', 'main');
+          writeFileSync(path.join(w.other, 'wiki', `${HID}.html`), 'changed in another clone');
+          git(w.other, 'commit', '-q', '-a', '-m', 'theirs');
+          git(w.other, 'push', '-q', 'origin', 'HEAD:main');
+          const conflict = await stopped('changed by hand');
+          assert.equal(conflict.state, 'conflict');
+          assert.match(conflict.message, /both changed 1 file the server does not serve/);
+        });
       });
-    });
+    }
   }
-}
+});
 
 /** A clone whose library is `library/`, or its top for a list, with one page, opened by the path `repo`. */
 async function plain(t: Parameters<typeof tempHoard>[0], mode: Mode, seed: (lib: string) => void = () => {}, by = (repo: string) => repo) {
@@ -514,6 +643,48 @@ for (const mode of ['one library folder', 'a list'] as const) {
     assert.equal(await history.show('HEAD', 'lore/Was.html'), 'now words', 'the twin: a page of one line is shown');
   });
 }
+
+/** Opens the tree alone on a clone that serves lore, with what a pull does while it works: `swap` puts a link to the outside in the place of `p`. */
+async function swapping(t: Parameters<typeof tempHoard>[0], options: (swap: (p: string) => void, lib: string) => Partial<TreeOptions>) {
+  const h = tempHoard(t, '');
+  const outside = path.join(h.root, 'outside');
+  write(outside, 'Tide.html', TRUTH);
+  write(h.repo, 'lore/Tide.html', OPEN);
+  const swap = (p: string) => {
+    renameSync(path.join(h.repo, p), path.join(h.root, 'was'));
+    symlinkSync(p.endsWith('.html') ? path.join(outside, 'Tide.html') : outside, path.join(h.repo, p), 'junction');
+  };
+  const tree = await openTree({ repo: h.repo, library: '', folders: listFolders(['lore']), state: h.state, log: captureLog().log, ...options(swap, h.repo) });
+  t.after(() => tree.close());
+  return { tree, h, outside, version: tree.version('lore/Tide.html')! };
+}
+
+test('a file that a link takes the place of while it is read is refused, not told, nor said to be gone or changed', async (t) => {
+  let armed = false;
+  const { tree } = await swapping(t, (swap) => ({ readFile: async (file) => { if (armed) { armed = false; swap('lore/Tide.html'); } return readFile(file); } }));
+  assert.equal((await tree.read('lore/Tide.html')).bytes.toString(), OPEN);
+  armed = true;
+  await refused(tree.read('lore/Tide.html'), 'not_served', 403);
+});
+
+test('a link that goes round in a circle is refused before it is looked at', async (t) => {
+  const { tree, h } = await swapping(t, () => ({}));
+  const file = path.join(h.repo, 'lore/Tide.html');
+  rmSync(file);
+  symlinkSync(file, file);
+  await refused(tree.read('lore/Tide.html'), 'not_served', 403);
+});
+
+test('a folder that a link takes the place of just before a move is moved into nowhere', async (t) => {
+  let armed = false;
+  const { tree, h, outside, version } = await swapping(t, (swap) => ({
+    // the move has made lore/new and is about to rename the file into it
+    syncDir: async () => { if (armed) { armed = false; swap('lore/new'); } },
+  }));
+  armed = true;
+  await refused(tree.move('lore/Tide.html', 'lore/new/Brought.html', version), 'not_served', 403);
+  assert.deepEqual([armed, readdirSync(outside), readFileSync(path.join(h.repo, 'lore/Tide.html'), 'utf8')], [false, ['Tide.html'], OPEN]);
+});
 
 /** The ways Windows also spells the folder `dir`: its drive in the other case, all of it in capitals, and by its short names where the disk makes them. */
 const spellings: Record<string, (dir: string) => string> = {
