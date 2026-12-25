@@ -1,3 +1,5 @@
+*This is NEO's own introduction, kept as Hugh Howey wrote it. The downloads and source code it links to are NEO's, not Neohoard's. To try Neohoard, go back to [its README](../README.md#try-it).*
+
 # NEO
 
 **A distraction-free word processor for authors, by a wannabe author.**

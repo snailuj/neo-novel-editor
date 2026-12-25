@@ -4,6 +4,9 @@ A word processor for novels that keeps your notes beside the book. A librarian r
 
 Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free word processor for authors. The app still says NEO on screen.
 
+> [!WARNING]
+> **Neohoard is in alpha. Don't use it for real writing yet.** It has known faults that can lose words you have typed, and some of the fixes are still to come. Try it with a made-up book.
+
 ![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
 
 *The notes screen being built now. This is a working mock, and it is not in the app yet. Everything under "Works today" is.*
@@ -66,16 +69,20 @@ These pictures come from the mock too. The design is agreed and building has sta
 
 ## Try it
 
-There is no installer yet. You need [Node.js](https://nodejs.org) 22.18 or newer.
+If you already write in NEO, do this first: close it, and copy your library folder somewhere safe. It is `Documents/NEO Library` unless you moved it, and Neohoard opens the same one.
+
+There is no installer yet, so you run it from the source. You need [Node.js](https://nodejs.org) 22.18 or newer.
 
 ```
-git clone -b hoard-api https://github.com/snailuj/neo-novel-editor.git
+git clone https://github.com/snailuj/neo-novel-editor.git
 cd neo-novel-editor
 npm install
 npm start
 ```
 
-Open a book, then look in the **Plugins** menu. Neohoard uses the same folder as NEO, `Documents/NEO Library`. It is still changing fast, so if you already write in NEO, copy that folder somewhere safe first.
+Make a new book to play with, then look in the **Plugins** menu.
+
+There is no phone app yet either. The NEO Pocket file under Releases here is an old build of NEO's own phone app, not Neohoard.
 
 ## Thanks and licence
 
