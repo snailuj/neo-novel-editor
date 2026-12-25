@@ -8,7 +8,7 @@ NEO runs locally. WIPs are saved in plain files on your disk. No accounts or sub
 
 ## Download
 
-Get the latest installer from the **[Releases page](../../releases)**:
+Get the latest installer from the **[Releases page](https://github.com/hughhowey/neo/releases)**:
 
 - **macOS** — download the `.dmg` for older Intel machines or the arm64 file for Mac silicon. Open it and drag NEO to Applications.
 - **Windows** — get `NEO-Setup` (the installer, which keeps itself up to date) and run it, or the `portable` `.exe`, which runs without installing.
@@ -91,7 +91,7 @@ Everything lives in `~/Documents/NEO Library` — one folder per book, chapters 
 
 ## Languages
 
-NEO speaks English, French, Spanish, Portuguese, German, Italian, Dutch, Polish, Romanian and Russian. Pick one under **View → Language**; on first launch NEO follows your system language when it has it. Adding a language is a single file, no programming needed: see [TRANSLATING.md](TRANSLATING.md).
+NEO speaks English, French, Spanish, Portuguese, German, Italian, Dutch, Polish, Romanian and Russian. Pick one under **View → Language**; on first launch NEO follows your system language when it has it. Adding a language is a single file, no programming needed: see [TRANSLATING.md](../TRANSLATING.md).
 
 ## Building from source (for the eggheads):
 
@@ -116,11 +116,11 @@ Chapter version history · manuscript format for agent submissions (Times New Ro
 
 ## Contributing
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Fair warning: NEO is opinionated by design, and bloat killed every writing app I've ever tried. If you want complex, try Scrivener. It really is a great application beloved by many! There are so many wonderful writing apps out there! Nobody needs to use this but me.
+Issues and pull requests are welcome — see [CONTRIBUTING.md](../CONTRIBUTING.md). Fair warning: NEO is opinionated by design, and bloat killed every writing app I've ever tried. If you want complex, try Scrivener. It really is a great application beloved by many! There are so many wonderful writing apps out there! Nobody needs to use this but me.
 
 ## License
 
-[MIT](LICENSE) — free to use, free to modify, free to share.
+[MIT](../LICENSE) — free to use, free to modify, free to share.
 
 ## Philosophy
 
