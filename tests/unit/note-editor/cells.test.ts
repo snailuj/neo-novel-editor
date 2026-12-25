@@ -429,6 +429,19 @@ describe('the caret, the note and its history', () => {
     expect(editor.getDoc()).toBe(full);
   });
 
+  it('gives back words selected from their end, still selected, and types over them', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 0);
+    const { length } = inCell(editor).view.state.doc;
+    select(inCell(editor), length, 0);
+    type(inCell(editor), 'tide');
+    select(inCell(editor), 1, 3);
+    editor.run('undo');
+    expect(editor.getDoc()).toBe(NOTE);
+    type(inCell(editor), 'x');
+    expect(editor.getDoc()).toBe(NOTE.replace('Monday', 'x'));
+  });
+
   it('undoes a paste apart from the letters typed before it', () => {
     const editor = mount(NOTE);
     enter(editor, 1, 1);
