@@ -178,7 +178,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return queue;
   }
 
-  const sweepAhead = () => sync.keepAhead(queue!.flatMap((op) => (op.ahead ?? []).map((a) => a.version)));
+  const sweepAhead = () => sync.keepAhead(queue!.flatMap((op) => [...(op.ahead ?? []).map((a) => a.version), ...op.touched.flatMap((t) => t.made ?? [])]));
 
   function putOff(op: Queued, at: number): void {
     op.putOffs = (op.putOffs ?? 0) + 1;
@@ -252,9 +252,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     const before = JSON.stringify(op.touched);
     const server = new Map<string, Fetched | null>();
     let stop: SyncOffline | null = null;
-    for (const { path: p } of op.touched) {
+    for (const t of op.touched) {
+      const p = t.path;
       try {
         const got = await r.get(p);
+        if (got && op.sent!.refused === undefined) await sync.lend(r, t, got.version);
         server.set(p, got && { ...got, seq: (await r.state()).seq });
         refusals.inARow = 0;
       } catch (err) {
