@@ -1,0 +1,54 @@
+// Rules: with a list of names (--folders), a page changed by hand in a listed place reaches
+// every device and the history, and one in an unlisted place is neither read, named nor
+// touched, however the disk spells it or whatever leads to it; and a pipe in a page's place
+// is no page, and keeps nobody waiting.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { listFolders, noLinks, serveOnly } from '../../../server/folders.ts';
+import { openTree, type Disk } from '../../../server/tree.ts';
+import { commits, git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
+import { captureLog, foldingDisk, openTestTree, refused, tempHoard, type Hoard } from './hoard.ts';
+import { LIST, UNSERVED, vault, write } from './vault.ts';
+
+type T = Parameters<typeof tempHoard>[0];
+const read = (h: Hoard, rel: string) => readFileSync(path.join(h.repo, rel), 'utf8');
+
+async function served(t: T, h: Hoard, disk: Disk = noLinks(h.repo)) {
+  const { lines, log } = captureLog();
+  const folders = listFolders(LIST);
+  const tree = serveOnly(await openTree({ repo: h.repo, library: '', state: h.state, log, folders, disk }), folders, h.repo);
+  t.after(() => tree.close());
+  const seq = tree.currentSeq();
+  return { tree, lines, since: () => tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null ? 'gone' : 'held']) };
+}
+
+for (const [what, open] of Object.entries({
+  'a list': async (t: T) => { const h = vault(t); return { h, at: 'inbox/a.html', tree: (await served(t, h)).tree }; },
+  'one folder': async (t: T) => {
+    const h = tempHoard(t);
+    write(h.repo, 'library/inbox/a.html', '<p>a</p>');
+    const { tree } = await openTestTree(h);
+    t.after(() => tree.close());
+    return { h, at: 'library/inbox/a.html', tree };
+  },
+})) {
+  test(`a pipe in the place of a page of ${what} is answered as no file, and a save made anew takes its place`, { skip: process.platform === 'win32', timeout: 60_000 }, async (t) => {
+    const { h, at, tree } = await open(t);
+    const pipe = path.join(h.repo, at);
+    const version = tree.version('inbox/a.html')!;
+    rmSync(pipe);
+    execFileSync('mkfifo', [pipe]);
+    // whoever reads a pipe waits for a writer: a wrong read ends here rather than never
+    const free = setInterval(() => { if (lstatSync(pipe).isFIFO()) closeSync(openSync(pipe, constants.O_RDWR)); }, 5_000);
+    t.after(() => clearInterval(free));
+    const started = performance.now();
+    assert.equal((await refused(tree.put('inbox/a.html', Buffer.from('mine'), { ifMatch: version }), 'stale', 412)).extra?.version, null);
+    await refused(tree.read('inbox/a.html'), 'not_found', 404);
+    assert.ok(performance.now() - started < 4_000, 'nothing waited on the pipe');
+    await tree.put('inbox/a.html', Buffer.from('mine'), NEW);
+    assert.equal(existsSync(pipe) && readFileSync(pipe, 'utf8'), 'mine');
+  });
+}

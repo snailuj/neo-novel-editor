@@ -363,11 +363,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return changed;
   }
 
-  /** The bytes at `p`, or null when no file is there. */
-  const bytesAt = (p: string) => readBytes(onDisk(p)).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === 'ENOENT' || e.code === 'EISDIR') return null;
-    throw e;
-  });
+  /** The bytes at `p`, or null when no file is there. Asked first, since a read of a pipe never ends. */
+  const bytesAt = async (p: string): Promise<Buffer | null> => {
+    try {
+      return (await disk.stat(onDisk(p))).isFile() ? await readBytes(onDisk(p)) : null;
+    } catch (e) {
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return null;
+      throw e;
+    }
+  };
 
   /**
    * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
