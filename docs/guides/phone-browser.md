@@ -26,15 +26,30 @@ npm install
 npm run web
 ```
 
+## Give it an https address
+
+```
+tailscale serve --bg --https=443 http://127.0.0.1:8417
+```
+
+- The first time, it may offer a web page to turn on HTTPS certificates for your tailnet. Follow it, then run the command again.
+- `--bg` keeps it on in the background, also after a restart, until you turn it off.
+- `tailscale serve status` shows the address. It looks like `https://<machine>.<tailnet>.ts.net`. Note the name after `https://`: the server needs it in the next step.
+
+Certificates are recorded in a public log, so the computer's name and your tailnet's DNS name can be seen by anyone. Only the names: the library cannot be reached from outside. Give the computer a plain name that says nothing about you before you turn this on.
+
+Never use `tailscale funnel` for this. Funnel puts the server on the public internet.
+
 ## Start the server
 
 ```
-npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --librarian "Librarian <librarian@example.invalid>"
+npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --librarian "Librarian <librarian@example.invalid>" --allow-host <machine>.<tailnet>.ts.net
 ```
 
 - `--repo` is the git repository that holds your library.
 - `--state` is a folder for the server's own records. It must be outside the repository.
 - `--librarian` is the name that the librarian's own commits carry in the repository, and its email address must differ from your own git email.
+- `--allow-host` is the name from your https address, without `https://` or a slash. The server does not answer to that name unless you give it.
 - `--library` names the library folder inside the repository. Leave it out if the folder is called `library`.
 - Leave `--host` and `--port` out. The server then listens on `127.0.0.1`, port `8417`, where only this computer can reach it.
 
@@ -50,27 +65,7 @@ Leave the window open. The server stops when you close it, and it does not start
 
 After you update the code, run `npm run web` again and restart the server.
 
-## Give it an https address
-
-In a second PowerShell window:
-
-```
-tailscale serve --bg --https=443 http://127.0.0.1:8417
-```
-
-- The first time, it may offer a web page to turn on HTTPS certificates for your tailnet. Follow it, then run the command again.
-- `--bg` keeps it on in the background, also after a restart, until you turn it off.
-- `tailscale serve status` shows the address. It looks like `https://<machine>.<tailnet>.ts.net`.
-
-Certificates are recorded in a public log, so the computer's name and your tailnet's DNS name can be seen by anyone. Only the names: the library cannot be reached from outside. Give the computer a plain name that says nothing about you before you turn this on.
-
-If the page answers `foreign_host`, stop the server and start it again with the name from your address added:
-
-```
-npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --librarian "Librarian <librarian@example.invalid>" --allow-host <machine>.<tailnet>.ts.net
-```
-
-Never use `tailscale funnel` for this. Funnel puts the server on the public internet.
+If the page answers `foreign_host`, the address you opened uses a name the server was not given. The server's window shows it, in a `request.refused` line, after `host`. If it is a name of your own computer, stop the server and start it again with one more `--allow-host` and that name, without the `:port`. Do not add a name you do not know.
 
 ## Put both pages on the phone's home screen
 
@@ -92,7 +87,7 @@ Then open Quick note once from its home screen icon while you are still connecte
 
 The Quick note icon has a tick on it. The Neohoard icon does not.
 
-If you used the pages at a plain `http://` address before, open them there once more and let anything waiting be sent. What a page keeps on the phone belongs to the address it was opened at.
+If you used the pages at a plain `http://` address before, open them there once more and let anything waiting be sent. If that address answers `foreign_host`, first give the server its name, as above. What a page keeps on the phone belongs to the address it was opened at.
 
 ## What works with no connection
 
@@ -115,6 +110,8 @@ After an update, Quick note shows the new version the second time you open it: c
 ## Who can open it
 
 Every device on your tailnet that the tailnet's access rules allow. The app has no password of its own, and anyone who can open it can read and change your library. Check which devices and people are on your tailnet before you turn this on.
+
+The server answers only to IP addresses, `localhost`, the computer's own host name, the `--host` value and the names you give with `--allow-host`. Over plain `http://`, someone who controls the network's DNS and knows the exact name can still pretend to be it, so away from home use only the https address.
 
 ## Turn it off
 
