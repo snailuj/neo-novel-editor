@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createOpsQueue } from '../../../src/store/sync/ops.ts';
+import * as validators from '../../../src/generated/validators.cjs';
+import { createOpsQueue, QUEUED_CHANNELS } from '../../../src/store/sync/ops.ts';
 import { SyncOffline, type OpResult, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { faulty, lister, type Faulty } from './sync-support.ts';
@@ -21,30 +22,35 @@ const marksOf = (p: string) => `.neo/marks/${p}.json`;
 
 /** Where the ops below run: on the server or on a device's copy. */
 interface Place { read(p: string): Promise<string | null>; write(p: string, text: string): Promise<void>; remove(p: string): Promise<void>; id(): string }
-interface Request { page?: string; id?: string; path?: string; links?: string[]; before?: string; after?: string; text?: string }
+interface Request { page?: string; id?: string; path?: string; links?: string[]; before?: string; after?: string; text?: string; tree?: string; html?: string; newPath?: string; bookId?: string; chId?: string; body?: string }
 
-/** The app's ops in short: an edit of a page, a comment on one, and a rename that takes the comments along and changes the links in the pages `links` names. */
+/** The app's ops in short: a page made, changed or renamed (its comments go along, and the links in the pages `links` names change), and what is noted beside a page or a chapter. */
 async function runOp(at: Place, channel: string, q: Request): Promise<unknown> {
   if (channel === 'git.credit') return null;
-  const page = (q.page ?? q.id)!;
+  if (channel === 'pages.create') { await at.write(`${q.tree}/${q.path}`, q.html!); return { id: `${q.tree}/${q.path}` }; }
+  const page = q.page ?? q.id ?? `${q.bookId}/chapters/${q.chId}.html`;
   const text = await at.read(page);
   if (text === null) return { ok: false, reason: 'missing' };
-  if (channel === 'pages.edit') {
-    if (text !== q.before) return { ok: false, reason: 'stale' };
-    await at.write(page, q.after!);
-    return { ok: true };
-  }
-  if (channel === 'marks.add') {
-    const id = at.id();
-    await at.write(marksOf(page), JSON.stringify([...JSON.parse(await at.read(marksOf(page)) ?? '[]'), { id, text: q.text }]));
-    return { id };
-  }
-  for (const [from, to] of [[page, q.path!], [marksOf(page), marksOf(q.path!)]]) {
+  if (channel === 'pages.rename') return runRename(at, page, q);
+  if (channel !== 'pages.edit' && channel !== 'pages.write') return runBeside(at, channel, page, q);
+  if (text !== q.before) return { ok: false, reason: 'stale' };
+  await at.write(page, q.after!);
+  return { ok: true };
+}
+async function runBeside(at: Place, channel: string, page: string, q: Request): Promise<unknown> {
+  const id = at.id();
+  const beside = q.bookId ? `.neo/${q.bookId}/chapters/${q.chId}.json` : marksOf(page);
+  await at.write(beside, JSON.stringify([...JSON.parse(await at.read(beside) ?? '[]'), { id, text: q.text ?? q.body ?? channel }]));
+  return { id };
+}
+async function runRename(at: Place, page: string, q: Request): Promise<unknown> {
+  const name = q.path ?? `${page.slice(0, page.indexOf('/'))}/${q.newPath}`;
+  for (const [from, to] of [[page, name], [marksOf(page), marksOf(name)]]) {
     const moved = await at.read(from);
     if (moved !== null) { await at.write(to, moved); await at.remove(from); }
   }
-  for (const p of q.links ?? []) { const linking = await at.read(p); if (linking !== null) await at.write(p, linking.replaceAll(page, q.path!)); }
-  return { id: q.path };
+  for (const p of q.links ?? []) { const linking = await at.read(p); if (linking !== null) await at.write(p, linking.replaceAll(page, name)); }
+  return { id: name };
 }
 
 interface OpsDevice extends Faulty {
@@ -96,7 +102,7 @@ async function setup(t: Cleanup, folders: unknown = ALL) {
       id: () => { n += 1; return `${name}-${n}`; },
     };
     const open = () => {
-      const made = createOpsQueue({ root: base.root, sync: base.sync, remote: () => remote, log: (s, x) => base.logs.push(`${s}: ${String(x)}`), channels: new Set(['pages.edit', 'marks.add', 'pages.rename']), now: () => clock.at });
+      const made = createOpsQueue({ root: base.root, sync: base.sync, remote: () => remote, log: (s, x) => base.logs.push(`${s}: ${String(x)}`), now: () => clock.at });
       base.sync.setAfterPush((r) => made.flush(r));
       return made;
     };
@@ -182,6 +188,69 @@ test('a server that starts again with another list at any point of a tick loses 
     assert.deepEqual([await there.read(A), texts(await there.read(marksOf(A)))], ['two', ['a comment']], `after ${after}`);
     assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
   }
+});
+
+/** What the window sends on each queued channel about `page`, or about `newer` where the op makes a page, and the file its words are in then. A channel is one of these or has none. */
+function requests(page: string, before: string): [channel: string, payload: Record<string, unknown>, file: string][] {
+  const [tree, name] = page.split('/');
+  const [chapter, ch] = ['book-a/chapters/c1.html', { bookId: 'book-a', chId: 'c1' }];
+  const anchor = { exact: 'w', prefix: '', suffix: '', pIdx: 0, off: 0 };
+  const beside = (channel: string, rest: Record<string, unknown>): [string, Record<string, unknown>, string][] => (page === chapter
+    ? [[channel, { ...ch, ...rest }, '.neo/book-a/chapters/c1.json']] : [[channel, { page, ...rest }, marksOf(page)]]);
+  return [
+    ...beside('marks.add', { kind: 'comment', anchor, body: 'secret' }),
+    ...beside('marks.reply', { markId: 'm-1', body: 'secret' }),
+    ...beside('marks.state', { markId: 'm-1', state: 'resolved' }),
+    ...beside('review.verdict', { markId: 'm-1', state: 'flagged', reason: 'secret' }),
+    ...(page === chapter ? [] : [
+      ['pages.edit', { page, before, after: 'secret', as: 'librarian' }, page],
+      ['pages.edit', { page, before, after: 'secret', as: 'author' }, page],
+      ['pages.write', { id: page, before, after: 'secret' }, page],
+      ['pages.create', { tree, path: 'New.html', html: 'secret' }, `${tree}/New.html`],
+      ['pages.rename', { id: page, newPath: `sub/${name}`, openBookId: null }, `${tree}/sub/${name}`],
+      ['companion.quiet', { page, quiet: true }, marksOf(page)],
+    ] as [string, Record<string, unknown>, string][]),
+  ];
+}
+const validatorOf = (channel: string) => (validators as unknown as Record<string, (data: unknown) => boolean>)[`validateHoard${channel.split('.').map((w) => w[0].toUpperCase() + w.slice(1)).join('')}V1`];
+
+// Rule: whatever names an op's page, an op about one the server does not list runs here, and one about a page it lists runs there.
+test('every channel that is an op on the server is one only for a page the server lists, and elsewhere does its work here', async (t) => {
+  const tried = new Set<string>();
+  for (const page of [A, 'book-a/chapters/c1.html']) {
+    for (const [channel, payload, file] of requests(page, 'secret words')) {
+      assert.ok(validatorOf(channel)(payload), `${channel}: not a request the app makes`);
+      tried.add(channel);
+      for (const how of ['listed', 'off', 'just taken off', 'taken off while it waits'] as const) {
+        const what = `${channel} on ${page}, ${how}`;
+        const { server, there, ran, make } = await setup(t);
+        const a = make('a');
+        await a.write(page, 'secret words'); await ticks(1, a);
+        const waits = how === 'taken off while it waits';
+        const takeOff = () => server.restart(['.neo/', 'inbox/']);
+        if (waits) { a.online = false; await a.sync.tick(); } else if (how !== 'listed') await takeOff();
+        if (how === 'off') await ticks(1, a);
+        server.asked.length = 0;
+        const was = JSON.stringify(a.files());
+        await a.call(channel, payload);
+        const done = a.read(file);
+        assert.ok(done !== null && JSON.stringify(a.files()) !== was, `${what}: did nothing here`);
+        const posted = server.asked.filter((r) => r.startsWith('OP'));
+        if (how === 'listed') { assert.equal(ran.length, 1, what); assert.equal(await there.read(file), done, what); continue; }
+        assert.deepEqual([ran, posted.length], [[], how === 'just taken off' ? 1 : 0], what);
+        if (waits) { await takeOff(); a.online = true; }
+        await ticks(2, a);
+        assert.deepEqual(ran, [], what);
+        assert.equal(a.read(file), done, what);
+        // what is kept beside a chapter is not held back with it: a real server lists every book
+        if (page === A) assert.equal(await there.read(file), file === page ? 'secret words' : null, what);
+        calm(a);
+        await server.restart(ALL); await ticks(3, a);
+        assert.equal(await there.read(file), done, what);
+      }
+    }
+  }
+  assert.deepEqual([...tried].sort(), [...QUEUED_CHANNELS].sort(), 'a channel is not tried here');
 });
 
 // Rule: an op that ended on the server, with files not here yet when their name goes, does not keep the queue waiting.

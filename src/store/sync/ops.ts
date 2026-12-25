@@ -68,11 +68,24 @@ const isWriters = (channel: string, payload: unknown): boolean =>
 const isLibrarianEdit = (channel: string, payload: unknown): payload is { page: string; before: string; after: string } =>
   channel === 'pages.edit' && !isWriters(channel, payload);
 
-/** The path of the page an op is about; null for one about something else. */
+/** The path of the page an op changes; null for one that makes a page, or is about something else. */
 const pageOf = (payload: unknown): string | null => {
   const { page, id } = (payload ?? {}) as { page?: unknown; id?: unknown };
   return typeof page === 'string' ? page : typeof id === 'string' ? id : null;
 };
+
+/** Every page and chapter an op names, in each way a channel names one (schemas/ipc). */
+function pagesNamed(payload: unknown): string[] {
+  const { tree, path: made, newPath, bookId, chId } = (payload ?? {}) as Record<string, unknown>;
+  const page = pageOf(payload);
+  return [
+    page,
+    typeof tree === 'string' && typeof made === 'string' ? `${tree}/${made}` : null,
+    // a rename stays inside the page's own tree
+    page !== null && typeof newPath === 'string' ? `${page.slice(0, page.indexOf('/'))}/${newPath}` : null,
+    typeof bookId === 'string' && typeof chId === 'string' ? `${bookId}/chapters/${chId}.html` : null,
+  ].filter((p) => p !== null);
+}
 
 /** A server that does not serve this op: one from before Librarian-Moves-To-Server, one not set up for ops (503 tool_unavailable), or a channel it leaves to the device. */
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || out.code === 'tool_unavailable' || (out.status === 404 && /^no route /.test(out.message ?? ''));
@@ -319,12 +332,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return typeof id === 'string' ? id : null;
   };
 
-  /** Whether an op is about a page, or a book's chapter, off the server's list; `to`: the name a rename gave the page. */
-  function offList(payload: unknown, to: string | null = null): boolean {
-    const { bookId, chId } = (payload ?? {}) as { bookId?: unknown; chId?: unknown };
-    const about = pageOf(payload) ?? (typeof bookId === 'string' ? `${bookId}/chapters/${String(chId)}.html` : null);
-    return [about, to].some((p) => p !== null && sync.offList(p));
-  }
+  /** Whether an op names a page or a chapter off the server's list; `to`: the name a rename gave the page. */
+  const offList = (payload: unknown, to: string | null = null): boolean => [...pagesNamed(payload), ...(to === null ? [] : [to])].some(sync.offList);
   /** The same, asked again of a server that turned an op away: its list may have changed since. */
   async function nowOffList(r: Remote, payload: unknown, to?: string | null): Promise<boolean> {
     await sync.askList(r);

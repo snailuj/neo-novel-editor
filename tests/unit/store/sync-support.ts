@@ -152,8 +152,8 @@ export function lister(url: string, first?: unknown): Lister {
       async remove(p, base) { await arrive('DELETE', p); return serves(p) && !it.linked.has(p) ? real.remove(p, base) : notServed; },
       // the librarian there takes a page outside the list for one that is not there
       async op(channel, payload, key) {
-        const { page, id } = payload as { page?: string; id?: string };
-        const p = page ?? id ?? '';
+        const q = payload as Partial<Record<'page' | 'id' | 'tree' | 'path' | 'bookId' | 'chId', string>>;
+        const p = q.page ?? q.id ?? (q.tree ? `${q.tree}/${q.path}` : `${q.bookId}/chapters/${q.chId}.html`);
         await arrive('OP', p);
         if (serves(p)) return (it.runs ?? real.op)(channel, payload, key);
         if (channel === 'git.credit') return { ...notServed, message: `not served: ${p}` };
