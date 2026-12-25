@@ -191,7 +191,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), scope }, sync);
+  const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -213,7 +213,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       setEntry(p, versions[i], seq);
       log('info', 'reconcile.changed', { path: p, version: versions[i], seq });
     });
-    if (changed > 0 || loaded === null) await persist();
+    // an index from before the scope was recorded gets it at once, so that the next start can tell a change
+    if (changed > 0 || loaded?.scope !== scope) await persist();
     log('info', 'reconcile.done', { files: files.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }

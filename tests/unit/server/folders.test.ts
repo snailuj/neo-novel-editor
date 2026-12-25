@@ -120,6 +120,37 @@ test('an index saved before the list was recorded is one folder\'s: kept while o
   assert.deepEqual(listed.gone, []);
 });
 
+test('an index of a list is saved in a format an older server sets aside, and one of a library folder in the format it reads', async (t) => {
+  const h = { ...vault(t), library: 'library' };
+  seedVault(path.join(h.repo, 'library'));
+  const saved = () => JSON.parse(readFileSync(path.join(h.state, 'state.json'), 'utf8'));
+  const one = await opened(h, null);
+  assert.equal(saved().format, 1);
+  const list = await opened({ ...h, library: '' }, LIST);
+  assert.equal(saved().format, 2);
+  assert.equal((await opened({ ...h, library: '' }, LIST)).epoch, list.epoch, 'which this server reads');
+  const back = await opened(h, null);
+  assert.equal(saved().format, 1);
+  assert.notEqual(back.epoch, one.epoch);
+  assert.deepEqual([back.gone, back.lines.some((l) => l.msg === 'state.corrupt')], [[], false]);
+});
+
+test('one start with nothing changed records what an older index was built for, so the next start over another folder reports no deletes', async (t) => {
+  const h = { ...vault(t), library: 'library' };
+  seedVault(path.join(h.repo, 'library'));
+  write(h.repo, 'shelf/c.html', 'c');
+  const first = await opened(h, null);
+  const file = path.join(h.state, 'state.json');
+  const { scope, ...old } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(scope);
+  writeFileSync(file, JSON.stringify(old));
+  const same = await opened(h, null);
+  assert.deepEqual([same.epoch, same.seq], [first.epoch, first.seq], 'the start that records it changes nothing else');
+  const moved = await opened({ ...h, library: 'shelf' }, null);
+  assert.notEqual(moved.epoch, first.epoch);
+  assert.deepEqual([moved.paths, moved.gone], [['c.html'], []]);
+});
+
 test('another library folder is another index', async (t) => {
   const h = { ...vault(t), library: 'library' };
   seedVault(path.join(h.repo, 'library'));
