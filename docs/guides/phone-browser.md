@@ -57,7 +57,7 @@ The server commits what you save to that git repository once nothing has been sa
 
 The files the server hands out and takes are the ones in that library folder. It does not wall off the rest of the repository yet: some of its commands can still read `.md` pages elsewhere in it, and a symbolic link inside the library is followed wherever it leads. Keep nothing in the repository that a device on your tailnet must not read.
 
-Quick note saves into the `inbox` folder inside it, not into an `inbox` beside it.
+Quick note saves into the `inbox` folder inside the library folder, not into an `inbox` beside it.
 
 The other flags are listed in `server/config.ts`.
 
