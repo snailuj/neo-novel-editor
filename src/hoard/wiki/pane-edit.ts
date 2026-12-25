@@ -36,6 +36,8 @@ interface Pane {
 export interface PaneEditOptions {
   /** The page shown, its HTML as last saved, or null. */
   page(): ShownPage | null;
+  /** The page's HTML as its lines show it: page's, less what a save took in from elsewhere since. */
+  inLines(): string;
   /** Why the page shown cannot be written now, or null. */
   cannotWrite(): string | null;
   isLibrarians(id: string): boolean;
@@ -73,8 +75,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   if (text) node.textContent = text;
   return node;
 };
-
-const clip = (text: string, n = 300) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 /** A line's words, NEO's inline formatting and its locked chips as the page stores them; anything else flattens to its words. */
 function innerHtml(node: Node): string {
@@ -310,7 +310,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     fresh = false;
     const ls = lines();
     const serials = ls.map(innerHtml);
-    const stored = blockKeys(page.html);
+    const stored = blockKeys(o.inLines());
     const keys = new Set(stored);
     const claimed = new Set<string>();
     const now: NowBlock[] = ls.map((line, i) => {
@@ -326,7 +326,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     });
     if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
     const putBack = async (why: string, words: string[]) => {
-      o.warn(`${why} What you typed there: ${words.map((w) => `“${clip(w)}”`).join(' ')}`);
+      // in full: once the page is shown again, nothing else holds them
+      o.warn(`${why} What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`);
       await ending(() => o.reload());
     };
     const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '');
@@ -341,7 +342,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
       return;
     }
     // what was saved is what the lines read when the round began, not what they read now
-    rebase(ls, serials, o.page()!.html);
+    rebase(ls, serials, o.inLines());
     await ending(() => o.settle());
   }
 
