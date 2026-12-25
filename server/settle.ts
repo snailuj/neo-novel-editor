@@ -98,7 +98,8 @@ export async function settle({ git, repo, author, state, timeoutMs }: SettleOpti
 
   const merge = async (options: string[]): Promise<Merge> => {
     try {
-      return parseMerge(await run(['merge-tree', '--write-tree', '-z', ...options, server, remote]));
+      // Git would ask whether a note added to a folder the other side renamed should move too; it stays where it was made.
+      return parseMerge(await run(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', ...options, server, remote]));
     } catch (err) {
       if (!(err instanceof GitError && err.kind === 'exit')) throw err;
       // 1 is a merge with clashes. Anything else is no merge: git before 2.38 has no --write-tree, and before 2.43 no -X.

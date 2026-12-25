@@ -184,6 +184,50 @@ test('the message of a settled clash stays through cycles that bring nothing new
   assert.match((await l.sync.runOnce()).message, /2 files/);
 });
 
+/** Three notes in a folder, each long enough for git to see a rename through an edit. */
+const FOLDER = Object.fromEntries(['a', 'b', 'c'].map((name) => [name, Array.from({ length: 20 }, (_, i) => `${name} line ${i}`).join('\n')]));
+const inFolder = (folder: string) => Object.fromEntries(Object.entries(FOLDER).map(([name, text]) => [`library/${folder}/${name}.html`, text]));
+
+test('a folder renamed on the laptop while the server adds a note to it settles: each file at its new name with the server\'s edits, and the new note where it was made', async (t) => {
+  const h = syncHoard(t);
+  seed(h, inFolder('old'));
+  const l = await openWithHistory(t, h, SYNC);
+  await save(l, 'old/new.html', 'a new note');
+  await save(l, 'old/a.html', FOLDER.a.replace('a line 3\n', 'a line 3, server\n'));
+  await save(l, 'old/b.html', FOLDER.b.replace('b line 3\n', 'b line 3, server\n'));
+  const gone = Object.fromEntries(Object.keys(inFolder('old')).map((p) => [p, null]));
+  const theirs = FOLDER.b.replace('b line 3\n', 'b line 3, laptop\n').replace('b line 15\n', 'b line 15, laptop\n');
+  pushFrom(h.other, { ...gone, ...inFolder('fresh'), 'library/fresh/b.html': theirs });
+  const copy = `Conflicts/fresh/b (from GitHub ${short(h)}).html`;
+  const seen = watch(l);
+
+  const status = await l.sync.runOnce();
+  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assert.equal(status.state, 'ok', status.message);
+  assertWhole(h);
+  assert.deepEqual(git(h.repo, 'ls-files', 'library/old', 'library/fresh').trim().split('\n'), ['library/fresh/a.html', 'library/fresh/b.html', 'library/fresh/c.html', 'library/old/new.html']);
+  assert.equal(onDisk(h, 'old/new.html'), 'a new note');
+  assert.equal(onDisk(h, 'fresh/a.html'), FOLDER.a.replace('a line 3\n', 'a line 3, server\n'));
+  assert.equal(onDisk(h, 'fresh/b.html'), FOLDER.b.replace('b line 3\n', 'b line 3, server\n').replace('b line 15\n', 'b line 15, laptop\n'));
+  assert.deepEqual([copies(h), onDisk(h, copy)], [[copy], theirs], 'only the file both changed has a copy');
+});
+
+test('a folder renamed on the server while the laptop adds a note to it settles the same way, and with no clashing file the message names none', async (t) => {
+  const h = syncHoard(t);
+  seed(h, inFolder('old'));
+  const l = await openWithHistory(t, h, SYNC);
+  for (const name of Object.keys(FOLDER)) await l.tree.move(`old/${name}.html`, `fresh/${name}.html`, l.tree.version(`old/${name}.html`)!, 'tablet');
+  pushFrom(h.other, { 'library/old/new.html': 'a new note', 'library/old/a.html': FOLDER.a.replace('a line 3\n', 'a line 3, laptop\n') });
+  const seen = watch(l);
+  const status = await l.sync.runOnce();
+  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assert.deepEqual([status.state, status.message], ['ok', 'in sync with the remote']);
+  assertWhole(h);
+  assert.equal(onDisk(h, 'old/new.html'), 'a new note');
+  assert.equal(onDisk(h, 'fresh/a.html'), FOLDER.a.replace('a line 3\n', 'a line 3, laptop\n'), 'the laptop\'s edit follows the server\'s rename');
+  assert.deepEqual([copies(h), settledLines(l)], [[], []]);
+});
+
 /** Ways two sides can clash that the server does not settle. Each gives the server's side, then the laptop's. */
 const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; laptop(h: SyncHoard): void }> = {
   'a file against a folder': {
@@ -250,8 +294,8 @@ for (const [kind, { server, laptop }] of Object.entries(UNSETTLED)) {
 }
 
 for (const [age, tooOld] of Object.entries({
-  'with no --write-tree': (args: readonly string[]) => args[0] === 'merge-tree',
-  'whose merge-tree takes no -X': (args: readonly string[]) => args[0] === 'merge-tree' && args.includes('-X'),
+  'with no --write-tree': (args: readonly string[]) => args.includes('merge-tree'),
+  'whose merge-tree takes no -X': (args: readonly string[]) => args.includes('merge-tree') && args.includes('-X'),
 })) {
   test(`a git ${age} settles nothing: the state is conflict, as before`, async (t) => {
     const h = syncHoard(t);
@@ -318,7 +362,7 @@ test('a clash settled but not pushed is kept whatever the remote does next: move
       const seen = watch(l);
       assert.equal((await l.sync.runOnce()).state, 'ok');
       assert.equal(head(h.repo), after, 'the next cycle is an ordinary one that finds nothing to do');
-      assert.ok(seen.some((a) => a.startsWith('pull --rebase')) && !seen.some((a) => a.startsWith('merge-tree')));
+      assert.ok(seen.some((a) => a.startsWith('pull --rebase')) && !seen.some((a) => a.includes('merge-tree')));
     });
   }
 });
