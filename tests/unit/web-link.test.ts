@@ -9,12 +9,15 @@ const OUTSIDE: [string, string][] = [
   ['https://example.org/tide?at=noon#low', 'https://example.org/tide?at=noon#low'],
   ['HTTP://Example.ORG/Quay', 'http://example.org/Quay'],
   ['mailto:keeper@example.org?subject=Salt%20and%20tar', 'mailto:keeper@example.org?subject=Salt%20and%20tar'],
+  ['https://example.org/@keeper?to=a@b.example#c@d', 'https://example.org/@keeper?to=a@b.example#c@d'],
   ['https://example.org/salt tar', 'https://example.org/salt%20tar'],
 ];
 const KEPT_IN = [
   'file:///etc/hosts', 'javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,hello', 'vbscript:run',
   'ftp://example.org/tide', 'smb://example.org/share', 'x-made-up:thing', '//example.org/tide', 'People/Keeper.pdf',
   '/etc/hosts', 'C:\\Windows\\System32\\calc.exe', '#early', 'example.org', '',
+  // a name or password before the @, which can pass for the site itself
+  'https://example.org@quay.example/tide', 'http://keeper:lamp@example.org/', 'HTTPS://:lamp@example.org/', 'https://keeper%40example.org@quay.example',
 ];
 const refusal = (href: string) => `NEO opens links to your own notes and to web and email addresses only. This one goes to ${href}`;
 

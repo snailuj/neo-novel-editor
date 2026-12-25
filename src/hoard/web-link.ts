@@ -1,7 +1,8 @@
 // Addresses that leave NEO. A note can hold a link to anything, and a note can come from
 // anywhere, so only a web page or an email address is handed to the person's computer: a
-// file, a script or a page written into the link itself never is. The main half checks this
-// again (link-open.ts), since it is what opens. Pure.
+// file, a script or a page written into the link itself never is, nor an address with a user
+// name or password in it, which can pass for another site's. The main half checks this again
+// (link-open.ts), since it is what opens. Pure.
 
 const SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:']);
 
@@ -13,7 +14,7 @@ export function webAddress(href: string): string | null {
   } catch {
     return null; // not an address of any scheme
   }
-  return SCHEMES.has(url.protocol) ? url.href : null;
+  return SCHEMES.has(url.protocol) && !url.username && !url.password ? url.href : null;
 }
 
 /** A link that is not to a note: opened in the person's browser or mail program, or refused in words. */
