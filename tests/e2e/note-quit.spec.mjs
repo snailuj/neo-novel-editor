@@ -42,8 +42,8 @@ const noteState = (page) => page.evaluate(() => window.hoard.paneMarks.state().n
 const openPage = (page, id) => page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
 
 /** `run` with a library whose pane is shown, then NEO started again on what it left. */
-async function acrossQuit(first, second) {
-  const beside = await pageBeside(VELL_HTML, { extra: { [NOTE]: HARBOUR } });
+async function acrossQuit(first, second, options = {}) {
+  const beside = await pageBeside(VELL_HTML, { extra: { [NOTE]: HARBOUR }, ...options });
   let fixture = beside.fixture;
   try {
     await first(beside);
@@ -113,4 +113,25 @@ test('words that could not be saved as NEO quit are offered when the note is nex
     await expect(page.locator(EDITOR)).toContainText(`The wall is old.${TYPED}`);
     expect(pageFile(library, NOTE)).toBe(elsewhere);
   });
+});
+
+// Without a history nothing else holds NEO open, and a library on a slow disk (a synced
+// folder, a network share) answers late.
+test('a save on its way as NEO quits is waited for, history or none', async () => {
+  await acrossQuit(async ({ fixture, page, library }) => {
+    await fixture.app.evaluate(() => {
+      const files = process.mainModule.require('node:fs/promises');
+      const { readFile } = files;
+      files.readFile = async (...args) => {
+        await new Promise((resolve) => { setTimeout(resolve, 400); });
+        return readFile(...args);
+      };
+    });
+    await caretAt(page, 'NEO\'s own.', 'end');
+    await page.keyboard.type(TYPED);
+    await leave(fixture, 'NEO quits');
+    expect(pageFile(library)).toContain(`own.${TYPED}`);
+  }, async ({ page }) => {
+    await expect(page.locator(PAGE)).toHaveCount(1);
+  }, { tracked: false });
 });

@@ -126,6 +126,8 @@ function relink(rel: string, html: string, r: { id: string; newId: string; retar
 export class PageStore {
   protected readonly o: PageStoreOptions;
   #tail: Promise<unknown> = Promise.resolve();
+  // changes asked for and not done yet
+  #waiting = 0;
   // Built on first use and kept by create and rename; list() builds it again, since pages
   // also arrive through sync. Null until then, or after a rename failed part way.
   #titles: Titles<PageEntry> | null = null;
@@ -331,13 +333,25 @@ export class PageStore {
 
   // Writes, creates and renames run one at a time: each reads the library the last one
   // left, so a write cannot land between a rename's read of a file and its rewrite.
+  /** Whether a change is on its way to disk. */
+  get busy(): boolean {
+    return this.#waiting > 0;
+  }
+
+  /** Resolves once every change asked for so far has landed or failed. */
+  async settled(): Promise<void> {
+    await this.#tail;
+  }
+
   #serial<T>(run: () => Promise<T>): Promise<T> {
+    this.#waiting++;
     const next = this.#tail.then(async () => {
       this.#changes++;
       try {
         return await run();
       } finally {
         this.#changes++;
+        this.#waiting--;
       }
     });
     this.#tail = next.catch(() => {});
