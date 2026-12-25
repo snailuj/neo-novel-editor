@@ -1160,3 +1160,24 @@ for (const heard of ['away', 'nothing yet'] as const) {
     });
   }
 }
+
+// Rule: words typed on top of a queued op never replace what another device put on the page meanwhile.
+for (const op of ['a rename', 'a librarian op'] as const) {
+  test(`words typed after ${op} was queued do not take the other device's words out`, async (t) => {
+    const { s, online, d, call, edit, there, kept } = await noteDevice(t);
+    online.on = false;
+    const page = op === 'a rename' ? SURF : NOTE;
+    if (op === 'a rename') await call('pages.rename', { id: NOTE, path: SURF });
+    else await call('pages.append', { page: 'w', text: 'L' });
+    const at = op === 'a rename' ? page : 'pages/w.html';
+    const mine = op === 'a rename' ? p3('one A', 'two', 'three') : `${d.read(at)}<p>typed A</p>\n`;
+    await edit(mine, 'author', at);
+    if (op === 'a rename') await s.tree.put(NOTE, Buffer.from(p3('one', 'two', 'three B')), { ifMatch: (await s.tree.read(NOTE)).version });
+    else await s.tree.put(at, Buffer.from('<p>three B</p>\n'), { ifNoneMatch: '*' });
+    online.on = true;
+    for (let i = 0; i < 3; i += 1) await d.sync.tick();
+    assert.ok((await there(at)).includes('three B'), await there(at));
+    assert.equal(d.read(at), await there(at));
+    assert.ok([await there(at), ...kept().map(([, text]) => text)].join('').includes(op === 'a rename' ? 'one A' : 'typed A'));
+  });
+}
