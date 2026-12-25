@@ -1146,6 +1146,8 @@ for (const c of [
     await page.keyboard.press('Enter');
     await flush(page);
     await merge(page);
+    // an action takes edits for its own in the moment it runs; the writer's come after
+    await page.waitForFunction(() => undoStack.at(-1).armed);
     await openNote(page);
     await page.keyboard.type(c.typed);
     await page.keyboard.press('Enter');
@@ -1169,6 +1171,8 @@ test('words added to a sticky note between a merge and its undo stay in the note
     renderStickies();
   });
   await merge(page);
+  // an action takes edits for its own in the moment it runs; the writer's come after
+  await page.waitForFunction(() => undoStack.at(-1).armed);
   await page.evaluate(() => switchTab('manuscript'));
   await page.evaluate(() => {
     const ta = document.querySelector('#stickies textarea, .sticky textarea');
@@ -1312,6 +1316,24 @@ for (const spot of ['its spot', 'the end of its chapter']) {
     }
   }
 }
+
+test('a darling restored while the writer types in another chapter is back in Darlings once that is undone', withBook(async ({ fixture, page, bookId }) => {
+  await toDarlings(fixture, bookId);
+  await holdReplies(fixture, 'chapter:write', true);
+  await beginDarlingRestore(page);
+  await expect.poll(() => held(fixture), 'the restore waits').toBe(1);
+  await page.waitForFunction(() => undoStack.at(-1).armed);
+  await typeAfter(page, 'Echo line.', ' Zulu words.');
+  expect(await page.evaluate(() => !!undoStack.at(-1).after), 'the typing sealed the undo').toBe(true);
+  await release(fixture);
+  expect(await restored(page)).toBe('done');
+  expect(await darlingsOnDisk(fixture, bookId), 'the restore went through').toEqual([]);
+  await page.evaluate(() => structuralUndo());
+  await flush(page);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line.');
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual(['Bravo line.']);
+  expect(await readChapterWords(fixture, bookId, 'ch-three')).toBe('Echo line. Zulu words.');
+}));
 
 // Rule: words a redo takes out of Darlings are in a file until their chapter is saved, also
 // when the undo's own write of Darlings, which put them there, has not landed yet.

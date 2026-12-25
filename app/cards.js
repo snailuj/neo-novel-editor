@@ -2860,6 +2860,9 @@ async function letDarlingGo(id, chId, overtaken) {
     return false;
   }
   if (overtaken()) return false;
+  // an undo already sealed, by typing meanwhile, would take this for the writer's own
+  // removal: it takes the passage out of the chapter, so it must put it back in Darlings
+  for (const { after } of undoStack) if (after) after.darlings = after.darlings.filter((d) => d.id !== id);
   darlings = darlings.filter((x) => x.id !== id);
   await writeSidecar(book.id, 'darlings', darlings);
   return !overtaken();
