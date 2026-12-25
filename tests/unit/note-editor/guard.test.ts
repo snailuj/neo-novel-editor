@@ -215,7 +215,8 @@ describe("undo in a cell after another hand changed the table", () => {
   for (const [name, change] of PLACES) {
     it(`refused after ${name}, never touches the note, and the next letters go where they show`, () => {
       quiet();
-      for (const between of ["\n", ""]) for (const how of ["undo typed", "undo wiped", "redo typed"] as const) {
+      const ways = ["\n", ""].flatMap((between) => (["undo typed", "undo wiped", "redo typed"] as const).map((how) => ({ between, how })));
+      for (const { between, how } of ways) {
         const seen: string[] = [];
         const editor = mount(tableOf(ROWS, between), { onChange: (doc) => { seen.push(doc); } });
         pressOn(tableCell(editor, 1, 1));
@@ -276,7 +277,7 @@ describe("undo in a cell after another hand changed the table", () => {
   for (const [taken, cut] of CUTS) {
     it(`wiped, then ${taken} taken out and given back: undo writes in that very cell or not at all`, () => {
       quiet();
-      for (const [hand, change, stays] of HANDS) for (const step of ["undo", "redo"] as const) {
+      for (const [hand, change, stays, step] of HANDS.flatMap((h) => (["undo", "redo"] as const).map((step) => [...h, step] as const))) {
         const editor = mount(tableOf(ROWS, ""));
         const wiped: Rows = [ROWS[0]!, ["Tue", ""], ROWS[2]!];
         pressOn(tableCell(editor, 1, 1));
