@@ -10,12 +10,17 @@ type P5Element = DefaultTreeAdapterMap["element"];
 
 /** One cell. The range is what lies between its tags, counted from the table's start. */
 export interface Cell extends Range {
+  /** Where its own tags start and end. With no end tag it ends where its words do. */
+  start: number;
+  end: number;
   index: number;
   tag: string;
   row: number;
   col: number;
   rowSpan: number;
   colSpan: number;
+  /** Would also cover a row put in under the last one it covers. */
+  grows: boolean;
   /** In the headings: the thead, or a first row of nothing but th. */
   heading: boolean;
   /** Holds paragraphs, a list or another table, not one run of words. */
@@ -24,8 +29,16 @@ export interface Cell extends Range {
   text: string;
 }
 
+/** A row's own tags. With no end tag the last two are both where the next tag starts. */
+export interface Row extends Range {
+  openTo: number;
+  closeFrom: number;
+}
+
 export interface Grid {
   cells: Cell[];
+  /** Each row, or null for one the source has no tag for. */
+  rows: (Row | null)[];
   /** Which cell covers each place, by row and column. */
   at: number[][];
 }
@@ -51,11 +64,11 @@ function groupsOf(table: P5Element): { head: boolean; rows: P5Element[] }[] {
     .map((group) => ({ head: group.tagName === "thead", rows: elements(group).filter((c) => c.tagName === "tr") }));
 }
 
-/** Where a cell's content is, or null where the source does not say. */
-function contentOf(node: P5Element): Range | null {
+/** Where an element and its content are, or null where the source does not say. */
+function placeOf(node: P5Element): Row | null {
   const loc = node.sourceCodeLocation;
   if (!loc?.startTag) return null;
-  return { from: loc.startTag.endOffset, to: loc.endTag?.startOffset ?? loc.endOffset };
+  return { from: loc.startOffset, openTo: loc.startTag.endOffset, closeFrom: loc.endTag?.startOffset ?? loc.endOffset, to: loc.endOffset };
 }
 
 interface Reading extends Grid {
@@ -67,18 +80,20 @@ function addRow(grid: Reading, tr: P5Element, row: number, rowsLeft: number, inH
   const cells = elements(tr).filter((c) => c.tagName === "td" || c.tagName === "th");
   const covered = (grid.at[row] ??= []);
   const heading = inHead || (row === 0 && cells.length > 0 && cells.every((c) => c.tagName === "th"));
+  grid.rows.push(placeOf(tr));
   let col = 0;
   for (const node of cells) {
-    const range = contentOf(node);
-    if (!range || range.from < (grid.cells.at(-1)?.to ?? 0) || range.to < range.from) {
+    const place = placeOf(node);
+    if (!place || place.openTo < (grid.cells.at(-1)?.to ?? 0) || place.closeFrom < place.openTo) {
       grid.plain = false;
       return;
     }
     while (covered[col] !== undefined) col++;
     const index = grid.cells.length;
+    const down = span(node, "rowspan", Infinity);
     const cell: Cell = {
-      ...range, index, tag: node.tagName, row, col, heading,
-      rowSpan: span(node, "rowspan", rowsLeft), colSpan: span(node, "colspan", 1000),
+      start: place.from, from: place.openTo, to: place.closeFrom, end: place.to, index, tag: node.tagName, row, col, heading,
+      rowSpan: Math.min(down, rowsLeft), grows: down > rowsLeft, colSpan: span(node, "colspan", 1000),
       blocks: holdsBlocks(node), text: textOf(node).replace(/\s+/g, " ").trim(),
     };
     grid.cells.push(cell);
@@ -95,12 +110,12 @@ function read(source: string): Grid | null {
   if (!table || !("tagName" in table) || table.tagName !== "table") return null;
   const loc = table.sourceCodeLocation;
   if (loc?.startOffset !== 0 || loc.endTag?.endOffset !== source.length) return null;
-  const grid: Reading = { cells: [], at: [], plain: true };
+  const grid: Reading = { cells: [], rows: [], at: [], plain: true };
   let row = 0;
   for (const { head, rows } of groupsOf(table)) {
     for (const [i, tr] of rows.entries()) addRow(grid, tr, row++, rows.length - i, head);
   }
-  return grid.plain && grid.cells.length ? { cells: grid.cells, at: grid.at } : null;
+  return grid.plain && grid.cells.length ? { cells: grid.cells, rows: grid.rows, at: grid.at } : null;
 }
 
 // The same source is asked about many times for one keystroke: by the guard, the drawing
@@ -135,8 +150,11 @@ function retyped(grid: Grid, { index }: { index: number }, content: string): Gri
   const alone = own && read(`${OPEN}${content}</td></tr></table>`)?.cells;
   if (alone?.length !== 1 || own!.blocks || alone[0]!.blocks || alone[0]!.from !== OPEN.length || alone[0]!.to !== OPEN.length + content.length) return null;
   const moved = own!.from + content.length - own!.to;
-  const cells = grid.cells.map((c) => (c.index < index ? c : { ...c, ...(c === own ? { text: alone[0]!.text } : { from: c.from + moved }), to: c.to + moved }));
-  return { cells, at: grid.at };
+  const cells = grid.cells.map((c) => (c.index < index ? c
+    : { ...c, ...(c === own ? { text: alone[0]!.text } : { start: c.start + moved, from: c.from + moved }), to: c.to + moved, end: c.end + moved }));
+  const rows = grid.rows.map((r, i) => (!r || i < own!.row ? r
+    : { ...r, ...(i > own!.row && { from: r.from + moved, openTo: r.openTo + moved }), closeFrom: r.closeFrom + moved, to: r.to + moved }));
+  return { cells, rows, at: grid.at };
 }
 
 /** The cell covering a row at a column, or the last one before it in a short row. */

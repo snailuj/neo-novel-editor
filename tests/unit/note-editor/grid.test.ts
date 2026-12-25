@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from './kit.ts';
 import { above, below, nameOf, readGrid, sameTable } from '../../../src/note-editor/grid.ts';
+import { readAfresh } from './held.ts';
 
 const words = (source: string) => readGrid(source)!.cells.map((c) => source.slice(c.from, c.to));
 const places = (source: string) => readGrid(source)!.cells.map((c) => [c.text, c.row, c.col]);
@@ -50,6 +51,28 @@ describe("reading a table", () => {
       "<table></table>",
       "<div>no table</div>",
     ]) expect([source, readGrid(source)]).toEqual([source, null]);
+  });
+});
+
+describe("where a table's rows and cells stand, their own tags included", () => {
+  const whole = (source: string) => readGrid(source)!.cells.map((c) => source.slice(c.start, c.end));
+  const rows = (source: string) => readGrid(source)!.rows.map((r) => r && [source.slice(r.from, r.openTo), source.slice(r.closeFrom, r.to), source.slice(r.from, r.to)]);
+
+  it("is from the first letter of the open tag to the last of the close tag", () => {
+    expect(whole(WEEK).slice(2, 5)).toEqual(["<th>Low</th>", "<td>Monday</td>", "<td>05:10</td>"]);
+    expect(rows(WEEK)[2]).toEqual(["<tr>", "</tr>", "<tr><td>Tuesday</td><td>05:58</td><td></td></tr>"]);
+  });
+
+  it("is up to the next tag where the close tag is left out, and nowhere for a row with no tag", () => {
+    const source = "<table><thead><TR id=a><td>a<td>b</td>\n</thead><tr >\n<th>c</TH >\n<td>d\n</table>";
+    expect(whole(source)).toEqual(["<td>a", "<td>b</td>", "<th>c</TH >", "<td>d\n"]);
+    expect(rows(source)).toEqual([["<TR id=a>", "", "<TR id=a><td>a<td>b</td>\n"], ["<tr >", "", "<tr >\n<th>c</TH >\n<td>d\n"]]);
+    expect(rows("<table><td>a<tr><td>b</td></tr></table>")).toEqual([null, ["<tr>", "</tr>", "<tr><td>b</td></tr>"]]);
+  });
+
+  it("tells a cell that would grow over a row put in under it", () => {
+    const grows = (source: string) => readGrid(source)!.cells.map((c) => [c.text, c.rowSpan, c.grows]);
+    expect(grows("<table><tr><td rowspan=2>a<td rowspan=0>b<td rowspan=3>c<td>d<tr><td>e</table>")).toEqual([["a", 2, false], ["b", 2, true], ["c", 2, true], ["d", 1, false], ["e", 1, false]]);
   });
 });
 
@@ -141,9 +164,7 @@ describe("a table's cells after an edit in one of them", () => {
           const after = before.slice(0, cell.from) + words + before.slice(cell.to);
           if (after === before) continue;
           const same = sameTable(before, after, cell);
-          // one more byte in its first tag, and it is a table not read before
-          const fresh = readGrid(after.replace(/^<table/i, "$& "));
-          const back = fresh && { at: fresh.at, cells: fresh.cells.map((c) => ({ ...c, from: c.from - 1, to: c.to - 1 })) };
+          const back = readAfresh(after);
           if (same) expect([after, readGrid(after)]).toEqual([after, back]);
           const shape = (cells: { row: number; col: number; blocks: boolean }[] | undefined) => cells?.map((c) => [c.row, c.col, c.blocks]);
           const [own, was] = [back?.cells[cell.index], readGrid(before)!.cells];

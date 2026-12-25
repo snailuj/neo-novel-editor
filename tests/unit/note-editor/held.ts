@@ -22,9 +22,13 @@ export const plain = (model: Model) => ({
 });
 
 /** A table's cells without what is kept of an earlier read: a space in its first tag makes it a text not seen before. */
-function readAfresh(source: string): Grid | null {
+export function readAfresh(source: string): Grid | null {
   const grid = readGrid(source.replace(/^<table/i, '$& '));
-  return grid && { ...grid, cells: grid.cells.map((c) => ({ ...c, from: c.from - 1, to: c.to - 1 })) };
+  return grid && {
+    ...grid,
+    cells: grid.cells.map((c) => ({ ...c, start: c.start - 1, from: c.from - 1, to: c.to - 1, end: c.end - 1 })),
+    rows: grid.rows.map((r) => r && { from: r.from - 1, openTo: r.openTo - 1, closeFrom: r.closeFrom - 1, to: r.to - 1 }),
+  };
 }
 
 /** Holds the editor's model, its blocks, positions and table cells, to what a fresh read gives. */
