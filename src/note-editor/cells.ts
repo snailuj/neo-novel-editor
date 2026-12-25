@@ -322,7 +322,7 @@ class Keeper implements PluginValue {
       seat.view = this.editor(seat, place, words(seat, content));
       cellEditors.set(this.note, seat.view);
     }
-    if (!stays || place.lock === "blocks") openMore(box, place.lock === "blocks");
+    if (!stays) openMore(box, false);
     seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event), act: (act, byKey) => { alter(this.note, act, 0, byKey); } });
     return seat;
   }

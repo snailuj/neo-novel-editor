@@ -183,10 +183,9 @@ export class TableWidget extends WidgetType {
   }
 
   private markLocks(box: HTMLElement): void {
-    for (const [i, el] of cellsOf(box).entries()) {
-      const lock = lockOf(this.grid.cells[i]!, this.filled);
-      el.classList.toggle("hne-cell-locked", lock === "name" || lock === "heading");
-    }
+    const locks = this.grid.cells.map((cell) => lockOf(cell, this.filled));
+    box.classList.toggle("hne-table-wordy", this.filled !== null || locks.some(Boolean));
+    for (const [i, el] of cellsOf(box).entries()) el.classList.toggle("hne-cell-locked", locks[i] === "name" || locks[i] === "heading");
   }
 
   override updateDOM(box: HTMLElement, view: EditorView, was: TableWidget): boolean {

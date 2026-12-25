@@ -106,7 +106,10 @@ describe('a cell that holds blocks', () => {
     expect([at(editor), document.activeElement, cell.innerHTML]).toEqual(['1,1', cell, list]);
     expect(said(editor)).toContain('a list or paragraphs');
     const edit = editor.view.dom.querySelector<HTMLButtonElement>('.hne-block-edit')!;
-    expect(edit.hidden).toBe(false);
+    // behind the dots as in any other cell: open, they lie over the text
+    expect(edit.hidden).toBe(true);
+    editor.view.dom.querySelector<HTMLButtonElement>('.hne-table-more')!.click();
+    expect([edit.hidden, document.activeElement]).toEqual([false, cell]);
     const pressed = (key: string) => cell.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     pressed('x');
     pressed('Backspace');

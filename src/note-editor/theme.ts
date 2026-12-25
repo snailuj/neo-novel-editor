@@ -18,10 +18,15 @@ const looks = {
   small: { fontSize: "0.85em" },
 };
 
+/** The room under a table: the buttons' words in the middle of 44 pixels, and under them, in type this small, the lines there can be of what the strip has to say. */
+const room = (em: number): string => `calc(22px + ${em} * (0.9em + 1.3em * var(--hne-table-said)))`;
+
 /** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
 const table = {
   // the text around it breaks long words anywhere, which would squeeze a column to a letter
-  ".hne-table": { position: "relative", paddingBlockEnd: "44px", whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table": { "--hne-table-said": "1", position: "relative", paddingBlockEnd: room(0.8), whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  // a cell that is locked says more of itself
+  ".hne-table-wordy": { "--hne-table-said": "2" },
   ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
   // a table too wide for the page scrolls by itself, and does not widen the text's lines
   ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
@@ -48,30 +53,33 @@ const table = {
   "&.hne-cell .cm-line": { padding: "0" },
   ".hne-cell-read .cm-cursorLayer": { display: "none" },
   "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
-  // one line of room is kept for it, and what the dots open lies over the text below, so nothing moves
-  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0", containerType: "inline-size", readingFlow: "flex-visual" },
-  // where it takes more than that line, a rule parts it from the text it lies over
-  ".hne-table-strip::after": { content: "''", position: "absolute", top: "calc(max(46px, 100%) - 1px)", insetInline: "0", borderBlockStart: `1px solid ${border}` },
+  // the room is kept for it, and what the dots open lies over the text below, so nothing moves
+  ".hne-table-strip": { position: "absolute", top: `calc(100% - ${room(1)})`, insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", alignContent: "start", flexWrap: "wrap", minHeight: room(1), fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", opacity: "0", containerType: "inline-size", readingFlow: "flex-visual" },
+  // a rule parts it from the text it lies over
+  ".hne-table-strip:has([aria-expanded=true])": { borderBlockEnd: `1px solid ${border}` },
   ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
   ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
-  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 5cqi - 14px, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-strip button": { position: "relative", minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 5cqi - 14px, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
   ".hne-table-act:nth-child(-n+2), .hne-table-strip button:not([aria-disabled=true]):hover": { color: accent },
   // a short rule between adding and removing
   ".hne-table-act:nth-child(2)": { marginInlineEnd: "4px", paddingInlineEnd: "12px", background: `linear-gradient(${border} 0 0) right / 1px 18px no-repeat` },
   ".hne-table-strip [aria-disabled=true]": { opacity: "0.5", cursor: "default" },
-  ".hne-table-strip button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-4px" },
-  ".hne-table-strip .hne-block-edit": { position: "static", textDecoration: "underline", textUnderlineOffset: "3px" },
+  ".hne-table-strip button:focus-visible": { outline: "none" },
+  // the ring keeps to the button's words, clear of what is said under them
+  ".hne-table-strip:focus-visible, .hne-table-strip button:focus-visible::after": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "4px" },
+  ".hne-table-strip button::after": { content: "''", position: "absolute", inset: "calc(50% - 0.9em) 0" },
+  ".hne-table-strip .hne-block-edit": { inset: "auto", textDecoration: "underline", textUnderlineOffset: "3px" },
   ".hne-table-strip [hidden]": { display: "none" },
-  ".hne-table-say:not(:empty)": { flex: "1 1 12em", padding: "4px 6px" },
+  // cut short at the end of its room until the dots are pressed, and in no press's way
+  ".hne-table-say": { position: "absolute", top: "calc(22px + 0.9em)", insetInline: "6px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "var(--hne-table-said)", overflow: "hidden", pointerEvents: "none" },
+  ".hne-table-more[aria-expanded=true] ~ .hne-table-say:not(:empty)": { position: "static", display: "block", flex: "1 1 100%", padding: "0 6px 0.9em" },
   // its words stand under the text's first letters
   ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
-  // too narrow for them all: those that take out wait behind the dots, which stay where they are,
-  // and what there is to say has the rest of the line, cut short until the dots are pressed
+  // too narrow for them all: those that take out wait behind the dots, which stay where they are
   "@container (max-width: 29em)": {
     ".hne-table-act:nth-child(n+3), .hne-block-edit, .hne-table-say": { order: "1" },
     ".hne-table-act:nth-child(2)": { marginInlineEnd: "0", paddingInlineEnd: "clamp(5px, 5cqi - 14px, 8px)", background: "none" },
     ".hne-table-act:has(~ .hne-table-more[aria-expanded=false])": { "&:nth-child(n+3)": { display: "none" } },
-    ".hne-table-more[aria-expanded=false] ~ .hne-table-say:not(:empty)": { flex: "1 1 0", minWidth: "0", padding: "0 6px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "2", overflow: "hidden" },
   },
   // a finger needs more room than a pointer
   "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },

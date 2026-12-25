@@ -22,8 +22,8 @@ export const MARKED = "The other note keeps plain words. With bold or italic her
 /** Why some of the buttons for rows and columns are off. */
 export const BARRED: Record<Bar | "filled", string> = {
   heading: "The heading row stays while the table does.",
-  joined: "Joined cells cross here. Change those with Edit HTML.",
-  odd: "The HTML of this table is unusual here. Change it with Edit HTML.",
+  joined: "Joined cells here. Use Edit HTML.",
+  odd: "Unusual HTML here. Use Edit HTML.",
   filled: "The librarian sets the rows and columns of this table.",
 };
 
