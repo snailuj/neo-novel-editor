@@ -260,6 +260,43 @@ test('a server that starts again with another list in the middle of a tick loses
   }
 });
 
+// Rule: a server that turns a file away as one it does not serve is asked for its list before another file goes.
+test('a name that comes off the list in the middle of a push has one file turned away there, and the push goes on with the others', async (t) => {
+  const { a, server, onServer } = await setup(t, LORE);
+  await ticks(1, a);
+  for (const p of ['a', 'b', 'c', 'd', 'e']) await a.write(`lore/${p}.html`, p);
+  for (const p of ['x', 'y']) await a.write(`book-a/${p}.html`, p);
+  server.restartAfter(2, NO_LORE); // the list, and the first save
+  await a.sync.push();
+  assert.deepEqual(server.refused, ['PUT lore/b.html']);
+  assert.deepEqual([await onServer('lore/a.html'), await onServer('book-a/x.html'), await onServer('book-a/y.html')], ['a', 'x', 'y']);
+  calm(a);
+  await server.restart(LORE); await ticks(2, a);
+  assert.equal(await onServer('lore/e.html'), 'e');
+  calm(a);
+});
+
+test('listed files that go through a link on the server hold up no other, and the list is asked for once in each push', async (t) => {
+  const { a, server, onServer } = await setup(t, LORE);
+  await ticks(1, a);
+  for (const p of ['a', 'b', 'c', 'd', 'e']) { await a.write(`lore/${p}.html`, p); server.linked.add(`lore/${p}.html`); }
+  await a.write('lore/z.html', 'z');
+  const states = server.states;
+  await a.sync.push();
+  assert.equal(await onServer('lore/z.html'), 'z');
+  assert.equal(server.states - states, 2, 'at the start, and when the first was turned away');
+  assert.equal(a.sync.status().online, true);
+  for (let i = 0; i < 3; i += 1) {
+    const [asked, puts] = [server.states, server.asked.length];
+    await a.sync.push();
+    assert.deepEqual([server.states - asked, server.asked.length - puts], [1, 3], 'no more questions, and they are not all sent each time');
+  }
+  assert.equal(a.sync.pending().length, 5);
+  server.linked.clear(); await ticks(3, a);
+  assert.equal(await onServer('lore/e.html'), 'e');
+  calm(a);
+});
+
 // Rule: across the edge of the list a move is a delete on one side and a new file on the other, and the words are in one of them at least.
 test('a file moved out of the list goes from the server and stays here, and moved back it is there again', async (t) => {
   const { a, b, server, onServer } = await setup(t, LORE);

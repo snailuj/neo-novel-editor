@@ -80,3 +80,14 @@ test('state carries the folders the server lists, whatever they are, and none wh
   assert.deepEqual(await saying({ folders: null }), { epoch: 'e', seq: 4, folders: null });
   assert.equal('folders' in await saying({ library: 'library/' }), false);
 });
+
+// Rule: the library server's own word that it does not serve a path is told apart from a proxy's 403.
+test('a page the server does not serve is told as such, and a proxy\'s 403 is not', async () => {
+  const answering = (body: object | string) => createRemote({ url: 'http://127.0.0.1:9', device: 'd', fetch: async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 403 }) });
+  const own = answering({ code: 'not_served', message: 'not served: lore/a.html' });
+  const proxy = answering('<h1>Forbidden</h1>');
+  const told = (r: ReturnType<typeof answering>) => r.get('lore/a.html').then(() => null, (err: SyncOffline) => err.notServed);
+  assert.deepEqual([await told(own), await told(proxy)], [true, false]);
+  assert.deepEqual(await own.op('git.credit', {}), { ok: false, status: 403, code: 'not_served', message: 'not served: lore/a.html' });
+  await assert.rejects(proxy.op('git.credit', {}), SyncOffline);
+});

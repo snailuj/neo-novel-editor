@@ -46,12 +46,15 @@ export class SyncOffline extends Error {
   readonly refused: boolean;
   /** The status of an answer to an op that is not the library server's; absent where no answer came. */
   readonly status?: number;
-  constructor(message: string, { whole = false, refused = false, status, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number } = {}) {
+  /** The server does not serve this path: it is not in its list, or it goes through a link there. */
+  readonly notServed: boolean;
+  constructor(message: string, { whole = false, refused = false, status, notServed = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number; notServed?: boolean } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
     this.status = status;
+    this.notServed = notServed;
   }
 }
 
@@ -126,8 +129,11 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     async get(p) {
       const res = await call('GET', filePath(p));
       // only the library server's own word that the file is gone: a proxy's 404 page is no reason to delete it here
-      if (res.status === 404 && (await refused(res)).code === 'not_found') return null;
-      if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
+      if (!ok(res)) {
+        const { code } = await refused(res);
+        if (res.status === 404 && code === 'not_found') return null;
+        throw new SyncOffline(`GET ${p}: ${res.status}`, { notServed: code === 'not_served' });
+      }
       const version = (res.headers.get('etag') ?? '').replace(/^(W\/)?"|"$/g, ''); // a proxy that packs the answer weakens the tag
       const bytes = new Uint8Array(await res.arrayBuffer().catch((err) => { throw new SyncOffline(`GET ${p}: cut off`, { cause: err }); }));
       if (blobId(bytes) !== version) throw new SyncOffline(`GET ${p}: not the bytes of the version it names`);

@@ -298,6 +298,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   const sendable = () => [...journal.pending()].filter(([p]) => travels(p));
   /** The epoch the list is from. */
   let listedAt: string | null = null;
+  /** How many times the list has changed. */
+  let lists = 0;
   let unreadable = '';
   /** The names at the top already traced as outside the list. */
   const told = new Set<string>();
@@ -326,6 +328,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function relist(folders: string[] | undefined): void {
     const before = state.folders;
     state.folders = folders;
+    lists += 1;
     const cameBack = (p: string) => travels(p) && !isSynced(p, before);
     // a new list is a new epoch, so the next pull reads everything and fetches these too; a retry
     // could take a file the server's new index has lost for one deleted there
@@ -889,7 +892,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** A refusal the server will give every time; any other 4xx (a proxy's 401, a 429) is retried later. */
   function permanent(out: Refused): boolean {
     if (PERMANENT.has(out.code)) return true;
-    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true });
+    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true, notServed: out.code === 'not_served' });
   }
 
   function settle(): void {
@@ -1015,6 +1018,15 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function pushNow(r: Remote): Promise<void> {
     const tried = new Set<string>();
     const retried = new Set<string>();
+    let listAsked = false;
+    /** The server does not serve this file. Its list may have changed since the push began; if not, the file goes through a link there, and is no reason to ask for each one like it. */
+    const firstTurnedAway = async (p: string): Promise<boolean> => {
+      if (unsent.fails(p) > 0) return false;
+      const before = lists;
+      if (!listAsked) await learn(r);
+      listAsked = lists === before;
+      return true;
+    };
     for (let inARow = 0; inARow < STOP_AFTER;) {
       const job = await lock(() => nextJob(tried));
       if (!job) break;
@@ -1024,9 +1036,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         unsent.done(job.path);
         inARow = 0;
       } catch (err) {
-        if (!(await onlyThisFile(r, err))) throw err;
+        const turnedAway = err instanceof SyncOffline && err.notServed;
+        if (!turnedAway && !(await onlyThisFile(r, err))) throw err;
+        const first = turnedAway && await firstTurnedAway(job.path);
         unsent.add(job.path, err);
-        if (err instanceof SyncOffline) inARow += 1;
+        if (err instanceof SyncOffline && !first) inARow += 1;
         if (inARow === STOP_AFTER) trace('sync push', `${inARow} files in a row refused: the rest wait for the next push`);
       }
     }

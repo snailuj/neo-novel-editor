@@ -96,6 +96,10 @@ export interface Lister {
   /** Every request about one file, as `PUT lore/a.html`, and those of them it turned away. */
   asked: string[];
   refused: string[];
+  /** How often the server was asked for its state, and so for its list. */
+  states: number;
+  /** Listed paths that go through a link there: the server turns them away as it does one it does not list. */
+  linked: Set<string>;
   /** Runs an op on a page it lists; without it the op is one this server does not have. */
   runs?: Remote['op'];
   /** Whether the list as it is now holds a path. */
@@ -127,11 +131,11 @@ export function lister(url: string, first?: unknown): Lister {
   };
   const notServed = { ok: false as const, status: 403, code: 'not_served' };
   const it: Lister = {
-    asked, refused, serves, restart,
+    asked, refused, serves, restart, states: 0, linked: new Set(),
     restartAfter(left, next) { due = { left, folders: next }; },
     remote: () => ({
       url,
-      async state() { await arrive(); return { epoch: `${(await real.state()).epoch}.${starts}`, seq: (await real.state()).seq, ...(folders === undefined ? {} : { folders }) }; },
+      async state() { it.states += 1; await arrive(); return { epoch: `${(await real.state()).epoch}.${starts}`, seq: (await real.state()).seq, ...(folders === undefined ? {} : { folders }) }; },
       async changes(since, limit) {
         await arrive();
         const page = await real.changes(since, limit);
@@ -139,9 +143,9 @@ export function lister(url: string, first?: unknown): Lister {
         const unknown = (c: Change) => c.version === null && gone.has(c.path) && !later.has(c.path);
         return { ...page, epoch: `${page.epoch}.${starts}`, changes: page.changes.filter((c) => serves(c.path) && !unknown(c)) };
       },
-      async get(p) { await arrive('GET', p); if (!serves(p)) throw new SyncOffline(`GET ${p}: 403`); return real.get(p); },
-      async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) ? real.put(p, bytes, base, key) : notServed; },
-      async remove(p, base) { await arrive('DELETE', p); return serves(p) ? real.remove(p, base) : notServed; },
+      async get(p) { await arrive('GET', p); if (!serves(p) || it.linked.has(p)) throw new SyncOffline(`GET ${p}: 403`, { notServed: true }); return real.get(p); },
+      async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) && !it.linked.has(p) ? real.put(p, bytes, base, key) : notServed; },
+      async remove(p, base) { await arrive('DELETE', p); return serves(p) && !it.linked.has(p) ? real.remove(p, base) : notServed; },
       // the librarian there takes a page outside the list for one that is not there
       async op(channel, payload, key) {
         const { page, id } = payload as { page?: string; id?: string };
