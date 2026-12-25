@@ -381,11 +381,11 @@ test('in a table the librarian fills in, a value is typed over and a page name i
     await expect.poll(file).toBe(FILLED.replace('baby', 'child'));
     await page.keyboard.press('Shift+Tab');
     expect((await where(page)).slice(0, 2)).toEqual([1, 0]);
-    await expect(says).toHaveText('This name comes from another note. Rename that note to change it.');
+    await expect(says).toHaveText('This name comes from another note. Rename that note to change it. The librarian sets the rows and columns of this table.');
     await page.keyboard.type('x');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Tab');
-    await expect(says).toHaveText('');
+    await expect(says).toHaveText('The librarian sets the rows and columns of this table.');
     await expect(cell(page, 1, 0)).toHaveText('Bell signals');
     expect(file()).toBe(FILLED.replace('baby', 'child'));
 
@@ -408,5 +408,182 @@ test('a list in a cell keeps its bullets and numbers inside that cell, and says 
       (li.getBoundingClientRect().left - li.closest('td').getBoundingClientRect().left) / parseFloat(getComputedStyle(li).fontSize)));
     expect(rooms).toHaveLength(2);
     for (const room of rooms) expect(room).toBeGreaterThan(1.4);
+  });
+});
+
+// Rules for the strip under the caret's table: a press adds or takes out one row or column and
+// no other byte of the file changes; the caret is in a cell with the keyboard after it; one
+// Ctrl+Z takes it back; and nothing on the page moves for the strip's sake.
+const act = (page, name) => page.locator(`${EDITOR} .hne-table-strip`).getByRole('button', { name, exact: true });
+const WED = '<tr><td>Wednesday</td><td>06:47<td>12:58\n';
+const EMPTY_ROW = '<tr><td></td><td></td><td></td></tr>\n';
+
+test('rows and columns go in and come out where the caret is, and one undo each brings the file back', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    const spots = () => page.locator(`${EDITOR} :is(.hne-table td, .hne-table th, .hne-gap ~ .cm-line), .hoard-pane-marks`).evaluateAll((all) => {
+      const { x, y } = all[0].getBoundingClientRect();
+      return all.map((el) => el.getBoundingClientRect()).map((r) => [r.x - x, r.y - y, r.width, r.height].map(Math.round));
+    });
+    await expect(act(page, 'Add a row below')).toHaveCount(0);
+    await paneSettled(page);
+    const before = await spots();
+    await cell(page, 1, 1).click();
+    await expect(act(page, 'Add a row below')).toBeVisible();
+    // one line of buttons in the pane as wide as it is, in the room kept for them
+    const tops = await page.locator(`${EDITOR} .hne-table-strip button:visible`).evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
+    expect(tops).toEqual(Array.from({ length: 5 }, () => tops[0]));
+    expect(await spots()).toEqual(before);
+    // and the rest of it lies over what comes after the table
+    await act(page, 'More for this table').click();
+    await expect(act(page, 'Edit HTML')).toBeInViewport({ ratio: 0.95 });
+    expect(await spots()).toEqual(before);
+    await act(page, 'More for this table').click();
+    await expect(act(page, 'Edit HTML')).toHaveCount(0);
+
+    await act(page, 'Add a row below').click();
+    expect(await where(page)).toEqual([2, 0, '']);
+    await page.keyboard.type('Sunday');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('04:20');
+    const sunday = BELL.replace('<tr><td>Tuesday', '<tr><td>Sunday</td><td>04:20</td><td></td></tr>\n<tr><td>Tuesday');
+    await expect.poll(file).toBe(sunday);
+    await act(page, 'Remove row').click();
+    await expect(page.locator('.hne-table-say')).toHaveText('Row removed.');
+    await expect.poll(file).toBe(BELL);
+    expect((await where(page)).slice(0, 2)).toEqual([2, 1]);
+    await page.keyboard.press('Control+z');
+    await expect.poll(file).toBe(sunday);
+    expect(await where(page)).toEqual([2, 1, '04:20']);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+    await expect.poll(file).toBe(BELL);
+    expect((await where(page)).slice(0, 2)).toEqual([1, 1]);
+
+    await act(page, 'Add a column after').click();
+    expect(await where(page)).toEqual([1, 2, '']);
+    const wider = BELL.replace('<th>High</th>', '<th>High</th><th></th>').replace('05:10</td>', '05:10</td><td></td>')
+      .replace('and then one</td>', 'and then one</td><td></td>').replace('06:47<td>', '06:47<td></td><td>');
+    await expect.poll(file).toBe(wider);
+    await act(page, 'Remove column').click();
+    await expect(page.locator('.hne-table-say')).toHaveText('Column removed.');
+    await expect.poll(file).toBe(BELL);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(file).toBe(BELL);
+    expect((await where(page)).slice(0, 2)).toEqual([1, 1]);
+  });
+});
+
+test('Tab and Enter past the last row add one, a held key one only, and a blank row goes when it is left', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    const more = BELL.replace(WED, `${WED}${EMPTY_ROW}`);
+    for (const [key, col] of [['Tab', 0], ['Enter', 2]]) {
+      await cell(page, 3, 2).click();
+      for (let i = 0; i < 6; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await expect.poll(file).toBe(more);
+      expect(await where(page)).toEqual([4, col, '']);
+      for (let i = 0; i < 6; i++) await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      expect(await where(page)).toBe('the text');
+      await expect.poll(file).toBe(BELL);
+      // one undo for the row that went, and one for the row that came
+      await page.keyboard.press('Control+z');
+      await expect.poll(file).toBe(more);
+      expect(await where(page)).toEqual([4, col, '']);
+      await page.keyboard.press('Control+z');
+      await expect.poll(file).toBe(BELL);
+    }
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Sunday');
+    await expect.poll(file).toBe(more.replace(EMPTY_ROW, EMPTY_ROW.replace('<td>', '<td>Sunday')));
+  });
+});
+
+test('the buttons are reached and used from the keyboard, and give the caret back', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    await cell(page, 1, 0).click();
+    await page.keyboard.press('Alt+F10');
+    await expect(act(page, 'Add a row below')).toBeFocused();
+    // Enter held on a button clicks it over and over
+    for (let i = 0; i < 6; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect.poll(file).toBe(BELL.replace('<tr><td>Tuesday', '<tr><td></td><td></td><td></td></tr>\n<tr><td>Tuesday'));
+    expect(await where(page)).toEqual([2, 0, '']);
+    await page.keyboard.press('Alt+F10');
+    for (const name of ['Add a column after', 'Remove row']) {
+      await page.keyboard.press('Tab');
+      await expect(act(page, name)).toBeFocused();
+    }
+    await page.keyboard.press('Space');
+    await expect.poll(file).toBe(BELL);
+    expect((await where(page)).slice(0, 2)).toEqual([2, 0]);
+    // one that is off can be found and does nothing
+    await cell(page, 0, 0).click();
+    await page.keyboard.press('Alt+F10');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(act(page, 'Remove row')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(act(page, 'Remove row')).toBeFocused();
+    await expect(page.locator('.hne-table-say')).toHaveText('The heading row stays while the table does.');
+    await page.keyboard.press('Escape');
+    expect((await where(page)).slice(0, 2)).toEqual([0, 0]);
+    expect(file()).toBe(BELL);
+  });
+});
+
+test('a word being composed stays in its cell when a button is pressed, and the next one goes in the new cell', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    await cell(page, 1, 1).click();
+    await page.keyboard.press('End');
+    const ime = await page.context().newCDPSession(page);
+    const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    for (const text of ['a', 'ab', 'abc']) await compose(text);
+    await act(page, 'Add a row below').click();
+    expect(await where(page)).toEqual([2, 0, '']);
+    await compose('d');
+    await compose('de');
+    await ime.send('Input.insertText', { text: 'de' });
+    await page.keyboard.type('.');
+    await expect.poll(file).toBe(BELL.replace('05:10', '05:10abc').replace('<tr><td>Tuesday', '<tr><td>de.</td><td></td><td></td></tr>\n<tr><td>Tuesday'));
+  });
+});
+
+test('on a narrow screen a finger finds every button, 44 pixels or more, inside the page and with the cell keeping the keyboard', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    const touch = await page.context().newCDPSession(page);
+    const tap = async (target) => {
+      await target.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await target.boundingBox();
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await touch.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+    // a pane that isn't pinned shuts when the window changes, and it is never this narrow in the app yet
+    await page.evaluate(() => {
+      const pane = document.getElementById('side-pane');
+      pane.classList.add('open');
+      pane.style.width = '320px';
+    });
+    await paneSettled(page);
+    await tap(cell(page, 1, 1));
+    await expect.poll(() => where(page)).toEqual(expect.arrayContaining([1, 1]));
+    await page.evaluate(() => {
+      window.lost = [];
+      document.addEventListener('focusin', (e) => { if (!e.target.closest('td, th')) window.lost.push(e.target.className); }, true);
+    });
+    await tap(act(page, 'More for this table'));
+    // what it opens can lie below the edge of what is in sight
+    for (const name of ['Add a row above', 'Edit HTML']) await expect(act(page, name)).toBeInViewport({ ratio: 0.95 });
+    const sizes = await page.locator(`${EDITOR} .hne-table-strip button:visible`).evaluateAll((all) => all.map((b) => {
+      const [own, strip] = [b.getBoundingClientRect(), b.closest('.hne-table').getBoundingClientRect()];
+      return own.width >= 44 && own.height >= 44 && own.left >= strip.left && own.right <= Math.min(strip.right, innerWidth) + 0.5;
+    }));
+    expect(sizes).toEqual(Array.from({ length: 8 }, () => true));
+    await tap(act(page, 'Add a row above'));
+    await expect.poll(file).toBe(BELL.replace('<tr><td>Monday', '<tr><td></td><td></td><td></td></tr>\n<tr><td>Monday'));
+    expect(await where(page)).toEqual([1, 0, '']);
+    expect(await page.evaluate(() => window.lost)).toEqual([]);
   });
 });

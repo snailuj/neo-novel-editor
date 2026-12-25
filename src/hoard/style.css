@@ -195,7 +195,8 @@ body.light .hoard-tree-error { color: var(--red); }
   --hne-code-bg: color-mix(in srgb, var(--muted) 14%, transparent);
   margin-block-end: 12px; cursor: text;
 }
-.hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; }
+/* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */
+.hoard-note-editor .cm-editor .cm-scroller { font-family: inherit; overflow: visible; }
 .hoard-note-editor .hne-block-edit { min-block-size: 44px; min-inline-size: 44px; padding-inline: 12px; }
 .hoard-note-editor:focus-within { outline: 2px solid var(--accent); outline-offset: 4px; }
 

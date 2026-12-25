@@ -33,6 +33,7 @@ const TABLES: Record<string, string> = {
   'capitals and odd spaces': '<TABLE class=x >\n <TR ><TD  id="k" >one</TD >\n\t<TD\n>two</TD></TR><!-- kept -->\n <tr><td> </td><td>&nbsp;x</td></tr>\n</TABLE  >',
   'joined cells': JOINED,
   'rows of unlike lengths': '<table><tr><td>a<td>b<td>c<tr><td>d<tr><td>e<td>f</table>',
+  'space here and not there': '<table>\n<tr><td>a</td><td>b</td>  <td>c</td>\n</tr><tr><td>d</td>\n<td>e</td><td>f</td></tr>\n\n<tr><td>g</td> <td>h</td> <td>i</td></tr></table>',
   'one row': '<table><tr><td>a</td><td>b</td></tr></table>',
   'one column': '<table><tr><td>a</td></tr><tr><td>b</td></tr></table>',
   'headings alone': '<table>\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n<tbody></tbody>\n</table>',
@@ -138,6 +139,25 @@ describe('every act at every cell of every table', () => {
           } else expect([...why, readGrid(source)!.cells.includes(to!) && !changes.some((c) => c.from <= to!.start && to!.end <= c.to)]).toEqual([...why, true]);
           // the check that an undo is held to says the same, there and back
           expect([...why, oneLineApart(source, after, asRaw(changes))]).toEqual([...why, true]);
+          made++;
+        }
+      }
+      expect(made).toBeGreaterThan(0);
+    });
+  }
+  for (const [name, source] of Object.entries(TABLES)) {
+    it(`takes out what it put in, to the letter: ${name}`, () => {
+      let made = 0;
+      for (const cell of readGrid(source)!.cells) {
+        for (const act of ACTS.slice(0, 4)) {
+          if (barred(readGrid(source)!, cell, act)) continue;
+          const { changes, into } = done(source, cell, act);
+          const after = applyChanges(source, changes);
+          const caret = changes.reduce((pos, c) => pos + (c.from < into!.change.from ? c.insert.length : 0), into!.change.from + into!.at);
+          const added = readGrid(after)!.cells.find((c) => c.from === caret)!;
+          const back = act.startsWith('row') ? 'remove-row' : 'remove-column';
+          if (barred(readGrid(after)!, added, back)) continue;
+          expect([name, cell.text, act, applyChanges(after, done(after, added, back).changes)]).toEqual([name, cell.text, act, source]);
           made++;
         }
       }

@@ -73,11 +73,12 @@ function behind(source: string, { start, to, end }: Tagged, text: string): Chang
   return { from: end, to: end, insert: end > to ? room + text : text + room };
 }
 
-/** Takes out a row or cell and the space before it, or the space behind it where that before is words of a cell with no end tag. */
+/** Takes out a row or cell and the space before it. With none there, the space behind it goes, unless that is what parts two others. */
 function without(source: string, { start, to, end }: Tagged, wordsEnd: number): Change {
   const closed = end > to;
   const from = closed ? Math.max(start - space(source, start).length, wordsEnd) : start;
-  return { from, to: closed && from === start ? end + space(source, end, 1).length : end, insert: "" };
+  const parts = /<\/t[dhr]\s*>$/i.test(source.slice(Math.max(start - 12, 0), start));
+  return { from, to: closed && from === start && !parts ? end + space(source, end, 1).length : end, insert: "" };
 }
 
 /** An empty cell with the tag of another, as that is written. */

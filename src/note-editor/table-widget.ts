@@ -125,6 +125,7 @@ export class TableWidget extends WidgetType {
       openMore(box, more.getAttribute("aria-expanded") !== "true");
       // what it holds goes by the caret's cell (cells.ts)
       view.dispatch({});
+      strip.scrollIntoView({ block: "nearest" });
     });
     const acts = ACTS.map(([act, words, name]) => {
       const el = button(document, "hne-table-act", words);

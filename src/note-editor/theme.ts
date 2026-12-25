@@ -49,12 +49,12 @@ const table = {
   ".hne-cell-read .cm-cursorLayer": { display: "none" },
   "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
   // one line of room is kept for it, and on a phone the rest of it lies over the text below, so nothing moves
-  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0" },
+  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0", containerType: "inline-size" },
   // where it takes more than that line, a rule parts it from the text it lies over
   ".hne-table-strip::after": { content: "''", position: "absolute", top: "calc(max(46px, 100%) - 1px)", insetInline: "0", borderBlockStart: `1px solid ${border}` },
   ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
   ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
-  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 1.4vw, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 5cqi - 14px, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
   ".hne-table-act:nth-child(-n+2), .hne-table-strip button:not([aria-disabled=true]):hover": { color: accent },
   // a short rule between adding and removing
   ".hne-table-act:nth-child(2)": { marginInlineEnd: "4px", paddingInlineEnd: "12px", background: `linear-gradient(${border} 0 0) right / 1px 18px no-repeat` },
