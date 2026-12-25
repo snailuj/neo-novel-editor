@@ -55,11 +55,6 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-// On Android, CodeMirror takes text in through Chrome's EditContext, which tells of no composition on
-// the page. compose.ts needs to hear of each one, so phones go the way of every other browser. The
-// flag is read as a view is made, holds for every view of this bundle, and is not in the typings.
-(EditorView as unknown as { EDIT_CONTEXT: boolean }).EDIT_CONTEXT = false;
-
 const live: Extension = [
   modelField,
   revealed,

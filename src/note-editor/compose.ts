@@ -108,19 +108,7 @@ function startOver(view: EditorView, model: Model, picked: Range): void {
   });
 }
 
-/** Chrome on Android, whose last changes CodeMirror reads only with the next frame. */
-const LATE = /Android\b/.test(navigator.userAgent);
-
-/** Begins a composition once a change still to be read, such as a Backspace just before it, is in the note. */
 function onStart(view: EditorView): void {
-  if (!LATE) return begin(view);
-  // An empty update has CodeMirror read it, and take it in before the task queued after that. Both
-  // are over before the browser puts in the first text.
-  view.dispatch({});
-  queueMicrotask(() => begin(view));
-}
-
-function begin(view: EditorView): void {
   const { state } = view;
   if (state.readOnly || inSource(state)) return;
   const was = state.field(composed);
@@ -240,13 +228,9 @@ function settled(state: EditorState): TransactionSpec | null {
   };
 }
 
-/**
- * Settles a composition a moment after its end, since the browser may still be telling of its last
- * change. Settled before that is read, the change would be lost.
- */
+/** Settles a composition a moment after its end, since the browser may still be telling of its last change. */
 const settling = ViewPlugin.fromClass(class {
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private frame = 0;
   private readonly view: EditorView;
 
   constructor(view: EditorView) {
@@ -254,32 +238,23 @@ const settling = ViewPlugin.fromClass(class {
   }
 
   now(): void {
-    this.clear();
+    clearTimeout(this.timer);
     const spec = this.view.compositionStarted ? null : settled(this.view.state);
     if (spec) this.view.dispatch(spec);
   }
 
   soon(): void {
-    this.clear();
-    const wait = () => { this.timer = setTimeout(() => this.now()); };
-    // After all that CodeMirror has put off to the frame, a key held back included.
-    if (LATE) this.frame = requestAnimationFrame(wait);
-    else wait();
-  }
-
-  private clear(): void {
     clearTimeout(this.timer);
-    cancelAnimationFrame(this.frame);
+    this.timer = setTimeout(() => this.now());
   }
 
   destroy(): void {
-    this.clear();
+    clearTimeout(this.timer);
   }
 });
 
 const settle = (view: EditorView): boolean => {
-  // On Android the last change is still to be read.
-  if (!LATE) view.plugin(settling)?.now();
+  view.plugin(settling)?.now();
   return false;
 };
 
