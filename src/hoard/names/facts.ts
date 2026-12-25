@@ -4,19 +4,33 @@
 //
 // What counts as a link follows what the librarian's relink counts: an address to a note,
 // a [[link]] typed as text outside code and outside another link, and a topic in the head.
-import { decode, markup, noteHref, pathFrom, propertyTags, type Markup } from '../../librarian/html-note.ts';
-import { maskCodeSpans, pageName, WIKILINK } from '../../librarian/links.ts';
+//
+// White space is collapsed as the words are taken in, so every place after that is a place
+// in what the reader sees, and nothing here goes back over a block for each link in it.
+import { attr, decode, markup, noteHref, pathFrom, propertyTags, type Markup } from '../../librarian/html-note.ts';
+import { maskCodeSpans, pageName } from '../../librarian/links.ts';
 import { titleOf } from '../pages/identity.ts';
 import type { ReadLink, ReadNote } from './types.ts';
 
-/** Stands for a unit no [[link]] may be read from. */
-const HIDDEN = '\u0001';
+/** Stands for a unit no [[link]] may be read from: a line break, which no link crosses and collapsed words never hold. */
+const HIDDEN = '\n';
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
 
-interface Span { kind: 'href' | 'typed'; from: number; to: number; name: string; path: string | null; shown: string }
+interface Address { from: number; to: number; name: string; path: string | null }
+interface Span extends Address { kind: 'href' | 'typed'; shown: string }
 
-/** The words of one block: as written, with code blanked for the link grammar, and where its addresses lie. */
-interface Run { text: string; open: string; hrefs: Span[] }
+/** The words of one block, white space collapsed as a browser shows it. Every place in it counts UTF-16 units of `text`. */
+interface Run {
+  text: string;
+  /** `text` with what no [[link]] may be read from blanked. */
+  open: string;
+  /** The words as written, and where in them each unit of `text` stands: a name with two spaces in it keeps both. */
+  raw: string;
+  place: number[];
+  /** `text` ends in white space, or holds nothing yet, so more white space adds nothing. */
+  blank: boolean;
+  hrefs: Address[];
+}
 
 interface Within {
   run: Run;
@@ -28,30 +42,47 @@ interface Within {
   anchor: { from: number; name: string | null; path: string | null } | null;
 }
 
-const newRun = (): Run => ({ text: '', open: '', hrefs: [] });
+const newRun = (): Run => ({ text: '', open: '', raw: '', place: [], blank: true, hrefs: [] });
 
-function attrOf(attrs: string, name: string): string | null {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
-  return m ? decode(m[1] ?? m[2] ?? m[3] ?? '') : null;
+/** The white space a browser collapses; a non-breaking or an ideographic space is a letter to it. */
+const collapses = (code: number) => code === 32 || (code >= 9 && code <= 13 && code !== 11);
+const isSpace = (ch: string) => /\s/.test(ch);
+
+/** [from, to) without the white space at its ends. */
+function tight(text: string, from: number, to: number): [number, number] {
+  let [a, b] = [Math.min(from, text.length), Math.min(to, text.length)];
+  while (a < b && isSpace(text[a]!)) a++;
+  while (b > a && isSpace(text[b - 1]!)) b--;
+  return [a, b];
 }
 
 function addWords(w: Within, words: string): void {
+  const { run } = w;
+  const before = run.raw.length;
+  let kept = '';
+  for (let i = 0; i < words.length; i++) {
+    const blank = collapses(words.charCodeAt(i));
+    if (blank && run.blank) continue;
+    run.blank = blank;
+    kept += blank ? ' ' : words[i]!;
+    run.place.push(before + i);
+  }
+  run.raw += words;
+  run.text += kept;
   const hidden = w.pre > 0 || w.code > 0 || w.fenced || w.anchor !== null;
-  w.run.text += words;
-  w.run.open += hidden ? HIDDEN.repeat(words.length) : words;
+  run.open += hidden ? HIDDEN.repeat(kept.length) : kept;
 }
 
 function closeAnchor(w: Within): void {
   const a = w.anchor;
   w.anchor = null;
   if (!a || a.name === null) return;
-  const to = w.run.text.length;
-  w.run.hrefs.push({ kind: 'href', from: a.from, to, name: a.name, path: a.path, shown: w.run.text.slice(a.from, to) });
+  w.run.hrefs.push({ from: a.from, to: w.run.text.length, name: a.name, path: a.path });
 }
 
 function openAnchor(w: Within, id: string, attrs: string): void {
   closeAnchor(w);
-  const href = attrOf(attrs, 'href');
+  const href = attr(attrs, 'href');
   const to = href === null ? null : noteHref(href);
   w.anchor = { from: w.run.text.length, name: to ? href : null, path: to ? pathFrom(id, to.file) : null };
 }
@@ -70,7 +101,7 @@ function nextBlock(w: Within, m: Markup): Run {
   w.run = newRun();
   w.code = 0;
   if (m.tag === 'pre') w.pre = Math.max(0, w.pre + (m.closes ? -1 : 1));
-  w.fenced = m.tag === 'p' && !m.closes && /(?:^|\s)wiki-code(?:\s|$)/.test(attrOf(m.attrs, 'class') ?? '');
+  w.fenced = m.tag === 'p' && !m.closes && /(?:^|\s)wiki-code(?:\s|$)/.test(attr(m.attrs, 'class') ?? '');
   return done;
 }
 
@@ -91,17 +122,61 @@ function* runs(id: string, html: string): Generator<Run> {
   yield w.run;
 }
 
+/** A [[link]] in a text: where it stands, and where its name, its #anchor and its display are; an empty place for a part it lacks. */
+interface Typed { from: number; to: number; name: [number, number]; anchor: [number, number]; display: [number, number] }
+
+/**
+ * The [[links]] of a text of one line, as WIKILINK reads them, but in time that grows with
+ * the text alone. No part of a link holds a `]`, so the first `]` past a `[[` decides it: a
+ * `[[` that no `]]` closes is passed over once, however many stand in a row. As there, a
+ * `[[` left open takes the next `]]` on its line for its own. One with an empty name is no link.
+ */
+function* typedLinks(text: string): Generator<Typed> {
+  for (let from = 0, close = text.indexOf(']'); close !== -1; from = close + 1, close = text.indexOf(']', from)) {
+    if (text[close + 1] !== ']') continue;
+    // a name begins with neither a pipe nor an anchor; WIKILINK then tries the next `[[`
+    const line = Math.max(from, text.slice(from, close).lastIndexOf('\n') + from + 1);
+    const open = /!?\[\[(?![|#^\]\n]|\\\|)/.exec(text.slice(line, close));
+    if (!open) continue;
+    const at = line + open.index;
+    const start = at + open[0].length;
+    const inner = text.slice(start, close);
+    const pipe = inner.indexOf('|');
+    const head = pipe === -1 ? inner : inner.slice(0, pipe).replace(/\\$/, '');
+    const hash = head.search(/[#^]/);
+    const name = tight(text, start, start + (hash === -1 ? head.length : hash));
+    if (name[0] === name[1]) continue;
+    yield {
+      from: at, to: close + 2, name,
+      anchor: hash === -1 ? [close, close] : tight(text, start + hash, start + head.length),
+      // an embed's "display" is a size, not words
+      display: pipe === -1 || open[0][0] === '!' ? [close, close] : tight(text, start + pipe + 1, close),
+    };
+  }
+}
+
+/** The words a [[link]] shows. */
+const shownBy = (text: string, l: Typed) => text.slice(...l.display) || text.slice(...l.name) + text.slice(...l.anchor);
+
+/** Words as written, but for a break or a tab in them, which no name holds. */
+const nameIn = (written: string) => written.replace(/[ \t\r\n\f]+/g, (gap) => (/[^ ]/.test(gap) ? ' ' : gap));
+
+/** The addresses of a block, read once it is whole: a look at its text while it grows costs the length of the text each time. */
+const hrefSpans = (run: Run): Span[] => run.hrefs.map((h) => {
+  const [from, to] = tight(run.text, h.from, h.to);
+  return { ...h, kind: 'href', from, to, shown: run.text.slice(from, to) };
+});
+
 function typedSpans(run: Run): Span[] {
   if (!run.open.includes('[[')) return [];
-  return [...maskCodeSpans(run.open).matchAll(WIKILINK)]
-    .filter((m) => !m[0].includes(HIDDEN))
-    .map((m) => {
-      const name = m.groups!['target']!.trim();
-      const display = m.groups!['display']?.replace(/^\\?\|/, '').trim();
-      // an embed's "display" is a size, not words
-      const shown = (!m.groups!['embed'] && display) || name + (m.groups!['anchor'] ?? '');
-      return { kind: 'typed' as const, from: m.index, to: m.index + m[0].length, name, path: null, shown };
-    });
+  const spans: Span[] = [];
+  for (const l of typedLinks(maskCodeSpans(run.open))) {
+    // code between backticks is blanked, so it can hide a hidden unit
+    if (run.open.slice(l.from, l.to).includes(HIDDEN)) continue;
+    const name = nameIn(run.raw.slice(run.place[l.name[0]], run.place[l.name[1] - 1]! + 1));
+    spans.push({ kind: 'typed', from: l.from, to: l.to, name, path: null, shown: shownBy(run.text, l) });
+  }
+  return spans;
 }
 
 /** The block as a reader sees it, each typed link as the words it shows, and each link's place in that. */
@@ -109,47 +184,43 @@ function asShown(run: Run): { text: string; spans: Span[] } {
   let text = '';
   let done = 0;
   const spans: Span[] = [];
-  for (const s of [...run.hrefs, ...typedSpans(run)].sort((a, b) => a.from - b.from)) {
+  for (const s of [...hrefSpans(run), ...typedSpans(run)].sort((a, b) => a.from - b.from)) {
     text += run.text.slice(done, s.from);
     spans.push({ ...s, from: text.length, to: text.length + s.shown.length });
     text += s.shown;
-    done = s.to;
+    // an address with no words can stand inside a typed link
+    done = Math.max(done, s.to);
   }
-  return { text: text + run.text.slice(done), spans };
+  text += run.text.slice(done);
+  return { text: text.endsWith(' ') ? text.slice(0, -1) : text, spans };
 }
 
-const squeeze = (text: string) => text.replace(/[ \t\r\n\f]+/g, ' ');
-
-/** White space as a browser shows it, with the links moved to match and their own edges trimmed. */
-function collapsed(shown: { text: string; spans: Span[] }): { text: string; spans: Span[] } {
-  const text = squeeze(shown.text).trim();
-  const lead = squeeze(shown.text).startsWith(' ') ? 1 : 0;
-  const at = (i: number) => Math.min(text.length, Math.max(0, squeeze(shown.text.slice(0, i)).length - lead));
-  const spans = shown.spans.map((s) => {
-    let [from, to] = [at(s.from), at(s.to)];
-    while (from < to && text[from] === ' ') from++;
-    while (to > from && text[to - 1] === ' ') to--;
-    return { ...s, from, to, shown: text.slice(from, to) };
+/** The sentence around each span, and where its words are in it; the spans come in order. */
+function around(text: string, spans: readonly Span[]): { sentence: string; at: [number, number] }[] {
+  if (!spans.length) return [];
+  const starts: number[] = [];
+  const words: [number, number][] = [];
+  for (const { index, segment } of sentences.segment(text)) {
+    starts.push(index);
+    words.push(tight(text, index, index + segment.length));
+  }
+  if (!starts.length) return spans.map(() => ({ sentence: '', at: [0, 0] }));
+  let first = 0;
+  return spans.map(({ from, to }) => {
+    while (starts[first + 1]! <= from) first++;
+    let last = first;
+    while (starts[last + 1]! < to) last++;
+    // the space at a sentence's ends goes, unless the link's own words reach into it
+    const start = Math.min(from, words[first]![0]);
+    return { sentence: text.slice(start, Math.max(to, words[last]![1])), at: [from - start, to - start] };
   });
-  return { text, spans };
-}
-
-/** The sentence around [from, to) of a block, and where those words are in it. */
-function around(segments: Intl.Segments, text: string, from: number, to: number): { sentence: string; at: [number, number] } {
-  if (!text) return { sentence: '', at: [0, 0] };
-  const first = segments.containing(Math.min(from, text.length - 1))!;
-  const last = segments.containing(Math.min(Math.max(from, to - 1), text.length - 1))!;
-  const whole = text.slice(first.index, last.index + last.segment.length).trimEnd();
-  return { sentence: whole, at: [from - first.index, to - first.index] };
 }
 
 function blockLinks(run: Run): { links: ReadLink[]; words: number } {
-  const { text, spans } = collapsed(asShown(run));
+  const { text, spans } = asShown(run);
   const words = (text.match(/\S+/g) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
-  if (!spans.length) return { links: [], words };
-  const segments = sentences.segment(text);
-  const links = spans.map(({ kind, name, path, shown, from, to }) => ({ kind, name, path, shown, ...around(segments, text, from, to) }));
-  return { links, words };
+  const places = around(text, spans);
+  return { links: spans.map(({ kind, name, path, shown }, i) => ({ kind, name, path, shown, ...places[i]! })), words };
 }
 
 const topic = (name: string, path: string | null, shown: string): ReadLink => ({ kind: 'topic', name, path, shown, sentence: null, at: null });
@@ -163,12 +234,11 @@ function headOf(id: string, html: string): { aliases: string[]; topics: ReadLink
     if (p.name === 'aliases' && p.value.trim()) aliases.push(p.value.trim());
     else if (p.name !== 'topics') continue;
     else if (p.to !== undefined) {
-      const tag = html.slice(p.at, p.end);
-      topics.push(topic(attrOf(tag.slice(tag.indexOf(' ')), 'href') ?? p.to, pathFrom(id, p.to), pageName(p.to)));
+      topics.push(topic(attr(html.slice(p.at + '<link'.length, p.end), 'href') ?? p.to, pathFrom(id, p.to), pageName(p.to)));
     } else {
-      for (const m of p.value.matchAll(WIKILINK)) {
-        const name = m.groups!['target']!.trim();
-        topics.push(topic(name, null, m.groups!['display']?.replace(/^\\?\|/, '').trim() || name));
+      for (const l of typedLinks(p.value)) {
+        const name = p.value.slice(...l.name);
+        topics.push(topic(name, null, p.value.slice(...l.display) || name));
       }
     }
   }

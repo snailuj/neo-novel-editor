@@ -76,7 +76,8 @@ const SELF_ENDING = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th']);
 
 interface Open { tag: string; at: number; callout: string; /** the items a list has opened */ items: number }
 
-function attr(attrs: string, name: string): string | null {
+/** An attribute's value in a tag's attributes, its entities read; null when the tag has none of that name. */
+export function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs);
   return m ? decode(m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
