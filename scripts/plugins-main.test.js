@@ -1002,6 +1002,8 @@ function loadMain(profile, appDir) {
     Menu: { buildFromTemplate: (items) => items, setApplicationMenu() {} },
     dialog: { showMessageBox: async (...args) => { dialogs.push(args); return {}; } },
     utilityProcess: { fork: () => ({ on() {}, postMessage() {} }) },
+    // startup sets macOS defaults on darwin, so the stub needs this for the test to run on a Mac
+    systemPreferences: { setUserDefault() {} },
     screen: {}
   };
   const localRequire = createRequire(path.join(root, 'main.js'));
