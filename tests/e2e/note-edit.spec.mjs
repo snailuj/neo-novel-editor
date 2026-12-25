@@ -561,7 +561,7 @@ function wordBefore(source, at) {
 /** True when a [[name]] would be cut in two just before the character `at`. */
 const inName = (source, at) => {
   const characters = charactersOf(source);
-  return characters[at]?.from === characters[at - 1].to && /\[\[[^\][]*$/.test(source.slice(0, characters[at].from));
+  return characters[at] && characters[at].from === characters[at - 1].to && /\[\[[^\][]*$/.test(source.slice(0, characters[at].from));
 };
 
 /** How many characters before `from` can go before a [[name]] that ends by `at` has none left. */
@@ -608,7 +608,7 @@ for (const [where, line] of Object.entries(BESIDE)) {
           const lineStart = phone.text.lastIndexOf('\n', at - 1) + 1;
           await phone.select(pick([at, Math.max(lineStart, at - 3)]), at);
           const source = await keyboardSees(page);
-          const word = phone.from === at && wordBefore(source, at);
+          const word = source && phone.from === at && wordBefore(source, at);
           spare = sparing(source, word ? word.from : phone.from, at);
           await phone.during(async () => {
             if (word) {
