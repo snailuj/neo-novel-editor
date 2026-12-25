@@ -82,8 +82,9 @@ export interface Clash {
  * A path that changed while a local op ran, and the journal entry of that change. `moved`: the
  * server's version of it came in between the op's first send and its run here, so it may hold
  * the op's result already. `aside`: its bytes were kept under clashes/ by a release not finished yet.
+ * `made`: the version of the bytes the op left here.
  */
-export interface Touched { path: string; upTo: number; moved?: true; aside?: true }
+export interface Touched { path: string; upTo: number; made?: string; moved?: true; aside?: true }
 
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
@@ -130,11 +131,14 @@ export interface Sync {
   hold(touched: Touched[]): void;
   /** Lets held paths go up as files after all: the server does not serve their op. */
   unhold(touched: Touched[]): void;
+  /** Whether any of these was written again after the op, by something that is not one. */
+  writtenSince(touched: Touched[]): boolean;
   /**
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
    * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
-   * keeps that newer edit, which is sent as usual. So does a path the accepted op did not change
+   * keeps that newer edit, which is sent as usual, on top of the op's result where that is the
+   * same on the server as it was here. So does a path the accepted op did not change
    * on the server, and a page with words the server's copy lacks: something else changed it
    * while the op ran here. A JSON file with such words is kept aside instead, as sending it
    * would add the op's own entry a second time under its local id.
@@ -637,7 +641,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         setAside({ kind: 'stale', ...(got ? { version: got.version } : {}) });
       }
     }
-    if (newer) return true;
+    if (newer) {
+      if (refused === null && got && got.version === t.made && files[p]) {
+        keepBase(p, got.version, got.bytes);
+        files[p].version = got.version; files[p].seq = got.seq; dirty();
+      }
+      return true;
+    }
     if (refused !== null) keepCopies(p);
     if (got) writeServerCopy(p, got);
     else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
@@ -1190,7 +1200,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           // a file with an unsent edit from before the op now holds both: it goes up as a file.
           // An entry an earlier queued op made is no such edit; one newer than that op's is.
           const moved = sentAt !== undefined && (sentAt.get(p) ?? null) !== (files[p]?.version ?? null);
-          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) mixed.push(p); else touched.push({ path: p, upTo: e.id, ...(moved ? { moved } : {}) });
+          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) mixed.push(p); else touched.push({ path: p, upTo: e.id, ...(files[p]?.hash ? { made: files[p].hash } : {}), ...(moved ? { moved } : {}) });
         }
         if (!mixed.length) for (const t of touched) held.set(t.path, t.upTo);
         return { out: value, touched: mixed.length ? [] : touched, mixed };
@@ -1199,6 +1209,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     },
     hold(touched) { for (const t of touched) held.set(t.path, Math.max(held.get(t.path) ?? 0, t.upTo)); },
     unhold(touched) { for (const t of touched) if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); },
+    writtenSince: (touched) => { open(); return touched.some(({ path: p }) => (journal.latest(p)?.id ?? 0) > (held.get(p) ?? 0)); },
     release: (touched, server, refused) => lock(() => {
       open();
       const left: Touched[] = [];

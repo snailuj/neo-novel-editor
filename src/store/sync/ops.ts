@@ -25,6 +25,10 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // and the server answers it from its record instead of running it twice. A server from before
 // the keys ignores the header, and a lost answer there can still repeat the op.
 //
+// What the writer does to a note (`isWriters`) is an op only while the server answers. Otherwise it
+// is a file, as their chapters are: it goes up in its own time, whatever the queue waits for, and
+// is merged with another device's edits, where an op on a page changed since would only be stale.
+//
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
 // pull and the file sends go on. An op that is done on the server and whose files cannot be
@@ -35,6 +39,16 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'pages.write', 'pages.create', 'pages.rename', 'pages.edit',
   'review.verdict', 'companion.quiet',
 ]);
+
+/** The writer's own change to the words of a note. A rename stays with the ops: it rewrites the links in other pages too. */
+const isWriters = (channel: string, payload: unknown): boolean =>
+  channel === 'pages.write' || channel === 'pages.create' || (channel === 'pages.edit' && (payload as { as?: unknown } | null)?.as === 'author');
+
+/** The path of the page an op is about; null for one about something else. */
+const pageOf = (payload: unknown): string | null => {
+  const { page, id } = (payload ?? {}) as { page?: unknown; id?: unknown };
+  return typeof page === 'string' ? page : typeof id === 'string' ? id : null;
+};
 
 /** A server that does not serve this op: one from before Librarian-Moves-To-Server, one not set up for ops (503 tool_unavailable), or a channel it leaves to the device. */
 const notServed = (out: Exclude<OpResult, { ok: true }>) => out.code === 'unknown_op' || out.code === 'tool_unavailable' || (out.status === 404 && /^no route /.test(out.message ?? ''));
@@ -175,17 +189,21 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   async function send(r: Remote, op: Queued): Promise<boolean> {
     if (!op.sent) {
       const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
-      if (!out.ok && notServed(out)) {
-        // what it wrote here stands, and goes up as files
-        trace(`${op.channel} is not served by the server; what it wrote here goes up as files`);
+      // what it wrote here stands, and goes up as files
+      const letGo = (because: string): false => {
+        trace(`${op.channel} ${because}; what it wrote here goes up as files`);
         sync.unhold(op.touched);
         append({ done: op.id });
         return false;
-      }
+      };
+      if (!out.ok && notServed(out)) return letGo('is not served by the server');
       // an answer of { ok: false } did nothing on the server: a refusal by another name
       const failed = out.ok ? failedResult(out.result) : null;
       const why = !out.ok ? `${out.status} ${out.code}` : failed;
       if (!out.ok && WAIT_CODES.has(out.code)) throw new SyncOffline(`${op.channel}: ${why}, waiting to send again`);
+      if (why !== null && isWriters(op.channel, op.payload)) return letGo(`did not run on the server (${why})`);
+      // a stale page stays stale, and the writer's words on it would wait as long as the op does
+      if (why !== null && (failed ?? (out as { code?: string }).code) === 'stale' && sync.writtenSince(op.touched)) return letGo('is stale on the server, and the writer has written there since');
       if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
         const at = now();
         putOff(op, at);
@@ -240,7 +258,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // made before the first send, so a send whose answer is lost goes again under the same key
       const key = randomUUID();
       let sentAt: Map<string, string | null> | undefined;
-      if (r && q.length === 0) {
+      const writers = isWriters(channel, payload);
+      const unsent = () => sync.pending().includes(pageOf(payload) ?? '');
+      let mayHaveRun = false;
+      // the server has to have the words written on a page before an op on it
+      if (!writers && q.length === 0 && sync.status().online && unsent()) await sync.tick();
+      if (r && q.length === 0 && !(writers && (sync.status().online === false || unsent()))) {
         sentAt = sync.versions();
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
@@ -252,10 +275,13 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           if (notServed(out)) return local(payload);
           if (isFinal(out)) throw new OpRefused(channel, out);
           // any other refusal: queued as if offline, under the same key, since the send may have reached the server
+          mayHaveRun = out.code === 'internal';
         } catch (err) {
           if (!(err instanceof SyncOffline)) throw err;
+          mayHaveRun = !err.refused;
         }
       }
+      if (writers && !mayHaveRun) return sync.write([''], () => local(payload));
       const { out, touched, mixed } = await sync.writeHeld(() => local(payload), sentAt);
       if (mixed.length) {
         // its change travels inside those files instead of as an op
