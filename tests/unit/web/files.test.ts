@@ -3,6 +3,7 @@
 // makes is conditional on the version it names.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { blobId } from '../../../src/store/sync/blob.ts';
 import { createServerFiles } from '../../../src/web/files.ts';
 import { net, testServer } from './store-support.ts';
 
@@ -165,10 +166,14 @@ async function rebuildable(t: Parameters<typeof testServer>[0]) {
   const network = net();
   const fetcher: typeof fetch = async (input, init) => {
     if (String(input).includes('/v1/changes') && left-- <= 0) throw new TypeError('cut');
-    return network.fetch(String(input).replace(before.url, now.url), init);
+    const res = await network.fetch(String(input).replace(before.url, now.url), init);
+    if (String(input).includes('/v1/changes')) await hooks.answered();
+    return res;
   };
+  /** Runs when the server has answered a look, before the page has that answer. */
+  const hooks = { answered: async () => {} };
   const files = createServerFiles({ url: before.url, device: 'phone', fetch: fetcher, pageSize: 2 });
-  return { before, rebuilt, files, network, rebuild() { now = rebuilt; }, cutAfter(looks: number) { left = looks; }, mend() { left = Infinity; } };
+  return { hooks, before, rebuilt, files, network, rebuild() { now = rebuilt; }, cutAfter(looks: number) { left = looks; }, mend() { left = Infinity; } };
 }
 
 test('a look cut short while the server\'s index is being read again leaves the page every file it knew', async (t) => {
@@ -210,17 +215,17 @@ test('what a save was answered stands at once when the server has begun to count
 });
 
 test('a save that lands while the new index is being read is in it', async (t) => {
-  const { before, rebuilt, files, network, rebuild } = await rebuildable(t);
+  const { before, rebuilt, files, hooks, rebuild } = await rebuildable(t);
   for (const name of ['a', 'b', 'c', 'd']) { await before.put(`${name}.txt`, name); await rebuilt.put(`${name}.txt`, name); }
   await files.refresh();
   const at = files.version('a.txt');
   rebuild();
   let looks = 0;
-  // after the page of the new index that names a.txt has been read
-  network.before((_, path) => path === '/v1/changes' && ++looks === 3, async () => { assert.ok((await files.write('a.txt', enc('mine'), at)).ok); });
+  // no page of the new index is to come that would name the save
+  hooks.answered = async () => { if (++looks === 3) assert.ok((await files.write('a.txt', enc('mine'), at)).ok); };
   await files.refresh();
   assert.equal(looks, 3);
-  assert.equal(dec(await files.read('a.txt')), 'mine');
+  assert.equal(files.version('a.txt'), blobId(enc('mine')));
 });
 
 test('a long save has the time a slow line needs, and one that runs out of it is not the server gone', async (t) => {
