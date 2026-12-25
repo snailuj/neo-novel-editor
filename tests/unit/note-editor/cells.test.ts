@@ -2,6 +2,7 @@
 // cell's words in the note and no other byte, the note's selection and history stay the only
 // ones, and the cell on screen is never drawn again under the caret.
 
+import { undoDepth } from '@codemirror/commands';
 import { runScopeHandlers } from '@codemirror/view';
 import { afterEach, describe, expect, it, mock } from './kit.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
@@ -240,6 +241,125 @@ describe('moving between cells', () => {
     expect(document.activeElement).toBe(editor.view.contentDOM);
     type(editor, 'x');
     expect(editor.getDoc()).toBe(`<body>\n${TABLE}<p>x</p>\n</body>`);
+  });
+});
+
+// Rule: a table goes only with a selection over it. A key that deletes, pressed beside one, moves
+// the caret as the arrow does there, and takes with it no more than the empty paragraph it was in.
+describe('deleting beside a table', () => {
+  const [ONE, TWO] = ['<table><tr><td>one</td><td>two</td></tr></table>', '<table><tr><td>three</td><td>four</td></tr></table>'];
+  // no cell to put a caret in
+  const SHUT = '<table><caption>Shut</caption></table>';
+  // the note, a | where the caret is, the keys, what is left (nothing given: all of it) and where the caret goes
+  const CASES: [name: string, note: string, side: 'after' | 'before', to: string, left?: string][] = [
+    ['the text after it', `<p>a</p>\n${ONE}\n<p>|b</p>`, 'after', '0,1'],
+    ['the text before it', `<p>a|</p>\n${ONE}\n<p>b</p>`, 'before', '0,0'],
+    ['text in a format', `${ONE}\n<p><b>|b</b></p>`, 'after', '0,1'],
+    ['a heading after it', `${ONE}\n<h2>|b</h2>`, 'after', '0,1'],
+    ['a list after it', `${ONE}\n<ul><li>|b</li></ul>`, 'after', '0,1'],
+    ['the text after a table that is first', `${ONE}\n<p>|b</p>`, 'after', '0,1'],
+    ['the text before a table that is last', `<p>a|</p>\n${ONE}`, 'before', '0,0'],
+    ['the empty paragraph after it, with more text below', `${ONE}\n<p>|</p>\n<p>b</p>`, 'after', '0,1', `${ONE}\n<p>b</p>`],
+    ['the empty paragraph before it, with more text above', `<p>a</p>\n<p>|</p>\n${ONE}`, 'before', '0,0', `<p>a</p>\n${ONE}`],
+    ['the one empty paragraph after it', `<p>a</p>\n${ONE}\n<p>|</p>`, 'after', '0,1'],
+    ['the one empty paragraph before it', `<p>|</p>\n${ONE}\n<p>b</p>`, 'before', '0,0'],
+    ['its own end, with nothing below', `${ONE}|`, 'after', '0,1'],
+    ['its own start, with nothing above', `|${ONE}`, 'before', '0,0'],
+    ['the text after two in a row', `${ONE}\n${TWO}\n<p>|b</p>`, 'after', '1:0,1'],
+    ['the text before two in a row', `<p>a|</p>\n${ONE}\n${TWO}`, 'before', '0,0'],
+    ['the empty paragraph between two, for the first', `<p>a</p>\n${ONE}\n<p>|</p>\n${TWO}\n<p>b</p>`, 'after', '0,1', `<p>a</p>\n${ONE}\n${TWO}\n<p>b</p>`],
+    ['the empty paragraph between two, for the second', `<p>a</p>\n${ONE}\n<p>|</p>\n${TWO}\n<p>b</p>`, 'before', '1:0,0', `<p>a</p>\n${ONE}\n${TWO}\n<p>b</p>`],
+    ['the text after one that is not typed into', `<p>a</p>\n${SHUT}\n<p>|b</p>`, 'after', '<p>a</p>'],
+    ['the text before one that is not typed into', `<p>a|</p>\n${SHUT}\n<p>b</p>`, 'before', '<p>b</p>'],
+    ['the text after one that is not typed into and is first', `${SHUT}\n<p>|b</p>`, 'after', '<p>b</p>'],
+    ['the empty paragraph after one that is not typed into', `<p>a</p>\n${SHUT}\n<p>|</p>\n<p>b</p>`, 'after', '<p>a</p>', `<p>a</p>\n${SHUT}\n<p>b</p>`],
+  ];
+  const place = (editor: HtmlEditor): string => {
+    const cell = cellWithCaret(editor);
+    const table = cell && [...editor.view.dom.querySelectorAll('.hne-table table')].indexOf(cell.closest('table')!);
+    return `${table ? `${table}:` : ''}${where(editor)}`;
+  };
+  for (const [name, marked, side, to, left] of CASES) {
+    it(`keeps the table, from ${name}`, () => {
+      mock.method(console, 'warn', () => {});
+      const note = `<body>\n${marked}\n</body>\n`;
+      const [at, start] = [note.indexOf('|'), note.replace('|', '')];
+      const after = left === undefined ? start : `<body>\n${left}\n</body>\n`;
+      for (const [key, inputType] of side === 'after' ? [['Backspace', 'deleteContentBackward'], ['Backspace', 'deleteWordBackward']] : [['Delete', 'deleteContentForward'], ['Delete', 'deleteWordForward']]) {
+        const ctrlKey = inputType!.includes('Word');
+        const ways: [string, (editor: HtmlEditor) => void][] = [
+          [`${key}, Ctrl ${ctrlKey}`, (e) => press(e, key!, { ctrlKey })],
+          // a phone's keyboard, or a key the browser knows and the editor does not
+          [inputType!, (e) => { e.view.contentDOM.dispatchEvent(new InputEvent('beforeinput', { inputType: inputType!, bubbles: true, cancelable: true })); }],
+        ];
+        for (const [way, act] of ways) {
+          const editor = mount(start);
+          editor.focus();
+          select(editor, at);
+          expect(editor.view.state.selection.main.head).toBe(at);
+          act(editor);
+          expect([way, editor.getDoc(), place(editor)]).toEqual([way, after, to]);
+          editor.run('undo');
+          expect([way, editor.getDoc()]).toEqual([way, start]);
+          if (left !== undefined) expect(editor.view.state.selection.main.head).toBe(at);
+          editor.destroy();
+        }
+      }
+    });
+  }
+
+  it('still deletes what stands nearer, and what else there is to delete', () => {
+    for (const [marked, key, left] of [
+      [`${ONE}\n<hr>\n<p>|b</p>`, 'Backspace', `${ONE}\n<p>b</p>`],
+      [`<p>a|</p>\n<hr>\n${ONE}`, 'Delete', `<p>a</p>\n${ONE}`],
+      [`${ONE}\n<p>b|</p>`, 'Backspace', `${ONE}\n<p></p>`],
+      [`${ONE}\n<p>|b</p>`, 'Delete', `${ONE}\n<p></p>`],
+      [`<p>a</p>\n<p>|b</p>\n${ONE}`, 'Backspace', `<p>ab</p>\n${ONE}`],
+      [`${ONE}\n<p>a</p>\n<p>|b</p>`, 'Backspace', `${ONE}\n<p>ab</p>`],
+      [`<p>a|</p>\n<p>b</p>\n${ONE}`, 'Delete', `<p>ab</p>\n${ONE}`],
+    ] as const) {
+      const editor = mount(`<body>\n${marked.replace('|', '')}\n</body>`);
+      select(editor, marked.indexOf('|') + 7);
+      press(editor, key);
+      expect(editor.getDoc()).toBe(`<body>\n${left}\n</body>`);
+    }
+  });
+
+  it('removes a selected table with either key, and one undo brings it back', () => {
+    const start = `<body>\n<p>a</p>\n${ONE}\n<p>b</p>\n</body>`;
+    const [from, to] = [start.indexOf('<table'), start.indexOf('\n<p>b')];
+    for (const key of ['Backspace', 'Delete']) {
+      for (const [anchor, head, left] of [[from, to, '<p>a</p>\n\n<p>b</p>'], [to, from, '<p>a</p>\n\n<p>b</p>'], [to + 4, from - 5, '<p>ab</p>']] as const) {
+        const editor = mount(start);
+        select(editor, anchor, head);
+        press(editor, key);
+        expect([key, anchor, editor.getDoc()]).toEqual([key, anchor, `<body>\n${left}\n</body>`]);
+        editor.run('undo');
+        expect(editor.getDoc()).toBe(start);
+        expect(undoDepth(editor.view.state)).toBe(0);
+      }
+    }
+  });
+
+  it('does nothing in a cell that is only read, with a table on either side', () => {
+    const start = `<body>\n${ONE}\n<table><tr><td><ul><li>x</li></ul></td></tr></table>\n${TWO}\n</body>`;
+    for (const key of ['Backspace', 'Delete']) {
+      const editor = mount(start);
+      enter(editor, 0, 0, 1);
+      cellWithCaret(editor)!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      expect([key, place(editor), editor.getDoc()]).toEqual([key, '1:0,0', start]);
+    }
+  });
+
+  it('goes into the table by an arrow from an empty paragraph too', () => {
+    const start = `<body>\n<p>a</p>\n${ONE}\n<p></p>\n${TWO}\n<p>b</p>\n</body>`;
+    for (const [name, to] of [['ArrowLeft', '0,1'], ['ArrowRight', '1:0,0']]) {
+      const editor = mount(start);
+      editor.focus();
+      select(editor, start.indexOf('<p></p>') + 3);
+      press(editor, name!);
+      expect([name, place(editor), editor.getDoc()]).toEqual([name, to, start]);
+    }
   });
 });
 

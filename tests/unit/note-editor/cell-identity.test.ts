@@ -1,6 +1,7 @@
 // Rule: whatever another hand does to a note's tables, the caret is in the very cell it was
 // in, or in no cell, and the next letter goes where the caret is; and an undo or redo changes
-// the cell its edit was made in, or no cell; and what the editor holds of the note is what a
+// the cell its edit was made in, or no cell; and a table goes only with a selection over it, or by
+// another hand; and what the editor holds of the note is what a
 // fresh read of its text gives, after every step. Which cell is which is kept here, by a number no
 // word of the note tells, because rows, tables and whole columns of words repeat.
 
@@ -108,7 +109,7 @@ function cellsAt(doc: string): { from: number; words: string }[] {
   return out;
 }
 
-interface Tally { stayed: Set<string>; left: Set<string>; steps: number; kept: number; lost: number; undone: number; cut: number; back: number; refused: number; oneColumn: number; bare: number; alike: number }
+interface Tally { stayed: Set<string>; left: Set<string>; steps: number; kept: number; lost: number; undone: number; cut: number; beside: number; back: number; refused: number; oneColumn: number; bare: number; alike: number }
 
 /** What one event of the history did. */
 interface Done {
@@ -185,7 +186,9 @@ class Trial {
   type(act: () => void): void {
     const at = this.caret();
     const before = undoDepth(this.editor.view.state);
+    const { empty } = this.editor.view.state.selection.main;
     const { changed, out, came } = this.change(act);
+    if (empty) expect(out, 'a table went with no selection over it').toEqual([]);
     expect(changed.filter((id) => id !== at), 'typing changed another cell than the caret\'s').toEqual([]);
     expect(came, 'typing made a cell').toEqual([]);
     if (at !== null) expect(out, 'typing in a cell took one out').toEqual([]);
@@ -208,10 +211,25 @@ class Trial {
   letter(): void {
     const at = this.caret();
     const doc = this.editor.getDoc();
-    const { empty } = this.editor.view.state.selection.main;
+    const { empty, head } = this.editor.view.state.selection.main;
     this.type(() => type(at === null ? this.editor : inCell(this.editor), 'x'));
-    if (empty) expect(this.editor.getDoc()).toHaveLength(doc.length + 1);
+    if (empty) this.wentInAt(head, doc, at !== null);
     if (at !== null) expect(this.caret()).toBe(at);
+  }
+
+  /**
+   * The letter is all that went in, and it is where the caret was. Between two blocks there is no
+   * line: there it goes to the end of the text on one side, or in a paragraph of its own where
+   * both sides are tables or an end of the note.
+   */
+  private wentInAt(head: number, doc: string, inside: boolean): void {
+    const now = this.editor.getDoc();
+    const alone = now.split('<p>').length > doc.split('<p>').length;
+    const at = this.editor.view.state.selection.main.head - (alone ? '<p>x' : 'x').length;
+    expect(now, 'more or less than the letter went in').toBe(`${doc.slice(0, at)}${alone ? '<p>x</p>' : 'x'}${doc.slice(at)}`);
+    if (inside || /<p>[^<]*$/.test(doc.slice(0, head))) expect([alone, at], 'the letter is not where the caret was').toEqual([false, head]);
+    else if (alone) expect(`${doc.slice(0, at)}|${doc.slice(at)}`, 'a paragraph too many').toMatch(/(?:<\/table>|<body>)\s*\|\s*(?:<table>|<\/body>)/);
+    else expect(doc.slice(Math.min(at, head), Math.max(at, head)), 'the letter went past something').toMatch(/^(?:<\/?p>|\s)*$/);
   }
 
   enter(): void {
@@ -226,6 +244,30 @@ class Trial {
     const small = inCell(this.editor);
     select(small, 0, small.view.state.doc.length);
     this.type(() => press(small, 'Backspace'));
+  }
+
+  /** The writer presses a key that deletes, once or twice, in the text next to a table, at times in an empty line put there first. */
+  eraseBeside(): void {
+    const back = this.rng.next() < 0.5;
+    const doc = this.editor.getDoc();
+    const spots = [...doc.matchAll(back ? /<\/table>\n<p>/g : /<\/p>\n<table>/g)];
+    if (!spots.length) return;
+    const spot = this.rng.pick(spots);
+    const table = tablesIn(this.note)[doc.slice(0, spot.index + 1).split('<table>').length - (back ? 2 : 1)]!;
+    const to = cellsIn([table]).at(back ? -1 : 0)!.id;
+    const paragraphs = this.note.filter((b) => !isTable(b)).length;
+    select(this.editor, back ? spot.index + spot[0].length : spot.index);
+    const blank = this.rng.next() < 0.4;
+    if (blank) {
+      this.type(() => press(this.editor, 'Enter'));
+      if (back) press(this.editor, 'ArrowLeft');
+    }
+    const { length } = this.editor.getDoc();
+    this.type(() => press(this.editor, back ? 'Backspace' : 'Delete', { ctrlKey: this.rng.next() < 0.3 }));
+    expect(this.caret(), 'the caret is not in the cell next to it').toBe(to);
+    expect(this.note.filter((b) => !isTable(b)).length <= paragraphs, 'an empty line stayed, or one with words went').toBe(true);
+    if (!blank && !doc.includes('<p></p>')) expect(this.editor.getDoc()).toHaveLength(length);
+    this.tally.beside++;
   }
 
   /** The writer deletes a selection from the text above a table to the text below it. */
@@ -364,6 +406,7 @@ const STEP: [weight: number, act: (trial: Trial) => void][] = [
   [6, (t) => t.outside(false)],
   [2, (t) => t.outside(true)],
   [1, (t) => t.cutOver()],
+  [2, (t) => t.eraseBeside()],
   [1, (t) => t.cutHtml('row')],
   [0.5, (t) => t.cutHtml('table')],
 ];
@@ -391,7 +434,7 @@ function run(seed: number, tally: Tally): void {
 describe('which cell the caret and the undo history are in', () => {
   it('is known for certain, or it is none, whatever another hand does to the tables', () => {
     mock.method(console, 'warn', () => {});
-    const tally: Tally = { stayed: new Set(), left: new Set(), steps: 0, kept: 0, lost: 0, undone: 0, cut: 0, back: 0, refused: 0, oneColumn: 0, bare: 0, alike: 0 };
+    const tally: Tally = { stayed: new Set(), left: new Set(), steps: 0, kept: 0, lost: 0, undone: 0, cut: 0, beside: 0, back: 0, refused: 0, oneColumn: 0, bare: 0, alike: 0 };
     for (let i = 0; i < SEEDS; i++) run(BASE_SEED + i * 7919, tally);
     const { stayed, left, ...counts } = tally;
     console.log(`${SEEDS} seeds: ${JSON.stringify(counts)}`);

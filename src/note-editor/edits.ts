@@ -361,6 +361,10 @@ function demote(model: Model, run: Run): Edit | null {
 
 const isSpare = (model: Model, run: Run): boolean => run.block.tag === "p" && isBlank(model, run);
 
+/** Takes out the empty paragraph the cursor leaves for another place in the note. */
+export const dropSpare = (model: Model, run: Run, landing: number): Edit | null =>
+  isSpare(model, run) ? removeBlock(model, run.block, landing) : null;
+
 function joinBack(model: Model, run: Run): Edit {
   const prev = runBefore(model, run.from - 1);
   const next = runAfter(model, run.to + 1);
