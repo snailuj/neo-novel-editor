@@ -216,3 +216,54 @@ test('the Back button goes from the book to the shelf without leaving the page',
   await expect.poll(() => chaptersWith('Back from here.').length).toBe(1);
   expect(errors).toEqual([]);
 });
+
+/** What the app has told the writer in its passing notices, from now on. */
+const toasts = (page) => page.evaluate(() => {
+  window.told = [];
+  const hint = document.getElementById('hint');
+  new MutationObserver(() => { if (!hint.hidden) window.told.push(hint.textContent); }).observe(hint, { childList: true, subtree: true, attributes: true });
+});
+const told = (page) => page.evaluate(() => window.told.filter((words) => /not saved|not be saved/.test(words)));
+
+test('going back to the shelf while a save is slow says nothing, soon after typing or a second after', async () => {
+  const { context, page, errors } = await phone();
+  const id = await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('Across the sound.');
+  await expect.poll(() => chaptersWith('Across the sound.').length).toBe(1);
+  await context.route('**/v1/files/**', async (route) => {
+    if (route.request().method() === 'PUT') await new Promise((resolve) => { setTimeout(resolve, 1500); });
+    await route.continue();
+  });
+  await toasts(page);
+  for (const [words, wait] of [['Typed and left at once.', 0], ['Typed and left a second on.', 1100]]) {
+    await type(page, words);
+    await page.waitForTimeout(wait);
+    await page.locator('#back-to-shelf').tap();
+    await expect(page.locator('#bookshelf-view')).toBeVisible();
+    expect(chaptersWith(words), 'the save had not landed when the book was left').toEqual([]);
+    expect(await told(page), words).toEqual([]);
+    await expect.poll(() => chaptersWith(words).length).toBe(1);
+    await openBook(page, id);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('with the server gone a refused save raises no notice over the line, and leaving the book says where the words are', async () => {
+  const { context, page } = await phone();
+  await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('Ashore.');
+  await expect.poll(() => chaptersWith('Ashore.').length).toBe(1);
+  await context.route('**/v1/**', (route) => route.abort('connectionrefused'));
+  await toasts(page);
+  const refused = page.waitForEvent('console', (m) => m.text().startsWith('save: refused'));
+  await type(page, 'Nobody to hear this yet.');
+  await refused;
+  await expect(page.locator('#web-net')).toContainText('Not connected.');
+  expect(await told(page)).toEqual([]);
+  await page.locator('#back-to-shelf').tap();
+  await expect(page.locator('#bookshelf-view')).toBeVisible();
+  await expect.poll(() => told(page)).toHaveLength(1);
+  expect((await told(page))[0]).toContain('this browser');
+});

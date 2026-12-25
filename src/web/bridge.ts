@@ -91,7 +91,8 @@ async function readLibrary(): Promise<unknown> {
   return library;
 }
 
-Object.assign(win.neo, store, extras, { readLibrary });
+// tellsUnsent: the line at the top says where unsent words are, so the app raises no notice of its own
+Object.assign(win.neo, store, extras, { readLibrary, tellsUnsent: true });
 
 function send(): void {
   writes.resend().catch((err) => console.error('waiting words were not sent', err));
