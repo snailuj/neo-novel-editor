@@ -1,5 +1,10 @@
 // The list mode (--folders): the server serves the clone's top, but only the names listed.
 // Everything else there (_meta/, .github/, a stray file) is never read, written or committed.
+import { lstat, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { ApiError } from './errors.ts';
+import { checkPath } from './paths.ts';
+import type { Disk, Tree } from './tree.ts';
 
 export interface Folders {
   /** Whether a path is one the server may touch: below a listed folder, or a listed file. Exact case. */
@@ -26,5 +31,69 @@ export function listFolders(entries: readonly string[]): Folders {
       return (folders.has(top) || top.startsWith(BOOK)) && p.length > slash + 1;
     },
     names: () => [...names],
+  };
+}
+
+/**
+ * Whether what exists of `p` under `root` goes through a link or a junction, or is one: a
+ * name that is listed could then lead to one that is not.
+ */
+async function throughLink(root: string, p: string): Promise<boolean> {
+  let at = root;
+  for (const segment of p.split('/')) {
+    at = path.join(at, segment);
+    try {
+      if ((await lstat(at)).isSymbolicLink()) return true;
+    } catch (e) {
+      const { code } = e as NodeJS.ErrnoException;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+      throw e;
+    }
+  }
+  return false;
+}
+
+/** The disk as the tree's rescan sees it: nothing reached by a link is a file, so it is never hashed and is told as gone. */
+export function noLinks(root: string): Disk {
+  return {
+    async stat(file) {
+      if (await throughLink(root, path.relative(root, file).split(path.sep).join('/'))) return { isFile: () => false };
+      return stat(file);
+    },
+    readdir: (dir) => readdir(dir),
+  };
+}
+
+/** `tree`, whose library is `root`, refusing every path the list does not serve before the tree sees it. */
+export function serveOnly(tree: Tree, folders: Folders, root: string): Tree {
+  async function refuseUnserved(...paths: string[]): Promise<void> {
+    for (const p of paths) {
+      // first, as the tree would: `inbox/../_meta` begins with a listed name
+      checkPath(p);
+      if (!folders.serves(p) || await throughLink(root, p)) throw new ApiError('not_served', 403, `not served: ${p}`, { path: p });
+    }
+  }
+  const served = (paths: readonly string[]) => paths.filter((p) => folders.serves(p));
+  return {
+    ...tree,
+    async read(p) {
+      await refuseUnserved(p);
+      return tree.read(p);
+    },
+    async put(p, bytes, pre) {
+      await refuseUnserved(p);
+      return tree.put(p, bytes, pre);
+    },
+    async remove(p, ifMatch, device) {
+      await refuseUnserved(p);
+      return tree.remove(p, ifMatch, device);
+    },
+    async move(from, to, ifMatch, device) {
+      await refuseUnserved(from, to);
+      return tree.move(from, to, ifMatch, device);
+    },
+    version: (p) => (folders.serves(p) ? tree.version(p) : null),
+    exclusive: (job) => tree.exclusive((held) => job({ rescan: (paths) => held.rescan(served(paths)) })),
+    rescan: (paths) => tree.rescan(served(paths)),
   };
 }

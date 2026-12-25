@@ -2,13 +2,15 @@
 // listed, and the app's own names, and nothing else, by exact name; a path that goes through
 // a link is refused, since it could lead anywhere; and a refusal leaves the disk as it was.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { listFolders } from '../../../server/folders.ts';
+import { listFolders, noLinks, serveOnly } from '../../../server/folders.ts';
+import { createServer } from '../../../server/http.ts';
 import { openTree } from '../../../server/tree.ts';
 import { captureLog, openTestTree, type Hoard } from './hoard.ts';
-import { LIST, seedVault, vault, write } from './vault.ts';
+import { clientFor } from './support.ts';
+import { LIST, seedVault, UNSERVED, vault, write } from './vault.ts';
 
 test('a list serves what is below its folders, its files by exact name, and the app\'s own names', () => {
   const folders = listFolders(LIST);
@@ -125,4 +127,115 @@ test('another library folder is another index', async (t) => {
   const moved = await opened({ ...h, library: 'shelf' }, null);
   assert.notEqual(moved.epoch, first.epoch);
   assert.deepEqual([moved.paths, moved.gone], [['c.html'], []]);
+});
+
+/** Everything in the clone but git's own, so a test can say the disk is as it was. */
+function onDisk(top: string, rel = ''): Record<string, string> {
+  return Object.assign({}, ...readdirSync(path.join(top, rel), { withFileTypes: true }).filter((e) => e.name !== '.git').map((e) => {
+    const p = rel === '' ? e.name : `${rel}/${e.name}`;
+    if (e.isSymbolicLink()) return { [p]: `-> ${readlinkSync(path.join(top, p))}` };
+    return e.isDirectory() ? { [`${p}/`]: '', ...onDisk(top, p) } : { [p]: readFileSync(path.join(top, p), 'utf8') };
+  }));
+}
+
+/** A served tree as the server opens it, behind its HTTP API. */
+async function serving(t: Parameters<typeof vault>[0], h: Hoard) {
+  const folders = listFolders(LIST);
+  const inner = await openTree({ repo: h.repo, library: '', state: h.state, log: captureLog().log, folders, disk: noLinks(h.repo) });
+  const tree = serveOnly(inner, folders, h.repo);
+  const server = createServer(tree, { log: () => {} });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tree.close(); });
+  return { tree, client: clientFor(server) };
+}
+
+/** Links out of the served names: folders into _meta, a listed folder that is one, and one that leads nowhere. */
+function links(top: string): void {
+  symlinkSync(path.join(top, '_meta'), path.join(top, 'inbox', 'link'), 'junction');
+  symlinkSync(path.join(top, '_meta'), path.join(top, 'writing'), 'junction');
+  symlinkSync(path.join(top, 'gone'), path.join(top, 'inbox', 'dangling'), 'junction');
+}
+
+const REFUSED_PATHS = [
+  ...Object.keys(UNSERVED), '_meta/new.py', 'new.txt', 'wiki/a.html',
+  'Inbox/a.html', 'INBOX/a.html', '_META/tool.py',
+  'inbox/link', 'inbox/link/tool.py', 'inbox/link/new.py', 'writing/tool.py', 'inbox/dangling', 'inbox/dangling/new.html',
+];
+
+test('every read, write, delete and move of a path that is not served is refused, and the disk is left as it was', async (t) => {
+  const h = vault(t);
+  links(h.repo);
+  const { tree, client } = await serving(t, h);
+  const before = onDisk(h.repo);
+  const held = (await client.get('inbox/a.html')).headers.etag as string;
+  const version = held.replaceAll('"', '');
+  for (const p of REFUSED_PATHS) {
+    const tries = {
+      get: await client.get(p),
+      create: await client.put(p, 'words', { 'If-None-Match': '*' }),
+      update: await client.put(p, 'words', { 'If-Match': held }),
+      delete: await client.del(p, version),
+      from: await client.move(p, 'inbox/stolen.html', version),
+      to: await client.move('inbox/a.html', p, version),
+    };
+    for (const [what, reply] of Object.entries(tries)) {
+      assert.deepEqual([reply.status, reply.json?.code], [403, 'not_served'], `${what} ${p}`);
+      assert.ok(reply.json.message.includes(p), `${what} ${p}: ${reply.json.message}`);
+    }
+  }
+  assert.deepEqual(onDisk(h.repo), before);
+  const named = tree.changes(0, 500).changes.map((c) => c.path);
+  assert.deepEqual(named.filter((p) => REFUSED_PATHS.includes(p)), []);
+});
+
+test('the same requests are accepted for served paths, folders that are not there yet included', async (t) => {
+  const h = vault(t);
+  links(h.repo);
+  const { client } = await serving(t, h);
+  for (const p of ['inbox/new.html', 'inbox/deep/er/new.html', 'projects/first.html']) {
+    const made = await client.put(p, 'words', { 'If-None-Match': '*' });
+    assert.equal(made.status, 200, p);
+    assert.equal((await client.get(p)).body.toString(), 'words', p);
+    const changed = await client.put(p, 'more words', { 'If-Match': `"${made.json.version}"` });
+    assert.equal(changed.status, 200, p);
+    const moved = await client.move(p, 'lore/moved.html', changed.json.version);
+    assert.equal(moved.status, 200, p);
+    assert.equal(existsSync(path.join(h.repo, p)), false, p);
+    assert.equal((await client.del('lore/moved.html', moved.json.version)).status, 200, p);
+  }
+});
+
+test('a file that turns into a link is told to devices as gone, and no rescan reads through a link or an unserved name', async (t) => {
+  const h = vault(t);
+  links(h.repo);
+  const { tree } = await serving(t, h);
+  const seq = tree.currentSeq();
+  rmSync(path.join(h.repo, 'inbox/a.html'));
+  symlinkSync(path.join(h.repo, '_meta'), path.join(h.repo, 'inbox/a.html'), 'junction');
+  write(h.repo, 'lore/new.html', 'new');
+  const paths = ['inbox/a.html', 'inbox/link/tool.py', 'writing/tool.py', '_meta/tool.py', 'secret.txt', 'lore/new.html'];
+  assert.equal(await tree.exclusive((held) => held.rescan(paths)), 2);
+  assert.equal(await tree.rescan(paths), 0);
+  assert.deepEqual(tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null]), [['inbox/a.html', true], ['lore/new.html', false]]);
+  assert.deepEqual(['_meta/tool.py', 'secret.txt', 'inbox/link/tool.py'].map((p) => tree.version(p)), [null, null, null]);
+  assert.ok(tree.version('lore/b.html'));
+});
+
+test('a file that is a link to one outside the list is neither listed nor read', { skip: process.platform === 'win32' }, async (t) => {
+  const h = vault(t);
+  symlinkSync(path.join(h.repo, 'secret.txt'), path.join(h.repo, 'inbox/alias.html'));
+  const { tree, client } = await serving(t, h);
+  assert.equal(await tree.rescan(['inbox/alias.html']), 0);
+  assert.equal(tree.version('inbox/alias.html'), null);
+  assert.equal((await client.get('inbox/alias.html')).status, 403);
+});
+
+test('the wrapper answers for the version of no unserved path, whatever the index behind it holds', async (t) => {
+  const h = vault(t);
+  // a tree of everything, so the index behind the wrapper does hold the unserved files
+  write(h.repo, 'library/secret.txt', 'secret');
+  const inner = await openTestTree({ ...h, library: 'library' });
+  t.after(() => inner.tree.close());
+  assert.ok(inner.tree.version('secret.txt'), 'the baseline holds it');
+  assert.equal(serveOnly(inner.tree, listFolders(LIST), path.join(h.repo, 'library')).version('secret.txt'), null);
 });
