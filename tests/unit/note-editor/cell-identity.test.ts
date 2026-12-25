@@ -170,6 +170,9 @@ interface Done {
   stood?: boolean;
 }
 
+/** How often the editor said that it refused an edit. */
+let refusals = 0;
+
 class Trial {
   note: Block[];
   readonly editor: HtmlEditor;
@@ -398,6 +401,7 @@ class Trial {
     const caret = () => [this.editor.view.state.selection.main.head, live ? this.caret() : null];
     const [before, at] = [this.editor.getDoc(), caret()];
     const event = from.at(-1);
+    const refusedBefore = refusals;
     const { changed, out, came } = this.change(() => { this.editor.run(command); });
     if (!event) return expect(this.editor.getDoc()).toBe(before);
     from.length = depth()[0]!;
@@ -409,7 +413,7 @@ class Trial {
     this.over ||= came.length > 0 && changed.length > 0;
     if (this.over) return;
     if (event.stood) expect(this.editor.getDoc(), `${command} wrote what was never taken out`).toBe(before);
-    event.stood = this.editor.getDoc() === before && !cells.has(null);
+    event.stood = refusals > refusedBefore;
     expect(changed.filter((id) => !cells.has(id)), `${command} changed a cell its edit was not made in`).toEqual([]);
     if (cells.has(null) && this.done.length) this.done.at(-1)!.astray = true;
     if (out.length || came.length) return this.brought(event, out, came);
@@ -558,7 +562,7 @@ function run(seed: number, tally: Tally): void {
 
 describe('which cell the caret and the undo history are in', () => {
   it('is known for certain, or it is none, whatever another hand does to the tables', () => {
-    mock.method(console, 'warn', () => {});
+    mock.method(console, 'warn', () => { refusals++; });
     const tally: Tally = { stayed: new Set(), left: new Set(), steps: 0, kept: 0, lost: 0, undone: 0, cut: 0, beside: 0, back: 0, refused: 0, oneColumn: 0, bare: 0, alike: 0 };
     for (let i = 0; i < SEEDS; i++) run(BASE_SEED + i * 7919, tally);
     const { stayed, left, ...counts } = tally;
