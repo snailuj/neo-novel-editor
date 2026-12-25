@@ -402,13 +402,13 @@ test('a word in a link that a phone keyboard composes over keeps its bold, and l
   const line = (last) => `By <a href="Harbour.html">old <strong>Qu<em>ay</em></strong></a> and [[Tar]]<strong>${last}</strong> now`;
   await withLine(line('red'), async ({ page, library }) => {
     await caretAt(page, 'By old Quay and Tarred'.length);
-    await composeThrough(page, ['r', 'rod'], [19, 22]);
-    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('rod')));
+    await composeThrough(page, ['z', 'zed'], [19, 22]);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('zed')));
     await caretAt(page, 'By old Quay'.length);
     await composeThrough(page, ['Quay'], [7, 11]);
     await page.keyboard.press('Control+End');
     await page.keyboard.type('!');
-    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line('rod')}!`));
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line('zed')}!`));
   });
 });
 
