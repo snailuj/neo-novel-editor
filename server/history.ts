@@ -40,8 +40,8 @@ export interface HistoryOptions {
   log: Log;
   /** The tree's exclusive: runs a job with every write and read held. */
   exclusive<T>(job: () => Promise<T>): Promise<T>;
-  /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
-  version?: (p: string) => string | null;
+  /** The tree's standing: an edit's commit holds only those of its writes that nothing has changed since. */
+  standing?: (writes: Iterable<readonly [string, string | null]>) => Promise<string[]>;
   /** Writes a page through the tree, for a job that holds it. */
   write(p: string, text: string, device: string): Promise<void>;
   /** Hoard's own commit check, asked of each librarian commit. */
@@ -459,10 +459,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     };
     const letGo = (of: readonly string[]) => claims.drop(of.flatMap((p) => claimed.get(p) ?? []));
     const commitEdit = () => options.exclusive(async () => {
-      const current = options.version ?? (() => undefined);
-      const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
+      const standing = await options.standing?.([...writes].filter(([p]) => paths.includes(p))) ?? [];
       const dropped = paths.filter((p) => !standing.includes(p));
-      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or a device wrote over, wait for the author\'s next commit', { paths: dropped });
+      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or something else wrote over, wait for the author\'s next commit', { paths: dropped });
       if (!standing.length) return null;
       try {
         const sha = await commit(second, { who: as, paths: standing, device });

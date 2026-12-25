@@ -64,6 +64,8 @@ export interface Tree {
   version(p: string): string | null;
   /** The version `bytes` would have, without storing them. */
   hash(bytes: Buffer): Promise<string>;
+  /** Those of `writes` (each path and the version its writer left) that the disk still holds; a change the server did not make is raised. */
+  standing(writes: Iterable<readonly [string, string | null]>): Promise<string[]>;
   /** `Held.rescan` for a caller that holds nothing: it waits its turn like a write. */
   rescan(paths: readonly string[]): Promise<number>;
   /** The paths whose file on disk is not what the index holds: changed, made or gone. It waits for nothing and raises nothing, so `rescan` looks at them again. */
@@ -558,6 +560,14 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
+
+    standing(writes) {
+      const all = [...writes];
+      return enqueue([], async () => {
+        await catchUp(all.map(([p]) => p));
+        return all.filter(([p, version]) => (index.get(p)?.version ?? null) === version).map(([p]) => p);
+      });
+    },
 
     differing,
 
