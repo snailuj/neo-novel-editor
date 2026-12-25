@@ -27,12 +27,23 @@ export function merge(base: string, mine: string, theirs: string): string | null
   return base.slice(0, first.from) + first.insert + base.slice(first.to, second.from) + second.insert + base.slice(second.to);
 }
 
+/** The change from `base` to `sent`: in the file, out of it, or not to be told from what the file has. */
+export type Standing = 'in' | 'out' | 'unsure';
+
 /**
- * Whether `file` has the change from `base` to `sent`, whatever else changed in it since: each
- * line the change added is there, and each it took out is not. False when that cannot be told,
- * as when the same line was changed again.
+ * What became of a save that was sent and never answered, whatever else changed in the file
+ * since. In: the lines it changed read as it left them, or the words it added are there beside
+ * the word they were typed after or before. Out: those lines read as they did before it, and
+ * none of its words have turned up elsewhere.
  */
-export function holds(base: string, sent: string, file: string): boolean {
+export function standing(base: string, sent: string, file: string): Standing {
+  const words = wordsAdded(base, sent);
+  if (!words || linesHold(base, sent, file) || wordsHold(words, file)) return 'in';
+  return linesHold(sent, base, file) && !partsHold(words, file) ? 'out' : 'unsure';
+}
+
+/** Whether each line the change added is in `file`, and each it took out is not. */
+function linesHold(base: string, sent: string, file: string): boolean {
   if (file === sent) return true;
   const was = countLines(base);
   const put = countLines(sent);
@@ -42,9 +53,84 @@ export function holds(base: string, sent: string, file: string): boolean {
   return changed.length > 0 && changed.every((line) => (count(put, line) > count(was, line) ? count(now, line) >= count(put, line) : count(now, line) <= count(put, line)));
 }
 
+const splitLines = (html: string) => html.split(/\n|(?<=<\/(?:p|li|h[1-6])>)/).filter((line) => line.trim());
+
 /** How often each line stands in a note, blank ones aside. A paragraph is a line though nothing breaks after it. */
 function countLines(html: string): Map<string, number> {
   const lines = new Map<string, number>();
-  for (const line of html.split(/\n|(?<=<\/(?:p|li|h[1-6])>)/)) if (line.trim()) lines.set(line, (lines.get(line) ?? 0) + 1);
+  for (const line of splitLines(html)) lines.set(line, (lines.get(line) ?? 0) + 1);
   return lines;
+}
+
+/** The lines of `now` that `was` has fewer of. */
+export function linesAdded(was: string, now: string): string[] {
+  const had = countLines(was);
+  return splitLines(now).filter((line) => {
+    const left = had.get(line) ?? 0;
+    had.set(line, left - 1);
+    return left < 1;
+  });
+}
+
+// ---- the words a change added -----------------------------------------------------------
+interface Words { base: string[]; sent: string[]; added: string[]; before: string | undefined; after: string | undefined }
+
+/** A note's words and tags, in order: space between them is not a change of words. */
+const split = (html: string) => html.match(/<[^>]*>|[^\s<]+/g) ?? [];
+const isWord = (part: string | undefined) => part !== undefined && !part.startsWith('<');
+
+/** The one run of words where the texts differ, with the word or tag on each side; null when only space does. */
+function wordsAdded(baseHtml: string, sentHtml: string): Words | null {
+  const base = split(baseHtml);
+  const sent = split(sentHtml);
+  const most = Math.min(base.length, sent.length);
+  let from = 0;
+  while (from < most && base[from] === sent[from]) from++;
+  if (from === base.length && from === sent.length) return null;
+  let tail = 0;
+  while (tail < most - from && base[base.length - 1 - tail] === sent[sent.length - 1 - tail]) tail++;
+  const to = sent.length - tail;
+  return { base, sent, added: sent.slice(from, to), before: sent[from - 1], after: sent[to] };
+}
+
+/** How often a run of words stands in a text. */
+function countRun(text: readonly string[], run: readonly string[]): number {
+  let n = 0;
+  for (let i = 0; i + run.length <= text.length; i++) if (run.every((part, k) => text[i + k] === part)) n++;
+  return n;
+}
+
+function wordsHold({ base, sent, added, before, after }: Words, fileHtml: string): boolean {
+  if (!added.some(isWord)) return false;
+  const file = split(fileHtml);
+  const runs = [isWord(before) ? [before!, ...added] : null, isWord(after) ? [...added, after!] : null];
+  return runs.some((run) => run && countRun(sent, run) > countRun(base, run) && countRun(file, run) >= countRun(sent, run));
+}
+
+/** Whether two words together of those added, or the only one, are in the file more often than before. */
+function partsHold({ base, added }: Words, fileHtml: string): boolean {
+  const file = split(fileHtml);
+  const pairs = added.slice(1).map((word, i) => [added[i]!, word]).filter((pair) => pair.every(isWord));
+  const runs = pairs.length ? pairs : added.filter(isWord).map((word) => [word]);
+  return runs.some((run) => countRun(file, run) > countRun(base, run));
+}
+
+/** Words kept for a note as NEO closed: typed from `base`, and of them `sent` was sent to be saved with no answer. */
+export interface Unanswered { base: string; sent: string; typed: string }
+
+/** The text to show for a note. `ask`: it puts back words that had gone, so the writer is to say so. `beside`: lines typed that it may lack. */
+export interface PickedUp { text: string; ask: boolean; beside: string[] }
+
+/**
+ * A note's kept words brought to what its file reads now. Words the file has are not added again,
+ * and nothing written elsewhere is taken out; where that cannot be had, the file's text stands
+ * and the lines typed go beside it.
+ */
+export function pickUp({ base, sent, typed }: Unanswered, file: string): PickedUp {
+  const where = standing(base, sent, file);
+  const from = where === 'in' ? sent : base;
+  if (typed === file || typed === from) return { text: file, ask: false, beside: [] };
+  const both = where === 'unsure' ? null : merge(from, typed, file);
+  if (both === null) return { text: file, ask: false, beside: linesAdded(from, typed) };
+  return { text: both, ask: where === 'out', beside: [] };
 }
