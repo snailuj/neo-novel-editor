@@ -18,7 +18,8 @@ export const LIBRARIAN = { name: 'Shelf Hand', email: 'shelf@example.invalid' } 
 
 export const NEW = { ifNoneMatch: '*' } as const;
 
-export const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
+/** The test's own git, which takes paths as long as the server's does: a setting of its own, since one in the shared config would hide that the server set none. */
+export const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'core.longpaths=true', ...args], { cwd, encoding: 'utf8' });
 
 export async function openWithHistory(t: Cleanup, hoard: Hoard, extra: Partial<LibraryOptions> = {}): Promise<OpenLibrary & { time: ReturnType<typeof fakeClock>; lines: LogLine[] }> {
   const time = fakeClock();

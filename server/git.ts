@@ -3,7 +3,7 @@
 // `--no-filters`: `.gitattributes` and `core.autocrlf` must never change a version.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { GitError } from './history/runner.ts';
+import { GitError, LONG_PATHS } from './history/runner.ts';
 
 export { GitError };
 
@@ -11,7 +11,7 @@ interface Done { stdout: string; stderr: string; code: number | null }
 
 function run(cwd: string, args: readonly string[], input?: Buffer | string, timeoutMs = 120_000): Promise<Done> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, {
+    const child = spawn('git', [...LONG_PATHS, ...args], {
       cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     });

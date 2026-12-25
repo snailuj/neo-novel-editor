@@ -429,6 +429,24 @@ test('while a person\'s stopped rebase holds the library, a rebase check that fa
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
 
+test('every git the server starts may write paths longer than Windows takes by default, since the folder the clone is in can be deep already', async (t) => {
+  const h = syncHoard(t);
+  const started: string[][] = [];
+  for (const way of ['execFile', 'spawn'] as const) {
+    const real = childProcess[way] as (...args: unknown[]) => unknown;
+    t.mock.method(childProcess, way, (command: string, args: string[], ...rest: unknown[]) => { if (command === 'git') started.push([way, ...args]); return real(command, args, ...rest); });
+  }
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const l = await openWithHistory(t, h, SYNC);
+  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+  pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  for (const word of ['hash-object', 'add', 'commit', 'fetch', 'merge', 'push']) assert.ok(started.some((args) => args.includes(word)), `the baseline: ${word} was run`);
+  assert.deepEqual(new Set(started.map(([way]) => way)), new Set(['execFile', 'spawn']), 'the baseline: by both ways the server starts git');
+  assert.deepEqual(started.filter((args) => args[args.indexOf('core.longpaths=true') - 1] !== '-c'), []);
+});
+
 /** Has the server's git give this as its version, and be this machine's git for the rest. Not by a script on the PATH: Windows starts only a real git.exe. The returned function counts how often it was asked. */
 function gitSays(t: TestContext, version: string): () => number {
   const real = childProcess.execFile;
