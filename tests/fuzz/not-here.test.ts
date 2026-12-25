@@ -196,6 +196,24 @@ run1('a footnote made here, not shown there; the other device types in the chapt
   assert.equal(run.events.windowTwins, 1, 'B keeps the version with the note as a chapter of its own');
 });
 
+run1('a footnote both devices show is worded anew here; the other device types in the chapter before it looks: the new words are not dropped', async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  const a = await opened(run, A, BOOK);
+  const id = last(a);
+  const [first, second] = [mintFor(run, 'A')(), mintFor(run, 'A')()];
+  await typeIn(a, id, pageOf(a, id).replace(/<\/p>$/, `${FN(first)}</p>`));
+  await tick(run, A); await tick(run, B);
+  const b = reopen(run, B, BOOK)!;
+  assert.ok(pageOf(b, id).includes(first), 'B shows the note');
+  await typeIn(a, id, pageOf(a, id).replace(FN(first), FN(second)));
+  detail(run, `A words the footnote ${first} anew: ${second}`);
+  await tick(run, A); await tick(run, B);
+  assert.ok(readText(fileOf(B, chapterPath(BOOK, id)))!.includes(second), 'B has the new words on its disk');
+  await types(b, id); // B's window has not looked
+  assert.equal(run.events.windowTwins, 1, 'B keeps the version with the new words as a chapter of its own');
+});
+
 /** The app's own function, run as it is. */
 function fromApp(name: 'wordsBeyond' | 'onlyDrops'): (a: string, b: string) => boolean {
   const source = functionSource(fs.readFileSync(path.join(import.meta.dirname, '../../app/saving.js'), 'utf8'), name)!;
@@ -242,6 +260,7 @@ test('Stuck-Not-Here: a chapter with no file to come stays closed after ten minu
 });
 
 // was Hidden-Words: a chapter shown blank before its file came was typed in or taken out
+// 700094 no longer goes that way when the store calls such a chapter blank: its window opens without the file, and is closed before the store is asked
 for (const seed of [700094, 700423, 700474]) {
   test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed); assert.deepEqual(violations, []); });
 }
