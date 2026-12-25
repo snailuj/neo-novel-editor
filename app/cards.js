@@ -2848,21 +2848,28 @@ function renderDarlings() {
   }
 }
 
-async function savedBeforeLettingGo(chId) {
+// The chapter that holds a passage again is saved before Darlings lets the passage go. false
+// when the chapter can't be saved, or when Ctrl+Z or leaving the book has overtaken the
+// restore meanwhile (see undoWatch): the caller goes no further.
+async function letDarlingGo(id, chId, overtaken) {
   clearTimeout(saveTimers[chId]);
   try {
     await persistChapter(chId);
-    return true;
   } catch {
-    toast(t('NEO couldn’t save the chapter, so the passage stays in Darlings too'));
+    if (!overtaken()) toast(t('NEO couldn’t save the chapter, so the passage stays in Darlings too'));
     return false;
   }
+  if (overtaken()) return false;
+  darlings = darlings.filter((x) => x.id !== id);
+  await writeSidecar(book.id, 'darlings', darlings);
+  return !overtaken();
 }
 
 async function restoreDarling(id) {
   const d = darlings.find((x) => x.id === id);
   if (!d) return;
   snapshotStructure('darling restore');
+  const overtaken = undoWatch();
   switchTab('manuscript');
 
   // Preferred: put it back in the exact spot it was cut from, located by
@@ -2886,10 +2893,7 @@ async function restoreDarling(id) {
           at.insertNode(document.createRange().createContextualFragment(d.html || d.text));
         }
         syncChapter(body, d.chapterId);
-        // the chapter holding it again is saved before Darlings lets it go
-        if (!(await savedBeforeLettingGo(d.chapterId))) return;
-        darlings = darlings.filter((x) => x.id !== id);
-        await writeSidecar(book.id, 'darlings', darlings);
+        if (!(await letDarlingGo(id, d.chapterId, overtaken))) return;
         scrollTo.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
         toast(t('Darling restored to its original spot'));
         return;
@@ -2906,9 +2910,7 @@ async function restoreDarling(id) {
   const frag = d.html ? d.html : '<p>' + d.text.replace(/\n+/g, '</p><p>') + '</p>';
   body.insertAdjacentHTML('beforeend', frag);
   chapterHTML[chId] = captureBody(body);
-  if (!(await savedBeforeLettingGo(chId))) return;
-  darlings = darlings.filter((x) => x.id !== id);
-  await writeSidecar(book.id, 'darlings', darlings);
+  if (!(await letDarlingGo(id, chId, overtaken))) return;
   focusChapter(chId);
   toast(t('Original spot is gone — restored to the end of {label}', { label: d.chapterLabel || t('the manuscript') }));
 }

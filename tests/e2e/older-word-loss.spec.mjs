@@ -1270,3 +1270,44 @@ test("two chapter saves later than the book's next opening: the newest is on dis
   await page.evaluate(() => refreshFromDisk());
   expect((await shown(page))['ch-one']).toBe('Alpha line. Zulu Bravo line.');
 }));
+
+// Rule: a passage put back from Darlings leaves Darlings only while the restore stands: one
+// undone, or whose book is left, while a save of it is unanswered takes nothing more out.
+const toDarlings = async (fixture, bookId, spotGone) => {
+  const { page } = fixture;
+  await paragraph(page, 'Bravo line.').click({ clickCount: 3 });
+  await page.evaluate(() => moveSelectionToDarlings('Bravo line.', 'Bravo line.'));
+  // with its spot gone, it goes to the end of its chapter
+  if (spotGone) await page.evaluate(() => { darlings[0].anchorPrefix = darlings[0].anchorSuffix = 'No such words.'; });
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line.');
+};
+const beginDarlingRestore = (page) => page.evaluate(() => {
+  window.__restore = restoreDarling(darlings[0].id).then(() => 'done', (err) => String(err));
+});
+for (const spot of ['its spot', 'the end of its chapter']) {
+  const back = spot === 'its spot' ? 'Alpha line.Bravo line.' : 'Alpha line. Bravo line.';
+  for (const hold of ['chapter:write', 'json:write']) {
+    for (const c of [
+      { name: 'undone', act: (page) => page.evaluate(() => { structuralUndo(); }), one: 'Alpha line.', darlings: ['Bravo line.'], told: 0 },
+      // (left once the chapter is saved, it is in both)
+      { name: 'left for the shelf', act: toShelf, one: back, darlings: hold === 'chapter:write' ? ['Bravo line.'] : [], told: 0 },
+      { name: 'left alone', act: stay, one: back, darlings: [], told: 1 },
+    ]) {
+      test(`a darling restored to ${spot}, ${c.name} while ${hold} is unanswered`, withBook(async ({ fixture, page, bookId }) => {
+        await toDarlings(fixture, bookId, spot !== 'its spot');
+        await listen(page);
+        await holdReplies(fixture, hold, true);
+        await beginDarlingRestore(page);
+        await expect.poll(() => held(fixture), 'the restore waits').toBe(1);
+        await c.act(page);
+        await release(fixture);
+        expect(await restored(page)).toBe('done');
+        await page.waitForTimeout(500); // the undo's own saves
+        if (c.act !== toShelf) await flush(page);
+        expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(c.one);
+        expect(await darlingsOnDisk(fixture, bookId)).toEqual(c.darlings);
+        expect(await page.evaluate(() => window.__told.filter((m) => /restored/.test(m)).length)).toBe(c.told);
+      }));
+    }
+  }
+}
