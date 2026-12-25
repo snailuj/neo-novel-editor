@@ -4,15 +4,26 @@
 
 import type { Elem, Model, Range, Run } from './model.ts';
 import { snap } from './units.ts';
+import { isBareWiki, WIKI } from './wiki.ts';
 
 /** Characters that can never start markup or change a line. */
 const PLAIN = /^[^<\r\n]*$/;
 /** A run edge next to a line break would be trimmed differently by a full read. */
 const UNTRIMMED = /^[ \t\f]*[\r\n]|[\r\n][ \t\f]*$/;
 
+/** True when the change can neither make, unmake nor rename a typed link. */
+function keepsTyped(model: Model, run: Run, from: number, to: number, text: string): boolean {
+  const links = run.inlines.filter((e) => e.tag === WIKI);
+  const now = model.source.slice(run.from, from) + text + model.source.slice(to, run.to);
+  if (now.split(WIKI).length - 1 !== links.length) return false;
+  if (!links.length) return true;
+  if (/[!`[\]|]/.test(text + model.source.slice(from, to))) return false;
+  return !links.some((e) => isBareWiki(e) && from <= e.closeFrom && to >= e.openTo);
+}
+
 function eligible(model: Model, run: Run, from: number, to: number, text: string): boolean {
   if (run.from === run.to || run.to - run.from + text.length - (to - from) <= 0) return false;
-  if (!PLAIN.test(text) || !PLAIN.test(model.source.slice(from, to))) return false;
+  if (!PLAIN.test(text) || !PLAIN.test(model.source.slice(from, to)) || !keepsTyped(model, run, from, to, text)) return false;
   if (snap(model, from, -1) !== from || snap(model, to, 1) !== to) return false;
   if (from === run.from && model.source[from - 1] !== ">") return false;
   return to !== run.to || model.source[to] === "<";

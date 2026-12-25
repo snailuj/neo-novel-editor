@@ -70,6 +70,35 @@ describe("typing in place", () => {
     expect(checked).toBe(25);
   });
 
+  // "^" marks the cursor; with no key, Backspace is pressed.
+  const unsettling: [string, string, string][] = [
+    ["a ! before a link, which makes it an embed", "a ^[[Keeper]] b", "!"],
+    ["a backtick that puts a link in code", "a ^[[Keeper]]` b", "`"],
+    ["a bracket among a link's words", "a [[Keeper|h^im]] b", "]"],
+    ["a letter in a name", "a [[Kee^per]] b", "x"],
+    ["a letter in a link's words", "a [[Keeper|h^im]] b", "x"],
+    ["a letter beside a link", "a^ [[Keeper]] b", "x"],
+    ["the letter between two brackets taken out", "a [x^[Keeper]] b", ""],
+    ["the second bracket of an opening typed", "a [^Keeper]] b", "["],
+  ];
+  it.each(unsettling)("draws what a full read draws after %s", (_name, body, key) => {
+    const editor = mount(`<p>${body.replace("^", "")}</p>`);
+    select(editor, "<p>".length + body.indexOf("^"));
+    if (key) type(editor, key);
+    else press(editor, "Backspace");
+    const state = editor.view.state;
+    expect(plain(state.field(modelField))).toEqual(plain(parseModel(state.sliceDoc())));
+    expect(drawn(editor)).toEqual(drawn(mount(editor.getDoc())));
+  });
+
+  it("is still used beside a typed link, and in its words", () => {
+    const source = "<p>a [[Keeper|him]] b</p>";
+    const model = parseModel(source);
+    for (const at of ["<p>a".length, "<p>a [[Keeper|h".length, "<p>a [[Keeper|him]] b".length]) {
+      expect(typedInPlace(model, source.slice(0, at) + "z" + source.slice(at), at, at, "z")).not.toBeNull();
+    }
+  });
+
   it("reads again when a deletion leaves a line break at a run's edge", () => {
     const model = parseModel("<p>a\nb</p>");
     expect(typedInPlace(model, "<p>\nb</p>", 3, 4, "")).toBeNull();

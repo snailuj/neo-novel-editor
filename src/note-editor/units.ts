@@ -3,6 +3,7 @@
 
 import { findClusterBreak } from '@codemirror/state';
 import type { Elem, Model, Range, Run } from './model.ts';
+import { WIKI } from './wiki.ts';
 
 /** tag and hidden take no space on screen; the rest is one thing the eye sees. */
 export type PieceKind = "tag" | "hidden" | "entity" | "atom" | "space" | "break";
@@ -134,7 +135,7 @@ export function snap(model: Model, pos: number, dir: -1 | 1): number {
 }
 
 /** An anchor with nowhere to go is not a link: typing treats it as any other formatting. */
-export const isLink = (elem: Elem): boolean => elem.tag === "a" && elem.attrs["href"] !== undefined;
+export const isLink = (elem: Elem): boolean => elem.tag === WIKI || (elem.tag === "a" && elem.attrs["href"] !== undefined);
 
 export interface Edge {
   link: Elem;

@@ -301,3 +301,17 @@ test('what is typed or composed at the end of a link stays outside it, but for a
     await holds('By <a href="Harbour.html">the walls</a> end now');
   });
 });
+
+test('a typed [[link]] shows only its words, opens on a click, and says when there is no note', async () => {
+  const line = 'See [[harbour|the wall]] and [[Nobody Yet]] today';
+  await withLine(line, async ({ page, library }) => {
+    const first = page.locator('.hoard-note-editor .cm-line').first();
+    await expect(first).toHaveText('See the wall and Nobody Yet today');
+    await expect(first.locator('.hne-link-missing')).toHaveText('Nobody Yet');
+    await first.locator('.hne-link-missing').click();
+    await expect(page.getByText('There is no note at that link yet.')).toBeVisible();
+    await first.locator('.hne-link:not(.hne-link-missing)').click();
+    await expect(page.locator('.hoard-wiki-title')).toHaveText('Harbour');
+    expect(pageFile(library, QUAY)).toBe(quay(line));
+  });
+});

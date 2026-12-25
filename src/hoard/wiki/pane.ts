@@ -20,21 +20,14 @@
 // the focus, and then it stays in the pane.
 import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
 import { drawTyped } from '../marks/typed-lines.ts';
-import { titleIndex } from '../pages/titles.ts';
 import { PageHistory } from './history.ts';
-import { linksIn } from './links.ts';
+import { linksIn, resolverOf, type Resolver } from './links.ts';
 import { startPagesTree } from './pane-tree.ts';
 import type { Listed } from './tree.ts';
 
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the pane's editing and marks see it. */
 export interface ShownPage { id: string; title: string; html: string }
-interface Resolver {
-  /** The page being drawn, which an ordinary HTML note's links are relative to. */
-  from: string;
-  get(target: string): string | undefined;
-}
-
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -245,13 +238,6 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
   };
 
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
-  // A page's links: a stored page by its address, as an ordinary HTML note links, or by title, wiki first.
-  const resolverOf = (library: readonly Listed[], from = ''): Resolver => {
-    const index = titleIndex(library);
-    const ids = new Set(library.map((page) => page.id));
-    return { from, get: (target) => (ids.has(target) ? target : index.resolve(target)?.id) };
-  };
-
   // A link found when it is followed, against the list read again, so a page made, moved or
   // removed outside the tree since the page was drawn is reached or said gone. Dropped if
   // the writer has gone to another page meanwhile.

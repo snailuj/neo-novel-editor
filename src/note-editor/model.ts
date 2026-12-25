@@ -4,6 +4,7 @@
 // edited; the parse tree is never written back.
 
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { addTypedLinks } from './wiki.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -314,5 +315,7 @@ export function parseModel(source: string): Model {
   const walk: Walk = { source, runs: [], blocks: [] };
   walkContainer(walk, root, false);
   if (walk.runs.length === 0 && walk.blocks.length === 0) addRun(walk, root, { from: body.from, to: body.from }, false, null, []);
-  return { source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body) };
+  const model: Model = { source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body) };
+  addTypedLinks(model);
+  return model;
 }

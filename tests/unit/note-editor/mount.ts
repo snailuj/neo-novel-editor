@@ -4,6 +4,8 @@ export const host: NoteHost = {
   resourceUrl: (src) => (src === "harbour.png" ? "blob:harbour" : null),
   linkExists: (href) => href.startsWith("keeper.html"),
   openLink: () => {},
+  nameExists: (name) => name === "Keeper" || name === "Salt & Road",
+  openName: () => {},
   suggestNotes: (query) => [{ title: "Keeper", href: "keeper.html" }].filter((n) => n.title.toLowerCase().includes(query.toLowerCase())),
 };
 

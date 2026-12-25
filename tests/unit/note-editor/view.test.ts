@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, mock, until } from './kit.ts';
 import { currentCompletions, startCompletion, acceptCompletion } from '@codemirror/autocomplete';
 import { BlockType, type BlockInfo } from '@codemirror/view';
-import { mount, press, select, type } from './mount.ts';
+import { host, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -119,7 +119,7 @@ describe("links", () => {
   describe("pressing one", () => {
     const setUp = () => {
       const openLink = mock.fn((_href: string, _newTab: boolean) => {});
-      const editor = mount('<p><a href="keeper.html">k</a> and more</p>', { host: { resourceUrl: () => null, linkExists: () => true, openLink, suggestNotes: () => [] } });
+      const editor = mount('<p><a href="keeper.html">k</a> and more</p>', { host: { ...host, linkExists: () => true, openLink, suggestNotes: () => [] } });
       return { openLink, editor, link: editor.view.dom.querySelector("[data-href]")! };
     };
     const click = (target: Element, init: MouseEventInit = {}) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
@@ -160,7 +160,7 @@ describe("links", () => {
 
   it("are suggested for the words the writer sees, not the file's escapes", async () => {
     const suggestNotes = mock.fn((_query: string) => []);
-    const editor = mount("<p></p>", { host: { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes } });
+    const editor = mount("<p></p>", { host: { ...host, suggestNotes } });
     type(editor, "[[Sand & Gravel");
     startCompletion(editor.view);
     await until(() => expect(suggestNotes.mock.calls.at(-1)?.arguments).toEqual(["Sand & Gravel"]));

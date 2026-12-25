@@ -2,10 +2,11 @@
 // without ever crossing another element's tags.
 
 import { splitPoint, type Wrap } from './edits.ts';
-import { openTag, openWithoutId } from './markup.ts';
+import { closeTag, openTag, openWithoutId } from './markup.ts';
 import type { Elem, Model, Run } from './model.ts';
 import type { Patch } from './patch.ts';
-import { nextUnit, openAt, prevUnit, runAt } from './units.ts';
+import { isLink, nextUnit, openAt, prevUnit, runAt } from './units.ts';
+import { isBareWiki, WIKI } from './wiki.ts';
 
 export type MarkName = "bold" | "italic" | "strike" | "code" | "link";
 
@@ -19,7 +20,7 @@ export const MARKS: Record<MarkName, Mark> = {
   italic: { tag: "em", names: ["em", "i"] },
   strike: { tag: "s", names: ["s", "del", "strike"] },
   code: { tag: "code", names: ["code"] },
-  link: { tag: "a", names: ["a"] },
+  link: { tag: "a", names: ["a", WIKI] },
 };
 
 const markOfTag = (tag: string): Mark | undefined => Object.values(MARKS).find((m) => m.tag === tag);
@@ -28,7 +29,7 @@ export const enclosing = (run: Run, pos: number, mark: Mark): Elem | undefined =
 
 /** The link the cursor is in, or has just left: it never rests on a link's inner right edge. */
 export const linkAtCursor = (run: Run, pos: number): Elem | undefined =>
-  enclosing(run, pos, MARKS.link) ?? run.inlines.find((e) => MARKS.link.names.includes(e.tag) && e.to === pos);
+  enclosing(run, pos, MARKS.link) ?? run.inlines.find((e) => isLink(e) && e.to === pos);
 
 /** True when something visible lies in [from, to). */
 const sees = (model: Model, run: Run, from: number, to: number): boolean => {
@@ -40,7 +41,7 @@ const sees = (model: Model, run: Run, from: number, to: number): boolean => {
 function around(model: Model, run: Run, outer: Elem, pos: number): { close: string; open: string } {
   const inner = openAt(run, pos).filter((e) => e.from >= outer.openTo && e.to <= outer.closeFrom);
   return {
-    close: inner.map((e) => `</${e.tag}>`).reverse().join("") + `</${outer.tag}>`,
+    close: inner.map(closeTag).reverse().join("") + `</${outer.tag}>`,
     open: openWithoutId(model, outer) + inner.map((e) => openWithoutId(model, e)).join(""),
   };
 }
@@ -80,8 +81,15 @@ function balancedParts(run: Run, a: number, b: number): [number, number][] {
   return out.filter(([from, to]) => to > from);
 }
 
+/** A [[Name]]'s words are its name, so a format takes all of a name it takes any of. */
+function wholeNames(run: Run, a: number, b: number): [number, number] {
+  const cut = run.inlines.filter((e) => isBareWiki(e) && a < e.closeFrom && b > e.openTo);
+  return [Math.min(a, ...cut.map((e) => e.from)), Math.max(b, ...cut.map((e) => e.to))];
+}
+
 export function addMark(model: Model, patch: Patch, run: Run, a: number, b: number, mark: Mark, open = `<${mark.tag}>`): void {
-  for (const [from, to] of balancedParts(run, a, b)) {
+  const [start, end] = mark === MARKS.link ? [a, b] : wholeNames(run, a, b);
+  for (const [from, to] of balancedParts(run, start, end)) {
     if (!sees(model, run, from, to) || run.inlines.some((e) => mark.names.includes(e.tag) && e.openTo <= from && to <= e.closeFrom)) continue;
     for (const e of run.inlines) {
       if (!mark.names.includes(e.tag) || e.from < from || e.to > to) continue;
@@ -114,7 +122,8 @@ export function wordAt(model: Model, run: Run, pos: number): { from: number; to:
 /** What typed text must be wrapped in to honour the pending formats. */
 export function pendingWrap(model: Model, pos: number, marks: readonly string[]): Wrap | undefined {
   const run = runAt(model, pos);
-  if (!marks.length) return undefined;
+  // Nothing waiting can be put on part of a [[Name]].
+  if (!marks.length || run?.inlines.some((e) => isBareWiki(e) && e.openTo < pos && pos < e.closeFrom)) return undefined;
   let before = "";
   let after = "";
   for (const tag of marks) {

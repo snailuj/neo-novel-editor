@@ -8,6 +8,7 @@ import { noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
 import { modelField, revealed } from './state.ts';
 import { pieces } from './units.ts';
+import { WIKI } from './wiki.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
 
 interface Picture {
@@ -41,17 +42,20 @@ const MARKS: Record<string, string> = {
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
+const linkMark = (missing: boolean, attributes: Record<string, string>): Decoration =>
+  Decoration.mark({ class: missing ? "hne-link hne-link-missing" : "hne-link", attributes });
+
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
+  if (elem.tag === WIKI) {
+    const typed = elem.attrs["name"]!;
+    return linkMark(!host.nameExists(typed), { "data-name": typed, title: typed });
+  }
   const name = MARKS[elem.tag];
   if (!name) return null;
   if (elem.tag !== "a") return Decoration.mark({ class: name });
   const href = elem.attrs["href"];
   if (href === undefined) return null;
-  const missing = !isExternal(href) && !host.linkExists(href);
-  return Decoration.mark({
-    class: missing ? `${name} hne-link-missing` : name,
-    attributes: { "data-href": href, title: href },
-  });
+  return linkMark(!isExternal(href) && !host.linkExists(href), { "data-href": href, title: href });
 }
 
 /** The checkbox holding a position, looked up when it is clicked. */

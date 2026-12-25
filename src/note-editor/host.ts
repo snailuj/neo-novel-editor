@@ -14,10 +14,13 @@ export interface NoteHost {
   resourceUrl(src: string): string | null;
   linkExists(href: string): boolean;
   openLink(href: string, newTab: boolean): void;
+  /** Whether a note goes by this name, as a typed [[link]] asks for it. */
+  nameExists(name: string): boolean;
+  openName(name: string, newTab: boolean): void;
   /** Notes to offer after "[[" or in the link command; href is what to write in this note. */
   suggestNotes(query: string): NoteRef[] | Promise<NoteRef[]>;
 }
 
-const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes: () => [] };
+const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, nameExists: () => true, openName: () => {}, suggestNotes: () => [] };
 
 export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => values[0] ?? NOWHERE });
