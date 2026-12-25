@@ -365,7 +365,10 @@ for (const typed of ['before the save goes again', 'after it went again', 'not a
 test('the same when the device stops right after the save went again, or the server\'s index was built anew meanwhile', async (t) => {
   for (const how of ['stops', 'index'] as const) {
     const index = { anew: false };
-    const { a, b } = await takenOutUnheard(t, (r) => ({ ...r, changes: async (since, limit) => { const page = await r.changes(since, limit); return index.anew ? { ...page, epoch: 'anew' } : page; } }));
+    const { a, b } = await takenOutUnheard(t, (r) => {
+      const anew = async <T extends object>(answer: Promise<T>) => (index.anew ? { ...await answer, epoch: 'anew' } : answer);
+      return { ...r, state: () => anew(r.state()), changes: (since, limit) => anew(r.changes(since, limit)) };
+    });
     await a.write(chapter('c3'), '<p>c3 and more of a</p>');
     if (how === 'index') index.anew = true;
     else { a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes', times: 1 }); await a.sync.push(); a.crash(); }
