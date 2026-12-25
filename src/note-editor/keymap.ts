@@ -5,7 +5,7 @@ import { EditorSelection, Prec, Transaction, type Extension } from '@codemirror/
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import { runCommand } from './commands.ts';
 import type { CommandName } from './index.ts';
-import { backspace, deleteForward, deleteRange, deleteWord, softBreak, splitBlock, type Edit } from './edits.ts';
+import { backspace, deleteForward, deleteRange, deleteWord, newLineOver, softBreak, splitBlock, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
 import { parseModel, type Model } from './model.ts';
@@ -32,6 +32,8 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   if (inSource(view.state)) return false;
   const model = view.state.field(modelField);
   const { from, to } = view.state.selection.main;
+  const fresh = newLineOver(model, from, to);
+  if (fresh) return apply(view, fresh, userEvent);
   if (from === to) return apply(view, op(model, from), userEvent);
   const cleared = deleteRange(model, from, to);
   const next = parseModel(applyChanges(model.source, cleared.changes));

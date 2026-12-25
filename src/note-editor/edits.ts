@@ -2,7 +2,7 @@
 // Each returns deletions and insertions that leave tags balanced by
 // construction: a tag is only removed together with its partner.
 
-import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, removeClose, removeElem, removeOpen, rename } from './markup.ts';
+import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, lineStart, removeClose, removeElem, removeOpen, rename } from './markup.ts';
 import { chain } from './chain.ts';
 import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
@@ -20,6 +20,7 @@ const at = (patch: Patch, pos: number, offset = 0): Edit => done(patch, patch.ma
 const stay = (model: Model, cursor: number): Edit => ({ changes: [], cursor });
 
 const isHeading = (elem: Elem): boolean => /^h[1-6]$/.test(elem.tag);
+const isList = (elem: Elem): boolean => elem.tag === "ul" || elem.tag === "ol";
 
 /** Deletes a range but keeps every tag whose partner lies outside it. */
 export function cut(model: Model, patch: Patch, from: number, to: number): void {
@@ -98,6 +99,8 @@ function mergeAround(model: Model, patch: Patch, gone: Elem): void {
   const after = siblings[i + 1];
   if (!before || !after || before.tag !== after.tag || !["ul", "ol"].includes(before.tag)) return;
   const between = model.source.slice(before.to, gone.from) + model.source.slice(gone.to, after.from);
+  // A line going in between keeps them apart.
+  if (patch.insertsWithin(before.to, after.from)) return;
   // Both lists must be staying, or the tags dropped here belong to nothing.
   const stays = (list: Elem) => !isBlankSource(patch.remaining(list.openTo, list.closeFrom)) && !patch.touches(list.from, list.openTo) && !patch.touches(list.closeFrom, list.to);
   if (!isBlankSource(between) || !before.closed || !stays(before) || !stays(after)) return;
@@ -164,6 +167,30 @@ function settle(model: Model, patch: Patch, span: Span): Edit {
   return at(patch, after && !apart(span.to, after.from) ? after.from : span.from);
 }
 
+/**
+ * A selection with neither end in text leaves no line to go on with, so a new
+ * one takes its place, holding `before` and `after` with the cursor between.
+ * Null for any other selection, and for none.
+ */
+export function newLineOver(model: Model, a: number, b: number, before = "", after = ""): Edit | null {
+  const span = spanOf(model, a, b);
+  if (span.from === span.to || span.first || span.last) return null;
+  let box = containerAt(model, span.from);
+  let where = span.from;
+  // A list with every item selected is going, so the line stands where it was.
+  while (isList(box) && box.children.every((item) => item.from >= span.from && item.to <= span.to)) {
+    where = box.from;
+    box = box.parent!;
+  }
+  const lead = where < span.from ? model.source.slice(lineStart(model.source, where), where) : "";
+  const open = lead + (isList(box) ? "<li>" : "<p>") + before;
+  const patch = new Patch(model.source);
+  // Ahead of the removal, which then keeps the list or quote the line is in.
+  patch.insert(where, open + after + (isList(box) ? "</li>" : "</p>"));
+  removeSpan(model, patch, span, true);
+  return at(patch, where, open.length);
+}
+
 export function deleteRange(model: Model, a: number, b: number): Edit {
   const span = spanOf(model, a, b);
   if (span.from === span.to) return stay(model, span.from);
@@ -199,21 +226,18 @@ export interface Wrap {
 
 /** Puts ready-made inline markup where the selection is. */
 export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }): Edit {
+  const fresh = newLineOver(model, a, b, wrap.before + html, wrap.after);
+  if (fresh) return fresh;
   let span = spanOf(model, a, b);
   if (span.from === span.to) {
     const to = landing(model, span.from);
     span = spanOf(model, to, to);
-  } else if (!span.first && !span.last) {
-    // Nothing at either end survives to type into, so find a place afterwards.
-    const cleared = deleteRange(model, span.from, span.to);
-    const next = parseModel(applyChanges(model.source, cleared.changes));
-    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap));
   }
   const patch = new Patch(model.source);
   const where = span.cursor;
   const run = runAt(model, where);
   const bare = !run || (run.block.role === "root" && run.from === run.to);
-  const item = ["ul", "ol"].includes(containerAt(model, where).tag) ? "li" : "p";
+  const item = isList(containerAt(model, where)) ? "li" : "p";
   const before = (bare ? `<${item}>` : "") + wrap.before;
   const after = wrap.after + (bare ? `</${item}>` : "");
   // Typed text goes in ahead of anything a join brings up to the same place.

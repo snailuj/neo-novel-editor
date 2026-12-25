@@ -223,6 +223,52 @@ describe("random live-mode editing", () => {
   });
 });
 
+const BLOCKS = [
+  "<p>ab</p>", "<h2>cd</h2>", "<hr>", "<hr>", "<table>\n<tr><td>t</td></tr>\n</table>", "<ul>\n<li>e</li>\n<li>fg</li>\n</ul>",
+  "<ol>\n<li>h</li>\n</ol>", "<blockquote>\n<p>ij</p>\n<hr>\n<h3>k</h3>\n</blockquote>", "<pre>lm</pre>", "<p></p>",
+];
+
+/** A note of a few blocks and a selection in it, its ends mostly on block edges. */
+function selection(rng: Random): { source: string; anchor: number; head: number } {
+  const picked = Array.from({ length: 3 + rng.int(5) }, () => rng.pick(BLOCKS));
+  // Lists side by side are left out: emptying one joins the lists around it, a separate fault that Backspace has too.
+  const apart = picked.filter((block, i) => !(/^<[uo]l>/.test(block) && /^<[uo]l>/.test(picked[i - 1] ?? "")));
+  const source = `<body>\n${apart.join("\n")}\n</body>`;
+  const edges = topBlocks(source).flatMap((b) => [b.from, b.to]);
+  const end = () => (rng.next() < 0.8 ? rng.pick(edges) : "<body>".length + rng.int(source.length - "<body></body>".length));
+  return { source, anchor: end(), head: end() };
+}
+
+describe("Enter over random selections", () => {
+  it("changes no byte of a block the selection does not touch", () => {
+    const rng = random(BASE_SEED);
+    let between = 0;
+    for (let trial = 0; trial < 600; trial++) {
+      const { source, anchor, head } = selection(rng);
+      const [from, to] = anchor < head ? [anchor, head] : [head, anchor];
+      if (from === to) continue;
+      const blocks = topBlocks(source);
+      // The layout between blocks may change; the untouched blocks may not.
+      const low = blocks.findLast((b) => b.to <= from)?.to ?? "<body>".length;
+      const high = blocks.find((b) => b.from >= to)?.from ?? source.lastIndexOf("</body>");
+      if (blocks.some((b) => b.from === from) && blocks.some((b) => b.to === to)) between++;
+      const editor = mount(source, { extensions: [history()] });
+      editor.view.dispatch({ selection: { anchor, head } });
+      press(editor, "Enter");
+      const after = editor.getDoc();
+      const told = `trial ${trial}, ${anchor}-${head}: ${JSON.stringify(source)} became ${JSON.stringify(after)}`;
+      expect(() => strictParse(after), told).not.toThrow();
+      expect(after.slice(0, low), told).toBe(source.slice(0, low));
+      expect(after.slice(after.length - (source.length - high)), told).toBe(source.slice(high));
+      undo(editor.view);
+      expect(editor.getDoc(), told).toBe(source);
+      editor.destroy();
+      document.body.textContent = "";
+    }
+    expect(between, "too few selections ran from the start of a block to the end of one").toBeGreaterThan(100);
+  });
+});
+
 describe("the strict checker", () => {
   it.each([["<p>a"], ["<p><em>a</p></em>"], ["<li>a</li>"], ["<p><ul></ul></p>"], ["<ul>a</ul>"], ["<p>a <b</p>"], ["a & b"]])("rejects %j", (bad) => {
     expect(() => strictParse(bad)).toThrow();
