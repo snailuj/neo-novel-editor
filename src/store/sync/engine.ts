@@ -211,6 +211,13 @@ export interface Sync {
   keepAside(p: string, why: string, text?: string): void;
 }
 
+/** The stamp of a file just written; an empty one, which has the next scan read it, when the disk will not show it now. */
+function stampAt(file: string): string {
+  try { return stampOf(fs.statSync(file, { bigint: true })); } catch { return ''; }
+}
+/** Whether the disk says there is no such file, or can have none of that name. Any other failure is of the moment: Windows refuses to show a file while another program has it. */
+const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL'].includes((err as NodeJS.ErrnoException).code ?? '');
+
 export interface SyncOptions {
   /** The clock; tests move it. */
   now?: () => number;
@@ -226,12 +233,6 @@ export interface SyncOptions {
 // ctime as well as mtime: an edit can keep the size and set the modified time back, but
 // changing the bytes or the times always moves the change time
 const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
-/** The stamp of a file just written; an empty one, which has the next scan read it, when the disk will not show it now. */
-function stampAt(file: string): string {
-  try { return stampOf(fs.statSync(file, { bigint: true })); } catch { return ''; }
-}
-/** Whether the disk says there is no such file, or can have none of that name. Any other failure is of the moment: Windows refuses to show a file while another program has it. */
-const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL'].includes((err as NodeJS.ErrnoException).code ?? '');
 
 export function createSync({ root, log, remote: initialRemote = null, saveDelayMs = 2000, nudgeDelayMs = 1000, platform = process.platform, now = Date.now }: SyncOptions): Sync {
   const dir = path.join(root, SYNC_DIR);
@@ -440,11 +441,6 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- scanning: journal every file whose bytes the index does not know
-  /** `p` cannot be looked at or read now (locked, busy, or gone since the look): left as the index knows it, so the next scan looks again. */
-  function notNow(p: string, err: unknown): false {
-    trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
-    return false;
-  }
   /** Journals the delete of a file that a read did not find; false when it is there, or may be. */
   const wentAway = (p: string, err: unknown): boolean => isGone(err) && checkOne(p);
 
@@ -462,13 +458,19 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function checkOne(p: string, after?: string): boolean {
     const file = localPath(root, p);
     let st: fs.BigIntStats | undefined;
-    try { st = fs.statSync(file, { bigint: true }); } catch (err) { if (!isGone(err)) return notNow(p, err); }
+    try { st = fs.statSync(file, { bigint: true }); } catch (err) {
+      if (!isGone(err)) { trace('sync scan', `could not look at ${p}, looking again on the next scan: ${(err as Error).message}`); return false; }
+    }
     const known = files[p];
     if (!st || !st.isFile()) { noteDelete(p, known, after); return true; }
     const stamp = stampOf(st);
     if (known && known.hash !== null && known.stamp === stamp) return true;
     let bytes: Buffer;
-    try { bytes = fs.readFileSync(file); } catch (err) { return notNow(p, err); }
+    try { bytes = fs.readFileSync(file); } catch (err) {
+      // not readable now (locked, busy, or gone since the stat): left as the index knows it, so the next scan looks again
+      trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
+      return false;
+    }
     const hash = blobId(bytes);
     if (known && known.hash === hash) { known.stamp = stamp; dirty(); return true; }
     // a chapter written again after its file went (its page was still open): someone wants it
