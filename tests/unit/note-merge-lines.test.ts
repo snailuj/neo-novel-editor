@@ -76,6 +76,22 @@ test('lines typed here and lines changed elsewhere are all kept, though each sid
   );
 });
 
+test('a line added or moved here goes where it was put, or the writer is asked', () => {
+  const lines = (...texts: string[]) => texts.map((t) => `<p>${t}</p>\n`).join('');
+  const base = lines('One.', 'Two.', 'Three.', 'Four.');
+  const added = lines('One.', 'Two.', 'Mine.', 'Three.', 'Four.');
+  assert.equal(merge(base, added, lines('Theirs.', 'One.', 'Two theirs.', 'Three.', 'Four.')), lines('Theirs.', 'One.', 'Two theirs.', 'Mine.', 'Three.', 'Four.'));
+  assert.equal(merge(base, added, lines('One.', 'Two.', 'Theirs.', 'Three.', 'Four.')), null, 'one added there as well: which comes first?');
+  assert.equal(merge(base, added, lines('One.', 'Three.', 'Two.', 'Four.')), null, 'the two it was put between are apart');
+  assert.equal(merge(base, lines('One.', 'Three.', 'Two.', 'Four.'), lines('One.', 'Two.', 'Three.', 'Four theirs.')), lines('One.', 'Three.', 'Two.', 'Four theirs.'));
+});
+
+test('a line changed elsewhere is not looked for by its place alone when the one beside it is new too', () => {
+  for (const [kind, note] of Object.entries(KINDS)) {
+    assert.equal(merge(note(GULLS), note(typeIn(GULLS, 1, 0)), note([['Gull', 'egg shell'], ['Gull', 'NEW'], GULLS[2]!])), null, kind);
+  }
+});
+
 test('words in one paragraph are not put beside others like them', () => {
   const p = (words: string) => `<p>${words}</p>\n`;
   assert.equal(merge(p('open open open'), p('open open TYPED open'), p('open open open open')), null);
