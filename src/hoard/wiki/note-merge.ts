@@ -26,3 +26,25 @@ export function merge(base: string, mine: string, theirs: string): string | null
   if (first.to >= second.from) return null;
   return base.slice(0, first.from) + first.insert + base.slice(first.to, second.from) + second.insert + base.slice(second.to);
 }
+
+/**
+ * Whether `file` has the change from `base` to `sent`, whatever else changed in it since: each
+ * line the change added is there, and each it took out is not. False when that cannot be told,
+ * as when the same line was changed again.
+ */
+export function holds(base: string, sent: string, file: string): boolean {
+  if (file === sent) return true;
+  const was = countLines(base);
+  const put = countLines(sent);
+  const now = countLines(file);
+  const count = (lines: Map<string, number>, line: string) => lines.get(line) ?? 0;
+  const changed = [...new Set([...was.keys(), ...put.keys()])].filter((line) => count(was, line) !== count(put, line));
+  return changed.length > 0 && changed.every((line) => (count(put, line) > count(was, line) ? count(now, line) >= count(put, line) : count(now, line) <= count(put, line)));
+}
+
+/** How often each line stands in a note, blank ones aside. A paragraph is a line though nothing breaks after it. */
+function countLines(html: string): Map<string, number> {
+  const lines = new Map<string, number>();
+  for (const line of html.split(/\n|(?<=<\/(?:p|li|h[1-6])>)/)) if (line.trim()) lines.set(line, (lines.get(line) ?? 0) + 1);
+  return lines;
+}

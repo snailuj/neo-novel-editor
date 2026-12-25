@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile } from '../support/electron-profile.mjs';
-import { PAGE, caretAt, pageBeside, pageFile } from '../support/pane-page.mjs';
+import { PAGE, caretAt, pageBeside, pageFile, paneSettled } from '../support/pane-page.mjs';
 
 // Rule: what was typed in the pane before NEO closes is in the page's file, or is offered
 // when the page is next opened. NEO closes here the ways a writer closes it, by quitting
@@ -115,18 +115,110 @@ test('words that could not be saved as NEO quit are offered when the note is nex
   });
 });
 
+// Rule: a save sent as NEO closed may have landed though its answer never came. Its words are
+// never put into the file again, nor written over what came since, without the writer's word.
+const SAVED = HARBOUR.replace('old.', `old.${TYPED}`);
+
+/** Each read of a file in NEO's main half takes `ms`, so an answer comes after the window has gone. */
+const slowly = ({ app }, ms) => app.evaluate((_electron, ms) => {
+  const files = process.mainModule.require('node:fs/promises');
+  const { readFile } = files;
+  files.readFile = async (...args) => {
+    await new Promise((resolve) => { setTimeout(resolve, ms); });
+    return readFile(...args);
+  };
+}, ms);
+
+/** Words typed in the note, NEO quit at once, the note's file then left as `since`, and NEO started and the note opened. */
+const sentThenChanged = (since, check) => acrossQuit(async ({ fixture, page, library }) => {
+  await typeInNote(page);
+  await slowly(fixture, 400);
+  await leave(fixture, 'NEO quits');
+  expect(pageFile(library, NOTE)).toBe(SAVED);
+  await writeFile(path.join(library, ...NOTE.split('/')), since);
+}, async (beside) => {
+  await beside.page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
+  await openPage(beside.page, NOTE);
+  await paneSettled(beside.page);
+  await check(beside);
+});
+
+const ELSEWHERE = {
+  'on another line': SAVED.replace('new.', 'new. They leak.'),
+  'on the lines around': SAVED.replace('<h1>Harbour', '<h1>Old Harbour').replace('new.', 'new. They leak.'),
+};
+for (const [where, since] of Object.entries(ELSEWHERE)) {
+  test(`words saved as NEO quit are not asked about when the note was changed since ${where}`, async () => {
+    await sentThenChanged(since, async ({ page, library }) => {
+      await expect.poll(() => noteState(page)).toMatchObject({ editing: null, conflict: false, kept: [] });
+      expect(pageFile(library, NOTE)).toBe(since);
+    });
+  });
+}
+
+const GONE = {
+  'taken out since': HARBOUR,
+  'taken out since, with a change on another line': HARBOUR.replace('new.', 'new. They leak.'),
+  'in a note that has given its name to another': HARBOUR.replace('The wall is old.', 'A different town.'),
+};
+for (const [how, since] of Object.entries(GONE)) {
+  test(`words saved as NEO quit and ${how} are put back only if the writer says so`, async () => {
+    await sentThenChanged(since, async ({ page, library }) => {
+      await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, conflict: true, kept: [NOTE] });
+      // past the time a save would take
+      await page.waitForTimeout(1200);
+      expect(pageFile(library, NOTE)).toBe(since);
+      await page.getByRole('button', { name: 'Use the file\'s text' }).click();
+      await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [] });
+      expect(pageFile(library, NOTE)).toBe(since);
+    });
+  });
+}
+
+test('words put back by the writer leave what another device wrote on another line', async () => {
+  const since = HARBOUR.replace('new.', 'new. They leak.');
+  await sentThenChanged(since, async ({ page, library }) => {
+    await page.getByRole('button', { name: 'Keep what I typed' }).click();
+    await expect.poll(() => pageFile(library, NOTE)).toBe(since.replace('old.', `old.${TYPED}`));
+    await expect.poll(async () => (await noteState(page)).kept).toEqual([]);
+  });
+});
+
+test('the question goes when the note is found to have the words, and stays past another close until then', async () => {
+  await sentThenChanged(HARBOUR.replace('new.', 'new. They leak.'), async ({ page, library }) => {
+    await expect.poll(() => noteState(page)).toMatchObject({ conflict: true });
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard);
+    await openPage(page, NOTE);
+    await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, conflict: true, kept: [NOTE] });
+    // a slow sync brings the save in, with the other device's change beside it
+    const both = SAVED.replace('new.', 'new. They leak.');
+    await writeFile(path.join(library, ...NOTE.split('/')), both);
+    await openPage(page, NOTE);
+    await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [], text: both });
+    expect(pageFile(library, NOTE)).toBe(both);
+  });
+});
+
+test('words typed while a save was on its way are saved too when NEO quits before its answer', async () => {
+  await acrossQuit(async ({ fixture, page }) => {
+    await typeInNote(page);
+    await slowly(fixture, 1500);
+    await expect.poll(async () => (await noteState(page)).pending).toBe(false);
+    await page.keyboard.type(' It hums.');
+    await leave(fixture, 'NEO quits');
+  }, async ({ page, library }) => {
+    await openPage(page, NOTE);
+    await expect.poll(() => pageFile(library, NOTE)).toBe(SAVED.replace(TYPED, `${TYPED} It hums.`));
+    await expect.poll(() => noteState(page)).toMatchObject({ conflict: false, kept: [] });
+  });
+});
+
 // Without a history nothing else holds NEO open, and a library on a slow disk (a synced
 // folder, a network share) answers late.
 test('a save on its way as NEO quits is waited for, history or none', async () => {
   await acrossQuit(async ({ fixture, page, library }) => {
-    await fixture.app.evaluate(() => {
-      const files = process.mainModule.require('node:fs/promises');
-      const { readFile } = files;
-      files.readFile = async (...args) => {
-        await new Promise((resolve) => { setTimeout(resolve, 400); });
-        return readFile(...args);
-      };
-    });
+    await slowly(fixture, 400);
     await caretAt(page, 'NEO\'s own.', 'end');
     await page.keyboard.type(TYPED);
     await leave(fixture, 'NEO quits');

@@ -9,12 +9,15 @@
 //   kept for the note until it is next shown (on this computer, past a restart), and says why;
 // - Never-Write-Over: a change made to the file elsewhere is merged in when it is in
 //   another place (note-merge.ts), and otherwise waits for the writer to choose;
+// - Sent-Is-Not-Unsaved: words whose save was sent as NEO closed, with no answer, may be in the
+//   file or have been and gone since. Found there they are done with; otherwise the writer is
+//   asked, and they never go into the file unasked;
 // - opening a note to edit and closing it again writes nothing.
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
 import type { Listed } from './tree.ts';
-import { merge } from './note-merge.ts';
+import { holds, merge } from './note-merge.ts';
 import type { ShownPage } from './pane.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
@@ -48,6 +51,8 @@ interface Session {
   base: string;
   /** The file's own text, while it and what was typed cannot both be kept. */
   conflict: string | null;
+  /** What was last sent to be saved, until it is known whether the file took it. */
+  sent?: string;
 }
 
 const SAVE_AFTER = 800;
@@ -71,7 +76,8 @@ export function matching(pages: readonly Listed[], query: string): Listed[] {
     .slice(0, SUGGESTIONS);
 }
 
-interface Draft { base: string; typed: string }
+/** Words typed from `base`. `sent` is what was sent to be saved of them with no answer yet. */
+interface Draft { base: string; typed: string; sent?: string }
 const DRAFTS = 'hoard-note-drafts';
 
 /** Words that could not be saved, by their note's id, kept on this computer until they are. */
@@ -164,13 +170,42 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   };
 
   // ---- saving -------------------------------------------------------------------------
-  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getDoc() });
+  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent });
+  // NEO is closing: each save's words are kept before it goes, as its answer may never come
+  let leaving = false;
 
-  function stand(at: Session, conflict: string) {
+  const CHANGED = 'This note was changed somewhere else, in the same place you were typing. Nothing has been written over. Choose which text to keep.';
+  const UNSURE = 'NEO closed as this note was being saved, and what you typed last is not in it now. Nothing has been written over. Choose which text to keep.';
+
+  function stand(at: Session, conflict: string, why = CHANGED) {
     at.conflict = conflict;
     keep(at);
     refresh();
-    o.warn('This note was changed somewhere else, in the same place you were typing. Nothing has been written over. Choose which text to keep.');
+    o.warn(why);
+  }
+
+  /** Words that may have been in the file and gone since: shown with what the file has now, for the writer to choose. */
+  function ask(at: Session, html: string) {
+    const both = merge(at.base, at.editor.getDoc(), html);
+    if (both !== null) {
+      at.editor.update(both);
+      at.base = html;
+      at.sent = both;
+    }
+    stand(at, html, both === null ? CHANGED : UNSURE);
+  }
+
+  /** A note's kept words, now that its file reads `html`: less what it has of them, or none when it has all. */
+  function stillWaiting(id: string, html: string): Draft | undefined {
+    const waiting = kept.get(id);
+    if (!waiting) return undefined;
+    const { base, typed, sent } = waiting;
+    if (typed === html) kept.drop(id);
+    else if (sent !== undefined && holds(base, sent, html)) {
+      if (typed === sent) kept.drop(id);
+      else kept.keep(id, { base: sent, typed });
+    }
+    return kept.get(id);
   }
 
   /** What the file now holds taken into the editor, with whatever was typed since `sent`. */
@@ -199,7 +234,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     await pane.held();
     const sent = at.editor.getDoc();
     if (sent === at.base) return;
+    at.sent = sent;
+    if (leaving) keep(at);
     const saved = await o.save(at.id, at.base, sent);
+    at.sent = undefined;
     if ('html' in saved) take(at, sent, saved.html);
     else if ('conflict' in saved) stand(at, saved.conflict);
     else {
@@ -213,7 +251,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     timer = null;
     saving = saving.then(round).catch((err: unknown) => {
       console.warn('hoard: wiki pane: a note did not save', err);
-      if (session) keep(session);
+      if (session) {
+        session.sent = undefined;
+        keep(session);
+      }
       o.warn(`Your change was not saved: ${err instanceof Error ? err.message : String(err)}. It is still in the editor; type again to retry.`);
     });
     return saving;
@@ -224,12 +265,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   }
 
-  /** Words kept as NEO closed whose save was made after all: the file has them, so nothing waits. */
+  /** Words kept as NEO closed whose save was made after all: the file has them, so they do not wait. */
   async function dropSaved() {
     for (const id of kept.ids()) {
-      const waiting = kept.get(id);
       const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
-      if (file && file.html === waiting?.typed && kept.get(id) === waiting && session?.id !== id) kept.drop(id);
+      if (file && session?.id !== id) stillWaiting(id, file.html);
     }
   }
   dropSaved().catch((err: unknown) => { console.warn('hoard: wiki pane: the words kept from before were not checked against their notes', err); });
@@ -258,9 +298,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   /** The editor closed. Words the file does not have are kept for the note. */
   function close() {
     if (!session) return;
-    const { id, editor, base } = session;
-    const typed = editor.getDoc();
-    if (typed !== base) kept.keep(id, { base, typed });
+    const { editor, base } = session;
+    if (editor.getDoc() !== base) keep(session);
     session = null;
     editor.destroy();
     narrow();
@@ -299,6 +338,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const typed = useMine ? at.editor.getDoc() : at.conflict;
     at.base = at.conflict;
     at.conflict = null;
+    at.sent = undefined;
     // the writer's own words stay kept until they are saved
     if (!useMine) kept.drop(at.id);
     at.editor.update(typed);
@@ -317,8 +357,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // the words are kept as well. A save that does answer drops them.
   window.addEventListener('beforeunload', () => {
     if (!session || session.editor.getDoc() === session.base) return;
+    leaving = true;
     keep(session);
-    flush();
+    flush().finally(() => { leaving = false; });
   });
   pane.beforeLeave(() => (session ? flush() : saving));
   neo.on('book-close', () => (session ? flush() : saving));
@@ -341,15 +382,21 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function shown() {
     const page = o.page();
     if (session && page?.id === session.id) {
+      if (session.conflict !== null && session.sent !== undefined && holds(session.base, session.sent, page.html)) {
+        session.conflict = null;
+        session.base = session.sent;
+        session.sent = undefined;
+        o.warn('');
+      }
       if (session.conflict === null) take(session, session.base, page.html);
     } else {
       close();
-      const waiting = page && kept.get(page.id);
-      if (page && waiting?.typed === page.html) {
-        kept.drop(page.id);
-      } else if (page && waiting) {
+      const waiting = page && stillWaiting(page.id, page.html);
+      if (page && waiting) {
         start(page, waiting.typed, waiting.base);
-        take(session!, waiting.base, page.html);
+        session!.sent = waiting.sent;
+        if (waiting.sent === undefined) take(session!, waiting.base, page.html);
+        else ask(session!, page.html);
       }
     }
     refresh();
