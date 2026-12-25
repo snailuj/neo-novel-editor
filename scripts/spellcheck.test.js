@@ -76,9 +76,12 @@ test('Danish: the pinned LibreOffice dictionary, æ ø å, inflections, compound
     'børnebog', 'børnebøger', 'skrivebord', 'sygeplejerske', 'fodboldspiller', 'sommerferie', 'København', 'Øresund', 'Århus', 'Aarhus', 'I'
   ] });
   for (const [word, ok] of Object.entries(good.result)) assert.equal(ok, true, word);
-  const bad = await send({ type: 'check', words: ['forfater', 'kærlihed', 'aeble', 'oejne', 'sygeplejeske', 'fodbolspiller', 'gaaet', 'hjemmme'] });
+  // (a typo Hunspell settles at once: it stops trying a long compound like
+  // fodbolspiller after a set time and takes it as right, so on a slow machine
+  // the answer would be the machine's)
+  const bad = await send({ type: 'check', words: ['forfater', 'kærlihed', 'aeble', 'oejne', 'sygeplejeske', 'fodboldspiler', 'gaaet', 'hjemmme'] });
   for (const [word, ok] of Object.entries(bad.result)) assert.equal(ok, false, word);
-  for (const [typo, fix] of [['forfater', 'forfatter'], ['kærlihed', 'kærlighed'], ['aeble', 'æble'], ['oejne', 'øjne'], ['gaaet', 'gået'], ['fodbolspiller', 'fodboldspiller']]) {
+  for (const [typo, fix] of [['forfater', 'forfatter'], ['kærlihed', 'kærlighed'], ['aeble', 'æble'], ['oejne', 'øjne'], ['gaaet', 'gået'], ['fodboldspiler', 'fodboldspiller']]) {
     assert.ok((await send({ type: 'suggest', word: typo })).result.includes(fix), typo);
   }
   // a word learned with æ ø å is known straight away

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,8 @@ const FIELDS = JSON.stringify({ type: 'writing', draft_status: 'pantsing', role:
 
 /** A library in a folder of its own, with room beside it for what is outside. */
 function vault(t: TestContext) {
-  const base = mkdtempSync(path.join(tmpdir(), 'paths-'));
+  // the commands name the library by its real path, and a Mac's temp folder is behind a link
+  const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'paths-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, 'vault');
   const out = path.join(base, 'outside');
