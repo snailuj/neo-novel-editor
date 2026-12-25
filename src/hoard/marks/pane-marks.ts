@@ -642,16 +642,16 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     const samePage = !!shown && page?.id === shown.id;
     page = shown;
     readAgain = false;
-    if (!samePage) ownerKnown = false;
+    if (!samePage) {
+      ownerKnown = false;
+      // what was said of the last page goes before this one's says anything
+      alert.textContent = '';
+      status.textContent = '';
+    }
     editing.shown();
     notes.shown();
     typed.shown();
     stopComposing();
-    // a page shown again after a change keeps what the writer was just told
-    if (!samePage) {
-      alert.textContent = '';
-      status.textContent = '';
-    }
     suggestButton.hidden = true;
     if (shown) owners(shown);
     load();

@@ -165,6 +165,7 @@ for (const [how, since] of Object.entries(GONE)) {
   test(`words saved as NEO quit and ${how} are put back only if the writer says so`, async () => {
     await sentThenChanged(since, async ({ page, library }) => {
       await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, conflict: true, kept: [NOTE] });
+      await expect(page.locator('.hoard-pane-marks .hoard-alert')).toContainText('Choose which text to keep.');
       // past the time a save would take
       await page.waitForTimeout(1200);
       expect(pageFile(library, NOTE)).toBe(since);
