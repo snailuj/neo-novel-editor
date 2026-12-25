@@ -3,13 +3,18 @@
 // each letter ends in follows one rule; and undo gives back the exact bytes.
 
 import { afterEach, describe, expect, it } from './kit.ts';
-import { composeThrough, mount, type } from './mount.ts';
+import { composeThrough, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
 });
 
+type Editor = ReturnType<typeof mount>;
+
 const A = '<a href="k.html">';
+
+/** The words on screen, as the editor draws them. */
+const shown = (editor: Editor): string => editor.view.contentDOM.textContent!.replaceAll("\u200b", "");
 
 describe("a word a phone keyboard composes over", () => {
   // the line with the words picked in ‹ ›, what is composed over them, and the line that gives
@@ -43,4 +48,22 @@ describe("a word a phone keyboard composes over", () => {
     type(editor, "s x");
     expect(editor.getDoc()).toBe(`<p>by ${A}Quai</a>s x now</p>`);
   });
+});
+
+describe("text composed at a link's end after a Backspace", () => {
+  for (const [texts, gives] of [[["]", "]x"], "by [[Qua]]]x now"], [["|", "|a"], "by [[Qua]]|a now"], [["n", "n]", "n"], "by [[Quan]] now"], [["&", "&b"], "by [[Qua&amp;b]] now"]] as const) {
+    it(`${JSON.stringify(texts.at(-1))} leaves the link whole, and is drawn as plain text all along`, async () => {
+      const editor = mount("<p>by [[Quay]] now</p>");
+      select(editor, "<p>by [[Quay".length);
+      press(editor, "Backspace");
+      const drawn: string[] = [];
+      const watch = new MutationObserver(() => drawn.push(shown(editor)));
+      watch.observe(editor.view.contentDOM, { subtree: true, childList: true, characterData: true });
+      await composeThrough(editor, texts);
+      watch.disconnect();
+      expect(editor.getDoc()).toBe(`<p>${gives}</p>`);
+      expect(shown(editor)).toBe(`by Qua${texts.at(-1)} now`);
+      expect(drawn.filter((words) => /\[\[|&amp;/.test(words))).toEqual([]);
+    });
+  }
 });
