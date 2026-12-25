@@ -306,10 +306,35 @@ test('what is typed or composed at the end of a link stays outside it, but for a
 // What input methods show before the word is done: a dead key, pinyin, a quote made round.
 // None of the text on the way is all letters.
 const INTERIM = [['\u00b4', '\u00e9'], ['n', 'ni', 'ni h', 'ni ha', '\u4f60\u597d'], ['"', '"a', '\u201ca']];
-async function composeThrough(page, texts) {
+/** A stretch of the line's visible characters as an input method counts it: a picture is one, and hidden space counts. */
+function offsetsOf([from, to]) {
+  const content = document.querySelector('.hoard-note-editor .cm-content');
+  const line = content.querySelector('.cm-line');
+  const nodes = document.createTreeWalker(content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let [seen, all, start, end] = [0, 0, -1, -1];
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode;
+    if (node.nodeName === 'IMG' || node.nodeName === 'BR') all += 1;
+    // the title above the line is a block of its own, and its end counts as one more
+    else if (node.nodeType === Node.TEXT_NODE && !line.contains(node)) all += node.data.length + 1;
+    else if (node.nodeType === Node.TEXT_NODE) {
+      for (const char of node.data) {
+        if (char !== '\u200b' && seen++ === from) start = all;
+        all += 1;
+        if (char !== '\u200b' && seen === to) end = all;
+      }
+    }
+  }
+  return [start, end];
+}
+
+/** `over` is what a phone keyboard picks to compose over: from one visible character of the line to another. */
+async function composeThrough(page, texts, over) {
   const cdp = await page.context().newCDPSession(page);
-  for (const text of texts) {
-    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  const picked = over && await page.evaluate(offsetsOf, over);
+  for (const [step, text] of texts.entries()) {
+    const replaced = picked && !step ? { replacementStart: picked[0], replacementEnd: picked[1] } : {};
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length, ...replaced });
     await page.waitForTimeout(40);
     // whole at every step: nothing of the text before it is left beside it
     const shown = await page.locator('.hoard-note-editor .cm-line').first().textContent();
@@ -350,6 +375,75 @@ for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${
     });
   }
 }
+
+const PICKED = [
+  { what: 'a link\'s word made longer', line: (link) => `By ${link('old Quay')} now`, over: [7, 11], texts: ['Quay', 'Quays', 'Quaysi', 'Quayside'], gives: (link) => `By ${link('old Quay')}side now` },
+  { what: 'all of a link\'s words made longer', line: (link) => `By ${link('Quay')} now`, over: [3, 7], texts: ['Quays', 'Quaysi', 'Quayside'], gives: (link) => `By ${link('Quay')}side now` },
+  { what: 'a link\'s word put right', line: (link) => `By ${link('recieve')} now`, over: [3, 10], texts: ['recieve', 'receive'], gives: (link) => `By ${link('receive')} now` },
+  { what: 'a word that runs on past a link', line: (link) => `By ${link('Quay')}s now`, over: [3, 8], texts: ['Quays', 'Quais'], gives: (link) => `By ${link('Quais')} now` },
+  { what: 'the word after a link', line: (link) => `By ${link('Quay')}word on`, over: [7, 11], texts: ['w', 'zed', 'zed '], gives: (link) => `By ${link('Quay')}zed  on` },
+  { what: 'the end of one link and the start of the next', line: (link) => `By ${link('Quay')}${link('Tar')} on`, over: [5, 9], texts: ['z', 'zed', 'ni h'], gives: (link) => `By ${link('Quni h')}${link('r')} on` },
+];
+for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${words}</a>`], ['a typed link', (words) => `[[${words}]]`]]) {
+  for (const { what, line, over, texts, gives } of PICKED) {
+    test(`a phone keyboard composes over ${what}, and nothing is doubled or lost: ${kind}`, async () => {
+      await withLine(line(link), async ({ page, library }) => {
+        await caretAt(page, over[1]);
+        await composeThrough(page, texts, over);
+        await expect.poll(() => pageFile(library, QUAY)).toBe(quay(gives(link)));
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line(link)));
+      });
+    });
+  }
+}
+
+test('signs composed after a Backspace at a typed link\'s end are not taken for its brackets', async () => {
+  await withLine('By [[Quay]] now', async ({ page, library }) => {
+    await caretAt(page, 'By Quay'.length);
+    await page.keyboard.press('Backspace');
+    await composeThrough(page, [']', ']x']);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay('By [[Qua]]]x now'));
+    await expect(page.locator('.hoard-note-editor .cm-line').first()).toHaveText('By Qua]x now');
+  });
+});
+
+test('over random words and places beside links, what is composed reads as it would in plain text, and undo takes it back', async () => {
+  const [address, plain] = ['Harbour.html', (text) => text.replaceAll('\u200b', '')];
+  const line = `by [[Keeper]]s and [[Quay|the wall]] or old<a href="${address}">road</a>way, <strong><a href="${address}">pier</a></strong>end [[Tar]][[Oak]] on`;
+  const words = 'by Keepers and the wall or oldroadway, pierend TarOak on';
+  const steps = ['zed', 'zed ', 'n', 'ni h', '\u4f60\u597d', '\u00e9', 'q'];
+  let seed = 5;
+  const pick = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  test.setTimeout(120_000);
+  await withLine(line, async ({ page, library }) => {
+    const first = page.locator('.hoard-note-editor .cm-line').first();
+    const cdp = await page.context().newCDPSession(page);
+    await expect(first).toHaveText(words);
+    for (let round = 0; round < 60; round++) {
+      const from = pick(words.length - 6);
+      const to = from + 1 + pick(6);
+      const old = words.slice(from, to);
+      const texts = Array.from({ length: 1 + pick(3) }, () => [...steps, old, `${old}s`][pick(steps.length + 2)]);
+      const told = `${words.slice(0, from)}<<${old}>>${words.slice(to)} + ${JSON.stringify(texts)}`;
+      const picked = await page.evaluate(offsetsOf, [from, to]);
+      for (const [step, text] of texts.entries()) {
+        const replaced = step ? {} : { replacementStart: picked[0], replacementEnd: picked[1] };
+        await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length, ...replaced });
+        await page.waitForTimeout(30);
+        expect(plain(await first.textContent()), told).toBe(words.slice(0, from) + text + words.slice(to));
+      }
+      await cdp.send('Input.insertText', { text: texts.at(-1) });
+      await page.waitForTimeout(60);
+      expect(plain(await first.textContent()), `${told}, kept`).toBe(words.slice(0, from) + texts.at(-1) + words.slice(to));
+      for (let n = 0; n < 4; n++) await page.keyboard.press('Control+z');
+      expect(plain(await first.textContent()), `${told}, undone`).toBe(words);
+    }
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('!');
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line}!`));
+  });
+});
 
 test('text replacing a selection that only touches a link stays outside it, and a bar typed in a name is followed by the words', async () => {
   await withLine(`By [[Harbour]] now, ${ALONG} then, [[Quay Master]] end`, async ({ page, library }) => {
