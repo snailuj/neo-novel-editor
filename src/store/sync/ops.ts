@@ -274,6 +274,21 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return false;
   }
 
+  // a note takes another name: what is queued on it is about that name from here on
+  sync.setOnMoved((moved, from, to) => {
+    const q = load();
+    if (!q.length) return;
+    const name = new Map([[from, { to }]]);
+    for (const op of q) {
+      op.payload = mapIds(op.payload, name);
+      for (const t of [...op.touched, ...(op.ahead ?? [])]) {
+        const at = moved.get(t.path);
+        if (at) { t.path = at.path; if (t.upTo === at.was) t.upTo = at.now; }
+      }
+    }
+    compact();
+  });
+
   /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
   const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
 
