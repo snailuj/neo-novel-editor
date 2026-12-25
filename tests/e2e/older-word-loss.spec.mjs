@@ -1388,3 +1388,30 @@ for (const c of [
     expect((await onDisk(fixture, bookId)).order).toEqual(IDS);
   }));
 }
+
+// Rule: the sticky notes on disk are the ones on the page, also when an undo changed the
+// list in the moment between a word typed in a note and that note's save.
+for (const c of [
+  { name: 'undone', act: (page) => page.evaluate(() => structuralUndo()), kept: ['Check the bridge. At dawn.', 'Check the harbour.'] },
+  { name: 'left alone', act: stay, kept: ['Check the bridge. At dawn.'] },
+]) {
+  test(`a sticky note typed in after a chapter delete, the delete ${c.name} before the note is saved`, withBook(async ({ fixture, page, bookId }) => {
+    const notesOnDisk = async () => (await listOnDisk(fixture, bookId, 'stickies')).sort();
+    await addNote(page, 'Check the harbour.');
+    await paragraph(page, 'Echo line.').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ControlOrMeta+Shift+X');
+    await page.keyboard.type('Check the bridge.');
+    await expect.poll(notesOnDisk).toEqual(['Check the bridge.', 'Check the harbour.']);
+    await remove(fixture, bookId);
+    await expect.poll(notesOnDisk).toEqual(['Check the bridge.']);
+    await page.waitForFunction(() => undoStack.at(-1).armed); // from here on, writing is the writer's
+    await moreNote(page, ' At dawn.');
+    expect(await page.evaluate(() => !!saveTimers.stickies), 'its save is still to come').toBe(true);
+    await c.act(page);
+    await page.waitForFunction(() => !saveTimers.stickies);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => stickies.map((s) => s.text).sort())).toEqual(c.kept);
+    expect(await notesOnDisk()).toEqual(c.kept);
+  }));
+}

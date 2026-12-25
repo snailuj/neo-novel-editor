@@ -363,7 +363,8 @@ function scheduleStickiesSave() {
   clearTimeout(saveTimers.stickies);
   saveTimers.stickies = setTimeout(() => {
     delete saveTimers.stickies;
-    writeSidecar(bookId, 'stickies', list);
+    // with the book still open, the list as it is now: an undo may have replaced it since
+    writeSidecar(bookId, 'stickies', book && book.id === bookId ? stickies : list);
   }, 600);
 }
 
