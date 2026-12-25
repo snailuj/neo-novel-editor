@@ -170,16 +170,15 @@ test('words in the browser are said to be kept though the version sent for them 
 
 test('a page whose browser keeps nothing holds one revision of a chapter, however many are typed', (t) => {
   quiet(t);
-  const one = page(null, 'one');
-  let read = 0;
-  const parsed = t.mock.method(JSON, 'stringify', () => { read += 1; return '{}'; });
-  for (let n = 0; n < 50; n++) one.add(chapter(`words ${n}`));
-  parsed.mock.restore();
+  const storage = memoryStorage();
+  storage.full = true;
+  const one = page(storage, 'one');
+  const first = one.add(chapter('words 0')).entry;
+  for (let n = 1; n < 50; n++) one.add(chapter(`words ${n}`));
+  const tries = t.mock.method(storage, 'setItem');
+  one.note(first, 'f'.repeat(40)); // reaches every revision held since
+  assert.equal(tries.mock.callCount(), 1);
   assert.deepEqual(words(one.list()), ['words 49']);
-  one.confirm(PATH, 49, '');
-  assert.deepEqual(words(one.list()), ['words 49'], 'the older ones had gone already');
-  one.confirm(PATH, 50, '');
-  assert.deepEqual(one.list(), []);
 });
 
 test('what another build wrote is read when it holds words, and counted and left alone when it does not', (t) => {

@@ -198,6 +198,7 @@ test('what a save was answered stands at once when the server has begun to count
   await rebuilt.put('a.txt', 'one');
   await files.refresh();
   const at = files.version('a.txt');
+  assert.equal(dec(await files.read('a.txt')), 'one'); // and holds it
   rebuild();
   assert.ok((await files.write('a.txt', enc('two'), at)).ok);
   assert.equal(dec(await files.read('a.txt')), 'two');

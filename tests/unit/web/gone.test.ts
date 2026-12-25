@@ -39,7 +39,11 @@ async function deleteChapter(server: TestServer): Promise<void> {
 const deleteBook = async (server: TestServer) => assert.equal(await open(server, { session: 'desk' }).neo.deleteBook(BOOK), true);
 const BIN = `Deleted Books/${BOOK}`;
 
-for (const looked of [false, true]) test(`words typed on in a chapter deleted elsewhere are kept in one file, with one notice${looked ? ', once this page has seen the delete too' : ''}`, async (t) => {
+for (const looked of [false, true]) {
+  const seen = looked ? 'that this page has seen' : 'unseen by this page';
+  test(`words typed on in a chapter deleted elsewhere, ${seen}, are kept in one file with one notice`, (t) => typedOn(t, looked));
+}
+async function typedOn(t: Parameters<typeof testServer>[0], looked: boolean): Promise<void> {
   const server = await shelf(t);
   const page = open(server);
   await page.neo.readBookMeta(BOOK);
@@ -57,7 +61,7 @@ for (const looked of [false, true]) test(`words typed on in a chapter deleted el
   assert.deepEqual(page.notices, [{ kind: 'chapter-gone', path: CH, file: Object.keys(kept)[0], name: 'Tide' }]);
   assert.deepEqual(page.unsent.list(), []);
   assert.deepEqual((await server.json(`${BOOK}/book.json`)).chapterOrder, ['c2']);
-});
+}
 
 test('a copy kept of a deleted chapter that someone has changed since is not written over', async (t) => {
   const server = await shelf(t);

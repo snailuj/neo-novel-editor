@@ -146,7 +146,7 @@ test('what is kept while the writer types is sent by the next load, and goes whe
 test('typing undone after a save whose answer was lost still puts the server right', async (t) => {
   quiet(t);
   const server = await shelf(t);
-  let shown = '<p>1</p>';
+  const shown = '<p>1</p>';
   const page = load(server, { page: () => ({ busy: false, words: shown }) });
   await page.files.refresh();
   page.writes.saw(at(1), shown);
