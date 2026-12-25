@@ -22,13 +22,13 @@ import { oneName } from '../files.ts';
 import type { BlameLine } from '../../../server/history/blame.ts';
 import type { Paired } from '../../../server/history/layer.ts';
 import { PageRefused, titleOf } from '../pages/identity.ts';
-import { asLibrarian } from '../review/edit.ts';
+import { asLibrarian, type EditLayer } from '../review/edit.ts';
 import type { PageStore } from '../pages/store.ts';
 import { newNote } from '../../librarian/html-note.ts';
 import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { inline } from '../wiki/inline.ts';
 import { noteInline, plan, type Plan } from './apply.ts';
-import { AnswerError, readAnswer, type Proposed } from './contract.ts';
+import { type Answer, AnswerError, readAnswer, type Proposed } from './contract.ts';
 import { corpusPath, findPage, pageOrigin, pagesCorpus, pageText, readLibrary, sidecarRel, type PageLibrary, type RipplePage } from './library.ts';
 import { buildPacket } from './packet.ts';
 import type { OwnerOf, RippleMarks } from './ports.ts';
@@ -52,6 +52,7 @@ export interface RippleOptions {
     release(paths: readonly string[]): void;
     /** Those of these paths the gate still holds from an earlier refused edit. */
     held(paths: readonly string[]): string[];
+    handOver?: EditLayer['handOver'];
   };
   /** Who wrote each paragraph of a page; without it a librarian-owned page counts as the librarian's throughout. */
   blame?: (page: string) => Promise<BlameLine[]>;
@@ -335,9 +336,9 @@ export class Ripple {
         continue;
       }
       brief ??= this.#brief();
-      let proposed: Proposed[];
+      let answer: Answer;
       try {
-        proposed = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8')).proposals;
+        answer = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8'));
       } catch (err) {
         if (!(err instanceof AnswerError)) throw err;
         out.problems.push(`${job.source.title}: ${err.message}`);
@@ -345,7 +346,7 @@ export class Ripple {
         continue;
       }
       const at = this.#now();
-      const made = proposed.map((p) => proposalOf(job, p, at)).filter((p) => !state.proposals.has(p.id));
+      const made = answer.proposals.map((p) => proposalOf(job, p, at, answer.model)).filter((p) => !state.proposals.has(p.id));
       const fresh = made.filter((p, i) => made.findIndex((q) => q.id === p.id) === i).filter((p) => {
         const was = repeatOf(state, p, held, resolve);
         if (was) {
@@ -485,9 +486,11 @@ export class Ripple {
     const id = `${tree}/${made.title}.html`;
     const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'minted' };
     const html = tree === 'lore' ? newNote(made.title, [
-      ['type', 'lore'], ['tags', 'needs-gathering'], ['provenance.origin', made.origin],
+      // a proposal read before answers named their model has none; the page still says an agent wrote it
+      ['type', 'lore'], ['tags', 'needs-gathering'], ['provenance.origin', made.origin], ['provenance.generator', p.model ?? 'unrecorded'],
+      ['created', at.slice(0, 10)],
     ], [
-      '<blockquote data-callout="librarian">An agent has contributed to this file.</blockquote>',
+      '<blockquote data-callout="librarian">', '<p class="callout-title">An agent has contributed to this file.</p>', '</blockquote>',
       ...made.paragraphs.map((t) => `<p>${noteInline(id, t, library)}</p>`),
     ]) : made.paragraphs.map((t) => `<p data-block="${randomBytes(3).toString('hex')}">${inline(t).html || '<br>'}</p>`).join('');
     const paths = tree === 'lore' ? [id, this.#rulingsRel] : [id, sidecarRel(id), this.#rulingsRel];
@@ -534,8 +537,8 @@ export class Ripple {
   async #asLibrarian(label: string, subject: Record<string, unknown>, paths: readonly string[], apply: (wrote: (rel: string, text: string | null) => void) => Promise<Error | null>): Promise<void> {
     const before = paths.map((rel) => [rel, this.#read(rel)] as const);
     // What the apply wrote, as it says itself: what is on disk may already be someone else's.
-    // A file changed since is theirs: it is not put back, and (the restore throwing) it and its
-    // fellows stay held until it is mended.
+    // A file changed since is theirs: it is not put back, and (the restore throwing) the history
+    // takes the edit out of it at the next commit, or holds it and its fellows until it is mended.
     const written = new Map(before);
     // every file is tried; one that will not go back throws, so the gate keeps its paths held
     const restore = async () => {
@@ -557,7 +560,7 @@ export class Ripple {
           this.#o.log('error', 'ripple: a refused change could not be put back', { path: rel, why: String(err) });
         }
       }
-      if (changed.length) throw new Error(`The library check refused this change, but ${changed.join(', ')} changed since ripple wrote it, so ripple left it as it is. It stays held out of the history until you save it.`);
+      if (changed.length) throw new Error(`The library check refused this change, but ${changed.join(', ')} changed since ripple wrote it, so ripple left it as it is. ${this.#o.layer.handOver ? 'The next commit takes ripple\'s words off the page.' : 'It stays held out of the history until you save it.'}`);
       if (failed.length) throw new Error(`The library check refused this change and ripple could not put back ${failed.join(', ')}; they are held out of the history until they are mended.`);
     };
     // An apply that did not write returns why, rather than throwing: a throw reaches the git
@@ -618,7 +621,7 @@ export function packetOf(o: { library: string; job: RippleJob; html: string; cor
 }
 
 /** A line of the judge's answer as a proposal of the job. */
-export function proposalOf(job: RippleJob, p: Proposed, at: string): RippleProposal {
+export function proposalOf(job: RippleJob, p: Proposed, at: string, model: string): RippleProposal {
   const target = p.kind === 'mint' ? p.title : p.target;
   const quote = 'quote' in p ? p.quote : '';
   const where = p.kind === 'claim' ? p.anchor : p.kind === 'topic' ? p.line : '';
@@ -629,7 +632,7 @@ export function proposalOf(job: RippleJob, p: Proposed, at: string): RipplePropo
     hop: job.hop, source: job.source, target, reason: p.reason,
     ...(quote ? { quote } : {}),
     ...(p.kind === 'claim' ? { anchor: p.anchor, text: p.text } : {}),
-    ...(p.kind === 'mint' ? { text: p.text } : {}),
+    ...(p.kind === 'mint' ? { text: p.text, model } : {}),
     ...(p.kind === 'topic' ? { line: p.line } : {}),
   };
 }

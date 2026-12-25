@@ -74,12 +74,14 @@ export function faulty(t: Cleanup, url: string, { now, remote, root = fs.mkdtemp
   const base = device(t, url, { root, remote: failing });
   const open = () => { const s = createSync({ root, log: (w, d) => base.logs.push(`${w}: ${d instanceof Error ? d.message : String(d)}`), remote: failing, saveDelayMs: 3_600_000, nudgeDelayMs: 3_600_000, ...(now ? { now } : {}) }); t.after(() => s.stop()); return s; };
   const at = (p: string) => path.join(root, ...p.split('/'));
+  // a note kept beside another is a file of the library, which can be deleted since
+  const kept = (p: string) => (p.startsWith('.neo-sync/') || fs.existsSync(at(p)) ? fs.readFileSync(at(p), 'utf8') : null);
   const d: Faulty = {
     ...base, faults, sync: open(),
     write: (p, text) => d.sync.write([''], () => { fs.mkdirSync(path.dirname(at(p)), { recursive: true }); fs.writeFileSync(at(p), text); }),
     remove: (p) => d.sync.write([''], () => { fs.rmSync(at(p)); }),
     crash() { d.sync = open(); },
-    clashes: () => d.sync.clashes().map((c) => [c.kind, c.path, c.kept ? fs.readFileSync(path.join(root, ...c.kept.split('/')), 'utf8') : null]),
+    clashes: () => d.sync.clashes().map((c) => [c.kind, c.path, c.kept ? kept(c.kept) : null]),
   };
   return d;
 }
@@ -132,6 +134,13 @@ export function lister(url: string, first?: unknown): Lister {
       async get(p) { await arrive('GET', p); if (!serves(p)) throw new SyncOffline(`GET ${p}: 403`); return real.get(p); },
       async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) ? real.put(p, bytes, base, key) : notServed; },
       async remove(p, base) { await arrive('DELETE', p); return serves(p) ? real.remove(p, base) : notServed; },
+      // the librarian there takes a page outside the list for one that is not there
+      async op(channel, payload, key) {
+        const { page, id } = payload as { page?: string; id?: string };
+        const p = page ?? id ?? '';
+        await arrive('OP', p);
+        return serves(p) ? real.op(channel, payload, key) : { ok: false, status: 409, code: 'refused', reason: 'missing', message: `${p} is not a page: the server does not serve it` };
+      },
     }),
   };
 }

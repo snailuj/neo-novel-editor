@@ -14,6 +14,7 @@ export interface Refused { ok: false; status: number; code: string; version?: st
  */
 export type PutResult = { ok: true; version: string; seq: number; merged?: boolean } | { ok: true; version: null; seq: number; merged: true } | Refused;
 export type RemoveResult = { ok: true; seq: number } | Refused;
+export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & { reason?: string; message?: string });
 
 export interface Remote {
   readonly url: string;
@@ -29,6 +30,13 @@ export interface Remote {
    */
   put(p: string, bytes: Uint8Array, base: string | null, key?: string): Promise<PutResult>;
   remove(p: string, base: string): Promise<RemoveResult>;
+  /**
+   * A librarian op on the server (`POST /v1/ops/<channel>`, Librarian-Moves-To-Server). A refusal,
+   * a 5xx included, comes back as a value only in the library server's own form, `{ code, message }`
+   * (server/errors.ts); any other failed answer came from something in between and throws SyncOffline.
+   */
+  /** `key` goes as the Idempotency-Key header: a server that answered it already answers the same again, and does not run the op twice. */
+  op(channel: string, payload: unknown, key?: string): Promise<OpResult>;
 }
 
 export class SyncOffline extends Error {
@@ -36,11 +44,14 @@ export class SyncOffline extends Error {
   readonly whole: boolean;
   /** The request was turned away, or found nobody to send it to: a save it carried cannot be on the server. */
   readonly refused: boolean;
-  constructor(message: string, { whole = false, refused = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean } = {}) {
+  /** The status of an answer to an op that is not the library server's; absent where no answer came. */
+  readonly status?: number;
+  constructor(message: string, { whole = false, refused = false, status, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
+    this.status = status;
   }
 }
 
@@ -51,6 +62,8 @@ export interface RemoteOptions {
   fetch?: typeof fetch;
 }
 
+/** What a gateway says of the connection, the sign-in or the rate: the library server answers none of these. */
+const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
 /** `fetch` failed before there was a connection. */
 const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
@@ -59,7 +72,7 @@ const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent
 export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
   const base = url.replace(/\/+$/, '');
 
-  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string> } = {}): Promise<Response> {
+  async function call(method: string, route: string, init: { body?: Uint8Array; headers?: Record<string, string>; answers5xx?: boolean } = {}): Promise<Response> {
     let res: Response;
     try {
       res = await fetchFn(base + route, {
@@ -72,7 +85,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
     if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true });
-    if (res.status >= 500) {
+    if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
       // the library is held as a whole while the server's git is stuck: no other file will do better
       throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"') });
@@ -84,9 +97,14 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     try { return await res.json(); } catch (err) { throw new SyncOffline(`unreadable JSON from ${res.url}`, { cause: err }); }
   }
 
-  async function refused(res: Response): Promise<Refused> {
+  async function refused(res: Response): Promise<Refused & { reason?: string; message?: string }> {
     const body = await json(res).catch(() => ({}));
-    return { ok: false, status: res.status, code: String(body.code ?? 'unknown'), ...('version' in body ? { version: body.version } : {}) };
+    return {
+      ok: false, status: res.status, code: String(body.code ?? 'unknown'),
+      ...('version' in body ? { version: body.version } : {}),
+      ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      ...(typeof body.message === 'string' ? { message: body.message } : {}),
+    };
   }
 
   const ok = (res: Response) => res.status >= 200 && res.status < 300;
@@ -125,6 +143,21 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       if (typeof body?.seq === 'number' && body.version === null && body.merged === true) return { ok: true, version: null, seq: body.seq, merged: true };
       if (typeof body?.seq !== 'number' || typeof body.version !== 'string') throw new SyncOffline(`PUT ${p}: a ${res.status} that is not the library server's answer`);
       return { ok: true, version: body.version, seq: body.seq, ...(body.merged === true ? { merged: true } : {}) };
+    },
+    async op(channel, payload, key) {
+      const res = await call('POST', `/v1/ops/${encodeURIComponent(channel)}`, {
+        body: new TextEncoder().encode(JSON.stringify(payload ?? null)),
+        answers5xx: true,
+        headers: { 'Content-Type': 'application/json', ...(key === undefined ? {} : { 'Idempotency-Key': key }) },
+      });
+      if (!ok(res)) {
+        const out = await refused(res);
+        const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
+        if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`, { status: res.status });
+        return out;
+      }
+      const body = await json(res);
+      return { ok: true, result: body.result ?? null, seq: Number(body.seq) };
     },
     async remove(p, baseVersion) {
       const res = await call('DELETE', filePath(p), { headers: { 'If-Match': `"${baseVersion}"` } });

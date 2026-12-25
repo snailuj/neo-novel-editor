@@ -30,7 +30,8 @@ import { DEFAULT_BRIEF } from '../../src/hoard/ripple/engine.ts';
 import { sha256 } from '../../src/hoard/ripple/rulings.ts';
 import { makeRipple } from '../../src/hoard/ripple/wire.ts';
 import { LibraryIndex } from '../../src/hoard/search/library.ts';
-import { noteBlocks, noteProperties } from '../../src/librarian/html-note.ts';
+import { noteBlocks, noteMarkdown, noteProperties } from '../../src/librarian/html-note.ts';
+import { checkNote } from '../../src/librarian/lint.ts';
 import { isolateGitConfig, tempDir, tempLibrary } from './server/history/git-support.ts';
 import { pagesLibrary } from './pages-support.ts';
 
@@ -82,7 +83,7 @@ test('each block of a note is blamed by the lines its words sit on, the author f
 });
 
 const ECHO = 'When you are unsure, say nothing about the page: the writer would rather miss a ripple than undo a wrong one.';
-const answer = (lines: object[]) => [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n');
+const answer = (lines: object[]) => [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n');
 const STORM = note('Long Storm', LORE, '<p>The long storm broke the <a href="Harbour.html">Harbour</a> wall. It was rebuilt in stone, the gate was shut, the bell was lost, and the Lighthouse keeper moved inland.</p>');
 
 /** A vault with a real history: the librarian's note, then the author's own line in it. */
@@ -153,6 +154,9 @@ test('Author-Lines-Are-Suggested: ripple writes the librarian\'s line and sugges
   const minted = get('lore/Stone Wall.html');
   const fm = noteProperties(minted);
   assert.deepEqual([fm['type'], fm['tags']], ['lore', ['needs-gathering']]);
+  assert.equal((fm['provenance'] as Record<string, unknown>)['generator'], 'a-model-1', 'it names the model that wrote it');
+  // the notice and the model are what the librarian's own lint asks of such a page; its era is for a person to give
+  assert.deepEqual(checkNote('lore/Stone Wall.html', noteMarkdown(minted)).map((f) => /\b[A-Z]+\d+\b/.exec(f)?.[0]), ['FM10']);
   assert.match(minted, /<p>The <a href="Harbour\.html">Harbour<\/a> wall, rebuilt\.<\/p>/);
   assert.equal(await ownerOf(library, 'lore/Stone Wall.html', log), 'librarian');
   assert.equal(readdirSync(path.join(library, '.neo')).includes('pages'), false, 'no sidecar was made');

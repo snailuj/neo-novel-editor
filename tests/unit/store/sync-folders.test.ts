@@ -157,6 +157,7 @@ test('what the server changed, added and deleted while a name was off the list m
   await server.restart(LORE); await ticks(3, a);
   assert.deepEqual(a.files(), {
     'lore/both.html': 'theirs', 'lore/theirs.html': 'theirs, newer', 'lore/same.html': 'same', 'lore/added.html': 'added', 'lore/met.html': 'met there',
+    'lore/met (2).html': 'met here', // two notes of one name
     'lore/dropped.html': 'dropped', // a new index has no deletes, so it goes up again rather than away
   });
   assert.equal(await onServer('lore/dropped.html'), 'dropped');

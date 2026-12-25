@@ -190,7 +190,8 @@ test('a book.json lost with no copy is rebuilt from its chapter files, titled fr
   assert.equal(meta?.title, 'The Long Night');
   assert.deepEqual(meta?.chapterOrder, ['ch-aaa', 'ch-bbb']);
   assert.match(h.logs.join('\n'), /recovered: .*book\.json was lost; rebuilt from 2 chapter files/);
-  assert.equal(JSON.parse(h.read(book.id, 'book.json')).title, 'The Long Night');
+  const { rebuilt, ...kept } = JSON.parse(h.read(book.id, 'book.json'));
+  assert.deepEqual([kept.title, rebuilt], ['The Long Night', kept], 'marked with what it was rebuilt as');
 });
 
 test('a book folder with no chapters folder has nothing to rebuild from', async () => {
