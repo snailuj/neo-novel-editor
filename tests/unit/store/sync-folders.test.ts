@@ -131,6 +131,21 @@ test('a name off the list leaves its files on both sides, and its waiting edit n
   }
 });
 
+test('the number of edits that wait counts those the server lists, before and after the name of the others returns', async (t) => {
+  const { a, server } = await setup(t, LORE);
+  await ticks(1, a);
+  await a.write('lore/a.html', 'a'); await a.write('lore/b.html', 'b'); await a.write('book-a/x.html', 'x');
+  assert.equal(a.sync.status().pending, 3);
+  await server.restart(NO_LORE);
+  a.faults.push({ kind: 'drop', call: 'put', path: 'book-a/x.html', times: 2 }); await ticks(1, a);
+  assert.deepEqual([a.sync.status().pending, a.sync.pending()], [1, ['book-a/x.html']]);
+  await ticks(1, a);
+  assert.equal(a.sync.status().pending, 0);
+  await server.restart(LORE);
+  a.faults.push({ kind: 'drop', call: 'put', times: 9 }); await a.sync.push();
+  assert.equal(a.sync.status().pending, 2);
+});
+
 test('an edit that waited while its name was off the list goes up when the name returns, on the version it was made on', async (t) => {
   for (const crash of [false, true]) {
     const { a, b, server, onServer } = await setup(t, LORE);
