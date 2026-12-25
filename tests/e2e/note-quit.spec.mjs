@@ -145,6 +145,7 @@ for (const [where, since] of Object.entries(ELSEWHERE)) {
 const GONE = {
   'taken out since': HARBOUR,
   'taken out since, with a change on another line': HARBOUR.replace('new.', 'new. They leak.'),
+  'taken out since, with changes on both sides': HARBOUR.replace('<h1>Harbour', '<h1>Old Harbour').replace('new.', 'new. They leak.'),
 };
 for (const [how, since] of Object.entries(GONE)) {
   test(`words saved as NEO quit and ${how} are put back only if the writer says so`, async () => {
@@ -187,7 +188,6 @@ test('words that could not be saved as NEO quit are shown when the note is next 
 const MAYBE = {
   'in a note that has given its name to another': HARBOUR.replace('The wall is old.', 'A different town.'),
   'in part written over': SAVED.replace('leans.', 'stands.').replace('new.', 'new. They leak.'),
-  'taken out since, with changes on both sides': HARBOUR.replace('<h1>Harbour', '<h1>Old Harbour').replace('new.', 'new. They leak.'),
 };
 for (const [how, since] of Object.entries(MAYBE)) {
   test(`words saved as NEO quit and ${how} are shown beside the note, which stays as it is`, async () => {
