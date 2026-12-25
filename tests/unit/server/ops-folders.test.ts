@@ -245,3 +245,23 @@ test('review ops never take an unlisted page for the librarian\'s or edit it, an
   assert.deepEqual((await edit(LISTED, TIDE, 'librarian')).json.result, { ok: true });
   assert.notEqual(onDisk(h.repo, LISTED), TIDE);
 });
+
+test('companion ops neither name nor quiet an unlisted page, and do both for a listed one', async (t) => {
+  const quiet = (...ids: string[]) => ({ version: 1, quiet: Object.fromEntries(ids.map((id) => [id, { title: path.basename(id, '.html'), at: '2026-12-01T10:00:00.000Z' }])) });
+  const { h, op } = await served(t, (repo) => {
+    pagesAround(repo);
+    // quietened while the list still named wiki, or by NEO on the whole library
+    write(repo, '.neo/companion.json', JSON.stringify(quiet(UNLISTED, 'lore/b.html')));
+  });
+  assert.deepEqual((await op('companion.state', null)).json.result, { quiet: ['lore/b.html'] });
+
+  const read = await op('companion.read', { page: 'lore/Ref.html', before: '', after: '<p>The Wharf met the Tide.</p>' });
+  assert.deepEqual(read.json.result, { added: 1 }, JSON.stringify(read.json));
+  const marks = (await op('marks.list', { page: 'lore/Ref.html' })).json.result;
+  assert.deepEqual(marks.map((m: { anchor: { exact: string } }) => m.anchor.exact), ['Tide']);
+
+  const refusedQuiet = await op('companion.quiet', { page: UNLISTED, quiet: true });
+  assert.deepEqual([refusedQuiet.status, refusedQuiet.json.code], [404, 'not_found'], JSON.stringify(refusedQuiet.json));
+  assert.deepEqual((await op('companion.quiet', { page: LISTED, quiet: true })).json.result, { quiet: ['lore/b.html', LISTED] });
+  assert.equal(Object.hasOwn(JSON.parse(onDisk(h.repo, '.neo/companion.json')).quiet, UNLISTED), true, 'what was there is kept');
+});
