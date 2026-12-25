@@ -630,7 +630,11 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     page = shown;
     inLines = shown?.html ?? '';
     readAgain = false;
-    if (!samePage) ownerKnown = false;
+    if (!samePage) {
+      ownerKnown = false;
+      // the last page's warning goes before this one gives its own
+      alert.textContent = '';
+    }
     editing.shown();
     notes.shown();
     typed.shown();
@@ -638,7 +642,6 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     if (!samePage) stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
-      alert.textContent = '';
       status.textContent = '';
     }
     suggestButton.hidden = true;
