@@ -228,16 +228,8 @@ async function structuralUndo(fromRedo) {
   // removed since stays that way (the displaced text above included)
   darlings = mergeSidecar(after.darlings, snap.darlings, darlings, true);
   stickies = mergeSidecar(after.stickies, snap.stickies, stickies, false);
-  // resurrect any chapter files the action may have deleted
-  // (one not loaded here was never deleted, and has no body to write)
-  for (const chId of book.chapterOrder) {
-    if (chapterUnloaded(book.id, chId)) continue;
-    await persistChapter(chId, chapterHTML[chId] || '<p><br></p>');
-  }
-  // (a list that can't be written now stays queued, and is tried again)
-  await writeSidecar(book.id, 'darlings', darlings).catch(() => {});
-  await writeSidecar(book.id, 'stickies', stickies).catch(() => {});
-  await saveMeta();
+  // the whole page before any save: what's typed while one is slow or refused
+  // must go into a chapter the book lists
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
   renderChapters();
   renderStickies();
@@ -255,6 +247,33 @@ async function structuralUndo(fromRedo) {
   (fromRedo ? undoStack : redoStack).push(forward);
   if (undoStack.length > UNDO_DEPTH) undoStack.shift();
   if (redoStack.length > UNDO_DEPTH) redoStack.shift();
+  await saveUndone(book.id);
+}
+
+// What an undo owes the disk, once the page already shows it
+async function saveUndone(bookId) {
+  const before = { darlings, stickies }; // this book's, if the writer leaves it meanwhile
+  const here = () => !!book && book.id === bookId;
+  const log = (err) => {
+    console.error('undo:', err);
+    window.neo.logError('undo: ' + (err && err.message || err));
+  };
+  // resurrect any chapter files the action may have deleted, all at once: one
+  // refused must not keep the others waiting
+  // (one not loaded here was never deleted, and has no body to write)
+  let refused = false;
+  await Promise.all(book.chapterOrder.filter((c) => !chapterUnloaded(bookId, c)).map((chId) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>')
+    .catch((err) => { refused = true; log(err); })));
+  // (a list that can't be written now stays queued, and is tried again)
+  const list = here() ? darlings : before.darlings;
+  // with a chapter refused, Darlings may be the only file that holds its words:
+  // what's in it on disk stays, until the list's next save
+  const held = refused ? JSON.parse(sidecarBase[bookId + '/darlings'] || '[]').filter((d) => !list.some((x) => x.id === d.id)) : [];
+  await writeSidecar(bookId, 'darlings', [...list, ...held]).catch(() => {});
+  await writeSidecar(bookId, 'stickies', here() ? stickies : before.stickies).catch(() => {});
+  // book.json doesn't let a chapter go in the same moment a save was refused:
+  // a later save of it, or a flush, writes the list
+  if (here() && !refused) await saveMeta().catch(log);
 }
 
 // Redo of an undo made outside the engine's own history: the state the undo
