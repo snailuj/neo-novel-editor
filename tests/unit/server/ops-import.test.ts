@@ -1,7 +1,7 @@
 // Rules for Import List on the server (POST /v1/ops/wiki.import):
-// - Import-Reads-The-Servers-Checkouts: a list's paths resolve against the checkout it names
-//   (the server's hoard clone or its old vault), and a path outside that checkout, or inside
-//   the library, is left out with why, never read;
+// - Import-Reads-The-Old-Vault-Alone: a list's paths resolve against the checkout it names (the
+//   server's hoard clone or its old vault), and a path outside that checkout, inside the
+//   library, or in the clone and not served, is left out with why, never read;
 // - Import-Preview-Writes-Nothing: without apply the answer says what would come in, and
 //   the seq does not move;
 // - Import-Writes-Through-The-Tree: an applied import leaves nothing for a rescan to find, and
@@ -32,40 +32,40 @@ async function started(t: Parameters<typeof tempHoard>[0], o: { oldVault?: boole
   const h = tempHoard(t);
   const lib = path.join(h.repo, 'library');
   write(path.join(lib, 'wiki', 'Existing.html'), '<p data-block="e1">Already here.</p>');
-  write(path.join(h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of timber.\n');
-  write(path.join(h.repo, 'writing', 'notes', 'Field Notes.md'), '# Field Notes\n\nNotes on the [[Harbour]].\n');
+  const oldVault = tempDir(t, 'old-vault-');
+  mkdirSync(path.join(oldVault, '.obsidian'));
+  // the clone holds the pages too, beside its library, where no import reads them
+  for (const [root, wall] of [[oldVault, 'timber'], [h.repo, 'brick']] as const) {
+    write(path.join(root, 'lore', 'Harbour.md'), `---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of ${wall}.\n`);
+    write(path.join(root, 'writing', 'notes', 'Field Notes.md'), '# Field Notes\n\nNotes on the [[Harbour]].\n');
+  }
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
-  const oldVault = o.oldVault ? tempDir(t, 'old-vault-') : undefined;
-  if (oldVault) {
-    write(path.join(oldVault, 'Old Pier.md'), '# Old Pier\n\nThe pier the storm took.\n');
-    write(path.join(oldVault, 'pictures', 'pier.png'), 'not really a png');
-  }
-  const outside = path.join(h.root, 'outside.md');
-  write(outside, '# Outside\n\nNever read.\n');
+  write(path.join(oldVault, 'Old Pier.md'), '# Old Pier\n\nThe pier the storm took.\n');
+  write(path.join(oldVault, 'pictures', 'pier.png'), 'not really a png');
+  write(path.join(oldVault, '..', 'outside.md'), '# Outside\n\nNever read.\n');
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
-  const ops = await openOps(library, { log, state: h.state, ...(oldVault ? { oldVault } : {}) });
+  const ops = await openOps(library, { log, state: h.state, ...(o.oldVault === false ? {} : { oldVault }) });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await library.close(); });
   const client = clientFor(server, 'laptop');
-  return { h, lib, library, client, lines, outside, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
+  return { h, lib, library, client, lines, oldVault, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
 }
 
 const LIST = [
-  '# a list from the hoard checkout',
+  '# a list from the old vault',
   'writing/notes/Field Notes.md',
   '../outside.md',
-  'library/wiki/Existing.md',
   'to: wiki',
   'lore/Harbour.md',
 ].join('\n');
 
-test('Import-Preview-Writes-Nothing and Import-Reads-The-Servers-Checkouts: a preview says what comes in and leaves out what is not the checkout\'s', async (t) => {
+test('Import-Preview-Writes-Nothing and Import-Reads-The-Old-Vault-Alone: a preview says what comes in and leaves out what is not the checkout\'s', async (t) => {
   const { library, op } = await started(t);
   const seq0 = library.tree.currentSeq();
-  const preview = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' });
+  const preview = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault' });
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
   assert.equal(preview.job, null, 'a preview answers at once');
   const { count, message, detail, left } = preview.json.result;
@@ -73,16 +73,29 @@ test('Import-Preview-Writes-Nothing and Import-Reads-The-Servers-Checkouts: a pr
   assert.equal(message, 'Import 2 pages into sources and the wiki?');
   assert.match(detail, /Field Notes/);
   assert.deepEqual(left.map((l: { path: string; why: string }) => [l.path, l.why]), [
-    ['../outside.md', 'it is outside the hoard checkout'],
-    ['library/wiki/Existing.md', 'it is inside the library'],
+    ['../outside.md', 'it is outside the old vault checkout'],
   ]);
   assert.equal(library.tree.currentSeq(), seq0, 'a preview writes nothing');
+
+  // a list of the clone's own pages: those in the library are in already, and the rest are not served
+  const text = ['lore/Harbour.md', '../outside.md', 'library/wiki/Existing.md', 'no/such.md'].join('\n');
+  for (const apply of [false, true]) {
+    const own = await op('wiki.import', { list: { name: 'own.txt', text }, from: 'hoard', apply });
+    assert.deepEqual([own.status, own.json.result.count], [200, 0], JSON.stringify(own.json));
+    assert.deepEqual(own.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why]), [
+      ['lore/Harbour.md', 'the server does not serve it'],
+      ['../outside.md', 'it is outside the hoard checkout'],
+      ['library/wiki/Existing.md', 'it is inside the library'],
+      ['no/such.md', 'the server does not serve it'],
+    ]);
+  }
+  assert.equal(library.tree.currentSeq(), seq0);
 });
 
 test('Import-Writes-Through-The-Tree and Ripple-Watches-Before-Import: an applied import is in the tree, committed, and Ripple has jobs for it', async (t) => {
   const { h, lib, library, client, op } = await started(t);
   const seq0 = library.tree.currentSeq();
-  const applied = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+  const applied = await op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true });
   assert.ok(applied.job, 'an applied import runs as a job');
   assert.equal(applied.status, 200, JSON.stringify(applied.json));
   assert.equal(applied.json.result.message, '2 pages are in sources and the wiki.');
@@ -102,7 +115,7 @@ test('Import-Writes-Through-The-Tree and Ripple-Watches-Before-Import: an applie
 });
 
 test('the old vault is read only where the server has one, and a list that does not read is a 400', async (t) => {
-  const none = await started(t);
+  const none = await started(t, { oldVault: false });
   const refused = await none.op('wiki.import', { list: { name: 'old.txt', text: 'Old Pier.md' }, from: 'old-vault' });
   assert.deepEqual([refused.status, refused.json.code], [503, 'tool_unavailable']);
   const bad = await none.op('wiki.import', { list: { name: 'bad.txt', text: 'to: nowhere\nx.md' }, from: 'hoard' });
@@ -110,21 +123,23 @@ test('the old vault is read only where the server has one, and a list that does 
   const schema = await none.op('wiki.import', { from: 'pages' });
   assert.deepEqual([schema.status, schema.json.code], [400, 'bad_payload']);
 
-  const withVault = await started(t, { oldVault: true });
+  const withVault = await started(t);
   const old = await withVault.op('wiki.import', { list: { name: 'old.txt', text: 'Old Pier.md' }, from: 'old-vault', apply: true });
   assert.equal(old.status, 200, JSON.stringify(old.json));
   assert.match((await withVault.client.get('sources/Old Pier.html')).body.toString('utf8'), /storm took/);
 });
 
-// Rule Images-From-Any-Checkout: an `images from:` folder may sit in either of the server's
-// checkouts, and `@old-vault` names the old vault's, so a hoard list finds the images that
-// stayed in the old vault; a folder in neither is still left out.
-test('Images-From-Any-Checkout: a hoard list looks for images in the old vault through @old-vault', async (t) => {
-  const { h, client, op } = await started(t, { oldVault: true });
-  write(path.join(h.repo, 'writing', 'Pier Page.md'), '# Pier Page\n\n![[pier.png]]\n');
-  git(h.repo, 'add', '-A');
-  git(h.repo, 'commit', '-q', '-m', 'a page with an image');
-  const oldVault = (await op('wiki.import', { list: { name: 'none.txt', text: 'images from: @old-vault/pictures\nwriting/Pier Page.md' }, from: 'hoard', apply: true })).json;
+// Rule Images-From-The-Old-Vault: `@old-vault` names the old vault's checkout in an `images
+// from:` line, so a list finds images in a part of it that is a vault of its own. A folder of
+// the clone is left out: its images are not served.
+test('Images-From-The-Old-Vault: a list looks for images there through @old-vault, and in no folder of the clone', async (t) => {
+  const { h, oldVault: old, client, op } = await started(t);
+  mkdirSync(path.join(old, 'writing', '.obsidian'), { recursive: true });
+  write(path.join(old, 'writing', 'Pier Page.md'), '# Pier Page\n\n![[pier.png]]\n');
+  write(path.join(h.repo, 'pictures', 'pier.png'), 'the clone\'s own');
+  const clones = await op('wiki.import', { list: { name: 'none.txt', text: `images from: ${h.repo}/pictures\nwriting/Pier Page.md` }, from: 'old-vault' });
+  assert.match(clones.json.result.detail, /pier\.png/, 'the image is told as missing');
+  const oldVault = (await op('wiki.import', { list: { name: 'none.txt', text: 'images from: @old-vault/pictures\nwriting/Pier Page.md' }, from: 'old-vault', apply: true })).json;
   assert.equal(oldVault.result.applied, true, JSON.stringify(oldVault));
   assert.equal((await client.get('sources/attachments/pier.png')).status, 200, 'the image came from the old vault');
 });
@@ -136,10 +151,10 @@ test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the 
   const { serverImport } = await import('../../../server/import.ts');
   const { treeWriter } = await import('../../../server/writer.ts');
   const { asDevice } = await import('../../../server/device.ts');
-  const { h, lib, library } = await started(t);
+  const { h, lib, library, oldVault } = await started(t);
   const landed: string[] = [];
   const importer = serverImport({
-    sources: { hoard: h.repo }, library: lib, writer: treeWriter(lib, library.tree), history: library.history, tree: library.tree,
+    sources: { hoard: h.repo, oldVault }, serves: library.history.repo.serves, library: lib, writer: treeWriter(lib, library.tree), history: library.history, tree: library.tree,
     // a device writes while the import is between its two commits
     pages: { announce: async () => { if (!landed.length) { landed.push('book-1/chapters/c1.html'); await library.tree.put('book-1/chapters/c1.html', Buffer.from('<p>Typed meanwhile.</p>'), { ifNoneMatch: '*', device: 'tablet' }); } }, list: async () => [] },
     marks: { list: async () => [], addAll: async () => {} },
@@ -147,7 +162,7 @@ test('Import-Commits-Only-Its-Own: a PUT that lands mid-import stays out of the 
     refusal: library.refusal,
     log: () => {},
   });
-  const done = await asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true }));
+  const done = await asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'old-vault', apply: true }));
   assert.equal((done as { applied: boolean }).applied, true);
   assert.deepEqual(landed, ['book-1/chapters/c1.html'], 'the PUT landed mid-import');
   const files = (sha: string) => git(h.repo, 'show', '--name-only', '--format=', sha).trim().split('\n').filter(Boolean).sort();
@@ -167,13 +182,13 @@ async function importerFor(t: Parameters<typeof tempHoard>[0], announce: (change
   const { asDevice } = await import('../../../server/device.ts');
   const s = await started(t);
   const importer = serverImport({
-    sources: { hoard: s.h.repo }, library: s.lib, writer: treeWriter(s.lib, s.library.tree), history: s.library.history, tree: s.library.tree,
+    sources: { hoard: s.h.repo, oldVault: s.oldVault }, serves: s.library.history.repo.serves, library: s.lib, writer: treeWriter(s.lib, s.library.tree), history: s.library.history, tree: s.library.tree,
     pages: { announce: (change) => announce(change, s), list: async () => [] },
     marks: { list: async () => [], addAll: async () => {} },
     ripple: { watch: async () => false },
     refusal: s.library.refusal, log: () => {},
   });
-  const run = (text: string) => asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text }, from: 'hoard', apply: true }));
+  const run = (text: string) => asDevice('laptop', () => importer.run({ list: { name: 'one.txt', text }, from: 'old-vault', apply: true }));
   return { ...s, run };
 }
 const BOTH = 'to: wiki\nlore/Harbour.md\nwriting/notes/Field Notes.md';
@@ -284,7 +299,7 @@ function footprint(lib: string, repo: string) {
 // 503 rebase_in_progress, its job record still reads, and the same list run again once the
 // rebase is gone leaves the library as one clean import does, with nothing doubled.
 type Started = Awaited<ReturnType<typeof started>>;
-const importAll = (s: Started) => s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true });
+const importAll = (s: Started) => s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true });
 
 // Stops the import at each of its writes in turn, in a library `prepare` readied, and
 // checks that the import run again leaves the library as one import that never stopped.
@@ -297,7 +312,7 @@ async function survivesEveryStop(t: Parameters<typeof tempHoard>[0], prepare: (s
   const clean = await ready();
   assert.equal((await importAll(clean)).status, 200);
   assert.equal((await clean.op('ripple.run', {})).status, 200);
-  const want = footprint(clean.lib, clean.h.repo);
+  const want = footprint(clean.lib, clean.oldVault);
   assert.equal(want.current, true, 'the baseline: a clean import\'s records name its files');
   let writes = 0;
   {
@@ -321,11 +336,11 @@ async function survivesEveryStop(t: Parameters<typeof tempHoard>[0], prepare: (s
     const again = await importAll(s);
     assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
     assert.equal((await s.op('ripple.run', {})).status, 200);
-    const got = footprint(s.lib, s.h.repo);
+    const got = footprint(s.lib, s.oldVault);
     for (const k of Object.keys(want) as (keyof typeof want)[]) {
       if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) wrong.push(`stuck after ${at} writes: ${k} differs: ${JSON.stringify(got[k])}`);
     }
-    const again2 = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' });
+    const again2 = await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault' });
     if (again2.json.result.count !== 0) wrong.push(`stuck after ${at} writes: a later import still finds ${again2.json.result.count} to do: ${again2.json.result.detail}`);
   }
   assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
@@ -345,7 +360,7 @@ test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a s
     assert.equal((await importAll(s)).status, 200);
     assert.equal((await s.op('ripple.run', {})).status, 200);
     // the source changes, so the next import updates its page
-    write(path.join(s.h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
+    write(path.join(s.oldVault, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
   }, 4);
 });
 
@@ -355,7 +370,7 @@ test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a s
 test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a second run, with nothing doubled', async (t) => {
   const imported = async () => {
     const s = await started(t);
-    assert.equal((await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true })).status, 200);
+    assert.equal((await s.op('wiki.import', { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true })).status, 200);
     return s;
   };
   const ripple = (lib: string, repo: string) => {
@@ -364,7 +379,7 @@ test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a s
   };
   const clean = await imported();
   assert.equal((await clean.op('ripple.run', {})).status, 200);
-  const want = ripple(clean.lib, clean.h.repo);
+  const want = ripple(clean.lib, clean.oldVault);
   assert.ok(want.files.some((f) => f.startsWith('.neo/ripple/packets/')), `the baseline: a clean run writes packets: ${want.files.join(', ')}`);
   let writes = 0;
   {
@@ -387,7 +402,7 @@ test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a s
     state.seen = Number.NEGATIVE_INFINITY;
     const again = await s.op('ripple.run', {});
     assert.equal(again.status, 200, `stuck after ${at} writes, the second run: ${JSON.stringify(again.json)}`);
-    const got = ripple(s.lib, s.h.repo);
+    const got = ripple(s.lib, s.oldVault);
     for (const k of Object.keys(want) as (keyof typeof want)[]) {
       if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) wrong.push(`stuck after ${at} writes: ${k} differs: ${JSON.stringify(got[k])}`);
     }
@@ -399,7 +414,7 @@ test('Ripple-Run-Survives-A-Stuck-Rebase: a run refused part way finishes on a s
 // job the first send started, never a second job, whether that job still runs or has ended.
 test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job', async (t) => {
   const { client, op } = await started(t);
-  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true };
   const send = () => client.call('POST', '/v1/ops/wiki.import', { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'import-once' } });
   const first = await send();
   assert.equal(first.status, 202, JSON.stringify(first.json));
@@ -432,9 +447,9 @@ test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck re
   const put = tree.put!.bind(tree);
   let first = true;
   tree.put = async (...args: unknown[]) => { if (first) { first = false; await held; } return put(...args); };
-  const a = await send({ list: { name: 'part-1.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true }, 'import-a');
+  const a = await send({ list: { name: 'part-1.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'old-vault', apply: true }, 'import-a');
   assert.equal(a.status, 202);
-  const other = { list: { name: 'part-2.txt', text: 'writing/notes/Field Notes.md' }, from: 'hoard', apply: true };
+  const other = { list: { name: 'part-2.txt', text: 'writing/notes/Field Notes.md' }, from: 'old-vault', apply: true };
   const busy = await send(other, 'import-b');
   assert.deepEqual([busy.status, busy.json.code], [409, 'busy'], 'the baseline: the second import met the first running');
   release();
@@ -444,9 +459,9 @@ test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck re
   assert.equal(b.json.replayed, undefined);
   assert.equal((await poll(b.json.job.id)).state, 'done');
   // an import a stuck rebase fails runs again under its key once the rebase is gone
-  write(path.join(s.h.repo, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
+  write(path.join(s.oldVault, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
   const state = stuckAfter(s.library, 0);
-  const update = { list: { name: 'part-3.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'hoard', apply: true };
+  const update = { list: { name: 'part-3.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'old-vault', apply: true };
   const stuck = await send(update, 'import-c');
   assert.equal(stuck.status, 202);
   assert.equal((await poll(stuck.json.job.id)).error.code, 'rebase_in_progress');
@@ -485,7 +500,7 @@ async function jobEnd(s: Started, id: string) {
 test('Long-Op-Keys-Join-The-Running-Job: two keys for one running import are one job', async (t) => {
   const s = await started(t);
   const release = holdNextWrite(s);
-  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true };
   const a = await sendKeyed(s, 'wiki.import', payload, 'join-a');
   assert.equal(a.status, 202);
   const b = await sendKeyed(s, 'wiki.import', payload, 'join-b');
@@ -499,7 +514,7 @@ test('Long-Op-Keys-Join-The-Running-Job: two keys for one running import are one
 // Rule One-Key-One-Op: a key names one op, short or long; using it for another is a 422.
 test('One-Key-One-Op: a key a short op used cannot start a long op, nor the other way', async (t) => {
   const s = await started(t);
-  const preview = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard' };
+  const preview = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault' };
   const apply = { ...preview, apply: true };
   assert.equal((await sendKeyed(s, 'wiki.import', preview, 'shared-1')).status, 200, 'the baseline: the short op ran under the key');
   const long = await sendKeyed(s, 'wiki.import', apply, 'shared-1');
@@ -516,7 +531,7 @@ test('One-Key-One-Op: a key a short op used cannot start a long op, nor the othe
 test('Long-Op-Key-Runs-Again-When-It-Can-Pass: an import a stopped merge refuses runs under its key once the merge is gone', async (t) => {
   const s = await started(t);
   const lift = stopMerge(s.h.repo);
-  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+  const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true };
   const refused = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
   assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress'], JSON.stringify(refused.json));
   lift();
@@ -537,7 +552,7 @@ test('Import-Survives-A-Stopped-Merge: a merge stopped before either of the impo
   const made = commits;
   assert.ok(made >= 2, `the baseline: the import makes its commits one by one (${made})`);
   assert.equal((await clean.op('ripple.run', {})).status, 200);
-  const want = footprint(clean.lib, clean.h.repo);
+  const want = footprint(clean.lib, clean.oldVault);
   for (let at = 0; at < made; at++) {
     const s = await started(t);
     const commit = s.library.history.commit.bind(s.library.history);
@@ -547,7 +562,7 @@ test('Import-Survives-A-Stopped-Merge: a merge stopped before either of the impo
       if (seen++ === at) lift = stopMerge(s.h.repo, path.join(s.h.repo, 'lore', 'Harbour.md'));
       return commit(...args);
     };
-    const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'hoard', apply: true };
+    const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true };
     const first = await sendKeyed(s, 'wiki.import', payload, 'merge-midway');
     const refused = await jobEnd(s, first.json.job.id);
     assert.ok(lift, 'the baseline: the merge stopped inside the import');
@@ -558,7 +573,7 @@ test('Import-Survives-A-Stopped-Merge: a merge stopped before either of the impo
     assert.notEqual(again.json.job.id, first.json.job.id, 'the key runs the import again');
     assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
     assert.equal((await s.op('ripple.run', {})).status, 200);
-    assert.deepEqual(footprint(s.lib, s.h.repo), want, `stopped at commit ${at}`);
+    assert.deepEqual(footprint(s.lib, s.oldVault), want, `stopped at commit ${at}`);
   }
 });
 

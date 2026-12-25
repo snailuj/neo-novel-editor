@@ -65,6 +65,8 @@ export interface PageImportOptions {
   /** Commits the library as it stands, as the author's or the librarian's; resolves once it has landed. */
   commit?: (part: 'author' | 'librarian') => Promise<void>;
   log: (level: Level, message: string, data?: unknown) => void;
+  /** Whether a page or an image may be read; absent, any may. */
+  mayRead?: (file: string) => boolean;
   /** How every library file the import writes is written; the disk unless the server's tree is given. */
   writer?: LibraryWriter;
 }
@@ -227,6 +229,7 @@ export class PageImport {
       },
       where: (pageId: string) => ({ pageId }),
       refuseName: (name) => this.#refuseName(name),
+      mayRead: this.#o.mayRead,
       day: this.#now().slice(0, 10),
       blockId: () => this.#id('b'),
     });

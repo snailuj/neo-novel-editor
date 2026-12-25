@@ -55,6 +55,8 @@ export interface SortContext<At, Where extends object> {
   where(at: At): Where;
   /** Why a name cannot be a page's there, or null when it can. */
   refuseName?(name: string): string | null;
+  /** Whether a page or an image may be read; absent, any may. */
+  mayRead?(file: string): boolean;
   /** The day a page that comes in beside another is dated, YYYY-MM-DD. */
   day: string;
   blockId(): string;
@@ -105,7 +107,7 @@ export function picked(picks: readonly (string | Pick)[]): Picked[] {
  * The Markdown a pick brings in, converted: the page, or its sections or line ranges
  * joined, without the frontmatter of the page they were cut from; or why it cannot be.
  */
-export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, AttachmentFinder>, blockId: () => string): Converted | { why: string } {
+export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, AttachmentFinder>, blockId: () => string, mayRead?: (file: string) => boolean): Converted | { why: string } {
   let text = bytes.toString('utf8');
   if (p.sha && !sha256(bytes).startsWith(p.sha)) return { why: 'it changed after the list was made, so its lines may have moved' };
   if (p.sections.length) {
@@ -142,7 +144,7 @@ export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, Attac
   const lookIn = p.lookIn ?? [];
   const finderKey = [root, ...lookIn].join('\0');
   let finder = finders.get(finderKey);
-  if (!finder) finders.set(finderKey, finder = new AttachmentFinder(root, lookIn));
+  if (!finder) finders.set(finderKey, finder = new AttachmentFinder(root, lookIn, mayRead));
   const attachments: Found[] = [];
   const missing: string[] = [];
   for (const target of attachmentsIn(text)) {
@@ -153,16 +155,22 @@ export function convertPick(p: Picked, bytes: Buffer, finders: Map<string, Attac
   return { sha256: sha256(bytes), page, attachments, missing };
 }
 
+/** What a pick's file holds, or why it is not read. */
+function bytesOf(file: string, mayRead?: (file: string) => boolean): Buffer | string {
+  if (mayRead?.(file) === false) return 'the server does not serve it';
+  try {
+    return readFileSync(file);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'the file is not there' : String(err);
+  }
+}
+
 /** What importing these picks would do, given what the destination holds. Reads; never writes. */
 export function sortPicks<At, Where extends object>(picks: readonly (string | Pick)[], c: SortContext<At, Where>): VerdictOf<Where>[] {
   const finders = new Map<string, AttachmentFinder>();
   return picked(picks).map((p): VerdictOf<Where> => {
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(p.path);
-    } catch (err) {
-      return { ...p, kind: 'unreadable', why: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'the file is not there' : String(err) };
-    }
+    const bytes = bytesOf(p.path, c.mayRead);
+    if (typeof bytes === 'string') return { ...p, kind: 'unreadable', why: bytes };
     const known = c.bySource.get(pickKey(p));
     if (known && known.sha256 === sha256(bytes)) return { ...p, name: known.title, kind: 'same' };
     if (!known && !p.sections.length) {
@@ -174,7 +182,7 @@ export function sortPicks<At, Where extends object>(picks: readonly (string | Pi
       if (refused) return { ...p, kind: 'unreadable', why: refused };
       if (c.names.has(key(p.name))) return { ...p, kind: 'clash' };
     }
-    const made = convertPick(p, bytes, finders, c.blockId);
+    const made = convertPick(p, bytes, finders, c.blockId, c.mayRead);
     if ('why' in made) return { ...p, kind: 'unreadable', why: made.why };
     if (!known) {
       c.names.add(key(p.name));
