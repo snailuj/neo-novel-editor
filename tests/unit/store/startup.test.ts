@@ -140,7 +140,7 @@ test('a library that already lives in the folder is never swapped either', () =>
   fs.writeFileSync(path.join(dir, 'library.json'), '{}');
   const probes = failing({ writes: [refusal('EPERM'), refusal('EPERM'), refusal('EPERM')] });
   try {
-    const out = checkLibraryWritable(pc.options({ dir }));
+    const out = checkLibraryWritable(pc.options({ dir, platform: 'linux' }));
     assert.equal(out.dir, dir);
     assert.equal(probes.log.writes, 0, 'off Windows a library that is there is not sent a test file');
     const win = checkLibraryWritable(pc.options({ dir, platform: 'win32' }));
