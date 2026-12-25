@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { toRepo } from '../../../server/history/pathspec.ts';
 import { createGit, GitError } from '../../../server/history/runner.ts';
 import { settle } from '../../../server/settle.ts';
-import { git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
+import { git, LIBRARIAN, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 
 type SyncHoard = ReturnType<typeof syncHoard>;
@@ -413,4 +413,30 @@ test('a library that is its own clone settles a clash anywhere in it, a file at 
     assert.equal(readFileSync(path.join(h.repo, rel), 'utf8'), side('server')[rel]);
   });
   assert.deepEqual([git(h.repo, 'status', '--porcelain'), markedFiles(h.repo)], ['', []]);
+});
+
+test('history.changed names every page a merge changed, and says the author changed one whose words are only together in the merge', async (t) => {
+  const h = syncHoard(t);
+  const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+  seed(h, { 'library/wiki/a.html': LINES, 'library/wiki/b.html': LINES, 'library/wiki/c.html': LINES, 'library/wiki/old.html': long });
+  const l = await openWithHistory(t, h, SYNC);
+  const from = head(h.repo);
+  await save(l, 'wiki/a.html', LINES.replace('two', 'two, server'));
+  await save(l, 'wiki/old.html', long.replace('line 3\n', 'line 3, server\n'));
+  // The librarian's own work on another machine: a page edited, and one the author is writing in renamed.
+  git(h.other, 'config', 'user.email', LIBRARIAN.email);
+  pushFrom(h.other, {
+    'library/wiki/a.html': LINES.replace('two', 'two, laptop').replace('eight', 'eight, laptop'), 'library/wiki/b.html': LINES.replace('two', 'two, laptop'),
+    'library/wiki/old.html': null, 'library/wiki/renamed.html': long,
+  });
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(git(h.repo, 'rev-list', '--merges', '--count', 'HEAD').trim(), '1', 'the baseline: the cycle made a merge');
+  assert.match(onDisk(h, 'wiki/renamed.html'), /^line 3, server$/m, 'the baseline: the author\'s edit followed the rename');
+  const changed = (await l.history.changed(from, head(h.repo), 'wiki/')).sort((a, b) => (a.rel < b.rel ? -1 : 1));
+  assert.deepEqual(changed, [
+    { rel: 'wiki/a.html', byAuthor: true }, { rel: 'wiki/b.html', byAuthor: false },
+    { rel: 'wiki/old.html', byAuthor: true }, { rel: 'wiki/renamed.html', byAuthor: true },
+  ]);
+  const blamed = await l.history.blame({ page: 'wiki/a.html' });
+  assert.ok(blamed.length > 0, 'blame reads through the merge');
 });

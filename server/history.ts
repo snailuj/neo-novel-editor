@@ -344,7 +344,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       }
     },
     async changed(from, to, under) {
-      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
+      // The second -c names the files a merge changed from all its parents: an edit that followed
+      // the other side's rename is in no other commit. A merge names nothing without it.
+      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '-c', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
       // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
       const files = new Map<string, boolean>();
       let byAuthor = false;
