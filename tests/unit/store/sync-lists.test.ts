@@ -1,0 +1,541 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createSyncedStore } from '../../../src/store/synced-store.ts';
+import { storeErrorCode } from '../../../src/store/types.ts';
+import { createRemote, type Remote } from '../../../src/store/sync/remote.ts';
+import { startServer, tempHoard } from '../server/support.ts';
+import { harness } from './support.ts';
+import { device, faulty, type Device, type Faulty } from './sync-support.ts';
+
+// book.json and library.json are the only places that name a book's chapters and the library's
+// books: a file no list names is gone as far as the writer can see. So what each list names must
+// come through a clash. These hold with and without a server that merges.
+
+interface Cleanup { after(fn: () => void | Promise<void>): void }
+const BOOK = 'book-a/book.json';
+const LIB = 'library.json';
+const json = (v: unknown) => JSON.stringify(v, null, 2);
+const book = (chapterOrder: string[], more: object = {}) => json({ id: 'book-a', title: 'A', modified: `2026-12-22T00:00:0${chapterOrder.length}.000Z`, chapterOrder, ...more });
+const chapter = (id: string) => `book-a/chapters/${id}.html`;
+const order = (d: Device): string[] => JSON.parse(d.read(BOOK)!).chapterOrder;
+const shelves = (d: Device): Record<string, string[]> => Object.fromEntries(JSON.parse(d.read(LIB)!).shelves.map((s: { id: string; bookIds: string[] }) => [s.id, [...s.bookIds].sort()]));
+const settle = async (...ds: Device[]) => { for (let i = 0; i < 3; i += 1) for (const d of ds) await d.sync.tick(); };
+
+/** A server that refuses every stale save, as one that merges does for all but the simple ones. */
+function refusing(url: string): Remote {
+  const real = createRemote({ url, device: 'd' });
+  return { ...real, put: async (p, bytes, base) => {
+    const now = await real.get(p);
+    return now && now.version !== base ? { ok: false, status: 412, code: 'stale', version: now.version } : real.put(p, bytes, base);
+  } };
+}
+
+async function two(t: Cleanup, files: Record<string, string>, remote: (url: string) => Remote | undefined = () => undefined) {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [device(t, client.url, { remote: remote(client.url) }), device(t, client.url, { remote: remote(client.url) })];
+  for (const [p, text] of Object.entries(files)) await a.write(p, text);
+  await settle(a, b);
+  assert.deepEqual(b.files(), files, 'both start the same');
+  return { a, b, client };
+}
+/** Both copies and the server agree, nothing waits, and every chapter file is in the list and every listed one is there. */
+function agreed(a: Device, b: Device) {
+  assert.deepEqual(a.files(), b.files());
+  assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]);
+  const there = Object.keys(a.files()).filter((p) => p.startsWith('book-a/chapters/')).map((p) => path.basename(p, '.html'));
+  assert.deepEqual([...order(a)].sort(), there.sort(), 'the list names the chapters that are there');
+}
+
+test('chapters added on two devices are both in the book', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book(['c1']), [chapter('c1')]: '<p>1</p>' });
+  await a.write(chapter('c2'), '<p>2</p>'); await a.write(BOOK, book(['c1', 'c2']));
+  await b.write(chapter('c9'), '<p>9</p>'); await b.write(BOOK, book(['c1', 'c9'], { lastPosition: { chapterId: 'c9' } }));
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c9']);
+  assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], [], 'nothing to tell the writer');
+});
+
+test('chapters added on two devices are both in the book when both also moved the others, and when the base was lost', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book(['c1', 'c2', 'c3']), [chapter('c1')]: '<p>1</p>', [chapter('c2')]: '<p>2</p>', [chapter('c3')]: '<p>3</p>' });
+  await a.write(chapter('c4'), '<p>4</p>'); await a.write(BOOK, book(['c3', 'c1', 'c2', 'c4']));
+  await b.write(chapter('c9'), '<p>9</p>'); await b.write(BOOK, book(['c9', 'c2', 'c1', 'c3']));
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c3', 'c4', 'c9']);
+  await a.write(chapter('c5'), '<p>5</p>'); await a.write(BOOK, book([...order(a), 'c5']));
+  await b.write(chapter('c8'), '<p>8</p>'); await b.write(BOOK, book([...order(b), 'c8']));
+  for (const d of [a, b]) fs.rmSync(path.join(d.root, '.neo-sync', 'bases'), { recursive: true, force: true });
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c3', 'c4', 'c5', 'c8', 'c9']);
+});
+
+test('a chapter deleted on one device stays deleted when the other added one', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book(['c1', 'c2']), [chapter('c1')]: '<p>1</p>', [chapter('c2')]: '<p>2</p>' });
+  await a.remove(chapter('c2')); await a.write(BOOK, book(['c1']));
+  await b.write(chapter('c9'), '<p>9</p>'); await b.write(BOOK, book(['c1', 'c2', 'c9']));
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(a), ['c1', 'c9']);
+});
+
+for (const first of ['delete', 'edit']) {
+  test(`a chapter deleted on one device and edited on the other stays in the book (the ${first} is sent first)`, async (t) => {
+    const { a, b } = await two(t, { [BOOK]: book(['c1', 'c2']), [chapter('c1')]: '<p>1</p>', [chapter('c2')]: '<p>2</p>' });
+    await a.remove(chapter('c2')); await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] }));
+    await b.write(chapter('c2'), '<p>2 edited</p>');
+    await settle(...(first === 'delete' ? [a, b] : [b, a]) as [Device, Device]);
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2']);
+    assert.equal(a.read(chapter('c2')), '<p>2 edited</p>');
+    assert.equal(JSON.parse(a.read(BOOK)!).removedChapters, undefined, 'and is no longer marked as removed');
+  });
+}
+
+test('two titles for one book: one stands, the other is kept aside, and both new chapters are in', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book(['c1']), [chapter('c1')]: '<p>1</p>' }, refusing);
+  await a.write(chapter('c2'), '<p>2</p>'); await a.write(BOOK, book(['c1', 'c2'], { title: 'Title of a' }));
+  await b.write(chapter('c9'), '<p>9</p>'); await b.write(BOOK, book(['c1', 'c9'], { title: 'Title of b' }));
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c9']);
+  const kept = b.sync.clashes().map((c) => fs.readFileSync(path.join(b.root, ...c.kept!.split('/')), 'utf8'));
+  assert.ok([a.read(BOOK)!, ...kept].some((x) => x.includes('Title of a')) && [a.read(BOOK)!, ...kept].some((x) => x.includes('Title of b')));
+});
+
+test('books added to the library on two devices are both on their shelves, and a book taken off stays off', async (t) => {
+  const lib = (s: Record<string, string[]>) => json({ authorName: '', shelves: Object.entries(s).map(([id, bookIds]) => ({ id, name: id, bookIds })) });
+  const { a, b } = await two(t, { [LIB]: lib({ s1: ['book-a', 'book-b'] }) }, refusing);
+  await a.write(LIB, lib({ s1: ['book-a', 'book-c'] }));
+  await b.write(LIB, lib({ s1: ['book-a', 'book-b', 'book-d'], s2: ['book-e'] }));
+  await settle(a, b);
+  assert.deepEqual(shelves(a), { s1: ['book-a', 'book-c', 'book-d'], s2: ['book-e'] });
+  assert.equal(a.read(LIB), b.read(LIB));
+  assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]);
+});
+
+test('two libraries that each had books before they met keep all of them on the shelf', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const lib = (bookIds: string[], authorName: string) => json({ authorName, shelves: [{ id: 'shelf-1', name: 'Works in Progress', bookIds }] });
+  const [a, b] = [device(t, client.url), device(t, client.url)];
+  await a.write(LIB, lib(['book-a'], 'One'));
+  await b.write(LIB, lib(['book-b'], 'Two'));
+  await settle(a, b);
+  assert.deepEqual(shelves(a), { 'shelf-1': ['book-a', 'book-b'] });
+  assert.equal(a.read(LIB), b.read(LIB));
+});
+
+// Rule: once nothing waits, a book's list names exactly the chapter files there are, whatever
+// answers were lost and wherever a device stopped on the way.
+async function pair(t: Cleanup, chapters: string[]) {
+  const { client } = await startServer(t, tempHoard(t));
+  const clock = { at: Date.now() };
+  const [a, b] = [faulty(t, client.url, { now: () => clock.at }), faulty(t, client.url, { now: () => clock.at })];
+  await a.write(BOOK, book(chapters));
+  for (const c of chapters) await a.write(chapter(c), `<p>${c}</p>`);
+  await settle(a, b);
+  for (const d of [a, b]) d.sync.saveIndex();
+  return { a, b, clock, client };
+}
+const drop = (d: Faulty, order: string[], gone: string) => d.write(BOOK, book(order, { removedChapters: [gone] })).then(() => d.remove(chapter(gone)));
+
+test('a chapter deleted here after a save with no answer, and written in there, is in the list again', async (t) => {
+  for (const kind of ['lost', 'drop'] as const) {
+    const { a, b } = await pair(t, ['c1', 'c2']);
+    a.faults.push({ kind, call: 'put', path: chapter('c2') });
+    await a.write(chapter('c2'), '<p>c2 more</p>'); await a.sync.tick();
+    await b.sync.tick();
+    await b.write(chapter('c2'), `${b.read(chapter('c2'))}<p>of b</p>`); await b.sync.tick();
+    await drop(a, ['c1'], 'c2');
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2'], kind);
+    assert.match(a.read(chapter('c2'))!, /of b/);
+  }
+});
+
+test('a chapter put back in the list stays there when the deleting device sends its list again', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await b.write(chapter('c2'), '<p>c2 of b</p>');
+  await a.write(chapter('c3'), '<p>c3</p>'); await a.remove(chapter('c2')); await a.write(BOOK, book(['c1', 'c3'], { removedChapters: ['c2'] }));
+  a.faults.push({ kind: 'lost', call: 'put', path: BOOK });
+  await a.sync.tick(); await b.sync.tick(); await b.sync.tick();
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c3']);
+  assert.equal(a.read(chapter('c2')), '<p>c2 of b</p>');
+});
+
+test('a chapter restored after its removal went out unanswered is listed, and one added then deleted is not', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  a.faults.push({ kind: 'lost', call: 'put', path: BOOK });
+  await drop(a, ['c1'], 'c2'); await a.sync.push();
+  await a.write(chapter('c2'), '<p>c2 again</p>'); await a.write(BOOK, book(['c1', 'c2']));
+  await b.sync.tick(); await b.write(chapter('c3'), '<p>c3</p>'); await b.write(BOOK, book(['c1', 'c3'], { removedChapters: ['c2'] })); await b.sync.tick();
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c3']);
+
+  a.faults.push({ kind: 'lost', call: 'put', path: BOOK });
+  await a.write(chapter('c4'), '<p>c4</p>'); await a.write(BOOK, book([...order(a), 'c4'])); await a.sync.push();
+  await drop(a, order(a).filter((c) => c !== 'c4'), 'c4');
+  await b.sync.tick(); await b.write(chapter('c5'), '<p>c5</p>'); await b.write(BOOK, book([...order(b), 'c5'])); await b.sync.tick();
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual([...order(a)].sort(), ['c1', 'c2', 'c3', 'c5'], 'the deleted one stays deleted');
+});
+
+test('a chapter restored here while its delete is on the way keeps its words', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  b.faults.push({ kind: 'drop', call: 'remove', path: chapter('c2') });
+  await drop(b, ['c1'], 'c2'); await b.sync.push();
+  await a.sync.tick();
+  assert.deepEqual(order(a), ['c1'], 'the list is here before the delete');
+  await a.write(chapter('c2'), a.read(chapter('c2'))!); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+  await settle(b, a);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+  assert.equal(b.read(chapter('c2')), '<p>c2</p>');
+});
+
+for (const late of [false, true]) {
+  test(`a chapter kept over its delete is listed again when the device stopped before saving its index${late ? ', and had only just sent the chapter' : ''}`, async (t) => {
+    const { a, b } = await pair(t, ['c1', 'c2']);
+    await b.write(chapter('c2'), '<p>c2 of b</p>'); await b.write(chapter('c1'), '<p>c1 b</p>');
+    await drop(a, ['c1'], 'c2'); await a.sync.tick();
+    b.sync.saveIndex();
+    if (late) b.faults.push({ kind: 'drop', call: 'put', path: chapter('c1') });
+    await b.sync.push(); b.crash();
+    await settle(b, a);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2']);
+  });
+}
+
+test('a book taken off by one device and changed by the other comes back whole', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await b.write(BOOK, book(['c1', 'c2'], { title: 'Renamed' })); await b.sync.tick();
+  await a.sync.write([''], () => fs.rmSync(path.join(a.root, 'book-a'), { recursive: true }));
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(a), ['c1', 'c2']);
+});
+
+// Rule: a chapter file no list names, with nothing on its way that explains it, is listed. Until
+// the wait is over it may be one whose list, or whose delete, is still coming.
+test('a chapter file in no list is put in it by either device after a wait, and by both at once to the same end', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1']);
+  await a.write(chapter('c9'), '<p>c9</p>'); await a.write(chapter('c8'), '<p>c8</p>');
+  await settle(a, b);
+  assert.deepEqual(order(b), ['c1'], 'not yet: its list may be on the way');
+  clock.at += 11 * 60_000;
+  await Promise.all([a.sync.tick(), b.sync.tick()]);
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(a), ['c1', 'c8', 'c9']);
+  assert.deepEqual([a.clashes(), b.clashes()], [[], []]);
+});
+
+test('a chapter whose list has gone and whose delete is still coming is not put back meanwhile', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1', 'c2']);
+  a.faults.push({ kind: 'drop', call: 'remove', path: chapter('c2') });
+  await drop(a, ['c1'], 'c2'); await a.sync.push();
+  await b.sync.tick(); clock.at += 60_000; await b.sync.tick();
+  await settle(a, b); clock.at += 60 * 60_000; await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
+
+test('a chapter\'s delete never reaches the server before the list that lets it go', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await a.write(BOOK, book(['c1'], { removedChapters: ['c2'], title: 'Later' }));
+  a.faults.push({ kind: 'drop', call: 'put', path: BOOK });
+  await a.sync.push(); await b.sync.tick();
+  assert.equal(b.read(chapter('c2')), '<p>c2</p>');
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
+
+test('a chapter\'s delete that waits for its list here is not forgotten when the connection goes', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: BOOK }); await b.sync.pull();
+  assert.equal(b.read(chapter('c2')), '<p>c2</p>', 'waits for the list');
+  b.faults.push({ kind: 'drop', call: 'changes' }); await b.sync.pull();
+  b.sync.saveIndex(); b.crash();
+  await settle(b, a);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
+
+test('a file made and deleted here before it was sent is taken in when another device has made it too', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await a.write(chapter('c2'), '<p>theirs</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+  await b.write(chapter('c2'), '<p>mine</p>');
+  await b.sync.pull();
+  await b.remove(chapter('c2'));
+  b.sync.saveIndex(); await b.sync.push(); b.crash();
+  await settle(b, a);
+  agreed(a, b);
+  assert.equal(b.read(chapter('c2')), '<p>theirs</p>');
+});
+
+test('a fetch that fails once is not logged as a problem; one that keeps failing is, once', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await a.write(chapter('c1'), '<p>new</p>'); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: chapter('c1'), times: 4 });
+  const problems = () => b.logs.filter((l) => l.includes(chapter('c1')));
+  for (let i = 0; i < 2; i += 1) await b.sync.pull();
+  assert.equal(b.faults[0].times, 2, 'both pulls asked for it');
+  assert.deepEqual(problems(), []);
+  for (let i = 0; i < 2; i += 1) await b.sync.pull();
+  assert.equal(problems().length, 1);
+  await b.sync.pull();
+  assert.equal(b.read(chapter('c1')), '<p>new</p>');
+});
+
+// Rule: a chapter its list names as taken out stays out, file or no file, unless someone wrote in it since.
+test('a chapter taken off the list whose file is left behind stays off', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1', 'c2']);
+  await a.write(chapter('new'), '<p>split off</p>'); await a.write(BOOK, book(['c1', 'new', 'c2']));
+  await settle(a, b);
+  await a.write(BOOK, book(['c1', 'c2'], { removedChapters: ['new'] })); // an undone split leaves the file
+  await settle(a, b);
+  for (let i = 0; i < 2; i += 1) { clock.at += 11 * 60_000; await settle(a, b); }
+  for (const d of [a, b]) {
+    assert.deepEqual(order(d), ['c1', 'c2']);
+    assert.equal(d.read(chapter('new')), '<p>split off</p>', 'its file is not touched');
+  }
+});
+
+test('words written in a chapter while another device took it off the list bring it back', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await b.write(chapter('c2'), '<p>c2 and more of b</p>');
+  await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] })); // the file is left
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+  assert.match(a.read(chapter('c2'))!, /more of b/);
+});
+
+test('words written in a chapter whose delete was just pulled bring it back', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await settle(a, b);
+  assert.equal(b.read(chapter('c2')), null);
+  await b.write(chapter('c2'), '<p>typed on a page still open</p>');
+  await settle(b, a);
+  agreed(a, b);
+  assert.deepEqual(order(a), ['c1', 'c2']);
+});
+
+test('a chapter put back, then taken off again before the next pull, stays off', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1', 'c2']);
+  await drop(a, ['c1'], 'c2'); await settle(a, b);
+  await a.write(chapter('c2'), '<p>c2</p>'); await a.write(BOOK, book(['c1', 'c2'])); // undo
+  await a.write(BOOK, book(['c1'], { removedChapters: ['c2'] })); // redo
+  await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+  assert.deepEqual([order(a), order(b)], [['c1'], ['c1']]);
+});
+
+test('words sent over a delete elsewhere bring the chapter back, though this list is written again before it hears of the delete', async (t) => {
+  const { a, b } = await pair(t, ['c1', 'c2']);
+  await drop(b, ['c1'], 'c2'); await b.sync.tick();
+  await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+  a.faults.push({ kind: 'drop', call: 'changes' });
+  await a.sync.tick(); // the words go up as a new file; the pull is cut off
+  await a.write(BOOK, book(['c1', 'c2'], { lastPosition: { chapterId: 'c2' } })); // the window's place, saved as always
+  await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1', 'c2']);
+});
+
+test('a chapter taken out while its own save is on the way is in the list again if the other device had written in it', async (t) => {
+  for (const by of ['the app', 'another program'] as const) {
+    const { a, b } = await pair(t, ['c1', 'c2']);
+    await b.write(chapter('c2'), '<p>c2 and more of b</p>'); await b.sync.tick();
+    await a.write(chapter('c2'), '<p>c2 and more of a</p>');
+    a.faults.push({ kind: 'during', call: 'put', path: chapter('c2'), run: async () => {
+      if (by === 'the app') { await drop(a, ['c1'], 'c2'); return; }
+      fs.writeFileSync(path.join(a.root, BOOK), book(['c1'], { removedChapters: ['c2'] }));
+      fs.rmSync(path.join(a.root, chapter('c2')));
+    } });
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual(order(a), ['c1', 'c2'], by);
+    assert.match(b.read(chapter('c2'))!, /more of b/);
+  }
+});
+
+test('a chapter deleted here before its file has arrived is in the book again once it has, and one that had arrived stays out', async (t) => {
+  for (const arrived of [false, true]) {
+    const { a, b, clock } = await pair(t, ['c1']);
+    const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+    await a.write(chapter('c2'), '<p>the second half</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+    if (!arrived) b.faults.push({ kind: 'drop', call: 'get', path: chapter('c2'), times: 3 });
+    await b.sync.tick();
+    assert.equal(b.read(chapter('c2')) !== null, arrived);
+    const meta = (await store.readBookMeta('book-a'))!;
+    assert.deepEqual(meta.chapterOrder, ['c1', 'c2']);
+    const without = { ...meta, chapterOrder: ['c1'], removedChapters: ['c2'] };
+    await store.writeBookMeta('book-a', without, ['c1', 'c2']);
+    await store.deleteChapter('book-a', 'c2', []);
+    await settle(b, a);
+    await store.writeBookMeta('book-a', { ...without, title: 'B' }, ['c1', 'c2']); // the window still names it
+    for (let i = 0; i < 2; i += 1) { await settle(b, a); clock.at += 11 * 60_000; }
+    await settle(b, a);
+    assert.deepEqual([order(b), b.read(chapter('c2'))], [order(a), a.read(chapter('c2'))]);
+    assert.deepEqual(order(a), arrived ? ['c1'] : ['c1', 'c2']);
+    assert.equal(a.read(chapter('c2')), arrived ? null : '<p>the second half</p>');
+  }
+});
+
+// Rule: a chapter is blank only when nobody has words for it. One whose file is still to come from the
+// other device says so, however it is asked for, so nobody writes in it as if it were new.
+const reads = (d: Faulty) => {
+  const store = createSyncedStore(harness({ dir: d.root }).store, d.sync);
+  return (id: string) => store.readChapter('book-a', id).catch((err) => storeErrorCode(err));
+};
+
+test('a chapter whose list came before its file reads as not here, offline and after a restart too, until the file is in', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1']);
+  await a.write(chapter('c2'), '<p>the second half</p>'); await a.write(BOOK, book(['c1', 'c2'])); await a.sync.tick();
+  b.faults.push({ kind: 'drop', call: 'get', path: chapter('c2'), times: 100 });
+  await b.sync.tick();
+  assert.deepEqual([order(b), b.read(chapter('c2'))], [['c1', 'c2'], null], 'the list is here and the file is not');
+  assert.equal(await reads(b)('c2'), 'not_here');
+  await b.write(BOOK, book(['c1', 'c2'], { lastPosition: { chapterId: 'c1' } })); // the window's own saves of the list
+  await b.sync.tick();
+  for (let i = 0; i < 3; i += 1) { clock.at += 11 * 60_000; await b.sync.tick(); }
+  assert.equal(await reads(b)('c2'), 'not_here', 'the server has it, so however long it takes it is on its way');
+  b.crash();
+  assert.equal(await reads(b)('c2'), 'not_here');
+  b.sync.setRemote(null);
+  assert.equal(await reads(b)('c2'), 'not_found', 'with no server there is nothing to wait for');
+  b.crash(); b.faults.length = 0;
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), '<p>the second half</p>');
+});
+
+test('a chapter put in the list here with no file is blank here at once, and there once ten minutes of pulls found none', async (t) => {
+  const { a, b, clock } = await pair(t, ['c1']);
+  await a.write(BOOK, book(['c1', 'c2']));
+  assert.equal(await reads(a)('c2'), 'not_found', 'before it is sent');
+  await settle(a, b);
+  a.sync.saveIndex(); a.crash();
+  assert.equal(await reads(a)('c2'), 'not_found', 'and after, and after a restart');
+  assert.equal(await reads(b)('c2'), 'not_here');
+  b.faults.push({ kind: 'drop', call: 'changes', times: 1 });
+  clock.at += 11 * 60_000;
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), 'not_here', 'time offline does not count');
+  await b.sync.tick();
+  assert.equal(await reads(b)('c2'), 'not_found');
+  await a.write(chapter('c2'), '<p>at last</p>');
+  await settle(a, b);
+  assert.equal(await reads(b)('c2'), '<p>at last</p>');
+});
+
+test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
+  const { a } = await pair(t, ['c1', 'c2']);
+  assert.equal(await reads(a)('c9'), 'not_found');
+  fs.rmSync(path.join(a.root, chapter('c2')));
+  assert.equal(await reads(a)('c2'), 'not_found');
+});
+
+// Rule: Darlings are entries, not one text. What either device added while they were apart is in the
+// list on both, what either took out is gone unless the other changed it, and nothing needs keeping aside.
+const DARLINGS = 'book-a/darlings.json';
+const darling = (id: string, text = `words of ${id}`) => ({ id, text, html: `<p>${text}</p>`, chapterId: null });
+const dar = (...entries: (string | object)[]) => json(entries.map((e) => (typeof e === 'string' ? darling(e) : e)));
+const darlingsOf = (d: Device): string[] => JSON.parse(d.read(DARLINGS)!).map((e: { id: string }) => e.id);
+const together = (a: Device, b: Device) => { assert.equal(a.read(DARLINGS), b.read(DARLINGS)); assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]); };
+
+for (const [server, remote] of [['a server that merges', undefined], ['a server that refuses every stale save', refusing]] as const) {
+  test(`Darlings added and taken out on two devices while apart come to one list (${server})`, async (t) => {
+    const { a, b } = await two(t, { [DARLINGS]: dar('d1', 'd2', 'd3') }, remote);
+    await a.write(DARLINGS, dar('a1', 'd1', 'd3'));
+    await b.write(DARLINGS, dar('b1', 'b0', 'd1', 'd2'));
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a1', 'b0', 'b1', 'd1']);
+    assert.equal(darlingsOf(a).at(-1), 'd1', 'the new ones are above the old, as when they are set aside');
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], [], 'nothing to tell the writer');
+    // and again, from the merged list
+    await a.write(DARLINGS, dar('a2', ...JSON.parse(a.read(DARLINGS)!)));
+    await b.write(DARLINGS, json(JSON.parse(b.read(DARLINGS)!).filter((e: { id: string }) => e.id !== 'a1')));
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a2', 'b0', 'b1', 'd1']);
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], []);
+  });
+}
+
+test('the first Darlings of a book, set aside on two devices at once, are all in the list', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book([]) });
+  await a.write(DARLINGS, dar('a1'));
+  await b.write(DARLINGS, dar('b1'));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual([...darlingsOf(a)].sort(), ['a1', 'b1']);
+});
+
+test('a Darling taken out on one device and changed on the other stays, and one changed on both keeps the other words aside', async (t) => {
+  const { a, b } = await two(t, { [DARLINGS]: dar('d1', 'd2') });
+  await a.write(DARLINGS, dar(darling('d1', 'as a has it')));
+  await b.write(DARLINGS, dar(darling('d1', 'as b has it'), darling('d2', 'more here')));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual(darlingsOf(a), ['d1', 'd2']);
+  const kept = [a, b].flatMap((d) => d.sync.clashes().map((c) => fs.readFileSync(path.join(d.root, ...c.kept!.split('/')), 'utf8')));
+  const all = [a.read(DARLINGS)!, ...kept].join(' ');
+  for (const words of ['as a has it', 'as b has it', 'more here']) assert.match(all, new RegExp(words));
+});
+
+test('Darlings that do not read as a list of entries give way whole, with the copy here kept aside', async (t) => {
+  for (const odd of ['not json', '{"d1": 1}']) {
+    const { a, b } = await two(t, { [DARLINGS]: dar('d1') });
+    await a.write(DARLINGS, dar('a1', 'd1'));
+    await b.write(DARLINGS, odd);
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual(darlingsOf(a), ['a1', 'd1']);
+    assert.deepEqual(b.sync.clashes().map((c) => fs.readFileSync(path.join(b.root, ...c.kept!.split('/')), 'utf8')), [odd]);
+  }
+});
+
+test('Darlings with one id twice, or none, merge like the others', async (t) => {
+  const bare = { text: 'no id', html: '<p>no id</p>' };
+  const { a, b } = await two(t, { [DARLINGS]: dar('d1', bare) });
+  await a.write(DARLINGS, dar('a1', 'd1', bare, { text: 'nor here' }));
+  await b.write(DARLINGS, dar(darling('b1'), darling('b1', 'twice'), 'd1'));
+  await settle(a, b);
+  together(a, b);
+  assert.deepEqual(JSON.parse(a.read(DARLINGS)!).map((e: { text: string }) => e.text).sort(), ['nor here', 'twice', 'words of a1', 'words of b1', 'words of d1']);
+  assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()], []);
+});
+
+// Rule: a save with no answer changes nothing about that, whether it landed or not.
+for (const kind of ['lost', 'drop'] as const) {
+  test(`Darlings saved with ${kind === 'lost' ? 'the answer lost' : 'the save lost'}, then changed on both devices: each change counts once`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.write(DARLINGS, dar('d1', 'd2'));
+    await settle(a, b);
+    await a.write(DARLINGS, dar('a1', 'd1')); // a1 in, d2 out
+    a.faults.push({ kind, call: 'put', path: DARLINGS });
+    await a.sync.tick();
+    await b.sync.tick();
+    await b.write(DARLINGS, dar('b1', ...JSON.parse(b.read(DARLINGS)!)));
+    await b.sync.tick();
+    await a.write(DARLINGS, dar('a2', 'd1', 'd2')); // a1 out again, d2 put back
+    await settle(a, b);
+    together(a, b);
+    assert.deepEqual([...darlingsOf(a)].sort(), ['a2', 'b1', 'd1', 'd2']);
+    assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()].map((c) => c.kind), []);
+  });
+}
