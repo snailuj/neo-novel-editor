@@ -24,13 +24,20 @@ Spell each name exactly as the clone does. The server also refuses to start when
 
 A device's file requests cannot read, write, move or delete anything outside the list, and get `not_served` (403) if they try. The change feed never names what is outside the list. The server never commits it either, but for [hoard's log line](#hoards-log-and-check). Names are matched with their exact case.
 
-What happens with a symbolic link in the clone:
+No request goes through a symbolic link, wherever it leads, be it to a page in the next folder. This holds with `--library` too:
 
-- A device's request for a path that is a link, or goes through one, is refused, even below a listed folder.
-- A listed name that is itself a link is left out of commits, with a warning in the log. A link further down is committed as a link, never as what it leads to.
+- A path that is a link, or goes through one, is refused with `not_served` (403), below a listed folder as well. It is not in the change feed or in the list of pages, so a page whose place a link takes is gone from the devices.
+- The clone still keeps the link. A link inside a served folder is committed and pulled as a link, never as what it leads to. A listed name that is itself a link is left out of commits, with a warning in the log.
 - While `.neo` is a link or holds one, every librarian command is refused (409 `linked`). The message names the link. Put a plain file or folder in its place and ask again.
+- The clone, or the library folder itself, may be reached by a link when the server starts. If a link takes the library folder's place later, every request is refused (503 `library_moved`) until you put the folder back or start the server again.
+
+To serve pages that a link leads to, put the pages themselves in the served folder.
 
 The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page stays in its log, unlisted, until the page is served again. Import List leaves out a page bound for a tree that is not listed and says why.
+
+Import List reads new pages from the old vault (`--old-vault`) only, and follows no link there. A page of the clone is left out with a reason: it is in the library already, or the server does not serve it.
+
+`/v1/hoard/projects` answers while `projects` is listed, and is refused (403 `not_served`) otherwise.
 
 Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. A changed tracked file outside the list blocks the pull until you commit or revert it by hand.
 
@@ -56,13 +63,17 @@ The server does not look at files outside the list, and a change to one is yours
 
 [The librarian's commands](librarian-commands.md) write straight to the disk too, and their changes would go into the history as the author's, so run them on another clone.
 
+## What the server tells of other files
+
+Hoard's `lint`, `verify`, `quotes` and commit check read the whole clone, since their rules need it. A device gets one line for each finding about a served file: its path, its line and what the rule says, without the names and passages hoard adds. The findings about other files are only counted, in `others` for the three tools. All that a tool printed is in the server's log, so keep the log as private as the clone.
+
+The sync works the same way. When a file outside the list stops a pull, `/v1/state` gives the number of such files and the log names them. When git fails, the device is told which command failed and the log has git's own words.
+
 ## Gaps so far
 
-Some hoard tools read the clone's disk directly and do not follow the list:
-
-- `lint`, `verify` and `quotes` run over the whole clone, by design.
-- Hoard's commit check can read the whole clone, by design. Its findings can name an unlisted file.
-- `/v1/hoard/projects` reads `projects/` whether or not it is listed.
+- The server looks for links just before it touches a file. If you, or a program other than the server, put a link in the clone in the instant between, one request can go through it. The server's own pulls cannot do this to a device's read, save, move or delete, which wait for the pull to end. A librarian command reads pages without waiting, so there it can.
+- A hard link is not a symbolic link. The server cannot tell it from an ordinary file and serves it.
+- When the clone's top holds a name that differs from a listed one only by case, the refusal says so (409 `case_clash`).
 
 ## When the list changes
 
@@ -73,3 +84,5 @@ An older version of the server did not record what its saved state was made from
 ## A library in one folder
 
 For a library kept in one folder of a repository, keep using `--library` (default `library`). Giving both `--library` and `--folders` is an error.
+
+Nothing outside that folder is served. The rules above for links, for Import List and for what is told of other files are the same. The project pages at `/v1/hoard/projects` are refused, as `projects/` lies outside the library folder. To serve them, use `--folders`.
