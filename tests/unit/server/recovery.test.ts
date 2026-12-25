@@ -230,15 +230,22 @@ test('where git writes other line endings than it stores, half-written files are
   assert.equal(l.lines.some((x) => x.msg.startsWith('recovery.left')), false);
 });
 
-test('a step that was whole when the server died is kept: only the marker goes', async (t) => {
-  const { h, to } = await killed(t);
-  git(h.repo, 'reset', '-q', '--hard', to);
-  longAgo(h);
-  const l = await openWithHistory(t, h, SYNC);
-  assert.equal(git(h.repo, 'rev-parse', 'HEAD').trim(), to);
-  assert.equal(existsSync(marker(h)), false);
-  assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
-  assert.equal(l.lines.some((x) => x.msg.startsWith('recovery.')), false);
+test('a step that was whole when the server died is kept, whether HEAD is at its commit or a later one: only the marker goes, and a page deleted or cut short by hand since stays so', async (t) => {
+  for (const later of [false, true]) {
+    const { h, to } = await killed(t);
+    git(h.repo, 'reset', '-q', '--hard', to);
+    if (later) git(h.repo, 'commit', '-q', '--allow-empty', '-m', 'by hand');
+    const head = git(h.repo, 'rev-parse', 'HEAD').trim();
+    rmSync(file(h, 'a.html'));
+    writeFileSync(file(h, 'cut.html'), LAPTOP.slice(0, 34));
+    longAgo(h);
+    const l = await openWithHistory(t, h, SYNC);
+    assert.equal(git(h.repo, 'rev-parse', 'HEAD~1').trim(), head, 'the start commits what was done by hand');
+    assert.deepEqual([existsSync(marker(h)), existsSync(file(h, 'a.html'))], [false, false]);
+    assert.equal((await l.tree.read('cut.html')).bytes.toString(), LAPTOP.slice(0, 34));
+    assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
+    assert.equal(l.lines.some((x) => x.msg.startsWith('recovery.')), false);
+  }
 });
 
 test('a move that git says failed after HEAD had moved counts as made: its changes reach the clients in the same cycle', async (t) => {
