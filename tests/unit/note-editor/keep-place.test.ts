@@ -138,6 +138,35 @@ describe('a change from outside, with the caret in a cell', () => {
     expect(cellWithCaret(editor)).toBe(null);
   });
 
+  describe('where every table of the note stands as it was', () => {
+    const week = (first: string) => table(HEAD, ['Monday', first, ''], ['Tuesday', '', ''], ['', '', ''], ['', '', '']);
+    const [ONE, TWO_] = [week('5'), week('')];
+    const both = (a: string, b: string, c: string, tables = [ONE, TWO_]) => `<body>\n<p>${a}</p>\n${tables[0]}\n<p>${b}</p>\n${tables[1]}\n<p>${c}</p>\n</body>\n`;
+    // the other hand's note, and whether the caret in a blank row of the second table stays
+    const HANDS: [string, string, string, boolean][] = [
+      ['the text changed in two places', both('a', 'b', 'c'), both('x', 'b', 'z'), true],
+      ['the text changed in every place', both('a', 'b', 'c'), both('x', 'y', 'z'), true],
+      ['the text around two tables swapped', both('a', 'b', 'c'), both('b', 'a', 'c'), true],
+      ['the text changed and a value put in the other table', both('a', 'b', 'c'), both('x', 'b', 'c', [week('6'), TWO_]), false],
+      ['the text changed and the tables swapped', both('a', 'b', 'c'), both('x', 'b', 'c', [TWO_, ONE]), false],
+      ['the text changed and the table doubled', both('a', 'b', 'c'), both('x', `b</p>\n${TWO_}\n<p>y`, 'c'), false],
+      ['the text changed and the other table taken out', both('a', 'b', 'c'), both('x', 'b', 'c').replace(`${ONE}\n`, ''), false],
+      ['the text around two tables alike swapped', both('a', 'b', 'c', [TWO_, TWO_]), both('b', 'a', 'c', [TWO_, TWO_]), false],
+      ['two tables alike, and the text changed in two places', both('a', 'b', 'c', [TWO_, TWO_]), both('x', 'b', 'z', [TWO_, TWO_]), false],
+    ];
+    for (const [name, before, now, stays] of HANDS) {
+      it(`${name}: a caret in a blank row ${stays ? 'stays there' : 'leaves the table'}`, () => {
+        const editor = mount(before);
+        pressOn(tableCell(editor, 3, 1, 1));
+        const cell = cellWithCaret(editor);
+        expect(cell).not.toBe(null);
+        editor.update(now);
+        expect(editor.getDoc()).toBe(now);
+        expect(cellWithCaret(editor)).toBe(stays ? tableCell(editor, 3, 1, 1) : null);
+      });
+    }
+  });
+
   it('keeps a caret from the text out of a table that comes where its text was', () => {
     const [first, second] = [plain(['gull']), table(TWO, ['tern', '2'], ['auk', '3'])];
     const before = `<body>\n<p>Above.</p>\n${first}\n<p>Under.</p>\n${second}\n<p>End.</p>\n</body>\n`;

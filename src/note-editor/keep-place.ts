@@ -1,9 +1,10 @@
 // The rule: a cell is still the same one after a change from outside only when its row is the
 // one row in the note with its words under its headings, before the change and after it, or
 // when all that changed in the note is the words of one cell or the text in one place around
-// the tables. The caret of any other cell goes to the text below its table, where a letter is
-// easily moved: one typed into the wrong cell may never be noticed. Undo holds the cells it
-// remembers to the same (guard.ts).
+// the tables, or when every table of the note stands as it was and in the same order, and no
+// other has the same source as the cell's own. The caret of any other cell goes to the text
+// below its table, where a letter is easily moved: one typed into the wrong cell may never be
+// noticed. Undo holds the cells it remembers to the same (guard.ts).
 
 import { ChangeSet, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { gridOf, placeField, tableAround, type Place } from './cell-state.ts';
@@ -33,8 +34,10 @@ interface Spot {
   cell: Cell;
 }
 
+const tablesOf = ({ blocks }: Model) => blocks.filter((b) => b.tag === "table");
+
 function read(model: Model): Table[] {
-  return model.blocks.filter((b) => b.tag === "table").flatMap((b) => {
+  return tablesOf(model).flatMap((b) => {
     const grid = gridOf(model, b);
     if (!grid) return [];
     const held = grid.cells.map((c) => model.source.slice(b.from + c.from, b.from + c.to).replace(/\s+/g, " ").trim());
@@ -75,8 +78,9 @@ const spots = (tables: readonly Table[]): Spot[] => tables.flatMap((table) => ta
 const heldBy = ({ table, cell }: Spot): string => table.held[cell.index]!;
 
 /** What a note holds between its tables, and before and after them. */
-function around({ source, blocks }: Model): string[] {
-  const tables = blocks.filter((b) => b.tag === "table");
+function around(model: Model): string[] {
+  const { source } = model;
+  const tables = tablesOf(model);
   return [0, ...tables.map((b) => b.to)].map((from, i) => source.slice(from, tables[i]?.from));
 }
 
@@ -89,6 +93,21 @@ function oneChanged(old: Model, model: Model, before: readonly Table[], after: r
   if (was.length !== now.length || was.some((spot, i) => lies(spot, before) !== lies(now[i]!, after))) return null;
   const changed = was.flatMap((spot, i) => (heldBy(spot) === heldBy(now[i]!) ? [] : [i]));
   return changed.length + moved > 1 ? null : { now, changed: changed[0] ?? -1 };
+}
+
+/**
+ * Whether a table that starts at a place in the old note is certainly the one in its place now,
+ * whatever became of the text: every table is as it was, to the letter and in order, and its
+ * own source is there once. Of two alike either may have been moved past text that also changed.
+ */
+function standing(old: Model, model: Model): (from: number) => boolean {
+  const sources = (m: Model) => tablesOf(m).map((b) => m.source.slice(b.from, b.to));
+  const [was, now] = [sources(old), sources(model)];
+  if (was.length !== now.length || was.some((source, i) => source !== now[i])) return () => false;
+  return (from) => {
+    const own = was[tablesOf(old).findIndex((b) => b.from === from)];
+    return was.filter((source) => source === own).length === 1;
+  };
 }
 
 /** Whether a row has words in some cell but one, and so is known without it. */
@@ -110,7 +129,8 @@ function byWords(before: readonly Table[], after: readonly Table[], { table, cel
 export function follow(was: Model, now: Model): (start: number) => Range | null {
   const [before, after] = [read(was), read(now)];
   const one = oneChanged(was, now, before, after);
-  const all = spots(before);
+  const stands = standing(was, now);
+  const [all, present] = [spots(before), spots(after)];
   const range = ({ table, cell }: Spot): Range => ({ from: table.from + cell.from, to: table.from + cell.to });
   return (start) => {
     const index = all.findIndex(({ table, cell }) => table.from + cell.from === start);
@@ -121,6 +141,7 @@ export function follow(was: Model, now: Model): (start: number) => Range | null 
       const ownRow = other?.table === own.table && other.cell.row === own.cell.row;
       return ownRow && !namedWithout(own, other.cell) ? null : range(one.now[index]!);
     }
+    if (stands(own.table.from)) return range(present[index]!);
     const found = byWords(before, after, own);
     return found && range(found);
   };
