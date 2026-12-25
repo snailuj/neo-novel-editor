@@ -7,7 +7,7 @@ import * as validators from '../../../src/generated/validators.cjs';
 import { createOpsQueue, QUEUED_CHANNELS } from '../../../src/store/sync/ops.ts';
 import { SyncOffline, type OpResult, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { faulty, foldCase, lister, type Faulty } from './sync-support.ts';
+import { faulty, foldCase, ignoresCase, lister, type Faulty } from './sync-support.ts';
 
 // The librarian's ops under a changing list of folders. An op is about a page, and while that page
 // is off the list the server takes it for one that is not there. So the op does not go: what it
@@ -453,9 +453,9 @@ test('comments found before their new note wait for it, and go on with it when i
 // --- a folder at the top spelled another way here than in the list
 
 /** A copy with `Lore/Old.html` and its comments in it, on a disk that ignores case or one that does not. */
-function copyWithLore(t: Cleanup, ignoresCase: boolean): string {
+function copyWithLore(t: Cleanup, ignores: boolean): string {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
-  if (ignoresCase) foldCase(t, root);
+  if (ignores) foldCase(t, root);
   fs.mkdirSync(path.join(root, 'Lore', 'Deep'), { recursive: true });
   fs.writeFileSync(path.join(root, 'Lore', 'Old.html'), 'old');
   fs.writeFileSync(path.join(root, 'Lore', 'Deep', 'Well.html'), 'well');
@@ -523,6 +523,7 @@ test('a folder that differs by case from a listed one, on a disk that tells them
   const { server, there, make } = await setup(t);
   await there.write('lore/Old.html', 'theirs');
   const a = make('a', undefined, copyWithLore(t, false));
+  if (ignoresCase(a.root)) { t.skip('this disk ignores case'); return; }
   await ticks(3, a);
   assert.deepEqual([a.read('Lore/Old.html'), a.read('lore/Old.html'), await there.read('lore/Old.html'), await there.read('lore/Deep/Well.html')], ['old', 'theirs', 'theirs', null]);
   assert.deepEqual(spelled(server.asked), []);
@@ -532,6 +533,7 @@ test('a folder that differs by case from a listed one, on a disk that tells them
 
 test('a page the server refuses for a folder that differs by case, and that it does not list, is not sent under that one: its words stay here, and the log says so', async (t) => {
   for (const ignores of [true, false]) {
+    if (!ignores && ignoresCase(copyWithLore(t, false))) continue; // every copy here is on a disk that ignores case
     const { server, there, make } = await setup(t);
     if (!ignores) await server.restart(undefined); // it lists nothing, and so serves all
     await there.write(ignores ? 'Lore/Theirs.html' : 'lore/Theirs.html', 'theirs');
