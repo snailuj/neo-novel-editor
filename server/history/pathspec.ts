@@ -154,7 +154,7 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   const others = await under('ls-files', '--full-name', '--others', '--exclude-standard');
   // only what git would read now: a file as it was committed is not opened again
   const stuck = libraryNames(repo, [...await under('ls-files', '--full-name', '--modified'), ...others]).filter((name) => unreadable(repo.library, name));
-  if (!paths) logLeftOut(repo, 'git.unreadable_left_out: a file cannot be read, or something else is in its place, so it is kept out of the history until that is put right', stuck, log);
+  if (!paths) logLeftOut(repo, 'git.unreadable_left_out: a file cannot be read, or something else is in its place, so it is kept out of the history until that is put right', [...stuck].sort(), log);
   const named = (names: readonly string[]) => [...new Set(libraryNames(repo, names).filter((name) => !stuck.includes(name)).map(spoken))];
   const tracked = named(await under('ls-files', '--full-name', '--cached'));
   const staged = named(await under('diff', '--cached', '--name-only', '--no-renames'));

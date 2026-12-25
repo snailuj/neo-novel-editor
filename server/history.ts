@@ -370,7 +370,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     for (const [page, claimed] of Map.groupBy(claims.all(), (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
       // it may have been claimed under another list, or never be committed at all
-      if (unserved(page) || !await canCommit(git, repo, page)) { await claims.lapse(claimed.map((c) => c.id)); continue; }
+      if (!await canCommit(git, repo, page)) { await claims.lapse(claimed.map((c) => c.id)); continue; }
       if (stopped ? await onDisk(page) !== await show('HEAD', page) : await creditPage(page, claimed, reason, devices)) waiting.add(page);
     }
     gate.setWaiting(waiting);

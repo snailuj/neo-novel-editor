@@ -265,25 +265,28 @@ test('a listed file that became a folder, and a folder that became a file, stop 
 
 // root reads every file, so the second kind needs a run as anyone else
 const STUCK = {
-  'has a pipe in its place': { stick: (file: string) => { rmSync(file); execFileSync('mkfifo', [file]); }, skip: process.platform === 'win32' },
-  'may not be read': { stick: (file: string) => { write(path.dirname(file), path.basename(file), 'locked'); chmodSync(file, 0); }, skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  'has a pipe in its place': { stick: (file: string) => { rmSync(file); execFileSync('mkfifo', [file]); }, untracked: [], skip: process.platform === 'win32' },
+  'may not be read': { stick: (file: string) => { write(path.dirname(file), path.basename(file), 'locked'); chmodSync(file, 0); }, untracked: ['projects/only.html'], skip: process.platform === 'win32' || process.getuid?.() === 0 },
 };
-for (const [how, { stick, skip }] of Object.entries(STUCK)) {
-  test(`a tracked file that ${how} is left out of commits, with a word in the log, and the rest goes in, until it is a file again`, { skip }, async (t) => {
+for (const [how, { stick, untracked, skip }] of Object.entries(STUCK)) {
+  test(`a file that ${how} is left out of commits, with a word in the log, and the rest goes in, until it is a file again`, { skip }, async (t) => {
     const { top, save, taken } = listed(t);
     seedVault(top);
     write(top, 'sources/only.html', 'o');
     await save();
     const said: unknown[] = [];
     const log: CommitOptions['log'] = (level, message, data) => { if (message.startsWith('git.unreadable_left_out')) said.push([level, data]); };
-    for (const rel of ['lore/b.html', 'sources/only.html']) stick(path.join(top, rel));
+    // git lists no pipe that it does not track
+    write(top, 'projects/only.html', 'p');
+    const all = ['lore/b.html', 'sources/only.html', 'projects/only.html'];
+    for (const rel of all) stick(path.join(top, rel));
     write(top, 'lore/new.html', 'n');
     await save({ log });
     assert.deepEqual(taken(), ['A lore/new.html']);
     assert.equal(await save({ log }), null);
-    assert.deepEqual(said, [['warn', { names: ['lore/b.html', 'sources/only.html'] }]]);
-    for (const rel of ['lore/b.html', 'sources/only.html']) { rmSync(path.join(top, rel)); write(top, rel, 'again'); }
+    assert.deepEqual(said, [['warn', { names: ['lore/b.html', 'sources/only.html', ...untracked].sort() }]]);
+    for (const rel of all) { rmSync(path.join(top, rel)); write(top, rel, 'again'); }
     await save({ log });
-    assert.deepEqual(taken(), ['M lore/b.html', 'M sources/only.html']);
+    assert.deepEqual(taken(), ['A projects/only.html', 'M lore/b.html', 'M sources/only.html']);
   });
 }

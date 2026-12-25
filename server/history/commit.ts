@@ -197,7 +197,7 @@ async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string
   }
 }
 
-/** Whether a commit of the whole library would take the page at `rel`: not one git ignores, or one below a folder with a repository of its own. */
+/** Whether a commit of the whole library would take the page at `rel`: not one the list does not serve, one git ignores, or one below a folder with a repository of its own. */
 export async function canCommit(git: Git, repo: LibraryRepo, rel: string): Promise<boolean> {
   const { all } = await commitSpecs(git, repo, ignoreSpecs(repo, IGNORED), [rel]);
   return all.length > 0;

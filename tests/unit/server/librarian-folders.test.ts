@@ -123,9 +123,11 @@ for (const [mode, at] of Object.entries(MODES)) {
       const done = await s.edit();
       assert.deepEqual([done.json.result?.ok, done.json.result?.reason], [false, 'refused'], JSON.stringify(done.json));
       assert.equal(s.fake.checks().length, from, 'the baseline: it was the check that refused');
-      await s.checkpoint();
+      const now = () => [status(s.h.repo), git(s.h.repo, 'ls-files', '-s'), git(s.h.repo, 'rev-parse', 'HEAD')];
       assert.equal(s.page(), BEFORE);
-      assert.deepEqual([status(s.h.repo), git(s.h.repo, 'ls-files', '-s'), git(s.h.repo, 'rev-parse', 'HEAD')], [outside, index, head]);
+      assert.deepEqual(now(), [outside, index, head]);
+      await s.checkpoint();
+      assert.deepEqual(now(), [outside, index, head]);
       assert.deepEqual([s.claims(), s.lib.history.gate.held(), lines(s.h.repo)], [[], [], []]);
     });
   }
