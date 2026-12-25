@@ -261,3 +261,48 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await expect.poll(() => pageAuthors(library, 'lore/Quay.html')[0], { timeout: 10_000 }).toBe('Ada Author');
   });
 });
+
+// Rule: a key over a selection replaces what the editor has selected, though the browser can
+// show no end of a selection beside a rule and puts its own in the next line. One undo gives
+// back the text and the selection. `[` and `]` are the ends, and `|` is what goes in.
+const RULED = [
+  ['a heading between two rules', '<p>Before.</p>\n<hr>\n[<h2>Middle</h2>]\n<hr>\n<p>After one.</p>', '<p>Before.</p>\n<hr>\n<p>|</p>\n<hr>\n<p>After one.</p>'],
+  ['the end of a paragraph and its tag', '<p>Before[ this.</p>]\n<hr>\n<p>After one.</p>', '<p>Before|</p>\n<hr>\n<p>After one.</p>'],
+  ['a rule and the tag before it', '<p>Before.[</p>\n<hr>]\n<p>After one.</p>', '<p>Before.|</p>\n<p>After one.</p>'],
+  ['a tag alone', '<ul>\n<li>One[</li>]\n</ul>\n<hr>\n<p>After one.</p>', '<ul>\n<li>One|</li>\n</ul>\n<hr>\n<p>After one.</p>'],
+];
+const compose = async (page, ...texts) => {
+  const ime = await page.context().newCDPSession(page);
+  for (const text of texts) await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await ime.send('Input.insertText', { text: texts.at(-1) });
+};
+
+for (const [how, put, act] of [
+  ['a letter', 'z', (page) => page.keyboard.press('z')],
+  ['a dead key and its letter', 'é', (page) => compose(page, '´', 'é')],
+  ['a word composed', '潮が', (page) => compose(page, 'し', 'しお', '潮が')],
+]) {
+  test(`${how} over a selection that ends beside a rule replaces that and nothing after it`, async () => {
+    const note = (body) => `<!doctype html>\n<title>Rule</title>\n<body>\n${body}\n</body>\n`;
+    const names = RULED.map((_, i) => `lore/Rule ${i}.html`);
+    const extra = Object.fromEntries(RULED.map(([, marked], i) => [names[i], note(marked.replace(/[[\]]/g, ''))]));
+    await withNote(async ({ page, library }) => {
+      for (const [i, [what, marked, after]] of RULED.entries()) {
+        const source = extra[names[i]];
+        await page.evaluate((id) => window.hoard.wiki.pane.open(id), names[i]);
+        await expect(page.locator('.hoard-wiki-title')).toHaveText(`Rule ${i}`);
+        await edit(page);
+        const range = { anchor: note(marked).indexOf('['), head: note(marked).indexOf(']') - 1 };
+        // no mouse or key makes these ends for certain, so the editor is told them
+        const view = await page.evaluateHandle((at) => document.querySelector(at).cmTile.view, EDITOR);
+        const selected = () => view.evaluate(({ state }) => ({ anchor: state.selection.main.anchor, head: state.selection.main.head }));
+        await view.evaluate((v, selection) => v.dispatch({ selection }), range);
+        await act(page);
+        await expect.poll(() => pageFile(library, names[i]), what).toBe(note(after.replace('|', put)));
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => pageFile(library, names[i]), what).toBe(source);
+        expect(await selected(), what).toEqual(range);
+      }
+    }, { extra });
+  });
+}

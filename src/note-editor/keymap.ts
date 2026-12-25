@@ -1,7 +1,7 @@
 // Live mode's keys. Each makes the same pure edit the filter would, so keys and
 // the browser's own editing cannot disagree.
 
-import { EditorSelection, Prec, Transaction, type Extension } from '@codemirror/state';
+import { EditorSelection, Prec, Transaction, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView, type KeyBinding } from '@codemirror/view';
 import { outsideCells } from './cell-state.ts';
 import { runCommand } from './commands.ts';
@@ -9,7 +9,7 @@ import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, newLineOver, softBreak, splitBlock, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
-import type { Model } from './model.ts';
+import { isCell, type Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
 import { inSource, modelField, trusted } from './state.ts';
@@ -105,4 +105,58 @@ function takeSide(event: KeyboardEvent, view: EditorView): boolean {
   return false;
 }
 
-export const liveKeys: Extension = [Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })), outsideCells(bindings)];
+/**
+ * Whether a selection has an end outside the text, where the browser's own differs: it can
+ * show none there, so it ends in the next line, and a letter typed takes that line along.
+ */
+function endsOutsideText(state: EditorState): boolean {
+  if (state.readOnly || inSource(state)) return false;
+  const model = state.field(modelField);
+  const { from, to } = state.selection.main;
+  return from !== to && !isCell(model) && (!runAt(model, from) || !runAt(model, to));
+}
+
+/** Types over the editor's selection where the browser would type over its own. */
+const typesOver = EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    if (event.inputType !== "insertText" || !event.data || !event.cancelable || event.isComposing || !endsOutsideText(view.state)) return false;
+    event.preventDefault();
+    const { from, to } = view.state.selection.main;
+    view.dispatch({ changes: { from, to, insert: event.data }, userEvent: "input.type" });
+    return true;
+  },
+});
+
+/**
+ * The same edit as one change over the selection and the cursor. The history undoes what is
+ * typed next together with a change only where the two touch, and keeps no selection for no change.
+ */
+function asOne(source: string, { changes, cursor }: Edit, { from, to }: { from: number; to: number }): Edit {
+  const after = applyChanges(source, changes);
+  const grown = after.length - source.length;
+  const start = Math.min(cursor, from, ...changes.map((c) => c.from));
+  const end = Math.max(cursor - grown, to, ...changes.map((c) => c.to));
+  return { changes: [{ from: start, to: end, insert: after.slice(start, end + grown) }], cursor };
+}
+
+/**
+ * A word being composed cannot be put in for the browser, so the selection goes before its
+ * first letter does. An observer, to come before CodeMirror's, which takes one over several
+ * lines out and leaves the cursor in the text above.
+ */
+const composesOver = EditorView.domEventObservers({
+  compositionstart(_event, view) {
+    if (!endsOutsideText(view.state)) return;
+    const model = view.state.field(modelField);
+    const range = view.state.selection.main;
+    const cleared = newLineOver(model, range.from, range.to) ?? deleteRange(model, range.from, range.to, true);
+    apply(view, asOne(model.source, cleared, range), "input.type");
+  },
+});
+
+export const liveKeys: Extension = [
+  Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })),
+  typesOver,
+  composesOver,
+  outsideCells(bindings),
+];
