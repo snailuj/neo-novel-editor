@@ -12,7 +12,7 @@ import type { Folders } from './folders.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
-import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
+import { assertOutsideRepo, builtFor, loadState, saveState, type Entry } from './state.ts';
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
@@ -118,16 +118,19 @@ async function walk(root: string, log: Log, folders?: Folders): Promise<string[]
   return found.sort();
 }
 
-/** The library's folder in the clone ('' for the clone's top), and how /v1/state says what is served. */
-function servedBy({ folders, library }: TreeOptions): { libraryName: string; said: { library: string; folders?: string[] } } {
-  if (folders) return { libraryName: '', said: { library: '', folders: folders.names() } };
-  const libraryName = checkPath(library.replace(/\/+$/, ''));
-  return { libraryName, said: { library: `${libraryName}/` } };
+/**
+ * The library's folder in the clone ('' for the clone's top), how /v1/state says what is
+ * served, and that answer again as the scope the saved index is kept for.
+ */
+function servedBy({ folders, library }: TreeOptions) {
+  const libraryName = folders ? '' : checkPath(library.replace(/\/+$/, ''));
+  const said = folders ? { library: '', folders: folders.names() } : { library: `${libraryName}/` };
+  return { libraryName, said, scope: JSON.stringify(said) };
 }
 
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
-  const { libraryName, said } = servedBy(options);
+  const { libraryName, said, scope } = servedBy(options);
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
   const sync = options.syncDir ?? makeSyncDir(log);
@@ -144,7 +147,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     log('info', 'library.created', { dir: libraryDir });
   }
 
-  const loaded = await loadState(stateDir, log);
+  const loaded = builtFor(await loadState(stateDir, log), scope, options.folders !== undefined, log);
   if (loaded === null) log('warn', 'state.fresh', { stateDir, note: 'seq restarts from 0: clients must resync when state.seq is below their own' });
   // A fresh or rebuilt index starts a new epoch: its seqs mean nothing to a client of the old one.
   const epoch = loaded?.epoch ?? randomUUID();
@@ -188,7 +191,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, sync);
+  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index), scope }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.

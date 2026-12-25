@@ -2,12 +2,12 @@
 // listed, and the app's own names, and nothing else, by exact name; a path that goes through
 // a link is refused, since it could lead anywhere; and a refusal leaves the disk as it was.
 import assert from 'node:assert/strict';
-import { existsSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
 import { openTree } from '../../../server/tree.ts';
-import { captureLog, openTestTree } from './hoard.ts';
+import { captureLog, openTestTree, type Hoard } from './hoard.ts';
 import { LIST, seedVault, vault, write } from './vault.ts';
 
 test('a list serves what is below its folders, its files by exact name, and the app\'s own names', () => {
@@ -68,4 +68,61 @@ test('the state of a list names it and no library folder; the state of one folde
   t.after(() => old.tree.close());
   assert.deepEqual(Object.keys(await old.tree.state()), ['epoch', 'seq', 'head', 'library', 'serverTime']);
   assert.equal((await old.tree.state()).library, 'library/');
+});
+
+/** Opens the tree, gives what a device sees of it, and closes it. */
+async function opened(h: Hoard, list: string[] | null) {
+  const { lines, log } = captureLog();
+  const tree = await openTree({ repo: h.repo, library: h.library, state: h.state, log, ...(list ? { folders: listFolders(list) } : {}) });
+  const { changes, epoch, seq } = tree.changes(0, 500);
+  await tree.close();
+  return { epoch, seq, changes, gone: changes.filter((c) => c.version === null).map((c) => c.path), paths: changes.map((c) => c.path).sort(), lines };
+}
+
+test('taking a name off the list starts a new epoch, so a device never reads it as a delete', async (t) => {
+  const h = vault(t);
+  const first = await opened(h, LIST);
+  assert.ok(first.paths.includes('lore/b.html'), 'the baseline holds the folder about to be taken off');
+
+  rmSync(path.join(h.repo, 'inbox/a.html'));
+  const same = await opened(h, [...LIST].reverse());
+  assert.equal(same.epoch, first.epoch, 'the same list in another order is the same list');
+  assert.deepEqual(same.gone, ['inbox/a.html'], 'and a file that went while the server was down is a delete');
+
+  const shorter = await opened(h, LIST.filter((n) => n !== 'lore'));
+  assert.notEqual(shorter.epoch, first.epoch);
+  assert.deepEqual(shorter.gone, []);
+  assert.equal(shorter.paths.some((p) => p.startsWith('lore/')), false);
+  assert.equal(shorter.seq, shorter.paths.length, 'the new index counts from nothing');
+  assert.ok(shorter.lines.some((l) => l.msg === 'state.folders_changed'));
+});
+
+test('an index saved before the list was recorded is one folder\'s: kept while one folder is served, replaced for a list', async (t) => {
+  const h = { ...vault(t), library: 'library' };
+  seedVault(path.join(h.repo, 'library'));
+  const first = await opened(h, null);
+  const file = path.join(h.state, 'state.json');
+  const forget = () => {
+    const { scope, ...saved } = JSON.parse(readFileSync(file, 'utf8'));
+    assert.ok(scope, 'the index records what it was built for');
+    writeFileSync(file, JSON.stringify(saved));
+  };
+  forget();
+  const kept = await opened(h, null);
+  assert.equal(kept.epoch, first.epoch);
+  assert.equal(kept.lines.some((l) => l.msg === 'state.folders_changed'), false);
+
+  const listed = await opened({ ...h, library: '' }, LIST);
+  assert.notEqual(listed.epoch, first.epoch);
+  assert.deepEqual(listed.gone, []);
+});
+
+test('another library folder is another index', async (t) => {
+  const h = { ...vault(t), library: 'library' };
+  seedVault(path.join(h.repo, 'library'));
+  write(h.repo, 'shelf/c.html', 'c');
+  const first = await opened(h, null);
+  const moved = await opened({ ...h, library: 'shelf' }, null);
+  assert.notEqual(moved.epoch, first.epoch);
+  assert.deepEqual([moved.paths, moved.gone], [['c.html'], []]);
 });

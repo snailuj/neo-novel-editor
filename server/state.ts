@@ -10,7 +10,11 @@ import type { Log } from './log.ts';
 
 export interface Entry { version: string | null; seq: number }
 /** `epoch` names one life of the index: a client that sees a different one must resync from 0. */
-export interface PersistedState { format: 1; epoch: string; seq: number; entries: Record<string, Entry> }
+export interface PersistedState {
+  format: 1; epoch: string; seq: number; entries: Record<string, Entry>;
+  /** What the index was built for, the library's name and any list; absent in one saved before this was recorded. */
+  scope?: string;
+}
 
 const FILE = 'state.json';
 
@@ -41,6 +45,17 @@ export async function loadState(dir: string, log: Log): Promise<PersistedState |
   const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
   await rename(file, aside);
   log('warn', 'state.corrupt', { file, movedTo: aside });
+  return null;
+}
+
+/**
+ * The saved state when it was built for what this start serves, else null, which starts a new
+ * epoch with an empty index: carried over, whatever is no longer served would reach every
+ * device as a delete. A state saved without a scope was one folder's.
+ */
+export function builtFor(saved: PersistedState | null, scope: string, listed: boolean, log: Log): PersistedState | null {
+  if (saved === null || saved.scope === scope || (saved.scope === undefined && !listed)) return saved;
+  log('warn', 'state.folders_changed', { was: saved.scope ?? 'one folder', now: scope });
   return null;
 }
 
