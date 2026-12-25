@@ -5,7 +5,7 @@ import { writeFileDurable } from './durable.ts';
 import { libName } from './names.ts';
 
 export type Unsaved = {
-  /** Writes the words to a new file in the folder and answers its path. `name` is a chapter's id or a list's name; `identity` is what a save of them writes. */
+  /** Puts the words in a file in the folder and answers its path: the one already made for them, if it is still there, or a new one. `name` is a chapter's id or a list's name; `identity` is what a save of them writes. */
   keep(bookId: string, name: string, html: string, identity?: string): string;
   /** The save landed: a copy made for exactly `identity` goes, as it holds nothing the file lacks. */
   landed(bookId: string, name: string, identity: string): void;
@@ -37,21 +37,25 @@ export function listPage(data: unknown, onDisk: unknown): string | null {
 }
 
 // Words a window could not confirm as saved when the writer left: the library's Unsaved
-// folder (fs-store), or the app's own when the library refuses that too (main.js). A new
-// file each time, named for its book and chapter or list, so no keep replaces another.
+// folder (fs-store), or the app's own when the library refuses that too (main.js). Other
+// words are a new file, named for its book and chapter or list, so no keep replaces another.
 export function createUnsaved(options: { dir: string; log: (source: string, detail: string) => void }): Unsaved {
   const { dir, log } = options;
-  const kept = new Map<string, { file: string; sum: string }[]>();
+  const kept = new Map<string, { file: string; sum: string; page: string }[]>();
   const sum = (html: string) => createHash('sha256').update(html).digest('hex');
   return {
     keep(bookId, chapterId, html, identity = html) {
+      const key = bookId + '/' + chapterId;
+      // (a list's page also depends on what its file held, so the page has to match too)
+      const copy = { sum: sum(identity), page: sum(html) };
+      const made = (kept.get(key) ?? []).find((c) => c.sum === copy.sum && c.page === copy.page && fs.existsSync(c.file));
+      if (made) return made.file;
       const name = `${libName(bookId)}-${libName(chapterId)}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       fs.mkdirSync(dir, { recursive: true });
       let file = path.join(dir, name + '.html');
       for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${name}-${n}.html`);
       writeFileDurable(file, html);
-      const key = bookId + '/' + chapterId;
-      kept.set(key, [...(kept.get(key) ?? []), { file, sum: sum(identity) }]);
+      kept.set(key, [...(kept.get(key) ?? []), { file, ...copy }]);
       log('kept unsaved', `${key} -> ${file}`);
       return file;
     },

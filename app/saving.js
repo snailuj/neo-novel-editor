@@ -289,23 +289,25 @@ function saveRefused(bookId, chId, err) {
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
   toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
 }
-// The copies this window has had made in Unsaved, by book and chapter: the words
-// each holds and its file, one a chapter. `left`: the writer has left the book
-// since, so the file is theirs and nothing later removes it. `lost`: words no
-// folder would take, said once. A save that lands drops the copy.
+// The copies this window has had made in Unsaved, by book and chapter: each one's
+// file, one a chapter. `left`: the writer has left the book since, so the file is
+// theirs and nothing later removes it. `lost`: words no folder would take, said
+// once. A save that lands drops the copy.
 const unsavedCopies = {};
-// `ask` has the words put in a file: { file }, { saved } when the disk holds them
-// already, or { lost }. Words already copied are not asked for again.
+// `ask` has the words put in a file: { file }, the one it already made for them if that is
+// still there, { saved } when the disk holds them, or { lost }. It is asked every time: only
+// the store knows whether the disk has taken the words since, or the writer has cleared the file.
 function keepCopy(key, words, ask) {
   const had = unsavedCopies[key] || {};
-  if (had.words === words) return { file: had.file };
   let r = null;
   try { r = ask(); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
-  if (r && r.saved) return { saved: true };
+  if (r && r.saved) { dropCopy(key); return { saved: true }; }
   if (r && r.file) {
-    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
-    dropCopy(key); // the older copy, now that the newer one is written
-    unsavedCopies[key] = { words, file: r.file };
+    if (r.file !== had.file) {
+      console.error('save: kept the unconfirmed words of', key, 'in', r.file);
+      dropCopy(key); // the older copy, now that the newer one is written
+      unsavedCopies[key] = { file: r.file };
+    }
     return { file: r.file };
   }
   if (had.lost !== words) {
@@ -387,7 +389,9 @@ function persistChapter(chId, html, after) {
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
-  const p = Promise.allSettled([chapterChain[key], after]).then(run);
+  // with nothing to wait for it is sent at once, so it reaches the disk before anything
+  // asks what the disk holds as the writer leaves (keepUnsavedWords)
+  const p = chapterChain[key] || after ? Promise.allSettled([chapterChain[key], after]).then(run) : run();
   chapterChain[key] = p;
   return p.catch((err) => {
     // It never reached the disk. Book it as unsaved again (what the disk

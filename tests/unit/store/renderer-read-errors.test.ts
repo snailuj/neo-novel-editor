@@ -447,7 +447,11 @@ function leaving(answer: (k: Kept) => unknown = () => ({ file: '/library/Unsaved
     w.run(slice(saving, "window.addEventListener('beforeunload'", '// flush whenever focus'));
     w.run(slice(saving, 'async function backToShelf(', '  showWindowTitle();') + '}');
     const kept: Kept[] = [];
-    w.neo.keepUnsaved = (b: string, c: string, html: string) => { kept.push([b, c, html]); return answer([b, c, html]); };
+    // as the store does, words it has a file for already make no second one
+    w.neo.keepUnsaved = (b: string, c: string, html: string) => {
+      if (!kept.some((k) => k.join() === [b, c, html].join())) kept.push([b, c, html]);
+      return answer([b, c, html]);
+    };
     await w.open({ a: '<p>one</p>', b: '<p>two</p>' });
     const leave = async (how: string) => { if (how === 'quit') unload.forEach((fn) => fn()); else await w.run('backToShelf()'); };
     return { w, kept, errors, leave };

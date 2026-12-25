@@ -5,7 +5,7 @@ import {
   errorLog, paragraph, split, lock, refused, unlock,
 } from '../support/undo-words.mjs';
 import path from 'node:path';
-import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir, rm } from 'node:fs/promises';
 
 // The writer's words get lost: each test here is one rule that holds whichever
 // way the app is left, undone or refused while its saves are still going.
@@ -688,5 +688,53 @@ for (const c of [
     expect((await unsaved(fixture)).filter((f) => f.name.includes('-' + c.list + '-'))).toEqual([]);
     expect(await page.evaluate((title) => window.__told.filter((m) => m.includes(title) && m.includes('not saved')).length, c.title)).toBe(0);
     await expect.poll(() => listOnDisk(fixture, bookId, c.list)).toEqual(c.words);
+  }));
+}
+
+// Rule: the file a notice names is there and holds the words, and nothing is told
+// of words that are saved: the store is asked each time, as only it knows the disk.
+
+const NOT_SAVED = 'was not saved';
+const removeCopies = async (fixture) => {
+  for (const { name } of await unsaved(fixture)) await rm(path.join(unsavedDir(fixture), name));
+};
+const footnote = (page) => page.evaluate(() => footnoteToDarlings({ dataset: { note: 'Kite words.' } }, 'ch-one'));
+
+test('a copy the writer removed is made again as the book is left', withBook(async ({ fixture, page }) => {
+  await lockedTyping(fixture);
+  await removeCopies(fixture);
+  await listen(page);
+  await toShelf(page);
+  const [copy, ...more] = await unsaved(fixture);
+  expect([copy?.words, more.length]).toEqual([WORDS_TWO + ' Typed after.', 0]);
+  expect(await told(page, copy.name), 'the notice names it').toBe(1);
+}));
+
+test('words left behind, their copy removed, then typed again and refused are copied again', withBook(async ({ fixture, page, bookId }) => {
+  await lockedTyping(fixture);
+  await toShelf(page);
+  await removeCopies(fixture);
+  await page.evaluate((id) => openBook(id), bookId);
+  await typeAfter(page, 'Delta line.', ' Typed after.');
+  await expect.poll(() => unsavedWords(fixture)).toEqual([WORDS_TWO + ' Typed after.']);
+}));
+
+for (const c of [
+  { name: 'a sticky note', file: 'stickies.json', act: (page) => addNote(page, 'Check the harbour.'), list: 'stickies', words: ['Check the harbour.'] },
+  { name: 'a footnote sent to Darlings', file: 'darlings.json', act: footnote, list: 'darlings', words: ['Kite words.'] },
+  { name: 'a chapter', file: 'chapters/ch-two.html', act: (page) => typeAfter(page, 'Delta line.', ' Typed after.'), chapter: WORDS_TWO + ' Typed after.' },
+]) {
+  test(`${c.name} refused, then saved as the book is left, is not told as unsaved`, withBook(async ({ fixture, page, bookId }) => {
+    await lock(fixture, c.file);
+    await listen(page);
+    await c.act(page);
+    await expect.poll(async () => (await unsaved(fixture)).length, 'the refusal kept its words').toBe(1);
+    await page.waitForTimeout(1000); // the chapter a note's flag sits in has its own save
+    await unlock(fixture);
+    await toShelf(page);
+    if (c.list) await expect.poll(() => listOnDisk(fixture, bookId, c.list)).toEqual(c.words);
+    else await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe(c.chapter);
+    await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+    expect(await told(page, NOT_SAVED)).toBe(0);
   }));
 }
