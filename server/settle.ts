@@ -4,6 +4,13 @@
 // In the clashing lines the server's version wins, as it does between two devices, and the
 // rest of what the other machine changed is taken. Its whole version of each clashing file
 // is saved under Conflicts/ in the library.
+//
+// A file the server does not serve may clash too, once someone commits it in the server's own
+// clone. Nothing on a device would say so, so it must not hold the sync up: the server's version
+// stays, whole, since such a file can be a script or a list that lines of both would break. The
+// other version is saved whole in a folder that no list can name (ASIDE), so no device gets it.
+// The one such clash a device can make itself is in a page another machine moved out of the served
+// folders: there its words stay on the devices, in Conflicts/, and the moved file is as it was moved.
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -28,6 +35,10 @@ export interface Settled {
   server: string | null; remote: string; commit: string;
   /** Library paths that clashed, and the copies of the remote's versions. */
   paths: string[]; copies: string[];
+  /** Files the server does not serve that clashed, and the copies, from the clone's top. */
+  unserved: { paths: string[]; copies: string[] };
+  /** Library paths of the copies of pages that clashed as the remote moved them to where the server serves nothing. */
+  moved: string[];
 }
 
 /** A clash the server leaves to a person. `paths` are the clashing files as git named them, from the clone's top. */
@@ -38,8 +49,10 @@ export class Unsettled extends Error {
 
 /** One file as one side of the merge holds it. */
 interface Blob { mode: string; oid: string }
+/** A file to put in a tree, from the clone's top. */
+type Placed = Blob & { at: string };
 interface Clash { path: string; ours?: Blob; theirs?: Blob }
-interface Merge { tree: string; clashes: Clash[]; kinds: string[] }
+interface Merge { tree: string; clashes: Clash[]; kinds: { kind: string; paths: string[] }[] }
 
 /** What merge-tree calls the clashes that are settled; any other kind, a new one of a later git included, is not. */
 const SETTLED_KINDS = new Set(['Auto-merging', 'CONFLICT (contents)', 'CONFLICT (binary)', 'CONFLICT (modify/delete)', 'CONFLICT (rename/delete)']);
@@ -63,8 +76,11 @@ function parseMerge(stdout: string): Merge {
     if (stage === '3') clash.theirs = { mode, oid };
     clashes.set(name, clash);
   }
-  const kinds: string[] = [];
-  for (i += 1; fields[i]; i += Number(fields[i]) + 3) kinds.push(fields[i + Number(fields[i]) + 1]);
+  const kinds: Merge['kinds'] = [];
+  for (i += 1; fields[i]; i += Number(fields[i]) + 3) {
+    const end = i + Number(fields[i]) + 1;
+    kinds.push({ kind: fields[end], paths: fields.slice(i + 1, end) });
+  }
   return { tree, clashes: [...clashes.values()], kinds };
 }
 
@@ -87,33 +103,50 @@ function startThatFits(text: string, fits: (start: string) => boolean): string {
   return start.replace(/[. ]+$/, '');
 }
 
+/** Where the remote's version of a file the server does not serve is saved, at the clone's top. A list takes no name that starts with `_`. */
+const ASIDE = '_conflicts';
+
 /**
- * Where the remote's version of a library file is saved. It depends on nothing but the path
- * and the commit, so the same clash settled twice makes one copy. A name too long for a disk,
- * or refused by checkPath, gives way to a short one with a hash of the path in it.
+ * Where the remote's version of a file is saved. It depends on nothing but the path and the
+ * commit, so the same clash settled twice makes one copy, and a later one of the same file
+ * another. A name too long for a disk, or refused by checkPath, gives way to a short one with a
+ * hash of the path in it, and the ending `short`. `base` is the folder on disk that the answer is relative to.
  */
-export function copyPath(library: string, rel: string, remote: string): string {
-  const { dir, name, ext } = path.posix.parse(rel);
-  const from = `(from GitHub ${remote.slice(0, 7)})`;
-  const full = path.posix.join('Conflicts', dir, `${name} ${from}${ext}`);
-  if (usable(library, full)) return full;
-  const hash = createHash('sha256').update(rel).digest('hex').slice(0, 8);
-  // What follows a dot in the middle of a long title is no file type.
-  const type = ext.length <= 10 ? ext : '';
-  const short = (start: string) => `Conflicts/${start}${start && ' '}${hash} ${from}${type}`;
-  const cut = short(startThatFits(name, (start) => usable(library, short(start))));
-  if (!usable(library, cut)) throw new Unsettled(`${rel} gives no name a disk would take`, [rel]);
+function placeFor(base: string, folder: string, file: string, { dir, name, ext, short: end = ext }: { dir: string; name: string; ext: string; short?: string }, remote: string, what = 'from'): string {
+  const from = `(${what} GitHub ${remote.slice(0, 7)})`;
+  const full = path.posix.join(folder, dir, `${name} ${from}${ext}`);
+  if (usable(base, full)) return full;
+  const hash = createHash('sha256').update(file).digest('hex').slice(0, 8);
+  const short = (start: string) => `${folder}/${start}${start && ' '}${hash} ${from}${end}`;
+  const cut = short(startThatFits(name, (start) => usable(base, short(start))));
+  if (!usable(base, cut)) throw new Unsettled(`${file} gives no name a disk would take`, [file]);
   return cut;
 }
 
-/** Throws Unsettled unless every clash is one the rule covers: ordinary files the server serves, changed or deleted. A copy of any other would put its words in Conflicts/, which every device gets. */
+/** For a library file: a page like any other, in Conflicts/. `what` says how the commit comes into it. */
+export function copyPath(library: string, rel: string, remote: string, what?: string): string {
+  const { dir, name, ext } = path.posix.parse(rel);
+  // What follows a dot in the middle of a long title is no file type.
+  return placeFor(library, 'Conflicts', rel, { dir, name, ext, short: ext.length <= 10 ? ext : '' }, remote, what);
+}
+
+/** For a file the server does not serve, from the clone's top. Its ending keeps it from being read as a note, run as a script, or taken for a line of a log. */
+function asidePath(top: string, file: string, remote: string): string {
+  const { dir, base } = path.posix.parse(file);
+  return placeFor(top, ASIDE, file, { dir, name: base, ext: '.clash' }, remote);
+}
+
+/**
+ * Throws Unsettled unless every clash is one the rule covers: served files that are ordinary and
+ * were changed or deleted, and unserved files of any kind but another repository. A copy of an
+ * unserved file in Conflicts/ would give its words to every device, so the two are kept apart.
+ */
 function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
   const paths = clashes.map((c) => c.path);
-  const other = kinds.find((kind) => !SETTLED_KINDS.has(kind));
-  if (other !== undefined) throw new Unsettled(`git calls it ${other}`, paths);
-  const outside = paths.find((p) => listedPath(repo, p) === undefined);
-  if (outside !== undefined) throw new Unsettled(`${outside} is not a file the server serves`, paths);
-  const special = clashes.find((c) => [c.ours, c.theirs].some((side) => side && !side.mode.startsWith('100')));
+  const served = (p: string) => listedPath(repo, p) !== undefined;
+  const other = kinds.find(({ kind, paths: about }) => !SETTLED_KINDS.has(kind) && (!about.length || about.some(served)));
+  if (other) throw new Unsettled(`git calls it ${other.kind}`, paths);
+  const special = clashes.find((c) => [c.ours, c.theirs].some((side) => side && (served(c.path) ? !side.mode.startsWith('100') : side.mode === '160000')));
   if (special) throw new Unsettled(`${special.path} is not an ordinary file`, paths);
 }
 
@@ -133,33 +166,86 @@ export async function settle({ git, repo, author, timeoutMs, server, remote }: S
       return parseMerge(err.stdout);
     }
   };
+  /** The files at `paths` in a commit, or all of them for none. What merge-tree gives for a file that both renamed is its own mix of the two. */
+  const heldBy = async (commit: string, paths: string[]) => new Map((await run(['ls-tree', '-z', ...(paths.length ? [] : ['-r']), commit, '--', ...paths], { GIT_LITERAL_PATHSPECS: '1' })).split('\0').filter(Boolean).map((entry) => {
+    const [about, name] = [entry.slice(0, entry.indexOf('\t')), entry.slice(entry.indexOf('\t') + 1)];
+    const [mode, type, oid] = about.split(' ');
+    return [name, type === 'blob' ? { mode, oid } : undefined] as const;
+  }));
+  /** The served page whose words the server has in a file that the remote moved: git names only where it went. */
+  const pageMoved = async ({ ours }: Clash): Promise<string | undefined> => {
+    const names = [...await heldBy(server, [])].filter(([name, blob]) => blob?.oid === ours?.oid && listedPath(repo, name) !== undefined).map(([name]) => name);
+    const still = names.length ? await heldBy(remote, names) : undefined;
+    return names.find((name) => !still!.has(name));
+  };
+  /** Unserved clashes with each side's version whole, and the served page that the remote moved there, if it is one. */
+  const whole = async (clashes: Clash[]) => {
+    if (!clashes.length) return [];
+    const names = clashes.map((c) => c.path);
+    const [here, there] = [await heldBy(server, names), await heldBy(remote, names)];
+    return Promise.all(clashes.map(async (clash) => {
+      const { path: at, ours, theirs } = clash;
+      const page = ours && !here.has(at) ? await pageMoved(clash) : undefined;
+      return { at, page, mine: ours && (here.get(at) ?? ours), other: theirs && (there.get(at) ?? theirs) };
+    }));
+  };
+  /** copyPath for the page that git calls `name`, which is how a clash left to a person names it. */
+  const copyOf = (name: string, what?: string): string => {
+    try {
+      return copyPath(repo.library, listedPath(repo, name)!, remote, what);
+    } catch (err) {
+      throw err instanceof Unsettled ? new Unsettled(err.message, [name]) : err;
+    }
+  };
+  /** Settles them: the server's version in its place, or the remote's where the server has none or its words are a page's. */
+  const setAside = async (clashes: Clash[]) => {
+    const files: Placed[] = [];
+    const copies: string[] = [];
+    const moved: string[] = [];
+    for (const { at, page, mine, other } of await whole(clashes)) {
+      const stays = page ? other ?? mine : mine ?? other;
+      if (stays) files.push({ ...stays, at });
+      if (mine && page) {
+        moved.push(copyOf(page, 'moved on'));
+        files.push({ ...mine, at: blobPath(repo, moved.at(-1)!) });
+      } else if (mine && other) {
+        copies.push(asidePath(repo.top, at, remote));
+        // Never a link or a program, whatever the file is.
+        files.push({ oid: other.oid, mode: '100644', at: copies.at(-1)! });
+      }
+    }
+    return { files, copies, moved };
+  };
   const plain = await merge([]);
   assertSettleable(plain, repo);
   let { tree } = plain;
-  const clashes = plain.clashes.filter(bothChanged);
+  const served = plain.clashes.filter((c) => listedPath(repo, c.path) !== undefined);
+  const others = plain.clashes.filter((c) => !served.includes(c));
+  const clashes = served.filter(bothChanged);
   const copies: string[] = [];
-  if (clashes.length) {
+  const aside = await setAside(others);
+  if (clashes.length || others.length) {
     const merged = await merge(['-X', 'ours']);
     // Text put together hunk by hunk may not parse as JSON, and a merge driver knows nothing
     // of -X and leaves its markers: such a file is the server's, whole.
     const marked = new Set(merged.clashes.filter(bothChanged).map((c) => c.path));
-    const files = clashes.filter((c) => marked.has(c.path) || /\.json$/i.test(c.path)).map((c) => ({ ...c.ours, at: c.path }));
+    const files: Placed[] = clashes.filter((c) => marked.has(c.path) || /\.json$/i.test(c.path)).map((c) => ({ ...c.ours, at: c.path }));
     for (const c of clashes) {
-      copies.push(copyPath(repo.library, listedPath(repo, c.path)!, remote));
+      copies.push(copyOf(c.path));
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
     // No link is excused here: one that git keeps has the place in the tree too.
-    refuseLinks(repo, copies.map((p) => blobPath(repo, p)));
-    tree = await withFiles(run, merged.tree, files);
+    refuseLinks(repo, [...[...copies, ...aside.moved].map((p) => blobPath(repo, p)), ...aside.copies]);
+    tree = await withFiles(run, merged.tree, [...files, ...aside.files]);
   }
-  const paths = plain.clashes.map((c) => listedPath(repo, c.path)!);
-  const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
+  const count = plain.clashes.length;
+  const subject = count ? `Merge with the remote: ${count} ${count === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
   const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv('author', { author }))).trim();
-  return { server, remote, commit, paths, copies };
+  return { server, remote, commit, paths: served.map((c) => listedPath(repo, c.path)!), copies, unserved: { paths: others.map((c) => c.path), copies: aside.copies }, moved: aside.moved };
 }
 
 /** `tree` with `files` put into it, through an index of its own: the clone's index is never touched. */
-async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: (Blob & { at: string })[]): Promise<string> {
+async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: Placed[]): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-index-'));
   const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
   try {

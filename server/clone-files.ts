@@ -12,7 +12,7 @@ export function listedPath(repo: LibraryRepo, name: string): string | undefined 
 }
 
 /** Files the server does not serve, as a device is told of them. */
-export const unnamed = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} the server does not serve, named in its log`;
+export const unnamed = (n: number, did = '') => `${n} ${n === 1 ? 'file' : 'files'} the server does not serve${did && ` ${did}`}, named in its log`;
 
 /** Files as a device is told of them: the served ones by name (`as` gives another), the rest by their number. */
 export function telling(repo: LibraryRepo, names: readonly string[], as = (name: string) => name): string {

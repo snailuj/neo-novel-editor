@@ -125,8 +125,10 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     const restored: string[] = [];
     for (const p of paths.filter((name) => old.differs.has(name))) (await mayRestore(p, old, next) ? restored : left).push(p);
     for (let i = 0; i < restored.length; i += BATCH) await run(['checkout-index', '-f', '-q', '--', ...restored.slice(i, i + BATCH)], { GIT_INDEX_FILE: old.index });
-    // The step only began with nothing staged. An index that never moved is not written, so another git's lock does no harm.
-    if (await run(['diff-index', '--cached', '--name-only', from])) await run(['reset', '-q']);
+    // Only the step's own files: a person may have staged others. An index that never moved is not written, so another git's lock does no harm.
+    const step = new Set(paths);
+    const staged = split(await run(['diff-index', '--cached', '--name-only', '-z', from])).filter((p) => step.has(p));
+    for (let i = 0; i < staged.length; i += BATCH) await run(['reset', '-q', '--', ...staged.slice(i, i + BATCH)]);
     if (left.length) log('warn', 'recovery.left: files edited since the server stopped, or that a link now leads to, are left as they are', { paths: left });
     if (restored.length || removed.length) log('warn', 'recovery.put_back: a sync stopped part way, so the library is as it was before it', { from, restored: restored.length, removed: removed.length });
   }

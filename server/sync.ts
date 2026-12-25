@@ -18,6 +18,7 @@ import { IGNORED, ignoreSpecs, inLibrary, libraryNames, wholeSpecs } from './his
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
+import { foldKey } from './paths.ts';
 import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
 
@@ -55,6 +56,20 @@ const LISTED = 10;
 
 /** The first git whose merge-tree takes -X, which settle.ts needs. */
 const NEEDS = [2, 43];
+
+/** A person is merging by hand, say. The commit would be refused too, in words that give the clone's place on disk. */
+const inTheMiddle = (operation: string) => new Error(`a ${operation} is in progress in the clone, so nothing is committed, pulled or pushed until it is finished or aborted`);
+
+/** What a device is told of clashes that were settled. */
+function settledNote({ paths, copies, unserved, moved }: Settled, at: string): string {
+  const others = unserved.paths.length - moved.length;
+  const where = copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept';
+  return [
+    ...(paths.length ? [`${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed with GitHub at ${at}, and ${where}`] : []),
+    ...(moved.length ? [`${moved.length} ${moved.length === 1 ? 'page was' : 'pages were'} moved out of the served folders on GitHub and clashed at ${at}: ${moved.length === 1 ? 'it is in Conflicts/ as it was' : 'they are in Conflicts/ as they were'} here`] : []),
+    ...(others ? [unnamed(others, `clashed with GitHub at ${at}, and what each side had is in the clone`)] : []),
+  ].join('; ');
+}
 
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
@@ -138,7 +153,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>, named: boolean): string {
     const list = (names: string[], show = (p: string) => p) => names.slice(0, LISTED).map(show).join(', ') + (names.length > LISTED ? ` and ${names.length - LISTED} more` : '');
     const why: string[] = [];
-    if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${named ? list(outside) : unnamed(outside.length)}`);
+    if (outside.length) why.push(`files the server does not commit have uncommitted changes and the pull would change them too, so it cannot pull until they are committed or reverted by hand: ${named ? list(outside) : unnamed(outside.length)}`);
     // Committing an ignored file by hand would only block its next change, so the cure is to stop tracking it.
     if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
     if (held.length) why.push(`library files are held back from history, so it cannot pull until each is put right (a librarian edit the gate refused must be fixed and committed or reverted, and a file that cannot be read, or has a pipe, a folder or a link in its place, must be a file the server can read again): ${list(held)}`);
@@ -163,7 +178,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const remote = (await run(['rev-parse', 'FETCH_HEAD^{commit}'])).stdout.trim();
     const server = await history.head();
     if (server && await holds(server, remote)) return null;
-    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [] };
+    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [], unserved: { paths: [], copies: [] }, moved: [] };
     try {
       return await settle({ git, repo, author: history.author, timeoutMs, server, remote });
     } catch (err) {
@@ -193,19 +208,30 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     throw new Discreet(why(telling(repo, left)), why(left.join(', ')));
   }
 
-  /** Throws when the move would write or delete a file beyond a link, outside the library too: the whole clone moves. */
-  async function assertNoLink({ server, commit }: Settled): Promise<void> {
+  function refuseBlocked(blocking: Awaited<ReturnType<typeof blockers>>): void {
+    const why = blockedBy(blocking, true);
+    if (why) throw new Discreet(blockedBy(blocking, false), why);
+  }
+
+  /**
+   * Throws when the move would write or delete a file beyond a link, or one of `changed`, the files
+   * outside the library with changes that nobody committed. The whole clone moves, so every path of
+   * it is asked. A change by hand that the move does not meet stays as it is, staged or not.
+   */
+  async function assertCanMove({ server, commit }: Settled, changed: string[]): Promise<void> {
     const names = async (args: string[]) => (await run(args)).stdout.split('\0').filter(Boolean);
     const paths = await names(server ? ['diff', '--no-renames', '--name-only', '-z', server, commit] : ['ls-tree', '-r', '--name-only', '-z', commit]);
     // A link's mode is 120000.
     const kept = (await names(['ls-files', '-s', '-z'])).filter((entry) => entry.startsWith('120000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
     refuseLinks(repo, paths, new Set(kept));
+    const met = new Set(paths.map(foldKey));
+    refuseBlocked({ outside: changed.filter((p) => met.has(foldKey(p))), ignored: [], held: [] });
   }
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
-  async function move(next: Settled): Promise<void> {
-    const { server, remote, commit, paths, copies } = next;
-    await assertNoLink(next);
+  async function move(next: Settled, changed: string[]): Promise<void> {
+    const { server, remote, commit, paths, copies, unserved, moved } = next;
+    await assertCanMove(next, changed);
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {
@@ -214,10 +240,9 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // A git that ran out of time may have a process still at work.
       if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
     }
-    if (!paths.length) return;
-    log('warn', 'sync.clash_settled', { paths, copies, server, remote, commit });
-    const count = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
-    clean = `in sync with the remote; ${count} clashed with GitHub at ${new Date().toISOString()}, and ${copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept'}`;
+    if (!paths.length && !unserved.paths.length) return;
+    log('warn', 'sync.clash_settled', { paths, copies, ...(unserved.paths.length ? { unserved, moved } : {}), server, remote, commit });
+    clean = `in sync with the remote; ${settledNote(next, new Date().toISOString())}`;
   }
 
   async function cycle(): Promise<void> {
@@ -231,16 +256,17 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const { committed, before, head, outside, changed } = await tree.exclusive(async (held) => {
       // First, so a commit or a pull that fails has still raised them. What a git command
       // stopped part way left on disk is not raised: it may be conflict markers.
-      const outside = stoppedOperation(repo.top) ? 0 : await held.rescan(differing);
+      const operation = stoppedOperation(repo.top);
+      const outside = operation ? 0 : await held.rescan(differing);
+      if (operation) throw inTheMiddle(operation);
       const committed = await history.commit('sync');
       // The clone's own HEAD, since the history does not know of a commit or a reset made by hand.
       const before = await history.head();
       // After the commit above, whatever is still changed is a file the server leaves alone.
       const blocking = await blockers();
-      const why = blockedBy(blocking, true);
-      if (why) throw new Discreet(blockedBy(blocking, false), why);
+      refuseBlocked({ ...blocking, outside: [] });
       const next = await target(branch);
-      if (next) await move(next);
+      if (next) await move(next, blocking.outside);
       const left = next ? await recovery.finish() : [];
       const head = await history.head();
       let changed = 0;

@@ -591,24 +591,25 @@ describe('Requests-Reach-Served-Files-Alone', { concurrency: 3 }, () => {
           assert.equal((await w.call('GET', filePath('lore/Tide.html'))).status, 200);
         });
 
-        test('a pull that unserved files stop, by a change or a conflict, is told in /v1/state with their number and no name', async () => {
-          const stopped = async (text: string) => {
-            writeFileSync(path.join(w.repo, 'wiki', `${HID}.html`), text);
-            w.takeStock();
+        test('a pull that an unserved file stops, and a clash in one, are told in /v1/state with their number and no name', async () => {
+          const file = path.join('wiki', `${HID}.html`);
+          const synced = async () => {
             await w.library.sync.runOnce();
+            w.takeStock(); // the sync's own work: a settled clash leaves a copy
             return (await w.call('GET', '/v1/state')).json.history.sync as { state: string; message: string };
           };
-          const changed = await stopped('changed by hand');
-          assert.equal(changed.state, 'error');
-          assert.match(changed.message, /1 file the server does not serve/);
-          git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
           git(w.other, 'pull', '-q', '--rebase', 'origin', 'main');
-          writeFileSync(path.join(w.other, 'wiki', `${HID}.html`), 'changed in another clone');
+          writeFileSync(path.join(w.other, file), 'changed in another clone');
           git(w.other, 'commit', '-q', '-a', '-m', 'theirs');
           git(w.other, 'push', '-q', 'origin', 'HEAD:main');
-          const conflict = await stopped('changed by hand');
-          assert.equal(conflict.state, 'conflict');
-          assert.match(conflict.message, /both changed 1 file the server does not serve/);
+          writeFileSync(path.join(w.repo, file), 'changed by hand');
+          const changed = await synced();
+          assert.equal(changed.state, 'error');
+          assert.match(changed.message, /: 1 file the server does not serve/);
+          git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
+          const clash = await synced();
+          assert.equal(clash.state, 'ok', clash.message);
+          assert.match(clash.message, /1 file the server does not serve clashed/);
         });
       });
     }

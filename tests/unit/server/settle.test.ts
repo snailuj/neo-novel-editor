@@ -345,21 +345,6 @@ const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; l
     server: async (_h, l) => { await l.tree.move('notes/a.html', 'notes/a-server.html', l.tree.version('notes/a.html')!, 'tablet'); },
     laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': null, 'library/notes/a-laptop.html': LINES }),
   },
-  'a clash outside the library': {
-    server: async (h, l) => {
-      await save(l, 'notes/a.html', LINES.replace('two', 'two, server'));
-      writeFileSync(path.join(h.repo, 'README.md'), 'by hand, server');
-      git(h.repo, 'commit', '-q', '-m', 'by hand', 'README.md');
-    },
-    laptop: (h) => pushFrom(h.other, { 'README.md': 'by hand, laptop' }),
-  },
-  'a file outside the library deleted on one side': {
-    server: async (h) => {
-      writeFileSync(path.join(h.repo, 'README.md'), 'by hand, server');
-      git(h.repo, 'commit', '-q', '-m', 'by hand', 'README.md');
-    },
-    laptop: (h) => pushFrom(h.other, { 'README.md': null }),
-  },
   // The folder the library is in takes up nearly all of the 250 characters.
   'a clash whose copy can have no usable name': {
     inFolder: 'x'.repeat(185),
@@ -403,10 +388,8 @@ for (const [kind, { server, laptop, inFolder, before }] of Object.entries(UNSETT
     const pushed = head(h.remote, 'main');
     const status = await l.sync.runOnce();
     assert.equal(status.state, 'conflict', status.message);
-    // A device is told only the number of files outside the library; the log names them.
-    assert.match(status.message, /the remote and the server both changed .*(a[-.\w]*\.html|1 file the server does not serve, named in its log|link).*; the server's version stays until the remote's is merged by hand/);
-    assert.doesNotMatch(status.message, /README/);
-    assert.match(String(l.lines.find((x) => x.msg === 'sync.conflict')?.message), /both changed .*(a[-.\w]*\.html|README\.md|link)/);
+    assert.match(status.message, /the remote and the server both changed .*(a[-.\w]*\.html|link).*; the server's version stays until the remote's is merged by hand/);
+    assert.match(String(l.lines.find((x) => x.msg === 'sync.conflict')?.message), /both changed .*(a[-.\w]*\.html|link)/);
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
     assert.deepEqual([copies(h), markedFiles(h.repo), settledLines(l)], [[], [], []]);
     assert.equal(head(h.remote, 'main'), pushed);

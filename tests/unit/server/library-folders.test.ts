@@ -107,24 +107,32 @@ test('a tracked page with a pipe in its place stops the pull and the push, and t
   assert.equal((await told()).state, 'ok');
 });
 
-test('a blocked pull of a served vault says which changed files are unserved, ignored and held back, each with its own cure', async (t) => {
+test('a blocked pull of a served vault says which changed files are ignored and held back, each with its own cure, and one that meets a changed unserved file says how many', async (t) => {
   const h = syncVault(t);
   const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });
   assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
   write(h.repo, 'secret.txt', 'changed');
   write(h.repo, 'inbox/old.bak', 'v2');
   write(h.repo, 'lore/b.html', '<p>a librarian edit the gate refused</p>');
+  const commit = l.history.commit;
   l.history.commit = async () => null;
 
   const blocked = await l.sync.runOnce();
   assert.equal(blocked.state, 'error');
   const parts = blocked.message.split('; ');
-  assert.equal(parts.length, 3, blocked.message);
-  const named = { '1 file the server does not serve': /files the server does not commit/, 'inbox/old.bak': /git rm --cached inbox\/old\.bak/, 'lore/b.html': /held back from history/ };
+  assert.equal(parts.length, 2, blocked.message);
+  const named = { 'inbox/old.bak': /git rm --cached inbox\/old\.bak/, 'lore/b.html': /held back from history/ };
   for (const [file, bucket] of Object.entries(named)) {
     assert.deepEqual(parts.filter((part) => part.includes(file)).map((part) => bucket.test(part)), [true], `${file} in ${blocked.message}`);
   }
   assert.doesNotMatch(blocked.message, /secret/);
+
+  l.history.commit = commit;
+  git(h.repo, 'checkout', '--', 'inbox/old.bak');
+  pushFrom(h.other, { 'secret.txt': 'theirs' });
+  const met = await l.sync.runOnce();
+  assert.equal(met.state, 'error');
+  assert.match(met.message, /^files the server does not commit .*: 1 file the server does not serve, named in its log$/);
 });
 
 test('the history of a served vault blames a served page, and neither blames nor shows a file the list does not serve', async (t) => {
