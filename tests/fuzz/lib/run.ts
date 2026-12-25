@@ -11,6 +11,7 @@ import { newGone, wrote, type Gone } from './gone.ts';
 import { knows, rests, sending } from './heard.ts';
 import { newLimits, writtenIn, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
+import { refusedSend, tookSend } from './old-copy.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, putBackBeside, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
@@ -99,7 +100,11 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, { who, copy: copyOn(d, chapterIn(p)!.book), knew: knows(run.gone.heard, p, who) }); };
   const roots = new Map([['server', path.join(world.repo, 'library')], ...world.all.map((d) => [d.name, d.root] as const)]);
   Object.assign(run.gone.heard, { devices: world.all.map((d) => d.name), text: (copy: string, p: string) => readText(path.join(roots.get(copy)!, ...p.split('/'))) });
-  world.onSend = (name, p) => sending(run.gone.heard, p, name);
+  world.onSend = (name, p, text) => {
+    const has = sending(run.gone.heard, p, name);
+    return () => { has(); if (text !== null) tookSend(run.limits, p, world.all.find((d) => d.name === name)!, text); };
+  };
+  world.onRefusal = (name, p, text) => refusedSend(run.limits, p, name, text);
   for (const d of world.all) for (const book of BOOKS) reopenWindow(run, d, book);
   return run;
 }

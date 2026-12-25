@@ -14,6 +14,7 @@
 import { chapterIn } from './books.ts';
 import type { Gone } from './gone.ts';
 import { hadHeard, type Knew } from './heard.ts';
+import type { LetGo } from './old-copy.ts';
 import { wordsIn } from './oracle.ts';
 
 const LIMITS = [
@@ -28,6 +29,8 @@ const LIMITS = [
   'Both-Act-On-One-Chapter-Doubles',
   // a clash: one device took a split back, and the other, neither having heard of the other, ran the chapter it had made into the one above
   'Undone-Split-Against-A-Merge',
+  // a clash: one split a chapter the server then refused, and deleted it, and the other, which had let the whole of it go unheard, sent its old copy again (old-copy.ts)
+  'Old-Copy-Outlives-A-Split-And-Delete',
 ] as const;
 export type LimitName = (typeof LIMITS)[number];
 /** The limits taken back: a doubling under one named here fails its history again. */
@@ -47,6 +50,8 @@ export interface Limits {
   marks: Map<string, Limited>;
   /** The words of each clash since the last settle, and the chapter it was over. */
   clashes: Map<string, { action: Limited; p: string }>;
+  /** The deletes of each chapter since the last settle, by device: the last of each, unless it has written there since. */
+  letGo: Map<string, Map<string, LetGo>>;
   /** Each split or merge that was not taken back. */
   acts: Act[];
   /** The words found doubled under a limit, by which action, and how many times too many they stood then. */
@@ -67,6 +72,10 @@ export interface Act {
   others: string[]; shows(copy: Copy): boolean;
   /** The words a split or a merge took to another chapter; none are named for a split taken back, or a twin. */
   went?: readonly string[];
+  /** The chapter a split made. */
+  made?: string;
+  /** The server refused what the split left of the chapter. */
+  refused?: true;
   /** What the limit has covered of it: once at most between two settles, and `covered` while it does. */
   covers: Limited[]; covered?: boolean;
   /** Every copy has met since: only a window that has not looked can still lack it. */
@@ -78,7 +87,7 @@ export interface Act {
 }
 
 export const newLimits = (): Limits => ({
-  marks: new Map(), clashes: new Map(), acts: [], held: new Map(),
+  marks: new Map(), clashes: new Map(), letGo: new Map(), acts: [], held: new Map(),
   found: byName(() => new Set<string>()),
 });
 
@@ -121,7 +130,7 @@ export function bothActed(limits: Limits, page: string): void {
 }
 
 /** The words of a chapter that a clash has stand once too many, from now to the next settle. */
-function clash(limits: Limits, name: LimitName, p: string, words: string[]): void {
+export function clash(limits: Limits, name: LimitName, p: string, words: string[]): void {
   const action: Limited = { name, words, was: new Map() };
   for (const w of words) limits.clashes.set(w, { action, p });
 }
@@ -160,6 +169,7 @@ function writesUnheard(act: Act, { copy, knew }: Writer): boolean {
 /** The chapter `p` is about to be written in: a split or a merge of it which the writer's copy does not show, or which they had not heard of, is now one of a changed chapter. */
 export function writtenIn(limits: Limits, p: string, writer: Writer): void {
   const { who, copy, inWindow = false } = writer;
+  limits.letGo.get(p)?.delete(who);
   for (const act of limits.acts) {
     if (act.p !== p || !act.others.includes(who) || act.relisted) continue;
     if ((inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
@@ -210,6 +220,7 @@ export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
   limits.clashes.clear();
+  limits.letGo.clear();
   for (const act of limits.acts) { act.met = true; act.covered = false; }
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }

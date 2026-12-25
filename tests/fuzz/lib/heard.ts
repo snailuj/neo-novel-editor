@@ -24,11 +24,15 @@ const within = <K, V>(map: Map<string, Map<K, V>>, p: string): Map<K, V> => {
   return found;
 };
 
-/** The copy knows these too from now on. */
-function learns(h: Hearing, p: string, copy: Copies, turns: Turns): void {
+/** What the copy knows, and these. */
+function withTurns(h: Hearing, p: string, copy: Copies, turns: Turns): Map<string, number> {
   const mine = new Map(h.known.get(p)?.get(copy));
   for (const [who, n] of turns) mine.set(who, Math.max(mine.get(who) ?? 0, n));
-  within(h.known, p).set(copy, mine);
+  return mine;
+}
+/** The copy knows these too from now on. */
+function learns(h: Hearing, p: string, copy: Copies, turns: Turns): void {
+  within(h.known, p).set(copy, withTurns(h, p, copy, turns));
 }
 
 /** What `who` has done to the chapter so far is in its own copy. */
@@ -49,14 +53,16 @@ export function sending(h: Hearing, p: string, device: string): () => void {
   return () => learns(h, p, 'server', knew);
 }
 
-/** Each device whose file of the chapter is the server's has heard what the server has, unless it has a change of its own there still to send: then the two are alike by chance. */
-export function hears(h: Hearing, p: string): void {
+/** What a device whose file of the chapter is the server's has by that, which is what the server has; null with a change of its own there still to send: then the two are alike by chance. */
+function fromServer(h: Hearing, p: string, device: string): Turns | null {
   const known = h.known.get(p);
   const server = known?.get('server');
-  if (!server) return;
-  const text = h.text('server', p);
-  const owes = (device: string) => (known!.get(device)?.get(device) ?? 0) > (server.get(device) ?? 0);
-  for (const device of h.devices) if (!owes(device) && h.text(device, p) === text) learns(h, p, device, server);
+  if (!server || (known!.get(device)?.get(device) ?? 0) > (server.get(device) ?? 0)) return null;
+  return h.text(device, p) === h.text('server', p) ? server : null;
+}
+/** Each device whose file of the chapter is the server's has heard what the server has. */
+export function hears(h: Hearing, p: string): void {
+  for (const device of h.devices) { const turns = fromServer(h, p, device); if (turns) learns(h, p, device, turns); }
 }
 
 /** A tick is over that left the device nothing of the chapter to send, and its file is the server's: whatever it did there came to nothing, or is heard of. */
@@ -82,5 +88,7 @@ export function knows(h: Hearing, p: string, device: string): Knew {
   hears(h, p);
   return new Map(h.known.get(p)?.get(device));
 }
+/** The same, and nobody's knowledge is any other for the asking: what a device has at a moment nothing else asks about. */
+export const knowsIfAsked = (h: Hearing, p: string, device: string): Knew => withTurns(h, p, device, fromServer(h, p, device) ?? new Map());
 /** Whether it had heard of the `n`th change, which `who` made. */
 export const hadHeard = (knew: Knew, who: string, n: number): boolean => n <= (knew.get(who) ?? 0);

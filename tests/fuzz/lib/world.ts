@@ -181,8 +181,10 @@ export interface World {
   stick(mode: StuckMode): Promise<void>;
   /** The person's abort; returns the files they had to move out of its way. */
   unstick(): string[];
-  /** Told of each send of a file, or of its delete; what it returns is called once the server has that. */
-  onSend: ((device: Name, p: string) => () => void) | null;
+  /** Told of each send of a file, or of its delete (null); what it returns is called once the server has that. */
+  onSend: ((device: Name, p: string, text: string | null) => () => void) | null;
+  /** Told of each file that was refused with an answer, whether the server's or that of something before it: a call that was lost had none, and a stale one is no refusal. */
+  onRefusal: ((device: Name, p: string, text: string) => void) | null;
   tally: Tally & { mergeRefused: number; serverMerged: number; commitFailed: number };
   /** Errors the server logged and problems an engine logged: none is expected. */
   problems: string[];
@@ -227,15 +229,17 @@ const withoutIds = (r: Remote): Remote => ({
   },
 });
 
+const textOf = (bytes: Uint8Array): string => Buffer.from(bytes).toString('utf8');
+
 /** The server's word that it has a device's send goes to `sends` too. */
-const told = (r: Remote, sends: (p: string) => (() => void) | undefined): Remote => {
-  const after = async <T extends { ok: boolean }>(p: string, send: () => Promise<T>): Promise<T> => {
-    const has = sends(p);
+const told = (r: Remote, sends: (p: string, text: string | null) => (() => void) | undefined): Remote => {
+  const after = async <T extends { ok: boolean }>(p: string, text: string | null, send: () => Promise<T>): Promise<T> => {
+    const has = sends(p, text);
     const out = await send();
     if (out.ok) has?.();
     return out;
   };
-  return { ...r, put: (p, ...rest) => after(p, () => r.put(p, ...rest)), remove: (p, base) => after(p, () => r.remove(p, base)) };
+  return { ...r, put: (p, bytes, ...rest) => after(p, textOf(bytes), () => r.put(p, bytes, ...rest)), remove: (p, base) => after(p, null, () => r.remove(p, base)) };
 };
 
 export async function openWorld({ saveIds = true, three = false }: WorldOptions = {}): Promise<World> {
@@ -294,7 +298,7 @@ export async function openWorld({ saveIds = true, three = false }: WorldOptions 
       const message = detail instanceof Error ? detail.message : String(detail);
       if (!expected(source, message) && !askedFor(link, message)) problems.push(`device ${name} logged ${source}: ${message}`);
     };
-    const heard = (): Remote => { const r = told(real(), (p) => world.onSend?.(name, p)); return idsHeard ? r : withoutIds(r); };
+    const heard = (): Remote => { const r = told(real(), (p, text) => world.onSend?.(name, p, text)); return idsHeard ? r : withoutIds(r); };
     const remote = faultyRemote(heard, link, tally);
     const sync = createSync({ root, log, remote, saveDelayMs: NEVER_MS, nudgeDelayMs: NEVER_MS, now });
     markRefusedOps(sync, byOp);
@@ -304,6 +308,7 @@ export async function openWorld({ saveIds = true, three = false }: WorldOptions 
   function device(name: Name): Device {
     const root = tempDir(t, `neo-fuzz-${name}-`);
     const link = newLink();
+    link.refused = (p, bytes) => world.onRefusal?.(name, p, textOf(bytes));
     return { name, root, link, ...engine(name, root, link) };
   }
 
@@ -325,6 +330,7 @@ export async function openWorld({ saveIds = true, three = false }: WorldOptions 
     unservable: [],
     stuck: null,
     onSend: null,
+    onRefusal: null,
     sync,
     syncStatus: () => host.library.sync.status(),
     async stick(mode) {

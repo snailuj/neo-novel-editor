@@ -11,8 +11,9 @@ import { chapterIn, chapterPath, parseBook, readText, type Book } from './books.
 import { isInjected, unreadable } from './device-disk.ts';
 import { missesNotes } from './footnotes.ts';
 import { wrote, type Wrote } from './gone.ts';
-import { knows, landed, type Knew } from './heard.ts';
+import { knows, knowsIfAsked, landed, type Knew } from './heard.ts';
 import { acted, bar, bothActed, changedByOther, clashesOver, mergedByOther, stopped, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
+import { lettingGo } from './old-copy.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, withNote, type Run } from './run.ts';
 import { putBackIn } from './thrown.ts';
@@ -486,17 +487,17 @@ function edits(w: Win, id: string): void {
 }
 
 /** Notes a split or a merge of `id`: with writing of the other device's in the chapter that the page lacks, now or by the time its writer hears of it, what it doubles is a known limit. */
-function noteAct(w: Win, id: string, { name, shows, went }: Pick<Act, 'name' | 'shows' | 'went'>): Act {
+function noteAct(w: Win, id: string, { name, shows, went, made }: Pick<Act, 'name' | 'shows' | 'went' | 'made'>): Act {
   const { run, d } = w;
   const others = othersThan(w);
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
   const held = { p, knew: w.knew.get(id) ?? knowsNow(w, id) };
   const changed = others.some((other) => changedByOther(run.gone, held, other.name));
   if (name === 'Merge-Of-A-Changed-Chapter-Doubles' && mergedByOther(run.limits, held, d.name)) bothActed(run.limits, page);
-  clashesOver(run.limits, name, { p, knew: knowsNow(w, id) }, { who: d.name, page });
+  clashesOver(run.limits, name, { p, knew: knowsIfAsked(run.gone.heard, p, d.name) }, { who: d.name, page });
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
-  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map((other) => other.name), shows, went, covers: [] }, changed);
+  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map((other) => other.name), shows, went, made, covers: [] }, changed);
 }
 
 export const pageOf = (w: Win, id: string): string => w.pages.get(id) ?? '';
@@ -578,7 +579,7 @@ export async function retitle(w: Win, title: string): Promise<void> {
 export async function split(w: Win, id: string, [stays, goes]: [string, string]): Promise<string> {
   const made = newChapterId(w);
   const act = noteAct(w, id, {
-    name: 'Split-Of-A-Changed-Chapter-Doubles', went: wordsIn(goes),
+    name: 'Split-Of-A-Changed-Chapter-Doubles', went: wordsIn(goes), made,
     shows: ({ order, text }) => order.includes(made) || text(made) !== null || !wordsIn(text(id) ?? '').some((x) => wordsIn(goes).includes(x)),
   });
   snapshot(w, 'split').act = act;
@@ -647,8 +648,13 @@ function leftBehind(w: Win, id: string, by: Taking): void {
   stopped(w.run.limits, pathOf(w, id), w.d.name);
 }
 async function letFileGo(w: Win, id: string, by: Taking): Promise<void> {
-  if (await attempt(w, `the delete of ${id}`, () => deleteFile(w, id))) landed(w.run.gone.heard, pathOf(w, id), w.d.name);
-  else leftBehind(w, id, by);
+  const { run, d } = w;
+  const p = pathOf(w, id);
+  const aside = [...run.sent.values()].some((one) => one.p === p && one.by === d.name);
+  const went = lettingGo(run.limits, run.gone, p, d, { copy: copyOn(d, w.book), aside });
+  if (!await attempt(w, `the delete of ${id}`, () => deleteFile(w, id))) { leftBehind(w, id, by); return; }
+  landed(run.gone.heard, p, d.name);
+  if (by === 'delete') went();
 }
 
 /** app/vim.js deleteChapterQuiet: the list lets go of the chapter before its file goes. */

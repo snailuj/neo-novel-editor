@@ -41,6 +41,8 @@ export interface Link {
    * answered it. `hit` hears the path, or an op's channel.
    */
   pause: { on?: CallName; phase: 'before' | 'after'; hit(what: string): Promise<void> } | null;
+  /** Told of each put that was answered no, by whoever answered it. */
+  refused: ((p: string, bytes: Uint8Array) => void) | null;
   /** Told of a crash; while nobody listens the crash is thrown at the engine instead. */
   died: ((crash: DeviceCrash) => void) | null;
 }
@@ -76,7 +78,7 @@ export interface Tally {
 /** A pause taken up by one call. */
 interface Held { phase: 'before' | 'after'; hit(): Promise<void> }
 
-export const newLink = (): Link => ({ online: true, cut: false, fault: null, again: null, repeated: new Set(), wall: null, pause: null, died: null });
+export const newLink = (): Link => ({ online: true, cut: false, fault: null, again: null, repeated: new Set(), wall: null, pause: null, refused: null, died: null });
 export const newTally = (): Tally => ({ merged: 0, lostMerged: 0, stale: 0, dropBefore: 0, dropAfter: 0, slow: 0, crashAfter: 0, proxied: 0, realOffline: [], holding: false, refusedStuck: 0, serverFailed: 0, serverDown: false, walled: 0, requests: 0 });
 
 /** Whether the call that goes on failing is this one. */
@@ -108,6 +110,21 @@ function observe(tally: Tally, out: unknown): void {
   const reply = out as { ok?: boolean; merged?: boolean; code?: string };
   if (reply?.ok === true && reply.merged) tally.merged += 1;
   if (reply?.ok === false && reply.code === 'stale') tally.stale += 1;
+}
+
+/** The client's words for an answer that is no: its status. A call that got none, or was lost on the way, has none. */
+const ANSWERED = /^PUT \S+: [45]\d\d\b/;
+/** The answers that ask for a newer send, and refuse nothing. */
+const ASKS_AGAIN = new Set(['stale', 'key_reused']);
+/** A put, and whether it was refused. */
+async function refusable<T extends { ok: boolean }>(put: Promise<T>, refused: () => void): Promise<T> {
+  let out: T;
+  try { out = await put; } catch (err) {
+    if (err instanceof SyncOffline && ANSWERED.test(err.message)) refused();
+    throw err;
+  }
+  if (!out.ok && !ASKS_AGAIN.has((out as { code?: string }).code ?? '')) refused();
+  return out;
 }
 
 /** `isDead` turns true once a crash struck it: from then on no call answers, so the engine can do nothing more. */
@@ -181,8 +198,8 @@ export function faultyRemote(real: () => Remote, link: Link, tally: Tally): Remo
     changes: (since, limit) => call('changes', (r) => r.changes(since, limit)),
     get: (p) => atWall('get', p)?.get(p) ?? call('get', (r) => r.get(p), takePause('get', p), p),
     // the rest too: a save carries its id
-    put: (p, bytes, base, ...rest) => atWall('put', p, base, bytes)?.put(p, bytes, base, ...rest)
-      ?? call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p),
+    put: (p, bytes, base, ...rest) => refusable(atWall('put', p, base, bytes)?.put(p, bytes, base, ...rest)
+      ?? call('put', (r) => r.put(p, bytes, base, ...rest), takePause('put', p), p), () => link.refused?.(p, bytes)),
     remove: (p, base) => call('remove', (r) => r.remove(p, base), takePause('remove', p), p),
     // whatever else a client comes to send with an op is passed on
     op: (...args) => call('op', (r) => r.op(...args), takePause('op', args[0])),

@@ -2,17 +2,19 @@
 // (lib/limits.ts). Each is reached by a script that ends clean but for that count, and has a twin
 // for each thing the limit asks for: with that one thing otherwise, the doubling fails.
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { chapterPath } from './lib/books.ts';
-import { failOnce } from './lib/device-disk.ts';
+import { failOnce, lockFile } from './lib/device-disk.ts';
 import { wordsIn } from './lib/oracle.ts';
 import { clean, limited, played, type Script } from './lib/play.ts';
-import { detail, fileOf, readText, type Run } from './lib/run.ts';
-import { adds, doubled, last, plants, splits, wordOf } from './lib/scripted.ts';
-import { rest, settle } from './lib/settle.ts';
+import { detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
+import { adds, cutAtEnd, doubled, last, plants, splitAt, splits, wordOf } from './lib/scripted.ts';
+import { clashesOf, copyOf, rest, settle } from './lib/settle.ts';
 import { sharedBook, tick } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
-import { addBlank, look, mergeUp, redo, reopen, savePlace, undo, type Win } from './lib/window.ts';
+import { addBlank, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, redo, reopen, savePlace, undo, typeIn, type Win } from './lib/window.ts';
 
 const limit = { timeout: 120_000 };
 const UNDONE = 'Undone-Split-Against-A-Merge';
@@ -116,5 +118,167 @@ test(`${UNDONE}: a save of either was refused, so what stands twice is Half-Save
   for (const first of ['undo', 'merge'] as const) for (const stopped of ['undo', 'merge'] as const) {
     const out = await played(undoneSplit({ first, stopped }), null);
     assert.ok(out.classes.includes('Doubled-Words') && !out.limits.includes(UNDONE), out.said);
+  }
+});
+
+const OLD = 'Old-Copy-Outlives-A-Split-And-Delete';
+/** Words of that story: one the split took to the new chapter, one that stayed, and one of the chapter above. */
+interface OldWords { went: string; stayed: string; above: string }
+
+interface OldCopy {
+  /** What keeps the shortened chapter off the server: its refusal, a file another program holds on B, the two at once, a request that is lost each time, or nothing. */
+  keeps?: 'refusal' | 'lock' | 'both' | 'lost' | 'nothing' | 'mended';
+  /** How the chapter goes from B's book, and from A's. */
+  mine?: 'delete' | 'darlings' | 'merge' | 'redone'; other?: 'delete' | 'darlings' | 'merge' | 'nothing';
+  /** A has B's list and the new chapter by then, for only the old one's newer page was refused to it. */
+  heard?: boolean;
+  /** A lets the chapter go, and has it back, before B splits it, and B has heard of that. */
+  told?: boolean;
+  /** B puts the chapter back once its delete has landed. */
+  back?: boolean;
+  /** A fault names the chapter in A's list again, once B's list without it has come. */
+  relisted?: boolean;
+  /** The old copy goes up because a fault wrote A's file, and not because A's list names it. */
+  written?: boolean;
+  then?(run: Run, words: OldWords): Promise<unknown>;
+}
+const lets = { delete: deleteChapter, darlings: deleteToDarlings, merge: mergeUp, redone: async (w: Win, id: string) => { await deleteChapter(w, id); await undo(w); await redo(w); }, nothing: async () => {} };
+/** What a story goes on with: A's window and B's, and the chapter both have. */
+interface Stage { run: Run; w: Win; theirs: Win; id: string; p: string }
+const notNow = (on: 'put' | 'get', p: string) => ({ path: p, on, answer: () => ({ status: 503 as const, body: '<h1>Not now</h1>' }) });
+const typesFirst = ({ run, theirs, id }: Stage) => typeIn(theirs, id, `<p>${mintFor(run, 'B')()}</p>${theirs.pages.get(id)!}`);
+const isWalled = (keeps: OldCopy['keeps']) => ['refusal', 'both', 'mended'].includes(keeps!);
+
+/** B splits the chapter, with this in the way of what is left of it. */
+async function splitsUnder(at: Stage, keeps: OldCopy['keeps']): Promise<{ made: string; words: OldWords }> {
+  const { run, w, theirs, id, p } = at;
+  const B = theirs.d;
+  if (isWalled(keeps)) B.link.wall = notNow('put', p);
+  if (keeps === 'lost') B.link.again = { kind: 'drop-before', on: 'put', path: p, left: 100 };
+  // what the server refuses then is the whole page, with a word more
+  if (keeps === 'both') await typesFirst(at);
+  const lock = keeps === 'lock' || keeps === 'both' ? lockFile(fileOf(B, p), 'EBUSY') : null;
+  const words = { went: wordsIn(cutAtEnd(theirs, id)[1]).at(-1)!, stayed: wordsIn(theirs.pages.get(id)!)[1], above: wordOf(w, -2) };
+  const made = await splitAt(theirs, id);
+  detail(run, `B splits ${id}, making ${made}, and sends that; in the way of ${id}: ${keeps}`);
+  await tick(run, B);
+  if (lock) assert.ok(lock.stopped() > 0 && readText(fileOf(B, p))!.includes(words.went), 'the file is the whole page');
+  lock?.release();
+  if (keeps === 'mended') { B.link.wall = null; await tick(run, B); }
+  return { made, words };
+}
+/** A gets B's list and the new chapter, and not the newer page of the old one. */
+async function hearsOfSplit({ run, w, p }: Stage, made: string): Promise<void> {
+  w.d.link.wall = notNow('get', p);
+  await tick(run, w.d);
+  assert.ok(readText(fileOf(w.d, chapterPath('book-a', made))) !== null, 'A has the new chapter');
+  w.d.link.wall = null;
+}
+/** B lets the chapter go, and its list alone goes up: the file's delete waits for the save before it, or is lost with the line. */
+async function sendsListAlone({ run, theirs, id, p }: Stage, { keeps, mine }: Pick<OldCopy, 'keeps' | 'mine'>): Promise<void> {
+  await lets[mine!](theirs, id);
+  detail(run, `B lets ${id} go: ${mine}`);
+  if (keeps !== 'refusal' && keeps !== 'lost') theirs.d.link.again = { kind: 'drop-before', on: 'remove', path: p, left: 100 };
+  await tick(run, theirs.d);
+}
+/** A fault names the chapter in A's list again. */
+async function namesAgain({ run, w: { d: A }, id, p }: Stage): Promise<void> {
+  const list = fileOf(A, 'book-a/book.json');
+  const { removedChapters = [], ...book } = JSON.parse(readText(list)!) as { chapterOrder: string[]; removedChapters?: string[] };
+  assert.ok(!book.chapterOrder.includes(id) && readText(fileOf(A, p)), 'A has the file, and its list has let it go');
+  await A.sync.write([''], () => writeText(list, JSON.stringify({ ...book, chapterOrder: [...book.chapterOrder, id], removedChapters: removedChapters.filter((c) => c !== id) })));
+  detail(run, `a fault names ${id} in A's list again`);
+  await tick(run, A);
+}
+const goesFromA = async ({ run, w, id }: Stage, other: keyof typeof lets) => { await lets[other](w, id); detail(run, `A lets ${id} go: ${other}`); await tick(run, w.d); };
+
+/** B types in the last chapter and sends it, then splits it, and only the list and the new chapter go up; B deletes the old one. A, not having heard, lets the chapter go too, and gets B's newer one back; and B's delete lands. */
+const oldCopy = ({ keeps = 'refusal', mine = 'delete', other = 'darlings', heard, told, back, relisted, written, then = async () => {} }: OldCopy): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  for (const page of await sharedBook(run, A, 'book-a', 3)) { await adds(run, A, page); await adds(run, A, page); }
+  await rest(run);
+  const [w, theirs] = [reopen(run, A, 'book-a')!, reopen(run, B, 'book-a')!];
+  const at: Stage = { run, w, theirs, id: last(w), p: chapterPath('book-a', last(w)) };
+  await typesFirst(at);
+  await tick(run, B);
+  if (told) { await goesFromA(at, other); await tick(run, B); assert.ok(readText(fileOf(A, at.p)), 'A has it back'); }
+  const { made, words } = await splitsUnder(at, keeps);
+  if (heard) await hearsOfSplit(at, made);
+  await sendsListAlone(at, { keeps, mine });
+  if (told) await tick(run, A); else await goesFromA(at, other);
+  if (relisted) await namesAgain(at);
+  Object.assign(B.link, { wall: null, again: null });
+  // the delete lands; a tick would bring the list that names the chapter too
+  await B.sync.push();
+  if (back) { assert.equal(await undo(theirs), 'delete'); detail(run, `B puts ${at.id} back`); }
+  if (written) { await A.sync.write([''], () => writeText(fileOf(A, at.p), `${readText(fileOf(A, at.p))!}\n`)); detail(run, `a fault writes ${at.id} on A`); }
+  await rest(run);
+  await then(run, words);
+  await settle(run);
+};
+const oldPlanted = async (o: OldCopy, which: keyof OldWords, late = false) => {
+  let word = '';
+  const out = await doubled(() => word, oldCopy({ ...o, then: async (run, words) => {
+    word = words[which];
+    if (late) await settle(run);
+    const first = chapterPath('book-a', reopen(run, run.world.devices.A, 'book-a')!.meta.chapterOrder[0]);
+    await plants(run, which === 'above' ? run.ledger.written.get(word)! : first, word);
+  } }));
+  assert.equal(out.said.match(/Doubled-Words step/g)!.length, 1, out.said);
+  return out;
+};
+
+test(`${OLD}, a known limit: one device splits a chapter the server then refuses, and deletes it, and the other, not having heard, had let it go too and sends its old copy again`, limit, async () => {
+  for (const other of ['darlings', 'delete'] as const) await limited(OLD, oldCopy({ other }));
+  await limited(OLD, oldCopy({ mine: 'redone' }));
+});
+/** The same words stand twice, and no limit is told of. */
+const failsAlike = async (o: OldCopy, more: string[] = []) => {
+  const out = await played(oldCopy(o), null);
+  assert.deepEqual([out.classes, out.limits], [[...more, 'Doubled-Words'], []], out.said);
+};
+test(`${OLD}: with a file another program holds, or a request that is lost, in place of the server's refusal it fails`, limit, async () => {
+  for (const keeps of ['lock', 'lost'] as const) await failsAlike({ keeps });
+});
+test(`${OLD}: and when the server refused only the whole page, for the shortened one was never on the disk`, limit, () => failsAlike({ keeps: 'both' }));
+test(`${OLD}: the server has the shortened chapter: clean, and a word doubled there fails`, limit, async () => {
+  for (const keeps of ['nothing', 'mended'] as const) {
+    await clean(oldCopy({ keeps }), null);
+    assert.deepEqual((await oldPlanted({ keeps }, 'went')).limits, []);
+  }
+});
+test(`${OLD}: the one that split the chapter sent it to Darlings, ran it into the one above, or put it back: it fails`, limit, async () => {
+  for (const o of [{ mine: 'darlings' }, { mine: 'merge' }, { back: true }] as const) await failsAlike(o);
+});
+test(`${OLD}: the other let nothing go, and a fault lists its copy again: it fails`, limit, () => failsAlike({ other: 'nothing', relisted: true }, ['Deleted-Chapter-Back']));
+test(`${OLD}: the other had heard of the split when it let the chapter go: it fails`, limit, () => failsAlike({ heard: true }));
+test(`${OLD}: the one that split the chapter had heard that the other let it go: it fails`, limit, () => failsAlike({ told: true, relisted: true }));
+test(`${OLD}: the old copy goes up by a write of its file, and not by the engine's sending it again: it fails`, limit, () => failsAlike({ written: true }));
+test(`${OLD} covers the words the split took from that chapter alone: one that stayed in it doubled there fails, and one of the chapter above`, limit, async () => {
+  for (const which of ['stayed', 'above'] as const) assert.deepEqual((await oldPlanted({}, which)).limits, [OLD]);
+});
+test(`${OLD}: a word that stands three times fails, before the settle or after it`, limit, async () => {
+  assert.deepEqual((await oldPlanted({}, 'went')).limits, []);
+  assert.deepEqual((await oldPlanted({}, 'went', true)).limits, [OLD]);
+});
+
+test('a word lost under either limit fails, though the limit covers it', limit, async () => {
+  for (const story of [undoneSplit, oldCopy]) {
+    let word = '';
+    const out = await played(story({ then: async (run: Run, { went }: { went: string }) => {
+      word = went;
+      const { A } = run.world.devices;
+      assert.ok(run.limits.clashes.has(word), 'the limit covers it');
+      const at = [...copyOf(A)].filter(([, bytes]) => bytes.toString('utf8').includes(word)).map(([p]) => p);
+      assert.ok(at.length >= 2, 'it stands twice');
+      for (const p of at) await A.sync.write([''], () => writeText(fileOf(A, p), readText(fileOf(A, p))!.replaceAll(word, '')));
+      // a window that looked would put the page that loses it in Darlings, and a copy kept aside has it still
+      for (const d of run.world.all) closeWindow(run, d, 'book-a');
+      for (const d of run.world.all) for (const p of clashesOf(d).keys()) rmSync(path.join(d.root, '.neo-sync', 'clashes', p));
+      detail(run, `${word} is taken out of every page by nobody`);
+    } }), null);
+    assert.deepEqual(out.classes, ['Lost-Words'], out.said);
+    assert.match(out.said, new RegExp(`Lost-Words step \\d+: ${word},`));
   }
 });
