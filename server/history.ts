@@ -4,19 +4,22 @@
 // holds in a `Neo-Device` trailer. Commits run inside the tree's exclusive hold, so no
 // write lands between staging and committing and the trailers are exact.
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
+import { openClaims, type Claim } from './history/claims.ts';
+import { creditedText } from './history/credit.ts';
+import { GateRefused } from './history/gate.ts';
+import { commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
-import { currentChannel, currentDevice, recordingWrites } from './device.ts';
+import { type ClaimWrite, currentChannel, currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { HoardCheck } from './hoard-check.ts';
 import type { Log } from './log.ts';
@@ -88,6 +91,11 @@ export interface History {
    * which learns its paths as it writes them and commits them itself.
    */
   keepOut(writes: ReadonlyMap<string, unknown>): () => void;
+  /**
+   * Claims a librarian edit whose words are in the library, or will be, and in no commit of
+   * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
+   */
+  credit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
   /** HEAD of the clone, or null before the first commit. */
   head(): Promise<string | null>;
   /** Who wrote each line of a chapter or a page, as the plugin's blame. */
@@ -138,8 +146,7 @@ export class RebaseInProgress extends Error {
 }
 
 /** What hoard's log says of a librarian commit made now, for `device`. */
-function logEntry(device: string): LogEntry {
-  const channel = currentChannel() ?? '';
+function logEntry(device: string, channel = currentChannel() ?? ''): LogEntry {
   const [operation, did] = channel.startsWith('ripple.') ? ['ripple', 'applied a proposal of Ripple\'s'] : channel === 'wiki.import' ? ['import', 'imported pages'] : ['edit', 'edited a page'];
   return { operation: operation!, text: `Neohoard's librarian ${did}, asked from ${device}.` };
 }
@@ -216,10 +223,54 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     retryMs = 0;
   };
 
+  const claims = await openClaims(path.join(options.state, 'librarian-claims'), gitLog);
   /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
   const editing = new Map<string, number>();
   /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
   const keptOut = new Set<ReadonlyMap<string, unknown>>();
+  /** What HEAD holds of a library file; null when it lacks it. */
+  async function show(commit: string, rel: string): Promise<string | null> {
+    try {
+      return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+    } catch (err) {
+      if (err instanceof GitError && err.kind === 'exit') return null;
+      throw err;
+    }
+  }
+
+  /**
+   * Commits, as the librarian's, the claimed words that wait in the pages, before a commit of
+   * the author's takes the pages whole. A claim whose words are not in its page yet is kept.
+   */
+  async function creditClaims(leave: ReadonlySet<string>): Promise<void> {
+    for (const { id, ...claim } of claims.all()) {
+      // a merge is committed whole or not at all, so nothing can go before it
+      if (leave.has(claim.path) || stoppedOperation(repo.top)) continue;
+      const disk = await readFile(path.join(repo.library, ...claim.path.split('/')), 'utf8').catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      const head = await show('HEAD', claim.path) ?? '';
+      if (disk === null || disk === head) continue;
+      // where git ends lines its own way in the work tree, HEAD's are the ones compared
+      const lines = (text: string) => (head !== '' && !head.includes('\r\n') ? text.replaceAll('\r\n', '\n') : text);
+      const text = creditedText(head, lines(disk), { before: lines(claim.before ?? ''), after: lines(claim.after) });
+      if (text === head) continue;
+      try {
+        const sha = await commitText(git, repo, claim.path, text, {
+          who: 'librarian', reason: 'librarian-after', librarian: options.librarian, author: options.author, gate, log: gitLog,
+          trailers: [`Neo-Device: ${claim.device}`], entry: logEntry(claim.device, claim.channel), check: options.check,
+        });
+        if (sha) last = sha;
+        log('info', 'history.credit: words of a librarian edit that waited in the page were committed as the librarian\'s', { page: claim.path, commit: sha });
+      } catch (err) {
+        if (!(err instanceof GateRefused)) throw err;
+        log('warn', 'history.credit: a check refused the librarian\'s part of the page, so all of it is the author\'s', { page: claim.path, findings: err.findings });
+      }
+      await claims.drop([id]);
+    }
+  }
+
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
@@ -228,10 +279,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     if (!edit) pending = new Set();
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
+      const exclude = edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])];
+      if (exclude) await creditClaims(new Set([...exclude, ...gate.held()]));
       const made = await commitAll(git, repo, {
         who: edit?.who ?? whoFor(reason), reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
-        exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
+        exclude,
         trailers: names.map((d) => `Neo-Device: ${d}`),
         entry: logEntry(names.join(', ')),
         check: options.check,
@@ -294,18 +347,35 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const before = await options.exclusive(() => commit(first));
     for (const p of paths) editing.set(p, (editing.get(p) ?? 0) + 1);
     const writes = new Map<string, string | null>();
+    // Each page the librarian writes here is claimed until its commit is made, or its words are put back.
+    const claimed = new Map<string, string[]>();
+    const channel = currentChannel();
+    const claim: ClaimWrite | undefined = as === 'author' ? undefined : async (p, was, after) => {
+      const id = await claims.add({ path: p, before: was, after, device, channel });
+      claimed.set(p, [...(claimed.get(p) ?? []), id]);
+      return () => claims.drop([id]);
+    };
+    const letGo = (of: readonly string[]) => claims.drop(of.flatMap((p) => claimed.get(p) ?? []));
     const commitEdit = () => options.exclusive(async () => {
       const current = options.version ?? (() => undefined);
       const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
       const dropped = paths.filter((p) => !standing.includes(p));
       if (dropped.length) log('info', 'history.edit: paths the edit did not write, or a device wrote over, wait for the author\'s next commit', { paths: dropped });
       if (!standing.length) return null;
-      return commit(second, { who: as, paths: standing, device });
+      try {
+        const sha = await commit(second, { who: as, paths: standing, device });
+        await letGo(standing);
+        return sha;
+      } catch (err) {
+        // refused, so whoever asked puts the page back; any other failure leaves the words waiting
+        if (err instanceof GateRefused) await letGo(standing);
+        throw err;
+      }
     });
     try {
       let result: T;
       try {
-        result = await recordingWrites(writes, apply);
+        result = await recordingWrites(writes, apply, claim);
       } catch (err) {
         await commitEdit().catch((late: unknown) => {
           log('error', 'history.edit: the edit failed, and so did its commit', { message: String(late) });
@@ -339,6 +409,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         if (pending.size) checkpoints.wrote();
       };
     },
+    async credit(claim) { await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() }); },
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();
@@ -350,14 +421,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     held: (paths) => { const held = new Set(gate.held()); return paths.filter((p) => held.has(p)); },
     release: (paths) => gate.release(paths),
-    async show(commit, rel) {
-      try {
-        return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
-      } catch (err) {
-        if (err instanceof GitError && err.kind === 'exit') return null;
-        throw err;
-      }
-    },
+    show,
     async changed(from, to, under) {
       const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
       // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.

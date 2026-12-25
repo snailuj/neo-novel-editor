@@ -36,14 +36,25 @@ export function opId(prefix: string): string | undefined {
   return `${prefix}-k${createHash('sha256').update(`${now.key}\0${prefix}\0${n}`).digest('hex').slice(0, 24)}`;
 }
 
-const edit = new AsyncLocalStorage<Map<string, string | null>>();
+/** Claims a page's change for the librarian before it is written; what it returns lets the claim go. */
+export type ClaimWrite = (p: string, before: string | null, after: string) => Promise<() => Promise<void>>;
 
-/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). */
-export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>): Promise<T> {
-  return edit.run(writes, job);
+const edit = new AsyncLocalStorage<{ writes: Map<string, string | null>; claim?: ClaimWrite }>();
+
+/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). A librarian's edit also claims its pages. */
+export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>, claim?: ClaimWrite): Promise<T> {
+  return edit.run({ writes, claim }, job);
+}
+
+/** Called by the tree writer before it writes a page: claims the change when it is the librarian's. */
+export async function claimWrite(p: string, before: string | Uint8Array | null, after: string | Uint8Array): Promise<(() => Promise<void>) | undefined> {
+  const claim = edit.getStore()?.claim;
+  if (!claim || !p.endsWith('.html')) return undefined;
+  const text = (bytes: string | Uint8Array) => (typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+  return claim(p, before === null ? null : text(before), text(after));
 }
 
 /** Called by the tree writer after each change; outside an edit it does nothing. */
 export function noteWrite(p: string, version: string | null): void {
-  edit.getStore()?.set(p, version);
+  edit.getStore()?.writes.set(p, version);
 }

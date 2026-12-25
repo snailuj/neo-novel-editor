@@ -301,6 +301,19 @@ export class Gate {
     if (freed.length) this.#o.log('info', 'git.gate: a refused edit was put back, so its files are no longer held', { paths: freed });
   }
 
+  /** What the gate finds in `files`, whose text may be other than the library's. */
+  check(files: readonly StagedFile[], blocking = true): Finding[] {
+    const library = this.#o.library();
+    const start = performance.now();
+    const found = checkFiles(files, {
+      schemeText: () => readOrNull(path.join(library, SCHEME_FILE)),
+      pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)),
+      pageHtml: (id) => readOrNull(path.join(library, ...id.split('/'))),
+    });
+    this.#o.log('debug', 'git.gate', { files: files.length, findings: found.length, blocking, ms: Math.round(performance.now() - start) });
+    return found;
+  }
+
   /** Refuses a librarian commit: its files are held, and GateRefused is thrown. */
   refuse(staged: readonly string[], found: Finding[]): never {
     for (const rel of staged) this.#held.add(rel);
@@ -314,18 +327,12 @@ export class Gate {
    */
   judge(staged: readonly string[], blocking: boolean): void {
     const library = this.#o.library();
-    const start = performance.now();
     const files: StagedFile[] = [];
     for (const rel of staged) {
       const text = readOrNull(path.join(library, rel));
       if (text !== null) files.push({ path: rel, text });
     }
-    const found = checkFiles(files, {
-      schemeText: () => readOrNull(path.join(library, SCHEME_FILE)),
-      pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)),
-      pageHtml: (id) => readOrNull(path.join(library, ...id.split('/'))),
-    });
-    this.#o.log('debug', 'git.gate', { files: files.length, findings: found.length, blocking, ms: Math.round(performance.now() - start) });
+    const found = this.check(files, blocking);
     if (blocking && found.length) this.refuse(staged, found);
     for (const rel of staged) this.#held.delete(rel);
     const byFile = Map.groupBy(found, (f) => f.path);

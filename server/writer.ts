@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { StaleWrite, type LibraryWriter } from '../src/hoard/writer.ts';
 import { ApiError } from './errors.ts';
-import { currentDevice, noteWrite } from './device.ts';
+import { claimWrite, currentDevice, noteWrite } from './device.ts';
 import type { Tree } from './tree.ts';
 
 export { asDevice } from './device.ts';
@@ -24,10 +24,13 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
       const p = rel(file);
       const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
       const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
+      // before the write, so a stop right after it still leaves the claim
+      const unclaim = base === undefined ? undefined : await claimWrite(p, base, bytes);
       try {
         const { version } = await tree.put(p, Buffer.from(bytes), pre);
         noteWrite(p, version);
       } catch (err) {
+        await unclaim?.();
         if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
         throw err;
       }

@@ -6,14 +6,14 @@
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
+import { validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardGitCreditV1, validateHoardPingV1, validateHoardRippleAskV1, validateHoardRippleDecideV1, validateHoardRippleRunV1 } from '../src/generated/validators.cjs';
 import { checked } from '../src/hoard/checked.ts';
 import { CompanionFileError } from '../src/hoard/companion/store.ts';
 import { startCompanion } from '../src/hoard/companion/main.ts';
 import type { ChannelHost } from '../src/hoard/host.ts';
 import { startMarks } from '../src/hoard/marks/main.ts';
 import { MarkFileError, randomId, targeted } from '../src/hoard/marks/store.ts';
-import { PageRefused } from '../src/hoard/pages/identity.ts';
+import { PageRefused, parseId } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
@@ -130,6 +130,12 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   host.handle('git.checkpoint', async (payload) => {
     const { reason } = checked('git.checkpoint', validateHoardGitCheckpointV1, payload);
     await tree.exclusive(() => history.commit(reason));
+    return null;
+  });
+  host.handle('git.credit', async (payload) => {
+    const { page, before, after } = checked('git.credit', validateHoardGitCreditV1, payload);
+    parseId(page);
+    await history.credit({ path: page, before, after });
     return null;
   });
   host.handle('git.blame', (payload) => history.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));

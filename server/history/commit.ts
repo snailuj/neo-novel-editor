@@ -5,12 +5,14 @@
 // Between staging and committing, the gate (gate.ts) judges what was staged: a librarian
 // edit with a finding is refused, and any other commit goes ahead with its findings logged.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type Finding, type Gate, GateRefused } from './gate.ts';
 import { withOwnIndex } from './own-index.ts';
-import type { Asked, HoardCheck } from '../hoard-check.ts';
+import type { HoardCheck } from '../hoard-check.ts';
 import { blobPath, excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
-import type { Git, GitLog } from './runner.ts';
+import { GitError, type Git, type GitLog } from './runner.ts';
 import { dropLines, keepsLog, stageLine, type LogEntry } from './vault-log.ts';
 
 export interface Identity {
@@ -141,6 +143,15 @@ function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | u
   return whole;
 }
 
+/** The commit message, a paragraph each. */
+const messageOf = (options: CommitOptions): string[] => [SUBJECTS[options.reason], [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n')];
+
+const gitCommit = (git: Git, repo: LibraryRepo, options: CommitOptions, env: Record<string, string>, pathspecs: readonly string[] = []) => git.run(repo.library, [
+  '-c', 'user.useConfigOnly=true',
+  'commit', '-q', '--no-verify', ...messageOf(options).flatMap((part) => ['-m', part]),
+  ...pathspecs,
+], { env });
+
 /** Hoard's findings as the gate's, each on the file it names. */
 function hoardFindings(repo: LibraryRepo, names: readonly string[], lines: readonly string[]): Finding[] {
   return lines.map((line) => ({ path: names.find((n) => line.includes(blobPath(repo, n))) ?? names[0]!, rule: 'Hoard-Check-Passes', message: line }));
@@ -149,25 +160,26 @@ function hoardFindings(repo: LibraryRepo, names: readonly string[], lines: reado
 /**
  * The librarian's commit of the staged `names`, with its line of hoard's log, made only once
  * hoard's check has passed it. What the check cannot judge is refused like what it finds:
- * a commit that changes the author's lines is found out by nothing else.
+ * a commit that changes the author's lines is found out by nothing else. `given` names, from
+ * the clone's top, the blobs to commit in place of what is staged.
  */
-async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string[], options: CommitOptions, asked: Asked, commit: (env: Record<string, string>) => Promise<unknown>): Promise<void> {
+async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string[], options: CommitOptions, given?: ReadonlyMap<string, string>): Promise<void> {
   const paths = names.map((n) => blobPath(repo, n));
   const lines: string[] = [];
   try {
     if (options.entry && keepsLog(repo.top)) lines.push(await stageLine(git, repo.top, options.entry, paths));
     await withOwnIndex(git, repo.top, [...paths, ...lines], async (index) => {
-      const env = { ...asked.env, ...index };
+      const env = { ...identityEnv(options.who, options), ...index };
       if (options.check) {
-        const found = await options.check({ message: asked.message, env }).catch((err: unknown) => [`hoard's commit check could not run, so nothing of the librarian's is committed: ${err instanceof Error ? err.message : String(err)}`]);
+        const found = await options.check({ message: `${messageOf(options).join('\n\n')}\n`, env }).catch((err: unknown) => [`hoard's commit check could not run, so nothing of the librarian's is committed: ${err instanceof Error ? err.message : String(err)}`]);
         if (found.length) {
           const findings = hoardFindings(repo, names, found);
           if (options.gate) options.gate.refuse(names, findings);
           throw new GateRefused(findings);
         }
       }
-      await commit(env);
-    });
+      await gitCommit(git, repo, options, env);
+    }, given);
   } catch (err) {
     await dropLines(git, repo.top, lines).catch((late: unknown) => {
       options.log?.('error', 'git.log_line: the commit failed, and its log line could not be taken back; the next start does', { lines, message: String(late) });
@@ -217,21 +229,43 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
       throw err;
     }
   }
-  const message = [SUBJECTS[options.reason], [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n')];
-  const commit = (env: Record<string, string>, paths: readonly string[]) => git.run(library, [
-    '-c', 'user.useConfigOnly=true',
-    'commit', '-q', '--no-verify', ...message.flatMap((part) => ['-m', part]),
-    ...paths,
-  ], { env });
-  const env = identityEnv(options.who, options);
   if (options.who === 'librarian' && !whole) {
     try {
-      await commitChecked(git, repo, names, options, { message: `${message.join('\n\n')}\n`, env }, (own) => commit(own, []));
+      await commitChecked(git, repo, names, options);
     } catch (err) {
       if (err instanceof GateRefused) await unstage();
       throw err;
     }
-  } else await commit(env, taken);
+  } else await gitCommit(git, repo, options, identityEnv(options.who, options), taken);
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
+}
+
+/**
+ * Commits `text` as the page at `rel`, whatever the work tree holds: the librarian's part of a
+ * page that the writer has typed in since. Throws GateRefused, holding nothing, when a check
+ * refuses it; null when HEAD holds that text already.
+ */
+export async function commitText(git: Git, where: RepoLike, rel: string, text: string, options: CommitOptions & { gate?: Pick<Gate, 'held' | 'judge' | 'refuse' | 'check'> }): Promise<string | null> {
+  const repo = toRepo(where);
+  const name = blobPath(repo, rel);
+  const { gate, ...rest } = options;
+  const found = gate?.check([{ path: rel, text }]) ?? [];
+  if (found.length) throw new GateRefused(found);
+  const dir = await mkdtemp(path.join(tmpdir(), 'neo-credit-'));
+  try {
+    const file = path.join(dir, 'page');
+    await writeFile(file, text);
+    // --path: git's line ending rules for the page, as an add of it would apply
+    const id = (await git.run(repo.top, ['hash-object', '-w', '--path', name, '--', file])).stdout.trim();
+    const held = await git.run(repo.top, ['rev-parse', '--verify', '-q', `HEAD:${name}`]).then(({ stdout }) => stdout.trim(), (err: unknown) => {
+      if (err instanceof GitError && err.kind === 'exit') return ''; // a page HEAD lacks
+      throw err;
+    });
+    if (held === id) return null;
+    await commitChecked(git, repo, [rel], rest, new Map([[name, id]]));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  return (await git.run(repo.top, ['rev-parse', 'HEAD'])).stdout.trim();
 }
