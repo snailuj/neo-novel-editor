@@ -70,7 +70,8 @@ header { display: flex; flex-wrap: wrap; align-items: center; justify-content: s
 /* the wordmark's voice on the app's shelf */
 #name { font-size: var(--writing); font-weight: 300; letter-spacing: 0.2em; color: var(--accent); }
 header a, #back { display: inline-flex; align-items: center; min-height: 3rem; color: var(--muted); font-size: var(--small); }
-#back { margin-inline-start: -0.5rem; padding: 0 0.5rem; border: 0; background: none; color: var(--accent); font: var(--body) var(--controls); cursor: pointer; }
+#back, #more-open { min-height: 3rem; padding: 0 0.5rem; border: 0; background: none; color: var(--accent); font: var(--body) var(--controls); cursor: pointer; }
+#back { margin-inline-start: -0.5rem; }
 #back::before { content: ""; width: 0.55em; height: 0.55em; margin-inline: 0.15em 0.4em; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 [dir="rtl"] #back::before { transform: rotate(-135deg); }
 
@@ -153,6 +154,8 @@ h2 { font-size: var(--body); font-weight: 600; padding-block-end: 0.25rem; borde
 #dock > p:not(:empty) { padding-block-end: 0.5rem; }
 #wrong { color: var(--wrong); }
 #said { color: var(--muted); }
+#more { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: var(--small); }
+#more-open { margin-inline-end: -0.5rem; font-size: var(--small); }
 #dock-writing, #dock-adding { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
 .main { min-height: 3rem; padding-inline: 1.5rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--gold); color: var(--on-gold); font: 600 var(--body) var(--controls); cursor: pointer; }
 .main:active { background: var(--accent); color: var(--sheet); }

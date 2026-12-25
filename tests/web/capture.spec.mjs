@@ -176,6 +176,107 @@ test('what was typed is there after a reload, with the switch where it was', asy
   await expect(seen(page, 'Title: Shopping')).toBeVisible();
 });
 
+test('two tabs keep their words apart, and what a closed tab left is taken up or offered', async () => {
+  const { context, page: one, box, errors } = await phone();
+  const tab = async () => { const page = await context.newPage(); await page.goto(url); return { page, ...parts(page), more: page.locator('#more') }; };
+  let two = await tab();
+  await box.fill('A long thought typed in the first tab');
+  await two.box.fill('milk');
+  await one.reload();
+  await expect(box).toHaveValue('A long thought typed in the first tab');
+  await one.waitForTimeout(500); // past the time it takes to find out who else is open
+  await one.reload();
+  await expect(box).toHaveValue('A long thought typed in the first tab');
+  await two.page.reload();
+  await expect(two.box).toHaveValue('milk');
+  await expect(two.more).toBeHidden();
+  await one.waitForTimeout(500);
+
+  await one.close();
+  const third = await tab();
+  await third.box.fill('eggs');
+  await two.page.close();
+  await third.page.close();
+  two = await tab();
+  await expect(two.box).toHaveValue('eggs');
+  await expect(two.more).toContainText('2 more unsaved notes');
+  await floor(two.page, 'left-over');
+  await two.more.getByRole('button').tap();
+  await expect(two.box).toHaveValue('milk');
+  await expect(two.box).toBeFocused();
+  await expect(two.more).toContainText('2 more unsaved notes');
+  await two.save.tap();
+  await expect(two.status).toHaveText('Saved "milk".');
+  await two.more.getByRole('button').tap();
+  await expect(two.box).toHaveValue('A long thought typed in the first tab');
+  await expect(two.more).toContainText('1 more unsaved note');
+  await two.save.tap();
+  await expect(two.status).toHaveText('Saved "A long thought typed in the first tab".');
+  await two.more.getByRole('button', { name: 'Open it' }).tap();
+  await expect(two.box).toHaveValue('eggs');
+  await expect(two.more).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('half an item is kept for its own list, through another list, a reload and a list that is gone', async () => {
+  const { page, box, asList, save, recent, add, back, status, alert, errors } = await phone();
+  await asList.tap();
+  for (const name of ['Jobs', 'Shopping']) {
+    await box.fill(`${name}:\none`);
+    await save.tap();
+    await expect(status).toHaveText(`Saved "${name}".`);
+  }
+  const open = (name) => recent.filter({ hasText: name }).tap();
+  await open('Shopping');
+  await add.fill('half an item');
+  await page.reload();
+  await expect(add).toHaveValue('half an item');
+  await page.goto(url);
+  await open('Jobs');
+  await expect(add).toHaveValue('');
+  await add.fill('a job');
+  await back.tap();
+  await open('Shopping');
+  await expect(add).toHaveValue('half an item');
+  await add.press('Enter');
+  await expect(status).toHaveText('Saved "half an item".');
+  await back.tap();
+  await open('Shopping');
+  await expect(add).toHaveValue('');
+  // the list goes while the words are still in the box
+  const at = '/v1/files/inbox/Jobs.html';
+  await page.evaluate(async (path) => { const { headers } = await fetch(path); await fetch(path, { method: 'DELETE', headers: { 'If-Match': headers.get('etag') } }); }, at);
+  await page.goto(`${url}#${encodeURIComponent('inbox/Jobs.html')}`);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(add).toHaveValue('a job');
+  await expect(add).toBeVisible();
+  await add.press('Enter');
+  await expect(alert).toHaveText('"Jobs" is no longer a list in the inbox. What you added is now in a new list with the same name: "a job".');
+  await expect.poll(() => files()).toEqual(['Jobs.html', 'Shopping.html']);
+  expect(lines('Jobs.html')).toEqual(['<li><input type="checkbox"> a job</li>']);
+  expect(errors).toEqual([]);
+});
+
+test('a page the server cannot give says so, and does not say that it is opening', async () => {
+  const { context, box, save, status } = await phone();
+  await box.fill('Torn');
+  await save.tap();
+  await expect(status).toHaveText('Saved "Torn".');
+  const before = file('Torn.html');
+  fs.writeFileSync(path.join(inbox(), 'Torn.html'), 'changed behind the back of the server');
+  const other = await browser.newContext({ ...devices['Pixel 7'] });
+  const fresh = await other.newPage();
+  await fresh.goto(url);
+  await fresh.getByRole('region', { name: 'Recent' }).getByRole('link', { name: 'Torn' }).tap();
+  await expect(seen(fresh, 'The server did not give this page.')).toBeVisible();
+  await expect(seen(fresh, 'The server did not answer')).toHaveCount(0);
+  await floor(fresh, 'not-given');
+  fs.writeFileSync(path.join(inbox(), 'Torn.html'), before);
+  await other.close();
+  await context.close();
+});
+
 test('a double tap on Save makes one note', async () => {
   const { page, box, save, status } = await phone();
   await box.fill('Once');
