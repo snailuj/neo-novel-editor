@@ -13,6 +13,7 @@ import { ApiError } from '../../../server/errors.ts';
 import { openJobs } from '../../../server/jobs.ts';
 import { tempDir } from './history/git-support.ts';
 import { captureLog } from './hoard.ts';
+import { until } from './wait.ts';
 
 const jobsFor = (keep = 50, dir?: string) => openJobs({ log: captureLog().log, seq: () => 7, keep, reported: (err) => err, ...(dir ? { dir } : {}) });
 
@@ -60,7 +61,7 @@ test('Jobs-Outlive-A-Restart: an ended job is found after a restart, and one the
   const done = before.start('ripple.run', async () => ({ made: 2 }));
   await before.settled();
   const cut = before.start('wiki.import', () => new Promise(() => {}), 'list A'); // never ends: the server stops first
-  for (let i = 0; i < 200 && !existsSync(path.join(dir, `${cut.id}.json`)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await until(() => existsSync(path.join(dir, `${cut.id}.json`)), 'the job\'s file');
   const after = await jobsFor(50, dir);
   assert.deepEqual([after.get(done.id).state, after.get(done.id).result], ['done', { made: 2 }]);
   const seen = after.get(cut.id);
@@ -102,7 +103,7 @@ test('Job-Keys-Replay-Final-Ends: a job a restart cut off runs again under its k
   const before = await jobsFor(50, dir);
   const cut = before.start('wiki.import', () => new Promise(() => {}), 'list A', { key: 'k-cut', fp: 'fp' }); // never ends: the server stops first
   assert.equal(before.forKey('k-cut', 'fp')?.id, cut.id, 'the baseline: the running job answers its key');
-  for (let i = 0; i < 200 && !existsSync(path.join(dir, `${cut.id}.json`)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await until(() => existsSync(path.join(dir, `${cut.id}.json`)), 'the job\'s file');
   const after = await jobsFor(50, dir);
   assert.equal(after.get(cut.id).state, 'interrupted', 'the baseline: the restart cut it off');
   assert.equal(after.forKey('k-cut', 'fp'), null, 'so its key runs the op again');
