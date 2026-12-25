@@ -26,7 +26,7 @@ import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
-import { servedOnDisk } from './folders.ts';
+import { refuseLinked, servedOnDisk } from './folders.ts';
 import { GateRefused } from './history/gate.ts';
 import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
@@ -106,6 +106,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   const { tree, history } = library;
   const dir = history.repo.library;
   const serves = history.repo.folders && servedOnDisk(history.repo.folders, dir);
+  const refuseLinks = async () => { if (serves) await refuseLinked(dir); };
   const handlers = new Map<string, Handler>();
   const longs = new Map<string, Long>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
@@ -138,7 +139,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   host.handle('git.findings', () => ({ findings: history.gate.findings(), held: history.gate.held() }));
 
   const marks = startMarks(host, layer, writer, (prefix) => opId(prefix) ?? randomId(prefix));
-  const { store: pages, recovery } = startPages(host, layer, Promise.resolve(), writer);
+  const { store: pages, recovery } = startPages(host, layer, refuseLinks(), writer);
   // No window holds a page here, so no librarian pair waits on a save; the gate still hears the author's.
   signalPageChanges(pages, history.gate, { landed: () => {} }, log);
   startReview(host, marks, { layer, pages });
@@ -176,7 +177,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // A run and a top-up both write packets, so one waits for the other.
   let lane: Promise<unknown> = Promise.resolve();
   const inLane = <T>(job: () => Promise<T>): Promise<T> => {
-    const next = lane.then(job);
+    // a link may have come while it waited
+    const next = lane.then(refuseLinks).then(job);
     lane = next.catch(() => {});
     return next;
   };
@@ -260,8 +262,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   }
 
   async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string, fp?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }> {
-    // The stores read the files themselves, so the tree's refusal is asked for here too.
-    await refuseWhileStopped().catch((err: unknown) => {
+    // The stores read the files themselves, so the tree's refusals are asked for here too.
+    await refuseWhileStopped().then(refuseLinks).catch((err: unknown) => {
       if (err instanceof ApiError) log('info', 'ops.refused', { channel, code: err.code, message: err.message });
       throw err;
     });

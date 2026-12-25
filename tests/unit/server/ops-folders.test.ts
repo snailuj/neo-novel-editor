@@ -2,7 +2,7 @@
 // names as they do in one library folder, and an op that would write outside them is refused
 // with nothing written.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -14,7 +14,7 @@ import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
-import { opDone } from './ops-support.ts';
+import { filesUnder, opDone } from './ops-support.ts';
 import { clientFor } from './support.ts';
 import { LIST, vault, write } from './vault.ts';
 
@@ -33,7 +33,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   extra(h.repo);
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
-  const { log } = captureLog();
+  const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...options });
   const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, uv: { command: process.execPath } });
@@ -47,7 +47,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
     await library.close();
   });
   const client = clientFor(server, 'tablet');
-  return { h, library, client, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
+  return { h, library, ops, lines, client, op: (channel: string, payload: unknown) => opDone(client, channel, payload) };
 }
 
 test('Import List on a server given a list refuses every page inside the clone as inside the library, and says so rather than failing', async (t) => {
@@ -384,4 +384,92 @@ test('ripple.embed gives the meaning model no unlisted page, and the listed ones
   assert.equal(seen.some((text) => text.includes('Zebrawood')), false, String(seen));
   const packet = (await client.get(asked.json.result.packet)).body.toString('utf8');
   assert.equal(/Zebrawood|wiki\/Wharf/.test(packet), false, packet);
+});
+
+// Rule: while .neo is a link or holds one, at any depth, no op runs, whichever store would
+// have followed it, and neither does the rename the start would finish.
+
+const SECRET = 'Greenheart';
+/** What stands behind the links: names the stores would open, with words that are no JSON. */
+const BEHIND = ['companion.json', 'rulings.jsonl', 'marks/lore/Tide.html.json', 'lore/Tide.html.json', 'c1.json', 'brief.md'];
+
+/** Turns `at` into a link to `to`, both from the clone's top. A folder's link is a junction, which Windows lets anyone make. */
+function link(repo: string, at: string, to: string): void {
+  mkdirSync(path.join(repo, path.dirname(at)), { recursive: true });
+  rmSync(path.join(repo, at), { recursive: true, force: true });
+  symlinkSync(path.join(repo, to), path.join(repo, at), to.endsWith('.json') || to.endsWith('.md') ? 'file' : 'junction');
+}
+
+const LINKS: [at: string, to: string][] = [
+  ['.neo', '_meta'], ['.neo/marks', '_meta'], ['.neo/ripple', '_meta'], ['.neo/ripple/packets', '_meta'], ['.neo/pages/lore', '_meta/lore'], ['.neo/a/b/c/d', '_meta/gone'],
+  ...(process.platform === 'win32' ? [] : [['.neo/companion.json', '_meta/companion.json'], ['.neo/marks/lore/Tide.html.json', '_meta/rulings.jsonl'], ['.neo/ripple/brief.md', '_meta/brief.md']] as [string, string][]),
+];
+
+for (const [at, to] of LINKS) {
+  test(`with ${at} a link, every op and every long job is refused by name, and nothing behind it is read, made or told`, async (t) => {
+    const { h, ops, op, client, lines } = await served(t, (repo) => {
+      pagesAround(repo);
+      for (const rel of BEHIND) write(repo, `_meta/${rel}`, `${SECRET} is no JSON`);
+      link(repo, at, to);
+    });
+    const before = filesUnder(path.join(h.repo, '_meta'));
+    const answers = [];
+    // every channel, known by the server's own list, then those that take a payload with one they would run
+    for (const channel of ops.channels) answers.push([channel, await op(channel, null)] as const);
+    for (const [channel, payload] of [
+      ['marks.list', { page: LISTED }], ['companion.state', null], ['companion.quiet', { page: LISTED, quiet: true }], ['ripple.run', {}], ['ripple.embed', {}], ['ripple.ask', { page: LISTED }],
+      ['wiki.import', { list: { name: 'l.txt', text: 'a.md' }, from: 'hoard', apply: true }],
+    ] as const) answers.push([channel, await op(channel, payload)] as const);
+    for (const [channel, reply] of answers) {
+      assert.deepEqual([reply.status, reply.json.code, reply.json.path, reply.job], [409, 'linked', at, null], `${channel}: ${JSON.stringify(reply.json)}`);
+      assert.ok(reply.json.message.includes(at), reply.json.message);
+    }
+    assert.ok(answers.length > 20, 'the channels were asked');
+    assert.deepEqual(filesUnder(path.join(h.repo, '_meta')), before);
+    assert.equal(JSON.stringify([answers, lines]).includes(SECRET), false);
+
+    // the twin: a key refused so is not spent, and its op runs once the link is gone
+    const keyed = () => client.call('POST', '/v1/ops/pages.create', {
+      body: JSON.stringify({ tree: 'lore', path: 'Later.html', html: '<p>x</p>' }), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'later' },
+    });
+    assert.equal((await keyed()).json.code, 'linked');
+    rmSync(path.join(h.repo, at));
+    const later = await keyed();
+    assert.equal(later.status, 200, JSON.stringify(later.json));
+  });
+}
+
+test('a long job that waited while .neo became a link is refused when its turn comes', async (t) => {
+  let go = () => {};
+  const loading = new Promise<void>((resolve) => { go = resolve; });
+  const { h, ops, client } = await served(t, pagesAround, { embed: { device: 'cpu', cache: '', load: async () => { await loading; throw new Error('no model'); } } });
+  const start = async (channel: string) => (await client.call('POST', `/v1/ops/${channel}`, { body: '{}', headers: { 'Content-Type': 'application/json' } }));
+  assert.equal((await start('ripple.embed')).status, 202);
+  const waiting = await start('ripple.run');
+  assert.equal(waiting.status, 202, 'the baseline: it was let in');
+  link(h.repo, '.neo/ripple', '_meta');
+  const before = filesUnder(path.join(h.repo, '_meta'));
+  go();
+  await ops.settled();
+  const ended = ops.job(waiting.json.job.id);
+  assert.deepEqual([ended.state, ended.error?.code, ended.error?.path], ['failed', 'linked', '.neo/ripple']);
+  assert.deepEqual(filesUnder(path.join(h.repo, '_meta')), before);
+});
+
+test('a rename left part way is not finished at the start while its note is reached by a link, and is once it is not', async (t) => {
+  for (const at of ['.neo', '.neo/pages']) {
+    const under = at === '.neo' ? '_meta/pages' : '_meta';
+    for (const linked of [true, false]) {
+      const { h, lines } = await served(t, (repo) => {
+        pagesAround(repo);
+        write(repo, `${under}/.rename.json`, JSON.stringify({ version: 1, from: LISTED, to: 'lore/Ebb.html', files: [], titles: true, at: '2026-12-24T10:00:00Z' }));
+        if (linked) { link(repo, at, '_meta'); return; }
+        rmSync(path.join(repo, at), { recursive: true, force: true });
+        renameSync(path.join(repo, '_meta'), path.join(repo, at));
+      });
+      assert.equal(existsSync(path.join(h.repo, 'lore/Ebb.html')), !linked, `${at} linked ${linked}`);
+      assert.equal(existsSync(path.join(h.repo, `${linked ? under : '.neo/pages'}/.rename.json`)), linked, 'its note stays with it');
+      assert.equal(lines.some((l) => JSON.stringify(l).includes(`${at} is a link`)), linked, 'and the log says why');
+    }
+  }
 });

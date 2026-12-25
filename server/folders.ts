@@ -122,6 +122,32 @@ export function servedOnDisk(folders: Folders, root: string): (p: string) => boo
   return (p) => folders.serves(p) && !linked(p);
 }
 
+/** A link in the folder `p` of `root`, at any depth, or null. Each folder's listing says what is a link, so no file is asked after. */
+async function linkBelow(root: string, p: string): Promise<string | null> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(path.join(root, p), { withFileTypes: true });
+  } catch (e) {
+    // not there, or gone since its parent was listed: nothing to follow
+    if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return null;
+    throw e;
+  }
+  const link = entries.find((entry) => entry.isSymbolicLink());
+  if (link) return `${p}/${link.name}`;
+  const below = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => linkBelow(root, `${p}/${entry.name}`)));
+  return below.find((found) => found !== null) ?? null;
+}
+
+/**
+ * Refuses while `.neo` under `root` is a link or holds one. The librarian's stores read,
+ * list and make their files there themselves, not through the tree, so this is asked once
+ * before any of them runs rather than by each at every file.
+ */
+export async function refuseLinked(root: string): Promise<void> {
+  const link = await throughLink(root, '.neo') ? '.neo' : await linkBelow(root, '.neo');
+  if (link) throw new ApiError('linked', 409, `${link} is a link, and the librarian follows none in .neo: put a plain file or folder in its place, then ask again`, { path: link });
+}
+
 /** `tree`, whose library is `root`, refusing every path the list does not serve before the tree sees it. */
 export function serveOnly(tree: Tree, folders: Folders, root: string): Tree {
   async function refuseUnserved(...paths: string[]): Promise<void> {
