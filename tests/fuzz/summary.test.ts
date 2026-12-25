@@ -41,11 +41,22 @@ test('a finished file prints its words, by cause, and runs nothing', (t) => {
     history(2, { ok: false, counts: { written: 7 }, kept: { clashWithOther: 1 }, violations: ['Lost-Words step 1: wA1b', 'Doubled-Words step 1: wA2c', 'Doubled-With-Deletion-Proposed step 2: wA3d', 'Diverged step 2: x'] }),
   ]);
   for (const line of [
-    'histories: 2', 'failed seeds: 2', 'words written: 12', 'words lost: 1', 'words doubled: 2',
+    'histories: 2', 'failed seed 2: Lost-Words 1, Doubled-Words 1, Doubled-With-Deletion-Proposed 1, Diverged 1', 'words written: 12', 'words lost: 1', 'words doubled: 2',
     'words kept only on a device: 4 (clashWithOther 3, unexplained 1)', 'words under known limits: 2 (Split-Of-A-Changed-Chapter-Doubles 2)',
     'class Diverged: 1 seeds, 1 violations',
   ]) assert.ok(output.split('\n').includes(line), `${line}\n${output}`);
   assert.equal(status, 1, 'a seed failed');
+});
+
+test('each failing seed is named with the count of every class it failed under, and one that did not fail is not', (t) => {
+  const lost = (n: number) => Array.from({ length: n }, (_, i) => `Lost-Words step 3: wA${i}b`);
+  const { output } = summed(t, [
+    history(1, { ok: false, violations: ['Unlisted-Chapter step 2: x', ...lost(3), 'Unlisted-Chapter step 4: y'] }), history(2),
+    history(3, { ok: false, violations: ['Stopped: the worker exited (1)', 'Logged-Problem: z'] }),
+  ]);
+  assert.deepEqual(output.split('\n').filter((line) => line.startsWith('failed seed')), [
+    'failed seed 1: Unlisted-Chapter 2, Lost-Words 3', 'failed seed 3: Stopped 1, Logged-Problem 1',
+  ]);
 });
 
 test('the histories that hit a known limit are counted by class, one with both once', (t) => {

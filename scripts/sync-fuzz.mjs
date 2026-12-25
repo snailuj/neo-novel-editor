@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { missing, summary, WHOLE_BATCH } from '../tests/fuzz/lib/summary.ts';
+import { failedUnder, missing, summary, WHOLE_BATCH } from '../tests/fuzz/lib/summary.ts';
 import { runHistory } from '../tests/fuzz/sync-history.ts';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -107,7 +107,7 @@ async function batch({ from, count, jobs, out, withoutMerges, without }) {
   const onResult = (r) => {
     keep(out, r, without);
     ran += 1;
-    if (!r.ok) { badSoFar += 1; console.log(`seed ${r.seed} FAILED: ${r.violations[0].split('\n')[0]}`); }
+    if (!r.ok) { badSoFar += 1; console.log(`seed ${r.seed} FAILED: ${failedUnder(r)}; the first: ${r.violations[0].split('\n')[0]}`); }
     if (ran % PROGRESS_EVERY === 0) console.log(`${ran}/${total} run, ${badSoFar} failed, ${seconds(performance.now() - started)}`);
   };
   await Promise.all(Array.from({ length: Math.min(jobs, total) }, () => work(queue, onResult, without)));

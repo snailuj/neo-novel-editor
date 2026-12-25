@@ -60,6 +60,9 @@ function timing(times: number[]): string {
 const named = (totals: Totals) => (sum(totals) ? ` (${Object.entries(totals).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ')})` : '');
 const split = (totals: Totals) => `${sum(totals)}${named(totals)}`;
 
+/** What a seed failed under: each class, and how many violations of it. */
+export const failedUnder = (r: Pick<Filed, 'violations'>): string => Object.entries(classCounts([r])).map(([name, n]) => `${name} ${n.violations}`).join(', ');
+
 /** The batch's lines. Words lost and doubled are counted at every settle, so one that comes right later is still in. */
 export function summary(results: Filed[], wanted: number): string[] {
   const bad = results.filter((r) => !r.ok);
@@ -68,7 +71,7 @@ export function summary(results: Filed[], wanted: number): string[] {
   return [
     `${results.length - bad.length} of ${wanted} seeds ok, ${bad.length} failed`,
     `histories: ${results.length}`,
-    `failed seeds: ${bad.length ? bad.map((r) => r.seed).join(' ') : 'none'}`,
+    ...(bad.length ? bad.map((r) => `failed seed ${r.seed}: ${failedUnder(r)}`) : ['failed seeds: none']),
     `words written: ${addUp(results, 'counts').written ?? 0}`,
     `words lost: ${said((k) => k === 'Lost-Words')}`,
     `words doubled: ${said((k) => k.startsWith('Doubled-'))}`,
