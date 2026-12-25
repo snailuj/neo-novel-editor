@@ -15,8 +15,11 @@ import type { Device } from './world.ts';
 
 type Act = 'save' | 'look' | 'type' | 'split' | 'merge' | 'delete' | 'darlings' | 'undo' | 'redo';
 
-/** The chapters with a page above them, so they can run into it. */
-const below = (w: Win) => chaptersIn(w).filter((id) => w.meta.chapterOrder.indexOf(id) > 0);
+/** The chapters with a page above them, so they can run into it: one not loaded takes nothing in (app/typing.js chapterStartBackspace). */
+const below = (w: Win) => chaptersIn(w).filter((id) => {
+  const at = w.meta.chapterOrder.indexOf(id);
+  return at > 0 && !w.unloaded.has(w.meta.chapterOrder[at - 1]);
+});
 const roomToSplit = (w: Win) => chaptersIn(w).filter((id) => halves(w.run.rng, pageOf(w, id)) !== null);
 
 async function typing(w: Win, id: string): Promise<void> {

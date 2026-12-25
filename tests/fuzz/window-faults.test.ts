@@ -14,6 +14,7 @@ import { changeOn, detail, fileOf, mintFor, readText, writeText, type Run } from
 import { rest, settle } from './lib/settle.ts';
 import { addChapter, deleteChapter as deleteOn, restoreChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
+import { refuses } from './lib/steps-undo.ts';
 import { closes } from './lib/window-leave.ts';
 import { sidePath, type SideName } from './lib/window-sides.ts';
 import { addBlank, chaptersIn, deleteChapter, footnoteOut, look, mergeUp, redo, reopen, savePlace, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
@@ -823,7 +824,7 @@ test(`${BOTH} covers that chapter alone: a word of the one above doubled there f
 });
 test('twin: it had heard', limit, () => clean(bothActOnOne(true), null));
 
-/** A splits a chapter and sends it; B hears of the list, and of the new file or not; A takes the split back and sends that, and B, not having heard, types in the chapter. */
+/** A splits a chapter and sends it; B hears of the list, and of the new file or not; A takes the split back and sends that, and B, not having heard, types in the chapter if its window lets it. */
 const typedBeforeItCame = (came: boolean): Script => async (run) => {
   const { A, B } = run.world.devices;
   run.steps.push('1. A and B have a book open');
@@ -841,12 +842,13 @@ const typedBeforeItCame = (came: boolean): Script => async (run) => {
   assert.equal(readText(fileOf(B, p)) !== null, came, 'whether B has its file');
   await undo(w);
   await tick(run, A);
-  await typeIn(theirs, made, `${theirs.pages.get(made) ?? ''}<p>${mintFor(run, 'B')()}</p>`);
-  detail(run, `A takes the split back, and B types in ${made}`);
+  assert.equal(await refuses(theirs, `type in ${made}`, [made]), !came, 'B may type in it only once its file is here');
+  if (came) await typeIn(theirs, made, `${theirs.pages.get(made)}<p>${mintFor(run, 'B')()}</p>`);
+  detail(run, `A takes the split back${came ? `, and B types in ${made}` : ''}`);
   await settle(run);
 };
-// src/store/sync/engine.ts:406 lists a chapter again only over a file this device has on record; one sent as new is accepted, and :541 leaves out what the list names as taken out
-test('Typed-Before-Its-File-Came-Stays-Hidden: a split is taken back while the other device types in the new chapter, whose file it never got', limit, () =>
-  fails(['Hidden-Words', 'Unlisted-Chapter'], typedBeforeItCame(false), null));
+// was Hidden-Words and Unlisted-Chapter: what was typed over the blank page went to a chapter A had taken out
+test('Typed-Before-Its-File-Came: a split is taken back while the other device shows the new chapter, whose file it never got, and may not type in it', limit, () =>
+  clean(typedBeforeItCame(false), null));
 test('twin: the file had come, and what was typed is listed again', limit, () =>
   limited('Late-Write-In-An-Undone-Split-Doubles', typedBeforeItCame(true)));

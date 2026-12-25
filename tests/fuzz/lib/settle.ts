@@ -1,14 +1,18 @@
 // A settle point: both devices online and ticking until nothing moves, then the oracle.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { BOOKS } from './books.ts';
 import { splitKept } from './clashes.ts';
 import { allAlike, cameBack, owedFaults, remoteMerged } from './gone.ts';
 import { settled, writtenAfter } from './limits.ts';
 import { classifyMarks, markViolations } from './marks.ts';
+import { awaited, looksForLate, stuckNotHere } from './not-here.ts';
 import { classify, divergences, hiddenWords, listFaults, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
+import { thrownBack } from './thrown.ts';
 import { look } from './window.ts';
+import { itemsIn } from './window-sides.ts';
 import { hiddenViolations, listViolations, proposedDeletions, wordViolations } from './violations.ts';
 import { readFiles, type Device } from './world.ts';
 
@@ -61,6 +65,7 @@ async function check(run: Run): Promise<void> {
   listViolations(found, step, owedFaults(run.gone, server, listFaults(server)));
   if (run.world.syncStatus().state === 'ok') remoteMerged(run.gone);
   found.violations.push(...cameBack(run.gone, step, server));
+  found.violations.push(...thrownBack(run.thrown, step, server, itemsIn));
   settled(run.limits, new Set(verdict.duplicated.map((o) => o.token)));
   allAlike(run.gone, { origin: true });
   markViolations(found, step, classifyMarks(run.marks, server, aside));
@@ -79,10 +84,15 @@ export async function settle(run: Run): Promise<void> {
   const first = await rest(run);
   await run.world.sync();
   const second = await rest(run);
+  const waited = awaited(run, BOOKS);
   run.world.passTime(LONG_WAIT_MS);
   // by then some of the windows have looked at the disk, and saved what they made of it
   for (const w of [...run.windows.values()]) if (run.rng.chance(0.5)) await look(w);
-  if (!await rest(run) || !first || !second) {
+  const third = await rest(run);
+  // the others are left with what they last saw; one with a chapter not here yet has looked by now, and is judged by that
+  const fourth = await looksForLate(run) ? await rest(run) : true;
+  run.found.violations.push(...stuckNotHere(run, waited));
+  if (!first || !second || !third || !fourth) {
     const pending = devices.map((d) => `${d.name} pending ${JSON.stringify(d.sync.pending())} and ${d.ops.pending()} ops`).join(', ');
     run.found.violations.push(`Unsettled step ${run.steps.length}: not at rest after ${ROUNDS} rounds (${pending})`);
   }

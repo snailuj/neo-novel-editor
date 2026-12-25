@@ -86,8 +86,9 @@ test('a batch with no merge fails unless it was run --without-merges, which excu
   assert.equal(more.status, 1);
 });
 
-test('a kind the file does not even name counts as never seen, but for the one only a script reaches', () => {
+test('a kind the file does not even name counts as never seen, but for the ones only a script reaches', () => {
+  const scripted = ['sameBaseRefusals', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge'];
   assert.deepEqual(missing([history(1, { drawn: {}, events: {} })]), [
-    ...STEP_KINDS.map((k) => `step ${k}`), ...EVENT_KINDS.filter((k) => k !== 'sameBaseRefusals').map((k) => `event ${k}`),
+    ...STEP_KINDS.map((k) => `step ${k}`), ...EVENT_KINDS.filter((k) => !scripted.includes(k)).map((k) => `event ${k}`),
   ]);
 });

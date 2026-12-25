@@ -3,8 +3,11 @@
 // after it shows the state was reached. The twin under each is the same history without the fault's
 // cause. An undo and the lists beside a book are written in lib/window.ts and lib/window-sides.ts
 // after app/*.js: a change made there has to be made in them too.
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { chapterPath, parseBook } from './lib/books.ts';
 import { clean, type Script } from './lib/play.ts';
+import { fileOf, readText } from './lib/run.ts';
 import { stepTries, type TriesStep } from './lib/steps-tries.ts';
 import { stepUndo, type UndoStep } from './lib/steps-undo.ts';
 
@@ -53,16 +56,26 @@ for (const then of ['delete', 'merge', 'restore'] as const) {
   test(`case 4, twin: one more try fails before the ${then}, and not two`, limit, () => clean(tries({ kind: 'saveGivenUp', then, tries: 2 }), 'savesGivenUp'));
 }
 
-// was Hidden-Words and Unlisted-Chapter
-for (const does of ['delete', 'merge'] as const) {
-  test(`case 5, Delete-Of-A-Chapter-Not-Yet-Here: the first fetch of a new chapter fails, and it goes by a ${does} while it is shown empty`, limit, async () => {
-    for (const ticks of [1, 4]) await clean(tries({ kind: 'firstFetchFails', does, ticks }), 'firstFetchFails');
+// was Hidden-Words and Unlisted-Chapter. Now the app refuses it (app/core.js refuseNotLoaded, app/vim.js deleteChapterQuiet), or gives no page to type in
+const REFUSED = { delete: 'refusedDelete', merge: 'refusedMerge', type: 'refusedType' } as const;
+const DONE = { delete: 'emptyThenDelete', merge: 'emptyThenMerge', type: 'emptyThenType' } as const;
+/** The new chapter is in the book in the end, on both devices, with what its writer typed in it. */
+const keptInBook = (does: keyof typeof REFUSED, o: TriesStep): Script => async (run) => {
+  await tries({ kind: 'firstFetchFails', does, ...o })(run);
+  assert.equal(run.events[DONE[does]], 0, 'nothing was done to it');
+  const [word] = [...run.ledger.written].filter(([x]) => x.startsWith('wB')).at(-1)!;
+  for (const d of run.world.all) {
+    const order = parseBook(readText(fileOf(d, 'book-a/book.json')))!.chapterOrder;
+    assert.ok(order.some((id) => readText(fileOf(d, chapterPath('book-a', id)))!.includes(word)), `${d.name} has ${word} in the book\n${run.steps.join('\n')}`);
+  }
+};
+for (const does of ['delete', 'merge', 'type'] as const) {
+  test(`case 5, Delete-Of-A-Chapter-Not-Yet-Here: the first fetch of a new chapter fails, and until it is here a ${does} is refused`, limit, async () => {
+    for (const ticks of [1, 4]) await clean(keptInBook(does, { ticks }), REFUSED[does]);
   });
-  test(`case 5, twin: the fetch goes through before the ${does}`, limit, () => clean(tries({ kind: 'firstFetchFails', does, fails: false }), 'firstFetchFails'));
+  test(`case 5, twin: the fetch goes through before the ${does}, which is done`, limit, () => clean(tries({ kind: 'firstFetchFails', does, fails: false }), DONE[does]));
 }
-test('case 5, twin: the chapter shown empty is typed in, or left', limit, async () => {
-  for (const does of ['type', 'leave'] as const) await clean(tries({ kind: 'firstFetchFails', does }), 'firstFetchFails');
-});
+test('case 5, twin: the chapter not here yet is left alone', limit, () => clean(tries({ kind: 'firstFetchFails', does: 'leave' }), 'emptyThenLeave'));
 
 // was Doubled-Words and Undone-Chapter-Listed
 test('case 6, Undone-Split-After-Typing: the new chapter is typed in and synced, and the split undone while the other device holds a list of its own', limit, () =>

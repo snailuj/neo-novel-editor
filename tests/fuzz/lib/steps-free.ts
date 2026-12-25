@@ -38,9 +38,9 @@ const WINDOW: Record<string, { weight: number; can(w: Win): boolean; do: Doing }
   ahead: { weight: 8, can: (w) => typable(w).length > 0, do: (w) => typesAhead(w, w.run.rng.pick(typable(w))) },
   look: { weight: 14, can: () => true, async do(w) { await look(w); w.run.events.windowLooks += 1; detail(w.run, `${w.d.name} looks and holds ${w.meta.chapterOrder.join()}`); } },
   flush: { weight: 10, can: () => true, async do(w) { await savePlace(w); w.run.events.windowSaves += 1; detail(w.run, `${w.d.name} flushes`); } },
-  split: { weight: 10, can: (w) => w.meta.chapterOrder.length < 7 && splittable(w).length > 0, async do(w) { await acts(w, 'split', w.run.rng.pick(splittable(w))); w.run.events.windowSplits += 1; } },
-  merge: { weight: 7, can: (w) => mergeable(w).length > 0, async do(w) { await acts(w, 'merge', w.run.rng.pick(mergeable(w))); w.run.events.windowMerges += 1; } },
-  delete: { weight: 3, can: (w) => chaptersIn(w).length > 1, async do(w) { await acts(w, 'delete', w.run.rng.pick(listedHere(w))); w.run.events.windowDeletes += 1; } },
+  split: { weight: 10, can: (w) => w.meta.chapterOrder.length < 7 && splittable(w).length > 0, async do(w) { if (await acts(w, 'split', w.run.rng.pick(splittable(w)))) w.run.events.windowSplits += 1; } },
+  merge: { weight: 7, can: (w) => mergeable(w).length > 0, async do(w) { if (await acts(w, 'merge', w.run.rng.pick(mergeable(w)))) w.run.events.windowMerges += 1; } },
+  delete: { weight: 3, can: (w) => chaptersIn(w).length > 1, async do(w) { if (await acts(w, 'delete', w.run.rng.pick(listedHere(w)))) w.run.events.windowDeletes += 1; } },
   darlings: { weight: 5, can: (w) => chaptersIn(w).length > 1, do: (w) => acts(w, 'darlings', w.run.rng.pick(listedHere(w))) },
   add: { weight: 5, can: (w) => w.meta.chapterOrder.length < 7, do: async (w) => {
     const at = w.run.rng.int(w.meta.chapterOrder.length + 1);

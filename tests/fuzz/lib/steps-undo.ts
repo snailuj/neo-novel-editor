@@ -11,7 +11,7 @@ import { changeOn, crash, detail, duringCall, fileOf, mintFor, readText, runTick
 import { rest, settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, sharedBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { introduce, closeWindow, deleteChapter, deleteToDarlings, look, mergeUp, pageOf, redo, reopen, savePlace, split, stick, typeIn, undo, type Win } from './window.ts';
+import { closeWindow, deleteChapter, deleteToDarlings, introduce, look, mergeUp, pageOf, redo, reopen, savePlace, split, stick, typeIn, undo, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
 /** One of the big actions on a chapter that has one above it. */
@@ -74,15 +74,23 @@ export async function opened(run: Run, d: Device, book: BookId): Promise<Win> {
   return reopen(run, d, book)!;
 }
 
-export async function acts(w: Win, does: Does, id: string): Promise<void> {
-  if (does === 'split') { await splits(w, id); return; }
-  detail(w.run, `${w.d.name} ${{ merge: 'runs', delete: 'deletes', darlings: 'sends' }[does]} ${id}${{ merge: ' into the chapter above it', delete: '', darlings: ' to Darlings' }[does]}`);
-  if (does === 'darlings') { await deleteToDarlings(w, id); w.run.events.windowDarlings += 1; return; }
-  // a window just opened learns only now which chapters have not arrived; app/typing.js refuses to join onto one, or to take one out
+/** The app does nothing to a chapter that is not loaded here, nor runs one into it (app/core.js refuseNotLoaded). True when it refused, which the step says. */
+export async function refuses(w: Win, does: string, ids: (string | undefined)[]): Promise<boolean> {
+  // a window just opened learns only now which chapters without a file are blank
   await introduce(w);
-  const order = w.meta.chapterOrder;
-  if (w.unloaded.has(id) || (does === 'merge' && w.unloaded.has(order[order.indexOf(id) - 1]))) return;
+  const closed = ids.filter((id) => id !== undefined && w.unloaded.has(id));
+  if (closed.length) detail(w.run, `${w.d.name} would ${does}, and may not: ${closed.join()} is not here yet`);
+  return closed.length > 0;
+}
+/** False when the app refused it. */
+export async function acts(w: Win, does: Does, id: string): Promise<boolean> {
+  const above = does === 'merge' ? w.meta.chapterOrder[w.meta.chapterOrder.indexOf(id) - 1] : undefined;
+  if (await refuses(w, does === 'darlings' ? `send ${id} to Darlings` : `${does} ${id}`, [id, above])) return false;
+  if (does === 'split') { await splits(w, id); return true; }
+  detail(w.run, `${w.d.name} ${{ merge: 'runs', delete: 'deletes', darlings: 'sends' }[does]} ${id}${{ merge: ' into the chapter above it', delete: '', darlings: ' to Darlings' }[does]}`);
+  if (does === 'darlings') { await deleteToDarlings(w, id); w.run.events.windowDarlings += 1; return true; }
   await (does === 'merge' ? mergeUp : deleteChapter)(w, id);
+  return true;
 }
 /** The writer takes the last action back, or `again` does it again. False when that gave up, and the step says why. */
 export async function takesBack(w: Win, again = false): Promise<boolean> {

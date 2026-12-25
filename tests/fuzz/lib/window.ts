@@ -14,6 +14,7 @@ import { knows, landed, type Knew } from './heard.ts';
 import { acted, bar, bothActed, changedByOther, mergedByOther, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, type Run } from './run.ts';
+import { putBackIn } from './thrown.ts';
 import { setAside, listsOf, openSides, readSides, repoint, setStickies, sidePath, takeInSides, toDarlings, undoNotes, writeSide, flushSides, mergeSidecar, copyList, keyOfEntry, type Entry, type Lists, type SideName, type Sides } from './window-sides.ts';
 import type { Device } from './world.ts';
 
@@ -92,12 +93,18 @@ function storeOf(run: Run, d: Device, opened: Book, sides: Sides): SyncedStore {
   const writeChapter: typeof local.writeChapter = async (book, id, html, expected) => { if (expected !== undefined) readable(book, id); return local.writeChapter(book, id, html, expected); };
   return createSyncedStore({ ...local, readBookMeta, readJSON, readChapter, writeChapter }, d.sync);
 }
-/** The store hears what the window read when it opened, which happened outside a step. */
+/** Whether the store says that a chapter with no file has none to come (app/core.js readNewChapter). */
+async function isBlank(w: Win, id: string): Promise<boolean> {
+  try { await w.store.readChapter(w.book, id); } catch (err) { return err instanceof StoreError && err.code === 'not_found'; }
+  return false;
+}
+/** The store hears what the window read when it opened, which happened outside a step. Only it can say that a chapter with no file then is blank. */
 export async function introduce(w: Win): Promise<void> {
   if (w.introduced) return;
   w.introduced = true;
   await w.store.readBookMeta(w.book);
-  for (const id of w.meta.chapterOrder) if (!w.pages.get(id) && !w.unloaded.has(id) && !fs.existsSync(path.join(w.d.root, ...pathOf(w, id).split('/')))) { await readChapter(w, id); if (w.late.has(id)) { w.unloaded.add(id); w.disk.delete(id); w.run.events.windowUnloaded += 1; } }
+  for (const id of [...w.late]) if (await isBlank(w, id)) { w.late.delete(id); w.unloaded.delete(id); w.disk.set(id, ''); }
+  w.run.events.windowUnloaded += w.late.size;
   for (const name of Object.keys(w.sides) as SideName[]) await w.store.readJSON(w.book, name, []);
 }
 
@@ -113,7 +120,7 @@ export const sigOf = (meta: Book) => JSON.stringify(Object.keys(meta).sort().fil
 function openWindow(run: Run, d: Device, book: string): Win | null {
   const meta = parseBook(diskText(d, `${book}/book.json`));
   if (!meta) return null;
-  // one that cannot be read opens not loaded, and the rest of the book opens
+  // one that cannot be read, or whose file is still to come, opens not loaded, and the rest of the book opens
   const held = (id: string) => unreadable.has(path.join(d.root, book, 'chapters', `${id}.html`));
   const text = (id: string) => (held(id) ? null : diskText(d, chapterPath(book, id)));
   const pages: Pages = new Map(meta.chapterOrder.map((id) => [id, text(id) ?? '']));
@@ -122,13 +129,16 @@ function openWindow(run: Run, d: Device, book: string): Win | null {
   return {
     run, d, book, sides, store: storeOf(run, d, meta, sides), introduced: false, meta, pages, disk,
     knew: new Map(meta.chapterOrder.map((id) => [id, knows(run.gone.heard, chapterPath(book, id), d.name)])),
-    unsaved: new Set(), unloaded: new Set(meta.chapterOrder.filter(held)), late: new Set(), fresh: new Set(), known: new Set(meta.chapterOrder),
+    unsaved: new Set(), unloaded: new Set(meta.chapterOrder.filter((id) => text(id) === null)), late: new Set(meta.chapterOrder.filter((id) => !held(id) && text(id) === null)), fresh: new Set(), known: new Set(meta.chapterOrder),
     savedOrder: [...meta.chapterOrder], savedSig: sigOf(meta), taken: took(meta), undo: [], redo: [],
   };
 }
 
 export type Windows = Map<string, Win>;
 const keyOf = (d: Device, book: string) => `${d.name}/${book}`;
+
+/** app/core.js chapterOnItsWay. */
+export const isLate = (w: Win, id: string): boolean => w.unloaded.has(id) && w.late.has(id);
 
 /** The device's window on the book as last opened; null when there is no book to open. */
 export function windowOn(run: Run, d: Device, book: string): Win | null {
@@ -211,8 +221,22 @@ function compared(a: string, b: string): { shared: string[]; beyond: string[] } 
   }
   return { shared, beyond };
 }
-/** Whether `a` holds a word more often than `b` does. */
-export const wordsBeyond = (a: string, b: string): boolean => compared(a, b).beyond.length > 0;
+/** How often each word stands in a text as the app counts them: any run of letters between spaces and tags. */
+function bag(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const word of text.replace(/<[^>]*>/g, ' ').split(/\s+/)) if (word) out.set(word, (out.get(word) ?? 0) + 1);
+  return out;
+}
+const holdsMore = (a: Map<string, number>, b: Map<string, number>): boolean => [...a].some(([word, n]) => n > (b.get(word) ?? 0));
+/** The text with each footnote's words beside its marker, which holds them (app/footnotes.js footnoteMark). */
+const withNotes = (html: string): string => html.replace(/<span\b[^>]*?\bdata-note="([^"]*)"[^>]*>/g, (_, words: string) => ` ${words.replace(/[<>]/g, ' ')} `);
+/** app/saving.js wordsBeyond: whether `a` holds a word more often than `b` does, a footnote's among them. */
+export function wordsBeyond(a: string, b: string): boolean {
+  const all = (html: string) => bag(withNotes(html).replace(/&nbsp;/g, ' '));
+  return holdsMore(all(a), all(b));
+}
+/** app/saving.js onlyDrops: the disk's copy has nothing new, and lacks words of the page. It does not look at footnotes. */
+export const onlyDrops = (page: string, disk: string): boolean => !holdsMore(bag(disk), bag(page)) && holdsMore(bag(page), bag(disk));
 
 export const newChapterId = (w: Win): string => { w.run.chapters += 1; return `c${w.d.name}${w.run.chapters}`; };
 
@@ -342,7 +366,12 @@ function restructure(w: Win, theirs: Book, incoming: Pages, onDisk: Set<string>)
   // a page with words not saved yet stays whatever they did
   else keepIn(order, w.meta.chapterOrder, (id) => w.unsaved.has(id) || ((hasWords(w.pages.get(id)) || w.unloaded.has(id)) && !theirRemoved.has(id) && onDisk.has(id)));
   if (mine && order.length === w.meta.chapterOrder.length) return;
-  for (const [id, html] of incoming) if (order.includes(id)) takeIn(w, id, html);
+  for (const [id, html] of incoming) {
+    if (!order.includes(id)) continue;
+    takeIn(w, id, html);
+    // of a file not read nothing is known, and no save may say so
+    if (w.unloaded.has(id)) w.disk.delete(id);
+  }
   const removed = (mine ? [...new Set([...myRemoved, ...theirRemoved])] : theirs.removedChapters ?? []).filter((c) => !order.includes(c));
   if (!mine) { w.savedSig = sigOf(theirs); w.savedOrder = [...theirs.chapterOrder]; w.taken = took(theirs); }
   w.meta = { ...(mine ? w.meta : theirs), chapterOrder: order };
@@ -384,7 +413,7 @@ async function takeInPage(w: Win, id: string): Promise<string | null> {
   afresh(w);
   takeIn(w, id, disk);
   // it may be an older copy coming back
-  return wordsBeyond(page, disk) && !wordsBeyond(disk, page) ? page : null;
+  return onlyDrops(page, disk) ? page : null;
 }
 
 /** All of them, and the pages that lose words go to Darlings. */
@@ -733,7 +762,8 @@ async function savePages(w: Win, forward: Snap): Promise<boolean> {
 /** The file of a chapter an undo takes out of the book goes; what another device has put in it since the look goes to Darlings first, and the file stays when they are refused. */
 async function takeFileAway(w: Win, id: string, by: Taking, { mine, known }: { mine?: string; known?: string }): Promise<void> {
   const disk = await readChapter(w, id);
-  if (unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id, by); return; }
+  // one that cannot be read, or that is on its way again, stays
+  if (w.late.delete(id) || unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id, by); return; }
   if (disk !== null && disk !== known && disk !== mine && wordsBeyond(disk, mine ?? '')) {
     const stand = new Set([...w.pages.values()].flatMap(wordsIn));
     if (!await setsAside(w, wordsIn(disk), [asDarling(w, disk)])) { leftBehind(w, id, by); return; }
@@ -782,6 +812,7 @@ async function fillDarlings(w: Win, displaced: string[], back: Entry[]): Promise
     w.run.events.undoesDarlingsRefused += 1;
     return null;
   }
+  putBackIn(w.run.thrown, sidePath(w.book, 'darlings'), w.d.name, back.map(keyOfEntry));
   // an entry put back beside a newer one that holds its words too
   const there = wordsIn(JSON.stringify(w.sides.darlings.now));
   copyWords(w.run.ledger, back.flatMap((e) => wordsIn(JSON.stringify(e))).filter((x) => there.filter((y) => y === x).length > 1));

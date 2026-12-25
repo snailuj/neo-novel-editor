@@ -7,6 +7,7 @@ import { readText } from './books.ts';
 import { isInjected } from './device-disk.ts';
 import { copyWords, note, wordsIn } from './oracle.ts';
 import { detail } from './run.ts';
+import { listWritten, type Item } from './thrown.ts';
 import { afresh, introduce, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
@@ -34,6 +35,13 @@ const openSide = (now: Entry[]): Side => ({ now, base: JSON.stringify(now), pend
 export const openSides = (d: Device, book: string): Sides => ({ stickies: openSide(readList(d, book, 'stickies')), darlings: openSide(readList(d, book, 'darlings')) });
 
 export const keyOfEntry = (e: Entry): string => e.id || JSON.stringify(e);
+/** The entries of a list's text, for the ledger; none when it is no list. */
+export function itemsIn(text: string): Item[] {
+  try {
+    const list = JSON.parse(text) as unknown;
+    return Array.isArray(list) ? (list as Entry[]).map((e) => ({ key: keyOfEntry(e), text: JSON.stringify(e) })) : [];
+  } catch { return []; }
+}
 /** app/cards.js mergeSidecar: what either side added stays, what either took out goes, and an entry both have is the local one. */
 export function mergeSidecar(base: Entry[], local: Entry[], remote: Entry[], newestFirst: boolean): Entry[] {
   const key = (e: Entry) => e.id || JSON.stringify(e);
@@ -57,6 +65,7 @@ export async function writeSide(w: Win, name: SideName): Promise<boolean> {
     return false;
   }
   side.pending = false;
+  if (name === 'darlings') listWritten(w.run.thrown, sidePath(w.book, name), w.d.name, itemsIn(side.base), itemsIn(json));
   side.base = json;
   for (const word of wordsIn(json)) w.fresh.delete(word);
   return true;

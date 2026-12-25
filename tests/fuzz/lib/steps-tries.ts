@@ -12,7 +12,7 @@ import { changeOn, detail, fileOf, mintFor, say, type Run } from './run.ts';
 import { settle } from './settle.ts';
 import { endStuck } from './steps-git.ts';
 import { listOf, restWithBook, tick, twoDevices, type BookId } from './steps-list.ts';
-import { opened, splits, types } from './steps-undo.ts';
+import { acts, opened, refuses, splits, types } from './steps-undo.ts';
 import { deleteChapter, footnoteOut, introduce, look, mergeUp, savePlace, stick, undo, windowOn, type Win } from './window.ts';
 import type { Device } from './world.ts';
 
@@ -164,6 +164,8 @@ async function saveGivenUp(run: Run, { d, other, book, o, fails }: Meeting): Pro
   return struck;
 }
 
+const DID = { delete: 'emptyThenDelete', type: 'emptyThenType', merge: 'emptyThenMerge', leave: 'emptyThenLeave' } as const;
+const REFUSED = { delete: 'refusedDelete', type: 'refusedType', merge: 'refusedMerge', leave: 'emptyThenLeave' } as const;
 /** The other device splits a chapter, and this one has the list and not the new chapter's file. */
 async function firstFetchFails(run: Run, { d, other, book, o, fails }: Meeting): Promise<boolean> {
   const theirs = await opened(run, other, book);
@@ -179,27 +181,29 @@ async function firstFetchFails(run: Run, { d, other, book, o, fails }: Meeting):
   const status = run.rng.pick([403, 500, 503] as const);
   if (fails) d.link.wall = { path: p, on: 'get', answer: () => ({ status, body: PAGE }) };
   const does = o.does ?? run.rng.weighted({ delete: 35, type: 20, merge: 25, leave: 20 });
+  let did: boolean;
   try {
     const ticks = o.ticks ?? run.rng.pick([1, 1, 4] as const);
     for (let n = 0; n < ticks; n += 1) { await tick(run, d); if (fails) detail(run, `its fetch of ${p} fails, ${status}`); }
     await look(w);
     if (!w.meta.chapterOrder.includes(made)) { detail(run, `${d.name} has not heard of ${made}`); return false; }
-    await withEmpty(w, made, does);
+    did = await withEmpty(w, made, does);
     if (ticks > 1) await tick(run, d);
   } finally { d.link.wall = null; }
   await tick(run, d);
   if (fails && run.world.tally.walled === met) return false;
-  run.events[({ delete: 'emptyThenDelete', type: 'emptyThenType', merge: 'emptyThenMerge', leave: 'emptyThenLeave' } as const)[does]] += 1;
+  run.events[(did ? DID : REFUSED)[does]] += 1;
   return true;
 }
-async function withEmpty(w: Win, id: string, does: Does): Promise<void> {
+/** What the writer does with the chapter; false when the app refuses it. */
+async function withEmpty(w: Win, id: string, does: Does): Promise<boolean> {
   const { run, d } = w;
   detail(run, `${d.name} shows ${id} ${wordsIn(w.pages.get(id) ?? '').length ? 'with its words' : 'empty'}`);
-  // not open for writing until it arrives
-  if (does === 'leave' || w.unloaded.has(id)) return;
-  if (does === 'type') { await types(w, id); return; }
-  detail(run, `${d.name} ${does === 'delete' ? 'deletes it' : 'runs it into the chapter above'}`);
-  await (does === 'delete' ? deleteChapter : mergeUp)(w, id);
+  if (does === 'leave') return true;
+  if (does !== 'type') return acts(w, does, id);
+  if (await refuses(w, `type in ${id}`, [id])) return false;
+  await types(w, id);
+  return true;
 }
 
 const KINDS = { listRefused, saveGivenUp, firstFetchFails };

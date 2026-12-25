@@ -12,6 +12,7 @@ import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
 import { newLedger, note, putBackBeside, wordsIn, type Counts, type Ledger } from './oracle.ts';
 import { rng, type Rng } from './rng.ts';
+import { newThrown, type Thrown } from './thrown.ts';
 import type { Seen } from './violations.ts';
 import { copyOn, reopen as reopenWindow, wroteItself, type Windows } from './window.ts';
 import { dies } from './window-leave.ts';
@@ -34,6 +35,8 @@ export interface Findings extends Seen {
   lists: Set<string>;
   /** Words found only in chapters no list names. */
   hidden: Set<string>;
+  /** The chapters a window kept closed for too long. */
+  stuck: Set<string>;
   /** counts.keptOnDeviceOnly, split by why each word is only there. */
   kept: KeptSplit;
 }
@@ -65,6 +68,8 @@ export interface Run {
   twins: Map<string, string>;
   /** The devices that put each word in Darlings. */
   aside: Map<string, Set<string>>;
+  /** The entries thrown away from Darlings. */
+  thrown: Thrown;
   /** What each free stretch so far did, and the one to be played with other things in it. */
   stretches: FreeOp[][];
   replay: { nth: number; ops: readonly FreeOp[] } | null;
@@ -80,8 +85,8 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), stretches: [], replay: null,
-    found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), counts: null, kept: noSplit() },
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), thrown: newThrown(), stretches: [], replay: null,
+    found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), stuck: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
   const roots = new Map([['server', path.join(world.repo, 'library')], ...world.all.map((d) => [d.name, d.root] as const)]);

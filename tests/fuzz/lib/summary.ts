@@ -10,8 +10,8 @@ export type Filed = Partial<Omit<Result, 'steps'>> & Pick<Result, 'seed' | 'ok' 
 
 /** From here on every kind is expected to come up. */
 export const WHOLE_BATCH = 200;
-/** Only a script reaches these: no server gives a 412 that names the version sent. */
-const SCRIPT_ONLY = ['sameBaseRefusals'];
+/** Only a script reaches these: no server gives a 412 that names the version sent, and no window lets a writer into a chapter whose file is still to come. */
+const SCRIPT_ONLY = ['sameBaseRefusals', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge'];
 /** What only a server that merges stale saves can make happen (PR 38). */
 export const NEED_MERGES = ['merged', 'mergeRefused', 'serverMerged', 'lostMerged', 'diskInMerge'];
 

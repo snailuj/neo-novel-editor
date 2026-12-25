@@ -24,6 +24,8 @@ const KINDS = [
   'listsRefused', 'refusedDarlings', 'refusedStickies', 'refusedLibrary',
   'savesGivenUp', 'givenUpThenDelete', 'givenUpThenMerge', 'givenUpThenRestore',
   'firstFetchFails', 'emptyThenDelete', 'emptyThenType', 'emptyThenMerge', 'emptyThenLeave',
+  // of those: what the app refused, as the chapter is not open until its file is here
+  'refusedDelete', 'refusedType', 'refusedMerge',
   // the window's other doings: a chapter that goes to Darlings, a redo, words typed and not saved, a window closed over them, and what a refused save or a held file makes of it
   'windowDarlings', 'windowRedoes', 'windowAhead', 'windowCloses', 'windowKeeps', 'windowTwins', 'windowUnloaded',
   // an undo or a redo that gave up as the other device's words came in, or as the disk refused Darlings; one that met words of theirs only as it deleted a file; and a crash soon after an undo whose page or whose book.json was refused
