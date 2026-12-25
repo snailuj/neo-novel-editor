@@ -117,16 +117,19 @@ for (const [to, clash] of [["the remote's commit", false], ['a merge of both sid
     writeFileSync(marker(h), left);
     // Git had got as far as the index, but not as far as HEAD.
     git(h.repo, 'add', '-A');
-    const lock = path.join(h.repo, '.git', 'index.lock');
-    writeFileSync(lock, '');
-    longAgo(h, lock);
+    const locks = ['index', 'HEAD', 'ORIG_HEAD', 'refs/heads/main'].map((name) => path.join(h.repo, '.git', `${name}.lock`));
+    for (const lock of locks) writeFileSync(lock, '');
+    longAgo(h, ...locks);
     const again = await openWithHistory(t, h, SYNC);
-    assert.equal(existsSync(lock), false, 'the dead git\'s lock is gone');
+    assert.deepEqual(locks.filter((lock) => existsSync(lock)), [], 'every lock the dead git could hold is gone');
     assertAsBefore(h, from);
     assert.equal((await again.tree.read('a.html')).bytes.toString(), LINES);
     assert.equal(again.lines.some((x) => x.msg === 'history.commit' && x.commit), false, 'nothing was committed at the start');
     assert.equal((await again.sync.runOnce()).state, 'ok');
     assertMerged(h, clash);
+    pushFrom(h.other, { 'library/after.html': 'after the crash' });
+    assert.equal((await again.sync.runOnce()).state, 'ok');
+    assert.equal(readFileSync(file(h, 'after.html'), 'utf8'), 'after the crash', 'and the pull after it works');
   });
 }
 

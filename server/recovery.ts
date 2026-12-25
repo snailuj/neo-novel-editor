@@ -47,7 +47,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
 
   /** Waits until no process of the step can still be writing, then removes the locks it left. Only a lock taken after the marker was written can be the step's. */
   async function outlast(paths: string[], ended: boolean): Promise<void> {
-    const names = ['index', 'HEAD', await ask(['symbolic-ref', '-q', 'HEAD'])].filter(Boolean);
+    const names = ['index', 'HEAD', 'ORIG_HEAD', await ask(['symbolic-ref', '-q', 'HEAD'])].filter(Boolean);
     const inGit = (await run(['rev-parse', ...['.', ...names, ...names.map((name) => `${name}.lock`)].flatMap((name) => ['--git-path', name])])).trim().split('\n').map((p) => path.resolve(top, p));
     const locks = inGit.slice(-names.length);
     const watched = [...inGit, ...paths.map(onDisk)];
