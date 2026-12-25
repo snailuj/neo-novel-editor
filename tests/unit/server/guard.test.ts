@@ -130,3 +130,55 @@ test('the started server answers to the names it was given, and to no other of t
   const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', 'books.example.org']);
   assert.deepEqual([await statusAs(port, 'books.example.org'), await statusAs(port, 'other.example.org')], [200, 421]);
 });
+
+// Rule: behind `tailscale serve`, which hands on plain http with the tailnet's name as Host and the
+// page's https origin, the page's own requests are answered and another origin's are not.
+const TAILNET = 'argos.tail1234.ts.net';
+
+/** What the proxy adds. None of it is the guard's to believe. */
+const served = (more: Headers = {}): Headers => ({
+  host: TAILNET, 'x-forwarded-for': '100.64.0.9', 'x-forwarded-proto': 'https', 'x-forwarded-host': TAILNET,
+  'tailscale-user-login': 'reader@example.com', 'tailscale-user-name': 'A Reader', ...more,
+});
+const own = { origin: `https://${TAILNET}`, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' };
+
+test('through tailscale serve the guard lets the page\'s own requests by, and refuses another origin\'s', table([
+  ['opened from the home screen', null, served({ 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }), { toPage: true }],
+  ['its own GET, which sends no Origin', null, served({ 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' })],
+  ['its own PUT', null, served(own), { method: 'PUT' }], ['its own move', null, served(own), { method: 'POST' }],
+  ['its own DELETE', null, served(own), { method: 'DELETE' }],
+  ['another tailnet machine\'s page', ORIGIN, served({ origin: 'https://other.tail1234.ts.net', 'sec-fetch-site': 'same-site' }), { method: 'PUT' }],
+  ['the same, named by the proxy too', ORIGIN, served({ origin: 'https://other.tail1234.ts.net', 'x-forwarded-host': 'other.tail1234.ts.net' }), { method: 'PUT' }],
+  ['another tailnet\'s page', ORIGIN, served({ origin: 'https://argos.tail9999.ts.net', 'sec-fetch-site': 'cross-site' }), { method: 'POST' }],
+  ['http on another port', ORIGIN, served({ origin: `http://${TAILNET}:8417`, 'sec-fetch-site': 'same-site' }), { method: 'PUT' }],
+  ['a neighbour\'s script, with no Origin', ORIGIN, served({ 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'no-cors' })],
+]));
+
+test('through the server in that shape the page reads, writes, moves and logs, and another origin changes nothing', async (t) => {
+  const h = tempHoard(t);
+  const { tree, client, lines } = await startServer(t, h);
+  const call = (method: string, url: string, headers: Headers, body?: string) => client.call(method, url, { headers, body });
+  const json = { 'Content-Type': 'application/json' };
+
+  const made = await call('PUT', '/v1/files/a.html', served({ ...own, 'If-None-Match': '*' }), 'one');
+  assert.equal(made.status, 200);
+  const read = await call('GET', '/v1/files/a.html', served({ 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' }));
+  assert.deepEqual([read.status, read.body.toString()], [200, 'one']);
+  const before = tree.currentSeq();
+  const move = JSON.stringify({ from: 'a.html', to: 'b.html', ifMatch: made.json.version });
+  for (const origin of ['https://other.tail1234.ts.net', `http://${TAILNET}:8417`]) {
+    const foreign = served({ origin, ...json });
+    for (const r of [
+      await call('PUT', '/v1/files/a.html', served({ origin, 'If-Match': `"${made.json.version}"` }), 'two'),
+      await call('POST', '/v1/moves', foreign, move),
+      await call('POST', '/v1/log', foreign, '{"message":"not ours"}'),
+    ]) assert.deepEqual([origin, r.status, r.json.code], [origin, 403, 'foreign_origin']);
+  }
+  assert.equal(tree.currentSeq(), before);
+  assert.deepEqual(lines.filter((l) => l.msg === 'page.error'), []);
+
+  assert.equal((await call('POST', '/v1/moves', served({ ...own, ...json }), move)).status, 200);
+  assert.equal((await call('POST', '/v1/log', served({ ...own, ...json }), '{"message":"ours"}')).status, 200);
+  assert.ok(existsSync(path.join(h.repo, 'library', 'b.html')));
+  assert.deepEqual(lines.filter((l) => l.msg === 'page.error').map((l) => l.message), ['ours']);
+});
