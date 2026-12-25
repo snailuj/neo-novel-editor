@@ -105,6 +105,21 @@ test('a save of what the disk already holds, and a retried save an outside edit 
   await retry.tree.close();
 });
 
+test('a retried save whose file was deleted outside after it landed is a success that does not bring the file back', async (t) => {
+  const { h, tree, v1 } = await changedOutside(t, () => {});
+  const save = () => tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: v1 });
+  const landed = await save();
+  rmSync(at(h, 'wiki/a.html'));
+  assert.equal(tree.version('wiki/a.html'), landed.version, 'the baseline: the tree has not heard of the delete');
+  assert.deepEqual(await save(), landed, 'the retry gets the first answer, whose seq is from before the delete');
+  assert.equal(existsSync(at(h, 'wiki/a.html')), false);
+  assert.deepEqual(tree.changes(landed.seq, 50).changes, [{ path: 'wiki/a.html', version: null }], 'the client hears of the delete');
+  // The twin: a save of other text from the same old version is refused, and brings nothing back either.
+  await refused(tree.put('wiki/a.html', Buffer.from('v3'), { ifMatch: v1 }), 'stale', 412);
+  assert.equal(existsSync(at(h, 'wiki/a.html')), false);
+  await tree.close();
+});
+
 test('a save that names the outside edit it replaces is written, also when it puts back the text the server last held', async (t) => {
   const cases = {
     'over the edit': { outside: edited, pre: (h: { repo: string }) => ({ ifMatch: blob(h.repo, 'by hand') }) },

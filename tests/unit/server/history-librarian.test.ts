@@ -5,7 +5,7 @@
 // commit; and what a device, or a program on the server's own machine, writes on an edit's page
 // before the edit's commit is never committed as the librarian's.
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
@@ -138,6 +138,29 @@ test('a change made to the edited page outside the server before the edit commit
     await lib.history.drained();
     const [last] = commits(h.repo);
     assert.deepEqual([last.checkpoint, git(h.repo, 'show', 'HEAD:library/wiki/Page.html')], ['idle', typed], 'the author\'s commit takes the page');
+  }
+});
+
+test('a page made again by hand where an edit removed one is committed as the author\'s, never the librarian\'s', async (t) => {
+  for (const outside of [true, false]) {
+    const { h, lib, writer, at } = await seeded(t);
+    const page = at('wiki/Page.html');
+    await writer.write(page, '<p>one</p>\n');
+    const paired = await lib.history.around(['wiki/Page.html'], async () => {
+      await writer.remove(page);
+      assert.equal(existsSync(page), false, 'the edit removed the page');
+      if (outside) { mkdirSync(path.dirname(page), { recursive: true }); writeFileSync(page, '<p>made by hand</p>\n'); }
+    });
+    await lib.time.advance(61_000);
+    await lib.history.drained();
+    const [last] = commits(h.repo);
+    const email = git(h.repo, 'show', '-s', '--format=%ae', 'HEAD').trim();
+    assert.deepEqual(last.files, ['library/wiki/Page.html']);
+    if (!outside) { assert.deepEqual([last.sha, last.checkpoint, email], [paired.after, 'librarian-after', LIBRARIAN.email], 'the twin: a removal nobody touched is the librarian\'s'); continue; }
+    assert.equal(paired.after, null);
+    assert.equal(last.checkpoint, 'idle');
+    assert.notEqual(email, LIBRARIAN.email);
+    assert.equal(git(h.repo, 'show', 'HEAD:library/wiki/Page.html'), '<p>made by hand</p>\n');
   }
 });
 
