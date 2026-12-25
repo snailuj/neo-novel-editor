@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: measure
+  group: measure-plain-windows
   cancel-in-progress: true
 
 jobs:
@@ -25,6 +25,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
+      # files as committed, and a temp folder with no short (8.3) name in its path
+      - shell: bash
+        run: |
+          git config --global core.autocrlf false
+          mkdir -p /d/neo-temp
+          echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
+          echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
