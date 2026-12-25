@@ -183,6 +183,27 @@ function undoWatch() {
   return () => !book || book.id !== bookId || undoCount !== at || booksOpened !== opened;
 }
 
+// Footnotes written since the action in a chapter it changed, and in no chapter
+// as the undo leaves them. A note's words sit on its number, where a look at the
+// chapter's text, or at the chapter in Darlings, doesn't show them.
+function footnotesUndone(after, restored) {
+  const there = new Set(Object.values(restored).flatMap(footnotesIn));
+  return Object.keys(chapterHTML)
+    .filter((chId) => chapterHTML[chId] !== after.chapterHTML[chId])
+    .flatMap((chId) => footnotesIn(chapterHTML[chId]).filter((note) => !there.has(note)).map((note) => footnoteDarling(note, chId)));
+}
+
+// The sticky notes as they were before the action, but with the words written in
+// them since: the undo puts a note back in its chapter, not back to its old words
+function stickiesTyped(after, back) {
+  const text = (list, id) => (list.find((s) => s.id === id) || {}).text;
+  return back.map((s) => {
+    const now = text(stickies, s.id);
+    const was = text(after, s.id);
+    return now !== undefined && was !== undefined && now !== was ? { ...s, text: now } : s;
+  });
+}
+
 async function structuralUndo(fromRedo) {
   const snap = undoStack.pop();
   if (!snap || !book) return;
@@ -209,6 +230,7 @@ async function structuralUndo(fromRedo) {
       displaced.push({ chId, html: cur });
     }
   }
+  const notes = footnotesUndone(after, restored);
   // an action that only changed what a chapter is moved the story's count
   // with no word written or cut, and so does taking it back (#436)
   const kindNow = book.chapterKinds || {};
@@ -221,6 +243,7 @@ async function structuralUndo(fromRedo) {
   book.chapterKinds = snap.chapterKinds;
   chapterHTML = restored;
   if (kindsOnly) wordsFromDisk();
+  darlings.unshift(...notes);
   for (const { chId, html } of displaced) {
     const holder = document.createElement('div');
     holder.innerHTML = html;
@@ -241,7 +264,7 @@ async function structuralUndo(fromRedo) {
   // lists likewise: what the action changed goes back, anything added or
   // removed since stays that way (the displaced text above included)
   darlings = mergeSidecar(after.darlings, snap.darlings, darlings, true);
-  stickies = mergeSidecar(after.stickies, snap.stickies, stickies, false);
+  stickies = mergeSidecar(after.stickies, stickiesTyped(after.stickies, snap.stickies), stickies, false);
   // the whole page before any save: what's typed while one is slow or refused
   // must go into a chapter the book lists
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
@@ -255,7 +278,7 @@ async function structuralUndo(fromRedo) {
   resetNativeUndo();
   // an undo that sets writing aside says where it went (#377): a chapter that
   // went back looks, to the writer, like words that vanished
-  if (displaced.length) toast(t('Words you wrote since went to Darlings, so nothing is lost'), 8000);
+  if (displaced.length + notes.length) toast(t('Words you wrote since went to Darlings, so nothing is lost'), 8000);
   // what this undo took back can be put back: ⇧⌘Z (Ctrl+Shift+Z, or Ctrl+Y)
   sealUndo(forward);
   (fromRedo ? undoStack : redoStack).push(forward);

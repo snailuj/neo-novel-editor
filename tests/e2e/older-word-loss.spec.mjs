@@ -1124,3 +1124,62 @@ test('a book opens though a chapter save of it never answers, and another book w
   expect((await shown(page))['ch-two']).toBe(WORDS_TWO + ' Zulu words.');
   await release(fixture);
 }));
+
+// Rule: words written in a footnote after an action are somewhere once the action is
+// undone. The chapter's text alone doesn't show them: a note is on its number.
+const noteDarlings = async (fixture, bookId) =>
+  JSON.parse(await readFile(path.join(bookDir(fixture, bookId), 'darlings.json'), 'utf8')).map((d) => words(d.html));
+const openNote = async (page) => {
+  await page.evaluate(() => openFootnote(document.querySelector('.chapter-body .fn')));
+  await page.keyboard.press('End');
+};
+for (const c of [
+  // (the chapter as it stood goes there too, as it does for words typed in it)
+  { name: 'added to a footnote', typed: ' and yankee', kept: ['Zulu note and yankee', 'Alpha line. \u200b Bravo line. Charlie line. Delta line.'] },
+  { name: 'left alone in a footnote', typed: '', kept: [] },
+]) {
+  test(`words ${c.name} between a merge and its undo: Darlings gets what no chapter has`, withBook(async ({ fixture, page, bookId }) => {
+    await paragraph(page, 'Alpha line.').click();
+    await page.keyboard.press('End');
+    await page.evaluate(() => insertFootnote());
+    await page.keyboard.type('Zulu note');
+    await page.keyboard.press('Enter');
+    await flush(page);
+    await merge(page);
+    await openNote(page);
+    await page.keyboard.type(c.typed);
+    await page.keyboard.press('Enter');
+    const note = () => page.evaluate(() => document.querySelector('.chapter-body .fn').dataset.note);
+    expect(await note(), 'baseline: the note as written').toBe('Zulu note' + c.typed);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => listedIds(page), 'the merge is undone').toEqual(IDS);
+    expect(await note(), 'the note as it was before the merge').toBe('Zulu note');
+    await page.keyboard.type('Xray ');
+    await flush(page);
+    expect((await noteDarlings(fixture, bookId)).sort()).toEqual(c.kept.sort());
+  }));
+}
+
+test('words added to a sticky note between a merge and its undo stay in the note', withBook(async ({ fixture, page, bookId }) => {
+  await page.evaluate(async () => {
+    stickies.push({ id: 's-one', chapterId: 'ch-one', text: 'Check the harbour.', resolved: false });
+    chapterHTML['ch-one'] = chapterHTML['ch-one'].replace('Bravo', '<span class="ph" data-sid="s-one">Bravo</span>');
+    await writeSidecar(book.id, 'stickies', stickies);
+    renderChapters();
+    renderStickies();
+  });
+  await merge(page);
+  await page.evaluate(() => switchTab('manuscript'));
+  await page.evaluate(() => {
+    const ta = document.querySelector('#stickies textarea, .sticky textarea');
+    ta.value += ' At dawn.';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const note = () => page.evaluate(() => stickies.map((s) => s.text));
+  expect(await note(), 'baseline: the note as written').toEqual(['Check the harbour. At dawn.']);
+  await page.evaluate(() => structuralUndo());
+  expect(await listedIds(page), 'the merge is undone').toEqual(IDS);
+  await flush(page);
+  await expect.poll(async () => JSON.parse(await readFile(path.join(bookDir(fixture, bookId), 'stickies.json'), 'utf8')).map((s) => s.text))
+    .toEqual(['Check the harbour. At dawn.']);
+}));
