@@ -83,6 +83,10 @@ test('a sent change that may be in the file in part, or was written over, is not
   assert.equal(standing(NOTE, NOTE.replace('<p>Alpha.</p>\n<p>Bravo.</p>', '<p>Bravo.</p>\n<p>Alpha.</p>'), NOTE.replace('Charlie.', 'Theirs.')), 'unsure');
   // its spelling put right elsewhere
   assert.equal(standing(wall('The wall is old.'), wall('The wall is old. It leens badly.'), wall('The wall is old. It leans badly.')), 'unsure');
+  // a paragraph of its own, its spelling put right elsewhere, with a word left of it or none
+  const own = (words: string, title = 'Harbour') => wall(`The wall is old.</p>\n<p>${words}`).replace('Harbour', title);
+  assert.equal(standing(wall('The wall is old.'), own('It leens.'), own('It leans.', 'Old Harbour')), 'unsure');
+  assert.equal(standing(wall('The wall is old.'), own('Leening.'), own('Leaning.')), 'unsure');
   // taken from its place, and some of it put in another
   assert.equal(standing(wall('The wall is old.'), wall('The wall is old. It leans. It hums.'), wall('The wall is old.', ' It hums.')), 'unsure');
   // one word, on a line that has another like it now

@@ -39,7 +39,9 @@ export type Standing = 'in' | 'out' | 'unsure';
 export function standing(base: string, sent: string, file: string): Standing {
   const words = wordsAdded(base, sent);
   if (!words || linesHold(base, sent, file) || wordsHold(words, file)) return 'in';
-  return linesHold(sent, base, file) && !partsHold(words, file) ? 'out' : 'unsure';
+  // a paragraph the change added may be the file's extra one, reworded there
+  const extra = splitLines(sent).length > splitLines(base).length && splitLines(file).length > splitLines(base).length;
+  return linesHold(sent, base, file) && !extra && !partsHold(words, file) ? 'out' : 'unsure';
 }
 
 /** Whether each line the change added is in `file`, and each it took out is not. */
@@ -107,12 +109,10 @@ function wordsHold({ base, sent, added, before, after }: Words, fileHtml: string
   return runs.some((run) => run && countRun(sent, run) > countRun(base, run) && countRun(file, run) >= countRun(sent, run));
 }
 
-/** Whether two words together of those added, or the only one, are in the file more often than before. */
+/** Whether any word of those added is in the file more often than before. */
 function partsHold({ base, added }: Words, fileHtml: string): boolean {
   const file = split(fileHtml);
-  const pairs = added.slice(1).map((word, i) => [added[i]!, word]).filter((pair) => pair.every(isWord));
-  const runs = pairs.length ? pairs : added.filter(isWord).map((word) => [word]);
-  return runs.some((run) => countRun(file, run) > countRun(base, run));
+  return added.some((word) => isWord(word) && countRun(file, [word]) > countRun(base, [word]));
 }
 
 /** Words kept for a note as NEO closed: typed from `base`, and of them `sent` was sent to be saved with no answer. */
