@@ -75,6 +75,8 @@ const INLINE = new Set(
     "sub sup time u var font big tt label").split(" "),
 );
 const OPAQUE_BLOCKS = new Set(["table", "div", "details", "form", "fieldset", "dl", "dialog", "address", "menu", "hr"]);
+/** True for tags that make blocks of their own, which never sit inside a run. */
+export const isBlockTag = (tag: string): boolean => TEXT.has(tag) || FLOW.has(tag) || OPAQUE_BLOCKS.has(tag);
 export const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 function roleOf(node: P5Element, parent: Elem): Role {
