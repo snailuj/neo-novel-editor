@@ -8,7 +8,7 @@ node server/main.ts --repo ~/vault --state ~/.local/state/neo-server \
   --folders inbox,lore,projects,sources,writing,INDEX.html
 ```
 
-`NEO_SERVER_FOLDERS` does the same as the flag. `--repo` must be the top of the clone.
+`NEO_SERVER_FOLDERS` does the same as the flag. `--repo` must be the top of the clone. A sparse checkout is not supported with `--folders`: the clone must have all its files on disk.
 
 ## What to list
 
@@ -18,7 +18,7 @@ The server's own names are served without being listed: `library.json`, the `boo
 
 The server refuses to start when the list is empty, or holds a path below the top, a name starting with `.` or `_`, `Backups`, `Exports`, `node_modules`, one of its own names, or two names that differ only by case.
 
-Spell each name exactly as the clone does. The server also refuses to start when the top of the clone holds a served name in another spelling, such as `Lore` for `lore` or `Book-1` for a book: a disk that ignores case takes the two for one file, and a note could be overwritten. The message names both spellings. Rename the one in the clone, or change the list. A listed name that is missing, or is a file where a folder was meant, is only logged as a warning.
+Spell each name exactly as the clone does. The server also refuses to start when the top of the clone holds a served name in another spelling, such as `Lore` for `lore` or `Book-1` for a book: a disk that ignores case takes the two for one file, and a note could be overwritten. The message names both spellings. Rename the one in the clone, or change the list. If a pull brings such a name in place of the listed one while the server runs, new files under the listed one are refused (409 `case_clash`). A listed name that is missing, or is a file where a folder was meant, is only logged as a warning.
 
 ## What is never served
 
@@ -44,13 +44,17 @@ That check needs a full clone, not a shallow one, and refuses a librarian commit
 
 ## What git leaves out
 
-A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual, and renaming it as a page commits it under its new name. A device that moves the file itself to an ignored place commits only its removal, so other clones lose the note. A folder with a git repository of its own inside is left out too, with a warning in the log. So is a file the server may not read, or a tracked file with a pipe in its place, until you put that right; a device keeps the copy it has of an unreadable file. While a tracked file is left out like this, nothing is pulled from the remote or pushed to it, and `/v1/state` names the file.
+A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual, and renaming it as a page commits it, its marks and its details under the new name. A device that moves the file itself to an ignored place commits only its removal, so other clones lose the note. A folder that holds a git repository of its own is left out too, with a warning in the log, unless git already tracks files in it: then it is committed like any other folder. Also left out, with a warning, is a new file whose name is not UTF-8 text, until you rename it. So is a file the server may not read, or a tracked file with a pipe in its place, until you put that right; a device keeps the copy it has of an unreadable file. While a tracked file is left out like this, nothing is pulled from the remote or pushed to it, and `/v1/state` names the file.
 
 Files in a folder named `Exports` or `Backups` at any depth of a listed folder, and files named `*.bak`, `*.tmp` or `_catalog.txt`, are saved but never committed, even if no `.gitignore` names them.
 
 ## Editing the server's copy by hand
 
-The server learns of a file changed on its own disk only at the next pull or restart. Until then a device's write to that file replaces your edit. [The librarian's commands](librarian-commands.md) write straight to the disk too, so run them on another clone.
+You can edit a listed file on the server's own disk. The server finds the change at its next sync, or when a device reads or saves that file, whichever comes first. The devices then get your version, and the history holds it as the author's. A device that saves over an older version is refused, so your edit is not replaced. With the sync off, or in a clone with no `origin`, a changed file is found only when a device asks for it, or at a restart.
+
+The server does not look at files outside the list, and a change to one is yours to commit.
+
+[The librarian's commands](librarian-commands.md) write straight to the disk too, and their changes would go into the history as the author's, so run them on another clone.
 
 ## Gaps so far
 
