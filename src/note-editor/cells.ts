@@ -28,7 +28,7 @@ import { live } from './live.ts';
 import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
 import { modelField, rawChanges, trusted } from './state.ts';
-import { cellsOf, fillCell, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
+import { cellsOf, fillCell, leaveStrip, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
 
 /** Marks what the note tells the cell's editor, so it is not sent back. */
@@ -270,7 +270,8 @@ class Keeper implements PluginValue {
     const change = difference(view.state.sliceDoc(), now);
     const selection = this.within(place, seat, now.length);
     const { anchor, head } = view.state.selection.main;
-    if (!change && anchor === selection.anchor && head === selection.head) return;
+    const renamed = view.contentDOM.getAttribute("aria-label") !== nameOf(place.grid, place.cell);
+    if (!change && !renamed && anchor === selection.anchor && head === selection.head) return;
     view.dispatch({ ...(change && { changes: change }), selection, annotations: [fromNote.of(true), trusted.of(true)] });
   }
 
@@ -297,9 +298,7 @@ const keeper = ViewPlugin.fromClass(Keeper);
 function forward(note: EditorView, event: KeyboardEvent): boolean {
   const strip = note.dom.ownerDocument.activeElement?.closest(".hne-table-strip");
   if (event.key === "Escape" && strip && note.dom.contains(strip)) {
-    openMore(strip.parentElement!, false);
-    (strip.ownerDocument.activeElement as HTMLElement).blur();
-    note.dispatch({ effects: enterCell.of(null) });
+    leaveStrip(note, strip.parentElement!);
     return true;
   }
   const view = cellEditors.get(note);

@@ -48,6 +48,13 @@ export function openMore(box: HTMLElement, open: boolean): void {
   box.querySelector<HTMLElement>(".hne-block-edit")!.hidden = !open;
 }
 
+/** From the strip back to the caret's cell, or to the text while no cell has it. */
+export function leaveStrip(view: EditorView, box: HTMLElement): void {
+  openMore(box, false);
+  (view.dom.ownerDocument.activeElement as HTMLElement | null)?.blur();
+  view.dispatch({ effects: enterCell.of(null) });
+}
+
 /** What the strip says of the caret's cell. */
 export function say(box: HTMLElement, words: string): void {
   const line = box.querySelector(".hne-table-say")!;
@@ -97,6 +104,11 @@ export class TableWidget extends WidgetType {
     strip.append(more, edit, line);
     // the caret stays in its cell while these are pressed
     strip.addEventListener("mousedown", (event) => event.preventDefault());
+    strip.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      leaveStrip(view, box);
+    });
     return strip;
   }
 
