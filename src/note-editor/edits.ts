@@ -60,7 +60,7 @@ function emptied(patch: Patch, elem: Elem): boolean {
  * Removes elements an edit has left with nothing in them, children first, so a
  * list goes when its last item does. The block holding the cursor stays.
  */
-export function tidy(model: Model, patch: Patch, cursor: number, inserting: boolean): void {
+export function tidy(model: Model, patch: Patch, cursor: number, inserting: boolean, apart = inserting): void {
   for (let i = model.elements.length - 1; i >= 0; i--) {
     const e = model.elements[i]!;
     if (e.role === "atom" || e.role === "block" || e.isVoid) continue;
@@ -73,7 +73,7 @@ export function tidy(model: Model, patch: Patch, cursor: number, inserting: bool
     else {
       removeElem(patch, e);
       dropStrandedLayout(patch, e);
-      mergeAround(model, patch, e);
+      mergeAround(model, patch, e, apart);
     }
   }
 }
@@ -91,16 +91,15 @@ function dropStrandedLayout(patch: Patch, elem: Elem): void {
   patch.delete(at, elem.from);
 }
 
-/** Two lists parted only by a block that is going become one list again. */
-function mergeAround(model: Model, patch: Patch, gone: Elem): void {
+/** Two lists parted only by a block that is going become one list again, unless they are to stay `apart`. */
+function mergeAround(model: Model, patch: Patch, gone: Elem, apart = false): void {
+  if (apart) return;
   const siblings = gone.parent!.children;
   const i = siblings.indexOf(gone);
   const before = siblings[i - 1];
   const after = siblings[i + 1];
   if (!before || !after || before.tag !== after.tag || !["ul", "ol"].includes(before.tag)) return;
   const between = model.source.slice(before.to, gone.from) + model.source.slice(gone.to, after.from);
-  // A line going in between keeps them apart.
-  if (patch.insertsWithin(before.to, after.from)) return;
   // Both lists must be staying, or the tags dropped here belong to nothing.
   const stays = (list: Elem) => !isBlankSource(patch.remaining(list.openTo, list.closeFrom)) && !patch.touches(list.from, list.openTo) && !patch.touches(list.closeFrom, list.to);
   if (!isBlankSource(between) || !before.closed || !stays(before) || !stays(after)) return;
@@ -143,12 +142,12 @@ function spanOf(model: Model, a: number, b: number): Span {
   return { from, to, first, last, cursor: first ? from : last ? to : from };
 }
 
-function removeSpan(model: Model, patch: Patch, span: Span, inserting: boolean): void {
+function removeSpan(model: Model, patch: Patch, span: Span, inserting: boolean, apart = inserting): void {
   const { from, to, first, last } = span;
   if (from === to) return;
   if (first && last && first !== last) join(model, patch, from, to, first, last);
   else cut(model, patch, from, to);
-  tidy(model, patch, span.cursor, inserting);
+  tidy(model, patch, span.cursor, inserting, apart);
 }
 
 /** The cursor must end up where it can be seen. */
@@ -167,14 +166,23 @@ function settle(model: Model, patch: Patch, span: Span): Edit {
   return at(patch, after && !apart(span.to, after.from) ? after.from : span.from);
 }
 
+/** Without the line breaks at either end, so that the blocks beside it keep lines of their own. */
+function withoutBreaks(model: Model, span: Span): Span {
+  const picked = model.source.slice(span.from, span.to);
+  const from = span.from + (/^\s*\n[ \t]*/.exec(picked)?.[0].length ?? 0);
+  const to = span.to - (/\r?\n\s*$/.exec(picked)?.[0].length ?? 0);
+  return { ...span, from, to: Math.max(from, to), cursor: from };
+}
+
 /**
  * A selection with neither end in text leaves no line to go on with, so a new
  * one takes its place, holding `before` and `after` with the cursor between.
  * Null for any other selection, for none, and in a cell, which holds no line of its own.
  */
 export function newLineOver(model: Model, a: number, b: number, before = "", after = ""): Edit | null {
-  const span = spanOf(model, a, b);
-  if (span.from === span.to || span.first || span.last || isCell(model)) return null;
+  const whole = spanOf(model, a, b);
+  if (whole.from === whole.to || whole.first || whole.last || isCell(model)) return null;
+  const span = withoutBreaks(model, whole);
   let box = containerAt(model, span.from);
   let where = span.from;
   // A list with every item selected is going, so the line stands where it was.
@@ -186,16 +194,18 @@ export function newLineOver(model: Model, a: number, b: number, before = "", aft
   const open = lead + (isList(box) ? "<li>" : "<p>") + before;
   const patch = new Patch(model.source);
   // Ahead of the removal, which then keeps the list or quote the line is in.
-  patch.insert(where, open + after + (isList(box) ? "</li>" : "</p>"));
+  // A selection of a line break alone is split in two by the line.
+  patch.insert(where, open + after + (isList(box) ? "</li>" : "</p>") + (span.from === span.to ? "\n" : ""));
   removeSpan(model, patch, span, true);
   return at(patch, where, open.length);
 }
 
-export function deleteRange(model: Model, a: number, b: number): Edit {
+/** `apart` for a selection something else is to replace: the lists beside it stay two lists. */
+export function deleteRange(model: Model, a: number, b: number, apart = false): Edit {
   const span = spanOf(model, a, b);
   if (span.from === span.to) return stay(model, span.from);
   const patch = new Patch(model.source);
-  removeSpan(model, patch, span, false);
+  removeSpan(model, patch, span, false, apart);
   return settle(model, patch, span);
 }
 

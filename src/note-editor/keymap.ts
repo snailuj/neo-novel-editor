@@ -36,7 +36,7 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   const fresh = newLineOver(model, from, to);
   if (fresh) return apply(view, fresh, userEvent);
   if (from === to) return apply(view, op(model, from), userEvent);
-  const cleared = deleteRange(model, from, to);
+  const cleared = deleteRange(model, from, to, true);
   const next = model.read(applyChanges(model.source, cleared.changes));
   return apply(view, chain(model, cleared, op(next, cleared.cursor)), userEvent);
 }

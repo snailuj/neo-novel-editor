@@ -272,6 +272,21 @@ describe("a new line over a selection", () => {
     expect(over("<p>a|b</p>\n<h2>c</h2>|\n<hr>")).toBe("<p>a</p>\n<p>|</p>\n<hr>");
   });
 
+  it("has a source line of its own when the selection takes in the line break before or after it", () => {
+    for (const door of [enterKey, inserted("x")]) {
+      const line = door === enterKey ? "<p>|</p>" : "<p>x|</p>";
+      for (const picked of ["|<h2>b</h2>\n|", "\n|<h2>b</h2>|\n", "|\n<h2>b</h2>|\n", "|\n<h2>b</h2>\n|", "|\n|", "|\n  <h2>b</h2>\n\n|"]) {
+        const lead = picked.startsWith("\n") || picked.startsWith("|\n") ? "" : "\n";
+        const out = over(`<p>a</p>\n<hr>${lead}${picked}<hr>\n<p>c</p>`, door).split("\n").map((text) => text.trim()).filter(Boolean);
+        expect(out, picked).toEqual(["<p>a</p>", "<hr>", line, "<hr>", "<p>c</p>"]);
+      }
+      expect(over("<p>a</p>\n|<ul>\n<li>b</li>\n</ul>\n|<p>c</p>", door)).toBe(`<p>a</p>\n${line}\n<p>c</p>`);
+      expect(over("<p>a</p>\n<ul>\n|<li>b</li>\n|</ul>\n<p>c</p>", door)).toBe(`<p>a</p>\n${line}\n<p>c</p>`);
+    }
+    // a file laid out without line breaks gets none
+    expect(over("<hr>|<h2>b</h2>|<hr>")).toBe("<hr><p>|</p><hr>");
+  });
+
   it("is an item where the list keeps others", () => {
     expect(over("<ul>\n<li>a</li>\n|<li>b</li>|\n<li>c</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>c</li>\n</ul>");
   });
@@ -294,6 +309,13 @@ describe("a new line over a selection", () => {
     expect(over("<ol>\n<li>a</li>\n</ol>\n<ul>\n|<li>b</li>|\n</ul>\n<ol>\n<li>c</li>\n</ol>")).toBe(
       "<ol>\n<li>a</li>\n</ol>\n<p>|</p>\n<ol>\n<li>c</li>\n</ol>",
     );
+  });
+
+  it("leaves the list after the selection a list of its own, which Backspace joins to the one before", () => {
+    const lists = "<ul>\n<li>a|</li>\n</ul>\n<ul>\n<li>b|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>";
+    expect(over(lists)).toBe("<ul>\n<li>a</li>\n<li>|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
+    expect(over(lists, inserted("x"))).toBe("<ul>\n<li>ax|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
+    expect(over(lists, (editor) => press(editor, "Backspace"))).toBe("<ul>\n<li>a|</li>\n<li>c</li>\n</ul>");
   });
 
   it("leaves Backspace taking only what was selected", () => {

@@ -196,41 +196,52 @@ const BLOCKS = [
 /** A note of a few blocks and a selection in it, its ends mostly on block edges. */
 function selection(rng: Random): { source: string; anchor: number; head: number } {
   const picked = Array.from({ length: 3 + rng.int(5) }, () => rng.pick(BLOCKS));
-  // Lists side by side are left out: emptying one joins the lists around it, a separate fault that Backspace has too.
-  const apart = picked.filter((block, i) => !(/^<[uo]l>/.test(block) && /^<[uo]l>/.test(picked[i - 1] ?? "")));
-  const source = `<body>\n${apart.join("\n")}\n</body>`;
+  const source = `<body>\n${picked.join("\n")}\n</body>`;
   const edges = topBlocks(source).flatMap((b) => [b.from, b.to]);
   const end = () => (rng.next() < 0.8 ? rng.pick(edges) : "<body>".length + rng.int(source.length - "<body></body>".length));
   return { source, anchor: end(), head: end() };
 }
 
-describe("Enter over random selections", () => {
-  it("changes no byte of a block the selection does not touch", () => {
+const isList = (block: Node): boolean => /^[uo]l$/.test(block.name);
+
+describe("Enter and a letter over random selections", () => {
+  it.each([["Enter"], ["x"]])("%s changes no byte of a block the selection does not touch, and one undo puts all back", (key) => {
     const rng = random(BASE_SEED);
     let between = 0;
+    let beside = 0;
     for (let trial = 0; trial < 600; trial++) {
       const { source, anchor, head } = selection(rng);
       const [from, to] = anchor < head ? [anchor, head] : [head, anchor];
-      if (from === to) continue;
       const blocks = topBlocks(source);
+      // A selection inside a table is a caret in one of its cells.
+      if (from === to || blocks.some((b) => b.name === "table" && b.from < from && to < b.to)) continue;
       // The layout between blocks may change; the untouched blocks may not.
       const low = blocks.findLast((b) => b.to <= from)?.to ?? "<body>".length;
       const high = blocks.find((b) => b.from >= to)?.from ?? source.lastIndexOf("</body>");
       if (blocks.some((b) => b.from === from) && blocks.some((b) => b.to === to)) between++;
+      if (blocks.some((b, i) => isList(b) && b.from >= low && b.to <= high && [blocks[i - 1], blocks[i + 1]].some((n) => n && isList(n)))) beside++;
       const editor = mount(source, { extensions: [history()] });
       editor.view.dispatch({ selection: { anchor, head } });
-      press(editor, "Enter");
+      if (key === "Enter") press(editor, key);
+      else typeChar(editor, key);
       const after = editor.getDoc();
       const told = `trial ${trial}, ${anchor}-${head}: ${JSON.stringify(source)} became ${JSON.stringify(after)}`;
       expect(() => strictParse(after), told).not.toThrow();
       expect(after.slice(0, low), told).toBe(source.slice(0, low));
-      expect(after.slice(after.length - (source.length - high)), told).toBe(source.slice(high));
+      const changed = after.length - (source.length - high);
+      expect(after.slice(changed), told).toBe(source.slice(high));
+      expect(after.slice(low, changed).split("x").length, told).toBe(key === "x" ? 2 : 1);
       undo(editor.view);
-      expect(editor.getDoc(), told).toBe(source);
+      const back = editor.view.state.selection.main;
+      expect([editor.getDoc(), back.anchor, back.head], told).toEqual([source, anchor, head]);
+      redo(editor.view);
+      const again = editor.view.state.selection.main;
+      expect([editor.getDoc(), again.from <= again.to], told).toEqual([after, true]);
       editor.destroy();
       document.body.textContent = "";
     }
     expect(between, "too few selections ran from the start of a block to the end of one").toBeGreaterThan(100);
+    expect(beside, "too few selections touched a list with another beside it").toBeGreaterThan(30);
   });
 });
 
