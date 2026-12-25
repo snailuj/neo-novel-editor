@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { StoreError } from '../types.ts';
+import { noteBeside } from './notes.ts';
 
 // Library paths on the wire and in sync state: relative, forward slashes, NFC (the server's rules).
 // What lives only on this device never travels: the sync state itself, the old local git repo,
@@ -29,7 +30,10 @@ function serves(folders: readonly string[], p: string): boolean {
   return folders.some((f) => (f.endsWith('*/') ? top.startsWith(f.slice(0, -2)) : f === top));
 }
 
-/** Whether `p` travels: it is a library path, no device-only one, and in the server's list when there is one. */
+/**
+ * Whether `p` travels: it is a library path, no device-only one, and in the server's list when there
+ * is one. What is kept for a note goes only when the note does, since a comment quotes its page.
+ */
 export function isSynced(p: string, folders?: readonly string[]): boolean {
   if (p === '' || p.includes('\\') || p.includes('\0') || p.includes(':')) return false;
   const parts = p.split('/');
@@ -37,7 +41,7 @@ export function isSynced(p: string, folders?: readonly string[]): boolean {
   if (DEVICE_ONLY_TOP.has(parts[0].toLowerCase())) return false;
   const name = parts[parts.length - 1];
   return !(name.endsWith('.tmp') || name.endsWith('.icloud') || name.endsWith('.json.bak') || name === '.DS_Store')
-    && (folders === undefined || serves(folders, p));
+    && (folders === undefined || (serves(folders, p) && serves(folders, noteBeside(p) ?? p)));
 }
 
 /** The file in the local copy for a synced path. A path that is not synced is refused, so a server can never name a file outside the copy. */

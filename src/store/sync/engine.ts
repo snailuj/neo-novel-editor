@@ -6,7 +6,7 @@ import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
-import { besideNote, isNote, secondName, titleKey } from './notes.ts';
+import { besideNote, isNote, noteBeside, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, readFolders, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type ChangesPage, type PutResult, type Refused, type Remote } from './remote.ts';
@@ -149,6 +149,10 @@ export interface Sync {
    * (another device's words are in it), gives the server the bytes the op left here, so it can merge what was written on them.
    */
   lend(r: Remote, touched: Touched, version: string): Promise<void>;
+  /** Whether `p` waits because the server does not list it. */
+  offList(p: string): boolean;
+  /** Asks the server for its list now. */
+  askList(r: Remote): Promise<void>;
   /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. */
   setOnMoved(fn: ((moved: Moved, from: string, to: string) => void) | null): void;
   /** Drops the kept bytes of every version not named here, but for those of an op this has not been told of yet. */
@@ -419,7 +423,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
   function stays(p: string): void {
-    const [top] = p.split('/');
+    const [top] = (noteBeside(p) ?? p).split('/');
     if (told.has(top)) return;
     told.add(top);
     trace('sync scan', `${top} is not in the server's list, so nothing in it is sent or fetched`);
@@ -508,7 +512,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function unsentBytes(): Map<string, Ahead & { bytes: Buffer }> {
     const out = new Map<string, Ahead & { bytes: Buffer }>();
     let size = 0;
-    for (const [p, e] of journal.pending()) {
+    for (const [p, e] of sendable()) {
       if (e.op !== 'put' || e.id <= (held.get(p) ?? 0)) continue;
       let bytes: Buffer;
       try { bytes = fs.readFileSync(localPath(root, p)); } catch { continue; }
@@ -1119,7 +1123,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     try { local = fs.readFileSync(localPath(root, p)); } catch { return; }
     for (const id of mergeList(baseOf(p), got.bytes, local, sent)?.doubted ?? []) {
       const chapter = chapterPath(p, id);
-      const theirs = isSynced(chapter) ? await r.get(chapter) : null;
+      const theirs = travels(chapter) ? await r.get(chapter) : null;
       if (theirs) await lock(() => keepServers(chapter, theirs, 'taken off the list here'));
     }
   }
@@ -1256,7 +1260,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   async function pullNow(r: Remote): Promise<void> {
     // a chapter's delete waits here until its book's list is in, below
-    const again = [...(state.retry ?? [])];
+    const again = (state.retry ?? []).filter(travels);
     refusedInARow = 0;
     const gone = new Set<string>();
     for (const p of again) {
@@ -1486,6 +1490,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       log('sync ops', `${p}: the server would not take the copy the newer words were written on (${out.status} ${out.code})`);
       fs.rmSync(aheadFile(made), { force: true });
     },
+    offList: (p) => { open(); return isSynced(p) && !travels(p); },
+    askList: (r) => { open(); return learn(r); },
     setOnMoved(fn) { onMoved = fn; },
     keepAhead(versions) {
       const keep = new Set(versions);

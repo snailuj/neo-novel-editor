@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createOpsQueue } from '../../../src/store/sync/ops.ts';
+import { SyncOffline, type OpResult, type Remote } from '../../../src/store/sync/remote.ts';
+import { startServer, tempHoard } from '../server/support.ts';
+import { faulty, lister, type Faulty } from './sync-support.ts';
+
+// The librarian's ops under a changing list of folders. An op is about a page, and while that page
+// is off the list the server takes it for one that is not there. So the op does not go: what it
+// wrote stands here, in files that wait for their name as any file does, and it holds nothing up.
+
+interface Cleanup { after(fn: () => void | Promise<void>): void }
+// a server lists the app's own folder whatever it was told to serve
+const NO_LORE = ['.neo/', 'book-*/', 'inbox/'];
+const ALL = [...NO_LORE, 'lore/'];
+const A = 'lore/a.html';
+const B = 'inbox/b.html';
+const marksOf = (p: string) => `.neo/marks/${p}.json`;
+
+/** Where the ops below run: on the server or on a device's copy. */
+interface Place { read(p: string): Promise<string | null>; write(p: string, text: string): Promise<void>; remove(p: string): Promise<void>; id(): string }
+interface Request { page?: string; id?: string; path?: string; links?: string[]; before?: string; after?: string; text?: string }
+
+/** The app's ops in short: an edit of a page, a comment on one, and a rename that takes the comments along and changes the links in the pages `links` names. */
+async function runOp(at: Place, channel: string, q: Request): Promise<unknown> {
+  if (channel === 'git.credit') return null;
+  const page = (q.page ?? q.id)!;
+  const text = await at.read(page);
+  if (text === null) return { ok: false, reason: 'missing' };
+  if (channel === 'pages.edit') {
+    if (text !== q.before) return { ok: false, reason: 'stale' };
+    await at.write(page, q.after!);
+    return { ok: true };
+  }
+  if (channel === 'marks.add') {
+    const id = at.id();
+    await at.write(marksOf(page), JSON.stringify([...JSON.parse(await at.read(marksOf(page)) ?? '[]'), { id, text: q.text }]));
+    return { id };
+  }
+  for (const [from, to] of [[page, q.path!], [marksOf(page), marksOf(q.path!)]]) {
+    const moved = await at.read(from);
+    if (moved !== null) { await at.write(to, moved); await at.remove(from); }
+  }
+  for (const p of q.links ?? []) { const linking = await at.read(p); if (linking !== null) await at.write(p, linking.replaceAll(page, q.path!)); }
+  return { id: q.path };
+}
+
+interface OpsDevice extends Faulty {
+  online: boolean;
+  call(channel: string, q: Request): Promise<unknown>;
+  queued(): number;
+  /** Runs before each op goes, and can lose it. */
+  onOp: ((channel: string) => void) | null;
+}
+
+async function setup(t: Cleanup, folders: unknown = ALL) {
+  const { client } = await startServer(t, tempHoard(t));
+  const server = lister(client.url, folders);
+  let n = 0;
+  const etag = async (p: string) => (await client.get(p)).headers.etag;
+  const there: Place = {
+    async read(p) { const got = await client.get(p); return got.status === 200 ? got.body.toString('utf8') : null; },
+    async write(p, text) { const old = await etag(p); assert.ok((await client.put(p, text, old ? { 'If-Match': String(old) } : { 'If-None-Match': '*' })).status < 300); },
+    async remove(p) { assert.ok((await client.del(p, String(await etag(p)).replace(/"/g, ''))).status < 300); },
+    id: () => { n += 1; return `srv-${n}`; },
+  };
+  const answered = new Map<string, OpResult>();
+  const ran: string[] = [];
+  // a page outside the list is, to an op there, a page that is not there
+  const asServed: Place = { ...there, read: async (p) => (server.serves(p) ? there.read(p) : null) };
+  server.runs = async (channel, payload, key) => {
+    const seen = answered.get(key!);
+    if (seen) return seen;
+    ran.push(`${channel} ${(payload as Request).page ?? (payload as Request).id}`);
+    const out: OpResult = { ok: true, result: await runOp(asServed, channel, payload as Request), seq: 0 };
+    answered.set(key!, out);
+    return out;
+  };
+
+  const make = (name: string, clock: { at: number } = { at: Date.now() }): OpsDevice => {
+    const real = server.remote(name);
+    const box = { online: true, onOp: null as OpsDevice['onOp'] };
+    const gate = <X extends unknown[], R>(fn: (...x: X) => Promise<R>) => async (...x: X): Promise<R> => { if (!box.online) throw new SyncOffline('no server', { refused: true }); return fn(...x); };
+    const remote: Remote = {
+      url: real.url, state: gate(real.state), changes: gate(real.changes), get: gate(real.get), put: gate(real.put), remove: gate(real.remove),
+      op: gate(async (channel, payload, key) => { box.onOp?.(channel); return real.op(channel, payload, key); }),
+    };
+    const base = faulty(t, client.url, { remote });
+    const at = (p: string) => path.join(base.root, ...p.split('/'));
+    const here: Place = {
+      read: async (p) => base.read(p),
+      async write(p, text) { fs.mkdirSync(path.dirname(at(p)), { recursive: true }); fs.writeFileSync(at(p), text); },
+      remove: async (p) => fs.rmSync(at(p)),
+      id: () => { n += 1; return `${name}-${n}`; },
+    };
+    const open = () => {
+      const made = createOpsQueue({ root: base.root, sync: base.sync, remote: () => remote, log: (s, x) => base.logs.push(`${s}: ${String(x)}`), channels: new Set(['pages.edit', 'marks.add', 'pages.rename']), now: () => clock.at });
+      base.sync.setAfterPush((r) => made.flush(r));
+      return made;
+    };
+    let ops = open();
+    const crash = base.crash.bind(base);
+    base.crash = () => { crash(); ops = open(); };
+    return Object.defineProperties(base, {
+      online: { get: () => box.online, set: (on: boolean) => { box.online = on; } },
+      onOp: { get: () => box.onOp, set: (fn: OpsDevice['onOp']) => { box.onOp = fn; } },
+      call: { value: (channel: string, q: Request) => ops.call(channel, q, (p) => runOp(here, channel, p as Request)) },
+      queued: { value: () => ops.pending() },
+    }) as OpsDevice;
+  };
+  return { server, client, there, ran, make };
+}
+const ticks = async (n: number, ...ds: Faulty[]) => { for (let i = 0; i < n; i += 1) for (const d of ds) await d.sync.tick(); };
+const edit = (page: string, before: string, after: string) => ({ page, before, after, as: 'librarian' });
+const texts = (marks: string | null) => (JSON.parse(marks ?? '[]') as { text: string }[]).map((m) => m.text);
+const about = (asked: string[], name: string) => asked.filter((r) => r.includes(name));
+const calm = (d: OpsDevice) => assert.deepEqual([d.sync.pending(), d.queued(), d.clashes(), d.sync.status().online], [[], 0, [], true]);
+
+// Rule: an op is not sent while its page is off the list, nor is anything it wrote for that page; the rest of the queue goes on.
+test('ops queued offline on a page that then comes off the list stay here, hold up no other, and their words go up when the name returns', async (t) => {
+  for (const crash of [false, true]) {
+    const { server, there, ran, make } = await setup(t);
+    const [a, b] = [make('a'), make('b')];
+    await a.write(A, 'one'); await a.write(B, 'b'); await ticks(2, a, b);
+    a.online = false; await a.sync.tick();
+    await a.call('pages.edit', edit(A, 'one', 'one and the librarian'));
+    await a.call('marks.add', { page: A, text: 'a comment' });
+    await a.call('marks.add', { page: B, text: 'another' });
+    assert.equal(a.queued(), 3);
+    await server.restart(NO_LORE); a.online = true; server.asked.length = 0;
+    if (crash) { a.sync.saveIndex(); a.crash(); }
+    await ticks(2, a, b);
+    assert.deepEqual([ran, about(server.asked, A)], [[`marks.add ${B}`], []]);
+    assert.deepEqual([a.read(A), texts(a.read(marksOf(A))), texts(await there.read(marksOf(B)))], ['one and the librarian', ['a comment'], ['another']]);
+    calm(a);
+    await a.write(B, 'b, typed on'); await ticks(1, a);
+    assert.equal(await there.read(B), 'b, typed on');
+
+    await server.restart(ALL); await ticks(3, a, b);
+    assert.deepEqual([await there.read(A), texts(await there.read(marksOf(A)))], ['one and the librarian', ['a comment']]);
+    assert.deepEqual(ran, [`marks.add ${B}`, `git.credit ${A}`], 'its lines are the librarian\'s still');
+    assert.deepEqual(b.files(), a.files());
+    calm(a); calm(b);
+  }
+});
+
+test('an op made while its page is off the list runs here only, online or not, whether or not this device knew it was off', async (t) => {
+  for (const how of ['known', 'offline', 'not known'] as const) {
+    const { server, there, ran, make } = await setup(t);
+    const a = make('a');
+    await a.write(A, 'one'); await ticks(1, a);
+    await server.restart(NO_LORE);
+    if (how !== 'not known') await ticks(1, a);
+    if (how === 'offline') { a.online = false; await a.sync.tick(); }
+    server.asked.length = 0;
+    assert.deepEqual(await a.call('pages.edit', edit(A, 'one', 'two')), { ok: true }, how);
+    assert.ok((await a.call('marks.add', { page: A, text: 'a comment' }) as { id: string }).id.startsWith('a-'), how);
+    a.online = true; await ticks(2, a);
+    if (how !== 'not known') assert.deepEqual(about(server.asked, A), [], how);
+    assert.deepEqual([a.read(A), await there.read(A), ran.filter((r) => !r.startsWith('pages.edit'))], ['two', 'one', []], how);
+    calm(a);
+    await server.restart(ALL); await ticks(3, a);
+    assert.deepEqual([await there.read(A), texts(await there.read(marksOf(A)))], ['two', ['a comment']], how);
+    calm(a);
+  }
+});
+
+test('a server that starts again with another list at any point of a tick loses no queued op\'s words and keeps none of them aside', async (t) => {
+  for (let after = 0; after < 12; after += 1) {
+    const { server, there, make } = await setup(t);
+    const a = make('a');
+    await a.write(A, 'one'); await a.write(B, 'b'); await ticks(1, a);
+    a.online = false; await a.sync.tick();
+    await a.call('pages.edit', edit(A, 'one', 'two')); await a.call('marks.add', { page: A, text: 'a comment' }); await a.call('marks.add', { page: B, text: 'another' });
+    a.online = true;
+    server.restartAfter(after, NO_LORE); await ticks(4, a);
+    assert.deepEqual([a.read(A), texts(a.read(marksOf(A))), texts(await there.read(marksOf(B)))], ['two', ['a comment'], ['another']], `after ${after}`);
+    calm(a);
+    await server.restart(ALL); await ticks(3, a);
+    assert.deepEqual([await there.read(A), texts(await there.read(marksOf(A)))], ['two', ['a comment']], `after ${after}`);
+    assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
+  }
+});
+
+// Rule: an op that ended on the server, with files not here yet when their name goes, does not keep the queue waiting.
+test('an op done on the server whose page comes off before its files are here leaves the queue, and stands once when the name returns', async (t) => {
+  const { server, there, ran, make } = await setup(t);
+  const a = make('a');
+  await a.write(A, 'one'); await ticks(1, a);
+  a.online = false; await a.sync.tick();
+  await a.call('pages.edit', edit(A, 'one', 'two')); await a.call('marks.add', { page: A, text: 'a comment' });
+  a.online = true;
+  a.onOp = (c) => { if (c === 'marks.add') a.faults.push({ kind: 'drop', call: 'get', times: 9 }); };
+  await ticks(1, a);
+  assert.deepEqual([ran.length, a.queued() > 0], [2, true], 'both ran there, and a file is still to come');
+  a.faults.length = 0;
+  await server.restart(NO_LORE); await ticks(2, a);
+  assert.equal(a.queued(), 0);
+  await server.restart(ALL); await ticks(3, a);
+  assert.deepEqual([a.read(A), await there.read(A), texts(a.read(marksOf(A))), texts(await there.read(marksOf(A)))], ['two', 'two', ['a comment'], ['a comment']]);
+  assert.deepEqual([a.sync.pending(), a.queued(), ran.length], [[], 0, 2]);
+});
+
+// Rule: a rename that crosses the edge of the list is no op; the server hears of the part it lists, as files.
+test('a rename queued offline across the edge of the list is not sent as an op, and no word is lost either way', async (t) => {
+  const [inside, off] = ['inbox/a.html', 'lore/a.html'];
+  for (const [from, to] of [[inside, off], [off, inside]]) {
+    const { server, there, ran, make } = await setup(t);
+    const [a, b] = [make('a'), make('b')];
+    await a.write(from, 'words'); await a.write(B, `see ${from}`); await ticks(2, a, b);
+    await a.call('marks.add', { page: from, text: 'a comment' });
+    a.online = false; await a.sync.tick();
+    await a.call('pages.rename', { id: from, path: to, links: [B] });
+    assert.equal(a.queued(), 1);
+    await server.restart(NO_LORE); a.online = true; ran.length = 0; server.asked.length = 0;
+    await ticks(2, a, b);
+    assert.deepEqual([ran, about(server.asked, 'lore/')], [[], []]);
+    assert.deepEqual([a.read(to), a.read(from), await there.read(B), b.read(B)], ['words', null, `see ${to}`, `see ${to}`]);
+    calm(a);
+    await server.restart(ALL); await ticks(3, a, b);
+    assert.deepEqual([await there.read(to), await there.read(from), texts(await there.read(marksOf(to))), await there.read(marksOf(from))], ['words', null, ['a comment'], null], `${from} to ${to}`);
+    assert.deepEqual(b.files(), a.files());
+    calm(a); calm(b);
+  }
+});
+
+test('a rename of a listed page goes as an op, though a page that links to it, with words of its own, is off the list', async (t) => {
+  const { server, there, ran, make } = await setup(t);
+  const a = make('a');
+  await a.write(B, '<p>b</p>'); await a.write(A, `see ${B}`); await ticks(1, a);
+  a.online = false; await a.sync.tick();
+  await a.write(A, `see ${B}, typed`);
+  await a.call('pages.rename', { id: B, path: 'inbox/c.html', links: [A] });
+  await server.restart(NO_LORE); a.online = true; server.asked.length = 0; await ticks(2, a);
+  assert.deepEqual([ran, about(server.asked, A)], [[`pages.rename ${B}`], []]);
+  assert.deepEqual([await there.read('inbox/c.html'), a.read(A)], ['<p>b</p>', 'see inbox/c.html, typed']);
+  calm(a);
+  await server.restart(ALL); await ticks(3, a);
+  assert.deepEqual([await there.read(A), a.read(A)], ['see inbox/c.html, typed', 'see inbox/c.html, typed']);
+  calm(a);
+});
+
+// Rule: what is kept for a page, its comments above all, quotes it, so it travels only when the page does.
+test('the comments on a page off the list stay on both sides, though the server lists the folder they are kept in', async (t) => {
+  const { server, there, make } = await setup(t);
+  const [a, b] = [make('a'), make('b')];
+  await a.write(A, 'one'); await a.call('marks.add', { page: A, text: 'first' }); await ticks(2, a, b);
+  await server.restart(NO_LORE); await ticks(1, a, b);
+  await a.write(marksOf(A), JSON.stringify([{ id: 'x', text: 'mine' }])); await a.write(`.neo/pages/${A}.json`, '{}'); await a.write('.neo/else.json', '{}');
+  await b.remove(marksOf(A));
+  await ticks(2, a, b);
+  assert.deepEqual([texts(await there.read(marksOf(A))), await there.read(`.neo/pages/${A}.json`), b.read('.neo/else.json')], [['first'], null, '{}']);
+  assert.deepEqual(about(server.asked, '.neo/pages'), []);
+  assert.doesNotMatch(fs.readFileSync(path.join(a.root, '.neo-sync', 'sync.log'), 'utf8'), /sync scan: \.neo /);
+  calm(a); calm(b);
+  await server.restart(ALL); await ticks(3, a, b);
+  assert.deepEqual([texts(await there.read(marksOf(A))), texts(b.read(marksOf(A))), await there.read(`.neo/pages/${A}.json`)], [['mine'], ['mine'], '{}']);
+});
+
+// Rule: a librarian edit that waits with its page is credited however long that takes.
+test('a librarian edit on a page off the list for longer than a week is still credited, and not used up by a server that has just taken the name off', async (t) => {
+  const { server, there, ran, make } = await setup(t);
+  const clock = { at: Date.now() };
+  const a = make('a', clock);
+  await a.write(A, 'one'); await ticks(1, a);
+  await server.restart(NO_LORE); await ticks(1, a);
+  await a.call('pages.edit', edit(A, 'one', 'two'));
+  clock.at += 30 * 24 * 3600_000;
+  a.online = false; await a.sync.tick();
+  await a.call('marks.add', { page: B, text: 'none' }); await a.call('pages.edit', edit(B, 'x', 'y'));
+  await a.write(B, 'b'); a.online = true; await ticks(1, a);
+  await a.call('marks.add', { page: B, text: 'compacts the queue' });
+  a.online = false; await a.sync.tick(); await a.call('marks.add', { page: B, text: 'again' }); a.online = true; await ticks(2, a);
+  a.crash();
+  // on the list, and off again right before the server is told
+  await server.restart(ALL);
+  a.onOp = (c) => { if (c === 'git.credit') { a.onOp = null; server.restartAfter(0, NO_LORE); } };
+  await ticks(2, a);
+  assert.deepEqual([await there.read(A), about(ran, 'git.credit')], ['one', []]);
+  await server.restart(ALL); await ticks(2, a);
+  assert.deepEqual([await there.read(A), about(ran, 'git.credit')], ['two', [`git.credit ${A}`]]);
+});
+
+// Rule: a book's list waits for its new chapters, and both wait while the book is off the list.
+test('a book whose folder is off the list keeps its list and its new chapter here, and sends the chapter first when the name returns', async (t) => {
+  const [list, c1, c2] = ['book-a/book.json', 'book-a/chapters/c1.html', 'book-a/chapters/c2.html'];
+  const book = (...ids: string[]) => JSON.stringify({ id: 'book-a', title: 'A', chapterOrder: ids });
+  const { server, there, make } = await setup(t);
+  const [a, b] = [make('a'), make('b')];
+  await a.write(c1, '<p>c1</p>'); await a.write(list, book('c1')); await ticks(2, a, b);
+  a.online = false; await a.sync.tick();
+  await a.write(list, book('c1', 'c2')); await a.write(c2, '<p>c2</p>');
+  await server.restart(['inbox/']); a.online = true; server.asked.length = 0;
+  await a.write(B, 'b'); await ticks(4, a, b);
+  assert.deepEqual([about(server.asked, 'book-a'), await there.read(B), await there.read(list)], [[], 'b', book('c1')]);
+  assert.deepEqual([a.read(list), a.read(c2), b.read(c1)], [book('c1', 'c2'), '<p>c2</p>', '<p>c1</p>']);
+  calm(a); calm(b);
+  // the chapter fails to go the first time: its list waits for it
+  await server.restart(ALL); a.faults.push({ kind: 'drop', call: 'put', path: c2 }); server.asked.length = 0;
+  await a.sync.push();
+  assert.deepEqual(server.asked.filter((r) => r.startsWith('PUT')), []);
+  await ticks(3, a, b);
+  assert.deepEqual(server.asked.filter((r) => r.startsWith('PUT')), [`PUT ${c2}`, `PUT ${list}`]);
+  assert.deepEqual(b.files(), a.files());
+  calm(a); calm(b);
+});
+
+// Rule: a note made here while its folder is off the list is a new note when the name returns, whatever took its name.
+test('a note made offline in a folder off the list, its name taken on the server meanwhile, is kept beside that one with its comments', async (t) => {
+  const { server, there, make } = await setup(t);
+  const a = make('a');
+  await a.write('lore/x.html', 'x'); await ticks(1, a);
+  await server.restart(NO_LORE); await ticks(1, a);
+  a.online = false; await a.sync.tick();
+  await a.write(A, 'my note'); await a.call('marks.add', { page: A, text: 'my comment' });
+  await there.write(A, 'their note'); await there.write(marksOf(A), JSON.stringify([{ id: 's', text: 'their comment' }]));
+  a.online = true; await ticks(2, a);
+  assert.deepEqual([a.read(A), texts(a.read(marksOf(A)))], ['my note', ['my comment']]);
+  calm(a);
+  await server.restart(ALL); await ticks(4, a);
+  const second = 'lore/a (2).html';
+  assert.deepEqual([await there.read(A), await there.read(second), a.read(A), a.read(second)], ['their note', 'my note', 'their note', 'my note']);
+  assert.deepEqual([texts(await there.read(marksOf(A))), texts(await there.read(marksOf(second)))], [['their comment'], ['my comment']]);
+  assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
+});

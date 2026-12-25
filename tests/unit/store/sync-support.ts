@@ -96,6 +96,8 @@ export interface Lister {
   /** Every request about one file, as `PUT lore/a.html`, and those of them it turned away. */
   asked: string[];
   refused: string[];
+  /** Runs an op on a page it lists; without it the op is one this server does not have. */
+  runs?: Remote['op'];
   /** Whether the list as it is now holds a path. */
   serves(p: string): boolean;
 }
@@ -120,7 +122,7 @@ export function lister(url: string, first?: unknown): Lister {
     if (!serves(p)) refused.push(`${method} ${p}`);
   };
   const notServed = { ok: false as const, status: 403, code: 'not_served' };
-  return {
+  const it: Lister = {
     asked, refused, serves, restart,
     restartAfter(left, next) { due = { left, folders: next }; },
     remote: () => ({
@@ -139,8 +141,11 @@ export function lister(url: string, first?: unknown): Lister {
         const { page, id } = payload as { page?: string; id?: string };
         const p = page ?? id ?? '';
         await arrive('OP', p);
-        return serves(p) ? real.op(channel, payload, key) : { ok: false, status: 409, code: 'refused', reason: 'missing', message: `${p} is not a page: the server does not serve it` };
+        if (serves(p)) return (it.runs ?? real.op)(channel, payload, key);
+        if (channel === 'git.credit') return { ...notServed, message: `not served: ${p}` };
+        return { ok: false, status: 409, code: 'refused', reason: 'missing', message: `${p} is not a page: the server does not serve it` };
       },
     }),
   };
+  return it;
 }

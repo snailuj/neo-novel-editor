@@ -37,6 +37,10 @@ test('isSynced follows the server\'s list as the server does: names at the top, 
   for (const p of ['private/a.html', 'lore', 'lore/', 'Lore/a.html', 'lore2/a.html', 'xlore/a.html', 'private/lore/a.html', 'index.html', 'INDEX.html/a', 'library.json.x', 'book-a', 'Book-a/x', 'mybook-a/x', '_meta/LOG.md', 'stray.html']) assert.ok(!isSynced(p, list), p);
   for (const p of ['lore/a.tmp', 'lore/../private/a.html', 'lore//a.html', 'book-a/book.json.bak']) assert.ok(!isSynced(p, list), p);
   assert.ok(!isSynced('Backups/x.zip', ['Backups/']), 'a list cannot send what is only this device\'s');
+  // a note's comments, and what the app keeps for it, go with the note
+  for (const p of ['.neo/marks/lore/a.html.json', '.neo/pages/lore/deep/a.html.json', '.neo/pages/renames.json', '.neo/book-a/chapters/c1.json']) assert.ok(isSynced(p, list), p);
+  for (const p of ['.neo/marks/wiki/a.html.json', '.neo/pages/writing/deep/a.html.json']) assert.deepEqual([isSynced(p, list), isSynced(p)], [false, true], p);
+  assert.ok(!isSynced('.neo/marks/lore/a.html.json', ['lore/']), 'and only where the server takes them');
 });
 
 test('no list is no list, and one that cannot be read is an error, never everything', () => {

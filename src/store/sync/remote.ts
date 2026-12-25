@@ -152,7 +152,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       });
       if (!ok(res)) {
         const out = await refused(res);
-        const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
+        const verdict = out.code !== 'unknown' && out.message !== undefined && (out.code === 'not_served' || !ABOUT_THE_REQUEST.has(res.status));
         if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`, { status: res.status });
         return out;
       }
