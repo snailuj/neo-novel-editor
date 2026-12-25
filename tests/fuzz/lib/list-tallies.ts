@@ -35,6 +35,8 @@ const KINDS = [
   'freeStretches', 'freeRefusals', 'freeHeld', 'freeFaults', 'windowAdds', 'windowMoves', 'windowTitles',
   // of those: a thing done while a call is on its way, one call that fails time after time, a pull with no send, and a long break with the app open
   'freeMeanwhile', 'freeRepeats', 'freePulls', 'freeBreaks', 'freeThirds',
+  // a chapter in a list whose file does not come for ten minutes, so that it is blank and open; of those, a file that came after that, and one that was lost for good
+  'filesNeverCame', 'filesCameLate', 'filesLost',
 ] as const;
 
 export type ListTallies = Record<(typeof KINDS)[number], number>;

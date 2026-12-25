@@ -3,6 +3,7 @@
 // by nobody's doing, and a passage that stands there more often than the devices put it there.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { LATEST } from './lib/actions.ts';
 import { chapterPath } from './lib/books.ts';
 import { lockFile } from './lib/device-disk.ts';
 import { note, wordsIn } from './lib/oracle.ts';
@@ -230,6 +231,7 @@ test('a passage that a redo by A alone put in Darlings is on no page: one that h
 });
 
 // the merge leaves an entry of each device for one passage: a redo beside the other's entry, and an undo whose page the disk refused
+// played as before the latest kinds of step came, by which each was found
 for (const seed of [420012, 420120, 420398]) {
-  test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed); assert.deepEqual(violations, []); });
+  test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed, { without: LATEST }); assert.deepEqual(violations, []); });
 }

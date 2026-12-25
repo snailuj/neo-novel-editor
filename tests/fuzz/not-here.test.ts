@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { LATEST } from './lib/actions.ts';
 import { chapterPath } from './lib/books.ts';
 import { functionSource } from './lib/model-guard.ts';
 import { clean, played, type Script } from './lib/play.ts';
@@ -261,6 +262,7 @@ test('Stuck-Not-Here: a chapter with no file to come stays closed after ten minu
 
 // was Hidden-Words: a chapter shown blank before its file came was typed in or taken out
 // 700094 no longer goes that way when the store calls such a chapter blank: its window opens without the file, and is closed before the store is asked
+// played as before the latest kinds of step came, by which each was found
 for (const seed of [700094, 700423, 700474]) {
-  test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed); assert.deepEqual(violations, []); });
+  test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed, { without: LATEST }); assert.deepEqual(violations, []); });
 }

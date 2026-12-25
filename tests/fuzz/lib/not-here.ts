@@ -16,17 +16,19 @@ export function awaited(run: Run, books: readonly string[]): Set<string> {
 
 const lateIn = (w: Win): string[] => [...w.late].filter((id) => isLate(w, id));
 
+const windowsOf = (run: Run, of: readonly Device[]): Win[] => [...run.windows.values()].filter(({ d }) => of.includes(d));
+
 /** The app looks at the disk twice a minute: so does each window that still has such a chapter. True when one did. */
-export async function looksForLate(run: Run): Promise<boolean> {
-  const waiting = [...run.windows.values()].filter((w) => lateIn(w).length > 0);
+export async function looksForLate(run: Run, of: readonly Device[] = run.world.all): Promise<boolean> {
+  const waiting = windowsOf(run, of).filter((w) => lateIn(w).length > 0);
   for (const w of waiting) await look(w);
   return waiting.length > 0;
 }
 
 /** The chapters still closed after that, though the file is on this disk, or though `waited` names them and the ten minutes are over. Each is told of once. */
-export function stuckNotHere(run: Run, waited: ReadonlySet<string>): string[] {
+export function stuckNotHere(run: Run, waited: ReadonlySet<string>, of: readonly Device[] = run.world.all): string[] {
   const step = run.steps.length;
-  return [...run.windows.values()].flatMap((w) => lateIn(w).flatMap((id) => {
+  return windowsOf(run, of).flatMap((w) => lateIn(w).flatMap((id) => {
     const [p, here] = [pathOf(w, id), has(w.d, pathOf(w, id))];
     const key = `${w.d.name} ${p}`;
     if (run.found.stuck.has(key) || (!here && !waited.has(key))) return [];
