@@ -50,6 +50,8 @@ test('a file outside the list is traced once, however many ticks and edits follo
   await ticks(1, a);
   await a.write('private/diary.html', 'one');
   for (let i = 0; i < 3; i += 1) { await a.write('private/diary.html', `edit ${i}`); await ticks(1, a); }
+  // as the store writes: one file named, not the whole copy
+  await a.sync.write(['private/diary.html'], () => fs.writeFileSync(path.join(a.root, 'private', 'diary.html'), 'by the store'));
   await a.remove('private/diary.html'); await ticks(1, a);
   assert.equal(traced(a).split('\n').filter((l) => /private/.test(l)).length, 1, traced(a));
   assert.deepEqual(outside(server, 'private'), []);
@@ -269,19 +271,33 @@ test('a server that begins to list, and one that stops, take nothing away', asyn
   calm(a, b);
 });
 
+test('a change the server names outside its own list touches nothing here', async (t) => {
+  const { a, server } = await setup(t);
+  await a.write('private/x.html', 'x'); await a.write('private/y.html', 'y'); await ticks(1, a);
+  await server.restart(LORE); await ticks(1, a);
+  const real = server.remote('a');
+  a.sync.setRemote({ ...real, changes: async (since) => { const page = await real.changes(since); return { ...page, seq: page.seq + 1, changes: [{ path: 'private/x.html', version: null }, { path: 'private/y.html', version: 'other' }] }; } });
+  server.asked.length = 0;
+  await ticks(2, a);
+  assert.deepEqual([a.files(), server.asked], [{ 'private/x.html': 'x', 'private/y.html': 'y' }, []]);
+  calm(a);
+});
+
 // Rule: list work (lists.ts) is sync's own writing, so it keeps to the list too.
 test('a book folder outside the list has no chapter put in its list', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
   let clock = Date.now();
   const server = lister(client.url);
   const a = faulty(t, client.url, { remote: server.remote('a'), now: () => clock });
-  const list = JSON.stringify({ id: 'x', chapterOrder: ['c1'] });
-  await a.write('tales/book.json', list); await a.write('tales/chapters/c1.html', '1'); await a.write('tales/chapters/c2.html', '2');
+  const list = JSON.stringify({ id: 'x', chapterOrder: ['c1', 'c9'] });
+  assert.equal((await client.put('tales/book.json', list, { 'If-None-Match': '*' })).status, 200); await a.write('tales/chapters/c1.html', '1'); await a.write('tales/chapters/c2.html', '2');
   await ticks(1, a);
-  await server.restart(LORE);
+  assert.equal(await a.sync.onItsWay('tales/chapters/c9.html'), true, 'another device named it');
+  await server.restart(LORE); await ticks(1, a);
+  assert.equal(await a.sync.onItsWay('tales/chapters/c9.html'), false, 'nothing of this folder comes now');
   for (let i = 0; i < 3; i += 1) { clock += 11 * 60_000; await ticks(1, a); }
   assert.equal(a.read('tales/book.json'), list);
   await server.restart(undefined);
   for (let i = 0; i < 3; i += 1) { clock += 11 * 60_000; await ticks(1, a); }
-  assert.deepEqual(JSON.parse(a.read('tales/book.json')!).chapterOrder, ['c1', 'c2'], 'and has once it is served');
+  assert.deepEqual(JSON.parse(a.read('tales/book.json')!).chapterOrder, ['c1', 'c9', 'c2'], 'and has once it is served');
 });

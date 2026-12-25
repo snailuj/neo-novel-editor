@@ -236,9 +236,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function relist(folders: string[] | undefined): void {
     const before = state.folders;
     state.folders = folders;
-    state.epoch = null; // the seq says nothing about names that were not listed: the next pull reads it all
     const cameBack = (p: string) => travels(p) && !isSynced(p, before);
-    // that read fetches these; a retry could take a file the server's new index has lost for one deleted there
+    // a new list is a new epoch, so the next pull reads everything and fetches these too; a retry
+    // could take a file the server's new index has lost for one deleted there
     state.retry = state.retry?.filter((p) => travels(p) && !cameBack(p));
     const back = Object.keys(files).filter((p) => cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p)));
     for (const p of back) delete files[p];
