@@ -2,7 +2,7 @@
 // selection; the cell's editor follows it (cells.ts).
 
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp } from '@codemirror/commands';
-import type { EditorState } from '@codemirror/state';
+import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding, type Rect } from '@codemirror/view';
 import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { dropSpare, type Edit } from './edits.ts';
@@ -12,7 +12,7 @@ import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
-import { inSource, modelField, trusted } from './state.ts';
+import { inSource, modelField, rawChanges, trusted } from './state.ts';
 import { cellsOf, tableBox } from './table-widget.ts';
 import { nextUnit, prevUnit, runAfter, runAt, runBefore } from './units.ts';
 import { showSource } from './widgets.ts';
@@ -59,8 +59,11 @@ function endOf(content: string): number {
   return run ? (prevUnit(model, run, run.to)?.to ?? run.from) : wordsIn(content).to;
 }
 
+/** The note's editor, or no more than what it holds. */
+type Held = Pick<EditorView, "state">;
+
 /** Where the caret stands at one end of a cell's words. */
-function spotIn(note: EditorView, table: Elem, cell: Cell, end: "start" | "end"): number {
+function spotIn(note: Held, table: Elem, cell: Cell, end: "start" | "end"): number {
   const from = table.from + cell.from;
   const content = note.state.sliceDoc(from, table.from + cell.to);
   return from + (end === "start" || cell.blocks ? wordsIn(content).from : endOf(content));
@@ -90,7 +93,7 @@ const nextText = (model: Model, pos: number, way: Way, own: Run | null = null): 
   (way > 0 ? model.runs.find((r) => r.from >= pos && r !== own) : model.runs.findLast((r) => r.to <= pos && r !== own)) ?? null;
 
 /** The nearest text or table past a place, and past the text it is in. */
-function nextStop(note: EditorView, model: Model, pos: number, way: Way, own: Run | null = null): Stop | null {
+function nextStop(note: Held, model: Model, pos: number, way: Way, own: Run | null = null): Stop | null {
   const run = nextText(model, pos, way, own);
   const between = (b: Elem) => (way > 0 ? b.from >= pos && (!run || b.to <= run.from) : b.to <= pos && (!run || b.from >= run.to));
   const tables = model.blocks.filter((b) => b.tag === "table" && between(b) && typedInto(note.state, b));
@@ -265,28 +268,51 @@ function leaveLine({ model, run }: Beside, way: Way, to: number): Edit {
 }
 
 /**
- * A key that deletes, at the edge of the text next to a table, never takes the table: the caret
- * goes where the arrow would take it, and an empty paragraph it leaves goes, but for the last
- * text on that side of the table. A table is deleted by selecting it.
+ * What deleting does at the edge of the text next to a table, or null elsewhere. It never takes
+ * the table: the caret goes where the arrow would take it, and an empty paragraph it leaves goes,
+ * but for the last text on that side of the table. A table is deleted by selecting it.
  */
-const eraseBeside = (way: Way): Move => (note) => {
-  const at = besideTable(note.state, way);
-  if (!at) return false;
-  const stop = nextStop(note, at.model, at.edge, way, at.run);
-  const into = stop && "table" in stop ? spotIn(note, stop.table, ...entry(stop.grid, way)) : null;
+function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
+  const at = besideTable(state, way);
+  if (!at) return null;
+  const stop = nextStop({ state }, at.model, at.edge, way, at.run);
+  const into = stop && "table" in stop ? spotIn({ state }, stop.table, ...entry(stop.grid, way)) : null;
   const to = into ?? (way > 0 ? moveRight : moveLeft)(at.model, at.head);
-  if (to === at.head) return true;
+  if (to === at.head) return {};
   const { changes, cursor } = leaveLine(at, way, to);
-  note.dispatch({
+  return {
     changes,
     selection: { anchor: cursor },
     effects: into === null ? [] : enterCell.of(null),
     annotations: trusted.of(true),
     scrollIntoView: true,
     userEvent: changes.length ? `delete.${way > 0 ? "forward" : "backward"}` : "select",
-  });
-  return true;
+  };
+}
+
+const eraseBeside = (way: Way): Move => (note) => {
+  const spec = erasedBeside(note.state, way);
+  if (spec) note.dispatch(spec);
+  return !!spec;
 };
+
+/** Whether an edit in the text writes in a table the caret is not in. */
+function reachesTable(tr: Transaction, head: number): boolean {
+  const changes = rawChanges(tr);
+  return tr.startState.field(modelField).blocks.some((b) =>
+    b.tag === "table" && (head <= b.from || head >= b.to) && changes.some((c) => c.from < b.to && c.to > b.from));
+}
+
+/**
+ * Holds every other way to delete with nothing selected to the same, such as a Mac's Cmd and
+ * Backspace, or Ctrl and K. One that would reach a table from further off in the text does nothing.
+ */
+export const keepsTables = EditorState.transactionFilter.of((tr) => {
+  const { startState: state } = tr;
+  const { head, empty } = state.selection.main;
+  if (!tr.docChanged || !tr.isUserEvent("delete") || !empty || inSource(state) || state.field(placeField, false)) return tr;
+  return erasedBeside(state, tr.isUserEvent("delete.forward") ? 1 : -1) ?? (reachesTable(tr, head) ? [] : tr);
+});
 
 /** The same for a phone's keyboard, and for a key the browser takes as one that deletes and the editor does not. */
 export const erasesBeside = EditorView.domEventHandlers({

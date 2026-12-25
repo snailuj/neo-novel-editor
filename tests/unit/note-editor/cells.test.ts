@@ -2,7 +2,7 @@
 // cell's words in the note and no other byte, the note's selection and history stay the only
 // ones, and the cell on screen is never drawn again under the caret.
 
-import { undoDepth } from '@codemirror/commands';
+import { deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, undoDepth } from '@codemirror/commands';
 import { runScopeHandlers } from '@codemirror/view';
 import { afterEach, describe, expect, it, mock } from './kit.ts';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
@@ -274,6 +274,8 @@ describe('deleting beside a table', () => {
     ['the text after one that is not typed into and is first', `${SHUT}\n<p>|b</p>`, 'after', '<p>b</p>'],
     ['the empty paragraph after one that is not typed into', `<p>a</p>\n${SHUT}\n<p>|</p>\n<p>b</p>`, 'after', '<p>a</p>', `<p>a</p>\n${SHUT}\n<p>b</p>`],
   ];
+  /** What a Mac's own keys do: Cmd and Backspace or Delete, and Ctrl with H, D and K, among others. */
+  const COMMANDS = { after: { deleteLineBoundaryBackward, deleteCharBackward, deleteGroupBackward }, before: { deleteLineBoundaryForward, deleteCharForward, deleteToLineEnd } };
   const place = (editor: HtmlEditor): string => {
     const cell = cellWithCaret(editor);
     const table = cell && [...editor.view.dom.querySelectorAll('.hne-table table')].indexOf(cell.closest('table')!);
@@ -290,6 +292,7 @@ describe('deleting beside a table', () => {
         const ways: [string, (editor: HtmlEditor) => void][] = [
           [`${key}, Ctrl ${ctrlKey}`, (e) => press(e, key!, { ctrlKey })],
           // a phone's keyboard, or a key the browser knows and the editor does not
+          ...Object.entries(COMMANDS[side]).map(([command, run]): [string, (editor: HtmlEditor) => void] => [command, (e) => { run(e.view); }]),
           [inputType!, (e) => { e.view.contentDOM.dispatchEvent(new InputEvent('beforeinput', { inputType: inputType!, bubbles: true, cancelable: true })); }],
         ];
         for (const [way, act] of ways) {
@@ -323,6 +326,15 @@ describe('deleting beside a table', () => {
       press(editor, key);
       expect(editor.getDoc()).toBe(`<body>\n${left}\n</body>`);
     }
+  });
+
+  it('is not taken by a key that deletes to the end of the line from the middle of the text before it', () => {
+    const start = `<body>\n<p>abc</p>\n${ONE}\n<p>z</p>\n</body>`;
+    const editor = mount(start);
+    select(editor, start.indexOf('bc'));
+    deleteToLineEnd(editor.view);
+    expect(tablesIn(editor.getDoc()).map((m) => m[0])).toEqual([ONE]);
+    expect(editor.getDoc()).toContain('<p>z</p>');
   });
 
   it('removes a selected table with either key, and one undo brings it back', () => {

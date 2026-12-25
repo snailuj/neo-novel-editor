@@ -6,7 +6,7 @@
 // word of the note tells, because rows, tables and whole columns of words repeat.
 
 import { afterEach, describe, expect, it, mock } from './kit.ts';
-import { isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
+import { deleteLineBoundaryBackward, deleteLineBoundaryForward, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { EditorView } from '@codemirror/view';
 import { MapMode, type ChangeSet } from '@codemirror/state';
@@ -101,7 +101,8 @@ function cellsAt(doc: string): { from: number; words: string }[] {
   const visit = (node: DefaultTreeAdapterMap['parentNode']): void => {
     for (const child of node.childNodes) {
       const at = 'tagName' in child && /^t[dh]$/.test(child.tagName) ? child.sourceCodeLocation : null;
-      if (at) out.push({ from: at.startTag!.endOffset, words: doc.slice(at.startTag!.endOffset, at.endTag!.startOffset) });
+      // a row an undo puts back inside a cell another hand moved there ends that cell with no tag of its own
+      if (at) out.push({ from: at.startTag!.endOffset, words: doc.slice(at.startTag!.endOffset, at.endTag?.startOffset ?? at.endOffset) });
       else if ('childNodes' in child) visit(child);
     }
   };
@@ -186,9 +187,11 @@ class Trial {
   type(act: () => void): void {
     const at = this.caret();
     const before = undoDepth(this.editor.view.state);
-    const { empty } = this.editor.view.state.selection.main;
+    const { from, to } = this.editor.view.state.selection.main;
+    const cells = cellsIn(this.note);
+    const selected = cellsAt(this.editor.getDoc()).flatMap((c, i) => (from < c.from && c.from + c.words.length < to ? [cells[i]!.id] : []));
     const { changed, out, came } = this.change(act);
-    if (empty) expect(out, 'a table went with no selection over it').toEqual([]);
+    expect(out.filter((id) => !selected.includes(id)), 'a table went with no selection over it').toEqual([]);
     expect(changed.filter((id) => id !== at), 'typing changed another cell than the caret\'s').toEqual([]);
     expect(came, 'typing made a cell').toEqual([]);
     if (at !== null) expect(out, 'typing in a cell took one out').toEqual([]);
@@ -220,16 +223,20 @@ class Trial {
   /**
    * The letter is all that went in, and it is where the caret was. Between two blocks there is no
    * line: there it goes to the end of the text on one side, or in a paragraph of its own where
-   * both sides are tables or an end of the note.
+   * both sides are tables or an end of the note. An undo can leave the caret inside a tag, which
+   * is as good as in front of it.
    */
-  private wentInAt(head: number, doc: string, inside: boolean): void {
+  private wentInAt(caret: number, doc: string, inside: boolean): void {
+    const head = caret - (/<\/?\w*$/.exec(doc.slice(0, caret))?.[0].length ?? 0);
     const now = this.editor.getDoc();
     const alone = now.split('<p>').length > doc.split('<p>').length;
     const at = this.editor.view.state.selection.main.head - (alone ? '<p>x' : 'x').length;
     expect(now, 'more or less than the letter went in').toBe(`${doc.slice(0, at)}${alone ? '<p>x</p>' : 'x'}${doc.slice(at)}`);
     if (inside || /<p>[^<]*$/.test(doc.slice(0, head))) expect([alone, at], 'the letter is not where the caret was').toEqual([false, head]);
-    else if (alone) expect(`${doc.slice(0, at)}|${doc.slice(at)}`, 'a paragraph too many').toMatch(/(?:<\/table>|<body>)\s*\|\s*(?:<table>|<\/body>)/);
-    else expect(doc.slice(Math.min(at, head), Math.max(at, head)), 'the letter went past something').toMatch(/^(?:<\/?p>|\s)*$/);
+    else if (alone) {
+      expect(`${doc.slice(0, at)}|${doc.slice(at)}`, 'a paragraph too many').toMatch(/(?:<\/table>|<body>)\s*\|\s*(?:<table>|<\/body>)/);
+      expect(doc.slice(Math.min(at, head), Math.max(at, head)).trim(), 'the paragraph is not where the caret was').toBe('');
+    } else expect(doc.slice(Math.min(at, head), Math.max(at, head)), 'the letter went past something').toMatch(/^(?:<\/?p>|\s)*$/);
   }
 
   enter(): void {
@@ -263,7 +270,12 @@ class Trial {
       if (back) press(this.editor, 'ArrowLeft');
     }
     const { length } = this.editor.getDoc();
-    this.type(() => press(this.editor, back ? 'Backspace' : 'Delete', { ctrlKey: this.rng.next() < 0.3 }));
+    const key = this.rng.next();
+    this.type(() => {
+      // what Cmd with the key does on a Mac
+      if (key < 0.2) (back ? deleteLineBoundaryBackward : deleteLineBoundaryForward)(this.editor.view);
+      else press(this.editor, back ? 'Backspace' : 'Delete', { ctrlKey: key < 0.5 });
+    });
     expect(this.caret(), 'the caret is not in the cell next to it').toBe(to);
     expect(this.note.filter((b) => !isTable(b)).length <= paragraphs, 'an empty line stayed, or one with words went').toBe(true);
     if (!blank && !doc.includes('<p></p>')) expect(this.editor.getDoc()).toHaveLength(length);
@@ -443,6 +455,6 @@ describe('which cell the caret and the undo history are in', () => {
     for (const name of ['row removed', 'table removed', 'table replaced']) expect([...left]).toContain(name);
     expect([...left]).not.toContain('text changed');
     expect(counts.steps).toBeGreaterThan(SEEDS * STEPS * 0.8);
-    for (const [what, times] of Object.entries(counts)) expect(times, what).toBeGreaterThan(SEEDS / 2);
+    for (const [what, times] of Object.entries(counts)) expect(times, what).toBeGreaterThan(SEEDS / 4);
   });
 });

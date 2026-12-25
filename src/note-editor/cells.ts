@@ -18,7 +18,7 @@
 import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
-import { cellMoves, erasesBeside, textMoves } from './cell-moves.ts';
+import { cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
@@ -452,7 +452,7 @@ export const cells: Extension = [
   keepPlace,
   keeper,
   Prec.highest([keymap.of([{ any: forward }]), blockKeys]),
-  Prec.highest([keymap.of(textMoves), erasesBeside]),
+  Prec.highest([keymap.of(textMoves), erasesBeside, keepsTables]),
   EditorView.updateListener.of((update) => update.view.plugin(keeper)?.settle(update)),
   EditorView.editorAttributes.compute([placeField], (state): Record<string, string> => (state.field(placeField) ? { class: "hne-in-cell" } : {})),
 ];

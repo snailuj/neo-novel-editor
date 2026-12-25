@@ -95,9 +95,10 @@ it('a cell typed into the table there as HTML is written to its note', () => {
 it('a table deleted in the editor, markers kept, is written again by the next run', () => {
   const { disk, run, hub } = filled();
   const editor = mount(hub);
-  select(editor, hub.indexOf('After.'));
+  select(editor, hub.indexOf('<table>'), hub.indexOf('</table>') + '</table>'.length);
   press(editor, 'Backspace');
   expect(editor.getDoc()).not.toContain('<table>');
+  expect(editor.getDoc()).toContain('hoard-table');
   disk.set(HUB, editor.getDoc());
   expect(run()).toEqual({ lines: [], dirty: false });
   expect(disk.get(HUB)).toBe(hub);
