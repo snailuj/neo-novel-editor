@@ -9,18 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  scripts64:
+  jobtimes:
     strategy:
       fail-fast: false
       matrix:
-        ref: [1e3cd0404741f23e290c62a1bc9576e44c7c8e5e, 78ab301a224ee0e35307d4d3551ba9637d78f9aa]
-        slow: ['', '--slow 400']
+        copy: [1, 2, 3, 4]
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - shell: bash
         run: |
-          git config --global core.autocrlf false
           mkdir -p /d/neo-temp
           echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
           echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
@@ -30,12 +28,15 @@ jobs:
           path: measure
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.ref }}
+          ref: 340955f565d3425b8b75844c114aceb66945e417
+          fetch-depth: 0
           path: app
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts && npm run gen
+      - run: npm ci
         working-directory: app
-      - working-directory: measure/measure/pr64
-        run: node held-write.ts ../../../app ${{ matrix.slow }}
+      - run: python ../measure/measure/time-jobs.py
+        working-directory: app
+      - run: npm run gen && npm run test:unit
+        working-directory: app
