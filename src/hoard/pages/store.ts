@@ -17,7 +17,7 @@ import { isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { movedNote, readdress } from '../../librarian/note-address.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
-import type { GitLayer } from '../../../server/history/layer.ts';
+import type { GitLayer, Paired } from '../../../server/history/layer.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
@@ -29,7 +29,10 @@ type Level = 'error' | 'warn' | 'info' | 'debug';
 export interface PageStoreOptions {
   library: () => string;
   /** Takes writes into the library's history; absent, pages are written without it. */
-  layer?: Pick<GitLayer, 'around' | 'wrote'>;
+  layer?: Pick<GitLayer, 'wrote'> & {
+    /** As GitLayer.around; the server's also takes the page renamed, to keep it in a history whose clone ignores its new place. */
+    around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: { from: string; to: string }): Promise<Paired<T>>;
+  };
   log: (level: Level, message: string, data?: unknown) => void;
   /** How a page, sidecar or note is written, moved or removed; the disk when absent. */
   writer?: LibraryWriter;
@@ -734,7 +737,7 @@ export class PageStore {
     const was = readNow(abs(plan.from));
     let result: Renamed;
     try {
-      result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author')).result : await run();
+      result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author', undefined, { from: plan.from, to: plan.to })).result : await run();
     } catch (err) {
       if (cannotFinish(err)) await this.#setAside(plan, err);
       throw err;

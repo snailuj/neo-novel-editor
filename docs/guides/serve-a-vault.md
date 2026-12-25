@@ -42,7 +42,7 @@ When the clone holds hoard's tools, their commit check judges each librarian com
 
 ## What git leaves out
 
-A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual. A folder with a git repository of its own inside is left out too, with a warning in the log. So is a file the server may not read, or a tracked file with a pipe in its place, until you put that right; a device keeps the copy it has of an unreadable file.
+A new note in a listed folder is saved but never committed when the clone's `.gitignore` names it. It reaches your devices and not the history. A note git already tracks is committed as usual, and renaming it as a page commits it under its new name. A device that moves the file itself to an ignored place commits only its removal, so other clones lose the note. A folder with a git repository of its own inside is left out too, with a warning in the log. So is a file the server may not read, or a tracked file with a pipe in its place, until you put that right; a device keeps the copy it has of an unreadable file.
 
 ## Editing the server's copy by hand
 

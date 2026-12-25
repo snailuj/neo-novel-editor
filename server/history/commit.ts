@@ -203,6 +203,30 @@ export async function canCommit(git: Git, repo: LibraryRepo, rel: string): Promi
   return all.length > 0;
 }
 
+/** A page renamed: where it was and where it is, relative to the library. */
+export interface Moved { from: string; to: string }
+
+/**
+ * Stages a renamed page under its new name where git tracked the old one and the clone's
+ * ignore file names the new. The commit takes no file that is ignored and not tracked, so it
+ * would hold the page's deletion alone, and every other clone would lose the page. A name the
+ * history leaves out by a rule of its own stays out. Once staged the page is tracked, so the
+ * next commit takes it if this rename's fails.
+ */
+export async function keepTracked(git: Git, repo: LibraryRepo, moved: Moved | undefined, log: GitLog): Promise<void> {
+  if (!moved) return;
+  const spec = literalSpec(repo, moved.to);
+  const list = async (...args: string[]) => (await git.run(repo.top, ['ls-files', '-z', '--full-name', ...args])).stdout;
+  try {
+    if (await list('--deleted', '--', literalSpec(repo, moved.from)) === '') return;
+    if (await list('--others', '--ignored', '--exclude-standard', '--', ...ignoreSpecs(repo, IGNORED), spec) !== `${blobPath(repo, moved.to)}\0`) return;
+    await git.run(repo.top, ['add', '-f', '--', spec]);
+    log('info', 'git.rename_kept: the ignore file names a renamed page\'s new place, and the page stays in the history', moved);
+  } catch (err) {
+    log('error', 'git.rename_kept: a renamed page could not be staged under its new name; where the ignore file names it, the history holds only its deletion', { ...moved, message: String(err) });
+  }
+}
+
 /** Stores `text` as git would for an add of `name` (from the clone's top), and returns its blob. */
 async function blobOf(git: Git, top: string, name: string, text: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-text-'));

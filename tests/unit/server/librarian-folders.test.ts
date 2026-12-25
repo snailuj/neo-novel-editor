@@ -174,6 +174,59 @@ for (const [mode, at] of Object.entries(MODES)) {
   });
 }
 
+// Rule: a rename takes a page out of the history only when its new name is one the history
+// leaves out by its own rule, never because the clone's ignore file names it.
+for (const [mode, at] of Object.entries(MODES)) {
+  /** The clone ignores `lore/`, which holds a tracked page, a loose one and a loose one that links to the first. */
+  const ignoring = (t: T) => served(t, { at, extra: (repo) => {
+    git(repo, 'add', '-A');
+    write(repo, '.gitignore', `${at}lore/\n`);
+    write(repo, `${at}lore/Loose.html`, BEFORE);
+    write(repo, `${at}lore/Ref.html`, note('<p data-block="r">See [[Tide]].</p>'));
+  } });
+  type Served = Awaited<ReturnType<typeof served>>;
+  // a rename is told by its new name alone
+  const pages = (s: Served) => s.made().map(([who, ...files]) => [who, ...files.filter((f) => f!.startsWith(`${at}lore/`)).sort()]);
+  /** What the history holds of the folder the clone ignores. */
+  const kept = (s: Served) => git(s.h.repo, 'ls-tree', '--name-only', `HEAD:${at}lore`).split('\n').filter(Boolean);
+
+  test(`in ${mode}, a tracked page is committed under its new name though the ignore file names it, once and as the author's, and a loose page or a link's page is not`, async (t) => {
+    const s = await ignoring(t);
+    const renamed = await s.op('pages.rename', { id: PAGE, newPath: 'Ebb.html', openBookId: null });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+    assert.match(readFileSync(path.join(s.h.repo, at, 'lore/Ref.html'), 'utf8'), /\[\[Ebb/, 'the baseline: the rename wrote the link\'s page');
+    const once = [['author', `${at}lore/Ebb.html`]];
+    assert.deepEqual(pages(s), once);
+    assert.deepEqual([kept(s), git(s.h.repo, 'show', `HEAD:${at}lore/Ebb.html`)], [['Ebb.html'], BEFORE]);
+    assert.equal((await s.op('pages.rename', { id: 'lore/Loose.html', newPath: 'Free.html', openBookId: null })).status, 200);
+    await s.checkpoint();
+    assert.deepEqual(pages(s).filter((c) => c.length > 1), once);
+    assert.deepEqual(status(s.h.repo), []);
+  });
+
+  test(`in ${mode}, a page renamed into a folder the history leaves out is not staged under its new name`, async (t) => {
+    const s = await ignoring(t);
+    assert.equal((await s.op('pages.rename', { id: PAGE, newPath: 'Exports/Ebb.html', openBookId: null })).status, 200);
+    await s.checkpoint();
+    assert.deepEqual(pages(s), [['author', `${at}${PAGE}`]]);
+    assert.deepEqual(status(s.h.repo), []);
+  });
+
+  test(`in ${mode}, a rename whose commit failed is in the next commit under its new name`, async (t) => {
+    const s = await ignoring(t);
+    const { git: g } = s.lib.history;
+    const real = g.run;
+    let failed = 0;
+    g.run = (cwd, args, o) => (args.some((a) => a.includes('Neo-Checkpoint: page-rename')) ? (failed += 1, Promise.reject(new Error('the disk is full'))) : real.call(g, cwd, args, o));
+    assert.notEqual((await s.op('pages.rename', { id: PAGE, newPath: 'Ebb.html', openBookId: null })).status, 200);
+    g.run = real;
+    assert.deepEqual([failed, pages(s)], [1, []], 'the baseline: the rename is in no commit');
+    await s.checkpoint();
+    assert.deepEqual(pages(s), [['author', `${at}lore/Ebb.html`]]);
+    assert.deepEqual(kept(s), ['Ebb.html']);
+  });
+}
+
 test('the log line of a librarian commit is in no feed and out of every device\'s reach, and the next pull and push take it along', async (t) => {
   const s = await served(t, { syncSeconds: 300 });
   const { seq } = await s.lib.tree.state();

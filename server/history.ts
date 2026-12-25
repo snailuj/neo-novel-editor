@@ -11,7 +11,7 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
 import { creditedText, undoneText } from './history/credit.ts';
-import { canCommit, checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
+import { canCommit, checkText, commitAll, commitText, keepTracked, stoppedOperation, whoFor, type Identity, type Moved, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
@@ -88,9 +88,10 @@ export interface History {
    * the edit wrote: a device's write that lands on top is left for the author's next commit.
    * The second commit names the device the edit was asked from (`asDevice`). As
    * GitLayer.around: a failed first commit refuses the edit, a failed apply still has what it
-   * wrote committed, and `wrote` returning false means no second commit.
+   * wrote committed, and `wrote` returning false means no second commit. `moved` names the
+   * page the edit renames: one git tracked stays tracked, whatever the clone ignores.
    */
-  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: Moved): Promise<Paired<T>>;
   /**
    * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
    * commit without an edit until the returned release is called: for a job like an import,
@@ -445,7 +446,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
   const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
-  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
+  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: Moved): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
     const device = deviceName(currentDevice());
     const start = performance.now();
@@ -473,6 +474,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     };
     const letGo = (of: readonly string[]) => claims.drop(of.flatMap((p) => claimed.get(p) ?? []));
     const commitEdit = () => options.exclusive(async () => {
+      await keepTracked(git, repo, moved, gitLog);
       const current = options.version ?? (() => undefined);
       const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
       const dropped = paths.filter((p) => !standing.includes(p));
