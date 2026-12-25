@@ -2,10 +2,10 @@
 // author's and the edit's paths alone as the librarian's, each naming the device that asked;
 // blame reads those commits as the librarian's lines for a library below the clone's top; and
 // head is the last commit the server knows; while an edit runs, its paths are in no other
-// commit; and a device write that lands on an edit's page before the edit's commit is never
-// committed as the librarian's.
+// commit; and what a device, or a program on the server's own machine, writes on an edit's page
+// before the edit's commit is never committed as the librarian's.
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -154,6 +154,50 @@ test('a device write that lands on the edited page before the edit commits is le
   await lib.history.drained();
   const [last] = commits(h.repo);
   assert.deepEqual([last.checkpoint, last.files, last.devices], ['idle', ['library/wiki/Page.html'], ['laptop', 'server']], 'the author\'s commit takes the page, both writers named');
+});
+
+test('a change made to the edited page outside the server before the edit commits is left for the author, and clients hear of it', async (t) => {
+  for (const outside of [true, false]) {
+    const { h, lib, writer, at } = await seeded(t);
+    const page = at('wiki/Page.html');
+    await writer.write(page, '<p>one</p>\n');
+    const typed = '<p>one</p>\n<p>librarian</p>\n<p>typed outside</p>\n';
+    const paired = await lib.history.around(['wiki/Page.html'], async () => {
+      await writer.write(page, '<p>one</p>\n<p>librarian</p>\n');
+      if (outside) writeFileSync(page, typed);
+    });
+    const made = commits(h.repo).filter((c) => c.checkpoint === 'librarian-after');
+    if (!outside) { assert.deepEqual([made.length, made[0]?.sha], [1, paired.after], 'the twin: an edit nobody touched is committed'); continue; }
+    assert.deepEqual([paired.after, made], [null, []], 'no librarian commit took the words typed outside');
+    assert.equal(lib.tree.version('wiki/Page.html'), git(h.repo, 'hash-object', '--no-filters', page).trim(), 'the change is raised');
+    await lib.time.advance(61_000);
+    await lib.history.drained();
+    const [last] = commits(h.repo);
+    assert.deepEqual([last.checkpoint, git(h.repo, 'show', 'HEAD:library/wiki/Page.html')], ['idle', typed], 'the author\'s commit takes the page');
+  }
+});
+
+test('a page made again by hand where an edit removed one is committed as the author\'s, never the librarian\'s', async (t) => {
+  for (const outside of [true, false]) {
+    const { h, lib, writer, at } = await seeded(t);
+    const page = at('wiki/Page.html');
+    await writer.write(page, '<p>one</p>\n');
+    const paired = await lib.history.around(['wiki/Page.html'], async () => {
+      await writer.remove(page);
+      assert.equal(existsSync(page), false, 'the edit removed the page');
+      if (outside) { mkdirSync(path.dirname(page), { recursive: true }); writeFileSync(page, '<p>made by hand</p>\n'); }
+    });
+    await lib.time.advance(61_000);
+    await lib.history.drained();
+    const [last] = commits(h.repo);
+    const email = git(h.repo, 'show', '-s', '--format=%ae', 'HEAD').trim();
+    assert.deepEqual(last.files, ['library/wiki/Page.html']);
+    if (!outside) { assert.deepEqual([last.sha, last.checkpoint, email], [paired.after, 'librarian-after', LIBRARIAN.email], 'the twin: a removal nobody touched is the librarian\'s'); continue; }
+    assert.equal(paired.after, null);
+    assert.equal(last.checkpoint, 'idle');
+    assert.notEqual(email, LIBRARIAN.email);
+    assert.equal(git(h.repo, 'show', 'HEAD:library/wiki/Page.html'), '<p>made by hand</p>\n');
+  }
 });
 
 test('a commit made while an edit runs leaves the edit\'s page out', async (t) => {

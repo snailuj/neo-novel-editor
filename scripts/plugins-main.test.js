@@ -54,7 +54,7 @@ after(() => {
 function wire({
   appRoot = fixtureApp(), isPackaged = false, dirs,
   app = { isPackaged, getPath: (name) => path.join(appRoot, name) },
-  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs,
+  settings = {}, library = () => path.join(appRoot, 'NEO Library'), activateMs, route,
   // plugins-main.js starts each main half a turn after activateMains; the
   // tests start theirs at once unless a test passes null for its own way
   defer = (run) => run()
@@ -73,7 +73,8 @@ function wire({
     writeSettings: (obj) => { saved.settings = structuredClone(obj); },
     libraryDir: library,
     defer,
-    ...(activateMs === undefined ? {} : { activateMs })
+    ...(activateMs === undefined ? {} : { activateMs }),
+    ...(route === undefined ? {} : { route })
   });
   return { logs, handlers, saved, appRoot };
 }
@@ -557,6 +558,17 @@ describe('a plugin\'s main half', { concurrency: 1 }, () => {
     assert.equal(await invoke(handlers, 'probe', 'echo'), undefined);
   });
 
+  // Rule: with a router, every invoke goes through it, given the plugin's own handler to run.
+  test('a router answers each invoke, with the handler it may run itself', async () => {
+    const seen = [];
+    const route = async (id, channel, payload, local) => { seen.push([id, channel]); return { routed: await local(payload) }; };
+    const { handlers } = wire({ dirs: fixtures, route });
+    plugins.activateMains();
+    assert.deepEqual(await invoke(handlers, 'probe', 'echo', { a: 1 }), { routed: { a: 1 } });
+    assert.deepEqual(seen, [['probe', 'echo']]);
+    await assert.rejects(invoke(handlers, 'probe', 'fail'), /failed on purpose/);
+  });
+
   test('an invoke sent before a slow activate ends waits for it, then resolves', async () => {
     const app = withMains({
       slow: [
@@ -1002,6 +1014,8 @@ function loadMain(profile, appDir) {
     Menu: { buildFromTemplate: (items) => items, setApplicationMenu() {} },
     dialog: { showMessageBox: async (...args) => { dialogs.push(args); return {}; } },
     utilityProcess: { fork: () => ({ on() {}, postMessage() {} }) },
+    // startup sets macOS defaults on darwin, so the stub needs this for the test to run on a Mac
+    systemPreferences: { setUserDefault() {} },
     screen: {}
   };
   const localRequire = createRequire(path.join(root, 'main.js'));

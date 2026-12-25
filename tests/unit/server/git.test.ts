@@ -47,3 +47,18 @@ test('a git failure keeps its exit code and stderr', async (t) => {
   const git = createRepoGit(path.join(root, 'not-a-repo'));
   await assert.rejects(git.hashBytes(Buffer.from('x')), (e: Error & { kind?: string }) => e.name === 'GitError' && e.kind !== undefined);
 });
+
+test('blobId is the id git gives the bytes and stores nothing, in a repository of either object format', async (t) => {
+  const { repo, root } = tempHoard(t);
+  const sha256 = path.join(root, 'sha256');
+  execFileSync('git', ['init', '-q', '--object-format=sha256', sha256]);
+  for (const [dir, length] of [[repo, 40], [sha256, 64]] as const) {
+    const git = createRepoGit(dir);
+    for (const text of ['x', 'one\r\ntwo\n', 'wh\u0101nau']) {
+      const id = await git.blobId(Buffer.from(text));
+      assert.equal(id, rawId(dir, text));
+      assert.equal(id.length, length);
+      assert.throws(() => execFileSync('git', ['cat-file', '-e', id], { cwd: dir, stdio: 'pipe' }));
+    }
+  }
+});

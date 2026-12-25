@@ -126,6 +126,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     head: () => history.head(),
     held: history.held,
     release: history.release,
+    handOver: history.handOver,
     wrote: () => {},
   };
 
@@ -179,7 +180,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     library: () => dir, pages, marks, writer, shown, steady, log, serves,
     embed: () => loadedModel,
     ownerOf: (root, page) => ownerOf(root, page, log),
-    layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },
+    layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release, handOver: history.handOver },
     blame: (page) => history.blame({ page }),
   });
   // A run and a top-up both write packets, so one waits for the other.

@@ -6,19 +6,22 @@ contextBridge.exposeInMainWorld('neo', {
   lookUpText: () => ipcRenderer.invoke('app:lookUp'),
 
   readLibrary: () => ipcRenderer.invoke('library:read'),
+  // the hoard server the library syncs with: { server, pending, clashes, online, lastSync }, and setting its address
+  syncStatus: () => ipcRenderer.invoke('sync:status'),
+  syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),
   duplicateBook: (bookId, title) => ipcRenderer.invoke('book:duplicate', bookId, title),
   listBooks: () => ipcRenderer.invoke('library:listBooks'),
   readBookMeta: (bookId) => ipcRenderer.invoke('book:readMeta', bookId),
-  writeBookMeta: (bookId, meta, known) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known),
+  writeBookMeta: (bookId, meta, known, taken) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known, taken),
   deleteBook: (bookId, title) => ipcRenderer.invoke('book:delete', bookId, title),
 
   readChapter: (bookId, chId) => ipcRenderer.invoke('chapter:read', bookId, chId),
   chapterStamps: (bookId) => ipcRenderer.invoke('chapter:stamps', bookId),
   writeChapter: (bookId, chId, html, expected) => ipcRenderer.invoke('chapter:write', bookId, chId, html, expected),
-  deleteChapter: (bookId, chId) => ipcRenderer.invoke('chapter:delete', bookId, chId),
+  deleteChapter: (bookId, chId, seen) => ipcRenderer.invoke('chapter:delete', bookId, chId, seen),
   keepUnsaved: (bookId, chId, html) => ipcRenderer.sendSync('chapter:keepUnsaved', { bookId, chId, html }),
 
   readAux: (bookId, name) => ipcRenderer.invoke('aux:read', bookId, name),
