@@ -1335,6 +1335,64 @@ test('a darling restored while the writer types in another chapter is back in Da
   expect(await readChapterWords(fixture, bookId, 'ch-three')).toBe('Echo line. Zulu words.');
 }));
 
+// Rule: however many actions are undone after a restore, a passage is in the book or in
+// Darlings, never in both.
+for (const c of [
+  {
+    name: 'a passage cut',
+    cut: (page) => page.evaluate(() => moveSelectionToDarlings('Bravo line.', 'Bravo line.')),
+    whole: ['Alpha line. Bravo line.', 'Charlie line. Delta line.'], gone: ['Alpha line.', 'Charlie line. Delta line.'], passage: 'Bravo line.',
+  },
+  {
+    name: 'a chapter deleted',
+    cut: (page) => page.evaluate(() => deleteChapterToDarlings('ch-two')),
+    whole: ['Alpha line. Bravo line.', 'Charlie line. Delta line.'], gone: ['Alpha line. Bravo line.', 'NO FILE'], passage: 'Charlie line. Delta line.',
+  },
+]) {
+  test(`${c.name} to Darlings, restored, then undone twice is in the book alone`, withBook(async ({ fixture, page, bookId }) => {
+    const chapters = async () => [await readChapterWords(fixture, bookId, 'ch-one'), await readChapterWords(fixture, bookId, 'ch-two')];
+    await paragraph(page, 'Bravo line.').click({ clickCount: 3 });
+    await c.cut(page);
+    await flush(page);
+    expect(await chapters()).toEqual(c.gone);
+    expect(await darlingsOnDisk(fixture, bookId)).toEqual([c.passage]);
+    await beginDarlingRestore(page);
+    expect(await restored(page)).toBe('done');
+    expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+    await page.evaluate(() => structuralUndo());
+    await flush(page);
+    expect(await chapters()).toEqual(c.gone);
+    expect(await darlingsOnDisk(fixture, bookId), 'the restore undone').toEqual([c.passage]);
+    await page.evaluate(() => structuralUndo());
+    await flush(page);
+    expect(await chapters()).toEqual(c.whole);
+    expect(await darlingsOnDisk(fixture, bookId), 'the cut undone').toEqual([]);
+  }));
+}
+
+for (const typing of [false, true]) {
+  test(`an action begun while a darling's restore waits is undone without the passage going to Darlings${typing ? ', words typed after it' : ''}`, withBook(async ({ fixture, page, bookId }) => {
+    await toDarlings(fixture, bookId);
+    await holdReplies(fixture, 'chapter:write', true);
+    await beginDarlingRestore(page);
+    await expect.poll(() => held(fixture), 'the restore waits').toBe(1);
+    await page.evaluate(() => { snapshotStructure('chapter title'); book.chapterTitles = { ...book.chapterTitles, 'ch-three': 'Three' }; });
+    await page.waitForFunction(() => undoStack.at(-1).armed);
+    if (typing) await typeAfter(page, 'Echo line.', ' Zulu words.');
+    await release(fixture);
+    expect(await restored(page)).toBe('done');
+    expect(await darlingsOnDisk(fixture, bookId)).toEqual([]);
+    await page.evaluate(() => structuralUndo());
+    await flush(page);
+    expect(await readChapterWords(fixture, bookId, 'ch-one')).toContain('Bravo line.');
+    expect(await darlingsOnDisk(fixture, bookId), 'the later action undone').toEqual([]);
+    await page.evaluate(() => structuralUndo());
+    await flush(page);
+    expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line.');
+    expect(await darlingsOnDisk(fixture, bookId), 'the restore undone').toEqual(['Bravo line.']);
+  }));
+}
+
 // Rule: words a redo takes out of Darlings are in a file until their chapter is saved, also
 // when the undo's own write of Darlings, which put them there, has not landed yet.
 const zuluKept = async (fixture, bookId) =>
