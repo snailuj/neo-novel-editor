@@ -51,7 +51,7 @@ test('a claim on a paragraph the author last changed is a suggestion; one on an 
 
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
   writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [
-    { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    { kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'at the tide', text: 'at dawn', reason: 'r', quote: 'Boats now come in at dawn' },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' },
   ].map((l) => JSON.stringify(l)).join('\n'));

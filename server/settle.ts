@@ -155,7 +155,7 @@ export async function settle({ git, repo, author, state, timeoutMs, server, remo
   }
   const paths = plain.clashes.map((c) => inLibrary(repo, c.path)!);
   const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
-  const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv(author))).trim();
+  const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv('author', { author }))).trim();
   return { server, remote, commit, paths, copies };
 }
 
