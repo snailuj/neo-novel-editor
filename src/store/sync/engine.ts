@@ -172,6 +172,8 @@ export interface Sync {
   release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null, ahead?: Ahead[]): Promise<Touched[]>;
   /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
   setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
+  /** Runs before each send of a file's bytes, with its path; a SyncOffline from it leaves the file for a later send. */
+  setBeforePut(fn: ((r: Remote, path: string) => Promise<void>) | null): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -216,6 +218,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let clashCount = 0;
   const held = new Map<string, number>();
   let afterPush: ((r: Remote) => Promise<void>) | null = null;
+  let beforePut: ((r: Remote, path: string) => Promise<void>) | null = null;
   let onMoved: ((moved: Moved, from: string, to: string) => void) | null = null;
   function open(): void {
     if (journal) return;
@@ -1074,6 +1077,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
+      await beforePut?.(r, p);
       const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await put(r, job);
       if (out.ok) await saved(r, job, out);
       else {
@@ -1438,6 +1442,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return left;
     }),
     setAfterPush(fn) { afterPush = fn; },
+    setBeforePut(fn) { beforePut = fn; },
     pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },

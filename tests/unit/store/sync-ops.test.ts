@@ -30,8 +30,9 @@ async function opsServer(t: Cleanup) {
   const keys: string[] = [];
   const answered = new Map<string, [number, unknown]>();
   // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
-  // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op with this error
-  const control: { slow: number; between: number; down: boolean; answer: [number, unknown] | null } = { slow: 0, between: 0, down: false, answer: null };
+  // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op with this error;
+  // `credit`: runs as a git.credit arrives
+  const control: { slow: number; between: number; down: boolean; answer: [number, unknown] | null; credit: (() => Promise<void>) | null } = { slow: 0, between: 0, down: false, answer: null, credit: null };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -49,6 +50,7 @@ async function opsServer(t: Cleanup) {
     calls.push(`${channel} ${JSON.stringify(payload)}`);
     const key = req.headers['idempotency-key'];
     if (typeof key === 'string') keys.push(key);
+    if (channel === 'git.credit') await control.credit?.();
     if (control.between > 0) { control.between -= 1; res.writeHead(429, { 'Content-Type': 'text/plain' }); res.end('slow down'); return; }
     if (control.down) return reply(res, 503, { code: 'rebase_in_progress', message: 'a rebase is stuck' });
     if (control.answer) return reply(res, ...control.answer);
@@ -91,6 +93,7 @@ async function opsServer(t: Cleanup) {
       await tree.put(marksOf(page), Buffer.from(marked(old?.bytes.toString('utf8') ?? null, text!)), old ? { ifMatch: old.version } : { ifNoneMatch: '*' });
       return [200, { result: null, seq: tree.currentSeq() }];
     }
+    if (channel === 'git.credit') return [200, { result: null, seq: tree.currentSeq() }];
     if (channel === 'pages.append') {
       const page = `pages/${payload.page}.html`;
       const old = await tree.read(page).catch(() => null);
@@ -1417,4 +1420,112 @@ test('a page still open on the first name goes on with its own words: they are t
     assert.deepEqual([first, second], ['<p>theirs, too</p>', '<p>mine and more yet</p>']);
     assert.deepEqual([d.files(), d.sync.pending()], [await onServer(s.tree), []]);
   }
+});
+
+// Rule: a librarian edit whose words go up inside a file is told to the server (git.credit) before that file is, whatever
+// sends the file and however long the queue waits. The words themselves never wait for that to work.
+const credits = (s: Awaited<ReturnType<typeof opsServer>>) => s.calls.filter((c) => c.startsWith('git.credit ')).map((c) => JSON.parse(c.slice('git.credit '.length)));
+
+for (const how of ['a tick', 'the push after a save', 'a tick after a restart'] as const) {
+  test(`a librarian edit accepted on words typed offline is credited before the page goes up: ${how}`, async (t) => {
+    const one = await noteDevice(t);
+    const { s, online, edit, there } = one;
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    const typed = one.d.read(NOTE)!;
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    await edit(p3('one A', 'two A', 'three L'));
+    assert.equal(one.ops.pending(), 0, 'it goes up inside the file');
+    if (how === 'a tick after a restart') await one.d.sync.stop();
+    const { d } = how === 'a tick after a restart' ? opsDevice(t, s.url, online, { root: one.d.root }) : one;
+    let atCredit = '';
+    s.control.credit = async () => { atCredit = await there(); };
+    online.on = true;
+    await (how === 'the push after a save' ? d.sync.push() : d.sync.tick());
+    assert.deepEqual(credits(s), [{ page: NOTE, before: typed, after: p3('one A', 'two', 'three L') }]);
+    assert.equal(atCredit, p3('one', 'two', 'three'), 'the file had not gone yet');
+    assert.equal(await there(), p3('one A', 'two A', 'three L'));
+    await edit(p3('one A', 'two A', 'three M'));
+    await d.sync.tick();
+    assert.equal(credits(s).length, 1, 'told once');
+    assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
+  });
+}
+
+test('a librarian op given up for the writer\'s words is credited before they go up', async (t) => {
+  const { s, online, d, ops, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one', 'two A', 'three L'));
+  assert.equal(ops.pending(), 1);
+  s.control.answer = [404, { code: 'unknown_op', message: 'no such op' }];
+  s.control.credit = async () => { s.control.answer = null; };
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s), [{ page: NOTE, before: p3('one', 'two', 'three'), after: p3('one', 'two', 'three L') }]);
+  assert.equal(await there(), p3('one', 'two A', 'three L'));
+});
+
+for (const [name, answer, goes] of [
+  ['does not know git.credit', [404, { code: 'unknown_op', message: 'no such op' }], true],
+  ['refuses it', [400, { code: 'bad_payload', message: 'no' }], true],
+  ['breaks on it', [500, { code: 'internal', message: 'broke' }], true],
+  ['has something in front of it that turns it away', [413, { error: 'too large' }], true],
+  ['is stuck', [503, { code: 'rebase_in_progress', message: 'a rebase is stuck' }], false],
+] as const) {
+  test(`a server that ${name}: the page ${goes ? 'goes up all the same' : 'waits, and is credited afterwards'}`, async (t) => {
+    const { s, online, d, edit, there } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    s.control.answer = [...answer];
+    online.on = true;
+    await d.sync.tick();
+    assert.ok(credits(s).length > 0, 'it was asked');
+    assert.equal(await there(), goes ? p3('one A', 'two', 'three L') : p3('one', 'two', 'three'));
+    s.control.answer = null;
+    const asked = credits(s).length;
+    await d.sync.tick();
+    assert.equal(await there(), p3('one A', 'two', 'three L'));
+    assert.equal(credits(s).length, goes ? asked : asked + 1);
+  });
+}
+
+test('a page of the librarian\'s words renamed before it ever went up is credited under its new name', async (t) => {
+  const { s, online, d, call, edit, there } = await noteDevice(t);
+  online.on = false;
+  await call('pages.create', { tree: 'lore', path: 'lore/New.html', html: '<p>words</p>' });
+  await edit('<p>words</p>\n<p>words L</p>', 'librarian', 'lore/New.html');
+  await call('pages.rename', { id: 'lore/New.html', path: 'lore/Newer.html' });
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s).map((c) => c.page), ['lore/Newer.html']);
+  assert.equal(await there('lore/Newer.html'), '<p>words</p>\n<p>words L</p>');
+});
+
+test('the writer\'s own edits, and a librarian edit that did not take, are credited to nobody', async (t) => {
+  const { s, online, d, call, edit } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  assert.deepEqual(await call('pages.edit', { page: NOTE, before: 'something else', after: 'x', as: 'librarian' }), { ok: false, reason: 'stale' });
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s), []);
+});
+
+test('a device away for longer than the week still has the librarian\'s edit credited', async (t) => {
+  let days = 0;
+  const { s, online, d, ops, call, edit } = await noteDevice(t, { now: () => Date.now() + days * 24 * 60 * 60_000 });
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  days = 30;
+  // a rename has the queue written out afresh
+  await call('pages.create', { tree: 'lore', path: 'lore/B.html', html: '<p>b</p>' });
+  await edit('<p>b</p>\n<p>L</p>', 'librarian', 'lore/B.html');
+  await call('pages.rename', { id: 'lore/B.html', path: 'lore/C.html' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.deepEqual(credits(s).map((c) => c.page).sort(), ['lore/C.html', NOTE]);
 });

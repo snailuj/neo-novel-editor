@@ -34,6 +34,11 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // what other devices put on the page meanwhile, a comment say, moves only with the server's own rename.
 // Those words are kept as they were before the rename and go up as files right before it (`ahead`).
 //
+// A librarian edit of a page can end up inside a file instead: the page had unsent words, or the op was
+// let go. The server is then told of the edit (`git.credit`) right before it is sent that file, so its
+// commit gives those lines to the librarian. This is not queued with the ops, since the file does not
+// wait for them; and a server that will not take it still gets the file.
+//
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
 // pull and the file sends go on. An op that is done on the server and whose files cannot be
@@ -48,6 +53,10 @@ export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
 /** The writer's own change to the words of a note. A rename stays with the ops: it rewrites the links in other pages too. */
 const isWriters = (channel: string, payload: unknown): boolean =>
   channel === 'pages.write' || channel === 'pages.create' || (channel === 'pages.edit' && (payload as { as?: unknown } | null)?.as === 'author');
+
+/** An edit of a page that is not the writer's own. */
+const isLibrarianEdit = (channel: string, payload: unknown): payload is { page: string; before: string; after: string } =>
+  channel === 'pages.edit' && !isWriters(channel, payload);
 
 /** The path of the page an op is about; null for one about something else. */
 const pageOf = (payload: unknown): string | null => {
@@ -89,7 +98,9 @@ const IDS_KEPT_MS = 7 * 24 * 60 * 60_000;
 const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; ahead?: (Ahead & { went?: true })[]; at: string }
-type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
+/** A librarian edit that goes up inside its page's file. */
+interface Credit { credit: string; page: string; before: string; after: string; at: number }
+type Line = QueuedOp | Credit | { credited: string } | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
   | { putOff: number; at: number } | { went: number; path: string } | { left: number; touched: Touched[] };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
@@ -148,6 +159,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   let queue: Queued[] | null = null;
   // local id -> server id, and when it was learned; insertion order is age order
   const ids = new Map<string, { to: string; at: number }>();
+  // in the order they were made
+  let credits: Credit[] = [];
   let next = 1;
   // the op the server is putting off, and why: logged once, traced after that
   let stuck: { id: number; why: string } | null = null;
@@ -167,6 +180,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       let line: Line;
       try { line = JSON.parse(raw); } catch { log('sync ops', 'dropped an unreadable line of ops.jsonl'); continue; }
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
+      else if ('credit' in line) credits.push(line);
+      else if ('credited' in line) credits = credits.filter((c) => c.credit !== line.credited);
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
       else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at); }
@@ -189,10 +204,51 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   function compact(): void {
     const q = load();
     for (const [k, v] of ids) if (now() - v.at > IDS_KEPT_MS || ids.size > IDS_MAX) ids.delete(k);
+    // one whose page never went up (the server's copy took its place) is of no use later
+    const waiting = new Set(sync.pending());
+    credits = credits.filter((c) => waiting.has(c.page) || now() - c.at <= IDS_KEPT_MS);
     const kept = [...ids].map(([k, v]) => ({ ids: { [k]: v.to }, at: v.at }));
-    const body = [...kept, ...q.flatMap((op) => [{ ...op, sent: undefined, putOffs: undefined, firstPutOff: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
+    const body = [...kept, ...credits, ...q.flatMap((op) => [{ ...op, sent: undefined, putOffs: undefined, firstPutOff: undefined }, ...(op.sent ? [{ sent: op.id, ...op.sent }] : [])])];
     writeFileDurable(file, body.map((l) => JSON.stringify(l)).join('\n') + '\n');
   }
+
+  /** Has the server told of a librarian edit before it is sent the page's file. */
+  function credit(channel: string, payload: unknown): void {
+    if (!isLibrarianEdit(channel, payload)) return;
+    const { page, before, after } = payload;
+    const line: Credit = { credit: randomUUID(), page, before, after, at: now() };
+    append(line);
+    credits.push(line);
+  }
+
+  /** The page is sent under another name from here on. */
+  function creditsMoved(from: string, to: string): void {
+    if (!credits.some((c) => c.page === from)) return;
+    credits = credits.map((c) => (c.page === from ? { ...c, page: to } : c));
+    compact();
+  }
+
+  sync.setBeforePut(async (r, p) => {
+    load();
+    for (const c of credits.filter((x) => x.page === p)) {
+      let why: string | null = null;
+      try {
+        const out = await r.op('git.credit', { page: c.page, before: c.before, after: c.after }, c.credit);
+        if (!out.ok) {
+          if (WAIT_CODES.has(out.code)) throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { whole: true });
+          why = `${out.status} ${out.code}`;
+        }
+      } catch (err) {
+        // no answer from the server at all: the file would fare no better. An answer to this alone does not hold the file.
+        if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false))) throw err;
+        why = err.message;
+      }
+      if (why !== null) log('sync ops', `the librarian's edit of ${p} at ${new Date(c.at).toISOString()} is credited to the writer: ${why}`);
+      append({ credited: c.credit });
+      credits = credits.filter((x) => x !== c);
+      if (!credits.length && !load().length) compact();
+    }
+  });
 
   /** Sends the op if it is not done on the server yet; false when the server does not serve it, so there is nothing to bring down. */
   async function send(r: Remote, op: Queued): Promise<boolean> {
@@ -200,6 +256,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // what it wrote here stands, and goes up as files
       const letGo = (because: string): false => {
         trace(`${op.channel} ${because}; what it wrote here goes up as files`);
+        credit(op.channel, op.payload);
         sync.unhold(op.touched);
         append({ done: op.id });
         return false;
@@ -280,6 +337,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   sync.setOnMoved((moved, from, to) => {
     secondNames.set(from, to);
     const q = load();
+    creditsMoved(from, to);
     if (!q.length) return;
     const name = new Map([[from, { to }]]);
     for (const op of q) {
@@ -343,6 +401,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       if (mixed.length) {
         // its change travels inside those files instead of as an op
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
+        if (failedResult(out) === null) {
+          credit(channel, payload);
+          const to = isRename ? (out as { id?: unknown } | null)?.id : undefined;
+          if (typeof to === 'string') creditsMoved(pageOf(payload)!, to);
+        }
         return out;
       }
       const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, ...(ahead.length ? { ahead } : {}), at: new Date().toISOString() };
