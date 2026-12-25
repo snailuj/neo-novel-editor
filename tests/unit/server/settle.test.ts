@@ -202,6 +202,13 @@ const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; l
     },
     laptop: (h) => pushFrom(h.other, { 'README.md': 'by hand, laptop' }),
   },
+  'a file outside the library deleted on one side': {
+    server: async (h) => {
+      writeFileSync(path.join(h.repo, 'README.md'), 'by hand, server');
+      git(h.repo, 'commit', '-q', '-m', 'by hand', 'README.md');
+    },
+    laptop: (h) => pushFrom(h.other, { 'README.md': null }),
+  },
   'a clashing symlink': {
     server: async (h) => { rmSync(lib(h, 'notes/link')); symlinkSync('b-server', lib(h, 'notes/link')); },
     laptop: (h) => {
@@ -438,5 +445,6 @@ test('history.changed names every page a merge changed, and says the author chan
     { rel: 'wiki/old.html', byAuthor: true }, { rel: 'wiki/renamed.html', byAuthor: true },
   ]);
   const blamed = await l.history.blame({ page: 'wiki/a.html' });
-  assert.ok(blamed.length > 0, 'blame reads through the merge');
+  const wrote = (words: string) => blamed.find((line) => line.html.includes(words))?.who;
+  assert.deepEqual([wrote('two, server'), wrote('eight, laptop')], ['author', 'librarian'], 'blame reads through the merge to whoever wrote each line');
 });
