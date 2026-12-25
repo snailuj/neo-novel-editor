@@ -1,7 +1,8 @@
 // Rules: a library file changed on disk by anything but the server is never written over,
 // moved or deleted by a client that has not seen the change, and the refusal raises the
 // change so every client hears of it; the bytes a read returns and their version always
-// belong together, and a read stores nothing in git; and what a refusal must not cost: a
+// belong together; an ordinary read stores nothing in git, and one that meets an outside edit
+// stores the edit, so its text outlives the save that replaces it; and what a refusal must not cost: a
 // retried save, or a save of what the disk already holds, is still a success.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -127,17 +128,14 @@ test('on a disk that folds case, a create or a save under another spelling than 
 /** Every object in the repo's store. */
 const objects = (repo: string) => execFileSync('git', ['cat-file', '--batch-all-objects', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8' }).split('\n').filter(Boolean).sort();
 
-test('a read after an outside edit gives the new bytes under their own version, raises it once, and stores nothing in git; a read of a file deleted outside is 404 and raises the delete', async (t) => {
+test('a read after an outside edit gives the new bytes under their own version and raises it once; a read of a file deleted outside is 404 and raises the delete', async (t) => {
   const { h, tree, since } = await changedOutside(t, edited);
   const hand = blob(h.repo, 'by hand');
-  const stored = objects(h.repo);
-  assert.ok(!stored.includes(hand), 'the baseline: the edit is not in the store');
   for (const again of [false, true]) {
     const got = await tree.read('wiki/a.html');
     assert.deepEqual([got.bytes.toString(), got.version], ['by hand', hand], `again: ${again}`);
     assert.deepEqual(since(), [{ path: 'wiki/a.html', version: hand }]);
   }
-  assert.deepEqual(objects(h.repo), stored);
   await tree.exclusive(async () => {
     writeFileSync(at(h, 'wiki/a.html'), 'by hand, in a hold');
     assert.equal((await tree.read('wiki/a.html')).version, blob(h.repo, 'by hand, in a hold'), 'the job that holds the tree reads the same way');
@@ -145,6 +143,24 @@ test('a read after an outside edit gives the new bytes under their own version, 
   rmSync(at(h, 'wiki/a.html'));
   await refused(tree.read('wiki/a.html'), 'not_found', 404);
   assert.deepEqual(since(), [{ path: 'wiki/a.html', version: null }]);
+  await tree.close();
+});
+
+test('an ordinary read stores nothing in git; one that meets an outside edit stores its text, which git still gives by that version after a client saved over it', async (t) => {
+  const { h, tree } = await changedOutside(t, () => {});
+  // A file whose blob the store lacks, as after a prune, so a read that stored what it read would show.
+  const v1 = blob(h.repo, 'v1');
+  rmSync(path.join(h.repo, '.git', 'objects', v1.slice(0, 2), v1.slice(2)), { force: true });
+  const stored = objects(h.repo);
+  assert.ok(!stored.includes(v1), 'the baseline: the store lacks the file');
+  assert.equal((await tree.read('wiki/a.html')).version, v1);
+  assert.deepEqual(objects(h.repo), stored);
+
+  edited(h);
+  const { version } = await tree.read('wiki/a.html');
+  await tree.put('wiki/a.html', Buffer.from('saved over'), { ifMatch: version });
+  assert.equal(onDisk(h, 'wiki/a.html'), 'saved over', 'the edit is no longer on the disk');
+  assert.equal(execFileSync('git', ['cat-file', 'blob', version], { cwd: h.repo, encoding: 'utf8', stdio: 'pipe' }), 'by hand');
   await tree.close();
 });
 

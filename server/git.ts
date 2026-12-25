@@ -49,8 +49,8 @@ export interface RepoGit {
   hashBytes(bytes: Buffer): Promise<string>;
   /** Blob id of `bytes` without storing them: read-only routes must not grow the object store. */
   blobId(bytes: Buffer): Promise<string>;
-  /** Blob ids of the files at `absolutePaths`, in order, from one git process; written to the object store unless `store` is false. */
-  hashPaths(absolutePaths: readonly string[], store?: boolean): Promise<string[]>;
+  /** Blob ids of the files at `absolutePaths`, in order, from one git process. */
+  hashPaths(absolutePaths: readonly string[]): Promise<string[]>;
   /** The commit HEAD names, or null while the repo has no commit. */
   head(): Promise<string | null>;
 }
@@ -71,9 +71,9 @@ export function createRepoGit(repo: string): RepoGit {
       if (await namesBySha1()) return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
       return (await ok(repo, ['hash-object', '--no-filters', '--stdin'], bytes)).trim();
     },
-    async hashPaths(absolutePaths, store = true) {
+    async hashPaths(absolutePaths) {
       if (absolutePaths.length === 0) return [];
-      const args = ['hash-object', ...(store ? ['-w'] : []), '--no-filters', '--stdin-paths'];
+      const args = ['hash-object', '-w', '--no-filters', '--stdin-paths'];
       const ids = (await ok(repo, args, `${absolutePaths.join('\n')}\n`)).split('\n').filter(Boolean);
       if (ids.length !== absolutePaths.length) {
         throw new GitError('exit', args, { stdout: `${ids.length} ids for ${absolutePaths.length} paths` });

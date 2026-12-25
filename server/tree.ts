@@ -271,8 +271,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     };
   }
 
-  /** Re-hashes library files changed from outside the tree. Runs only inside the queue. `store` as hashPaths takes it. */
-  async function rescanNow(paths: readonly string[], store = true): Promise<number> {
+  /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
+  async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
     const wanted: string[] = [];
     for (const p of [...new Set(paths)].sort()) {
@@ -285,7 +285,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
     }
     const versions = new Map(present.map((p, i) => [p, i]));
-    const hashed = await git.hashPaths(present.map(onDisk), store);
+    const hashed = await git.hashPaths(present.map(onDisk));
     let changed = 0;
     // Vanished files first, as in reconcile, so a rename replays as delete then create.
     for (const p of wanted) {
@@ -310,9 +310,9 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
    * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
    * is judged against what it would really replace. Runs inside the queue, ahead of every
    * write's checks. The usual case, no change, starts no git: the ids are made in this process.
-   * A read passes `store` false, since a read must not grow the object store.
+   * A change is stored in git, so its text can still be had by its version once a save replaces it.
    */
-  async function catchUp(paths: readonly string[], store = true): Promise<void> {
+  async function catchUp(paths: readonly string[]): Promise<void> {
     checkHold();
     const spelt = speller();
     const changed: string[] = [];
@@ -330,7 +330,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (changed.length === 0) return;
     // Asked again: the difference may be conflict markers a git command has just left.
     checkHold();
-    await rescanNow(changed, store);
+    await rescanNow(changed);
   }
 
   return {
@@ -377,7 +377,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if ((mustWait(p) && !insideHold()) || index.get(p)?.seq !== entry.seq) continue;
         // No write of the tree's touched the path, so other bytes are an outside change: raise it, in the queue, and read again.
         if (bytes === null || await git.blobId(bytes) !== entry.version) {
-          await enqueue([p], () => catchUp([p], false));
+          await enqueue([p], () => catchUp([p]));
           continue;
         }
         return { bytes, version: entry.version };
@@ -498,7 +498,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         const hold = { active: true };
         try {
           log('debug', 'exclusive.begin', { waitedMs: Math.round(performance.now() - start) });
-          return await holder.run(hold, () => job({ rescan: (paths) => rescanNow(paths) }));
+          return await holder.run(hold, () => job({ rescan: rescanNow }));
         } finally {
           hold.active = false;
         }
