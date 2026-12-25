@@ -4,6 +4,7 @@ import path from 'node:path';
 import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { STOP_AFTER, SYNC_DIR, type Ahead, type Fetched, type Sync, type Touched } from './engine.ts';
+import { localPath } from './paths.ts';
 import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 
 // The librarian's write channels (marks, page edits, verdicts) as ops on the server
@@ -275,7 +276,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   }
 
   // a note takes another name: what is queued on it is about that name from here on
+  const secondNames = new Map<string, string>();
   sync.setOnMoved((moved, from, to) => {
+    secondNames.set(from, to);
     const q = load();
     if (!q.length) return;
     const name = new Map([[from, { to }]]);
@@ -289,12 +292,23 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     compact();
   });
 
+  /** A change to a page still shown under a name its note has given up (`setOnMoved`), told by the text it starts from: it is the renamed note's. */
+  function atItsName(payload: unknown): unknown {
+    const { before } = (payload ?? {}) as { before?: unknown };
+    const from = pageOf(payload);
+    const to = from === null ? undefined : secondNames.get(from);
+    if (to === undefined || typeof before !== 'string') return payload;
+    const text = (p: string) => { try { return fs.readFileSync(localPath(root, p), 'utf8'); } catch { return null; } };
+    return text(from!) !== before && text(to) === before ? mapIds(payload, new Map([[from!, { to }]])) : payload;
+  }
+
   /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
   const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
 
   const ops: OpsQueue = {
-    async call(channel, payload, local) {
-      if (!channels.has(channel)) return local(payload);
+    async call(channel, asked, local) {
+      if (!channels.has(channel)) return local(asked);
+      const payload = atItsName(asked);
       const q = load();
       const r = remote();
       // made before the first send, so a send whose answer is lost goes again under the same key

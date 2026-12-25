@@ -1396,3 +1396,25 @@ test('a librarian edit refused before the rename queued behind it makes no secon
   assert.deepEqual(d.files(), await onServer(s.tree));
   assert.ok(kept().some(([, text]) => text?.includes('three L')), 'the refused edit is kept aside');
 });
+
+test('a page still open on the first name goes on with its own words: they are the second note\'s', async (t) => {
+  for (const back of [true, false]) {
+    const { s, online, d, call } = await noteDevice(t);
+    online.on = false;
+    await call('pages.create', { tree: 'lore', path: NEW, html: '<p>mine</p>' });
+    await s.tree.put(NEW, Buffer.from('<p>theirs</p>'), { ifNoneMatch: '*' });
+    online.on = true;
+    for (let i = 0; i < 2; i += 1) await d.sync.tick();
+    assert.equal(d.read(SECOND), '<p>mine</p>');
+    online.on = back;
+    const typed = (before: string, after: string, as = 'author') => call('pages.edit', { page: NEW, before, after, as });
+    assert.deepEqual(await typed('<p>mine</p>', '<p>mine and more</p>'), { ok: true });
+    assert.deepEqual(await typed('<p>mine and more</p>', '<p>mine and more yet</p>'), { ok: true });
+    assert.deepEqual(await typed('<p>theirs</p>', '<p>theirs, too</p>'), { ok: true }, 'the note that has the name is written as ever');
+    online.on = true;
+    for (let i = 0; i < 2; i += 1) await d.sync.tick();
+    const { [NEW]: first, [SECOND]: second } = await onServer(s.tree);
+    assert.deepEqual([first, second], ['<p>theirs, too</p>', '<p>mine and more yet</p>']);
+    assert.deepEqual([d.files(), d.sync.pending()], [await onServer(s.tree), []]);
+  }
+});
