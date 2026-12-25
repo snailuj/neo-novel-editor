@@ -23,8 +23,7 @@ export interface Client {
 }
 
 /** Raw node:http, so a `..` segment reaches the server as written instead of being resolved by fetch. */
-export function clientFor(server: Server, device = 'test-device'): Client {
-  const { port } = server.address() as AddressInfo;
+export function clientAt(port: number, device = 'test-device'): Client {
   const call: Client['call'] = (method, rawPath, options = {}) => new Promise((resolve, reject) => {
     const req = httpRequest({ host: '127.0.0.1', port, method, path: rawPath, headers: { 'X-Neo-Device': device, ...options.headers } }, (res) => {
       const chunks: Buffer[] = [];
@@ -55,6 +54,8 @@ export function clientFor(server: Server, device = 'test-device'): Client {
     changes: (since, limit) => call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`),
   };
 }
+
+export const clientFor = (server: Server, device?: string): Client => clientAt((server.address() as AddressInfo).port, device);
 
 export interface StartOptions { bodyLimit?: number; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log'> }
 
