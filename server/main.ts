@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
   });
   const web = await openWeb(config.web, log);
-  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate, web, guard: { bindHost: config.host, allowHosts: config.allowHosts } });
+  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate, history: library.history, web, guard: { bindHost: config.host, allowHosts: config.allowHosts } });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
