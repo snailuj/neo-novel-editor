@@ -115,6 +115,7 @@ test('an index saved before the list was recorded is one folder\'s: kept while o
   assert.equal(kept.epoch, first.epoch);
   assert.equal(kept.lines.some((l) => l.msg === 'state.folders_changed'), false);
 
+  forget(); // the start above recorded it again
   const listed = await opened({ ...h, library: '' }, LIST);
   assert.notEqual(listed.epoch, first.epoch);
   assert.deepEqual(listed.gone, []);
