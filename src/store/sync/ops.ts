@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
-import { STOP_AFTER, SYNC_DIR, type Fetched, type Sync, type Touched } from './engine.ts';
+import { STOP_AFTER, SYNC_DIR, type Ahead, type Fetched, type Sync, type Touched } from './engine.ts';
 import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 
 // The librarian's write channels (marks, page edits, verdicts) as ops on the server
@@ -28,6 +28,10 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // What the writer does to a note (`isWriters`) is an op only while the server answers. Otherwise it
 // is a file, as their chapters are: it goes up in its own time, whatever the queue waits for, and
 // is merged with another device's edits, where an op on a page changed since would only be stale.
+//
+// A rename of a page stays an op when the page, or one that links to it, has words that have not gone:
+// what other devices put on the page meanwhile, a comment say, moves only with the server's own rename.
+// Those words are kept as they were before the rename and go up as files right before it (`ahead`).
 //
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
@@ -83,9 +87,9 @@ const PUT_OFF_MS = 60 * 60_000;
 const IDS_KEPT_MS = 7 * 24 * 60 * 60_000;
 const IDS_MAX = 10_000;
 
-interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; at: string }
+interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; ahead?: (Ahead & { went?: true })[]; at: string }
 type Line = QueuedOp | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
-  | { putOff: number; at: number } | { left: number; touched: Touched[] };
+  | { putOff: number; at: number } | { went: number; path: string } | { left: number; touched: Touched[] };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
 export class OpRefused extends Error {
@@ -165,12 +169,16 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
       else if ('putOff' in line) { const op = queue.find((o) => o.id === line.putOff); if (op) putOff(op, line.at); }
+      else if ('went' in line) { for (const a of queue.find((o) => o.id === line.went)?.ahead ?? []) if (a.path === line.path) a.went = true; }
       else if ('left' in line) { const op = queue.find((o) => o.id === line.left); if (op) op.touched = line.touched; }
       else if ('ids' in line) for (const [k, to] of Object.entries(line.ids)) { ids.delete(k); ids.set(k, { to, at: line.at }); }
     }
     for (const op of queue) sync.hold(op.touched);
+    sweepAhead();
     return queue;
   }
+
+  const sweepAhead = () => sync.keepAhead(queue!.flatMap((op) => (op.ahead ?? []).map((a) => a.version)));
 
   function putOff(op: Queued, at: number): void {
     op.putOffs = (op.putOffs ?? 0) + 1;
@@ -188,7 +196,6 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   /** Sends the op if it is not done on the server yet; false when the server does not serve it, so there is nothing to bring down. */
   async function send(r: Remote, op: Queued): Promise<boolean> {
     if (!op.sent) {
-      const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       // what it wrote here stands, and goes up as files
       const letGo = (because: string): false => {
         trace(`${op.channel} ${because}; what it wrote here goes up as files`);
@@ -196,6 +203,24 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         append({ done: op.id });
         return false;
       };
+      /** One more try that did not do; true once the op has had its tries. */
+      const triedOut = (): boolean => {
+        const at = now();
+        putOff(op, at);
+        append({ putOff: op.id, at });
+        return op.putOffs! >= PUT_OFF_TRIES && at - op.firstPutOff! >= PUT_OFF_MS;
+      };
+      for (const a of op.ahead ?? []) {
+        if (a.went) continue;
+        try { await sync.sendAhead(r, a); } catch (err) {
+          // a page the way to the server never lets through must not hold the ops behind it for good
+          if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false)) || !triedOut()) throw err;
+          return letGo(`waited for ${a.path}, which could not be sent (${err.message})`);
+        }
+        a.went = true;
+        append({ went: op.id, path: a.path });
+      }
+      const out = await r.op(op.channel, mapIds(op.payload, ids), op.key);
       if (!out.ok && notServed(out)) return letGo('is not served by the server');
       // an answer of { ok: false } did nothing on the server: a refusal by another name
       const failed = out.ok ? failedResult(out.result) : null;
@@ -205,10 +230,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       // a stale page stays stale, and the writer's words on it would wait as long as the op does
       if (why !== null && (failed ?? (out as { code?: string }).code) === 'stale' && sync.writtenSince(op.touched)) return letGo('is stale on the server, and the writer has written there since');
       if ((!out.ok && PUT_OFF_CODES.has(out.code)) || (failed !== null && RESULT_PUT_OFF.has(failed))) {
-        const at = now();
-        putOff(op, at);
-        append({ putOff: op.id, at });
-        if (op.putOffs! < PUT_OFF_TRIES || at - op.firstPutOff! < PUT_OFF_MS) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
+        if (!triedOut()) throw new SyncOffline(`${op.channel}: ${why}, sending again later`);
         log('sync ops', `${op.channel} queued at ${op.at} was put off ${op.putOffs} times since ${new Date(op.firstPutOff!).toISOString()}; refusing it so the queue moves on`);
       }
       op.sent = out.ok && failed === null ? { result: out.result } : { result: out.ok ? out.result : null, refused: why! };
@@ -243,12 +265,15 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         trace(`${p}: ${err.message}`);
       }
     }
-    op.touched = await sync.release(op.touched, server, op.sent!.refused ?? null);
+    op.touched = await sync.release(op.touched, server, op.sent!.refused ?? null, op.ahead);
     if (!op.touched.length) { append({ done: op.id }); return true; }
     if (JSON.stringify(op.touched) !== before) append({ left: op.id, touched: op.touched });
     if (stop) throw stop;
     return false;
   }
+
+  /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
+  const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
 
   const ops: OpsQueue = {
     async call(channel, payload, local) {
@@ -261,9 +286,10 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const writers = isWriters(channel, payload);
       const unsent = () => sync.pending().includes(pageOf(payload) ?? '');
       let mayHaveRun = false;
-      // the server has to have the words written on a page before an op on it
-      if (!writers && q.length === 0 && sync.status().online && unsent()) await sync.tick();
-      if (r && q.length === 0 && !(writers && (sync.status().online === false || unsent()))) {
+      const isRename = channel === 'pages.rename';
+      // the server has to have the words written on a page before an op on it, and a rename changes the links in other pages too
+      if (!writers && r && q.length === 0 && (isRename ? sync.pending().length > 0 : unsent()) && await answers(r)) await sync.tick();
+      if (r && q.length === 0 && !unsent() && !(writers && sync.status().online === false)) {
         sentAt = sync.versions();
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);
@@ -282,16 +308,17 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         }
       }
       if (writers && !mayHaveRun) return sync.write([''], () => local(payload));
-      const { out, touched, mixed } = await sync.writeHeld(() => local(payload), sentAt);
+      const { out, touched, mixed, ahead } = await sync.writeHeld(() => local(payload), sentAt, isRename ? pageOf(payload) ?? undefined : undefined);
       if (mixed.length) {
         // its change travels inside those files instead of as an op
         log('sync ops', `${channel} ran here only: ${mixed.join(', ')} had unsent edits from before it, so it goes up as files`);
         return out;
       }
-      const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, at: new Date().toISOString() };
+      const op: QueuedOp = { id: next, key, channel, payload, local: out ?? null, touched, ...(ahead.length ? { ahead } : {}), at: new Date().toISOString() };
       next += 1;
       append(op);
       q.push(op);
+      sweepAhead();
       return out;
     },
     async flush(r) {
@@ -314,7 +341,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         q.splice(q.indexOf(op), 1);
         finished = true;
       }
-      if (finished) compact();
+      if (finished) { compact(); sweepAhead(); }
     },
     pending: () => load().length,
   };
