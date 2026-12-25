@@ -121,13 +121,14 @@ class Keeper implements PluginValue {
 
   /** After the note is drawn: the caret's cell gets its editor, and the last one its words back. */
   settle(update: ViewUpdate): void {
-    this.adopt(update);
+    const typed = this.adopt(update);
     const place = this.note.state.field(placeField, false) ?? null;
     if (!place && this.ashore()) return;
     const at = place && this.found(place);
     if (at && this.seat?.cell === at.cell && this.seat.lock === at.place.lock) this.take(this.seat, at.place);
     else this.change(at);
     this.focus();
+    if (this.seat && !typed && update.transactions.some((tr) => tr.scrollIntoView)) this.bring(this.seat);
     if (this.seat && at) say(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))));
   }
 
@@ -153,10 +154,18 @@ class Keeper implements PluginValue {
    * so a word being composed is not disturbed. That can set off another, such as the bold
    * that follows a typed `**`, so nothing read of the note before this holds after it.
    */
-  private adopt({ docChanged }: ViewUpdate): void {
+  private adopt({ docChanged }: ViewUpdate): boolean {
     const { sending } = this;
     this.sending = null;
-    if (sending && docChanged === sending.docChanged) this.seat?.view?.update([sending]);
+    if (!sending || docChanged !== sending.docChanged) return false;
+    this.seat?.view?.update([sending]);
+    return true;
+  }
+
+  /** Scrolls a wide table so the cell and its caret show. The note scrolls only up and down (coordsAt). */
+  private bring({ view, cell }: Seat): void {
+    cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    view?.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main), annotations: fromNote.of(true) });
   }
 
   /** A caret between the cells of a table, as an undo can leave it, goes to the cell before it. */

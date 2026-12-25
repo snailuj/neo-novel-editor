@@ -15,7 +15,8 @@ const table = {
   // the text around it breaks long words anywhere, which would squeeze a column to a letter
   ".hne-table": { whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
   ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
-  ".hne-table-frame": { overflowX: "auto" },
+  // a table too wide for the page scrolls by itself, and does not widen the text's lines
+  ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
   ".hne-table td, .hne-table th": { padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
   // its first words stand under the text's
   ".hne-table tr > :first-child": { paddingInlineStart: "6px" },
@@ -40,7 +41,12 @@ const table = {
   ".hne-table-strip button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-4px" },
   ".hne-table-strip .hne-block-edit": { position: "static", textDecoration: "underline", textUnderlineOffset: "3px" },
   ".hne-table-strip [hidden]": { display: "none" },
-  ".hne-table-say": { marginInlineStart: "8px" },
+  // beside the dots on a phone too, so the text below does not move
+  ".hne-table-say": { flex: "1 1 12em", padding: "4px 6px" },
+  // its dots stand under the text's first letters
+  ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
+  // a finger needs more room than a pointer
+  "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },
 };
 
 export const theme = EditorView.baseTheme({

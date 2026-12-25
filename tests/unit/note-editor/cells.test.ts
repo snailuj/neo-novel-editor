@@ -11,7 +11,7 @@ import { cellWithCaret, inCell, mount, paste, press, pressOn, select, tableCell,
 const TABLE = "<table>\n<thead>\n<tr><th>Day</th><th>High</th><th>Low</th></tr>\n</thead>\n<tbody>\n<tr><td>Monday</td><td>05:10</td><td>11:20</td></tr>\n<tr><td>Tuesday</td><td></td><td>12:08</td></tr>\n</tbody>\n</table>";
 const NOTE = `<body>\n<p>Above.</p>\n${TABLE}\n<p>Below.</p>\n</body>\n`;
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => { document.body.replaceChildren(); mock.restoreAll(); });
 
 const enter = (editor: HtmlEditor, row: number, col: number, table = 0) => pressOn(tableCell(editor, row, col, table));
 
@@ -305,6 +305,21 @@ describe('the caret, the note and its history', () => {
     ask('historyRedo');
     expect(editor.getDoc()).not.toBe(NOTE);
     expect(where(editor)).toBe('1,1');
+  });
+
+  it('brings the cell the caret goes to into view, by keys or an undo, and leaves the table alone while typing', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    const brought: string[] = [];
+    mock.method(Element.prototype, 'scrollIntoView', function (this: HTMLTableCellElement) { brought.push(this.textContent!); });
+    const { view } = inCell(editor);
+    view.dispatch({ changes: { from: 0, insert: 'B' }, userEvent: 'input.type', scrollIntoView: true });
+    expect(editor.getDoc()).toBe(NOTE.replace('05:10', 'B05:10'));
+    expect(brought).toEqual([]);
+    press(inCell(editor), 'Tab');
+    expect(brought).toEqual(['11:20']);
+    editor.run('undo');
+    expect(brought).toEqual(['11:20', '05:10']);
   });
 
   it('gives a cell the focus only when the note had it', () => {
