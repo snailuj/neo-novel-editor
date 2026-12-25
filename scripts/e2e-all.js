@@ -5,7 +5,7 @@
 // another, each in its own NEO on a throwaway library. Prints one line per
 // file and stops with a failing exit code if any test failed. On Linux with
 // no screen it runs under xvfb-run when that is installed. The robot runs
-// this on Linux for every push (.github/workflows/tests.yml), and once a week
+// this on Linux and Windows for every push (.github/workflows/tests.yml), and once a week
 // on a Mac (tests-mac.yml).
 //
 //   npm run test:e2e                 every file
