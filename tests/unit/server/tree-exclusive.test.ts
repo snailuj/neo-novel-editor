@@ -30,7 +30,11 @@ test('a write and a read that arrive while an exclusive job runs wait until it e
   assert.deepEqual(order, ['job starts']);
   release();
   await Promise.all([job, write, read]);
-  assert.deepEqual(order, ['job starts', 'job ends', 'late write', 'read a2']);
+  assert.deepEqual(order.slice(0, 2), ['job starts', 'job ends']);
+  // `put` hashes in a git process before it queues, so where that is slow (Windows) the read may be
+  // served first. It must then hold the old bytes, and the new ones only once the write is in.
+  const after = order.slice(2);
+  assert.deepEqual(after, after[0] === 'late write' ? ['late write', 'read a2'] : ['read a1', 'late write']);
   await tree.close();
 });
 

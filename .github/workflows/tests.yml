@@ -1,8 +1,11 @@
-# Every push to main and every pull request: NEO's tests on a Mac, the
-# computer most NEO writers use. The quick tests (npm test) and then every
-# end-to-end test (npm run test:e2e), each opening a real NEO on a throwaway
-# library and typing into it. A pull request shows the result as a green
-# check or a red cross before it's merged. Free for a public repository.
+# Every push to main and every pull request: every test, on Linux. The quick
+# tests (npm test), the fork's own unit tests (npm run test:unit), and then
+# every end-to-end test (npm run test:e2e), each opening a real NEO on a
+# throwaway library and typing into it. A pull request shows the result as a
+# green check or a red cross before it's merged. Free for a public repository.
+#
+# Upstream runs these on a Mac. GitHub hands a Mac over for few of our checks,
+# so the Mac has a workflow of its own, once a week (tests-mac.yml).
 name: Tests
 
 on:
@@ -11,14 +14,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 40
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,7 +32,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # one kind of test failing does not hide the next
       - name: Quick tests
         run: npm test
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm run gen && npm run test:unit
       - name: End-to-end tests
+        if: ${{ !cancelled() }}
         run: npm run test:e2e

@@ -36,9 +36,10 @@ async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, pr
   });
 }
 
-// A page stays held when it changes on disk between the refusal of the librarian's commit and
-// the librarian's putting it back. Loaded before main.ts, this makes that happen at every such commit.
-const HAND_EDIT_AS_THE_CHECK_REFUSES = (library: string) => `
+// Loaded before main.ts, this keeps every page of a refused librarian commit held: each changes on disk
+// before the librarian puts it back, and the history, which knows the edit's words by its claim and would
+// take the page over, is kept from letting it go. A file without a claim stays held like this.
+const HELD_AS_THE_CHECK_REFUSES = (library: string) => `
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { Gate } from ${JSON.stringify(pathToFileURL(path.join(SERVER, 'history', 'gate.ts')).href)};
@@ -48,6 +49,7 @@ Gate.prototype.judge = function (staged, blocking) {
   for (const rel of staged) appendFileSync(path.join(${JSON.stringify(library)}, rel), '<p>By hand.</p>');
   this.refuse(staged, []);
 };
+Gate.prototype.release = () => {};
 `;
 
 const BEFORE = '<p data-block="b1">The quay is old.</p>';
@@ -69,7 +71,7 @@ test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s s
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const preload = path.join(h.root, 'preload.mjs');
-  writeFileSync(preload, HAND_EDIT_AS_THE_CHECK_REFUSES(lib));
+  writeFileSync(preload, HELD_AS_THE_CHECK_REFUSES(lib));
   const client = clientAt(await running(t, h, preload), 'tablet');
   const held = async () => (await opDone(client, 'git.findings', null)).json.result.held as string[];
 

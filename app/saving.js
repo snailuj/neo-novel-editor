@@ -259,20 +259,21 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
-// The way a chapter's file goes: in its turn among the chapter's writes, and not
-// if the book lists the chapter again by then (an undo got there first). The disk
-// is known empty after it, so a refused write of the chapter counts as unsaved.
-function deleteChapterFile(bookId, chId) {
+// A chapter's file goes. The store is told what this window knows the file to hold (what it last
+// read or wrote there, and what it is writing now), so words another device put there since are
+// kept aside first. It waits its turn with the chapter's saves, and an undo that has put the chapter
+// back in the book by then keeps the file.
+const deleteChapterFile = (bookId, chId, known = []) => {
   const key = bookId + '/' + chId;
-  const run = async () => {
-    if (book && book.id === bookId && book.chapterOrder.includes(chId)) return;
-    await window.neo.deleteChapter(bookId, chId);
-    knowDisk(bookId, chId, '');
-  };
-  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
+  const open = () => book && book.id === bookId;
+  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(async () => {
+    if (open() && book.chapterOrder.includes(chId)) return;
+    await window.neo.deleteChapter(bookId, chId, [...known, diskKnown[key], open() ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
+    knowDisk(bookId, chId, ''); // so a refused save of the chapter put back counts as unsaved
+  });
   chapterChain[key] = p;
   return p.finally(() => { if (chapterChain[key] === p) delete chapterChain[key]; });
-}
+};
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
 // A refused save (the file locked, the disk gone) is told once per chapter. The words stay
@@ -386,6 +387,7 @@ function twinChapterTitle(title) {
 async function keepOtherDeviceVersion(bookId, chId, disk) {
   const twinId = 'ch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
   if (book && book.id === bookId) {
+    undoAfresh();
     const idx = book.chapterOrder.indexOf(chId);
     book.chapterOrder.splice(idx < 0 ? book.chapterOrder.length : idx + 1, 0, twinId);
     book.chapterTitles = book.chapterTitles || {};
@@ -471,6 +473,8 @@ async function saveMeta(again) {
   for (const c of book.chapterOrder) knownChapters.add(c);
   const sig = metaSig(book);
   const order = [...book.chapterOrder];
+  // on its way to disk already: one taken out before the answer comes is named as well
+  savedOrder = [...new Set([...savedOrder, ...order])];
   const stamp = await writeBookMeta(bookId, book, [...knownChapters]);
   // the answer belongs to the book that was saved; another one may be open now
   if (!book || book.id !== bookId) return;
@@ -1220,11 +1224,13 @@ function onlyDrops(page, disk) {
   return false;
 }
 
-// True when `a` holds a word (or more of one) that `b` doesn't
+// True when `a` holds a word (or more of one) that `b` doesn't. A footnote's words are on its
+// marker (footnotes.js) and count as well.
 function wordsBeyond(a, b) {
   const bag = (html) => {
     const m = new Map();
-    for (const w of String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
+    const text = String(html || '').replace(/<span\b[^>]*?\bdata-note="([^"]*)"[^>]*>/g, (_, note) => ` ${note.replace(/[<>]/g, ' ')} `);
+    for (const w of text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').split(/\s+/)) if (w) m.set(w, (m.get(w) || 0) + 1);
     return m;
   };
   const there = bag(b);
@@ -1233,9 +1239,22 @@ function wordsBeyond(a, b) {
 }
 
 let refreshing = false;
-async function refreshFromDisk() {
-  if (refreshing || shelfExport) return;
+let looking = Promise.resolve(); // the look under way, or the last one
+// `forUndo`: only what is on this disk already, for a writer who waits for it
+function refreshFromDisk(forUndo) {
+  if (refreshing || shelfExport) return Promise.resolve();
   refreshing = true;
+  looking = lookAtDisk(forUndo === true);
+  return looking;
+}
+// Before an undo or a redo: this device's own saves are done, and whatever the other device has put
+// on this disk is in the book, which ends what there was to undo.
+async function lookBeforeUndo() {
+  await Promise.allSettled(Object.values(chapterChain));
+  if (refreshing) await looking;
+  await refreshFromDisk(true);
+}
+async function lookAtDisk(forUndo) {
   bookMetaCache.clear(); // whatever another device wrote, the next redraw reads
   refreshOpenAux().catch((err) => window.neo.logError('notes refresh: ' + (err && err.message || err)));
   try {
@@ -1258,7 +1277,7 @@ async function refreshFromDisk() {
       return;
     }
     const bookId = book.id;
-    if (window.neo.refreshBook) await window.neo.refreshBook(bookId);
+    if (window.neo.refreshBook && !forUndo) await window.neo.refreshBook(bookId);
     const meta = await window.neo.readBookMeta(bookId);
     if (!book || book.id !== bookId || !meta) return;
 
@@ -1267,6 +1286,7 @@ async function refreshFromDisk() {
     // on a page that no longer matched what NEO held, and reopening the book
     // for a new book.json dropped whatever was typed while it loaded.)
     const theirs = metaSig(meta) !== savedMetaSig && Array.isArray(meta.chapterOrder);
+    noteRemovedChapters(); // one taken out here just now, its book.json not saved yet, is not news from there
     const sigHere = metaSig(book);
     const mine = sigHere !== savedMetaSig; // restructured here too, not saved yet
     const incoming = {}; // chapters new to this device
@@ -1299,7 +1319,11 @@ async function refreshFromDisk() {
         // take in. Any other failure leaves the chapter as it is, never read
         // as empty, and is logged once for each chapter and reason, not at
         // every look.
-        if (storeErrorCode(err) !== 'not_found') logChapterNotRead('refresh', bookId, chId, err);
+        const code = storeErrorCode(err);
+        // one that was on its way has no file after all: it is blank, and open for writing
+        if (code === 'not_found' && chapterOnItsWay(bookId, chId)) fresh.push({ chId, st, before, disk: '' });
+        else if (code === 'not_here') fresh.push({ chId, before, late: true });
+        else if (code !== 'not_found') logChapterNotRead('refresh', bookId, chId, err);
         continue;
       }
       if (!book || book.id !== bookId) return;
@@ -1340,6 +1364,8 @@ async function refreshFromDisk() {
       other.forEach((chId, i) => {
         if (order.includes(chId)) return;
         if (mine) {
+          // taken out here since the last save, which their list is older than: it stays out
+          if (savedOrder.includes(chId) && myRemoved.has(chId)) return;
           if (!hasWords(incoming[chId]) && !chapterUnloaded(bookId, chId)) return;
         } else if (chapterHTML[chId] === savedHTML[chId]) {
           // Saved here, and not in their list. They took it out (they say
@@ -1380,12 +1406,12 @@ async function refreshFromDisk() {
             book.removedChapters = book.removedChapters.filter((c) => !order.includes(c));
             if (!book.removedChapters.length) delete book.removedChapters;
           }
+          tookMeta(meta);
           savedMetaSig = metaSig(meta);
           savedOrder = [...meta.chapterOrder];
         }
         if (metaSig(book) !== savedMetaSig) scheduleMetaSave();
         if (!book.chapterOrder.includes(currentChapterId)) currentChapterId = null;
-        undoStack = []; redoStack = []; // snapshots of the old structure must not replay over the new one
         restructured = true;
       }
     }
@@ -1404,6 +1430,7 @@ async function refreshFromDisk() {
       const next = JSON.stringify(local) === base || base === undefined
         ? remote
         : mergeSidecar(JSON.parse(base), local, remote, name === 'darlings');
+      undoTakesInList(name, base === undefined ? local : JSON.parse(base), remote);
       sidecarBase[key] = rj;
       if (name === 'stickies') stickies = next; else darlings = next;
       if (JSON.stringify(next) !== rj) writeSidecar(bookId, name, next).catch(() => {});
@@ -1416,12 +1443,20 @@ async function refreshFromDisk() {
     let adopted = 0;
     let conflicts = 0;
     const replaced = []; // page text a disk copy would otherwise have taken away
-    for (const { chId, st, before, disk } of fresh) {
+    for (const { chId, st, before, disk, late } of fresh) {
       if (!book.chapterOrder.includes(chId)) continue;
       // A save of ours crossed this read, so what came back can be older
       // than the page. Taking it put the old text back on the page, and the
       // next save made that stick. Look again next time.
       if (writing[chId] || savedHTML[chId] !== before) continue;
+      if (late) {
+        // its file went and is coming back with the other device's words: a blank page is no longer all there is
+        if (chapterUnloaded(bookId, chId) || chapterHTML[chId] !== before || wordsBeyond(before, '')) continue;
+        unloadedChapters.add(bookId + '/' + chId);
+        onItsWay.add(bookId + '/' + chId);
+        adopted++;
+        continue;
+      }
       if (typeof disk !== 'string') continue;
       if (chapterUnloaded(bookId, chId)) {
         // read at last: it loads, whatever the file holds (the page had nothing of its own)
@@ -1509,6 +1544,7 @@ async function refreshFromDisk() {
     } else if (dayMoved) {
       updateCounters();
     }
+    if (restructured || adopted || conflicts) undoAfresh();
 
     // The writer moved on to the other device since last touching this one:
     // the caret goes where they left off there. (Its chapter's words may

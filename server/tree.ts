@@ -117,6 +117,23 @@ async function walk(root: string, log: Log, clearTemps: boolean): Promise<string
   return found.sort();
 }
 
+/** `\\?\D:\x` as `D:\x`, and `\\?\UNC\server\share` as `\\server\share`. Other paths are unchanged. */
+function plainWindowsPath(p: string): string {
+  return p.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+}
+
+/**
+ * The folders that gained an entry when `mkdir` made `first` and all below it down to `dir`,
+ * highest first. Windows answers `first` as `\\?\...`, so `first` only says how far up to go
+ * and every folder returned is spelt from `dir`.
+ */
+export function parentsOfMade(first: string, dir: string, paths: path.PlatformPath = path): string[] {
+  const below = paths.relative(plainWindowsPath(first), plainWindowsPath(dir)).split(paths.sep).filter(Boolean).length;
+  const parents = [paths.dirname(dir)];
+  for (let i = 0; i < below; i += 1) parents.unshift(paths.dirname(parents[0]));
+  return parents;
+}
+
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
   const libraryName = checkPath(options.library.replace(/\/+$/, ''));
@@ -154,12 +171,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   async function mkdirDurable(dir: string): Promise<void> {
     const first = await mkdir(dir, { recursive: true });
     if (first === undefined) return;
-    let made = first;
-    for (const part of path.relative(first, dir).split(path.sep).filter(Boolean).concat('')) {
-      await sync(path.dirname(made));
-      if (part === '') break;
-      made = path.join(made, part);
-    }
+    for (const parent of parentsOfMade(first, dir)) await sync(parent);
   }
 
   /** Removes the folders `p` sat in that are now empty, up to the library root, and fsyncs the one it stopped at. */

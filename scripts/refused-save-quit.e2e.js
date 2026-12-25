@@ -58,9 +58,13 @@ require('../main.js');
 
 const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const WORDS = 'words typed while every save is refused';
+// Windows lets nobody read a file that Chromium keeps locked, such as its cookies. NEO locks none of its own.
+const textOf = (file) => {
+  try { return fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code !== 'EBUSY') throw err; return ''; }
+};
 // every file under a folder whose text holds the words, as paths relative to it
 const holding = (dir) => !fs.existsSync(dir) ? [] : fs.readdirSync(dir, { recursive: true, withFileTypes: true })
-  .filter((e) => e.isFile() && fs.readFileSync(path.join(e.parentPath, e.name), 'utf8').includes(WORDS))
+  .filter((e) => e.isFile() && textOf(path.join(e.parentPath, e.name)).includes(WORDS))
   .map((e) => path.relative(dir, path.join(e.parentPath, e.name)));
 
 let failed = 0;
@@ -122,8 +126,7 @@ async function main() {
     assert.deepEqual([...holding(LIB), ...holding(USER_DATA)], []);
   });
 
-  app.once('will-quit', (e) => {
-    e.preventDefault();
+  const afterQuit = () => {
     const inLibrary = holding(LIB);
     const inApp = holding(USER_DATA);
     check('after the quit the words are in one file', () => assert.equal(inLibrary.length + inApp.length, 1, JSON.stringify({ inLibrary, inApp })));
@@ -135,6 +138,11 @@ async function main() {
       check('in the chapter, with no copy left in Unsaved', () => assert.deepEqual(inLibrary, [path.relative(LIB, file)]));
     }
     check('no uncaught error on the way', () => assert.deepEqual(errors, []));
+  };
+  app.once('will-quit', (e) => {
+    e.preventDefault();
+    // the quit is stopped here, so a throw nobody caught would leave NEO running for ever
+    try { afterQuit(); } catch (err) { failed++; console.error(err); }
     finish();
   });
   app.quit();
