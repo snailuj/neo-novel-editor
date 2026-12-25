@@ -61,11 +61,13 @@ const NEEDS = [2, 43];
 const inTheMiddle = (operation: string) => new Error(`a ${operation} is in progress in the clone, so nothing is committed, pulled or pushed until it is finished or aborted`);
 
 /** What a device is told of clashes that were settled. */
-function settledNote({ paths, copies, unserved, moved }: Settled, at: string): string {
+function settledNote({ paths, copies, unserved, moved, renames }: Settled, at: string): string {
   const others = unserved.paths.length - moved.length;
+  const kept = renames.filter((pair) => !pair.out).length;
   const where = copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept';
   return [
     ...(paths.length ? [`${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed with GitHub at ${at}, and ${where}`] : []),
+    ...(kept ? [kept === 1 ? '1 file renamed both here and on GitHub kept the name it has here' : `${kept} files renamed both here and on GitHub kept the names they have here`] : []),
     ...(moved.length ? [`${moved.length} ${moved.length === 1 ? 'page was' : 'pages were'} moved out of the served folders on GitHub and clashed at ${at}: ${moved.length === 1 ? 'it is in Conflicts/ as it was' : 'they are in Conflicts/ as they were'} here`] : []),
     ...(others ? [unnamed(others, `clashed with GitHub at ${at}, and what each side had is in the clone`)] : []),
   ].join('; ');
@@ -178,7 +180,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const remote = (await run(['rev-parse', 'FETCH_HEAD^{commit}'])).stdout.trim();
     const server = await history.head();
     if (server && await holds(server, remote)) return null;
-    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [], unserved: { paths: [], copies: [] }, moved: [] };
+    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [], unserved: { paths: [], copies: [] }, moved: [], renames: [] };
     try {
       return await settle({ git, repo, author: history.author, timeoutMs, server, remote });
     } catch (err) {
@@ -230,7 +232,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
   async function move(next: Settled, changed: string[]): Promise<void> {
-    const { server, remote, commit, paths, copies, unserved, moved } = next;
+    const { server, remote, commit, paths, copies, unserved, moved, renames } = next;
     await assertCanMove(next, changed);
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
@@ -240,9 +242,9 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // A git that ran out of time may have a process still at work.
       if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
     }
-    if (!paths.length && !unserved.paths.length) return;
-    log('warn', 'sync.clash_settled', { paths, copies, ...(unserved.paths.length ? { unserved, moved } : {}), server, remote, commit });
-    clean = `in sync with the remote; ${settledNote(next, new Date().toISOString())}`;
+    if (!paths.length && !unserved.paths.length && !renames.length) return;
+    log('warn', 'sync.clash_settled', { paths, copies, ...(unserved.paths.length ? { unserved, moved } : {}), ...(renames.length ? { renames } : {}), server, remote, commit });
+    clean = ['in sync with the remote', settledNote(next, new Date().toISOString())].filter(Boolean).join('; ');
   }
 
   async function cycle(): Promise<void> {

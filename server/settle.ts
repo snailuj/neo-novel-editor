@@ -20,6 +20,7 @@ import { identityEnv, type Identity } from './history/commit.ts';
 import { blobPath, type LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import { checkPath } from './paths.ts';
+import { renamesIn, settleRenames, withoutRenames, type Pair, type Renames } from './settle-renames.ts';
 
 export interface SettleOptions {
   git: Git;
@@ -39,6 +40,8 @@ export interface Settled {
   unserved: { paths: string[]; copies: string[] };
   /** Library paths of the copies of pages that clashed as the remote moved them to where the server serves nothing. */
   moved: string[];
+  /** Files that both sides renamed, from the clone's top. */
+  renames: Pair[];
 }
 
 /** A clash the server leaves to a person. `paths` are the clashing files as git named them, from the clone's top. */
@@ -48,11 +51,11 @@ export class Unsettled extends Error {
 }
 
 /** One file as one side of the merge holds it. */
-interface Blob { mode: string; oid: string }
+export interface Blob { mode: string; oid: string }
 /** A file to put in a tree, from the clone's top. */
-type Placed = Blob & { at: string };
-interface Clash { path: string; ours?: Blob; theirs?: Blob }
-interface Merge { tree: string; clashes: Clash[]; kinds: { kind: string; paths: string[] }[] }
+export type Placed = Blob & { at: string };
+export interface Clash { path: string; base?: Blob; ours?: Blob; theirs?: Blob }
+export interface Merge { tree: string; clashes: Clash[]; kinds: { kind: string; paths: string[] }[] }
 
 /** What merge-tree calls the clashes that are settled; any other kind, a new one of a later git included, is not. */
 const SETTLED_KINDS = new Set(['Auto-merging', 'CONFLICT (contents)', 'CONFLICT (binary)', 'CONFLICT (modify/delete)', 'CONFLICT (rename/delete)']);
@@ -72,6 +75,7 @@ function parseMerge(stdout: string): Merge {
     const [, mode, oid, stage, name] = /^(\d+) ([0-9a-f]+) ([123])\t([^]+)$/.exec(fields[i]) ?? [];
     if (!name) throw new Unsettled(`git merge-tree gave a line that is not a file: ${fields[i]}`);
     const clash = clashes.get(name) ?? { path: name };
+    if (stage === '1') clash.base = { mode, oid };
     if (stage === '2') clash.ours = { mode, oid };
     if (stage === '3') clash.theirs = { mode, oid };
     clashes.set(name, clash);
@@ -141,10 +145,11 @@ function asidePath(top: string, file: string, remote: string): string {
  * were changed or deleted, and unserved files of any kind but another repository. A copy of an
  * unserved file in Conflicts/ would give its words to every device, so the two are kept apart.
  */
-function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
+function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo, { pairs, taken }: Renames): void {
   const paths = clashes.map((c) => c.path);
   const served = (p: string) => listedPath(repo, p) !== undefined;
-  const other = kinds.find(({ kind, paths: about }) => !SETTLED_KINDS.has(kind) && (!about.length || about.some(served)));
+  const settled = new Set([...taken, ...pairs.map((pair) => pair.from)]);
+  const other = kinds.find(({ kind, paths: about }) => !SETTLED_KINDS.has(kind) && !about.some((p) => settled.has(p)) && (!about.length || about.some(served)));
   if (other) throw new Unsettled(`git calls it ${other.kind}`, paths);
   const special = clashes.find((c) => [c.ours, c.theirs].some((side) => side && (served(c.path) ? !side.mode.startsWith('100') : side.mode === '160000')));
   if (special) throw new Unsettled(`${special.path} is not an ordinary file`, paths);
@@ -217,14 +222,24 @@ export async function settle({ git, repo, author, timeoutMs, server, remote }: S
     return { files, copies, moved };
   };
   const plain = await merge([]);
-  assertSettleable(plain, repo);
+  const isServed = (name: string) => listedPath(repo, name) !== undefined;
+  const renames = renamesIn(plain, isServed);
+  assertSettleable(plain, repo, renames);
+  const names = [...renames.taken, ...renames.pairs.flatMap((pair) => [pair.here, pair.there])];
+  const [here, there] = names.length ? [await heldBy(server, names), await heldBy(remote, names)] : [new Map(), new Map()];
+  const renamed = await settleRenames(renames, plain.clashes, {
+    run, served: isServed, here, there,
+    copyOf: (name) => (isServed(name) ? blobPath(repo, copyOf(name)) : asidePath(repo.top, name, remote)),
+    movedOf: (name) => blobPath(repo, copyOf(name, 'moved on')),
+  });
   let { tree } = plain;
-  const served = plain.clashes.filter((c) => listedPath(repo, c.path) !== undefined);
-  const others = plain.clashes.filter((c) => !served.includes(c));
+  const rest = withoutRenames(plain.clashes, renames, here, there);
+  const served = rest.filter((c) => isServed(c.path));
+  const others = rest.filter((c) => !served.includes(c));
   const clashes = served.filter(bothChanged);
   const copies: string[] = [];
   const aside = await setAside(others);
-  if (clashes.length || others.length) {
+  if (clashes.length || others.length || names.length) {
     const merged = await merge(['-X', 'ours']);
     // Text put together hunk by hunk may not parse as JSON, and a merge driver knows nothing
     // of -X and leaves its markers: such a file is the server's, whole.
@@ -235,21 +250,27 @@ export async function settle({ git, repo, author, timeoutMs, server, remote }: S
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
     // No link is excused here: one that git keeps has the place in the tree too.
-    refuseLinks(repo, [...[...copies, ...aside.moved].map((p) => blobPath(repo, p)), ...aside.copies]);
-    tree = await withFiles(run, merged.tree, [...files, ...aside.files]);
+    refuseLinks(repo, [...[...copies, ...aside.moved].map((p) => blobPath(repo, p)), ...aside.copies, ...renamed.copies, ...renamed.moved]);
+    tree = await withFiles(run, merged.tree, [...files, ...aside.files, ...renamed.files], renamed.gone);
   }
-  const count = plain.clashes.length;
+  /** The library paths of the listed ones among `more`, after `first`, each once; and the rest, from the clone's top. */
+  const listed = (first: string[], more: string[]) => [...new Set([...first, ...more.filter(isServed).map((p) => listedPath(repo, p)!)])];
+  const unlisted = (first: string[], more: string[]) => [...new Set([...first, ...more.filter((p) => !isServed(p))])];
+  const paths = listed(served.map((c) => listedPath(repo, c.path)!), renamed.clashed);
+  const unserved = { paths: unlisted(others.map((c) => c.path), renamed.clashed), copies: unlisted(aside.copies, renamed.copies) };
+  const count = paths.length + unserved.paths.length;
   const subject = count ? `Merge with the remote: ${count} ${count === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
   const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv('author', { author }))).trim();
-  return { server, remote, commit, paths: served.map((c) => listedPath(repo, c.path)!), copies, unserved: { paths: others.map((c) => c.path), copies: aside.copies }, moved: aside.moved };
+  return { server, remote, commit, paths, copies: listed(copies, renamed.copies), unserved, moved: listed(aside.moved, renamed.moved), renames: renames.pairs };
 }
 
-/** `tree` with `files` put into it, through an index of its own: the clone's index is never touched. */
-async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: Placed[]): Promise<string> {
+/** `tree` with `files` put into it, the last of two at one place, and `gone` taken out, through an index of its own: the clone's index is never touched. */
+async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: Placed[], gone: string[]): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-index-'));
   const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
   try {
     await run(['read-tree', tree], env);
+    for (const name of gone) await run(['update-index', '--force-remove', '--', name], env);
     for (const { mode, oid, at } of files) await run(['update-index', '--add', '--cacheinfo', `${mode},${oid},${at}`], env);
     return (await run(['write-tree'], env)).trim();
   } finally {

@@ -8,45 +8,12 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { listFolders } from '../../../server/folders.ts';
 import { PULL_MARKER } from '../../../server/history.ts';
 import { GitError } from '../../../server/history/runner.ts';
-import { git, longAgo, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
-import { refused, type Hoard } from './hoard.ts';
-import { LIST, UNSERVED, write } from './vault.ts';
-
-type Clone = Hoard & { remote: string; other: string };
-type Lib = Awaited<ReturnType<typeof openWithHistory>>;
-type Mode = 'a list' | 'a library folder';
-
-const LINES = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n';
-const SECRET = 'SECRET-WORDS';
-const by = (who: string) => LINES.replace('two', `two ${who}`);
-const seedAll = (top: string) => { git(top, 'add', '-A'); git(top, 'commit', '-q', '-m', 'by hand'); };
-const text = (h: Clone, rel: string) => readFileSync(path.join(h.repo, rel), 'utf8');
-const head = (repo: string, ref = 'HEAD') => git(repo, 'rev-parse', ref).trim();
-/** Every file below a folder of the clone, or none where it is not there. */
-const below = (h: Clone, rel: string) => (existsSync(path.join(h.repo, rel)) ? (readdirSync(path.join(h.repo, rel), { recursive: true }) as string[]).map((p) => p.split(path.sep).join('/')).sort() : []);
-const files = (h: Clone, rel: string) => below(h, rel).filter((p) => /[^/]\.\w+$/.test(p));
-const logged = (l: Lib, msg: string) => l.lines.filter((x) => x.msg.startsWith(msg)).map((x) => JSON.stringify(x)).join('\n');
-
-/** A clone with `seed` pulled from its remote, and how a page below it is spelt from the clone's top. */
-function clone(t: TestContext, mode: Mode, seed: Record<string, string> = {}): { h: Clone; at: string; open(): Promise<Lib> } {
-  const h = syncHoard(t);
-  const list = mode === 'a list';
-  const at = list ? '' : 'library/';
-  pushFrom(h.other, { ...UNSERVED, ...Object.fromEntries(Object.entries({ 'lore/a.html': LINES, ...seed }).map(([p, words]) => [`${at}${p}`, words])) }, 'a vault');
-  git(h.repo, 'pull', '-q', 'origin', 'main');
-  if (list) h.library = '';
-  return { h, at, open: () => openWithHistory(t, h, { syncSeconds: 300, ...(list ? { folders: listFolders(LIST) } : {}) }) };
-}
-
-/** Both sides change `file`, the server's by a commit made by hand. */
-function clash(h: Clone, file: string): void {
-  write(h.repo, file, by('server'));
-  git(h.repo, 'commit', '-q', '-m', 'by hand', '--', file);
-  pushFrom(h.other, { [file]: by(SECRET) });
-}
+import { git, longAgo, pushFrom } from './history-support.ts';
+import { refused } from './hoard.ts';
+import { by, clash, clone, files, head, LINES, logged, below, SECRET, seedAll, text, type Clone, type Lib } from './clone.ts';
+import { write } from './vault.ts';
 
 for (const mode of ['a list', 'a library folder'] as const) {
   test(`with ${mode}, a clash in a served page is settled, its other version is in Conflicts/ and every device hears of both`, async (t) => {

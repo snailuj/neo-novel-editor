@@ -1,0 +1,107 @@
+// Files that both sides of a merge renamed, or that one side renamed onto a name the other took.
+//
+// Git stops at both and leaves a mix of the two sides, so what each side has is read from its own
+// commit here. A file keeps one name: the server's, as in any clash, unless the remote moved the
+// page to where the server serves nothing: then it is moved, as it is for a page nobody renamed.
+// Changes that git can join are joined. Where it cannot, the version whose place is lost is copied.
+import type { Blob, Clash, Merge, Placed } from './settle.ts';
+import { GitError } from './history/runner.ts';
+
+/** One file with the name each side gave it, from the clone's top. `out` says that the remote moved it to where the server serves nothing. */
+export interface Pair { from: string; here: string; there: string; out: boolean }
+
+export interface Renames {
+  pairs: Pair[];
+  /** Names that a renamed file and another one both took, and the renamed file's old names. */
+  taken: string[];
+}
+
+const RENAMED_TWICE = 'CONFLICT (rename/rename)';
+const NAME_TAKEN = 'CONFLICT (rename involved in collision)';
+
+/** The renames settled here. A file renamed twice where neither name is served has both files left as they are, by setAside. */
+export function renamesIn({ kinds }: Merge, served: (name: string) => boolean): Renames {
+  const pairs = kinds.filter(({ kind, paths }) => kind === RENAMED_TWICE && paths.length === 3).map(({ paths: [from, here, there] }) => ({ from, here, there, out: served(here) && !served(there) })).filter(({ here, there }) => served(here) || served(there));
+  return { pairs, taken: [...new Set(kinds.filter(({ kind }) => kind === NAME_TAKEN).flatMap(({ paths }) => paths))] };
+}
+
+export interface RenameOptions {
+  run(args: string[]): Promise<string>;
+  served(name: string): boolean;
+  /** What each side's commit holds at the names of the renames. */
+  here: ReadonlyMap<string, Blob | undefined>; there: ReadonlyMap<string, Blob | undefined>;
+  /** Where a copy of the remote's version of a file goes, and of the server's version of a page that the remote moved. */
+  copyOf(name: string): string; movedOf(name: string): string;
+}
+
+export interface SettledRenames {
+  files: Placed[]; gone: string[];
+  /** Clashing files, and the copies of the remote's versions. */
+  clashed: string[]; copies: string[];
+  /** Copies of the server's versions of pages that the remote moved. */
+  moved: string[];
+}
+
+/** What a clash leaves once the renames are taken out of it: the files that a side made at a name the other gave. */
+export function withoutRenames(clashes: Clash[], { pairs, taken }: Renames, here: RenameOptions['here'], there: RenameOptions['there']): Clash[] {
+  const names = new Set([...taken, ...pairs.flatMap((pair) => [pair.from, pair.here, pair.there])]);
+  const made = pairs.flatMap((pair) => [pair.here, pair.there]).filter((name) => !taken.includes(name));
+  return [
+    ...clashes.filter((c) => !names.has(c.path) && (c.ours ?? c.theirs)),
+    ...[...new Set(made)].map((name) => ({ path: name, ours: here.get(name), theirs: there.get(name) })).filter((c) => c.ours && c.theirs),
+  ];
+}
+
+/** Both sides' changes to one file in one blob, or null where they clash. `sides` are the server's, the first and the remote's. */
+async function joined(run: RenameOptions['run'], sides: [Blob, Blob, Blob], options: string[] = []): Promise<Blob | null> {
+  const [mine, base, other] = sides;
+  if (mine.oid === other.oid || other.oid === base.oid) return mine;
+  if (mine.oid === base.oid) return { ...other, mode: mine.mode };
+  try {
+    return { mode: mine.mode, oid: (await run(['merge-file', '--object-id', ...options, mine.oid, base.oid, other.oid])).trim() };
+  } catch (err) {
+    // The exit code is the number of clashes, or 255 for files it cannot join, such as binary ones.
+    if (err instanceof GitError && err.kind === 'exit') return null;
+    throw err;
+  }
+}
+
+export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[], { run, served, here, there, copyOf, movedOf }: RenameOptions): Promise<SettledRenames> {
+  const out: SettledRenames = { files: [], gone: [], clashed: [], copies: [], moved: [] };
+  /** Notes that `name` clashed and that `blob` is saved at `at`, one of the `list`. */
+  const copy = (name: string, blob: Blob, list: string[], at: string) => {
+    out.clashed.push(name);
+    list.push(at);
+    out.files.push({ oid: blob.oid, mode: '100644', at });
+  };
+  const settlePair = async (pair: Pair) => {
+    const [mine, other, base] = [here.get(pair.here), there.get(pair.there), clashes.find((c) => c.path === pair.from)?.base];
+    if (!mine || !other || !base) throw new Error(`git merge-tree names a rename that a side does not have: ${pair.from}`);
+    if (pair.out) {
+      out.gone.push(pair.here);
+      // Where the server has another file at that place, that one stays, and says nothing of the page.
+      const room = !here.has(pair.there);
+      const both = room ? await joined(run, [mine, base, other]) : null;
+      if (room) out.files.push({ ...(both ?? other), at: pair.there });
+      if (!both) copy(pair.there, mine, out.moved, movedOf(pair.here));
+      return;
+    }
+    const both = await joined(run, [mine, base, other]);
+    // Lines of both may not parse as JSON.
+    const lines = both ?? (/\.json$/i.test(pair.here) ? null : await joined(run, [mine, base, other], ['--ours']));
+    out.gone.push(pair.there);
+    out.files.push({ ...(lines ?? mine), at: pair.here });
+    if (!both) copy(served(pair.here) ? pair.here : pair.there, other, out.copies, copyOf(pair.there));
+  };
+  for (const pair of pairs) await settlePair(pair);
+  for (const name of taken) {
+    const [mine, other] = [here.get(name), there.get(name)];
+    if (mine) out.files.push({ ...mine, at: name });
+    else out.gone.push(name);
+    if (other && other.oid !== mine?.oid) copy(name, other, out.copies, copyOf(name));
+  }
+  // One side may have a file of its own at a name that the other gave away.
+  const stands = new Set([...out.files.map((f) => f.at), ...withoutRenames([], { pairs, taken }, here, there).map((c) => c.path)]);
+  out.gone = out.gone.filter((name) => !stands.has(name));
+  return out;
+}
