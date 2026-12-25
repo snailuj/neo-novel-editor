@@ -2,7 +2,7 @@
 // feed entry or an answer of its history, while git itself still keeps the whole clone.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -66,6 +66,25 @@ test('a pull that changes served and unserved files updates both on disk through
   assert.deepEqual(l.tree.changes(seq, 500).changes.map((c) => c.path), ['inbox/a.html']);
   assert.equal(readFileSync(path.join(h.repo, '_meta', 'tool.py'), 'utf8'), 'print(2)\n');
   assert.equal(readFileSync(path.join(h.repo, '_deprecated', 'new.html'), 'utf8'), '<p>gone</p>');
+});
+
+test('a pull that brings links to an unserved page, a new one and one in a served page\'s place, tells devices of neither and only that the page is gone', { skip: process.platform === 'win32' }, async (t) => {
+  const h = syncVault(t);
+  pushFrom(h.other, { '_meta/secret.html': '<p>secret</p>' });
+  git(h.repo, 'pull', '-q', 'origin', 'main');
+  const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });
+  const client = await http(t, l.tree);
+  const { seq } = await l.tree.state();
+  rmSync(path.join(h.other, 'lore/b.html'));
+  for (const at of ['inbox/link.html', 'lore/b.html']) symlinkSync('../_meta/secret.html', path.join(h.other, at));
+  symlinkSync('../_meta', path.join(h.other, 'inbox/folder'));
+  pushFrom(h.other, { 'inbox/plain.html': '<p>plain</p>' });
+
+  const synced = await l.sync.runOnce();
+  assert.equal(synced.state, 'ok', synced.message);
+  assert.equal(readFileSync(path.join(h.repo, 'inbox/link.html'), 'utf8'), '<p>secret</p>', 'the link is there, and leads to the page');
+  assert.deepEqual(l.tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null]), [['lore/b.html', true], ['inbox/plain.html', false]]);
+  for (const at of ['inbox/link.html', 'lore/b.html', 'inbox/folder/secret.html']) assert.equal((await client.get(at)).json.code, 'not_served', at);
 });
 
 test('a blocked pull of a served vault says which changed files are unserved, ignored and held back, each with its own cure', async (t) => {
