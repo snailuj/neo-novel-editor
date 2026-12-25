@@ -37,7 +37,7 @@ const table = {
   ".hne-table small": looks.small,
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
-  ".hne-table:focus-within .hne-cell-on": { boxShadow: `inset 0 0 0 2px ${accent}`, borderRadius: "3px" },
+  ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },
   // only read: a thinner, broken line, and no caret
   ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
   "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },

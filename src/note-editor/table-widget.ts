@@ -222,7 +222,7 @@ function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   event.preventDefault();
   const from = drawn.table.from + cell.from;
   const words = wordsIn(view.state.sliceDoc(from, drawn.table.from + cell.to));
-  view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select.pointer" });
+  view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
   seated.get(box)?.press(event);
 }
 

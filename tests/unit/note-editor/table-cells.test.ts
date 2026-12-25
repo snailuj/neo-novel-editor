@@ -174,6 +174,45 @@ describe('the strip under a table', () => {
   });
 });
 
+describe('a locked cell in an app that takes the focus away when the mouse goes up', () => {
+  // NEO does this in its side pane to all that is not a text field (app/startup.js)
+  const drop = () => (document.activeElement as HTMLElement).blur();
+  const let_go = (target: Element) => target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+  afterEach(() => { document.removeEventListener('mouseup', drop, true); });
+
+  it('keeps the focus, whatever is pressed while it has it', () => {
+    document.addEventListener('mouseup', drop, true);
+    for (const [doc, row, col] of [[FILLED, 1, 0], [MIXED, 1, 1]] as const) {
+      const editor = mount(doc);
+      const cell = tableCell(editor, row, col);
+      for (const pressed of [cell, editor.view.dom.querySelector('.hne-table-more')!]) {
+        pressOn(pressed, { button: 2 });
+        expect(cell.contains(document.activeElement)).toBe(true);
+        let_go(pressed);
+        expect(cell.contains(document.activeElement)).toBe(true);
+      }
+      editor.destroy();
+      let_go(document.body);
+      expect(document.activeElement).toBe(document.body);
+      document.body.replaceChildren();
+    }
+  });
+
+  it('does not take the focus back from where the writer has gone', () => {
+    const editor = mount(FILLED);
+    pressOn(tableCell(editor, 1, 0), { button: 2 });
+    drop();
+    let_go(document.body);
+    expect(document.activeElement).toBe(document.body);
+    editor.focus();
+    const other = document.body.appendChild(document.createElement('input'));
+    const go = () => other.focus();
+    document.addEventListener('mouseup', go, { capture: true, once: true });
+    let_go(other);
+    expect(document.activeElement).toBe(other);
+  });
+});
+
 describe('links in a cell', () => {
   const watched = () => {
     const opened: [string, boolean][] = [];

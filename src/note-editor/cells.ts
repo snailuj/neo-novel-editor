@@ -58,6 +58,15 @@ function carry<T>(tr: Transaction, kind: AnnotationType<T>): Annotation<T>[] {
   return value === undefined ? [] : [kind.of(value)];
 }
 
+/**
+ * What the writer did, without saying it was with a pointer: at that CodeMirror puts the
+ * browser's selection in the note, which takes the focus, and a phone's keyboard, off the cell.
+ */
+function named(tr: Transaction): Annotation<string>[] {
+  const event = tr.annotation(Transaction.userEvent);
+  return event ? [Transaction.userEvent.of(event.replace(/^select\.pointer$/, "select"))] : [];
+}
+
 type Layout = Pick<Seat, "lead" | "trail">;
 
 const words = ({ lead, trail }: Layout, content: string): string => content.slice(lead.length, content.length - trail.length);
@@ -104,8 +113,14 @@ class Keeper implements PluginValue {
 
   private readonly note: EditorView;
 
+  /** What had the focus as the mouse went up. */
+  private held: Element | null = null;
+
   constructor(note: EditorView) {
     this.note = note;
+    const { defaultView } = note.dom.ownerDocument;
+    defaultView?.addEventListener("mouseup", this.hold, true);
+    defaultView?.addEventListener("mouseup", this.keep);
   }
 
   /** Before anything is drawn, which can drop the focus. */
@@ -115,6 +130,9 @@ class Keeper implements PluginValue {
   }
 
   destroy(): void {
+    const { defaultView } = this.note.dom.ownerDocument;
+    defaultView?.removeEventListener("mouseup", this.hold, true);
+    defaultView?.removeEventListener("mouseup", this.keep);
     cellEditors.delete(this.note);
     this.seat?.view?.destroy();
   }
@@ -181,10 +199,25 @@ class Keeper implements PluginValue {
     return true;
   }
 
+  /**
+   * NEO takes the focus off all but text fields when the mouse goes up in its side pane
+   * (app/startup.js), and to it a locked cell is none. It goes back to that cell, unless it
+   * had left before or went somewhere else.
+   */
+  private readonly hold = (): void => { this.held = this.note.dom.ownerDocument.activeElement; };
+  private readonly keep = (): void => {
+    const { activeElement, body } = this.note.dom.ownerDocument;
+    if (this.seat?.lock && this.held === this.target() && activeElement === body) this.focus();
+  };
+
+  private target(): HTMLElement {
+    return this.seat ? (this.seat.view?.contentDOM ?? this.seat.cell) : this.note.contentDOM;
+  }
+
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (!this.focused || (activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
-    const target = this.seat ? (this.seat.view?.contentDOM ?? this.seat.cell) : this.note.contentDOM;
+    const target = this.target();
     if (target === activeElement) return;
     if (target === this.seat?.cell) target.focus({ preventScroll: true });
     else (this.seat?.view ?? this.note).focus();
@@ -273,7 +306,7 @@ class Keeper implements PluginValue {
       changes: rawChanges(tr).map((c) => ({ from: start + c.from, to: start + c.to, insert: c.text })),
       selection: { anchor: start + anchor, head: start + head },
       effects: tr.docChanged ? throughCell.of(place.from) : [],
-      annotations: [trusted.of(true), ...carry(tr, Transaction.userEvent), ...carry(tr, Transaction.addToHistory), ...carry(tr, isolateHistory)],
+      annotations: [trusted.of(true), ...named(tr), ...carry(tr, Transaction.addToHistory), ...carry(tr, isolateHistory)],
       scrollIntoView: tr.scrollIntoView,
     });
     this.sending = null;

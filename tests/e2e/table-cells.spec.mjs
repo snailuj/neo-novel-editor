@@ -159,6 +159,32 @@ test('a click and the keys put the caret where they say, and only the words type
   });
 });
 
+test('a press moves the focus to its cell once, and a locked cell keeps it when the mouse goes up', async () => {
+  await withNote(HUB, async ({ page }) => {
+    await page.evaluate(() => {
+      window.moves = [];
+      document.addEventListener('focusin', (e) => { window.moves.push(e.target.closest('td, th')?.textContent ?? 'the text'); }, true);
+    });
+    const moves = () => page.evaluate(() => window.moves.splice(0));
+    // from the text to a cell, from cell to cell, and again where the caret is already
+    for (const [row, col, locked] of [[1, 1, false], [1, 0, true], [0, 1, true], [1, 1, false]]) {
+      const words = await cell(page, row, col).innerText();
+      await cell(page, row, col).click({ position: { x: 3, y: 3 } });
+      expect((await where(page)).slice(0, 2)).toEqual([row, col]);
+      // NEO drops the focus of a locked one as the mouse goes up, and it is given back
+      expect(await moves()).toEqual(locked ? [words, words] : [words]);
+      await cell(page, row, col).click({ position: { x: 3, y: 3 } });
+      expect((await where(page)).slice(0, 2)).toEqual([row, col]);
+      // a second press never sends the focus through the text either
+      expect(await moves()).toEqual(locked ? [words] : []);
+    }
+    // and the locked ones still pass the keys on
+    await cell(page, 1, 0).click({ position: { x: 3, y: 3 } });
+    await page.keyboard.press('Tab');
+    expect((await where(page)).slice(0, 2)).toEqual([1, 1]);
+  });
+});
+
 test('a word being composed in a cell is left alone, also while the file changes round it', async () => {
   await withNote(NOTE, async ({ page, file, elsewhere }) => {
     await cell(page, 1, 1).click();
