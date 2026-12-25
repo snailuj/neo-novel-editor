@@ -1626,7 +1626,7 @@ describe('the window half', () => {
     // the host answering a plugin's call (plugins.js frames, and no other
     // script before the plugin's) is the plugin's call
     host.clock.now += 60000;
-    assert.equal(taken(dropped(thrown('status takes a string', 'setStatus (plugins.js:697:11)', 'Object.status (plugins.js:760:20)', 'plugins/works/renderer.js:3:3'))), true);
+    assert.equal(taken(dropped(thrown('status takes a string', 'setStatus (plugins.js:824:11)', 'Object.status (plugins.js:887:20)', 'plugins/works/renderer.js:3:3'))), true);
     assert.match(logged()[5], /^plugin works: Error: status takes a string\n/);
     // Anything else is NEO's, left to its net and not logged here: not an
     // Error with a stack, or any script but this file and the plugin's comes
@@ -1639,9 +1639,9 @@ describe('the window half', () => {
       Object.assign(new Error('app'), { stack: 'Error: app\n    at app.js:1:1' }),
       thrown('a NEO bug', 'openBook (app.js:2513:9)', 'async reopen (plugins/works/renderer.js:7:5)'),
       thrown('a NEO bug under a native frame', 'new Promise (<anonymous>)', 'openBook (app.js:2513:9)', 'async plugins/works/renderer.js:7:5'),
-      thrown('NEO calls the host', 'emit (plugins.js:200:5)', 'run (app.js:11236:39)'),
-      thrown('through NEO', 'showTab (plugins.js:640:5)', 'switchTab (app.js:7889:5)', 'go (plugins.js:359:9)', 'async plugins/broken/renderer.js:7:5'),
-      thrown('a bug in NEO during a plugin\'s call', 'emit (plugins.js:200:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:480:12)', 'plugins/works/renderer.js:3:3'),
+      thrown('NEO calls the host', 'emit (plugins.js:207:5)', 'run (app.js:11236:39)'),
+      thrown('through NEO', 'showTab (plugins.js:767:5)', 'switchTab (app.js:7889:5)', 'go (plugins.js:366:9)', 'async plugins/broken/renderer.js:7:5'),
+      thrown('a bug in NEO during a plugin\'s call', 'emit (plugins.js:207:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:491:12)', 'plugins/works/renderer.js:3:3'),
       'a string', undefined, null
     ];
     for (const reason of neos) {
@@ -1682,17 +1682,17 @@ describe('the window half', () => {
       return event.stopped;
     };
     // thrown in plugins.js, called from a callback in works' script: the first plugin frame
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'Object.status (plugins.js:760:20)', 'plugins/works/renderer.js:12:30', 'plugins/other/renderer.js:3:3'), true);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:824:11)', 'Object.status (plugins.js:887:20)', 'plugins/works/renderer.js:12:30', 'plugins/other/renderer.js:3:3'), true);
     assert.match(host.logged[0], /^plugin works: TypeError: status takes a string, not 42\n\s+at setStatus /);
     // an async frame, from a function with a name
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'async Timeout.tick (plugins/other/renderer.js:8:5)'), true);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:824:11)', 'async Timeout.tick (plugins/other/renderer.js:8:5)'), true);
     assert.match(host.logged[1], /^plugin other: TypeError/);
     // no plugin in the stack: left to NEO's net, as is an error from any other file
-    assert.equal(error('plugins.js', 'setStatus (plugins.js:697:11)', 'app.js:16064:74', '<anonymous>:1:47'), false);
+    assert.equal(error('plugins.js', 'setStatus (plugins.js:824:11)', 'app.js:16064:74', '<anonymous>:1:47'), false);
     assert.equal(error('app.js', 'plugins/works/renderer.js:12:30'), false);
     // NEO's own code between the host and the plugin (neo.replace reaching
     // app.js, which calls the host again and finds a bug there): not the plugin's
-    assert.equal(error('plugins.js', 'emit (plugins.js:200:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:480:12)', 'plugins/works/renderer.js:3:3'), false);
+    assert.equal(error('plugins.js', 'emit (plugins.js:207:5)', 'scheduleChapterSave (app.js:11277:5)', 'replace (plugins.js:491:12)', 'plugins/works/renderer.js:3:3'), false);
     assert.equal(host.logged.length, 2);
     // and an error in plugins.js that holds no stack at all
     const bare = { filename: 'plugins.js', lineno: 1, message: 'Uncaught thrown', error: null, stopImmediatePropagation() { throw new Error('was stopped'); } };
