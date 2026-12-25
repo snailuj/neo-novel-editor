@@ -10,7 +10,7 @@ import { listFolders } from '../../../../server/folders.ts';
 import { commitAll, type CommitOptions } from '../../../../server/history/commit.ts';
 import { Gate } from '../../../../server/history/gate.ts';
 import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
-import { createGit } from '../../../../server/history/runner.ts';
+import { createGit, type Git } from '../../../../server/history/runner.ts';
 import { keepHistory } from '../../../../server/history/start.ts';
 import { LIST, seedVault, UNSERVED, write } from '../vault.ts';
 import { isolateGitConfig, tempDir } from './git-support.ts';
@@ -220,6 +220,62 @@ test('a new file is committed when its folder is all there is to add, whatever i
   assert.equal((await save({ gate }))?.files, 1);
   assert.deepEqual(taken(), ['A writing/new.html']);
 });
+
+// Rule: what the clone's ignore file names, or what goes from the disk meanwhile, stops no
+// commit of a new file, in a list or in one library folder.
+for (const [mode, at] of [['a list', ''], ['one library folder', 'library/']] as const) {
+  /** A clone with a book of its own repository and a held page, each in a folder git ignores. */
+  async function ignoring(t: T) {
+    const { top, git, run, taken, repo } = listed(t);
+    const { folders, ...one } = repo;
+    const library = path.join(top, at);
+    const where: LibraryRepo = at === '' ? repo : { ...one, prefix: at, library };
+    const gate = { held: () => ['lore/b.html', 'inbox/n1.html'], judge: () => {}, refuse: () => assert.fail('refused') };
+    const save = (through: Git = git) => commitAll(through, where, { who: 'author', reason: 'idle', librarian, gate });
+    write(library, 'lore/b.html', 'b');
+    write(top, '.gitignore', `${at}lore/\n${at}book-1/\n`);
+    run('add', '-f', '.gitignore', `${at}lore/b.html`);
+    run('commit', '-q', '-m', 'seed');
+    write(library, 'lore/b.html', 'held');
+    write(library, 'book-1/book.json', '{}');
+    execFileSync('git', ['init', '-q', path.join(library, 'book-1')]);
+    return { library, git, run, save, taken };
+  }
+
+  test(`in ${mode}, new files are committed while places left out lie in folders git ignores, each by its exact name`, async (t) => {
+    const { library, run, save, taken } = await ignoring(t);
+    // read as a pattern, the first name is the second's
+    for (const rel of ['inbox/n[1].html', 'inbox/n1.html', 'inbox/x.tmp', 'lore/ignored.html']) write(library, rel, 'n');
+    assert.equal((await save())?.files, 1);
+    assert.deepEqual(taken(), [`A ${at}inbox/n[1].html`]);
+    assert.equal(run('diff', '--cached', '--name-only'), '', 'and what was left out is not staged');
+    assert.equal(await save(), null);
+  });
+
+  test(`in ${mode}, a new file that goes between the listing and the add stops no commit of the rest`, async (t) => {
+    const { library, git, save, taken } = await ignoring(t);
+    write(library, 'inbox/new.html', 'n');
+    write(library, 'writing/brief.html', 'b');
+    let went = 0;
+    const racing: Git = { async run(cwd, args, options) {
+      const done = await git.run(cwd, args, options);
+      if (args.includes('--others') && done.stdout.includes('writing/brief.html')) { rmSync(path.join(library, 'writing'), { recursive: true }); went += 1; }
+      return done;
+    } };
+    assert.equal((await save(racing))?.files, 1);
+    assert.equal(went, 1, 'the file was listed, then gone');
+    assert.deepEqual(taken(), [`A ${at}inbox/new.html`]);
+  });
+
+  test(`in ${mode}, no command line grows with the number of new files`, async (t) => {
+    const { library, git, save } = await ignoring(t);
+    for (let i = 0; i < 400; i += 1) write(library, `inbox/${i}-${'n'.repeat(100)}.html`, 'n');
+    const lengths: number[] = [];
+    const measured: Git = { run(cwd, args, options) { lengths.push(args.join(' ').length); return git.run(cwd, args, options); } };
+    assert.equal((await save(measured))?.files, 400);
+    assert.ok(Math.max(...lengths) < 4_000, `Windows cuts one at 32,767 characters: ${Math.max(...lengths)}`);
+  });
+}
 
 test('a repository inside a listed folder, or that is one, is left out of commits, and the rest goes in', async (t) => {
   const { top, save, taken } = listed(t);

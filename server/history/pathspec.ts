@@ -103,15 +103,28 @@ export function libraryNames(repo: LibraryRepo, names: readonly string[], log?: 
 export interface CommitSpecs {
   /** For diff and commit: what names the library's part of this commit; none when it has nothing git can take. */
   all: string[];
-  /** The `git add` runs that stage it, each with its flag. */
-  add: [flag: string, specs: string[]][];
+  /** The git commands that stage it, run from the top. */
+  add: { args: string[]; input?: string }[];
   /**
-   * What every one of these commands leaves out: the excludes given, and what was found that
+   * What the diff and the commit leave out: the excludes given, and what was found that
    * would fail them. They go before the specs: git takes the folder that all the specs share
    * off each pathspec, excludes too, and so misreads an exclude of another place. It finds
    * no shared folder when the first pathspec is an exclude.
    */
   excludes: string[];
+}
+
+/**
+ * Those of `specs` with one of the staged `names` under them, and every exclude. `git commit` fails on one with
+ * nothing under it, as when a folder's one new file has gone since the specs were made.
+ */
+export function specsHolding(repo: LibraryRepo, specs: readonly string[], names: readonly string[]): string[] {
+  const held = new Set(names.flatMap((name) => {
+    const steps = name.split('/');
+    const above = steps.slice(1).map((_, i) => `${steps.slice(0, i + 1).join('/')}/`);
+    return ['', ...above, name].map((at) => literalSpec(repo, at));
+  }));
+  return specs.filter((spec) => spec.startsWith(':(top,exclude,') || held.has(spec) || held.has(`${spec}/`));
 }
 
 /** The names last logged as left out, by library and reason, so the same ones are not logged at every commit. */
@@ -137,14 +150,16 @@ function linkedNames(repo: LibraryRepo, held: readonly string[], log?: GitLog): 
  * pathspec that matches nothing, so each is narrowed to what git has something under: in the
  * work tree, the index, or HEAD alone (a deletion staged already, which no add may name).
  * Tracked files are added with -u, since -A refuses a name the clone's ignore file also
- * holds; a file that is ignored and not tracked is in none of the three. No name at all
+ * holds, in an exclude too; a file that is ignored and not tracked is in none of the three.
+ * New files are given to `update-index` one by one: it takes a name as it is, whatever the
+ * ignore file says, and passes over one that has gone since it was listed. No name at all
  * means nothing to commit: excludes alone would take the whole repository. A library that is
  * the whole repository is named as it is.
  */
 export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[], log?: GitLog): Promise<CommitSpecs> {
   const asked = paths?.map((p) => literalSpec(repo, p)) ?? wholeSpecs(repo);
   if (!asked.length) return { all: [], add: [], excludes: [] };
-  if (!isPart(repo) && !paths) return { all: asked, add: [['-A', asked]], excludes: [...excludes] };
+  if (!isPart(repo) && !paths) return { all: asked, add: [{ args: ['add', '-A', '--', ...excludes, ...asked] }], excludes: [...excludes] };
   const under = async (...command: string[]) => {
     const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...excludes, ...asked]);
     return stdout.split('\0').filter(Boolean);
@@ -161,12 +176,16 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   // a folder with a repository of its own is the only one listed as a folder; adding it fails while it has no commit
   const own = others.filter((name) => name.endsWith('/')).map((name) => name.slice(repo.prefix.length));
   if (!paths) logLeftOut(repo, 'git.own_repo_left_out: a folder holds a repository of its own, so it is kept out of the history', own, log);
-  const untracked = named(others.filter((name) => !name.endsWith('/')));
+  const files = others.filter((name) => !name.endsWith('/'));
+  const untracked = named(files);
   const linked = repo.folders && !paths ? linkedNames(repo, [...tracked, ...untracked, ...staged], log) : new Set();
   const specs = (names: readonly string[]) => names.filter((name) => !linked.has(name)).map((name) => literalSpec(repo, name));
-  const add: CommitSpecs['add'] = [['-u', specs(tracked)], ['-A', specs(untracked)]];
-  return {
-    all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add: add.filter(([, names]) => names.length),
-    excludes: [...excludes, ...[...own, ...stuck].map((name) => excludeSpec(repo, name))],
-  };
+  const left = [...excludes, ...[...own, ...stuck].map((name) => excludeSpec(repo, name))];
+  const known = specs(tracked);
+  const fresh = libraryNames(repo, files).filter((name) => !stuck.includes(name) && !linked.has(spoken(name)));
+  const add: CommitSpecs['add'] = [];
+  if (known.length) add.push({ args: ['add', '-u', '--', ...left, ...known] });
+  // --remove passes over a name that is not there; --replace is what `git add` does where a file and a folder change places
+  if (fresh.length) add.push({ args: ['update-index', '--add', '--remove', '--replace', '-z', '--stdin'], input: fresh.map((name) => `${blobPath(repo, name)}\0`).join('') });
+  return { all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add, excludes: left };
 }

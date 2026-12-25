@@ -12,7 +12,7 @@ import { type Finding, type Gate, GateRefused } from './gate.ts';
 import { linkOn } from './links.ts';
 import { withOwnIndex } from './own-index.ts';
 import type { HoardCheck } from '../hoard-check.ts';
-import { blobPath, commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, logLeftOut, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { blobPath, commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, logLeftOut, specsHolding, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import { GitError, type Git, type GitLog } from './runner.ts';
 import { dropLines, keepsLog, newLine, stageLine, type LogEntry } from './vault-log.ts';
 
@@ -281,7 +281,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   const { excludes, ...only } = await commitSpecs(git, repo, out, options.paths, options.log);
   if (!only.all.length) return null;
   const scope = [...excludes, ...only.all];
-  for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...excludes, ...specs]);
+  for (const { args, input } of only.add) await git.run(repo.top, args, { input });
   const taken = whole ? [] : scope;
   // both names of a rename, since a place left out may be either
   const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...taken]);
@@ -311,7 +311,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   } else {
     // with the first exclude alone, git 2.43's commit still took what lies below a place where file and folder had changed
     const besides = gone.flatMap((place) => [excludeSpec(repo, place), excludeSpec(repo, `${place}/`)]);
-    await gitCommit(git, repo, options, identityEnv(options.who, options), ['--', ...besides, ...taken]);
+    await gitCommit(git, repo, options, identityEnv(options.who, options), ['--', ...besides, ...specsHolding(repo, taken, staged)]);
   }
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
