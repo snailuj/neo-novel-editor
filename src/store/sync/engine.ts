@@ -6,6 +6,7 @@ import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
+import { besideNote, isNote, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
@@ -18,7 +19,8 @@ import { SyncOffline, type Change, type PutResult, type Refused, type Remote } f
 // - push sends the current bytes of each journalled path with the indexed version as its base.
 // - pull applies the server's changes to every path with nothing pending.
 // - A clash (412) keeps the server copy and files the local bytes under .neo-sync/clashes/.
-//   Book lists, Darlings and comments are merged instead (lists.ts).
+//   Book lists, Darlings and comments are merged instead (lists.ts), and a new note whose name
+//   another device took meanwhile is kept beside that one under a name of its own (`besideIt`).
 //
 // The index is saved a moment after it changes rather than on every write: the journal is what
 // must survive a crash, and a stale index heals itself, because the scan journals bytes it does
@@ -84,9 +86,12 @@ export interface Clash {
  * A path that changed while a local op ran, and the journal entry of that change. `moved`: the
  * server's version of it came in between the op's first send and its run here, so it may hold
  * the op's result already. `aside`: its bytes were kept under clashes/ by a release not finished yet.
- * `made`: the version of the bytes the op left here.
+ * `made`: the version of the bytes the op left here. `lent`: the server has been given those bytes.
  */
-export interface Touched { path: string; upTo: number; made?: string; moved?: true; aside?: true }
+export interface Touched { path: string; upTo: number; made?: string; moved?: true; aside?: true; lent?: true }
+
+/** A note's files under their new name: what the old path's latest entry was, and what it is now. */
+export type Moved = Map<string, { path: string; was: number; now: number }>;
 
 /** Words written in a page before an op changed it here, to be sent before the op: the page's bytes then, kept by version under ahead/, and the entry they had. */
 export interface Ahead { path: string; upTo: number; version: string }
@@ -134,6 +139,13 @@ export interface Sync {
   writeHeld<T>(fn: () => Promise<T> | T, sentAt?: ReadonlyMap<string, string | null>, about?: string): Promise<{ out: T; touched: Touched[]; mixed: string[]; ahead: Ahead[] }>;
   /** Sends words kept by `writeHeld`. Once it returns they are on the server, or kept aside with a clash record; it throws SyncOffline while they cannot go. */
   sendAhead(r: Remote, ahead: Ahead): Promise<void>;
+  /**
+   * Before `release`, for a page written on since the op: when the server's result is not the one the op had here
+   * (another device's words are in it), gives the server the bytes the op left here, so it can merge what was written on them.
+   */
+  lend(r: Remote, touched: Touched, version: string): Promise<void>;
+  /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. */
+  setOnMoved(fn: ((moved: Moved, from: string, to: string) => void) | null): void;
   /** Drops the kept bytes of every version not named here, but for those of an op this has not been told of yet. */
   keepAhead(versions: Iterable<string>): void;
   /** The server version each file of the copy is based on. */
@@ -148,8 +160,8 @@ export interface Sync {
    * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
    * whose entries close. After an accepted op that copy is the op's own result; after a
    * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
-   * keeps that newer edit, which is sent as usual, on top of the op's result where that is the
-   * same on the server as it was here. So does a path the accepted op did not change
+   * keeps that newer edit, which is sent as usual, on top of the op's result as it was here. That is
+   * the server's copy, or a copy the server was lent (`lend`); a page that needs lending and has not been waits. So does a path the accepted op did not change
    * on the server, and a page with words the server's copy lacks: something else changed it
    * while the op ran here. A JSON file with such words is kept aside instead, as sending it
    * would add the op's own entry a second time under its local id.
@@ -204,6 +216,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let clashCount = 0;
   const held = new Map<string, number>();
   let afterPush: ((r: Remote) => Promise<void>) | null = null;
+  let onMoved: ((moved: Moved, from: string, to: string) => void) | null = null;
   function open(): void {
     if (journal) return;
     fs.mkdirSync(dir, { recursive: true });
@@ -406,6 +419,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     try { const bytes = fs.readFileSync(aheadFile(version)); if (blobId(bytes) === version) return bytes; } catch { /* gone */ }
     log('sync ops', `${p}: the words kept to go before an op are gone from here, so the op goes without them`);
     return null;
+  }
+  /** Keeps the bytes an op left of a page. Not forced to the disk: without them the page's next words are a clash, and nothing else. */
+  function keepMade(p: string, version: string): void {
+    try {
+      const bytes = fs.readFileSync(localPath(root, p));
+      if (blobId(bytes) !== version) return;
+      justKept.add(version);
+      fs.mkdirSync(path.dirname(aheadFile(version)), { recursive: true });
+      fs.writeFileSync(aheadFile(version), bytes);
+    } catch (err) { log('sync ops', `${p}: a copy could not be kept, so words typed on it may clash: ${(err as Error).message}`); }
   }
   /** The unsent edits of now, read before an op runs over them; none when they are too much to hold at once. */
   function unsentBytes(): Map<string, Ahead & { bytes: Buffer }> {
@@ -663,6 +686,64 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     record({ at, path: p, kind, version: got.version, ...(kept ? { kept } : {}) });
   }
 
+  /** Whether the bytes the op left of this page are still kept. */
+  const lendable = (t: Touched): boolean => t.made !== undefined && t.path.endsWith('.html') && fs.existsSync(aheadFile(t.made));
+
+  /**
+   * `p`, a note made here, has the name of one another device made meanwhile (`got`; null when the
+   * two names differ in case only). Theirs keeps the name. This one, with what belongs to it, goes on
+   * under a second name as the new note it is, and the queued ops on it follow. False when it is not
+   * such a note, or has no words of its own.
+   */
+  function besideIt(p: string, got: Fetched | null): boolean {
+    // before the first full read a path the server has too is an older copy, not a new note
+    if (state.epoch === null || files[p]?.version != null || !isNote(p)) return false;
+    localFirst(p);
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(localPath(root, p)); } catch { return false; }
+    if (journal.latest(p)?.op !== 'put' || !holdsMore(p, bytes, got?.bytes ?? null)) return false;
+    // a stop part way leaves the copy already made: the same name again, so it is not made twice
+    const copied = (q: string) => files[q]?.version == null && holds(q, blobId(bytes));
+    const titles = new Set(Object.keys(files).filter((q) => (files[q].hash !== null || files[q].version !== null) && isNote(q) && !copied(q)).map(titleKey));
+    const to = secondName(p, (q) => titles.has(titleKey(q)) || (fs.existsSync(localPath(root, q)) && !copied(q)));
+    const names = [p, ...besideNote(p)];
+    const moved: Moved = new Map();
+    for (const [i, dest] of [to, ...besideNote(to)].entries()) {
+      const from = names[i];
+      const latest = journal.latest(from);
+      if (latest?.op !== 'put') continue; // not made here
+      const file = localPath(root, dest);
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeFileDurable(file, fs.readFileSync(localPath(root, from)), platform);
+      } catch (err) {
+        log('sync push', `${from} could not be kept beside the other device's note as ${dest}: ${(err as Error).message}`);
+        if (from === p) return false;
+        continue;
+      }
+      const entry = journal.append('put', dest, null);
+      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampOf(fs.statSync(file, { bigint: true })) };
+      moved.set(from, { path: dest, was: latest.id, now: entry.id });
+      const h = held.get(from);
+      if (h !== undefined) { held.delete(from); held.set(dest, h === latest.id ? entry.id : h); }
+    }
+    onMoved?.(moved, p, to);
+    for (const [from, { was }] of moved) {
+      if (from === p && got) writeServerCopy(p, got);
+      else {
+        const file = localPath(root, from);
+        fs.rmSync(file, { force: true });
+        pruneEmptyFolders(file);
+        delete files[from];
+        retryLater(from); // the other note may have one of its own
+      }
+      journal.ack(from, was);
+    }
+    saveNow();
+    record({ at: new Date().toISOString(), path: p, kind: 'stale', code: 'two notes of one name: this one is kept beside the other', ...(got ? { version: got.version } : {}), kept: to });
+    return true;
+  }
+
   const unreleased = waitList('sync ops', 'could not be taken from the server after its op, so it waits for the next tick');
   /** One path of `release`; false when the server's copy of it is not known yet. */
   function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null, ahead: Buffer[]): boolean {
@@ -687,14 +768,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const base = files[p]?.version ?? latest.base ?? null;
       if (!moved && (got?.version ?? null) === base) { trace('sync ops', `${p} changed while an op ran here, but not by it: it goes up as a file`); return true; }
       if (latest.op === 'put' && holdsMore(p, fs.readFileSync(localPath(root, p)), p.endsWith('.json') ? got?.bytes ?? null : Buffer.concat([got?.bytes ?? Buffer.alloc(0), ...ahead]), { prose: true })) {
-        if (!p.endsWith('.json')) { trace('sync ops', `${p} has words the server's copy lacks: it goes up as a file`); return true; }
+        // a page the op itself put there has no copy both sides started from: sent as a new note, it would be a second one
+        if (!p.endsWith('.json') && !(got && base === null && isNote(p))) { trace('sync ops', `${p} has words the server's copy lacks: it goes up as a file`); return true; }
         setAside({ kind: 'stale', ...(got ? { version: got.version } : {}) });
       }
     }
     if (newer) {
-      if (refused === null && got && got.version === t.made && files[p]) {
-        keepBase(p, got.version, got.bytes);
-        files[p].version = got.version; files[p].seq = got.seq; dirty();
+      if (refused === null && got && t.made && files[p]) {
+        if (got.version === t.made) keepBase(p, got.version, got.bytes);
+        else if (!t.lent) return !lendable(t); // written on since `lend` looked
+        journal.seen(p, t.made, 'send', got.seq);
+        files[p].version = t.made; files[p].seq = got.seq; dirty();
       }
       return true;
     }
@@ -992,6 +1076,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             files[p].version = got.version; files[p].seq = got.seq; dirty();
             return true;
           }
+          if ((got || out.code === 'case_clash') && job.base === null && besideIt(p, got)) return false;
           if (!stale && held.has(p)) { asideAhead(p, job.bytes, { kind: 'refused', code: `${out.status} ${out.code}` }); return false; }
           if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
           if (out.code === 'key_reused') { log('sync push', `${p}: the server says key_reused for this save's id; sending it under a new one`); return true; }
@@ -1276,6 +1361,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           return rest;
         });
         for (const t of touched) held.set(t.path, t.upTo);
+        for (const { path: p, made } of touched) if (made && p.endsWith('.html')) keepMade(p, made);
         return { out: value, touched, mixed: [], ahead };
       });
       return out;
@@ -1300,6 +1386,19 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
       throw new SyncOffline(`${ahead.path}: the words before an op could not be sent yet`);
     },
+    async lend(r, t, version) {
+      open();
+      const { path: p, made } = t;
+      if (t.lent || !made || made === version || !lendable(t) || (journal.latest(p)?.id ?? 0) <= t.upTo) return;
+      const bytes = fs.readFileSync(aheadFile(made));
+      if (blobId(bytes) !== made) { fs.rmSync(aheadFile(made), { force: true }); return; }
+      // sent as a new file over the one that is there, so it is refused; the server keeps the bytes of every save it is sent
+      const out = await r.put(p, bytes, null, randomUUID());
+      if (out.ok || out.code === 'stale') { t.lent = true; trace('sync ops', `${p}: the server has the copy the newer words were written on`); return; }
+      log('sync ops', `${p}: the server would not take the copy the newer words were written on (${out.status} ${out.code})`);
+      fs.rmSync(aheadFile(made), { force: true });
+    },
+    setOnMoved(fn) { onMoved = fn; },
     keepAhead(versions) {
       const keep = new Set(versions);
       for (const version of keep) justKept.delete(version);
