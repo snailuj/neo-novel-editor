@@ -40,10 +40,10 @@ export interface HistoryOptions {
   log: Log;
   /** The tree's exclusive: runs a job with every write and read held. */
   exclusive<T>(job: () => Promise<T>): Promise<T>;
-  /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
-  version?: (p: string) => string | null;
-  /** Writes a page through the tree, for a job that holds it. */
-  write(p: string, text: string, device: string): Promise<void>;
+  /** The tree's standing: an edit's commit holds only those of its writes that nothing has changed since. */
+  standing?: (writes: Iterable<readonly [string, string | null]>) => Promise<string[]>;
+  /** Writes a page through the tree, for a job that holds it. False when the disk no longer holds `over`: nothing is written. */
+  write(p: string, text: string, over: string, device: string): Promise<boolean>;
   /** Hoard's own commit check, asked of each librarian commit. */
   check?: HoardCheck;
   clock?: Clock;
@@ -108,6 +108,14 @@ export interface History {
   held(paths: readonly string[]): string[];
   /** Gives held paths back to the writer's commits: a refused edit's, once its pages are as they were. */
   release(paths: readonly string[]): Promise<void>;
+  /**
+   * Takes over a refused edit's paths that were not all put back, someone having changed one
+   * meanwhile. Holding such a page would keep what they wrote out of the history until a device
+   * saves it. Its claim says which words are the edit's, so the next commit takes those off
+   * (creditPage) and commits the rest. A file that is as HEAD has it was put back. Any other
+   * without a claim stays held: nothing tells the edit's words in it from the author's.
+   */
+  handOver(paths: readonly string[]): Promise<void>;
   /** A library file (relative to the library) as `commit` holds it; null when it lacks it. */
   show(commit: string, rel: string): Promise<string | null>;
   /**
@@ -279,7 +287,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
    * Commits what waits in one page with claims on it: first the page as the writer has it, as
    * theirs, then each librarian edit, as the librarian's. An edit a check refuses is put back,
    * with any later one made on its words, so a line of the author's that it replaced is on the
-   * page again. True when the check could not run: the page must wait for the rest.
+   * page again. True when the check could not run, or
+   * the page was changed while it did: the page must wait for the rest.
    */
   async function creditPage(page: string, claimed: readonly StandingClaim[], reason: Reason, devices: readonly string[]): Promise<boolean> {
     const raw = await onDisk(page);
@@ -324,6 +333,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
+    let stands = raw;
     for (const [i, claim] of edits.entries()) {
       if (texts[i + 1] === texts[i]) { await claims.lapse([claim.id]); continue; }
       try {
@@ -340,8 +350,13 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         // The page first: a stop before the claim is dropped finds nothing of the edit left, and one before the page is written tries again.
         if (text !== was) {
           const bytes = disk === raw ? text : text.replaceAll('\n', '\r\n');
-          await options.write(page, bytes, claim.device);
+          // the checks take seconds, and the tree's hold stops no other program: words typed meanwhile are not written over
+          if (!await options.write(page, bytes, stands, claim.device)) {
+            log('info', 'history.credit: the page was changed before the edit could be taken off it, so it waits for the next commit', { page });
+            return true;
+          }
           if (await onDisk(page) !== bytes) throw new Error(`${page} does not hold what was put back in it, so it is not committed`);
+          stands = bytes;
         }
         const kept = await claims.setAside([claim, ...off].map((c) => c.id));
         log('warn', 'history.credit: a check refused a librarian edit accepted away from the server, so it was taken off the page, the lines it replaced were put back, and it is kept in the state folder', { page, edits: 1 + off.length, kept, findings: err.findings });
@@ -461,10 +476,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     };
     const letGo = (of: readonly string[]) => claims.drop(of.flatMap((p) => claimed.get(p) ?? []));
     const commitEdit = () => options.exclusive(async () => {
-      const current = options.version ?? (() => undefined);
-      const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
+      const standing = await options.standing?.([...writes].filter(([p]) => paths.includes(p))) ?? [];
       const dropped = paths.filter((p) => !standing.includes(p));
-      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or a device wrote over, wait for the author\'s next commit', { paths: dropped });
+      if (dropped.length) log('info', 'history.edit: paths the edit did not write, or something else wrote over, wait for the author\'s next commit', { paths: dropped });
       if (!standing.length) return null;
       try {
         const sha = await commit(second, { who: as, paths: standing, device });
@@ -539,6 +553,19 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       const ids = paths.flatMap((p) => refused.get(p) ?? []);
       for (const p of paths) refused.delete(p);
       await claims.drop(ids);
+    },
+    async handOver(paths) {
+      const free: string[] = [];
+      for (const p of paths) {
+        const ids = refused.get(p) ?? [];
+        if (await onDisk(p) === await show('HEAD', p)) await claims.drop(ids);
+        else if (!ids.length) continue;
+        refused.delete(p);
+        free.push(p);
+      }
+      if (!free.length) return;
+      gate.release(free, 'a refused edit could not all be put back, so the next commit takes its words off');
+      checkpoints.wrote();
     },
     show,
     async changed(from, to, under) {
