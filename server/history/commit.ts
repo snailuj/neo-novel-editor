@@ -203,27 +203,28 @@ export async function canCommit(git: Git, repo: LibraryRepo, rel: string): Promi
   return all.length > 0;
 }
 
-/** A page renamed: where it was and where it is, relative to the library. */
+/** A page renamed, or a file kept for it: where it was and where it is, relative to the library. */
 export interface Moved { from: string; to: string }
 
 /**
- * Stages a renamed page under its new name where git tracked the old one and the clone's
- * ignore file names the new. The commit takes no file that is ignored and not tracked, so it
- * would hold the page's deletion alone, and every other clone would lose the page. A name the
- * history leaves out by a rule of its own stays out. Once staged the page is tracked, so the
- * next commit takes it if this rename's fails.
+ * Stages each of a rename's files, the page and its sidecar and marks, under its new name
+ * where git tracked the old one and the clone's ignore file names the new. The commit takes
+ * no file that is ignored and not tracked, so it would hold the file's deletion alone, and
+ * every other clone would lose it. A name the history leaves out by a rule of its own stays
+ * out. Once staged the file is tracked, so the next commit takes it if this rename's fails.
  */
-export async function keepTracked(git: Git, repo: LibraryRepo, moved: Moved | undefined, log: GitLog): Promise<void> {
-  if (!moved) return;
-  const spec = literalSpec(repo, moved.to);
+export async function keepTracked(git: Git, repo: LibraryRepo, moved: readonly Moved[] = [], log: GitLog): Promise<void> {
   const list = async (...args: string[]) => (await git.run(repo.top, ['ls-files', '-z', '--full-name', ...args])).stdout;
-  try {
-    if (await list('--deleted', '--', literalSpec(repo, moved.from)) === '') return;
-    if (await list('--others', '--ignored', '--exclude-standard', '--', ...ignoreSpecs(repo, IGNORED), spec) !== `${blobPath(repo, moved.to)}\0`) return;
-    await git.run(repo.top, ['add', '-f', '--', spec]);
-    log('info', 'git.rename_kept: the ignore file names a renamed page\'s new place, and the page stays in the history', moved);
-  } catch (err) {
-    log('error', 'git.rename_kept: a renamed page could not be staged under its new name; where the ignore file names it, the history holds only its deletion', { ...moved, message: String(err) });
+  for (const { from, to } of moved) {
+    const spec = literalSpec(repo, to);
+    try {
+      if (await list('--deleted', '--', literalSpec(repo, from)) === '') continue;
+      if (await list('--others', '--ignored', '--exclude-standard', '--', ...ignoreSpecs(repo, IGNORED), spec) !== `${blobPath(repo, to)}\0`) continue;
+      await git.run(repo.top, ['add', '-f', '--', spec]);
+      log('info', 'git.rename_kept: the ignore file names the new place of a renamed page, or of a file kept for it, and it stays in the history', { from, to });
+    } catch (err) {
+      log('error', 'git.rename_kept: a renamed page, or a file kept for it, could not be staged under its new name; where the ignore file names it, the history holds only its deletion', { from, to, message: String(err) });
+    }
   }
 }
 

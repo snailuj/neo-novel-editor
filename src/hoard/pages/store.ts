@@ -30,8 +30,8 @@ export interface PageStoreOptions {
   library: () => string;
   /** Takes writes into the library's history; absent, pages are written without it. */
   layer?: Pick<GitLayer, 'wrote'> & {
-    /** As GitLayer.around; the server's also takes the page renamed, to keep it in a history whose clone ignores its new place. */
-    around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: { from: string; to: string }): Promise<Paired<T>>;
+    /** As GitLayer.around; the server's also takes the files renamed, to keep them in a history whose clone ignores their new places. */
+    around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly { from: string; to: string }[]): Promise<Paired<T>>;
   };
   log: (level: Level, message: string, data?: unknown) => void;
   /** How a page, sidecar or note is written, moved or removed; the disk when absent. */
@@ -737,9 +737,10 @@ export class PageStore {
     const run = () => this.#execute(plan, openBookId).catch((err: unknown) => { this.#titles = null; throw err; });
     const abs = (rel: string) => path.join(library, ...rel.split('/'));
     const was = readNow(abs(plan.from));
+    const moved = [(id: string) => id, sidecarOf, marksOf].map((of) => ({ from: of(plan.from), to: of(plan.to) }));
     let result: Renamed;
     try {
-      result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author', undefined, { from: plan.from, to: plan.to })).result : await run();
+      result = this.o.layer ? (await this.o.layer.around([...named].filter((rel) => !inOwnRepo(rel)), run, 'author', undefined, moved)).result : await run();
     } catch (err) {
       if (cannotFinish(err)) await this.#setAside(plan, err);
       throw err;

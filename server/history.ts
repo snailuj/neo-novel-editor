@@ -89,9 +89,9 @@ export interface History {
    * The second commit names the device the edit was asked from (`asDevice`). As
    * GitLayer.around: a failed first commit refuses the edit, a failed apply still has what it
    * wrote committed, and `wrote` returning false means no second commit. `moved` names the
-   * page the edit renames: one git tracked stays tracked, whatever the clone ignores.
+   * files the edit renames: one git tracked stays tracked, whatever the clone ignores.
    */
-  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: Moved): Promise<Paired<T>>;
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly Moved[]): Promise<Paired<T>>;
   /**
    * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
    * commit without an edit until the returned release is called: for a job like an import,
@@ -461,7 +461,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
   const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
-  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: Moved): Promise<Paired<T>> {
+  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: readonly Moved[]): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
     const device = deviceName(currentDevice());
     const start = performance.now();

@@ -204,6 +204,23 @@ for (const [mode, at] of Object.entries(MODES)) {
     assert.deepEqual(status(s.h.repo), []);
   });
 
+  test(`in ${mode}, a tracked page's sidecar and marks stay in the history under its new name though the ignore file names a folder of that name anywhere, and a loose page's do not`, async (t) => {
+    const kept = (page: string) => ['marks', 'pages'].map((kind) => `${at}.neo/${kind}/lore/${page}.html.json`);
+    const s = await served(t, { at, extra: (repo) => {
+      for (const file of kept('Tide')) write(repo, file, '{}');
+      git(repo, 'add', '-A');
+      write(repo, '.gitignore', 'lore/\n');
+      for (const file of [`${at}lore/Loose.html`, ...kept('Loose')]) write(repo, file, '{}');
+    } });
+    const held = () => git(s.h.repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter((f) => f.includes('lore/')).sort();
+    assert.deepEqual(held(), [...kept('Tide'), `${at}lore/Tide.html`].sort(), 'the baseline');
+    for (const [id, newPath] of [[PAGE, 'Ebb.html'], ['lore/Loose.html', 'Free.html']]) assert.equal((await s.op('pages.rename', { id, newPath, openBookId: null })).status, 200);
+    await s.checkpoint();
+    for (const file of kept('Free')) assert.ok(existsSync(path.join(s.h.repo, file)), `${file} moved too`);
+    assert.deepEqual(held(), [...kept('Ebb'), `${at}lore/Ebb.html`].sort());
+    assert.deepEqual(status(s.h.repo), []);
+  });
+
   test(`in ${mode}, a page renamed into a folder the history leaves out is not staged under its new name`, async (t) => {
     const s = await ignoring(t);
     assert.equal((await s.op('pages.rename', { id: PAGE, newPath: 'Exports/Ebb.html', openBookId: null })).status, 200);
