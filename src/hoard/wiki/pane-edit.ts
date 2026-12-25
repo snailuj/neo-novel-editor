@@ -166,6 +166,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   let saving: Promise<void> = Promise.resolve();
   // a page shown again from inside a round of saves must not wait for that round
   let settling = false;
+  // the writer typed since the last round of saves read the lines
+  let fresh = false;
 
   const mode = el('div', 'hoard-pane-mode');
   const modeText = el('p', 'hoard-pane-mode-text');
@@ -220,6 +222,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   function shown() {
     if (timer) clearTimeout(timer);
     timer = null;
+    fresh = false;
     const page = o.page();
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
@@ -292,11 +295,19 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   }
 
   // ---- saving -------------------------------------------------------------------------
+  /** What ends a round, which may show the page again; letters typed meanwhile start a round inside it. */
+  async function ending(run: () => Promise<void>) {
+    const was = settling;
+    settling = true;
+    try { await run(); } finally { settling = was; }
+  }
+
   async function saveRound() {
     // a rename or move under way gives the page its new id first
     await pane.held();
     const page = o.page();
     if (!page) return;
+    fresh = false;
     const ls = lines();
     const serials = ls.map(innerHtml);
     const stored = blockKeys(page.html);
@@ -316,8 +327,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
     const putBack = async (why: string, words: string[]) => {
       o.warn(`${why} What you typed there: ${words.map((w) => `“${clip(w)}”`).join(' ')}`);
-      settling = true;
-      try { await o.reload(); } finally { settling = false; }
+      await ending(() => o.reload());
     };
     const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '');
     if (suggesting() || o.cannotWrite()) {
@@ -332,8 +342,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     }
     // what was saved is what the lines read when the round began, not what they read now
     rebase(ls, serials, o.page()!.html);
-    settling = true;
-    try { await o.settle(); } finally { settling = false; }
+    await ending(() => o.settle());
   }
 
   /** What was typed, saved now; resolves once every round started is done. */
@@ -348,7 +357,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   }
 
   pane.beforeLeave(async () => {
-    if (settling) return;
+    // the round under way waits for this page to be shown, so letters typed since it read the
+    // lines are saved here and not after it; without any there is nothing to wait for
+    if (settling) return fresh ? saveRound() : undefined;
     if (timer) await flush();
     else await saving;
   });
@@ -477,6 +488,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     }
     origin = null;
     snapshot();
+    fresh = true;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   });

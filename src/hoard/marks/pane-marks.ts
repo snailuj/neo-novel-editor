@@ -25,6 +25,7 @@ import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import { pointIn, rangeIn } from '../wiki/points.ts';
 import { anchorAt, anchorPoint } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
@@ -68,31 +69,6 @@ const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
-
-/** The range of a line's text from off to off + len, counted as textContent counts. */
-export function rangeIn(line: Element, off: number, len: number): Range | null {
-  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
-  let at = 0;
-  let started = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const n = node.textContent?.length ?? 0;
-    if (!started && off <= at + n) { range.setStart(node, off - at); started = true; }
-    if (started && off + len <= at + n) { range.setEnd(node, off + len - at); return range; }
-    at += n;
-  }
-  return null;
-}
-
-// Where a point of the selection falls: its line and offset in that line's text.
-function pointIn(lines: Element[], node: Node, offset: number): { pIdx: number; off: number } | null {
-  const pIdx = lines.findIndex((line) => line.contains(node));
-  if (pIdx === -1) return null;
-  const before = document.createRange();
-  before.setStart(lines[pIdx], 0);
-  before.setEnd(node, offset);
-  return { pIdx, off: before.toString().length };
-}
 
 export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
   let page: ShownPage | null = null;
@@ -646,7 +622,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     editing.shown();
     notes.shown();
     typed.shown();
-    stopComposing();
+    // the same page drawn again leaves what the writer is typing about it in its box
+    if (!samePage) stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
       alert.textContent = '';
