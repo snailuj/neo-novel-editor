@@ -78,6 +78,7 @@ test('a pull that brings links to an unserved page, a new one and one in a serve
   rmSync(path.join(h.other, 'lore/b.html'));
   for (const at of ['inbox/link.html', 'lore/b.html']) symlinkSync('../_meta/secret.html', path.join(h.other, at));
   symlinkSync('../_meta', path.join(h.other, 'inbox/folder'));
+  seedAll(h.other);
   pushFrom(h.other, { 'inbox/plain.html': '<p>plain</p>' });
 
   const synced = await l.sync.runOnce();
