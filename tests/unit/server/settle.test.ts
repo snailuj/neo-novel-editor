@@ -3,12 +3,12 @@
 // each clashing file can be opened as ordinary files.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { toRepo } from '../../../server/history/pathspec.ts';
 import { createGit, GitError } from '../../../server/history/runner.ts';
-import { settle } from '../../../server/settle.ts';
+import { copyPath, settle } from '../../../server/settle.ts';
 import { git, LIBRARIAN, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 
@@ -207,6 +207,82 @@ test('after a settled clash, a device\'s save based on a version the merge took 
   await l.tree.put(at('deleted-edited'), Buffer.from('in time'), { ifMatch: late['deleted-edited'], device: 'phone' });
 });
 
+test('a copy\'s name is always one a disk takes: long names are cut between characters, with a hash of the path that tells two of them apart', () => {
+  const remote = '1a2b3c4d5e';
+  const name = (rel: string, library = '/hoard/library') => copyPath(library, rel, remote);
+  assert.equal(name('notes/Tides.html'), 'Conflicts/notes/Tides (from GitHub 1a2b3c4).html', 'a name that fits is left whole');
+  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+  const long = [
+    `notes/${'\u0434'.repeat(120)}.html`, `notes/${family.repeat(12)}.html`, `notes/${'word. '.repeat(40)}end.html`, `${'deep folder/'.repeat(25)}Tides.html`,
+    `${'\u6e2f'.repeat(80)}/Tides.json`, `notes/A. ${'title without a type '.repeat(10)}`.trimEnd(), `.${'dots'.repeat(60)}`,
+  ];
+  for (const rel of long) {
+    const copy = name(rel);
+    assert.match(copy, /^Conflicts\/([^/]*[^/. ] )?[0-9a-f]{8} \(from GitHub 1a2b3c4\)(\.\w+)?$/u, rel);
+    assert.ok(copy.split('/').every((part) => Buffer.byteLength(part) <= 200) && `/hoard/library/${copy}`.length <= 250, `${rel} -> ${copy}`);
+    assert.equal(name(rel), copy, 'the same path gives the same name');
+    assert.notEqual(name(`x/${rel}`), copy, 'and another path another');
+    assert.equal(copy, Buffer.from(copy).toString(), 'no character is cut in two');
+  }
+  assert.match(name(long[0]), /^Conflicts\/\u0434{20,} /, 'it starts as the note does');
+  assert.match(name(long[1]), new RegExp(`^Conflicts/(${family})+ [0-9a-f]{8} `, 'u'), 'a character made of several is kept whole');
+  const deep = `/${'x'.repeat(170)}`;
+  assert.ok(`${deep}/${name(`notes/${'a'.repeat(60)}.html`, deep)}`.length <= 250, 'the folder the library is in counts');
+  assert.throws(() => name('notes/a.html', `/${'x'.repeat(240)}`), /no name a disk would take/);
+});
+
+test('a note whose copy would have too long a name is settled with a short one, and its other version is whole', async (t) => {
+  const h = syncHoard(t);
+  const rel = `notes/${'\u0434'.repeat(120)}.html`;
+  seed(h, { [`library/${rel}`]: LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  await clash(h, l, rel, 'x');
+  const remote = short(h);
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'ok', status.message);
+  assertWhole(h);
+  const [copy] = copies(h);
+  assert.match(copy, new RegExp(`^Conflicts/\u0434+ [0-9a-f]{8} \\(from GitHub ${remote}\\)\\.html$`));
+  assert.equal(onDisk(h, copy), LINES.replace('two', 'two, laptop x'));
+});
+
+test('the merge is by the author the server was given, not by the clone\'s git config', async (t) => {
+  const h = syncHoard(t);
+  seed(h, { 'library/notes/a.html': LINES });
+  const l = await openWithHistory(t, h, { ...SYNC, author: { name: 'Given', email: 'given@example.invalid' } });
+  await clash(h, l, 'notes/a.html', 'x');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(git(h.repo, 'log', '--merges', '--format=%an <%ae> %cn <%ce>').trim(), 'Given <given@example.invalid> Given <given@example.invalid>');
+  assert.notEqual(git(h.repo, 'config', 'user.email').trim(), 'given@example.invalid', 'the baseline: the config says another');
+});
+
+test('a page renamed on the server and deleted on the laptop stays under its new name', async (t) => {
+  const h = syncHoard(t);
+  seed(h, { 'library/notes/a.html': LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  await l.tree.move('notes/a.html', 'notes/b.html', l.tree.version('notes/a.html')!, 'tablet');
+  pushFrom(h.other, { 'library/notes/a.html': null });
+  const seen = watch(l);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assertWhole(h);
+  assert.deepEqual([existsSync(lib(h, 'notes/a.html')), onDisk(h, 'notes/b.html'), copies(h)], [false, LINES, []]);
+});
+
+test('a clashing JSON file is the server\'s whole wherever it is, and where the laptop\'s other lines would have merged', async (t) => {
+  const h = syncHoard(t);
+  const json = (title: string, last: string) => `{\n"title": "${title}",\n"a": 1,\n"b": 1,\n"c": 1,\n"d": 1,\n"last": "${last}"\n}\n`;
+  const files = ['book-a/book.json', '.neo/marks.json', 'notes/list.JSON'];
+  seed(h, { ...Object.fromEntries(files.map((p) => [`library/${p}`, json('base', 'base')])), 'library/notes/list.txt': json('base', 'base') });
+  const l = await openWithHistory(t, h, SYNC);
+  for (const p of [...files, 'notes/list.txt']) await save(l, p, json('server', 'base'));
+  pushFrom(h.other, Object.fromEntries([...files, 'notes/list.txt'].map((p) => [`library/${p}`, json('laptop', 'laptop')])));
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(onDisk(h, 'notes/list.txt'), json('server', 'laptop'), 'the baseline: as text it merges line by line');
+  for (const p of files) assert.equal(onDisk(h, p), json('server', 'base'), p);
+  assert.equal(copies(h).length, 4);
+});
+
 test('the message of a settled clash stays through cycles that bring nothing new and through a failed one, and a later clash replaces it', async (t) => {
   const h = syncHoard(t);
   seed(h, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
@@ -274,7 +350,7 @@ test('a folder renamed on the server while the laptop adds a note to it settles 
 });
 
 /** Ways two sides can clash that the server does not settle. Each gives the server's side, then the laptop's. */
-const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; laptop(h: SyncHoard): void }> = {
+const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; laptop(h: SyncHoard): void; inFolder?: string }> = {
   'a file against a folder': {
     server: (_h, l) => save(l, 'notes/a.html', LINES.replace('two', 'two, server')),
     laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': null, 'library/notes/a.html/inside.html': 'inside' }),
@@ -298,6 +374,12 @@ const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; l
     },
     laptop: (h) => pushFrom(h.other, { 'README.md': null }),
   },
+  // The folder the library is in takes up nearly all of the 250 characters.
+  'a clash whose copy can have no usable name': {
+    inFolder: 'x'.repeat(185),
+    server: (_h, l) => save(l, 'notes/a.html', LINES.replace('two', 'two, server')),
+    laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': LINES.replace('two', 'two, laptop') }),
+  },
   'a clashing symlink': {
     server: async (h) => { rmSync(lib(h, 'notes/link')); symlinkSync('b-server', lib(h, 'notes/link')); },
     laptop: (h) => {
@@ -315,9 +397,15 @@ function pushLink(h: SyncHoard): void {
   git(h.other, 'push', '-q', 'origin', 'main');
 }
 
-for (const [kind, { server, laptop }] of Object.entries(UNSETTLED)) {
+for (const [kind, { server, laptop, inFolder }] of Object.entries(UNSETTLED)) {
   test(`${kind} is not settled: the state is conflict, and the library, its history and the remote stay as they were`, async (t) => {
     const h = syncHoard(t);
+    if (inFolder) {
+      const repo = path.join(h.root, inFolder, 'repo');
+      mkdirSync(path.dirname(repo));
+      renameSync(h.repo, repo);
+      h.repo = repo;
+    }
     git(h.other, 'pull', '-q', 'origin', 'main');
     mkdirSync(path.join(h.other, 'library/notes'), { recursive: true });
     symlinkSync('b.html', path.join(h.other, 'library/notes/link'));
@@ -499,7 +587,7 @@ test('a library that is its own clone settles a clash anywhere in it, a file at 
   const repo = toRepo(h.repo);
   assert.equal(repo.prefix, '', 'the baseline: the library is the whole clone');
 
-  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000 });
+  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000, forward: async (commit) => { git(h.repo, 'merge', '-q', '--ff-only', commit); } });
   const tag = `(from GitHub ${short(h)})`;
   assert.deepEqual(settled.paths, ['notes/a.html', 'top.html', 'top.json']);
   assert.deepEqual(settled.copies, [`Conflicts/notes/a ${tag}.html`, `Conflicts/top ${tag}.html`, `Conflicts/top ${tag}.json`]);

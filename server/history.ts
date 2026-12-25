@@ -3,8 +3,7 @@
 // restarts the idle timer, and the commit that follows names every device whose writes it
 // holds in a `Neo-Device` trailer. Commits run inside the tree's exclusive hold, so no
 // write lands between staging and committing and the trailers are exact.
-import { existsSync } from 'node:fs';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
@@ -19,6 +18,7 @@ import { currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
+import { createRecovery, rebaseInProgress, type Recovery } from './recovery.ts';
 
 export interface HistoryOptions {
   /** The hoard clone, as the tree was given it. */
@@ -44,8 +44,10 @@ export interface HistoryOptions {
 
 export interface History {
   readonly repo: LibraryRepo;
-  /** The sync writes this file just before `pull --rebase` and removes it once the pull ends. */
+  /** The file that is there while the sync's own pull or merge changes the clone. */
   readonly pullMarker: string;
+  /** Writes that file, and undoes what it says was begun. */
+  readonly recovery: Recovery;
   readonly git: Git;
   readonly author: Identity | null;
   /** The tree accepted a change from `device`: restarts the idle timer. */
@@ -104,9 +106,9 @@ export interface History {
 const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
 
 /**
- * In the state folder while the server's own `pull --rebase` runs. A rebase found at open
- * with it is one the server started and may abort; without it, the rebase is somebody's
- * hand work and is left alone.
+ * In the state folder while the server's own pull or merge changes the clone (recovery.ts).
+ * What is found half done at open with it is the server's and is undone; without it, a
+ * rebase is somebody's hand work and is left alone.
  */
 export const PULL_MARKER = 'pull-in-progress';
 
@@ -119,18 +121,9 @@ export function deviceName(raw: unknown): string {
   return cleaned === '' ? 'unknown' : cleaned;
 }
 
-/** A rebase is stopped in the clone, so the work tree may hold conflict markers. */
-export async function rebaseInProgress(git: Git, top: string): Promise<boolean> {
-  for (const name of ['rebase-merge', 'rebase-apply']) {
-    const { stdout } = await git.run(top, ['rev-parse', '--git-path', name]);
-    if (existsSync(path.resolve(top, stdout.trim()))) return true;
-  }
-  return false;
-}
-
-/** A commit refused because a rebase is in progress; it is retried like any failed commit. */
+/** A commit refused because the library may be half way through a rebase or a pull; it is retried like any failed commit. */
 export class RebaseInProgress extends Error {
-  constructor() { super('a rebase is in progress in the clone, so the library is not committed until it is finished or aborted'); }
+  constructor(what = 'a rebase is in progress in the clone', until = 'it is finished or aborted') { super(`${what}, so the library is not committed until ${until}`); }
 }
 
 /** The library as a folder of the clone, with the tree's temp files kept out of every commit. */
@@ -166,20 +159,17 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const git = createGit({ hooksPath: hooks, log: gitLog });
   const repo = await locate(options.repo, options.library);
   const pullMarker = path.join(options.state, PULL_MARKER);
-  // A crash mid-pull leaves the rebase stopped with markers in the library; the tree must
-  // never read them, so the rebase is undone before it opens. Only the server's own: a
-  // rebase begun by hand holds work that an abort would throw away.
-  const ours = existsSync(pullMarker);
-  if (await rebaseInProgress(git, repo.top)) {
-    if (!ours) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
-    try {
-      await git.run(repo.top, ['rebase', '--abort']);
-    } catch (err) {
-      throw new Error(`a rebase is in progress in ${repo.top} and \`git rebase --abort\` failed (${err instanceof Error ? err.message : String(err)}); finish or abort it by hand, then start the server again`);
-    }
-    log('warn', 'history.rebase_aborted: a rebase left in progress was aborted, so the library is as it was before it', { top: repo.top });
+  const recovery = createRecovery({ git, repo, marker: pullMarker, log });
+  // A crash mid-pull leaves files half changed, or the rebase stopped with markers in the
+  // library; the tree must never read them, so the pull is undone before it opens. Only the
+  // server's own: a rebase begun by hand holds work that an abort would throw away.
+  if (!recovery.pending() && await rebaseInProgress(git, repo.top)) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
+  try {
+    const { aborted } = await recovery.recover(false);
+    if (aborted) log('warn', 'history.rebase_aborted: a rebase left in progress was aborted, so the library is as it was before it', { top: repo.top });
+  } catch (err) {
+    throw new Error(`a pull was stopped part way in ${repo.top} and could not be undone: ${err instanceof Error ? err.message : String(err)}; put the clone right by hand, then start the server again`, { cause: err });
   }
-  if (ours) await rm(pullMarker, { force: true });
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
@@ -210,6 +200,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
+    if (recovery.pending()) throw new RebaseInProgress('a pull stopped part way in the clone', 'it is undone');
     // An edit's commit holds only its paths, so the writers' pending devices wait for the next one.
     const devices = edit ? new Set([edit.device]) : pending;
     if (!edit) pending = new Set();
@@ -315,7 +306,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   }
 
   return {
-    repo, git, author: options.author, pullMarker, gate, around,
+    repo, git, author: options.author, pullMarker, recovery, gate, around,
     keepOut(writes) {
       keptOut.add(writes);
       return () => {

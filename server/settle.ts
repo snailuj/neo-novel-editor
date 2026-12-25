@@ -1,10 +1,12 @@
-// Settles a pull whose rebase conflicted, with a merge made in git's object store. The work
-// tree is only touched by the last step, a fast-forward to a commit that is already whole,
-// so a crash at any point leaves no half-merged library and no conflict markers.
+// Settles a pull whose rebase conflicted, with a merge made in git's object store, so no
+// conflict marker is ever on disk. The work tree is only touched by the last step, a
+// fast-forward to a commit that is already whole. That step can stop part way like any
+// checkout; the caller makes it, and undoes it if it does (recovery.ts).
 //
 // In the clashing lines the server's version wins, as it does between two devices, and the
 // rest of what the other machine changed is taken. Its whole version of each clashing file
 // is saved under Conflicts/ in the library.
+import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Identity } from './history/commit.ts';
@@ -20,6 +22,8 @@ export interface SettleOptions {
   /** The server's state folder, for the scratch index the merged tree is put together in. */
   state: string;
   timeoutMs: number;
+  /** Moves HEAD, index and work tree to a commit whose first parent is HEAD, or throws. */
+  forward(commit: string): Promise<void>;
 }
 
 export interface Settled {
@@ -67,10 +71,42 @@ function parseMerge(stdout: string): Merge {
   return { tree, clashes: [...clashes.values()], kinds };
 }
 
-/** Where the remote's version of a library file is saved. It depends on nothing else, so the same clash settled twice makes one copy. */
-export function copyPath(rel: string, remote: string): string {
-  const ext = path.posix.extname(rel);
-  return checkPath(`Conflicts/${rel.slice(0, rel.length - ext.length)} (from GitHub ${remote.slice(0, 7)})${ext}`);
+/** The longest a part of a copy's name may be in UTF-8, and its whole path on disk in characters: ext4 stops at 255 bytes and Windows at 260 characters. */
+const PART_BYTES = 200;
+const PATH_CHARS = 250;
+
+function usable(library: string, p: string): boolean {
+  try { checkPath(p); } catch { return false; }
+  return path.join(library, p).length <= PATH_CHARS && p.split('/').every((part) => Buffer.byteLength(part) <= PART_BYTES);
+}
+
+/** As much of the start of `text` as fits, cut between whole characters as a reader sees them. */
+function startThatFits(text: string, fits: (start: string) => boolean): string {
+  let start = '';
+  for (const { segment } of new Intl.Segmenter('en').segment(text)) {
+    if (!fits(start + segment)) break;
+    start += segment;
+  }
+  return start.replace(/[. ]+$/, '');
+}
+
+/**
+ * Where the remote's version of a library file is saved. It depends on nothing but the path
+ * and the commit, so the same clash settled twice makes one copy. A name too long for a disk,
+ * or refused by checkPath, gives way to a short one with a hash of the path in it.
+ */
+export function copyPath(library: string, rel: string, remote: string): string {
+  const { dir, name, ext } = path.posix.parse(rel);
+  const from = `(from GitHub ${remote.slice(0, 7)})`;
+  const full = path.posix.join('Conflicts', dir, `${name} ${from}${ext}`);
+  if (usable(library, full)) return full;
+  const hash = createHash('sha256').update(rel).digest('hex').slice(0, 8);
+  // What follows a dot in the middle of a long title is no file type.
+  const type = ext.length <= 10 ? ext : '';
+  const short = (start: string) => `Conflicts/${start}${start && ' '}${hash} ${from}${type}`;
+  const cut = short(startThatFits(name, (start) => usable(library, short(start))));
+  if (!usable(library, cut)) throw new Error(`${rel} gives no name a disk would take`);
+  return cut;
 }
 
 /** A path from the clone's top as a library path, or undefined when it is outside the library: the only place that tells. */
@@ -90,7 +126,7 @@ function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
 const bothChanged = (clash: Clash): clash is Required<Clash> => clash.ours !== undefined && clash.theirs !== undefined;
 
 /** Merges the commit the last fetch brought into HEAD, and moves HEAD, index and work tree to the result. Call it inside the tree's hold. */
-export async function settle({ git, repo, author, state, timeoutMs }: SettleOptions): Promise<Settled> {
+export async function settle({ git, repo, author, state, timeoutMs, forward }: SettleOptions): Promise<Settled> {
   const run = async (args: string[], env: Record<string, string> = {}) => (await git.run(repo.top, args, { timeoutMs, env })).stdout;
   const [server, remote] = (await run(['rev-parse', 'HEAD^{commit}', 'FETCH_HEAD^{commit}'])).trim().split('\n');
   // A merge finished by hand holds the remote's commits already, so it only has to be pushed.
@@ -120,7 +156,7 @@ export async function settle({ git, repo, author, state, timeoutMs }: SettleOpti
     const files = clashes.filter((c) => marked.has(c.path) || /\.json$/i.test(c.path)).map((c) => ({ ...c.ours, at: c.path }));
     for (const c of clashes) {
       try {
-        copies.push(copyPath(inLibrary(repo, c.path)!, remote));
+        copies.push(copyPath(repo.library, inLibrary(repo, c.path)!, remote));
       } catch (err) {
         throw new Unsettled(`its copy has no usable name: ${err instanceof Error ? err.message : String(err)}`, clashes.map((x) => x.path));
       }
@@ -134,7 +170,7 @@ export async function settle({ git, repo, author, state, timeoutMs }: SettleOpti
     GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email,
   } : {};
   const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], by)).trim();
-  await run(['merge', '--ff-only', '-q', commit]);
+  await forward(commit);
   return { server, remote, commit, paths, copies };
 }
 
