@@ -425,7 +425,8 @@ for (const c of [
 
 const unsavedDir = (fixture) => path.join(fixture.profile, 'documents', 'NEO Library', 'Unsaved');
 const unsaved = async (fixture) => {
-  const names = await readdir(unsavedDir(fixture)).catch(() => []);
+  // a file still being written has a .tmp name, and is renamed once it is whole
+  const names = (await readdir(unsavedDir(fixture)).catch(() => [])).filter((name) => !name.endsWith('.tmp'));
   return Promise.all(names.sort().map(async (name) => ({ name, words: words(await readFile(path.join(unsavedDir(fixture), name), 'utf8')) })));
 };
 const unsavedWords = async (fixture) => (await unsaved(fixture)).map((f) => f.words);
