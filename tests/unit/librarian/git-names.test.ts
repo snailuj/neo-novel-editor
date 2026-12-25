@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { git as librarianGit, runGitBytes } from '../../../src/librarian/cli-git.ts';
 import { main } from '../../../src/librarian/cli.ts';
 
 const html = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>x</title>\n<body>\n${body}\n</body>\n`;
@@ -94,6 +95,13 @@ for (const [name, neighbour] of PAIRS) {
     assert.equal(got.code, 1, `${got.out}${got.err}`);
   });
 }
+
+test('every git the librarian runs may take a path past the 260 characters Windows stops at unasked', (t) => {
+  const v = vault(t);
+  v.git(['config', 'core.longpaths', 'false']);
+  assert.equal(librarianGit(v.root, 'config', 'core.longpaths'), 'true\n');
+  assert.equal(runGitBytes(v.root, ['config', 'core.longpaths']).stdout.toString(), 'true\n');
+});
 
 test('no module runs git but through the one helper that takes names for names', () => {
   const src = fileURLToPath(new URL('../../../src/librarian/', import.meta.url));
