@@ -60,7 +60,7 @@ export async function asLibrarian(
   } catch (err) {
     if (!(err instanceof GateRefused)) throw err;
     await restore();
-    o.layer.release(paths); // the gate holds a refused file until the writer saves it; put back, it is theirs again
+    await o.layer.release(paths); // the gate holds a refused file until the writer saves it; put back, it is theirs again
     o.log('warn', `${label}: the library check refused the librarian's change, so the page is as it was`, { ...subject, findings: err.findings });
     return { ok: false, reason: 'refused', findings: err.findings };
   }

@@ -36,8 +36,11 @@ export function opId(prefix: string): string | undefined {
   return `${prefix}-k${createHash('sha256').update(`${now.key}\0${prefix}\0${n}`).digest('hex').slice(0, 24)}`;
 }
 
-/** Asked of each page an edit is about to write, with its new text; it throws where that may not be written. */
-export type BeforePage = (p: string, text: string) => Promise<void>;
+/**
+ * Asked of each page an edit is about to write; it throws where the text may not be written.
+ * What it returns is run if the write then fails. `was` is undefined where the writer did not say.
+ */
+export type BeforePage = (p: string, was: string | null | undefined, text: string) => Promise<() => Promise<void>>;
 
 const edit = new AsyncLocalStorage<{ writes: Map<string, string | null>; before?: BeforePage }>();
 
@@ -46,12 +49,12 @@ export function recordingWrites<T>(writes: Map<string, string | null>, job: () =
   return edit.run({ writes, before }, job);
 }
 
-/** Called by the tree writer before it writes a page's text. False when nobody asked for it, as outside an edit. */
-export async function beforePage(p: string, bytes: string | Uint8Array): Promise<boolean> {
+/** Called by the tree writer before it writes a page's text. Undefined when nobody asked for it, as outside an edit. */
+export async function beforePage(p: string, was: string | Uint8Array | null | undefined, after: string | Uint8Array): Promise<(() => Promise<void>) | undefined> {
   const before = edit.getStore()?.before;
-  if (!before || !p.endsWith('.html')) return false;
-  await before(p, typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
-  return true;
+  if (!before || !p.endsWith('.html')) return undefined;
+  const text = (bytes: string | Uint8Array) => (typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+  return before(p, was === null || was === undefined ? was : text(was), text(after));
 }
 
 /** Called by the tree writer after each change; outside an edit it does nothing. */

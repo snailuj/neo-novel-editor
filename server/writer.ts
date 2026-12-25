@@ -30,12 +30,14 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
       const p = rel(file);
       const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
       const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
-      // the question can take seconds, and someone may have saved the file meanwhile
-      if (await beforePage(p, bytes) && base !== undefined && !await stands(file, base)) throw new StaleWrite(file);
+      const undo = await beforePage(p, base, bytes);
       try {
+        // the question can take seconds, and someone may have saved the file meanwhile
+        if (undo && base !== undefined && !await stands(file, base)) throw new StaleWrite(file);
         const { version } = await tree.put(p, Buffer.from(bytes), pre);
         noteWrite(p, version);
       } catch (err) {
+        await undo?.();
         if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
         throw err;
       }

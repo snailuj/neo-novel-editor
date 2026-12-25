@@ -29,7 +29,7 @@ if (args.includes('guard-commit')) {
     ...(control.watch ? { seen: readFileSync(control.watch, 'utf8') } : {}),
   }) + '\\n');
   if (control.append && nth === (control.append.at ?? 1)) appendFileSync(control.append.file, control.append.text);
-  const passes = nth < (control.from ?? 1);
+  const passes = nth < (control.from ?? 1) || nth > (control.until ?? Infinity);
   if (passes) process.exit(0);
   for (const line of control.findings ?? []) console.log(line);
   if (control.hangCheck) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }
@@ -56,9 +56,9 @@ if (existsSync(path.join(dir, 'hold'))) {
 
 export interface FakeUv {
   uv: { command: string; args: string[] };
-  /** Of the checks, counted from 1 since the start: those before `from` pass, and `append` is written during the one at `at` (the first). `watch` names a file each check records as `seen`. */
+  /** Of the checks, counted from 1 since the start: those before `from` and after `until` pass, and `append` is written during the one at `at` (the first). `watch` names a file each check records as `seen`. */
   /** Next runs exit with `code`; `stdoutBytes` adds that many bytes of filler to stdout. */
-  steer(control: { findings?: string[]; from?: number; watch?: string; append?: { file: string; text: string; at?: number }; hangCheck?: boolean; exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
+  steer(control: { findings?: string[]; from?: number; until?: number; watch?: string; append?: { file: string; text: string; at?: number }; hangCheck?: boolean; exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
   /** Each run of hoard's commit check so far: the tree it was shown, as whom, and the message. */
   checks(): { tree: string; author: string; message: string; seen?: string }[];
   /** Runs started after this wait until `release()`. */
