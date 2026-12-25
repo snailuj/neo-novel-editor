@@ -69,6 +69,8 @@ function vault(t: TestContext, seed: (write: (rel: string, text: string) => void
   const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Ann', '-c', 'user.email=a@example.invalid', ...args], { encoding: 'utf8' });
   mkdirSync(root);
   git('init', '-q');
+  // as a real vault has it: git never changes a line end, whatever the machine's git is told
+  write('.gitattributes', '* -text\n');
   write('.gitignore', '_meta/infra/derived/\n');
   write('_meta/MANIFEST.jsonl', '{"dest": "lore/Tides.html", "method": "split"}\n');
   write('inbox/dock.html', note(PROSE, '<meta name="settle_hours" content="0">\n'));
