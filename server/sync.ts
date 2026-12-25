@@ -2,14 +2,19 @@
 // `push`. The commit, pull and rescan run inside the tree's exclusive hold, so no client
 // write or read meets a library that is half way through a pull. What the pull changed is
 // re-hashed through the tree, which raises the seq, so clients see the remote's changes
-// like any other. A rebase that conflicts is aborted before its markers can be read.
+// like any other. A rebase that conflicts is aborted before its markers can be read, and
+// the clash is settled by a merge that keeps both versions (settle.ts), so the push still
+// goes out. The state is `conflict` only for a clash that cannot be settled so: then nothing
+// goes either way until a person merges by hand.
 import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
 import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
+import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
 
 export type SyncState = 'ok' | 'conflict' | 'error' | 'rebase_in_progress' | 'off';
@@ -56,6 +61,8 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   let current: SyncStatus = { state: 'ok', at: null, message: 'no cycle has run yet' };
   let lastKey = '';
+  /** What a cycle that ran clean says: the last clash settled, so a person who looks later still hears of it. */
+  let clean = 'in sync with the remote';
   const set = (state: SyncState, message: string): SyncStatus => {
     current = { state, at: new Date().toISOString(), message };
     return current;
@@ -123,6 +130,36 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     return why.join('; ');
   }
 
+  /** HEAD holds a merge no push has sent. A rebase would drop it, and with it what the merge settled. */
+  const mergeWaiting = async () => (await run(['rev-list', '--merges', '-n1', 'HEAD', '--not', '--remotes=origin'])).stdout.trim() !== '';
+
+  /** Pulls by rebase, or only fetches when a waiting merge rules a rebase out. Whether the remote's commits are still to be merged. */
+  async function pull(branch: string): Promise<boolean> {
+    if (await mergeWaiting()) {
+      await run(['fetch', 'origin', branch]);
+      if (await mergeWaiting()) return true;
+    }
+    await run(['pull', '--rebase', 'origin', branch]);
+    return false;
+  }
+
+  /** Merges what the rebase could not take (`files`), or throws the Conflict a person has to end. */
+  async function settleClash(files: string[]): Promise<void> {
+    let settled: Settled;
+    try {
+      settled = await settle({ git, repo, author: history.author, state: path.dirname(history.pullMarker), timeoutMs });
+    } catch (err) {
+      if (!(err instanceof Unsettled)) throw err;
+      const named = files.length ? files : err.paths;
+      throw new Conflict(`the remote and the server both changed ${named.length ? named.join(', ') : 'the same lines'}; the server's version stays until the remote's is merged by hand`, { cause: err });
+    }
+    const { paths, copies, server, remote, commit } = settled;
+    if (!paths.length) return;
+    log('warn', 'sync.clash_settled', { paths, copies, server, remote, commit });
+    const count = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
+    clean = `in sync with the remote; ${count} clashed with GitHub at ${new Date().toISOString()}, and ${copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept'}`;
+  }
+
   async function cycle(): Promise<void> {
     const start = performance.now();
     const branch = (await run(['symbolic-ref', '--short', 'HEAD']).catch(() => ({ stdout: '' }))).stdout.trim();
@@ -136,14 +173,16 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       const why = blockedBy(await blockers());
       if (why) throw new Error(why);
       let pulled = true;
+      let clashed: string[] | null = null;
       // A rebase found at the next start with the marker is this pull's, and is aborted there.
       await writeFile(history.pullMarker, '');
       try {
-        await run(['pull', '--rebase', 'origin', branch]);
+        if (await pull(branch)) clashed = [];
         await rm(history.pullMarker, { force: true });
       } catch (err) {
         if (!(err instanceof GitError)) throw err;
-        if (await rebaseInProgress()) {
+        const conflicted = await rebaseInProgress();
+        if (conflicted) {
           // Aborting puts the library back as it was before the pull, so no client reads conflict markers.
           const files = (await run(['diff', '--name-only', '--diff-filter=U']).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean);
           try {
@@ -154,14 +193,14 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
             set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
             throw new Stuck(current.message);
           }
-          await rm(history.pullMarker, { force: true });
-          throw new Conflict(`the remote and the server both changed ${files.length ? files.join(', ') : 'the same lines'}; the server's version stays until the remote's is merged by hand`);
+          clashed = files;
         }
         await rm(history.pullMarker, { force: true });
         // A remote with no such branch yet has nothing to pull; the push below creates it.
-        if (!/couldn't find remote ref/i.test(err.stderr)) throw err;
-        pulled = false;
+        if (!conflicted && !/couldn't find remote ref/i.test(err.stderr)) throw err;
+        pulled = conflicted;
       }
+      if (clashed) await settleClash(clashed);
       const head = (await run(['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
       let changed = 0;
       if (pulled && head !== before) {
@@ -204,7 +243,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       await cycle();
       if (lastKey !== '' && lastKey !== 'ok') log('info', 'sync.recovered: the cycle ran clean', { after: lastKey.split(':')[0] });
       lastKey = 'ok';
-      return set('ok', 'in sync with the remote');
+      return set('ok', clean);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof Stuck) {
@@ -212,7 +251,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
         return current;
       }
       if (err instanceof Conflict) {
-        once(`conflict:${message}`, () => log('error', 'sync.conflict', { message }));
+        once(`conflict:${message}`, () => log('error', 'sync.conflict', { message, why: err.cause instanceof Error ? err.cause.message : undefined }));
         return set('conflict', message);
       }
       once(`error:${message}`, () => log('error', 'sync.failed', { message }));

@@ -198,7 +198,7 @@ test('requests sent while the server\'s own pull has a rebase open wait for it, 
     }
     return run(cwd, args, options);
   };
-  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.deepEqual(open, [false, true], 'the baseline: requests before the rebase and while it was open');
   const answers = await Promise.all(sent);
   assert.deepEqual([answers[0], answers[2]], ['server edit', 'server edit']);

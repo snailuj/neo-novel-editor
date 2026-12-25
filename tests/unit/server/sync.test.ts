@@ -1,10 +1,10 @@
 // Rule: a sync cycle never leaves the library in a state a client could misread. What it
 // pulls is raised through the tree like any change, its own commits reach the remote, a
 // conflict is aborted before it can put markers on disk, and every outcome is reported
-// once and on /v1/state.
+// once and on /v1/state. What follows a conflict the server can settle is in settle.test.ts.
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
@@ -15,6 +15,8 @@ import { clientFor } from './support.ts';
 const lib = (h: { repo: string }, rel: string) => path.join(h.repo, 'library', rel);
 const remoteFiles = (h: { remote: string }) => git(h.remote, 'log', 'main', '--format=', '--name-only').split('\n').filter(Boolean).sort();
 const SYNC = { syncSeconds: 300 };
+/** The other clone puts a folder where the server is editing a file: a clash the server cannot settle (settle.test.ts has those it can). */
+const FOLDER_IN_THE_WAY = { 'library/wiki/shared.html': null, 'library/wiki/shared.html/inside.html': 'inside' };
 
 test('a cycle commits what is waiting, pulls what another clone pushed so the tree raises its seq, and pushes the server\'s own commits', async (t) => {
   const h = syncHoard(t);
@@ -51,12 +53,12 @@ test('a path another clone deleted is raised as a delete', async (t) => {
   assert.deepEqual(l.tree.changes(seq, 500).changes, [{ path: 'wiki/shared.html', version: null }]);
 });
 
-test('a conflict aborts the rebase, leaves no markers on disk, keeps the server\'s own commit, and is logged once however many cycles it repeats', async (t) => {
+test('a conflict that cannot be settled aborts the rebase, leaves no markers on disk, keeps the server\'s own commit, and is logged once however many cycles it repeats', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   const shared = await l.tree.read('wiki/shared.html');
   await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
-  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
+  pushFrom(h.other, FOLDER_IN_THE_WAY);
   const seq = (await l.tree.state()).seq;
 
   const first = await l.sync.runOnce();
@@ -82,15 +84,17 @@ test('a conflict aborts the rebase, leaves no markers on disk, keeps the server\
   assert.match(state.history.sync.at, /^\d{4}-\d\d-\d\dT/);
 });
 
-test('after a conflict, the next cycle goes through once the remote has moved on', async (t) => {
+test('after a conflict that cannot be settled, the next cycle goes through once the remote has moved on', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   const shared = await l.tree.read('wiki/shared.html');
   await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
-  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
+  pushFrom(h.other, FOLDER_IN_THE_WAY);
   assert.equal((await l.sync.runOnce()).state, 'conflict');
   // The other writer takes the server's version, as a person resolving the clash would.
   git(h.other, 'fetch', '-q', 'origin');
+  pushFrom(h.other, { 'library/wiki/shared.html/inside.html': null }, 'the folder goes');
+  rmSync(path.join(h.other, 'library/wiki/shared.html'), { recursive: true, force: true });
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, server edit' }, 'resolved');
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.equal(git(h.remote, 'rev-parse', 'main').trim(), git(h.repo, 'rev-parse', 'HEAD').trim());
@@ -108,7 +112,6 @@ test('a rebase left in progress skips the cycle with a warning, and the next cyc
   assert.equal(git(h.remote, 'log', 'main', '--format=%s').trim(), 'seed', 'nothing was committed or pushed');
   assert.equal(commits(h.repo).some((c) => c.checkpoint === 'sync'), false);
 
-  const { rmSync } = await import('node:fs');
   rmSync(marker, { recursive: true });
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.ok(remoteFiles(h).includes('library/wiki/mine.html'));
@@ -131,7 +134,6 @@ test('a rejected push is logged and reported, and the next cycle retries it', as
   await l.sync.runOnce();
   assert.equal(l.lines.filter((x) => x.level === 'error' && x.msg === 'sync.failed').length, 1, 'the same failure is logged once');
 
-  const { rmSync } = await import('node:fs');
   rmSync(flag);
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.ok(remoteFiles(h).includes('library/wiki/mine.html'));
@@ -267,7 +269,7 @@ test('the pull marker is in the state folder exactly while the server\'s own pul
   const shared = await l.tree.read('wiki/shared.html');
   await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
-  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
   assert.equal(existsSync(marker), false, 'removed after an aborted rebase');
   assert.deepEqual(seen, [true, true], 'present while each pull ran');
 });
@@ -293,7 +295,7 @@ test('a rebase whose abort fails holds every library read with 503 rebase_in_pro
 
   l.history.git.run = run;
   git(h.repo, 'rebase', '--abort');
-  assert.equal((await l.sync.runOnce()).state, 'conflict', 'the next cycle pulls again and this time aborts');
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the next cycle pulls again, and this time aborts and settles');
   assert.equal(existsSync(l.history.pullMarker), false);
   assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), 'shared, server edit');
 });
@@ -368,7 +370,7 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
 
   l.history.git.run = run;
   git(h.repo, 'rebase', '--abort');
-  assert.equal((await l.sync.runOnce()).state, 'conflict');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
   const moved = await l.tree.move('wiki/shared.html', 'wiki/moved.html', version);
   await l.tree.remove('wiki/moved.html', moved.version);
   const put = await client.put('wiki/new.html', 'new', { 'If-None-Match': '*' });
@@ -432,7 +434,7 @@ test('while a stuck rebase holds the library, a rebase check that fails keeps th
 
   l.history.git.run = run;
   git(h.repo, 'rebase', '--abort');
-  assert.equal((await l.sync.runOnce()).state, 'conflict', 'a clean check lifts the hold');
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'a clean check lifts the hold');
   await l.tree.put('wiki/new.html', Buffer.from('new'), NEW);
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
