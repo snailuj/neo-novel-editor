@@ -720,8 +720,16 @@ test('side sections and tabs share ids, and API 3 takes only the keys it knows',
 });
 
 test('wide widens the right-hand pane while on, and the page pinned beside it moves over', async () => {
-  const width = () => js(`document.getElementById('side-pane').getBoundingClientRect().width`);
-  const left = () => js(`document.getElementById('paper-scroll').getBoundingClientRect().left`);
+  // where an element is once it has stopped moving: under Reduce Motion, which
+  // GitHub's Macs have on, every move is a transition of 0.01 ms (styles.css)
+  const settled = (id, side) => js(`(async () => {
+    const el = document.getElementById(${str(id)});
+    el.getBoundingClientRect();
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished));
+    return el.getBoundingClientRect()[${str(side)}];
+  })()`);
+  const width = () => settled('side-pane', 'width');
+  const left = () => settled('paper-scroll', 'left');
   const pinned = () => js(`document.getElementById('editor-view').classList.contains('side-pinned')`);
   const narrow = await width();
   assert.equal(await pinned(), false, 'the pane is pinned before the test pins it');
