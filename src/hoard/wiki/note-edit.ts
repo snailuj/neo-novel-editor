@@ -18,6 +18,7 @@ import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
 import type { Listed } from './tree.ts';
+import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
 import type { ShownPage } from './pane.ts';
 
@@ -69,6 +70,17 @@ const button = (className: string, text: string) => {
   b.textContent = text;
   return b;
 };
+
+/** The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too. */
+function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
+  const was = getDoc();
+  const { anchor, head } = view.state.selection.main;
+  const [from, to] = [followed(anchor, was, text), followed(head, was, text)];
+  update(text);
+  const now = view.state.selection.main;
+  if (from === null || to === null || (from === now.anchor && to === now.head)) return;
+  view.dispatch({ selection: { anchor: from, head: to } });
+}
 
 /** Pages whose titles hold the words, those that start with them first. */
 export function matching(pages: readonly Listed[], query: string): Listed[] {
@@ -252,7 +264,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.conflict = null;
     at.sent = undefined;
     at.putBack = false;
-    at.editor.update(waiting?.typed ?? html);
+    bringIn(at.editor, waiting?.typed ?? html);
     refresh();
     o.warn('');
     if (waiting?.ask) ask(at);
@@ -276,7 +288,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     }
     at.base = html;
     kept.drop(at.id);
-    if (now !== typed) at.editor.update(now);
+    if (now !== typed) bringIn(at.editor, now);
     if (now !== html) later();
   }
 
@@ -408,7 +420,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     at.sent = undefined;
     // the writer's own words stay kept until they are saved
     if (!useMine) kept.drop(at.id);
-    at.editor.update(typed);
+    bringIn(at.editor, typed);
     refresh();
     o.warn('');
     at.editor.focus();
