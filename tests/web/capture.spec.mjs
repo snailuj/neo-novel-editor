@@ -258,20 +258,38 @@ test('half an item is kept for its own list, through another list, a reload and 
   expect(errors).toEqual([]);
 });
 
-test('a page the server cannot give says so, and does not say that it is opening', async () => {
+test('a page the server cannot give says so, and does not say that it is opening; one changed by hand is then shown as it is, read-only', async () => {
   const { context, box, save, status } = await phone();
   await box.fill('Torn');
   await save.tap();
   await expect(status).toHaveText('Saved "Torn".');
   const before = file('Torn.html');
+  const git = (args, input) => execFileSync('git', ['-C', path.join(temp, 'repo'), ...args], { input }).toString();
+  const own = git(['hash-object', '--no-filters', '--stdin'], before).trim();
   fs.writeFileSync(path.join(inbox(), 'Torn.html'), 'changed behind the back of the server');
   const other = await browser.newContext({ ...devices['Pixel 7'] });
   const fresh = await other.newPage();
+  const address = '**/v1/files/inbox/Torn.html';
+  await fresh.route(address, (route) => route.fulfill({ status: 500, body: '{}' }));
   await fresh.goto(url);
-  await fresh.getByRole('region', { name: 'Recent' }).getByRole('link', { name: 'Torn' }).tap();
+  const link = fresh.getByRole('region', { name: 'Recent' }).getByRole('link', { name: 'Torn' });
+  await link.tap();
   await expect(seen(fresh, 'The server did not give this page.')).toBeVisible();
   await expect(seen(fresh, 'The server did not answer')).toHaveCount(0);
   await floor(fresh, 'not-given');
+  // the server gives it on the next go: the words made by hand, to read and not to change
+  await fresh.unroute(address);
+  await parts(fresh).back.tap();
+  await link.tap();
+  await expect(seen(fresh, 'changed behind the back of the server')).toBeVisible();
+  await expect(seen(fresh, 'You can only read this page here. Change it in Neohoard on your computer.')).toBeVisible();
+  await expect(seen(fresh, 'The server did not give this page.')).toHaveCount(0);
+  await expect(fresh.getByRole('checkbox')).toHaveCount(0);
+  await expect(parts(fresh).add).toBeHidden();
+  await floor(fresh, 'changed-by-hand');
+  expect(file('Torn.html')).toBe('changed behind the back of the server');
+  // the note's own words are still held by git, under the version the phone saved
+  expect(git(['cat-file', 'blob', own])).toBe(before);
   fs.writeFileSync(path.join(inbox(), 'Torn.html'), before);
   await other.close();
   await context.close();

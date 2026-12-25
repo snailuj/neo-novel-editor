@@ -2,6 +2,7 @@
 // Rule: it shows the inbox as the server has it with this phone's waiting changes on top, and
 // what it showed last it can still show with no reception.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -128,18 +129,30 @@ test('a server that starts its count again is read from the start', async (t) =>
   assert.deepEqual(moved.desk.rows().map((r) => r.title).sort(), ['A', 'C']);
 });
 
-test('a page the server cannot give is passed over and logged once, and the server is not called away', async (t) => {
+test('a page the server cannot give is passed over and logged once, and the server is not called away; one changed by hand on its disk is given as it now is', async (t) => {
   const at = await shop(t);
   for (const name of ['A', 'B', 'C', 'D', 'E', 'F']) await at.client.put(`inbox/${name}.html`, page(`${name}\nwords of ${name}`, false), NEW);
+  const own = at.text('C.html');
+  const ownId = execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: at.repo, input: own }).toString().trim();
   writeFileSync(path.join(at.repo, 'library/inbox/C.html'), 'changed behind the back of the server');
-  const failing = (address: string) => address === '/v1/files/inbox/E.html';
+  const failing = (address: string) => address === '/v1/files/inbox/D.html' || address === '/v1/files/inbox/E.html';
   const p = phone(at.url, t, { answer: (_, address) => (failing(address) ? new Response('{}', { status: 500 }) : null) });
-  for (let i = 0; i < 2; i++) {
+  const byHand = ['C', 'changed behind the back of the server'];
+  const before = [['F', 'words of F'], ['E', ''], ['D', '']];
+  const after = [['B', 'words of B'], ['A', 'words of A']];
+  // the server notices the hand's edit as it gives the page, so the next look lists it as the last changed
+  for (const rows of [[...before, byHand, ...after], [byHand, ...before, ...after]]) {
     assert.equal(await p.desk.refresh(), true);
     assert.equal(p.desk.reached(), true);
-    assert.deepEqual(p.desk.rows().map((r) => [r.title, r.preview]), [['F', 'words of F'], ['E', ''], ['D', 'words of D'], ['C', ''], ['B', 'words of B'], ['A', 'words of A']]);
+    assert.deepEqual(p.desk.rows().map((r) => [r.title, r.preview]), rows);
   }
-  assert.deepEqual(p.lines.filter((line) => /^passed over/.test(line)).map((line) => line.slice(0, 30)).sort(), ['passed over inbox/C.html: GET ', 'passed over inbox/E.html: GET ']);
+  assert.deepEqual(p.lines.filter((line) => /^passed over/.test(line)).map((line) => line.slice(0, 30)).sort(), ['passed over inbox/D.html: GET ', 'passed over inbox/E.html: GET ']);
+  // the words made by hand are shown, to read and not to change, and are not written over
+  const changed = p.desk.open('inbox/C.html')!;
+  assert.deepEqual([changed.page, changed.words], [null, ['changed behind the back of the server']]);
+  assert.equal(at.text('C.html'), 'changed behind the back of the server');
+  // the note's own words are still held by git, under the version the phone saved
+  assert.equal(execFileSync('git', ['cat-file', 'blob', ownId], { cwd: at.repo }).toString(), own);
   // the twin: a server that goes away half way through is away
   const q = phone(at.url, t);
   q.next = ['up'];
