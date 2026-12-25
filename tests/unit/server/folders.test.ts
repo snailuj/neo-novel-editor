@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { listFolders, noLinks, serveOnly } from '../../../server/folders.ts';
 import { createServer } from '../../../server/http.ts';
 import { openTree } from '../../../server/tree.ts';
-import { captureLog, openTestTree, type Hoard } from './hoard.ts';
+import { captureLog, openTestTree, refused, type Hoard } from './hoard.ts';
 import { clientFor } from './support.ts';
 import { LIST, seedVault, UNSERVED, vault, write } from './vault.ts';
 
@@ -238,4 +238,22 @@ test('the wrapper answers for the version of no unserved path, whatever the inde
   t.after(() => inner.tree.close());
   assert.ok(inner.tree.version('secret.txt'), 'the baseline holds it');
   assert.equal(serveOnly(inner.tree, listFolders(LIST), path.join(h.repo, 'library')).version('secret.txt'), null);
+});
+
+test('the wrapper refuses a path that climbs out of a listed folder by itself, without asking the tree', async (t) => {
+  const h = vault(t);
+  const asked: string[] = [];
+  const ask = async (p: string) => { asked.push(p); return { bytes: Buffer.from(''), version: 'v', seq: 1 }; };
+  // a tree that would take any path: the wrapper must not lean on the tree to check
+  write(h.repo, 'library/a.html', 'a');
+  const inner = await openTestTree({ ...h, library: 'library' });
+  t.after(() => inner.tree.close());
+  const tree = serveOnly({ ...inner.tree, read: ask, put: ask, remove: ask, move: ask }, listFolders(LIST), h.repo);
+  const climbs = 'inbox/../_meta/tool.py';
+  for (const call of [tree.read(climbs), tree.put(climbs, Buffer.from('x'), {}), tree.remove(climbs, 'v'), tree.move(climbs, 'inbox/b.html', 'v'), tree.move('inbox/a.html', climbs, 'v')]) {
+    await refused(call, 'bad_path', 400);
+  }
+  assert.deepEqual(asked, []);
+  await tree.read('inbox/a.html');
+  assert.deepEqual(asked, ['inbox/a.html'], 'the twin: a path that stays reaches the tree');
 });
