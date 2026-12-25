@@ -40,7 +40,7 @@ export async function paneSettled(page) {
  * A tracked library holding wiki/Vell.html (html), the librarian's when librarian is set,
  * launched with a book open beside the pane showing the page once its first commit is in.
  */
-export async function pageBeside(html, { librarian = false, extra = {} } = {}) {
+export async function pageBeside(html, { librarian = false, extra = {}, userAgent } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'neo-test-'));
   const library = path.join(profile, 'documents', 'NEO Library');
   await mkdir(path.join(library, 'wiki'), { recursive: true });
@@ -63,7 +63,7 @@ export async function pageBeside(html, { librarian = false, extra = {} } = {}) {
     }));
   }
   execFileSync('git', ['init', '-q'], { cwd: library });
-  const fixture = await launchProfile(profile);
+  const fixture = await launchProfile(profile, { userAgent });
   try {
     const { page } = fixture;
     await page.waitForFunction(() => !!window.hoard);

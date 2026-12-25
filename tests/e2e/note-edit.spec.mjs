@@ -35,7 +35,7 @@ const file = (library) => pageFile(library, NOTE);
 const editing = (page) => page.getByRole('button', { name: 'Done' });
 
 async function withNote(run, options = {}) {
-  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { ...extra, ...options.extra } });
+  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { ...options, extra: { ...extra, ...options.extra } });
   const { fixture, page } = beside;
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
@@ -249,14 +249,14 @@ const quay = (line) => `<!doctype html>\n<meta charset="utf-8">\n<title>Quay</ti
 const ALONG = '<a href="Harbour.html">the wall</a>';
 
 /** The quay note open for editing, its line being `line`. */
-async function withLine(line, run) {
+async function withLine(line, run, options = {}) {
   await withNote(async (beside) => {
     const { page } = beside;
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
     await expect(page.locator(LINES)).toHaveCount(1);
     await edit(page);
     await run(beside);
-  }, { extra: { [QUAY]: quay(line) } });
+  }, { ...options, extra: { [QUAY]: quay(line) } });
 }
 /** The caret moved by keys to just after the `n`th visible thing of the first line. */
 async function caretAt(page, n) {
@@ -277,8 +277,15 @@ async function compose(page, word) {
   await cdp.detach();
 }
 const BY_THE_WALL = 'By the wall'.length;
+// The editor takes composed text in differently where it finds Chrome on Android.
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+/** A test of composed text, run in the browser as it is and again as a phone's. */
+function testComposed(name, run) {
+  test(name, () => run({}));
+  test(`${name}, on Android`, () => run({ userAgent: ANDROID }));
+}
 
-test('what is typed or composed at the end of a link stays outside it, but for a fix just made there', async () => {
+testComposed('what is typed or composed at the end of a link stays outside it, but for a fix just made there', async (browser) => {
   await withLine(`By ${ALONG} now`, async ({ page, library }) => {
     const holds = (line) => expect.poll(() => pageFile(library, QUAY)).toBe(quay(line));
     await caretAt(page, BY_THE_WALL);
@@ -295,12 +302,12 @@ test('what is typed or composed at the end of a link stays outside it, but for a
     await holds(`By ${ALONG} now`);
 
     await caretAt(page, BY_THE_WALL);
-    await page.keyboard.press('Backspace');
+    await erase(page);
     await compose(page, 'ls');
     await holds('By <a href="Harbour.html">the walls</a> now');
     await page.keyboard.type(' end');
     await holds('By <a href="Harbour.html">the walls</a> end now');
-  });
+  }, browser);
 });
 
 // What input methods show before the word is done: a dead key, pinyin, a quote made round.
@@ -345,12 +352,17 @@ async function composeThrough(page, texts, over) {
   await cdp.detach();
 }
 
+/** A Backspace, and the frame after it: on Android the editor takes a Backspace in with the next frame. */
+const erase = async (page) => {
+  await page.keyboard.press('Backspace');
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+};
 const selectBack = async (page, count) => {
   for (let i = 0; i < count; i++) await page.keyboard.press('Shift+ArrowLeft');
 };
 // `at` is how far the caret goes past the link's first letter; `gives` the link and what is round it.
 const COMPOSED = [
-  { where: 'after a Backspace at a link\'s end', at: 4, ready: (page) => page.keyboard.press('Backspace'), gives: (link, text) => ` ${link(`caf${text}`)} ` },
+  { where: 'after a Backspace at a link\'s end', at: 4, ready: erase, gives: (link, text) => ` ${link(`caf${text}`)} ` },
   { where: 'at a link\'s end', at: 4, gives: (link, text) => ` ${link('cafe')}${text} ` },
   { where: 'at a link\'s start', at: 0, gives: (link, text) => ` ${text}${link('cafe')} ` },
   { where: 'over the space after a link', at: 5, ready: (page) => selectBack(page, 1), gives: (link, text) => ` ${link('cafe')}${text}` },
@@ -360,7 +372,7 @@ const COMPOSED = [
 ];
 for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${words}</a>`], ['a typed link', (words) => `[[${words}]]`]]) {
   for (const { where, at, ready, gives } of COMPOSED) {
-    test(`text composed ${where} lands whole on one side: ${kind}`, async () => {
+    testComposed(`text composed ${where} lands whole on one side: ${kind}`, async (browser) => {
       const line = (part) => `By${INTERIM.map((_, i) => part(i)).join('or')}day`;
       const before = line(() => ` ${link('cafe')} `);
       await withLine(before, async ({ page, library }) => {
@@ -371,7 +383,7 @@ for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${
           await composeThrough(page, INTERIM[i]);
         }
         await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line((i) => gives(link, INTERIM[i].at(-1)))));
-      });
+      }, browser);
     });
   }
 }
@@ -386,29 +398,29 @@ const PICKED = [
 ];
 for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${words}</a>`], ['a typed link', (words) => `[[${words}]]`]]) {
   for (const { what, line, over, texts, gives } of PICKED) {
-    test(`a phone keyboard composes over ${what}, and nothing is doubled or lost: ${kind}`, async () => {
+    testComposed(`a phone keyboard composes over ${what}, and nothing is doubled or lost: ${kind}`, async (browser) => {
       await withLine(line(link), async ({ page, library }) => {
         await caretAt(page, over[1]);
         await composeThrough(page, texts, over);
         await expect.poll(() => pageFile(library, QUAY)).toBe(quay(gives(link)));
         await page.keyboard.press('Control+z');
         await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line(link)));
-      });
+      }, browser);
     });
   }
 }
 
-test('signs composed after a Backspace at a typed link\'s end are not taken for its brackets', async () => {
+testComposed('signs composed after a Backspace at a typed link\'s end are not taken for its brackets', async (browser) => {
   await withLine('By [[Quay]] now', async ({ page, library }) => {
     await caretAt(page, 'By Quay'.length);
-    await page.keyboard.press('Backspace');
+    await erase(page);
     await composeThrough(page, [']', ']x']);
     await expect.poll(() => pageFile(library, QUAY)).toBe(quay('By [[Qua]]]x now'));
     await expect(page.locator('.hoard-note-editor .cm-line').first()).toHaveText('By Qua]x now');
-  });
+  }, browser);
 });
 
-test('over random words and places beside links, what is composed reads as it would in plain text, and undo takes it back', async () => {
+testComposed('over random words and places beside links, what is composed reads as it would in plain text, and undo takes it back', async (browser) => {
   const [address, plain] = ['Harbour.html', (text) => text.replaceAll('\u200b', '')];
   const line = `by [[Keeper]]s and [[Quay|the wall]] or old<a href="${address}">road</a>way, <strong><a href="${address}">pier</a></strong>end [[Tar]][[Oak]] on`;
   const words = 'by Keepers and the wall or oldroadway, pierend TarOak on';
@@ -442,7 +454,7 @@ test('over random words and places beside links, what is composed reads as it wo
     await page.keyboard.press('Control+End');
     await page.keyboard.type('!');
     await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line}!`));
-  });
+  }, browser);
 });
 
 test('text replacing a selection that only touches a link stays outside it, and a bar typed in a name is followed by the words', async () => {
