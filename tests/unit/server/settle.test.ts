@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { GitError } from '../../../server/history/runner.ts';
+import { toRepo } from '../../../server/history/pathspec.ts';
+import { createGit, GitError } from '../../../server/history/runner.ts';
+import { settle } from '../../../server/settle.ts';
 import { git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 
@@ -387,4 +389,28 @@ test('a crash between the merge commit and the move to it leaves the clone clean
   assertWhole(h);
   assert.equal(copies(h).length, 1);
   assert.equal(existsSync(path.join(h.state, 'settle-index')), false);
+});
+
+test('a library that is its own clone settles a clash anywhere in it, a file at its top included, with the copies at its own Conflicts/', async (t) => {
+  const h = syncHoard(t);
+  seed(h, { 'top.html': LINES, 'notes/a.html': LINES, 'top.json': '{}' });
+  const side = (word: string) => ({ 'top.html': LINES.replace('two', `two, ${word}`), 'notes/a.html': LINES.replace('two', `two, ${word}`), 'top.json': `{"by": "${word}"}` });
+  for (const [rel, text] of Object.entries(side('server'))) writeFileSync(path.join(h.repo, rel), text);
+  git(h.repo, 'commit', '-q', '-a', '-m', 'server');
+  pushFrom(h.other, side('laptop'));
+  git(h.repo, 'fetch', '-q', 'origin', 'main');
+  mkdirSync(h.state);
+  const repo = toRepo(h.repo);
+  assert.equal(repo.prefix, '', 'the baseline: the library is the whole clone');
+
+  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000 });
+  const tag = `(from GitHub ${short(h)})`;
+  assert.deepEqual(settled.paths, ['notes/a.html', 'top.html', 'top.json']);
+  assert.deepEqual(settled.copies, [`Conflicts/notes/a ${tag}.html`, `Conflicts/top ${tag}.html`, `Conflicts/top ${tag}.json`]);
+  settled.copies.forEach((copy, i) => {
+    const rel = settled.paths[i] as keyof ReturnType<typeof side>;
+    assert.equal(readFileSync(path.join(h.repo, copy), 'utf8'), side('laptop')[rel]);
+    assert.equal(readFileSync(path.join(h.repo, rel), 'utf8'), side('server')[rel]);
+  });
+  assert.deepEqual([git(h.repo, 'status', '--porcelain'), markedFiles(h.repo)], ['', []]);
 });

@@ -133,18 +133,19 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   /** HEAD holds a merge no push has sent. A rebase would drop it, and with it what the merge settled. */
   const mergeWaiting = async () => (await run(['rev-list', '--merges', '-n1', 'HEAD', '--not', '--remotes=origin'])).stdout.trim() !== '';
 
-  /** Pulls by rebase, or only fetches when a waiting merge rules a rebase out. Whether the remote's commits are still to be merged. */
-  async function pull(branch: string): Promise<boolean> {
+  /** Pulls by rebase, or only fetches when a waiting merge rules a rebase out: then the remote's commits are still to be merged, and [] says no file is known to clash. */
+  async function pull(branch: string): Promise<string[] | null> {
     if (await mergeWaiting()) {
       await run(['fetch', 'origin', branch]);
-      if (await mergeWaiting()) return true;
+      if (await mergeWaiting()) return [];
     }
     await run(['pull', '--rebase', 'origin', branch]);
-    return false;
+    return null;
   }
 
-  /** Merges what the rebase could not take (`files`), or throws the Conflict a person has to end. */
-  async function settleClash(files: string[]): Promise<void> {
+  /** Merges what the rebase could not take (`files`; null when it took everything), or throws the Conflict a person has to end. */
+  async function settleClash(files: string[] | null): Promise<void> {
+    if (!files) return;
     let settled: Settled;
     try {
       settled = await settle({ git, repo, author: history.author, state: path.dirname(history.pullMarker), timeoutMs });
@@ -177,12 +178,11 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // A rebase found at the next start with the marker is this pull's, and is aborted there.
       await writeFile(history.pullMarker, '');
       try {
-        if (await pull(branch)) clashed = [];
+        clashed = await pull(branch);
         await rm(history.pullMarker, { force: true });
       } catch (err) {
         if (!(err instanceof GitError)) throw err;
-        const conflicted = await rebaseInProgress();
-        if (conflicted) {
+        if (await rebaseInProgress()) {
           // Aborting puts the library back as it was before the pull, so no client reads conflict markers.
           const files = (await run(['diff', '--name-only', '--diff-filter=U']).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean);
           try {
@@ -193,14 +193,16 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
             set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
             throw new Stuck(current.message);
           }
+          await rm(history.pullMarker, { force: true });
           clashed = files;
+        } else {
+          await rm(history.pullMarker, { force: true });
+          // A remote with no such branch yet has nothing to pull; the push below creates it.
+          if (!/couldn't find remote ref/i.test(err.stderr)) throw err;
+          pulled = false;
         }
-        await rm(history.pullMarker, { force: true });
-        // A remote with no such branch yet has nothing to pull; the push below creates it.
-        if (!conflicted && !/couldn't find remote ref/i.test(err.stderr)) throw err;
-        pulled = conflicted;
       }
-      if (clashed) await settleClash(clashed);
+      await settleClash(clashed);
       const head = (await run(['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
       let changed = 0;
       if (pulled && head !== before) {
