@@ -60,6 +60,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   let network = net();
   let neo: ReturnType<typeof createWebStore>;
   let writes: ReturnType<typeof load>['writes'];
+  let online = () => true;
   let unsent: ReturnType<typeof load>['unsent'];
   let chapters = new Map<string, Chapter>();
   const loose: Promise<unknown>[] = [];
@@ -73,6 +74,10 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   const snapshots = new Map<string, string>();
   /** Chapters the page had let go of and has again, until its list is saved (src/web/page.ts puttingBack). */
   const restoring = new Set<string>();
+  /** Chapters this page deleted: its list leaves them out until the server's names one again, put back elsewhere. */
+  const letGo = new Set<string>();
+  /** Changes to the list on their way: the window has one list, which holds them all. */
+  const changing: ((order: string[]) => string[])[] = [];
   let twins = 0;
   let removing = 0;
   /** Deletes of a chapter's file, by chapter. */
@@ -90,10 +95,12 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     loads += 1;
     const page = load(server, { storage, network, session: `${name}${loads}`, putBack: (path) => restoring.has(path.slice(`${book}/chapters/`.length, -5)) });
     ({ writes, unsent } = page);
+    online = () => page.files.online;
     unsent.beat();
     neo = createWebStore({ files: page.files, writes, t: (s) => s, freshFor: 0, notify: (n) => page.notices.push(n) });
     chapters = new Map();
     restoring.clear();
+    letGo.clear();
     await neo.readLibrary();
     const meta = await neo.readBookMeta(book);
     // a book that is gone is off the shelf: there is nothing to open. A chapter that cannot be read is not shown
@@ -127,7 +134,8 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   /** As app/saving.js persistChapter: another device's words get a chapter of their own first. */
   async function save(id: string): Promise<void> {
     await goingFiles.get(id);
-    const c = chapters.get(id)!;
+    const c = chapters.get(id);
+    if (!c) return; // deleted, or the book left, while this waited
     const html = c.text;
     let answer = await neo.writeChapter(book, id, html, c.known) as true | { conflict: string };
     for (let tries = 0; answer !== true && tries < 3; tries++) {
@@ -159,11 +167,17 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
 
   /** As app/saving.js saveMeta: what the list lets go of is named in it. */
   async function relist(change: (order: string[]) => string[]): Promise<void> {
+    changing.push(change);
+    try { await saveList(); } finally { changing.splice(changing.indexOf(change), 1); }
+  }
+
+  async function saveList(): Promise<void> {
     for (let tries = 0; tries < 5; tries++) {
       const meta = await neo.readBookMeta(book);
       if (!meta) return; // the book is gone
       const was = meta.chapterOrder as string[];
-      const order = [...new Set(change(was))]; // the list read again may be this page's own, waiting, with the change in it
+      if (online()) for (const id of was) letGo.delete(id);
+      const order = [...new Set(changing.reduce((ids, change) => change(ids), was))].filter((id) => !letGo.has(id)); // the list read again may be this page's own, waiting, with the change in it
       const removed = [...(meta.removedChapters ?? []) as string[], ...was].filter((id) => !order.includes(id));
       Object.assign(meta, { chapterOrder: order, removedChapters: [...new Set(removed)] });
       if (typeof await neo.writeBookMeta(book, meta, [...was, ...order]) === 'string') return;
@@ -186,6 +200,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     chapters.delete(id);
     snapshots.set(id, c.text);
     restoring.delete(id);
+    letGo.add(id);
     for (const w of words(c.text + (c.known ?? ''))) dropped.add(w);
     reached.chaptersDeleted += 1;
     removing += 1;
@@ -214,6 +229,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     const id = pick(could);
     const text = snapshots.get(id)!;
     restoring.add(id);
+    letGo.delete(id);
     chapters.set(id, { text, known: chapters.get(id)?.known });
     await saveAndName(id);
     reached.restored += 1;

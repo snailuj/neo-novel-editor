@@ -423,3 +423,27 @@ test('a deleted chapter put back from an old snapshot does not take the place of
     assert.equal(page.notices.length, 1, which);
   }
 });
+
+test('a delete that another tab forgot, not knowing of the list that was to come, is finished once that list lands', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  const { setItem } = storage;
+  // a browser too full for a list, with room for the few letters that say a delete is not finished
+  storage.setItem = (key, value) => setItem.call(/book\.json#/.test(key) ? { ...storage, full: true } : storage, key, value);
+  const [one, two] = ['one', 'two'].map((session) => open(server, { storage, session })) as [ReturnType<typeof open>, ReturnType<typeof open>];
+  for (const page of [one, two]) { await page.neo.readBookMeta(BOOK); await page.neo.readChapter(BOOK, 'c1'); }
+  one.net.down();
+  await assert.rejects(one.neo.writeBookMeta(BOOK, JSON.parse(list(['c2'], { removedChapters: ['c1'] })), ['c1', 'c2']), { name: 'SyncOffline' });
+  await assert.rejects(one.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+  assert.equal(await two.neo.writeChapter(BOOK, 'c1', '<p>One. Typed in the other tab.</p>', '<p>One.</p>'), true);
+  await two.writes.resend();
+  one.net.up();
+  await one.writes.resend();
+  await one.writes.resend();
+  assert.deepEqual((await server.json(`${BOOK}/book.json`)).chapterOrder, ['c2']);
+  assert.equal(await server.text(CH), null);
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One. Typed in the other tab.</p>']);
+  assert.deepEqual(one.notices.map(({ kind, path }) => ({ kind, path })), [{ kind: 'kept', path: CH }]);
+  assert.deepEqual(one.unsent.list(), []);
+});

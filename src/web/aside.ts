@@ -32,6 +32,12 @@ function idsIn(list: string): { listed: string[]; removed: string[] } {
   return { listed: Array.isArray(chapterOrder) ? chapterOrder : [], removed: Array.isArray(removedChapters) ? removedChapters : [] };
 }
 
+/** The chapter files that a book's list lets go of, against the one it was made from. */
+export function letGo(path: string, words: string, base: string | null): string[] {
+  const was = idsIn(base ?? '{}').removed;
+  return idsIn(words).removed.filter((id) => !was.includes(id)).map((id) => fileOf(path, id));
+}
+
 /** Whether `ours` holds nothing that `theirs` lacks. */
 function within(entry: Entry, theirs: string): boolean {
   if (entry.kind !== 'json') return entry.words === theirs;
@@ -219,7 +225,7 @@ export function createAside({ files, session, notify }: AsideOptions) {
     relisted(path: string, words: string, base: string | null): { out: string[]; named: string[]; back: string[] } {
       const [now, was] = [idsIn(words), idsIn(base ?? '{}')];
       const files = (ids: string[]) => ids.map((id) => fileOf(path, id));
-      const out = files(now.removed.filter((id) => !was.removed.includes(id)));
+      const out = letGo(path, words, base);
       const back = files(now.listed.filter((id) => was.removed.includes(id) && !was.listed.includes(id)));
       for (const chapter of out) { mine.add(chapter); returning.delete(chapter); }
       for (const chapter of back) for (const set of [mine, returning]) set.add(chapter);

@@ -1,7 +1,7 @@
 // Every write the page asks for: kept in the browser first, then sent. A save, a resend and a
 // leaving page go the same way, one at a time for each file.
 import { blobId } from '../store/sync/blob.ts';
-import { createAside, listOf, type Aside } from './aside.ts';
+import { createAside, letGo, listOf, type Aside } from './aside.ts';
 import { Refusal, SyncOffline, type ServerFiles } from './files.ts';
 import { sendJson, type JsonSent, type Live } from './send-json.ts';
 import { chapterDiverged, decode, encode, hasWords } from './text.ts';
@@ -262,6 +262,8 @@ export function createWrites(options: WriteOptions) {
   async function sendList(entry: Entry, live: Live | null): Promise<JsonSent> {
     const sent = await sendJson(send, entry, live);
     if (sent.done !== 'saved' || !entry.path.endsWith('/book.json')) return sent;
+    // another tab may have found the chapter still listed, and forgotten the delete, while this list was in no storage it reads
+    for (const chapter of letGo(entry.path, entry.words, entry.base)) if (!unsent.list(chapter + GONE).length) remember(chapter, []);
     for (const chapter of aside.landed(entry.path, entry.words)) {
       await lock(chapter, async () => {
         restored.delete(chapter);
