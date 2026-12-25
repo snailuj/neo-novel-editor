@@ -37,7 +37,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...options });
   const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, serves: (name) => servesFile(library.history.repo, path.join(h.repo, name)), uv: { command: process.execPath } });
-  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
+  const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections();

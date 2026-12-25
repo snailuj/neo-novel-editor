@@ -3,7 +3,7 @@
 // while the page itself is served. Each check has its twin on a served page.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -40,7 +40,7 @@ async function serving(t: T, h: Hoard, list: string[], options: Partial<OpsOptio
   const library = await openLibrary({ repo: h.repo, library: '', folders: listFolders(list), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   opened(library);
   const ops = await openOps(library, { log, state: h.state, ...options });
-  const server = createServer(library.tree, { log, ops, gate: library.history.gate });
+  const server = createServer(library.tree, { log, ops, gate: library.history.gate, history: library.history });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   let stopped: Promise<void> | undefined;
   const stop = () => (stopped ??= (async () => {
@@ -260,4 +260,38 @@ test('a device is told a file by its path in the library, never where the clone 
   assert.match(replies[2]!.json.message, /^\.neo\/companion\.json cannot be read/);
   assert.ok(!JSON.stringify(replies).includes(path.basename(h.repo) + path.sep));
   assert.deepEqual(replies[0]!.json.result, { state: 'tracked' });
+});
+
+test('an edit told of by a device is credited, noted and withdrawn only for a page that is served', async (t) => {
+  const [before, words] = [note('Zebrawood piles stand.'), 'Teak piles stand.'];
+  const h = cloneOf(t, { [WHARF]: before, [TIDE]: before });
+  const both = await serving(t, h, ['wiki', 'lore']);
+  const credit = (s: typeof both, page: string, more = {}) => s.client.call('POST', '/v1/ops/git.credit', { body: JSON.stringify({ page, before, after: note(words), ...more }) });
+  for (const page of [WHARF, TIDE]) assert.equal((await credit(both, page)).status, 200);
+  await both.stop();
+
+  const s = await serving(t, h, ['lore']);
+  /** What the server's state says of a page while the device saves it. */
+  const noted = async (page: string) => {
+    let kept = '';
+    await s.library.history.saving(page, { device: 'tablet' }, async () => {
+      const dir = path.join(h.state, 'librarian-claims');
+      kept = readdirSync(dir).map((name) => readFileSync(path.join(dir, name), 'utf8')).filter((one) => one.includes(`"path":"${page}"`)).join();
+    });
+    return kept;
+  };
+  assert.match(await noted(TIDE), /"stood":".*Zebrawood/);
+  assert.doesNotMatch(await noted(WHARF), /"stood"/);
+  for (const page of [WHARF, TIDE]) {
+    const saved = await s.client.put(page, note(words), { 'If-Match': `"${s.library.tree.version(TIDE)}"` });
+    const [again, back] = [await credit(s, page), await credit(s, page, { withdrawn: true })];
+    assert.deepEqual([saved.status, again.status, back.status], page === TIDE ? [200, 200, 200] : [403, 403, 403], page);
+  }
+  assert.equal(text(h, WHARF), before);
+  // the same edit, saved and not withdrawn, is the librarian's under a list as in one folder
+  const next = note('Oak piles stand.');
+  await s.client.call('POST', '/v1/ops/git.credit', { body: JSON.stringify({ page: TIDE, before: note(words), after: next }) });
+  assert.equal((await s.client.put(TIDE, next, { 'If-Match': `"${s.library.tree.version(TIDE)}"` })).status, 200);
+  await s.op('git.checkpoint', { reason: 'book-close' });
+  assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', TIDE).trim(), LIBRARIAN.name);
 });

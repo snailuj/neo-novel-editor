@@ -202,7 +202,7 @@ function starter(mode: Mode, { repo, state, log, uv, oldVault }: { repo: string;
     const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(names) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv, clock: fakeClock().clock });
     const ops = await openOps(library, { log, state, oldVault, embed });
     const hoard = await openHoardTools({ repo, state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv });
-    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
+    const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const stop = async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.settled(); await hoard.close(); await ops.close(); await library.close(); };
     return { library, ops, client: clientFor(server, 'tablet'), stop };
@@ -420,7 +420,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   ping: { good: { n: 7 }, got: (r) => assert.equal(r.n, 7) },
   'git.status': { good: null, got: (r) => assert.equal(r.state, 'tracked') },
   'git.checkpoint': { good: { reason: 'book-close' }, got: (r) => assert.equal(r, null) },
-  'git.credit': { aim: (p) => [{ page: p, before: TRUTH, after: '<p>x</p>' }], good: { page: 'lore/Tide.html', before: OPEN, after: CHANGED }, got: (r) => assert.equal(r, null) },
+  'git.credit': { aim: (p) => [{}, { withdrawn: true }].map((more) => ({ page: p, before: TRUTH, after: '<p>x</p>', ...more })), good: { page: 'lore/Tide.html', before: OPEN, after: CHANGED }, got: (r) => assert.equal(r, null) },
   'git.blame': { aim: (p) => [target(p), { page: p }], good: { page: 'lore/Tide.html' }, got: (r) => assert.equal(r.length, 2) },
   'git.findings': { good: null, got: (r) => assert.deepEqual(r.held, []) },
   'marks.list': { aim: (p) => [{ page: p }, { bookId: target(p).bookId ?? p }], good: MARKED, got: (r) => assert.equal(r.length, 2) },
@@ -471,7 +471,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
 };
 
 /** Payload fields that name no file. */
-const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply']);
+const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply', 'withdrawn']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
   const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');

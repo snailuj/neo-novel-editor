@@ -25,7 +25,7 @@ async function main(): Promise<void> {
     // the meaning model's vectors live in the state folder, outside the clone
     embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
   });
-  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate });
+  const server = createServer(tree, { log, hoard, ops, gate: library.history.gate, history: library.history });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, resolve);
