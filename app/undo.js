@@ -174,12 +174,13 @@ function snapshotStructure(label, opts) {
 
 // Counts structural undos, redos included. An action still waiting on the disk
 // asks its watch before it goes on: it must not finish what the writer has just
-// taken back, nor carry on into a book that has been closed.
+// taken back, nor carry on into a book that has been closed, or opened again since.
 let undoCount = 0;
 function undoWatch() {
   const bookId = book && book.id;
   const at = undoCount;
-  return () => !book || book.id !== bookId || undoCount !== at;
+  const opened = booksOpened;
+  return () => !book || book.id !== bookId || undoCount !== at || booksOpened !== opened;
 }
 
 async function structuralUndo(fromRedo) {
@@ -195,8 +196,10 @@ async function structuralUndo(fromRedo) {
   // the undo never takes away writing that came after it.
   const restored = { ...snap.chapterHTML };
   const displaced = [];
+  // (a chapter deleted since counts with the words it had as it went)
+  const now = { ...snap.gone, ...chapterHTML };
   for (const chId of new Set([...Object.keys(chapterHTML), ...Object.keys(after.chapterHTML)])) {
-    const cur = chapterHTML[chId];
+    const cur = now[chId];
     const was = after.chapterHTML[chId];
     if (cur === undefined || cur === was) continue;
     const textOf = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();

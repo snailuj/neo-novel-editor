@@ -925,3 +925,78 @@ test('a sticky note an undo brings back is on disk while its saves are unanswere
   await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour.']);
   await release(fixture);
 }));
+
+// Rule: a delete that waits on the disk takes nothing the writer has not seen go. A
+// book opened again since is not the one it began in, and words typed in the chapter
+// meanwhile are in Darlings before it goes, and come back with it.
+
+const reopen = async (page, bookId) => { await toShelf(page); await page.evaluate((id) => openBook(id), bookId); };
+
+test('a chapter delete waiting while its book is opened again leaves the chapter, and what is typed in it', withBook(async ({ fixture, page, bookId }) => {
+  await listen(page);
+  await holdReplies(fixture, 'json:write', true);
+  await menuDelete(page);
+  await expect.poll(() => held(fixture)).toBe(1);
+  await reopen(page, bookId);
+  await typeAfter(page, 'Delta line.', ' Zulu words.');
+  await flush(page);
+  await release(fixture);
+  expect(await finished(page)).toBe('done');
+  await flush(page);
+  const disk = await onDisk(fixture, bookId);
+  expect(disk.order).toEqual(IDS);
+  expect(disk.files['ch-two']).toBe(WORDS_TWO + ' Zulu words.');
+  expect(await toldRemoved(page)).toBe(0);
+}));
+
+test('an action begun while its book is loading again stops once it has', withBook(async ({ page, bookId }) => {
+  expect(await page.evaluate(async (id) => {
+    const loading = openBook(id);
+    const overtaken = undoWatch();
+    const before = overtaken();
+    await loading;
+    return [before, overtaken(), undoWatch()()];
+  }, bookId)).toEqual([false, true, false]);
+}));
+
+for (const c of [
+  { name: 'its words go to Darlings', hold: 'json:write' },
+  { name: 'its notes page is read', hold: 'aux:read', before: notes, noted: true },
+]) {
+  test(`words typed in a chapter while ${c.name} are in Darlings once it is deleted, and back in it once that is undone`, withBook(async ({ fixture, page, bookId }) => {
+    await c.before?.(page, bookId);
+    await holdReplies(fixture, c.hold, true);
+    await menuDelete(page);
+    await expect.poll(() => held(fixture)).toBe(1);
+    await typeAfter(page, 'Delta line.', ' Zulu words.');
+    await flush(page);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    await flush(page);
+    expect(await listedIds(page)).toEqual(['ch-one', 'ch-three']);
+    expect(await readChapterWords(fixture, bookId, 'ch-two')).toBe('NO FILE');
+    const sent = [WORDS_TWO + ' Zulu words.', ...(c.noted ? ['Note line.'] : [])];
+    expect((await darlingsOnDisk(fixture, bookId)).sort(), 'one entry for the chapter, its newest words').toEqual(sent.sort());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => listedIds(page)).toEqual(IDS);
+    await flush(page);
+    await expect.poll(() => readChapterWords(fixture, bookId, 'ch-two')).toBe(WORDS_TWO + ' Zulu words.');
+    // (a notes page that went after the typing counts as added since, and stays)
+    await expect.poll(() => darlingsOnDisk(fixture, bookId)).toEqual(c.noted ? ['Note line.'] : []);
+  }));
+}
+
+test('words typed in a chapter after another action, while its delete waits, come back with that action undone', withBook(async ({ fixture, page, bookId }) => {
+  await holdReplies(fixture, 'json:write', true);
+  await menuDelete(page);
+  await expect.poll(() => held(fixture)).toBe(1);
+  await page.evaluate(() => newChapter());
+  await typeAfter(page, 'Delta line.', ' Zulu words.');
+  await release(fixture);
+  expect(await finished(page)).toBe('done');
+  await flush(page);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(() => structuralUndo());
+  await flush(page);
+  expect((await onDisk(fixture, bookId)).files['ch-two']).toBe(WORDS_TWO + ' Zulu words.');
+}));

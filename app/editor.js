@@ -4,7 +4,8 @@
 /*  EDITOR — open / render                                             */
 /* ================================================================== */
 
-let openGeneration = 0;
+let openGeneration = 0; // counts the asks, some of which never open
+let booksOpened = 0; // counts the books put on the page (see undoWatch)
 // A list beside the book (Darlings, the sticky notes) as the book opens. `read` is what
 // its file holds, null with none. A list still waiting for its save has words the file lacks,
 // and another device may have written the file since: the two are merged, and the merged
@@ -49,6 +50,7 @@ async function openBook(bookId) {
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
   if (window.NeoPlugins && book && !shelfExport) NeoPlugins.emit('book-close', { bookId: book.id });
   book = meta;
+  booksOpened++;
   showWindowTitle();
   forgetSnapshots();
   forgetSpelling();
@@ -288,8 +290,10 @@ async function deleteChapterToDarlings(chId, quiet = false) {
   const kind = chapterKind(chId);
   const name = chapterName(chId);
   const text = chapterText(chId).trim();
-  const noted = await chapterToDarlings(chId, text, overtaken);
+  const noted = await chapterToDarlings(chId, overtaken);
   if (noted === null) return;
+  // the words it goes with, for an undo to bring back: some may have been typed meanwhile
+  for (const snap of undoStack) snap.gone = { ...snap.gone, [chId]: chapterHTML[chId] };
   if (currentChapterId === chId) currentChapterId = null;
   await deleteChapterQuiet(chId);
   if (quiet || overtaken()) return;
@@ -304,26 +308,30 @@ async function deleteChapterToDarlings(chId, quiet = false) {
 
 // A leaving chapter's words and notes page go to Darlings, saved there before
 // the chapter goes. Answers whether notes went, or null once Ctrl+Z or leaving
-// the book has overtaken the delete (see undoWatch).
-async function chapterToDarlings(chId, text, overtaken) {
-  if (text) {
-    const bodyEl = document.querySelector(`.chapter[data-id="${chId}"] .chapter-body`);
-    darlings.push({
-      id: 'd-' + Date.now().toString(36),
-      html: bodyEl ? bodyEl.innerHTML : chapterHTML[chId],
-      text: text.slice(0, 2000),
-      chapterId: null,
-      chapterLabel: chapterKind(chId) !== 'chapter' ? chapterName(chId) : t('deleted Chapter {n}', { n: chapterNumber(chId) }),
-      date: new Date().toISOString()
-    });
-    await writeSidecar(book.id, 'darlings', darlings);
-    if (overtaken()) return null;
+// the book has overtaken the delete (see undoWatch). Words typed while a write
+// is on its way go into the same entry: it answers only once what is saved is
+// what the chapter holds, and the caller takes the chapter out in that moment.
+async function chapterToDarlings(chId, overtaken) {
+  const named = chapterKind(chId) !== 'chapter' ? chapterName(chId) : t('deleted Chapter {n}', { n: chapterNumber(chId) });
+  const id = 'd-' + Date.now().toString(36);
+  let sent = '';
+  let noted = null;
+  while (!overtaken()) {
+    const bodyEl = chapterBodyEl(chId);
+    const html = bodyEl ? captureBody(bodyEl) : chapterHTML[chId];
+    const text = chapterText(chId).trim();
+    if (text && html !== sent) {
+      const entry = { id, html, text: text.slice(0, 2000), chapterId: null, chapterLabel: named, date: new Date().toISOString() };
+      const at = darlings.findIndex((d) => d.id === id);
+      darlings.splice(at < 0 ? darlings.length : at, 1, entry);
+      sent = html;
+      await writeSidecar(book.id, 'darlings', darlings);
+    } else if (noted === null) {
+      noted = isStory(chId) && await notesPageToDarlings(chId, named, overtaken);
+      if (noted && !overtaken()) await writeSidecar(book.id, 'darlings', darlings);
+    } else return noted;
   }
-  const label = chapterKind(chId) === 'chapter' ? t('deleted Chapter {n}', { n: chapterNumber(chId) }) : chapterName(chId);
-  const noted = isStory(chId) && await notesPageToDarlings(chId, label, overtaken);
-  if (overtaken()) return null;
-  if (noted) await writeSidecar(book.id, 'darlings', darlings);
-  return overtaken() ? null : noted;
+  return null;
 }
 
 // Right-click a chapter's box in the Chapters pane, its heading, or its
