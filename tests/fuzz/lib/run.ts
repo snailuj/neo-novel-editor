@@ -8,7 +8,7 @@ import { edit, type Edit, type Mint } from './content.ts';
 import { BODIES, DeviceCrash, orCrash, STATUSES, type Answer, type CallName, type FaultKind, type Link } from './faults.ts';
 import { noted } from './footnotes.ts';
 import { newGone, wrote, type Gone } from './gone.ts';
-import { rests, sending } from './heard.ts';
+import { knows, rests, sending } from './heard.ts';
 import { newLimits, writtenIn, type Limits } from './limits.ts';
 import { newListTallies, type ListTallies } from './list-tallies.ts';
 import { newMarkLedger, type MarkLedger } from './marks.ts';
@@ -96,7 +96,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
     marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), sent: new Map(), besidePage: new Set(), thrown: newThrown(), stretches: [], replay: null, mixed: new Set(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), stuck: new Set(), counts: null, kept: noSplit() },
   };
-  run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
+  run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, { who, copy: copyOn(d, chapterIn(p)!.book), knew: knows(run.gone.heard, p, who) }); };
   const roots = new Map([['server', path.join(world.repo, 'library')], ...world.all.map((d) => [d.name, d.root] as const)]);
   Object.assign(run.gone.heard, { devices: world.all.map((d) => d.name), text: (copy: string, p: string) => readText(path.join(roots.get(copy)!, ...p.split('/'))) });
   world.onSend = (name, p) => sending(run.gone.heard, p, name);

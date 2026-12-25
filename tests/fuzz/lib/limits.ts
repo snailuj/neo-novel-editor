@@ -1,13 +1,14 @@
 // The doublings that will not be fixed, and the words each accounts for. A window that splits a
 // chapter, or runs it into the one above, while the other device's writing in it is not on the
-// window's page, leaves the chapter's words standing twice; so does the other device when it
-// writes in the chapter after that, not having heard of it. The step records the first as it
-// acts, and the write the second; the oracle excuses the words the chapter had when it was split
+// window's page, leaves the chapter's words standing twice; so does the other device when it writes
+// in the chapter after that, or puts it back, not having heard of it. The step records the first as
+// it acts, and the write the second; the oracle excuses the words the chapter had when it was split
 // or merged, up to the next settle, and no others. A settle does not make every window look, so
 // one that still has the whole chapter before it can double it later. No word lost is ever excused.
 // A split taken back is a merge of the chapter it made. A twin, the other device's version kept as
 // a chapter of its own, is a copy of what the other device goes on writing after. Two devices that
 // run one chapter into the one above, neither having heard of the other, have its words in both.
+import { chapterIn } from './books.ts';
 import type { Gone } from './gone.ts';
 import { hadHeard, type Knew } from './heard.ts';
 import { wordsIn } from './oracle.ts';
@@ -26,6 +27,8 @@ const LIMITS = [
 export type LimitName = (typeof LIMITS)[number];
 /** The limits taken back: a doubling under one named here fails its history again. */
 const TAKEN_BACK: ReadonlySet<LimitName> = new Set<LimitName>([]);
+const TWIN = 'Twin-Chapter-Doubles-What-Is-Written-On';
+const BOTH = 'Both-Act-On-One-Chapter-Doubles';
 /** What a split or a merge is called when the write that doubles it came later. */
 const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles', 'Undone-Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-An-Undone-Split-Doubles', 'Twin-Chapter-Doubles-What-Is-Written-On': 'Twin-Chapter-Doubles-What-Is-Written-On' } as const;
 const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
@@ -54,6 +57,8 @@ export interface Act {
   by: string; writes: number;
   /** The other devices, and whether a copy of the book shows this was done. */
   others: string[]; shows(copy: Copy): boolean;
+  /** The words a split or a merge took to another chapter; none are named for a split taken back, or a twin. */
+  went?: readonly string[];
   /** What the limit has covered of it: once at most between two settles, and `covered` while it does. */
   covers: Limited[]; covered?: boolean;
   /** Every copy has met since: only a window that has not looked can still lack it. */
@@ -73,18 +78,20 @@ export interface Held { p: string; knew: Knew }
 /** Whether another device wrote in the chapter, and the one that holds the page had not heard of it: the last it had of the chapter was from before that. */
 export const changedByOther = (gone: Gone, { p, knew }: Held, other: string): boolean => !hadHeard(knew, other, gone.edits.get(p)?.get(other) ?? 0);
 
-/** The action covers these words from now to the next settle. */
-function cover(limits: Limits, name: LimitName, page: string): Limited {
-  const words = [...new Set(wordsIn(page))];
+const wordsUnder = ({ marks }: Limits, name: LimitName): string[] => [...marks].filter(([, action]) => action.name === name).map(([word]) => word);
+
+/** The action covers these words from now to the next settle, but for the ones in `spared`, which another covers. */
+function cover(limits: Limits, name: LimitName, page: string, spared: ReadonlySet<string> = new Set()): Limited {
+  const words = [...new Set(wordsIn(page))].filter((w) => !spared.has(w));
   const action: Limited = { name, words, was: new Map(words.map((w) => [w, limits.marks.get(w)])) };
   for (const w of words) limits.marks.set(w, action);
   return action;
 }
 
-function coverAct(limits: Limits, act: Act, name: LimitName): void {
+function coverAct(limits: Limits, act: Act, name: LimitName, spared?: ReadonlySet<string>): void {
   if (act.covered) return;
   act.covered = true;
-  act.covers.push(cover(limits, name, act.page));
+  act.covers.push(cover(limits, name, act.page, spared));
 }
 
 /** A window split or merged a chapter; `changed`: with writing of the other device's in it that its page lacks. */
@@ -100,12 +107,30 @@ export const mergedByOther = ({ acts }: Limits, { p, knew }: Held, who: string):
 
 /** Two devices each ran the chapter into the one above, and this is the second, which had not heard of the first. It holds if either takes its own back: that undoes one of two. */
 export function bothActed(limits: Limits, page: string): void {
-  cover(limits, 'Both-Act-On-One-Chapter-Doubles', page);
+  cover(limits, BOTH, page);
 }
 
-/** `who` is about to write in the chapter `p`, with `copy` before them: a split or a merge of it which that does not show is now one of a changed chapter. */
-export function writtenIn(limits: Limits, p: string, who: string, copy: Copy, inWindow = false): void {
-  for (const act of limits.acts) if (act.p === p && act.others.includes(who) && !act.relisted && (inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
+/** Someone about to write in a chapter: the book as they have it before them, and what they had heard of the chapter as they last read it. `inWindow`: that is a window, which a settle need not have made look. */
+export interface Writer { who: string; copy: Copy; knew: Knew; inWindow?: boolean }
+
+/**
+ * The writer had not heard of a split or a merge since the last settle, though their list looks as if they had, and what
+ * they write doubles it: they took the chapter out themselves and put it back, or their page of it still has words that went.
+ */
+function writesUnheard(act: Act, { copy, knew }: Writer): boolean {
+  if (!act.went || act.met || hadHeard(knew, act.by, act.writes + 1)) return false;
+  const { id } = chapterIn(act.p)!;
+  return !copy.order.includes(id) || wordsIn(copy.text(id) ?? '').some((x) => act.went!.includes(x));
+}
+
+/** The chapter `p` is about to be written in: a split or a merge of it which the writer's copy does not show, or which they had not heard of, is now one of a changed chapter. */
+export function writtenIn(limits: Limits, p: string, writer: Writer): void {
+  const { who, copy, inWindow = false } = writer;
+  for (const act of limits.acts) {
+    if (act.p !== p || !act.others.includes(who) || act.relisted) continue;
+    if ((inWindow || !act.met) && !act.shows(copy)) coverAct(limits, act, LATE[act.name]);
+    else if (writesUnheard(act, writer)) coverAct(limits, act, LATE[act.name], new Set(wordsUnder(limits, BOTH)));
+  }
 }
 
 /** The limit does not cover this one, whoever writes in the chapter. */
@@ -143,7 +168,7 @@ export function accounts(limits: Limits, word: string, excess: number): boolean 
 const wroteSince = (gone: Gone, p: string, who: string, writes: number): boolean => (gone.edits.get(p)?.get(who) ?? 0) > writes;
 /** A hint for whoever traces a word doubled: the chapter it stood in was split or merged first and written in after by the other device, which had heard of it, with no settle between. It excuses nothing. */
 export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string | null {
-  const act = acts.find(({ p, page, writes, others, covered, met, name }) => !covered && name !== 'Twin-Chapter-Doubles-What-Is-Written-On' && !met && wordsIn(page).includes(word) && others.some((who) => wroteSince(gone, p, who, writes)));
+  const act = acts.find(({ p, page, writes, others, covered, met, name }) => !covered && name !== TWIN && !met && wordsIn(page).includes(word) && others.some((who) => wroteSince(gone, p, who, writes)));
   return act ? `${act.others.filter((who) => wroteSince(gone, act.p, who, act.writes)).join()} wrote in ${act.p} after it was split or merged at step ${act.step}` : null;
 }
 

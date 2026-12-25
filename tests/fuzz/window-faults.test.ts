@@ -5,6 +5,7 @@
 // be made in it too. The twin has nothing of the other device's in the way.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { LATEST } from './lib/actions.ts';
 import { chapterPath } from './lib/books.ts';
 import { failOnce, lockFile } from './lib/device-disk.ts';
 import { wrote } from './lib/gone.ts';
@@ -17,8 +18,9 @@ import { typesAhead } from './lib/steps-trouble.ts';
 import { refuses } from './lib/steps-undo.ts';
 import { closes } from './lib/window-leave.ts';
 import { sidePath, type SideName } from './lib/window-sides.ts';
-import { addBlank, chaptersIn, deleteChapter, footnoteOut, look, mergeUp, redo, reopen, savePlace, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
+import { addBlank, chaptersIn, deleteChapter, deleteToDarlings, footnoteOut, look, mergeUp, redo, reopen, savePlace, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
+import { runHistory } from './sync-history.ts';
 
 const limit = { timeout: 120_000 };
 const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'] as const;
@@ -432,6 +434,98 @@ test('once that window has looked the limit is over: its typing is clean, and a 
     assert.deepEqual(out.limits, []);
   }
 });
+
+/** A splits its last chapter, or runs it into the one above; B, having heard of that or not, sends the chapter to Darlings and takes that back. */
+interface SentAndBack { does(w: Win): Promise<unknown>; heard?: boolean; then?(w: Win, words: { inIt: string; above: string }): Promise<unknown> }
+const sentAndBack = ({ does, heard: hasHeard = false, then = async () => {} }: SentAndBack): Script => async (run) => {
+  const { A, B } = run.world.devices;
+  run.steps.push('1. A and B have a book open');
+  for (const p of await sharedBook(run, A, 'book-a', 2)) { await adds(run, A, p); await adds(run, A, p); }
+  await rest(run);
+  const [w, theirs] = [reopen(run, A, 'book-a')!, reopen(run, B, 'book-a')!];
+  const id = last(w);
+  const words = { inIt: wordOf(w, -1), above: wordOf(w, 0) };
+  await does(w);
+  if (hasHeard) { await rest(run); await look(theirs); }
+  assert.equal(theirs.pages.get(id)?.includes(words.inIt), !hasHeard, 'B still has the chapter as it was, or has heard');
+  await deleteToDarlings(theirs, id);
+  await tick(run, B);
+  assert.equal(await undo(theirs), 'delete');
+  detail(run, `B sends ${id} to Darlings, and takes that back`);
+  // the server has let the chapter go by both, so B's is a new one there
+  await tick(run, A);
+  await tick(run, B);
+  await then(w, words);
+  await settle(run);
+};
+// B's own list lacks the chapter as the undo writes it again, which says nothing of what B has heard
+test('and for a chapter the other device sent to Darlings and put back, not having heard of the merge', limit, () => limited(MERGE_LATE, sentAndBack({ does: merges })));
+// put back as it was, it is the very version A split, whose save goes over it
+test('twin: not having heard of a split nothing is doubled', limit, () => clean(sentAndBack({ does: splits }), null));
+test('twin: it had heard of the split: clean, and a word doubled there fails', limit, async () => {
+  await clean(sentAndBack({ does: splits, heard: true }), null);
+  let word = '';
+  const out = await doubled(() => word, sentAndBack({ does: splits, heard: true, then: async (w, { inIt }) => { word = inIt; await plants(w.run, pages(w)[0], word); } }));
+  assert.deepEqual(out.limits, []);
+});
+test('and it covers the words of that chapter alone, up to the next settle: one of the chapter above fails, and so does one of it doubled again later', limit, async () => {
+  for (const which of ['above', 'inIt'] as const) {
+    let word = '';
+    const out = await doubled(() => word, sentAndBack({ does: merges, then: async (w, words) => {
+      word = words[which];
+      if (which === 'inIt') await settle(w.run); else await rest(w.run);
+      await plants(w.run, pages(w)[0], word);
+    } }));
+    assert.deepEqual(out.limits, [MERGE_LATE]);
+    assert.equal(out.said.match(/Doubled-Words step/g)!.length, 1);
+  }
+});
+
+/** A splits its last chapter; B's device gets the new list and chapter first, and B's window looks. The shortened chapter comes then, and B types on its page, which is the whole one unless it looks again. */
+const typesOnHalfHeard = (looks: boolean, then: (w: Win, word: string) => Promise<unknown> = async () => {}): Script => story({ pulled: false, mine: async (w) => {
+  const { A, B } = w.run.world.devices;
+  const [id, p, word] = [last(w), pages(w).at(-1)!, wordOf(w, -1)];
+  const theirs = reopen(w.run, B, 'book-a')!;
+  const made = await splits(w);
+  await tick(w.run, A);
+  B.link.wall = { path: p, on: 'get', answer: () => ({ status: 503, body: '<h1>Not now</h1>' }) };
+  await tick(w.run, B);
+  await look(theirs);
+  B.link.wall = null;
+  await tick(w.run, B);
+  if (looks) await look(theirs);
+  assert.ok(theirs.meta.chapterOrder.includes(made), 'B\'s window lists the new chapter');
+  assert.equal(readText(fileOf(B, p))!.includes(word), false, 'the shortened one is on B\'s disk');
+  assert.equal(theirs.pages.get(id)!.includes(word), !looks, 'and on its page once it has looked');
+  await typeIn(theirs, id, `${theirs.pages.get(id)!}<p>${mintFor(w.run, 'B')()}</p>`);
+  detail(w.run, `B types in ${id}`);
+  await then(w, word);
+} });
+test('and for one typed on the whole page by a window that lists the new chapter, and has not read the shortened one', limit, () => limited(SPLIT_LATE, typesOnHalfHeard(false)));
+test('twin: it has read that too: clean, and a word doubled there fails', limit, async () => {
+  await clean(typesOnHalfHeard(true), null);
+  let word = '';
+  const out = await doubled(() => word, typesOnHalfHeard(true, async (w, moved) => { word = moved; await rest(w.run); await plants(w.run, pages(w)[0], word); }));
+  assert.deepEqual(out.limits, []);
+});
+test('twin: a page that never had the words that went doubles none of them: one doubled there fails, though its writer had not heard of the split', limit, async () => {
+  let word = '';
+  const out = await doubled(() => word, story({ pulled: false, mine: async (w) => {
+    const p = pages(w).at(-1)!;
+    word = typesAhead(w, last(w));
+    await splits(w);
+    assert.ok(!readText(fileOf(w.run.world.devices.B, p))!.includes(word), 'B never had it');
+    await writesAfter(w, p);
+    await rest(w.run);
+    await plants(w.run, pages(w)[0], word);
+  } }));
+  assert.deepEqual(out.limits, []);
+});
+
+// was Doubled-Words, by each of the two ways above; played as before the latest kinds of step came, by which they were found
+for (const seed of [100294, 100144]) {
+  test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed, { without: LATEST }); assert.deepEqual(violations, []); });
+}
 
 test('a write the other device makes after hearing of the split or the merge is not covered: clean by itself, and a word doubled there fails and says so', limit, async () => {
   for (const does of [splits, merges]) {

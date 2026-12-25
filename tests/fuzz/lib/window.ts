@@ -481,12 +481,12 @@ const copyIn = (w: Win): Copy => ({ order: w.meta.chapterOrder, text: (id) => w.
 
 /** The window writes in a chapter, which a split or a merge on the other device may have changed unseen. */
 function edits(w: Win, id: string): void {
-  writtenIn(w.run.limits, pathOf(w, id), w.d.name, copyIn(w), true);
+  writtenIn(w.run.limits, pathOf(w, id), { who: w.d.name, copy: copyIn(w), knew: w.knew.get(id) ?? knowsNow(w, id), inWindow: true });
   onPage(w, id, 'edit');
 }
 
 /** Notes a split or a merge of `id`: with writing of the other device's in the chapter that the page lacks, now or by the time its writer hears of it, what it doubles is a known limit. */
-function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Act {
+function noteAct(w: Win, id: string, { name, shows, went }: Pick<Act, 'name' | 'shows' | 'went'>): Act {
   const { run, d } = w;
   const others = othersThan(w);
   const [p, page] = [pathOf(w, id), w.pages.get(id)!];
@@ -495,7 +495,7 @@ function noteAct(w: Win, id: string, name: Act['name'], shows: Act['shows']): Ac
   if (name === 'Merge-Of-A-Changed-Chapter-Doubles' && mergedByOther(run.limits, held, d.name)) bothActed(run.limits, page);
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
-  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map(({ name }) => name), shows, covers: [] }, changed);
+  return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map((other) => other.name), shows, went, covers: [] }, changed);
 }
 
 export const pageOf = (w: Win, id: string): string => w.pages.get(id) ?? '';
@@ -576,7 +576,10 @@ export async function retitle(w: Win, title: string): Promise<void> {
  */
 export async function split(w: Win, id: string, [stays, goes]: [string, string]): Promise<string> {
   const made = newChapterId(w);
-  const act = noteAct(w, id, 'Split-Of-A-Changed-Chapter-Doubles', ({ order, text }) => order.includes(made) || text(made) !== null || !wordsIn(text(id) ?? '').some((x) => wordsIn(goes).includes(x)));
+  const act = noteAct(w, id, {
+    name: 'Split-Of-A-Changed-Chapter-Doubles', went: wordsIn(goes),
+    shows: ({ order, text }) => order.includes(made) || text(made) !== null || !wordsIn(text(id) ?? '').some((x) => wordsIn(goes).includes(x)),
+  });
   snapshot(w, 'split').act = act;
   w.meta.chapterOrder.splice(w.meta.chapterOrder.indexOf(id) + 1, 0, made);
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, made));
@@ -615,7 +618,10 @@ export async function mergeUp(w: Win, id: string): Promise<void> {
   const above = w.meta.chapterOrder[w.meta.chapterOrder.indexOf(id) - 1];
   const goes = w.pages.get(id)!;
   const came = wordsIn(goes).filter((x) => !wordsIn(w.pages.get(above)!).includes(x));
-  const act = noteAct(w, id, 'Merge-Of-A-Changed-Chapter-Doubles', ({ order, text }) => !order.includes(id) || wordsIn(text(above) ?? '').some((x) => came.includes(x)));
+  const act = noteAct(w, id, {
+    name: 'Merge-Of-A-Changed-Chapter-Doubles', went: wordsIn(goes),
+    shows: ({ order, text }) => !order.includes(id) || wordsIn(text(above) ?? '').some((x) => came.includes(x)),
+  });
   snapshot(w, 'merge').act = act;
   moveWords(w.run.ledger, wordsIn(goes), pathOf(w, above));
   edits(w, above);
@@ -758,13 +764,13 @@ const takenBy = ({ label }: Snap, again: boolean): Taking => (again && (label ==
 /** What the limits hear of an action taken back, or done again. */
 function noteTurn(w: Win, snap: Snap, forward: Snap, again: boolean): void {
   if (again && snap.turned) takenBack(w.run.limits, snap.turned);
-  if (again) { if (snap.act) forward.act = noteAct(w, chapterIn(snap.act.p)!.id, snap.act.name, snap.act.shows); return; }
+  if (again) { if (snap.act) forward.act = noteAct(w, chapterIn(snap.act.p)!.id, snap.act); return; }
   forward.act = snap.act;
   if (snap.act) takenBack(w.run.limits, snap.act);
   if (snap.label !== 'split') return;
   for (const id of w.meta.chapterOrder.filter((c) => !snap.order.includes(c))) {
     // its words are whole again in the chapter above, as after a merge
-    forward.turned = noteAct(w, id, 'Undone-Split-Of-A-Changed-Chapter-Doubles', ({ order }) => !order.includes(id));
+    forward.turned = noteAct(w, id, { name: 'Undone-Split-Of-A-Changed-Chapter-Doubles', shows: ({ order }) => !order.includes(id) });
   }
 }
 
