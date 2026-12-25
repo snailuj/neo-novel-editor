@@ -142,7 +142,11 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   const holds = async (commit: string, other: string) => (await run(['rev-list', '-n1', other, `^${commit}`])).stdout.trim() === '';
 
-  /** Fetches, and gives the commit that holds both sides, or null when HEAD does already. No file is touched. */
+  /**
+   * Fetches, and gives the commit that holds both sides, or null when HEAD does already. No file
+   * is touched. A commit the server has is never dropped: one that a force-push withdrew is merged
+   * back, and an unrelated history is a Conflict. A page is withdrawn by a revert or a delete.
+   */
   async function target(branch: string): Promise<Settled | null> {
     try {
       await run(['fetch', 'origin', branch]);
