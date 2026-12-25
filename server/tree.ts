@@ -240,6 +240,37 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return null;
   }
 
+  /**
+   * Gives a lookup of how the disk spells a path: itself, the same path in another case, or
+   * null when the disk holds neither. It lists each folder once. A stat is not enough, since
+   * on NTFS and APFS it finds a file under any case, a renamed file's old name included.
+   */
+  function speller(): (p: string) => Promise<string | null> {
+    const listings = new Map<string, Promise<Set<string>>>();
+    const listed = (dir: string) => {
+      let names = listings.get(dir);
+      if (!names) {
+        // A folder that is gone, or is a file, lists nothing; any other failure must not tombstone files that are there.
+        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
+          if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return new Set<string>();
+          throw e;
+        });
+        listings.set(dir, names);
+      }
+      return names;
+    };
+    return async (p) => {
+      let at = '';
+      for (const part of p.split('/')) {
+        const names = await listed(at);
+        const name = names.has(part) ? part : [...names].find((n) => foldKey(n) === foldKey(part));
+        if (name === undefined) return null;
+        at = at === '' ? name : `${at}/${name}`;
+      }
+      return at;
+    };
+  }
+
   /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
   async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
@@ -247,32 +278,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     for (const p of [...new Set(paths)].sort()) {
       try { wanted.push(checkPath(p)); } catch { log('warn', 'rescan.skip_bad_path', { path: p }); }
     }
-    // stat folds case on NTFS and APFS, so after a pulled case-only rename it would find the
-    // old name too and leave both live. Each part of the path must also be listed, spelt
-    // exactly so, by its folder. One listing per folder per rescan.
-    const listings = new Map<string, Promise<Set<string>>>();
-    const listed = (dir: string) => {
-      let names = listings.get(dir);
-      if (!names) {
-        // A folder that is gone lists nothing; any other failure must not tombstone files that are there.
-        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
-          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set<string>();
-          throw e;
-        });
-        listings.set(dir, names);
-      }
-      return names;
-    };
-    const exactly = async (p: string) => {
-      const parts = p.split('/');
-      for (let i = 0; i < parts.length; i += 1) {
-        if (!(await listed(parts.slice(0, i).join('/'))).has(parts[i])) return false;
-      }
-      return true;
-    };
+    // A name the disk now spells in another case is gone, or a case-only rename would leave both live.
+    const spelt = speller();
     const present: string[] = [];
     for (const p of wanted) {
-      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await exactly(p)) present.push(p);
+      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
     }
     const versions = new Map(present.map((p, i) => [p, i]));
     const hashed = await git.hashPaths(present.map(onDisk));
@@ -294,6 +304,32 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (changed > 0) await persist();
     log('info', 'rescan.done', { paths: wanted.length, changed, seq, ms: Math.round(performance.now() - start) });
     return changed;
+  }
+
+  /**
+   * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
+   * is judged against what it would really replace. Runs inside the queue, ahead of every
+   * write's checks. The usual case, no change, starts no git: the ids are made in this process.
+   */
+  async function catchUp(paths: readonly string[]): Promise<void> {
+    checkHold();
+    const spelt = speller();
+    const changed: string[] = [];
+    for (const p of paths) {
+      const real = await spelt(p);
+      // A file under another spelling is raised under its own name, so a write to `p` clashes with it.
+      for (const q of new Set([p, real ?? p])) {
+        const bytes = q === real ? await readFile(onDisk(q)).catch((e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT' || e.code === 'EISDIR') return null;
+          throw e;
+        }) : null;
+        if ((bytes && await git.blobId(bytes)) !== (index.get(q)?.version ?? null)) changed.push(q);
+      }
+    }
+    if (changed.length === 0) return;
+    // Asked again: the difference may be conflict markers a git command has just left.
+    checkHold();
+    if (await rescanNow(changed) > 0) options.onChange?.('server');
   }
 
   return {
@@ -350,7 +386,10 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(p);
       const version = await git.hashBytes(bytes);
       return enqueue([p], async () => {
-        checkHold();
+        const recorded = { version: index.get(p)?.version, seq };
+        await catchUp([p]);
+        // A retried save that an outside edit followed did land; the seq is from before the edit, so the client still hears of that.
+        if (recorded.version === version) return { version, seq: recorded.seq };
         const current = index.get(p)?.version ?? null;
         if (current === version) return { version, seq };
         if (current !== null) {
@@ -379,7 +418,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     async remove(p, ifMatch, device) {
       checkPath(p);
       return enqueue([p], async () => {
-        checkHold();
+        await catchUp([p]);
         const entry = index.get(p);
         if (entry === undefined) throw notFound(p);
         if (entry.version === null) return { seq };
@@ -410,7 +449,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(to);
       if (from === to) throw new ApiError('bad_move', 400, 'from and to are the same path');
       return enqueue([from, to], async () => {
-        checkHold();
+        await catchUp([from, to]);
         const version = index.get(from)?.version ?? null;
         const target = index.get(to)?.version ?? null;
         if (version === null) {
