@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from './kit.ts';
 import { linksIn } from '../../../src/hoard/wiki/links.ts';
-import { copy, host, mount, press, select, type } from './mount.ts';
+import { copy, host, mount, paste, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -116,6 +116,66 @@ describe("a name written with character references is the name the reading view 
 
   it("showing none of the bar in its words", () => {
     expect(drawn(mount(note("[[Keeper&#124;the man]] now")))).toEqual([["the man", false]]);
+  });
+});
+
+describe("typing that makes or splits a link goes on where the caret is", () => {
+  const cases = [
+    ["a bar in place of a name's space", "By [[Harbour^Master]] now", "|the old ", "By [[Harbour|the old ^Master]] now"],
+    ["a bar in a name", "by [[Old^Keeper]] now", "|the man", "by [[Old|the man^Keeper]] now"],
+    ["an opening before a name", "by ^Keeper]] now", "[[Old ", "by [[Old ^Keeper]] now"],
+    ["a second bar in a name", "by [[Keep^er]] now", "||x", "by [[Keep||x^er]] now"],
+    ["the first of a link's words", "by [[Kee|^]] now", "mn", "by [[Kee|mn^]] now"],
+    ["a bracket before a link", "by ^[[Keeper]] now", "[x", "by [x^[[Keeper]] now"],
+  ] as const;
+  for (const [name, before, text, after] of cases) {
+    it(name, () => {
+      const editor = mount(note(before.replace("^", "")));
+      select(editor, "<p>".length + before.indexOf("^"));
+      for (const key of text) {
+        press(editor, key);
+        type(editor, key);
+      }
+      const { head } = editor.view.state.selection.main;
+      expect(`${editor.getDoc().slice(0, head)}^${editor.getDoc().slice(head)}`).toBe(note(after));
+    });
+  }
+
+  it("and so does typing after a Backspace that makes one", () => {
+    const editor = mount(note("by [x[Keeper]] now"));
+    caretAfter(editor, "[x");
+    press(editor, "Backspace");
+    type(editor, "y");
+    expect(editor.getDoc()).toBe(note("by [y[Keeper]] now"));
+  });
+
+  it("and a paste that makes one", () => {
+    const editor = mount(note("by Keeper]] now"));
+    caretAfter(editor, "by ");
+    paste(editor, { text: "[[Old " });
+    type(editor, "Man ");
+    expect(editor.getDoc()).toBe(note("by [[Old Man Keeper]] now"));
+  });
+
+  it("and a Backspace takes back the sign just typed", () => {
+    for (const [body, sign] of [["by [[Harbour^Master]] now", "|"], ["by ^[[Keeper]] now", "["], ["by [[Kee|m^]] now", "]"]]) {
+      const editor = mount(note(body!.replace("^", "")));
+      const at = "<p>".length + body!.indexOf("^");
+      select(editor, at);
+      type(editor, sign!);
+      press(editor, "Backspace");
+      expect(editor.getDoc()).toBe(note(body!.replace("^", "")));
+    }
+  });
+
+  it("until the caret moves", () => {
+    const editor = mount(note("by [[HarbourMaster]] now"));
+    caretAfter(editor, "[[Harbour");
+    type(editor, "|");
+    press(editor, "ArrowRight");
+    press(editor, "ArrowLeft");
+    type(editor, "x");
+    expect(editor.getDoc()).toBe(note("by x[[Harbour|Master]] now"));
   });
 });
 

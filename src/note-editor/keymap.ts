@@ -8,6 +8,7 @@ import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, softBreak, splitBlock, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
+import { held, takeBack } from './mend.ts';
 import { parseModel, type Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
@@ -45,6 +46,9 @@ function erase(view: EditorView, userEvent: string, op: (model: Model, pos: numb
   return apply(view, from === to ? op(model, from) : deleteRange(model, from, to), userEvent);
 }
 
+const eraseBack = (view: EditorView): boolean =>
+  erase(view, "delete.backward", (model, pos) => takeBack(model, view.state.field(held), pos) ?? backspace(model, pos));
+
 function arrow(view: EditorView, move: (model: Model, pos: number) => number, extend: boolean): boolean {
   if (inSource(view.state)) return false;
   const model = view.state.field(modelField);
@@ -73,7 +77,7 @@ const COMMANDS: [string, CommandName][] = [
 
 const bindings: KeyBinding[] = [
   { key: "Enter", run: (v) => atCursor(v, "input", splitBlock), shift: (v) => atCursor(v, "input", softBreak) },
-  { key: "Backspace", run: (v) => erase(v, "delete.backward", backspace), shift: (v) => erase(v, "delete.backward", backspace) },
+  { key: "Backspace", run: eraseBack, shift: eraseBack },
   { key: "Delete", run: (v) => erase(v, "delete.forward", deleteForward) },
   { key: "Mod-Backspace", mac: "Alt-Backspace", run: (v) => erase(v, "delete.backward", (m, p) => deleteWord(m, p, -1)) },
   { key: "Mod-Delete", mac: "Alt-Delete", run: (v) => erase(v, "delete.forward", (m, p) => deleteWord(m, p, 1)) },

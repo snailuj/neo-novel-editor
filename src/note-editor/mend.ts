@@ -1,6 +1,7 @@
 // The caret held inside a link's right edge. Text typed at a link's edge goes outside it, but
 // straight after a Backspace or Delete took a character from inside, the letters typed there
 // are the correction and go in the link. So does everything typed over all of a link's words.
+// And when an edit makes or splits a [[link]] around the caret, typing goes on where it was.
 
 import { Prec, StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -11,6 +12,7 @@ import { parseModel, type Elem, type Model } from './model.ts';
 import { applyChanges } from './patch.ts';
 import { modelField, setPending } from './state.ts';
 import { isLink, linkEdge, linkOfWords, openAt, runAt } from './units.ts';
+import { WIKI } from './wiki.ts';
 
 /** What can be part of the word being corrected. A space or a stop belongs to the sentence. */
 const LETTERS = /^[\p{L}\p{M}\p{N}'\u2019-]*/u;
@@ -44,24 +46,59 @@ function overWords(tr: Transaction): boolean {
   return linkOfWords(tr.startState.field(modelField), from, to) !== null;
 }
 
+/** The typed link in whose brackets, or at whose inner edge, `pos` is. */
+function bracketsAt(model: Model, pos: number): Elem | null {
+  const edge = linkEdge(model, pos)?.link;
+  if (edge) return edge.tag === WIKI ? edge : null;
+  const within = (from: number, to: number) => from < pos && pos < to;
+  return model.elements.find((e) => e.tag === WIKI && (within(e.from, e.openTo) || within(e.closeFrom, e.to))) ?? null;
+}
+
+/** True when the caret is where this edit's own text, or its deletion, has just put a typed link's brackets. */
+function linkMadeAround(tr: Transaction, pos: number): boolean {
+  if (!["input.type", "input.paste", "delete"].some((event) => tr.isUserEvent(event))) return false;
+  const link = bracketsAt(tr.state.field(modelField), pos);
+  if (!link) return false;
+  const kept = (e: Elem) =>
+    tr.changes.mapPos(e.from, 1) === link.from && tr.changes.mapPos(e.openTo, -1) === link.openTo &&
+    tr.changes.mapPos(e.closeFrom, 1) === link.closeFrom && tr.changes.mapPos(e.to, -1) === link.to;
+  return !tr.startState.field(modelField).elements.some((e) => e.tag === WIKI && kept(e));
+}
+
 export interface Held {
   at: number;
   /** Everything typed goes in, not just the letters of a word being corrected. */
   all: boolean;
 }
 
+/** Whether an edit leaves the caret held where it now is, and for what. */
+function heldAfter(was: Held | null, tr: Transaction, head: number): Held | null {
+  const model = tr.state.field(modelField);
+  const typing = was !== null && tr.isUserEvent("input.type");
+  if ((typing && was.all && bracketsAt(model, head)) || linkMadeAround(tr, head)) return { at: head, all: true };
+  const edge = linkEdge(model, head);
+  if (!edge?.end) return null;
+  if (overWords(tr)) return { at: head, all: true };
+  return typing || erasedFrom(tr, edge.link) ? { at: head, all: was?.all ?? false } : null;
+}
+
 export const held = StateField.define<Held | null>({
   create: () => null,
   update(was, tr) {
-    if (tr.effects.some((e) => e.is(letGo) || e.is(setPending))) return null;
     const { head, empty } = tr.state.selection.main;
-    if (!tr.docChanged) return empty && head === was?.at ? was : null;
-    const edge = empty ? linkEdge(tr.state.field(modelField), head) : null;
-    if (!edge?.end) return null;
-    if (overWords(tr)) return { at: head, all: true };
-    return (was && tr.isUserEvent("input.type")) || erasedFrom(tr, edge.link) ? { at: head, all: was?.all ?? false } : null;
+    if (!empty || tr.effects.some((e) => e.is(letGo) || e.is(setPending))) return null;
+    if (tr.docChanged) return heldAfter(was, tr, head);
+    return head === was?.at ? was : null;
   },
 });
+
+/** Backspace straight after a sign that became part of a link's brackets takes back that sign. */
+export function takeBack(model: Model, hold: Held | null, pos: number): Edit | null {
+  if (hold?.at !== pos) return null;
+  const link = bracketsAt(model, pos);
+  if (!link || (pos > link.openTo && pos <= link.closeFrom)) return null;
+  return { changes: [{ from: pos - 1, to: pos, insert: "" }], cursor: pos - 1 };
+}
 
 /** Text typed where the caret is held. After the letters of a correction, the rest goes outside the link. */
 export function heldText(model: Model, { at, all }: Held, text: string): Edit {

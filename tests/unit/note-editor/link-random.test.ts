@@ -3,6 +3,8 @@
 // source here, without the editor's own model, so the two can disagree.
 
 import { afterEach, describe, expect, it } from './kit.ts';
+import { modelField } from '../../../src/note-editor/state.ts';
+import { snap } from '../../../src/note-editor/units.ts';
 import { mount, paste, select, type } from './mount.ts';
 
 afterEach(() => {
@@ -108,4 +110,38 @@ describe("text put over a selection lands whole on one side of each link it only
       for (const [name, count] of Object.entries(met)) expect(count, name).toBeGreaterThan(15);
     });
   }
+});
+
+describe("what is typed stays in the order and the place it was typed, whatever link it makes or splits", () => {
+  const SIGNS = ["[[", "[", "]", "]]", "|", "||", "]]s", "|the ", "[[Old ", "Kee", " ", "!", "#", "x", "m."];
+
+  it("over random runs of a link's own signs", () => {
+    const rng = random(3);
+    const met = { made: 0, split: 0, beside: 0 };
+    for (let round = 0; round < 200; round++) {
+      document.body.textContent = "";
+      let source = "<p>by Harbour Master]] and [[Keeper]] or [[Quay|the wall]] at [x[Tar]] end</p>";
+      const editor = mount(source);
+      for (let step = 0; step < 12; step++) {
+        const count = () => editor.view.contentDOM.querySelectorAll(".hne-link").length;
+        select(editor, "<p>".length + rng.int(source.length - "<p></p>".length + 1));
+        const at = editor.view.state.selection.main.head;
+        // no key or press puts the caret within a link's brackets or its hidden name
+        const model = editor.view.state.field(modelField);
+        if (snap(model, at, -1) !== at) continue;
+        const run = rng.pick(SIGNS) + rng.pick(SIGNS) + rng.pick(SIGNS);
+        const links = count();
+        type(editor, run);
+        const wanted = source.slice(0, at) + run + source.slice(at);
+        expect(editor.getDoc(), `${source.slice(0, at)}^${source.slice(at)} + ${run}`).toBe(wanted);
+        expect(editor.view.state.selection.main.head, `the caret after ${run} in ${wanted}`).toBe(at + run.length);
+        met.made += Number(count() > links);
+        met.split += Number(count() < links);
+        met.beside += Number(/\]\]$/.test(source.slice(0, at)) || source.startsWith("[[", at));
+        source = wanted;
+      }
+      editor.destroy();
+    }
+    for (const [name, times] of Object.entries(met)) expect(times, name).toBeGreaterThan(20);
+  });
 });
