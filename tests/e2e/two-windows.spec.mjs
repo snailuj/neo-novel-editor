@@ -605,3 +605,23 @@ test('a new book whose last chapter the other window sent to Darlings before thi
   await clock(a, { online: true });
   await stays(id, [...BEFORE.slice(0, 2), 'Delta line. Kiwi. Mango.']);
 });
+
+// Rule: a chapter back in the book is not taken out again by a window that took it out before and has yet to get its file.
+test('a chapter deleted in one window and written in by the other is in the book, though its file comes late', async () => {
+  const id = await openInBoth();
+  await clock(b, { online: false });
+  await ACTIONS.delete.by(a);
+  await expect.poll(() => onDisk(server.library, id)).toEqual(ACTIONS.delete.gives);
+  await paragraph(b, 'Charlie line').click(); await b.page.keyboard.press('End'); await b.page.keyboard.insertText(' Mango.');
+  await b.page.evaluate(() => flushAllSaves());
+  await clock(a, { lose: '/chapters/ch-two' });
+  await clock(b, { online: true });
+  const back = ['Alpha line. Bravo line.', 'Charlie line. Mango.', 'Delta line.'];
+  await expect.poll(async () => [...await onDisk(server.library, id)].sort(), { timeout: 20_000 }).toEqual(back);
+  await expect.poll(async () => JSON.parse(await readFile(path.join(a.library, id, 'book.json'), 'utf8')).chapterOrder.length).toBe(3);
+  await look(a);
+  await a.page.evaluate(() => { book.lastPosition = { ...book.lastPosition, at: Date.now() }; return saveMeta(); });
+  await a.page.waitForTimeout(1500); // two ticks
+  await clock(a, { lose: null });
+  await expect.poll(async () => { for (const d of [a, b]) await look(d); return [(await onPage(a)).sort(), (await onPage(b)).sort(), (await onDisk(server.library, id)).sort()]; }, { timeout: 15_000 }).toEqual([back, back, back]);
+});
