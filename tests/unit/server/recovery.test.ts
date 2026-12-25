@@ -208,6 +208,61 @@ test('a merge a person began in a half-written clone stops the start, and what i
   assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), LINES);
 });
 
+for (const [head, kind] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
+  test(`with a ${kind} stopped in the clone nothing is undone, at the start and before a cycle: what is staged stays staged, and the clone is held`, async (t) => {
+    const { h, l, from } = await behind(t, false);
+    const repair = stopPartWay(h, l);
+    const half = l.history.git.run;
+    // The undoing that follows the failed move cannot finish, so the marker stays for the next cycle.
+    l.history.git.run = (cwd, args, options) => (args[0] === 'checkout-index' ? Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'the file is locked' })) : half(cwd, args, options));
+    assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress');
+    repair();
+    longAgo(h);
+    writeFileSync(path.join(h.repo, '.git', head), `${from}\n`);
+    writeFileSync(file(h, 'later.html'), 'staged by hand');
+    git(h.repo, 'add', 'library/later.html');
+    const before = git(h.repo, 'status', '--porcelain');
+    const status = await l.sync.runOnce();
+    assert.deepEqual([status.state, status.message.includes(`a ${kind} is in progress`)], ['rebase_in_progress', true], status.message);
+    await refused(l.tree.read('a.html'), 'rebase_in_progress', 503);
+    await l.close();
+    await assert.rejects(openWithHistory(t, h, SYNC), new RegExp(`a ${kind} is in progress`));
+    assert.deepEqual([git(h.repo, 'status', '--porcelain'), existsSync(path.join(h.repo, '.git', head))], [before, true]);
+  });
+}
+
+test('a marker whose commits the clone does not have is dropped with a line in the log: the clone was made afresh beside the old state folder', async (t) => {
+  const { h, l } = await behind(t, true);
+  const run = l.history.git.run.bind(l.history.git);
+  let left = '';
+  l.history.git.run = (cwd, args, options) => {
+    if (!isMove(args)) return run(cwd, args, options);
+    left = readFileSync(marker(h), 'utf8');
+    return Promise.reject(new Error('killed'));
+  };
+  await l.sync.runOnce();
+  await l.close();
+  assert.ok(left, 'the baseline: a step was begun, from a commit that was never pushed');
+  rmSync(h.repo, { recursive: true });
+  git(h.root, 'clone', '-q', h.remote, h.repo);
+  writeFileSync(marker(h), left);
+  const again = await openWithHistory(t, h, SYNC);
+  assert.equal(existsSync(marker(h)), false);
+  assert.equal(again.lines.filter((x) => x.msg.startsWith('recovery.marker_dropped')).length, 1);
+  assert.equal(git(h.repo, 'status', '--porcelain'), '');
+  assert.equal((await again.sync.runOnce()).state, 'ok');
+});
+
+test('a marker that does not read, or names a commit that is gone from the clone it stands in, stops the start with its full path and when it may be deleted', async (t) => {
+  const { h, from } = await killed(t);
+  for (const text of ['x{', '{}', '[]', 'null', '\0\0\0', JSON.stringify({ from, to: 'deadbeef'.repeat(5) })]) {
+    writeFileSync(marker(h), text);
+    await assert.rejects(openWithHistory(t, h, SYNC), (err: Error) => err.message.includes(path.resolve(marker(h))) && /delete that file/.test(err.message), JSON.stringify(text));
+    assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), '', 'nothing is touched');
+    assert.equal(readFileSync(marker(h), 'utf8'), text);
+  }
+});
+
 test('a library folder that is not there stops the undoing: no part of it is made again, which would read as every other page deleted', async (t) => {
   const { h, from } = await killed(t);
   const away = path.join(h.root, 'away');

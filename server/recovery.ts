@@ -123,10 +123,25 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     if (restored.length || removed.length) log('warn', 'recovery.put_back: a sync stopped part way, so the library is as it was before it', { from, restored: restored.length, removed: removed.length });
   }
 
+  /**
+   * The step the marker names. Null when it is not this clone's, or an older server's: that one is
+   * empty, and only said that a rebase, which is no longer there, was its own.
+   */
+  async function begun(): Promise<Step | null> {
+    const text = await readFile(marker, 'utf8');
+    if (text.trim() === '') return null;
+    const unclear = (cause?: unknown) => new Error(`${path.resolve(marker)} does not say what was begun; if the clone is in order, delete that file`, { cause });
+    let step: Partial<Step> | null;
+    try { step = JSON.parse(text) as Partial<Step> | null; } catch (err) { throw unclear(err); }
+    if (typeof step?.from !== 'string' || typeof step.to !== 'string') throw unclear();
+    const { from, to } = step;
+    if (await ask(['cat-file', '-t', from]) && await ask(['cat-file', '-t', to])) return { from, to };
+    if (from === await at()) throw unclear();
+    log('warn', 'recovery.marker_dropped: it names commits this clone does not have, so it was written for another', { from, to });
+    return null;
+  }
+
   async function undo(step: Step, ended: boolean): Promise<boolean> {
-    // What it left may be conflict markers, and a reset of the index would lose that it is stopped.
-    const operation = stoppedOperation(top);
-    if (operation) throw new Error(`a ${operation} is in progress; finish or abort it`);
     const paths = split(await run(['diff', '--no-renames', '--name-only', '-z', step.from, step.to]));
     await outlast(paths, ended);
     // Git moves HEAD last, so once it holds the new commit every file is written. A HEAD that a
@@ -154,9 +169,11 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     async recover(ended: boolean): Promise<boolean> {
       if (!existsSync(marker)) return false;
       try {
-        // An older server's marker is empty: it only said that a rebase, which is no longer there, was its own.
-        const text = await readFile(marker, 'utf8');
-        const whole = text.trim() !== '' && await undo(JSON.parse(text) as Step, ended);
+        // What it left may be conflict markers, and a reset of the index would lose that it is stopped.
+        const operation = stoppedOperation(top);
+        if (operation) throw new Error(`a ${operation} is in progress; finish or abort it`);
+        const step = await begun();
+        const whole = step !== null && await undo(step, ended);
         await clear();
         return whole;
       } catch (err) {
