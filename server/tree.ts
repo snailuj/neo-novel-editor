@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from './durable.ts';
+import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type RenameOptions, type SyncDir } from './durable.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
@@ -18,6 +18,8 @@ export interface TreeOptions {
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Puts a library file in place; a test refuses it, as Windows does while another program has the file open. */
+  rename?: RenameOptions['rename'];
   /** Runs in the queue ahead of every step, which does not run if it throws; a test fails it. */
   beforeStep?: () => Promise<void>;
   /** Looks at the disk for rescan; a test folds case as NTFS and APFS do. */
@@ -62,8 +64,12 @@ export interface Tree {
   version(p: string): string | null;
   /** The version `bytes` would have, without storing them. */
   hash(bytes: Buffer): Promise<string>;
+  /** Those of `writes` (each path and the version its writer left) that the disk still holds; a change the server did not make is raised. */
+  standing(writes: Iterable<readonly [string, string | null]>): Promise<string[]>;
   /** `Held.rescan` for a caller that holds nothing: it waits its turn like a write. */
   rescan(paths: readonly string[]): Promise<number>;
+  /** The paths whose file on disk is not what the index holds: changed, made or gone. It waits for nothing and raises nothing, so `rescan` looks at them again. */
+  differing(): Promise<string[]>;
   /** Waits for queued writes to finish. */
   close(): Promise<void>;
 }
@@ -72,20 +78,25 @@ const stale = (version: string | null) => new ApiError('stale', 412, 'the base v
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
 
-/** Every file under `root` whose relative path is acceptable; the rest are logged and skipped. */
-async function walk(root: string, log: Log): Promise<string[]> {
+/**
+ * Every file under `root` whose relative path is acceptable; the rest are logged and skipped.
+ * `clearTemps` removes the debris of a crash, so it is given only before this process writes.
+ */
+async function walk(root: string, log: Log, clearTemps: boolean): Promise<string[]> {
   const found: string[] = [];
   async function visit(abs: string, rel: string): Promise<void> {
     let entries;
     try {
       entries = await readdir(abs, { withFileTypes: true });
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+      // A root that is not there is no library to compare with, not one whose every file is deleted.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && rel !== '') return;
       throw e;
     }
     for (const entry of entries) {
       const relative = rel === '' ? entry.name : `${rel}/${entry.name}`;
       if (entry.name.startsWith(TEMP_PREFIX)) {
+        if (!clearTemps) continue;
         // Only this process writes here, and it has not started yet, so a temp file is the debris of a crash.
         if (!entry.isFile()) { log('warn', 'reconcile.skip_bad_path', { path: relative }); continue; }
         try {
@@ -186,7 +197,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
   {
-    const files = await walk(libraryDir, log);
+    const files = await walk(libraryDir, log, true);
     const versions = await git.hashPaths(files.map(onDisk));
     const present = new Set(files);
     let changed = 0;
@@ -252,6 +263,37 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return null;
   }
 
+  /**
+   * Gives a lookup of how the disk spells a path: itself, the same path in another case, or
+   * null when the disk holds neither. It lists each folder once. A stat is not enough, since
+   * on NTFS and APFS it finds a file under any case, a renamed file's old name included.
+   */
+  function speller(): (p: string) => Promise<string | null> {
+    const listings = new Map<string, Promise<Set<string>>>();
+    const listed = (dir: string) => {
+      let names = listings.get(dir);
+      if (!names) {
+        // A folder that is gone, or is a file, lists nothing; any other failure must not tombstone files that are there.
+        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
+          if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return new Set<string>();
+          throw e;
+        });
+        listings.set(dir, names);
+      }
+      return names;
+    };
+    return async (p) => {
+      let at = '';
+      for (const part of p.split('/')) {
+        const names = await listed(at);
+        const name = names.has(part) ? part : [...names].find((n) => foldKey(n) === foldKey(part));
+        if (name === undefined) return null;
+        at = at === '' ? name : `${at}/${name}`;
+      }
+      return at;
+    };
+  }
+
   /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
   async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
@@ -259,32 +301,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     for (const p of [...new Set(paths)].sort()) {
       try { wanted.push(checkPath(p)); } catch { log('warn', 'rescan.skip_bad_path', { path: p }); }
     }
-    // stat folds case on NTFS and APFS, so after a pulled case-only rename it would find the
-    // old name too and leave both live. Each part of the path must also be listed, spelt
-    // exactly so, by its folder. One listing per folder per rescan.
-    const listings = new Map<string, Promise<Set<string>>>();
-    const listed = (dir: string) => {
-      let names = listings.get(dir);
-      if (!names) {
-        // A folder that is gone lists nothing; any other failure must not tombstone files that are there.
-        names = disk.readdir(dir === '' ? libraryDir : onDisk(dir)).then((n) => new Set(n), (e: unknown) => {
-          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set<string>();
-          throw e;
-        });
-        listings.set(dir, names);
-      }
-      return names;
-    };
-    const exactly = async (p: string) => {
-      const parts = p.split('/');
-      for (let i = 0; i < parts.length; i += 1) {
-        if (!(await listed(parts.slice(0, i).join('/'))).has(parts[i])) return false;
-      }
-      return true;
-    };
+    // A name the disk now spells in another case is gone, or a case-only rename would leave both live.
+    const spelt = speller();
     const present: string[] = [];
     for (const p of wanted) {
-      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await exactly(p)) present.push(p);
+      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
     }
     const versions = new Map(present.map((p, i) => [p, i]));
     const hashed = await git.hashPaths(present.map(onDisk));
@@ -306,6 +327,67 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (changed > 0) await persist();
     log('info', 'rescan.done', { paths: wanted.length, changed, seq, ms: Math.round(performance.now() - start) });
     return changed;
+  }
+
+  /** The bytes at `p`, or null when no file is there. */
+  const bytesAt = (p: string) => readBytes(onDisk(p)).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT' || e.code === 'EISDIR') return null;
+    throw e;
+  });
+
+  /**
+   * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
+   * is judged against what it would really replace. Runs inside the queue, ahead of every
+   * write's checks. The usual case, no change, starts no git: the ids are made in this process.
+   * A change is stored in git, so its text can still be had by its version once a save replaces it.
+   */
+  async function catchUp(paths: readonly string[], attempts?: number): Promise<void> {
+    checkHold();
+    const spelt = speller();
+    const changed: string[] = [];
+    for (const p of paths) {
+      const real = await spelt(p);
+      // A file under another spelling is raised under its own name, so a write to `p` clashes with it.
+      for (const q of new Set([p, real ?? p])) {
+        const bytes = q === real ? await whileLocked(() => bytesAt(q), attempts) : null;
+        if ((bytes && await git.blobId(bytes)) !== (index.get(q)?.version ?? null)) changed.push(q);
+      }
+    }
+    if (changed.length === 0) return;
+    // Asked again: the difference may be conflict markers a git command has just left.
+    checkHold();
+    await rescanNow(changed);
+  }
+
+  /** What a write does before it tries again to replace a file another program held: refuses if that program changed what the write was judged against. */
+  const judgedAgain = (paths: readonly string[], refusal: (p: string, now: string | null) => ApiError): RenameOptions => {
+    const judged = paths.map((p) => index.get(p)?.version ?? null);
+    return {
+      rename: options.rename,
+      again: async () => {
+        await catchUp(paths, 1);
+        paths.forEach((p, i) => { const now = index.get(p)?.version ?? null; if (now !== judged[i]) throw refusal(p, now); });
+      },
+    };
+  };
+
+  async function differing(): Promise<string[]> {
+    const start = performance.now();
+    const found: string[] = [];
+    // What it skips was logged at open; a warning every cycle would fill the log.
+    const files = await walk(libraryDir, (_level, msg, data) => log('debug', msg, data), false);
+    for (const p of files) {
+      try {
+        const bytes = await bytesAt(p);
+        if (bytes === null || await git.blobId(bytes) !== index.get(p)?.version) found.push(p);
+      } catch (e) {
+        log('warn', 'differing.unread: the file is looked at again next time', { path: p, code: (e as NodeJS.ErrnoException).code });
+      }
+    }
+    const present = new Set(files);
+    for (const [p, e] of index) if (e.version !== null && !present.has(p)) found.push(p);
+    log('info', 'differing.done', { files: files.length, differing: found.length, ms: Math.round(performance.now() - start) });
+    return found;
   }
 
   return {
@@ -336,34 +418,43 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     async read(p) {
       checkPath(p);
       // Reads do not queue, so a write can land while the bytes are being read. The read
-      // counts only if no write touched the path meanwhile; otherwise it starts again.
+      // counts only if no write touched the path meanwhile and the bytes are the version's own;
+      // otherwise it starts again.
+      let looked = false;
       for (let attempt = 0; attempt < 10; attempt += 1) {
         while (mustWait(p) && !insideHold()) await tail;
         checkHold();
         const entry = index.get(p);
-        if (entry?.version == null) throw notFound(p);
-        let bytes: Buffer | null = null;
-        try {
-          bytes = await readBytes(onDisk(p));
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+        if (entry?.version == null) {
+          if (looked) throw notFound(p);
+          // The file may have been made outside the server since the tree last looked.
+          looked = true;
+          await enqueue([p], () => catchUp([p]));
+          continue;
         }
+        const bytes = await bytesAt(p);
         if ((mustWait(p) && !insideHold()) || index.get(p)?.seq !== entry.seq) continue;
-        if (bytes === null) {
-          log('warn', 'read.missing_on_disk', { path: p, version: entry.version });
-          throw notFound(p);
+        // No write of the tree's touched the path, so other bytes are an outside change: raise it, in the queue, and read again.
+        if (bytes === null || await git.blobId(bytes) !== entry.version) {
+          await enqueue([p], () => catchUp([p]));
+          continue;
         }
         return { bytes, version: entry.version };
       }
-      throw new Error(`reading ${p} kept overlapping writes`);
+      throw new Error(`reading ${p} kept overlapping changes`);
     },
 
     async put(p, bytes, { ifMatch, ifNoneMatch, device }) {
       checkPath(p);
       const version = await git.hashBytes(bytes);
       return enqueue([p], async () => {
-        checkHold();
+        const recorded = { version: index.get(p)?.version, seq };
+        await catchUp([p]);
         const current = index.get(p)?.version ?? null;
+        const seen = current === null ? ifNoneMatch === '*' : ifMatch === current;
+        // A retried save that an outside edit followed did land; the seq is from before the edit, so the
+        // client still hears of that. One that names what the disk holds now is a new save, and is written.
+        if (recorded.version === version && !seen) return { version, seq: recorded.seq };
         if (current === version) return { version, seq };
         if (current !== null) {
           if (ifNoneMatch === '*') throw stale(current);
@@ -377,7 +468,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         }
         const file = onDisk(p);
         await mkdirDurable(path.dirname(file));
-        await writeFileDurable(file, bytes, sync);
+        await writeFileDurable(file, bytes, sync, judgedAgain([p], (_, now) => stale(now)));
         const before = seq;
         seq += 1;
         setEntry(p, version, seq);
@@ -391,7 +482,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     async remove(p, ifMatch, device) {
       checkPath(p);
       return enqueue([p], async () => {
-        checkHold();
+        await catchUp([p]);
         const entry = index.get(p);
         if (entry === undefined) throw notFound(p);
         if (entry.version === null) return { seq };
@@ -422,7 +513,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       checkPath(to);
       if (from === to) throw new ApiError('bad_move', 400, 'from and to are the same path');
       return enqueue([from, to], async () => {
-        checkHold();
+        await catchUp([from, to]);
         const version = index.get(from)?.version ?? null;
         const target = index.get(to)?.version ?? null;
         if (version === null) {
@@ -441,7 +532,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         }
         await mkdirDurable(path.dirname(onDisk(to)));
         try {
-          await renameRetrying(onDisk(from), onDisk(to));
+          await renameRetrying(onDisk(from), onDisk(to), judgedAgain([from, to], (p, now) => (p === from ? stale(now) : new ApiError('exists', 409, `${to} already exists`, { version: now }))));
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
           log('warn', 'move.missing_on_disk', { path: from, version });
@@ -483,6 +574,16 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
+
+    standing(writes) {
+      const all = [...writes];
+      return enqueue([], async () => {
+        await catchUp(all.map(([p]) => p));
+        return all.filter(([p, version]) => (index.get(p)?.version ?? null) === version).map(([p]) => p);
+      });
+    },
+
+    differing,
 
     async close() { await tail; },
   };

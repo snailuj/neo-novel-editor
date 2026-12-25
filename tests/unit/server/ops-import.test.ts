@@ -199,8 +199,8 @@ test('Import-Never-Writes-Over-A-Device: a page a device writes mid-import keeps
 });
 
 // Rule Import-Commits-Only-What-Stands: the librarian's commit takes an imported file only
-// while the tree still holds what the import wrote; a device's later write waits for the
-// author's next commit.
+// while the disk still holds what the import wrote; a later write by a device, or by a program
+// outside the server, waits for the author's next commit.
 test('Import-Commits-Only-What-Stands: a page a device writes after the import wrote it stays out of the librarian\'s commit', async (t) => {
   const seen: string[] = [];
   const s = await importerFor(t, async (change, s) => {
@@ -216,6 +216,21 @@ test('Import-Commits-Only-What-Stands: a page a device writes after the import w
   assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
   assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the device\'s page is not committed as the librarian\'s');
   assert.match(git(s.h.repo, 'status', '--porcelain'), /wiki\/Field Notes\.html/, 'it waits for the next commit');
+});
+
+test('Import-Commits-Only-What-Stands: a page changed outside the server after the import wrote it stays out of the librarian\'s commit', async (t) => {
+  const seen: string[] = [];
+  const s = await importerFor(t, async (change, s) => {
+    seen.push(change.page);
+    if (seen.length === 2) writeFileSync(path.join(s.lib, 'wiki', 'Field Notes.html'), '<p>Typed outside.</p>');
+  });
+  await s.run(BOTH);
+  assert.equal(seen.length, 2, 'the page changed mid-import');
+  assert.equal(git(s.h.repo, 'log', '-1', '--format=%an').trim(), LIBRARIAN.name);
+  const files = git(s.h.repo, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+  assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
+  assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the changed page is not committed as the librarian\'s');
+  assert.equal(readFileSync(path.join(s.lib, 'wiki', 'Field Notes.html'), 'utf8'), '<p>Typed outside.</p>');
 });
 
 // Rule Idle-Commits-Leave-An-Import-Out: while an import runs, a commit of the devices'

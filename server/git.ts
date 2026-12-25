@@ -2,6 +2,7 @@
 // read HEAD. The version of a file is the blob id of its RAW bytes, so every hash uses
 // `--no-filters`: `.gitattributes` and `core.autocrlf` must never change a version.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { GitError } from './history/runner.ts';
 
 export { GitError };
@@ -55,11 +56,19 @@ export interface RepoGit {
 }
 
 export function createRepoGit(repo: string): RepoGit {
+  let sha1: Promise<boolean> | undefined;
+  /** Whether the repo names blobs by SHA-1. Asked once; a git too old to know the option gives no name, and counts as no. */
+  const namesBySha1 = () => {
+    sha1 ??= run(repo, ['rev-parse', '--show-object-format']).then((done) => done.stdout.trim() === 'sha1', () => { sha1 = undefined; return false; });
+    return sha1;
+  };
   return {
     async hashBytes(bytes) {
       return (await ok(repo, ['hash-object', '-w', '--no-filters', '--stdin'], bytes)).trim();
     },
     async blobId(bytes) {
+      // In this process, since every read and write asks and starting git is slow on Windows.
+      if (await namesBySha1()) return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
       return (await ok(repo, ['hash-object', '--no-filters', '--stdin'], bytes)).trim();
     },
     async hashPaths(absolutePaths) {
