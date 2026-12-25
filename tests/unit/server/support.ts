@@ -7,6 +7,7 @@ import { openHoardTools, type HoardTools, type HoardToolsOptions } from '../../.
 import { createServer } from '../../../server/http.ts';
 import { openWeb } from '../../../server/web.ts';
 import type { Tree } from '../../../server/tree.ts';
+import { LIBRARIAN } from './history-support.ts';
 import { openTestTree, type Hoard, type LogLine } from './hoard.ts';
 
 export { captureLog, openTestTree, tempHoard, type Hoard, type LogLine } from './hoard.ts';
@@ -26,8 +27,7 @@ export interface Client {
 }
 
 /** Raw node:http, so a `..` segment reaches the server as written instead of being resolved by fetch. */
-export function clientFor(server: Server, device = 'test-device'): Client {
-  const { port } = server.address() as AddressInfo;
+export function clientAt(port: number, device = 'test-device'): Client {
   const call: Client['call'] = (method, rawPath, options = {}) => new Promise((resolve, reject) => {
     const req = httpRequest({ host: '127.0.0.1', port, method, path: rawPath, headers: { 'X-Neo-Device': device, ...options.headers } }, (res) => {
       const chunks: Buffer[] = [];
@@ -59,6 +59,8 @@ export function clientFor(server: Server, device = 'test-device'): Client {
   };
 }
 
+export const clientFor = (server: Server, device?: string): Client => clientAt((server.address() as AddressInfo).port, device);
+
 export interface StartOptions { bodyLimit?: number; web?: string; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log'> }
 
 /** `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. `web` is a built page folder. */
@@ -75,9 +77,12 @@ export async function startServer(t: Cleanup, hoard: Hoard, options: StartOption
 
 const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 
+/** The server does not start without an identity for the librarian. */
+export const LIBRARIAN_ARGS = ['--librarian', `${LIBRARIAN.name} <${LIBRARIAN.email}>`];
+
 /** The real entry point on a free loopback port; resolves with its port once it listens. */
 export function launch(t: Cleanup, args: string[]): Promise<number> {
-  const child = spawn(process.execPath, [MAIN, '--port', '0', ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [MAIN, '--port', '0', ...LIBRARIAN_ARGS, ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { child.kill('SIGKILL'); });
   let out = '';
   return new Promise((resolve, reject) => {

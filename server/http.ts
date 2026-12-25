@@ -3,13 +3,20 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError } from './errors.ts';
 import { refusal, type GuardOptions } from './guard.ts';
+import type { Gate } from './history/gate.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
+import { KEY_PATTERN } from './op-keys.ts';
+import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
 import type { Web } from './web.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; web?: Web; guard?: GuardOptions }
+export interface HttpOptions {
+  log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
+  /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
+  gate?: Pick<Gate, 'saved'>;
+}
 
 export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
@@ -78,7 +85,13 @@ function intParam(params: URLSearchParams, name: string, fallback: number, min: 
   return n;
 }
 
-async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMessage, limit: number): Promise<Reply> {
+/** The device a request names, or undefined; the history cleans it before it reaches a commit. */
+function deviceOf(req: IncomingMessage): string | undefined {
+  const device = req.headers['x-neo-device'];
+  return typeof device === 'string' && device !== '' ? device : undefined;
+}
+
+async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -102,7 +115,35 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     if (typeof from !== 'string' || typeof to !== 'string' || (ifMatch !== undefined && typeof ifMatch !== 'string')) {
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
     }
-    return { status: 200, json: await tree.move(from, to, etag(ifMatch)) };
+    const moved = await tree.move(from, to, etag(ifMatch), deviceOf(req));
+    gate?.saved(from);
+    gate?.saved(to);
+    return { status: 200, json: moved };
+  }
+  if (pathname.startsWith('/v1/ops/')) {
+    if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
+    if (pathname.startsWith('/v1/ops/jobs/')) {
+      if (method !== 'GET') throw methodNotAllowed();
+      let id = pathname.slice('/v1/ops/jobs/'.length);
+      try { id = decodeURIComponent(id); } catch { /* an undecodable id matches no job */ }
+      return { status: 200, json: ops.job(id) };
+    }
+    if (method !== 'POST') throw methodNotAllowed();
+    const body = await readBody(req, limit);
+    let payload: unknown = null;
+    if (body.length > 0) {
+      try {
+        payload = JSON.parse(body.toString('utf8'));
+      } catch {
+        throw new ApiError('bad_json', 400, 'the body is not valid JSON');
+      }
+    }
+    const key = req.headers['idempotency-key'];
+    if (key !== undefined && (typeof key !== 'string' || !KEY_PATTERN.test(key))) {
+      throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
+    }
+    const reply = await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req), key);
+    return { status: 'job' in reply ? 202 : 200, json: reply };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');
@@ -116,10 +157,15 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     }
     if (method === 'PUT') {
       const pre = preconditions(req);
-      const result = await tree.put(p, await readBody(req, limit), pre);
+      const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
+      gate?.saved(p);
       return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
     }
-    if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match'])) };
+    if (method === 'DELETE') {
+      const removed = await tree.remove(p, etag(req.headers['if-match']), deviceOf(req));
+      gate?.saved(p);
+      return { status: 200, json: removed };
+    }
     throw methodNotAllowed();
   }
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
@@ -127,22 +173,18 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
 
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
 
-const deviceOf = (req: IncomingMessage) => {
-  const device = req.headers['x-neo-device'];
-  return typeof device === 'string' && device !== '' ? device : null;
-};
-
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
 async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<Reply> {
   if (method !== 'POST') throw methodNotAllowed();
   const body = await readJson(req, PAGE_LOG_LIMIT) as { message?: unknown } | null;
   if (typeof body?.message !== 'string') throw new ApiError('bad_json', 400, 'the body must be { "message": string }');
-  log('warn', 'page.error', { device: deviceOf(req), message: body.message });
+  log('warn', 'page.error', { device: deviceOf(req) ?? null, message: body.message });
   return { status: 200, json: {} };
 }
 
 /** The API under `/v1` is matched first; every other path is the page's, when there is one. */
-function dispatch(tree: Tree, { log, hoard, web, guard }: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
+function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit: number): Promise<Reply> {
+  const { log, web, guard } = options;
   const pathname = (req.url ?? '/').split('?')[0];
   const method = req.method ?? 'GET';
   const toPage = !isApi(pathname);
@@ -153,7 +195,7 @@ function dispatch(tree: Tree, { log, hoard, web, guard }: HttpOptions, req: Inco
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
   if (pathname === '/v1/log') return pageLog(log, req, method);
-  return route(tree, hoard, req, limit);
+  return route(tree, options, req, limit);
 }
 
 function send(res: ServerResponse, reply: Reply): void {
@@ -184,7 +226,7 @@ export function createServer(tree: Tree, options: HttpOptions): Server {
       // a page load is dozens of files, and the logger writes every level it is given
       if (reply.status < 400 && !isApi(pathname)) return;
       log('info', 'request', {
-        method: req.method, path: pathname, device: deviceOf(req),
+        method: req.method, path: pathname, device: deviceOf(req) ?? null,
         seqBefore, seqAfter: tree.currentSeq(), status: reply.status, ms: Math.round(performance.now() - start),
       });
     }).catch((e: unknown) => {

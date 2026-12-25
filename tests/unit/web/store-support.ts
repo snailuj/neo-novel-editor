@@ -6,7 +6,7 @@ import { createWrites, type Notice, type PageState } from '../../../src/web/writ
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { clientFor, startServer, tempHoard, type Client } from '../server/support.ts';
+import { clientFor, LIBRARIAN_ARGS, startServer, tempHoard, type Client } from '../server/support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -58,7 +58,7 @@ const MAIN = fileURLToPath(new URL('../../../server/main.ts', import.meta.url));
 /** Not support.ts's `launch`, which keeps and rereads every line the server ever logs. */
 async function otherProcess(t: Cleanup): Promise<Client> {
   const { repo, state, library } = tempHoard(t);
-  const child = spawn(process.execPath, [MAIN, '--port', '0', '--repo', repo, '--state', state, '--library', library], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [MAIN, '--port', '0', '--repo', repo, '--state', state, '--library', library, ...LIBRARIAN_ARGS], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { child.kill('SIGKILL'); });
   const port = await new Promise<number>((resolve, reject) => {
     let said = '';

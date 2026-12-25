@@ -20,7 +20,7 @@ const lines = (name) => file(name).split('\n').filter((l) => /^<(li|p)/.test(l))
 function startServer(port = 0) {
   const host = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
   if (!host) throw new Error('this machine has no address but localhost, where the page would be a secure context');
-  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', path.join(temp, 'repo'), '--state', path.join(temp, 'state'), '--host', host, '--port', String(port), '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', path.join(temp, 'repo'), '--state', path.join(temp, 'state'), '--author', 'Writer <writer@example.invalid>', '--librarian', 'Shelf Hand <shelf@example.invalid>', '--host', host, '--port', String(port), '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {
     let said = '';
     const read = (chunk) => {

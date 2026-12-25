@@ -22,7 +22,7 @@ const inbox = () => path.join(temp, 'repo', 'library', 'inbox');
 const files = () => (fs.existsSync(inbox()) ? fs.readdirSync(inbox()).sort() : []);
 
 function start() {
-  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', path.join(temp, 'repo'), '--state', path.join(temp, 'state'), '--port', String(port), '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server/main.ts'), '--repo', path.join(temp, 'repo'), '--state', path.join(temp, 'state'), '--author', 'Writer <writer@example.invalid>', '--librarian', 'Shelf Hand <shelf@example.invalid>', '--port', String(port), '--web', path.join(temp, 'www')], { stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {
     let said = '';
     const read = (chunk) => {
