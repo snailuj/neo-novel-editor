@@ -31,7 +31,7 @@ export function clientAt(port: number, device = 'test-device'): Client {
       res.on('end', () => {
         const body = Buffer.concat(chunks);
         let json: unknown = null;
-        if (String(res.headers['content-type']).startsWith('application/json')) json = JSON.parse(body.toString('utf8'));
+        if (body.length > 0 && String(res.headers['content-type']).startsWith('application/json')) json = JSON.parse(body.toString('utf8'));
         resolve({ status: res.statusCode ?? 0, headers: res.headers, body, json });
       });
     });
@@ -57,13 +57,13 @@ export function clientAt(port: number, device = 'test-device'): Client {
 
 export const clientFor = (server: Server, device?: string): Client => clientAt((server.address() as AddressInfo).port, device);
 
-export interface StartOptions { bodyLimit?: number; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log'> }
+export interface StartOptions { bodyLimit?: number; hoardTools?: Omit<HoardToolsOptions, 'repo' | 'state' | 'log' | 'serves'> & Partial<Pick<HoardToolsOptions, 'serves'>> }
 
 /** `hoardTools`, when given, opens the hoard tools on the same repo and state folder, and closes them after the server. */
 export async function startServer(t: Cleanup, hoard: Hoard, options: StartOptions = {}): Promise<{ tree: Tree; client: Client; server: Server; lines: LogLine[]; tools?: HoardTools }> {
   const { tree, lines } = await openTestTree(hoard);
   const log = (level: string, msg: string, data?: Record<string, unknown>) => { lines.push({ level, msg, ...data }); };
-  const tools = options.hoardTools ? await openHoardTools({ repo: hoard.repo, state: hoard.state, log, ...options.hoardTools }) : undefined;
+  const tools = options.hoardTools ? await openHoardTools({ repo: hoard.repo, state: hoard.state, log, serves: () => true, ...options.hoardTools }) : undefined;
   const server = createServer(tree, { log, bodyLimit: options.bodyLimit, hoard: tools });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await tools?.close(); await tree.close(); });

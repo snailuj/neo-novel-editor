@@ -45,6 +45,8 @@ export interface CompanionOptions {
   wrote?: (name: string) => void;
   /** How the quiet pages' file is written; the disk when absent. */
   writer?: LibraryWriter;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
   log: (level: Level, message: string, data?: unknown) => void;
 }
 
@@ -208,13 +210,18 @@ export class Companion {
       }
       this.#o.wrote?.('.neo');
       this.#o.log('info', 'companion.quiet', { page, quiet });
-      return { quiet: Object.keys(data.quiet) };
+      return { quiet: this.#served(data) };
     }
   }
 
   /** The quiet pages' ids. */
   state(): { quiet: string[] } {
-    return { quiet: Object.keys(this.#quiet().quiet) };
+    return { quiet: this.#served(this.#quiet()) };
+  }
+
+  // The quiet ids to tell: one the library does not serve stays in the file, unsaid.
+  #served(data: HoardCompanionV1): string[] {
+    return Object.keys(data.quiet).filter((id) => this.#o.serves?.(id) !== false);
   }
 
   // The title of a page that exists, or a RangeError. One stat, no listing.
@@ -226,7 +233,7 @@ export class Companion {
       throw new RangeError(`${JSON.stringify(id)} is not a page id`);
     }
     try {
-      if (statSync(path.join(this.#o.library(), ref.tree, ...ref.path.split('/'))).isFile()) return titleOf(ref.path);
+      if (this.#o.serves?.(id) !== false && statSync(path.join(this.#o.library(), ref.tree, ...ref.path.split('/'))).isFile()) return titleOf(ref.path);
     } catch { /* absent: refused below */ }
     throw new RangeError(`no page ${id}`);
   }

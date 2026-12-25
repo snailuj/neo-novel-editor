@@ -65,6 +65,14 @@ export interface PageImportOptions {
   /** Commits the library as it stands, as the author's or the librarian's; resolves once it has landed. */
   commit?: (part: 'author' | 'librarian') => Promise<void>;
   log: (level: Level, message: string, data?: unknown) => void;
+  /** Whether a page or an image may be read; absent, any may. */
+  mayRead?: (file: string) => boolean;
+  /**
+   * Given by the server: whether it serves a page. What a sidecar says of one it does not
+   * serve is left out, and hoard's manifest is never looked for: it would be read above any
+   * path a sidecar names, on a machine the page may not come from.
+   */
+  serves?: (id: string) => boolean;
   /** How every library file the import writes is written; the disk unless the server's tree is given. */
   writer?: LibraryWriter;
 }
@@ -145,6 +153,18 @@ export class PageImport {
     });
   }
 
+  #hoardOf(file: string): string | null {
+    return this.#o.serves ? null : hoardRoot(file);
+  }
+
+  // The pages of a tree with a sidecar, but for one a crash left before its page.
+  #recorded(tree: Tree): string[] {
+    return this.#walk(this.#abs(`.neo/pages/${tree}`))
+      .filter((rel) => rel.endsWith('.html.json'))
+      .map((rel) => `${tree}/${rel.slice(0, -'.json'.length)}`)
+      .filter((id) => existsSync(this.#abs(id)) && this.#o.serves?.(id) !== false);
+  }
+
   // What the tree holds: the newest page for each source, every title and source name
   // (by link key), and each page's sidecar; and hoard's roots, from the sources of the
   // pages of both trees.
@@ -156,10 +176,7 @@ export class PageImport {
     for (const rel of this.#walk(this.#abs(this.#o.tree))) if (rel.endsWith('.html')) names.add(key(titleOf(rel)));
     const rootOf = new Map<string, string | null>();
     for (const tree of TREES) {
-      for (const rel of this.#walk(this.#abs(`.neo/pages/${tree}`))) {
-        if (!rel.endsWith('.html.json')) continue;
-        const id = `${tree}/${rel.slice(0, -'.json'.length)}`;
-        if (!existsSync(this.#abs(id))) continue; // a sidecar a crash left before its page
+      for (const id of this.#recorded(tree)) {
         const file = this.#abs(this.#sidecarOf(id));
         try {
           const page = JSON.parse(readFileSync(file, 'utf8')) as unknown;
@@ -168,7 +185,7 @@ export class PageImport {
             continue;
           }
           const dir = path.dirname(page.source.path);
-          if (!rootOf.has(dir)) rootOf.set(dir, hoardRoot(page.source.path));
+          if (!rootOf.has(dir)) rootOf.set(dir, this.#hoardOf(page.source.path));
           const root = rootOf.get(dir);
           if (root) hoards.add(root);
           if (tree !== this.#o.tree) continue;
@@ -210,7 +227,7 @@ export class PageImport {
     const { bySource, names, hoards, sidecars } = this.#known();
     // a list that takes hoard's pages along with an old vault's says where hoard is
     for (const pick of picks) {
-      const root = hoardRoot(typeof pick === 'string' ? pick : pick.path);
+      const root = this.#hoardOf(typeof pick === 'string' ? pick : pick.path);
       if (root) hoards.add(root);
     }
     const verdicts = sortPicks(picks, {
@@ -227,6 +244,7 @@ export class PageImport {
       },
       where: (pageId: string) => ({ pageId }),
       refuseName: (name) => this.#refuseName(name),
+      mayRead: this.#o.mayRead,
       day: this.#now().slice(0, 10),
       blockId: () => this.#id('b'),
     });
