@@ -148,6 +148,10 @@ export interface Sync {
   lend(r: Remote, touched: Touched, version: string): Promise<void>;
   /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. */
   setOnMoved(fn: ((moved: Moved, from: string, to: string) => void) | null): void;
+  /** The server's spelling of `p`, where the disk here takes another one for the same file; `p` itself when it has none. */
+  serversName(p: string): string;
+  /** `p` with its folder spelled as the server has it, where the disk here ignores case. */
+  inServersFolder(p: string): string;
   /** Drops the kept bytes of every version not named here, but for those of an op this has not been told of yet. */
   keepAhead(versions: Iterable<string>): void;
   /** The server version each file of the copy is based on. */
@@ -288,6 +292,23 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && sameFile(localPath(root, p), localPath(root, q)));
     return others.find((q) => files[q].version !== null) ?? others[0];
   }
+  /** The folders the server has files in, by how a disk that ignores case tells them apart. */
+  function serverFolders(): Map<string, string> {
+    return ignoresCase ? foldersOf(Object.keys(files).filter((q) => files[q].version !== null)) : new Map();
+  }
+  function foldersOf(paths: string[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const q of paths) for (let i = q.indexOf('/'); i > 0; i = q.indexOf('/', i + 1)) out.set(foldKey(q.slice(0, i)), q.slice(0, i));
+    return out;
+  }
+  /** `p` in the server's spelling of its folder, or of as much of it as the server has. */
+  function inServersFolder(p: string, folders = serverFolders()): string {
+    for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) {
+      const dir = folders.get(foldKey(p.slice(0, i)));
+      if (dir !== undefined) return dir + p.slice(i);
+    }
+    return p;
+  }
   /** Takes the file of `p` away here, unless it is known by another name too: then only this name goes. */
   function removeHere(p: string): void {
     if (otherName(p) !== undefined) return;
@@ -397,20 +418,42 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function named(found: string[]): string[] {
     if (!ignoresCase) return found;
     const known = spellings();
+    let folders: Map<string, string> | undefined;
     return found.map((p) => {
       if (files[p]?.version != null) return p;
       const other = otherName(p, known);
-      if (other === undefined || (files[p] && files[other].version === null)) return p;
-      if (files[p] && !held.has(p)) dropName(p); // known by both, and this one the server never had
-      return other;
+      if (other !== undefined && (!files[p] || files[other].version !== null)) {
+        if (files[p] && !held.has(p)) dropName(p, other); // known by both, and this one the server never had
+        return other;
+      }
+      // new here, in a folder the server has: refused in this spelling, it would never reach another device
+      const there = held.has(p) ? p : inServersFolder(p, folders ??= serverFolders());
+      if (there !== p && files[p]) dropName(p, there);
+      return there;
     });
   }
-  /** Forgets a name the server never had, of a file that has another. */
-  function dropName(p: string): void {
+  /** Forgets a name the server never had, of a file that goes by `to`. */
+  function dropName(p: string, to: string): void {
+    follow(p, to);
     const latest = journal.latest(p);
     if (latest) journal.ack(p, latest.id);
     delete files[p];
     dirty();
+  }
+
+  // --- a file moved here is a delete and a new file to the server, and the new one can be refused
+  // (its name, its size). So the delete waits (`Entry.after`) until the server has the file under
+  // its new name. When it is refused, the server keeps the old one (`keepCopies`).
+  /** The new file, not sent yet, that `p`, gone from here, has become: the same file on the disk, or the same bytes. */
+  function movedTo(p: string): string | undefined {
+    const { hash, stamp } = files[p];
+    const inode = (s: string) => /^\d+:\d+:\d+:(\d+)/.exec(s)?.[1];
+    const fresh = [...journal.pending()].filter(([q, e]) => q !== p && e.op === 'put' && files[q]?.version === null).map(([q]) => q);
+    return fresh.find((q) => inode(stamp) !== undefined && inode(files[q].stamp) === inode(stamp)) ?? fresh.find((q) => hash && files[q].hash === hash);
+  }
+  /** What waits for `from` waits for `to`, which has its words now. */
+  function follow(from: string, to: string): void {
+    for (const e of [...journal.pending().values()]) if (e.op === 'delete' && e.after === from) journal.waitFor(e.path, to);
   }
 
   function scanNow(scopes: string[], after?: string): void {
@@ -426,7 +469,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
       const seen = new Set(named(found));
       for (const p of seen) checkOne(p);
-      for (const p of Object.keys(files)) if (inScope(p) && !seen.has(p) && files[p].hash !== null) checkOne(p, after);
+      for (const p of Object.keys(files)) {
+        if (!inScope(p) || seen.has(p) || files[p].hash === null) continue;
+        const to = after ?? (fs.existsSync(localPath(root, p)) ? undefined : movedTo(p));
+        const isNew = files[p].version === null;
+        checkOne(p, to);
+        if (isNew && to !== undefined) follow(p, to);
+      }
     }
   }
 
@@ -799,6 +848,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         delete files[from];
         retryLater(from); // the other note may have one of its own
       }
+      follow(from, moved.get(from)!.path);
       journal.ack(from, was);
     }
     saveNow();
@@ -1148,9 +1198,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             return true;
           }
           if (got || !stale) outcome?.(false);
+          // its folder has another spelling there: on this disk the file is in that one as well
+          const there = ignoresCase && out.code === 'case_clash' && out.path !== undefined ? inServersFolder(p, foldersOf([out.path])) : p;
+          if (there !== p && files[p]?.version == null && !held.has(p)) { dropName(p, there); checkOne(there); return false; }
           // refused for its folder's name, another name of its own would be refused too
           const sameName = out.code === 'case_clash' && out.path !== undefined && path.posix.dirname(out.path) === path.posix.dirname(p);
-          if (sameName && files[p]?.version == null && otherName(p) === out.path) { dropName(p); return false; }
+          if (sameName && files[p]?.version == null && otherName(p) === out.path) { dropName(p, out.path!); return false; }
           if ((got || sameName) && job.base === null && besideIt(p, got)) return false;
           if (!stale && held.has(p)) { asideAhead(p, job.bytes, { kind: 'refused', code: `${out.status} ${out.code}` }); return false; }
           if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
@@ -1474,6 +1527,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       fs.rmSync(aheadFile(made), { force: true });
     },
     setOnMoved(fn) { onMoved = fn; },
+    serversName(p) {
+      open();
+      if (!ignoresCase || files[p]?.version != null) return p;
+      const other = otherName(p);
+      return other !== undefined && files[other].version !== null ? other : inServersFolder(p);
+    },
+    inServersFolder: (p) => { open(); return inServersFolder(p); },
     keepAhead(versions) {
       const keep = new Set(versions);
       for (const version of keep) justKept.delete(version);

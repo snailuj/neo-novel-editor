@@ -127,3 +127,6 @@ export function foldCase(t: Cleanup, root: string): void {
   folding.add(root);
   t.after(() => { folding.delete(root); });
 }
+
+/** Whether the disk `root` is on ignores case. */
+export const ignoresCase = (root: string): boolean => fs.existsSync(path.join(path.dirname(root), path.basename(root).toUpperCase()));
