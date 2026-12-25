@@ -169,6 +169,23 @@ describe("letters typed straight after erasing from inside a link go back into i
     expect(editor.getDoc()).toBe(apart);
   });
 
+  // as a phone's cursor drag does, with no key and no press
+  it("not once the caret is moved without a key, even back again", () => {
+    const editor = erased();
+    const at = editor.view.state.selection.main.head;
+    select(editor, 1);
+    select(editor, at);
+    type(editor, "ds");
+    expect(editor.getDoc()).toBe(apart);
+  });
+
+  it("not once a format is waiting for what is typed next", () => {
+    const editor = erased();
+    editor.run("bold");
+    type(editor, "ds");
+    expect(editor.getDoc()).toBe(note(`by ${LINK}roa</a><strong>ds</strong> home`));
+  });
+
   it("not after a press of the mouse, even where the caret stands", () => {
     const editor = erased();
     editor.view.contentDOM.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 2 }));
@@ -201,6 +218,14 @@ describe("letters typed straight after erasing from inside a link go back into i
   it("not when what was erased stood after the link", () => {
     const editor = mount(note(`by ${LINK}roa</a>x home`));
     caretAfter(editor, "</a>x");
+    press(editor, "Backspace");
+    type(editor, "ds");
+    expect(editor.getDoc()).toBe(apart);
+  });
+
+  it("not when what a selection erased stood after the link, though it began inside", () => {
+    const editor = mount(note(`by ${LINK}roa</a>x home`));
+    select(editor, editor.getDoc().indexOf("</a>"), editor.getDoc().indexOf("</a>x") + "</a>x".length);
     press(editor, "Backspace");
     type(editor, "ds");
     expect(editor.getDoc()).toBe(apart);

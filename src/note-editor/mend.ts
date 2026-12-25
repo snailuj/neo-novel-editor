@@ -21,14 +21,13 @@ const CARRIES_ON = new Set(["Backspace", "Delete", "Shift", "Control", "Alt", "A
 /** Something other than typing has happened. */
 const endMend = StateEffect.define<null>();
 
-/** True when a change took something that could be seen from inside this link. */
+/** True when a change took something from inside this link. */
 function erasedFrom(tr: Transaction, link: Elem): boolean {
   // A phone keyboard can shorten or rewrite a word as though it were typing.
   if (!["input.type", "delete.backward", "delete.forward"].some((event) => tr.isUserEvent(event))) return false;
   let hit = false;
   tr.changes.iterChanges((from, to, at) => {
-    const taken = tr.startState.sliceDoc(from, to).replace(/<!--[\s\S]*?-->|<[^>]*>/g, "");
-    hit ||= at >= link.openTo && at <= link.closeFrom && taken !== "";
+    hit ||= at >= link.openTo && at <= link.closeFrom && to > from;
   });
   return hit;
 }

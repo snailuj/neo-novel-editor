@@ -49,6 +49,9 @@ describe("a typed link draws as a link, showing only its words and changing no b
     ["not closed", note("[[Keeper] ]"), "[[Keeper] ]"],
     ["crossing a tag", note("[[Kee<em>per]]</em>"), "[[Keeper]]"],
     ["with formatting in its bare name", note("[[Kee<em>pe</em>r]]"), "[[Keeper]]"],
+    ["with formatting in the heading after its bare name", note("[[Keeper#<em>end</em>]]"), "[[Keeper#end]]"],
+    ["with a comment in the name before its words", note("[[Kee<!--c-->per|there]]"), "[[Keeper|there]]"],
+    ["crossing a tag in its words", note("[[Keeper|the <em>wall]]</em>"), "[[Keeper|the wall]]"],
   ] as const;
   for (const [name, source, text] of asTyped) {
     it(`but not ${name}`, () => {
@@ -181,11 +184,19 @@ describe("the cursor goes into a typed link's words, and its brackets stay whole
     expect(editor.getDoc()).toBe("<p>[[Keeper|old]]</p>\n<p>[[Keeper|man]]</p>");
   });
 
-  it("stays apart from the next when two lines are joined", () => {
-    const editor = mount("<p>[[Keeper]]</p>\n<p>[[Nobody]]</p>");
-    caretAfter(editor, "<p>[[Keeper]]</p>\n<p>");
+  it("stays apart from the next when the text between them is deleted across lines", () => {
+    const editor = mount("<p>a [[Keeper]]</p>\n<p>[[Nobody]] b</p>");
+    select(editor, editor.getDoc().indexOf("per]]"), editor.getDoc().indexOf("body"));
     press(editor, "Backspace");
-    expect(editor.getDoc()).toBe("<p>[[Keeper]][[Nobody]]</p>");
+    expect(editor.getDoc()).toBe("<p>a [[Kee]][[body]] b</p>");
+  });
+
+  it("takes no waiting format inside its bare name, which would break it", () => {
+    const editor = mount(note("a [[Salt - Road]] b"));
+    caretAfter(editor, "[[Salt ");
+    press(editor, "b", { ctrlKey: true });
+    type(editor, "x");
+    expect(editor.getDoc()).toBe(note("a [[Salt x- Road]] b"));
   });
 
   it("is made bold whole, when part of its name is selected", () => {
