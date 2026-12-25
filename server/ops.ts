@@ -176,7 +176,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
-    library: () => dir, pages, marks, writer, shown, steady, log, serves,
+    library: () => dir, pages, marks, writer, shown, steady, log, serves, part: history.repo.folders !== undefined,
     embed: () => loadedModel,
     ownerOf: (root, page) => ownerOf(root, page, log, serves),
     layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release, handOver: history.handOver },
@@ -230,7 +230,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
     return ripple.decide(id, decision);
   });
-  host.handle('ripple.overview', () => ripple.overview());
+  host.handle('ripple.overview', () => ripple.overviewOfPart());
 
   const importer = serverImport({
     sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },

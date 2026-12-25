@@ -28,7 +28,7 @@ import { newNote } from '../../librarian/html-note.ts';
 import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { inline } from '../wiki/inline.ts';
 import { noteInline, plan, type Plan } from './apply.ts';
-import { type Answer, AnswerError, readAnswer, type Proposed } from './contract.ts';
+import { type Answer, AnswerError, plainText, readAnswer, type Proposed } from './contract.ts';
 import { corpusPath, findPage, pageOrigin, pagesCorpus, pageText, readLibrary, sidecarRel, type PageLibrary, type RipplePage } from './library.ts';
 import { buildPacket } from './packet.ts';
 import type { OwnerOf, RippleMarks } from './ports.ts';
@@ -73,6 +73,8 @@ export interface RippleOptions {
   now?: () => Date;
   /** Whether the library serves a path (the server's --folders); absent, all of it. */
   serves?: (path: string) => boolean;
+  /** Set where the library also holds pages it does not serve (the server's --folders): a card on a page that is not found may be of one. */
+  part?: boolean;
   log: Log;
 }
 
@@ -189,6 +191,25 @@ export class Ripple {
 
   #serves(rel: string): boolean {
     return this.#o.serves?.(rel) ?? true;
+  }
+
+  /**
+   * Whether a card is of a page the library does not serve, as its source or its target. It
+   * names its target by title, alias or id, and `library` holds served pages alone. So where
+   * only a part is served, a target not found counts as unserved, as does a claim on words the
+   * page found does not have: another page may have had the name. A mint's target is new.
+   */
+  #hides(p: RippleProposal, library: PageLibrary | null): boolean {
+    if (!this.#serves(p.source.page)) return true;
+    if (p.kind === 'mint' || !library) return false;
+    const page = findPage(library, p.target ?? '');
+    const holds = (words = '') => words !== '' && plainText(page!.text).includes(plainText(words));
+    return !page || (p.kind === 'claim' && !holds(p.anchor) && !holds(p.text));
+  }
+
+  /** The pages to look for a card's target in, for #hides; null where every page is served. */
+  async #known(): Promise<PageLibrary | null> {
+    return this.#o.part ? this.#library() : null;
   }
 
   // A file the library does not serve reads as one that is not there.
@@ -330,13 +351,14 @@ export class Ripple {
   async #answers(state: RippleState): Promise<{ read: number; proposals: number; repeats: number; problems: string[] }> {
     const out = { read: 0, proposals: 0, repeats: 0, problems: [] as string[] };
     // a target is judged by the page it names, so a title and an id are one card
-    const library = [...state.jobs.values()].some((j) => j.state === 'packeted' && existsSync(this.#inboxFile(j.id))) ? await this.#library() : { pages: [] };
+    // an answer about a page the library does not serve waits, since the page may be listed again
+    const answered = [...state.jobs.values()].filter((j) => j.state === 'packeted' && this.#serves(j.source.page) && existsSync(this.#inboxFile(j.id)));
+    const library = answered.length ? await this.#library() : { pages: [] };
     const resolve = (target: string) => findPage(library, target)?.id ?? null;
     const held = heldCards(state, resolve);
     const records: (RippleJob | RippleProposal)[] = [];
     let brief: { text: string; sha256: string } | null = null;
-    for (const job of state.jobs.values()) {
-      if (job.state !== 'packeted' || !existsSync(this.#inboxFile(job.id))) continue;
+    for (const job of answered) {
       const { problem: _problem, ...rest } = job;
       const packetFile = this.#packetFile(job.id);
       if (!existsSync(packetFile)) {
@@ -369,7 +391,7 @@ export class Ripple {
       });
       records.push(...fresh, { ...rest, at, state: 'judged' });
       out.read++;
-      out.proposals += fresh.filter((p) => p.status === 'proposed').length;
+      out.proposals += fresh.filter((p) => p.status === 'proposed' && !this.#hides(p, this.#o.part ? library : null)).length;
     }
     if (records.length) await this.#append(records);
     return out;
@@ -405,7 +427,7 @@ export class Ripple {
   async #decide(id: string, decision: 'apply' | 'reject' | 'defer'): Promise<Decided> {
     const state = this.#rulings.read();
     const p = state.proposals.get(id);
-    if (!p) throw new Error('Ripple has no such proposal.');
+    if (!p || this.#hides(p, await this.#known())) throw new Error('Ripple has no such proposal.');
     if (p.status === 'applied' || p.status === 'rejected') return { proposal: p, said: `It was ${p.status} already.`, page: null };
     const at = this.#now();
     const ruled = async (fields: Partial<RippleProposal>, said: string, page: Decided['page'] = null): Promise<Decided> => {
@@ -588,8 +610,13 @@ export class Ripple {
     throw new Error(`The change could not be written (${done.reason}). Apply again to read the page afresh.`);
   }
 
+  /** The overview where only a part of the library is served: its pages are read, to leave out the cards of others. */
+  async overviewOfPart(): Promise<Overview> {
+    return this.overview(await this.#known());
+  }
+
   /** What waits: jobs for the judge, proposals for the author. Reads; never writes. */
-  overview(): Overview {
+  overview(library: PageLibrary | null = null): Overview {
     const state = this.#rulings.read();
     const proposals = [...state.proposals.values()];
     return {
@@ -600,7 +627,7 @@ export class Ripple {
         id: j.id, title: j.source.title, hop: j.hop, origin: j.origin, state: j.state, problem: j.problem ?? null,
         packet: this.#shown(this.#packetFile(j.id)), answer: this.#shown(this.#inboxFile(j.id)),
       })),
-      proposals: proposals.filter((p) => (p.status === 'proposed' || p.status === 'deferred') && this.#serves(p.source.page)).map((p) => ({
+      proposals: proposals.filter((p) => (p.status === 'proposed' || p.status === 'deferred') && !this.#hides(p, library)).map((p) => ({
         id: p.id, kind: p.kind, status: p.status, hop: p.hop, reason: p.reason,
         from: p.source.title, target: p.target ?? '', anchor: p.anchor ?? null, text: p.text ?? null, line: p.line ?? null,
         quote: p.quote ?? null, delta: p.delta ?? null,

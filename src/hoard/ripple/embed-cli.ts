@@ -37,7 +37,7 @@ export async function topUp(library: string, embed: Embed, log: (message: string
   const pages = await steady(() => readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page, quiet), log: quiet }));
   if (!pages.pages.length) throw new Error(`${library} has no pages yet`);
   const state = new Rulings(() => library).read();
-  const waiting = [...state.jobs.values()].filter((j) => j.state === 'packeted' && !existsSync(rippleFiles(library, j.id).answer));
+  const waiting = [...state.jobs.values()].filter((j) => j.state === 'packeted' && store.serves(j.source.page) && !existsSync(rippleFiles(library, j.id).answer));
   const out: TopUp = { waiting: waiting.length, written: 0 };
   if (!waiting.length) return out;
   const { corpus, byPath } = pagesCorpus(pages, quiet);

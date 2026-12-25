@@ -94,3 +94,56 @@ test('the marks of a page whose place a link takes are gone from the devices wit
   assert.deepEqual(await both(), [true, true]);
   assert.ok(existsSync(path.join(h.repo, marksOf(TIDE))));
 });
+
+const at = '2026-12-01T10:00:00Z';
+const jobOf = (n: number, page: string, state = 'judged') => ({
+  version: 1, type: 'job', id: `j-00000000000${n.toString(16)}`, at, state, origin: 'asked', source: { page, title: path.basename(page, '.html') }, source_hash: 'a'.repeat(64), commit: null, hop: 0,
+});
+/** A waiting job for each page, and a waiting card from `card.page` to `card.target`. */
+const logOf = (jobs: string[], cards: { page: string; kind: string; target: string; anchor?: string; text?: string; line?: string }[]) => [
+  ...jobs.map((page, n) => jobOf(n, page, 'packeted')),
+  ...cards.flatMap(({ page, ...card }, i) => {
+    const job = jobOf(i + 5, page);
+    return [job, { version: 1, type: 'proposal', id: `r-00000000000${i}`, at, job: job.id, status: 'proposed', hop: 0, source: job.source, reason: 'Same coast.', quote: 'The tide is slow today', ...card }];
+  }),
+].map((r) => `${JSON.stringify(r)}\n`).join('');
+const RULINGS = '.neo/ripple/rulings.jsonl';
+
+test('ripple lists, decides and reads answers for no job or card whose source or target is not served', async (t) => {
+  const words = 'Zebrawood piles stand.';
+  const claim = (target: string, anchor: string) => ({ page: TIDE, kind: 'claim', target, anchor, text: 'New words.' });
+  const hidden = [
+    { page: WHARF, kind: 'claim', target: 'Quay', anchor: 'The quay is old.', text: 'x' },
+    claim('Wharf', words), claim(WHARF, words),
+    // a page that is served answers to the title now, and the words are not its own
+    claim('Pier', words),
+    { page: TIDE, kind: 'topic', target: 'Wharf', line: '[[Tide]]' },
+  ];
+  const shown = [claim('Quay', 'The quay is old.'), claim('Old Quay', 'The quay is old.'), { page: TIDE, kind: 'topic', target: 'Quay', line: '[[Tide]]' }, { page: TIDE, kind: 'mint', target: 'Wharf', text: 'A wharf.' }];
+  const h = cloneOf(t, {
+    [WHARF]: note(words), 'wiki/Pier.html': note(words), 'lore/Pier.html': note('A pier.'), [TIDE]: note('The tide is slow today.'),
+    'lore/Quay.html': note('The quay is old.').replace('<p', '<meta name="aliases" content="Old Quay">\n<p'),
+    [RULINGS]: logOf([WHARF, TIDE], [...hidden, ...shown]),
+    ...Object.fromEntries([0, 1].flatMap((n) => [[`.neo/ripple/packets/j-00000000000${n}.md`, words], [`.neo/ripple/inbox/j-00000000000${n}.jsonl`, 'no answer']])),
+  });
+  const s = await serving(t, h, ['lore']);
+  const overview = await s.op('ripple.overview', null);
+  assert.equal(overview.status, 200, JSON.stringify(overview.json));
+  const view = overview.json.result;
+  assert.deepEqual(view.jobs.map((j: { title: string }) => j.title), ['Tide']);
+  assert.deepEqual(view.proposals.map((p: { id: string }) => p.id), shown.map((_, i) => `r-00000000000${hidden.length + i}`));
+
+  const log = text(h, RULINGS);
+  const none = await s.op('ripple.decide', { id: 'r-ffffffffffff', decision: 'reject' });
+  for (const n of hidden.keys()) {
+    for (const decision of ['apply', 'reject', 'defer']) {
+      const reply = await s.op('ripple.decide', { id: `r-00000000000${n}`, decision });
+      assert.deepEqual([reply.status, reply.json], [none.status, none.json], `${n} ${decision}`);
+    }
+  }
+  assert.equal(text(h, RULINGS), log, 'the cards are as they were');
+  assert.equal((await s.op('ripple.decide', { id: `r-00000000000${hidden.length}`, decision: 'reject' })).json.result.proposal.status, 'rejected');
+
+  const run = (await s.op('ripple.run', {})).json.result;
+  assert.deepEqual(run.problems.map((p: string) => p.split(':')[0]), ['Tide']);
+});
