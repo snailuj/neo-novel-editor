@@ -86,6 +86,10 @@ test('a write that names no base makes a file deleted outside the server again, 
   assert.equal(readFileSync(at('.neo/ripple/gone.md'), 'utf8'), 'v2');
   await assert.rejects(writer.write(at('.neo/ripple/edited.md'), 'v2'), StaleWrite);
   assert.equal(readFileSync(at('.neo/ripple/edited.md'), 'utf8'), 'by hand');
+  // One that names what it read is refused as well: the file it read is gone, and that is news to the store.
+  rmSync(at('.neo/ripple/gone.md'));
+  await assert.rejects(writer.write(at('.neo/ripple/gone.md'), 'v3', 'v2'), StaleWrite);
+  assert.equal(existsSync(at('.neo/ripple/gone.md')), false);
   // One that names the bytes it read off the disk has seen the edit.
   await writer.write(at('.neo/ripple/edited.md'), 'both', 'by hand');
   assert.equal(readFileSync(at('.neo/ripple/edited.md'), 'utf8'), 'both');

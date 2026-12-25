@@ -49,8 +49,6 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     const operation = stoppedOperation(history.repo.top);
     return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
   };
-  // The tree reads the disk now; a file edited after that is in no index, though the first commit takes it up.
-  const since = history.lastCommit();
   const tree = await openTree({
     repo: options.repo, library: options.library, state: options.state, log,
     onChange: (device) => history.wrote(device),
@@ -59,7 +57,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   });
   late.tree = tree;
   await history.start();
-  const sync = await openSync({ history, tree, since, intervalMs: options.syncSeconds * 1000, log, clock: options.clock });
+  const sync = await openSync({ history, tree, intervalMs: options.syncSeconds * 1000, log, clock: options.clock });
   late.sync = sync;
   sync.start();
   return {

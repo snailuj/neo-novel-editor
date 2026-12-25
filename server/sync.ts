@@ -1,16 +1,17 @@
 // Shares the clone with its remote on a timer: commit what is waiting, `pull --rebase`,
 // `push`. The commit, pull and rescan run inside the tree's exclusive hold, so no client
 // write or read meets a library that is half way through a pull. What the pull changed, and
-// what any commit since the last cycle changed, is re-hashed through the tree, which raises
-// the seq, so clients see the remote's changes and edits made by hand like any other. A rebase that conflicts is aborted before its markers can be read.
+// what was changed by hand since the last cycle, is re-hashed through the tree, which raises
+// the seq, so clients see both like any other change. A rebase that conflicts is aborted before its markers can be read.
 import { rm, writeFile } from 'node:fs/promises';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
+import { stoppedOperation } from './history/commit.ts';
 import { IGNORED, ignoreSpecs, libraryNames, wholeSpec } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
 import { rebaseInProgress as rebaseInProgressIn, type History } from './history.ts';
 import type { Log } from './log.ts';
-import type { Held, Tree } from './tree.ts';
+import type { Tree } from './tree.ts';
 
 export type SyncState = 'ok' | 'conflict' | 'error' | 'rebase_in_progress' | 'off';
 export interface SyncStatus { state: SyncState; at: string | null; message: string }
@@ -24,8 +25,6 @@ export interface SyncOptions {
   clock?: Clock;
   /** Each git call may take this long. Default 2 minutes: a push of a large library over a slow link. */
   gitTimeoutMs?: number;
-  /** HEAD before the tree read the disk at open, null for none: what later commits changed, the tree may not have seen. Default: the history's newest commit. */
-  since?: string | null;
 }
 
 export interface Sync {
@@ -85,29 +84,13 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
 
   const rebaseInProgress = () => rebaseInProgressIn(git, repo.top);
 
-  /**
-   * Library paths, relative to the library, that any commit in only one of `before` and `after`
-   * changed; `before` null means every commit of `after`. A diff of the two would miss an edit
-   * put back by a later commit, which the tree may have met in between.
-   */
+  /** Library paths between two commits, relative to the library; `before` null lists everything `after` holds. */
   async function changedPaths(before: string | null, after: string): Promise<string[]> {
-    const range = before === null ? after : `${before}...${after}`;
-    const { stdout } = await run(['log', '--format=', '-m', '--full-history', '--no-renames', '--name-only', '-z', range, '--', wholeSpec(repo)]);
+    const spec = wholeSpec(repo);
+    const { stdout } = before === null
+      ? await run(['diff-tree', '--root', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', after, '--', spec])
+      : await run(['diff', '--no-renames', '--name-only', '-z', before, after, '--', spec]);
     return libraryNames(repo, stdout.split('\0').filter(Boolean), (level, message, data) => log(level, message, data as Record<string, unknown>));
-  }
-
-  /** The commit up to which the tree has been compared with the disk. */
-  let compared = options.since === undefined ? history.lastCommit() : options.since;
-  /**
-   * Raises what the commits up to `head` changed and the tree has not seen, whoever made them:
-   * the history's commits also take up files edited by hand. A failure leaves `compared` as it
-   * was, so the next cycle looks again.
-   */
-  async function compare(held: Held, head: string | null): Promise<number> {
-    if (head === null || head === compared) return 0;
-    const changed = await held.rescan(await changedPaths(compared, head));
-    compared = head;
-    return changed;
   }
 
   /**
@@ -145,13 +128,17 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const start = performance.now();
     const branch = (await run(['symbolic-ref', '--short', 'HEAD']).catch(() => ({ stdout: '' }))).stdout.trim();
     if (!branch) throw new Error('HEAD is not on a branch, so there is nothing to pull into or push from');
+    // The whole library is looked at while clients write; only what differs is looked at again in the hold.
+    const differing = await tree.differing();
     // The pull and rescan hold the tree; the push only sends commits already made, so the
     // clients write and read while it is on the wire.
     const { committed, before, head, outside, changed } = await tree.exclusive(async (held) => {
+      // First, so a commit or a pull that fails has still raised them. What a git command
+      // stopped part way left on disk is not raised: it may be conflict markers.
+      const outside = stoppedOperation(repo.top) ? 0 : await held.rescan(differing);
       const committed = await history.commit('sync');
-      const before = history.lastCommit();
-      // Ahead of the pull, so a pull that conflicts or fails has still raised the outside edits.
-      const outside = await compare(held, await history.head());
+      // The clone's own HEAD, since the history does not know of a commit or a reset made by hand.
+      const before = await history.head();
       // After the commit above, whatever is still changed is a file the server leaves alone.
       const why = blockedBy(await blockers());
       if (why) throw new Error(why);
@@ -184,8 +171,8 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       }
       const head = (await run(['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
       let changed = 0;
-      if (pulled && head !== before) {
-        changed = await compare(held, head);
+      if (pulled) {
+        if (head !== before) changed = await held.rescan(await changedPaths(before, head));
         history.setLastCommit(head);
       }
       return { committed, before, head, outside, changed };

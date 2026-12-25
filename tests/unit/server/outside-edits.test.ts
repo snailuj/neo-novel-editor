@@ -9,6 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { ApiError } from '../../../server/errors.ts';
+import { TEMP_PREFIX } from '../../../server/paths.ts';
 import { openTree, type TreeOptions } from '../../../server/tree.ts';
 import { captureLog, foldingDisk, openTestTree, refused, tempHoard } from './hoard.ts';
 import { startServer } from './support.ts';
@@ -198,4 +200,119 @@ test('a client that read before an outside edit has its save refused, reads the 
   assert.deepEqual((await client.changes(cursor)).json.changes, [{ path: 'wiki/a.html', version: blob(h.repo, 'by hand') }]);
   assert.equal((await client.put('wiki/a.html', 'both', { 'If-Match': String(second.headers.etag) })).status, 200);
   assert.equal(onDisk(h, 'wiki/a.html'), 'both');
+});
+
+test('a look at the whole disk names what changed, came or went, leaves a temp file the server may be writing, and names a file it cannot read as unchanged', async (t) => {
+  const h = tempHoard(t);
+  let locked = '';
+  const { lines, log } = captureLog();
+  const readFile = async (file: string) => {
+    if (path.basename(file) === locked) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return readFileSync(file);
+  };
+  const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log, readFile });
+  for (const name of ['same', 'edited', 'gone', 'held']) await tree.put(`wiki/${name}.html`, Buffer.from(name), NEW);
+  assert.deepEqual(await tree.differing(), [], 'the baseline: nothing differs');
+  const temp = at(h, `wiki/${TEMP_PREFIX}half`);
+  writeFileSync(temp, 'half written');
+  writeFileSync(at(h, 'wiki/edited.html'), 'by hand');
+  writeFileSync(at(h, 'wiki/made.html'), 'by hand');
+  rmSync(at(h, 'wiki/gone.html'));
+  locked = 'held.html';
+  const seq = tree.currentSeq();
+  assert.deepEqual((await tree.differing()).sort(), ['wiki/edited.html', 'wiki/gone.html', 'wiki/made.html']);
+  assert.ok(existsSync(temp));
+  assert.ok(lines.some((l) => l.level === 'warn' && l.path === 'wiki/held.html'), 'the file it could not read is logged');
+  assert.equal(tree.currentSeq(), seq, 'looking raises nothing by itself');
+  await tree.close();
+});
+
+test('a read of a path the tree holds none for looks at the disk before it answers 404', async (t) => {
+  const { h, tree, seq, since } = await changedOutside(t, (r) => writeFileSync(at(r, 'wiki/b.html'), 'made by hand'));
+  await refused(tree.read('wiki/never.html'), 'not_found', 404);
+  assert.equal(tree.currentSeq(), seq);
+  assert.equal((await tree.read('wiki/b.html')).bytes.toString(), 'made by hand');
+  assert.deepEqual(since(), [{ path: 'wiki/b.html', version: blob(h.repo, 'made by hand') }]);
+  await tree.close();
+});
+
+/** A tree whose renames onto the library fail with EBUSY while `hold.busy` lasts, as Windows does for a file another program has open. */
+async function lockable(t: Parameters<typeof tempHoard>[0]) {
+  const h = tempHoard(t);
+  const hold = { busy: 0, during: () => {}, tries: 0 };
+  const rename: NonNullable<TreeOptions['rename']> = async (from, to) => {
+    hold.tries += 1;
+    if (hold.busy > 0) { hold.busy -= 1; hold.during(); throw Object.assign(new Error('locked'), { code: 'EBUSY' }); }
+    renameSync(from, to);
+  };
+  const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, rename });
+  const { version: v1 } = await tree.put('wiki/a.html', Buffer.from('v1'), NEW);
+  hold.tries = 0;
+  return { h, tree, v1, hold };
+}
+
+test('a save or a move that waits for another program to let go of the file is refused if that program saved it meanwhile, and lands if it did not', async (t) => {
+  const { h, tree, v1, hold } = await lockable(t);
+  hold.during = () => edited(h);
+  hold.busy = 2;
+  assert.equal((await refused(tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: v1 }), 'stale', 412)).extra.version, blob(h.repo, 'by hand'));
+  assert.equal(hold.tries, 1, 'the lock was met, and the change stopped the save before a second try');
+  assert.deepEqual([onDisk(h, 'wiki/a.html'), readdirSync(at(h, 'wiki'))], ['by hand', ['a.html']]);
+
+  const hand = tree.version('wiki/a.html')!;
+  hold.during = () => writeFileSync(at(h, 'wiki/a.html'), 'by hand again');
+  hold.busy = 1;
+  await refused(tree.move('wiki/a.html', 'wiki/b.html', hand), 'stale', 412);
+  hold.during = () => writeFileSync(at(h, 'wiki/b.html'), 'made by hand');
+  hold.busy = 1;
+  await refused(tree.move('wiki/a.html', 'wiki/b.html', tree.version('wiki/a.html')!), 'exists', 409);
+  assert.deepEqual([onDisk(h, 'wiki/a.html'), onDisk(h, 'wiki/b.html')], ['by hand again', 'made by hand']);
+
+  hold.during = () => {};
+  hold.busy = 3;
+  hold.tries = 0;
+  await tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: tree.version('wiki/a.html')! });
+  hold.busy = 1;
+  await tree.move('wiki/a.html', 'wiki/c.html', tree.version('wiki/a.html')!);
+  assert.equal(hold.tries, 6);
+  assert.equal(onDisk(h, 'wiki/c.html'), 'v2');
+  await tree.close();
+});
+
+test('a write to a file that cannot be read fails and changes nothing, save where a short wait frees it', async (t) => {
+  const h = tempHoard(t);
+  const fault = { code: '', times: 0 };
+  const readFile = async (file: string) => {
+    if (fault.times > 0) { fault.times -= 1; throw Object.assign(new Error(`${fault.code}: no read`), { code: fault.code }); }
+    return readFileSync(file);
+  };
+  const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, readFile });
+  const { version: v1, seq } = await tree.put('a.html', Buffer.from('v1'), NEW);
+  for (const act of [() => tree.put('a.html', Buffer.from('v2'), { ifMatch: v1 }), () => tree.remove('a.html', v1), () => tree.move('a.html', 'b.html', v1)]) {
+    Object.assign(fault, { code: 'EACCES', times: 1 });
+    await assert.rejects(act(), /EACCES/);
+    assert.equal(fault.times, 0, 'the read was tried');
+    assert.deepEqual([onDisk(h, 'a.html'), tree.currentSeq()], ['v1', seq]);
+  }
+  Object.assign(fault, { code: 'EBUSY', times: 2 });
+  await tree.put('a.html', Buffer.from('v2'), { ifMatch: v1 });
+  assert.equal(onDisk(h, 'a.html'), 'v2');
+  await tree.close();
+});
+
+test('a difference that is a git command\'s conflict markers, left while the write looked at the disk, is refused as held and never raised', async (t) => {
+  const h = tempHoard(t);
+  let stopped = false;
+  let merge = () => {};
+  const tree = await openTree({
+    repo: h.repo, library: 'library', state: h.state, log: captureLog().log,
+    hold: () => (stopped ? new ApiError('rebase_in_progress', 503, 'a merge is in progress') : null),
+    readFile: async (file) => { merge(); return readFileSync(file); },
+  });
+  const { version: v1, seq } = await tree.put('a.html', Buffer.from('v1'), NEW);
+  merge = () => { stopped = true; writeFileSync(at(h, 'a.html'), '<<<<<<< ours'); };
+  await refused(tree.put('a.html', Buffer.from('v2'), { ifMatch: v1 }), 'rebase_in_progress', 503);
+  assert.equal(onDisk(h, 'a.html'), '<<<<<<< ours', 'the markers came while the write looked');
+  assert.deepEqual([tree.currentSeq(), tree.version('a.html')], [seq, v1]);
+  await tree.close();
 });
