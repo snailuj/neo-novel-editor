@@ -31,6 +31,14 @@ A change to something you wrote arrives as a suggestion with Accept and Decline.
 
 Open a page beside the book and choose Edit this note. `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, `**dusk**` turns bold, and `[[` offers your other pages to link to. Tables show, but you can't type in them yet.
 
+### Keep writing without a connection
+
+On one computer you never need a connection, because your library is a folder on it. If you write on several, a server of your own can keep them in step. Each computer has a full copy, so when the server is out of reach you can still write chapters, and edit, rename and make notes. Your changes go up when it is back.
+
+There is a gap. If you change the same chapter or note on two computers while they are apart, only one version stays on the page. The other is set aside in a hidden folder, `.neo-sync`, inside your library folder, and **no message tells you**. The fix is being tested.
+
+The server comes with the source, but it has no setup guide yet.
+
 ### And the rest
 
 - **Follow a link.** Ctrl+click a `[[link]]` in a chapter and its page opens beside the book. Rename a page and the links to it follow.
@@ -61,10 +69,11 @@ These pictures come from the mock too. The design is agreed and building has sta
 - **Notes without a book.** Open, edit and file notes on a screen of their own.
 - **Two keys to anywhere.** Ctrl+O goes to any note or book, Ctrl+P runs any command, and you can set your own keys.
 - **Tables you can type in,** with properties, an outline and a list of what links here.
-- **Writing offline on several devices.** Changes meet up later, and neither side's words are lost.
+- **One page changed on two computers.** Changes to different paragraphs are joined. If both changed the same paragraph, one version comes back as a suggestion to accept or decline.
 
 ## Added lately
 
+- 25 December 2026: Keep writing when your own server is out of reach.
 - 25 December 2026: Undo no longer loses words when a save is refused.
 - 23 December 2026: Accept or decline suggestions typed in a note.
 - 22 December 2026: Edit, make, rename and move ordinary web-page notes.
@@ -82,6 +91,8 @@ cd neo-novel-editor
 npm install
 npm start
 ```
+
+When Neohoard opens, it asks for the address of a library server. Choose **Not now**: it works without one, and your library stays on your computer. It asks again each time you open it.
 
 Make a new book to play with, then look in the **Plugins** menu.
 
