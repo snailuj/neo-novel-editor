@@ -18,13 +18,14 @@ import { fakeClock } from './server/clock.ts';
 import { git, LIBRARIAN } from './server/history-support.ts';
 import { captureLog, tempHoard } from './server/hoard.ts';
 
-function host(library: string) {
+function host(library: string | (() => string)) {
   const handlers = new Map<string, (payload: unknown) => unknown>();
   let looks = 0;
+  const logs: string[] = [];
   const fake = {
     handle: (channel: string, fn: (payload: unknown) => unknown) => { handlers.set(channel, fn); },
-    log: (_level: string, message: string) => { if (message === 'pages.names.refresh') looks++; },
-    paths: { library: () => library },
+    log: (level: string, message: string) => { logs.push(`${level} ${message}`); if (message === 'pages.names.refresh') looks++; },
+    paths: { library: typeof library === 'string' ? () => library : library },
   };
   const call = async (channel: string, payload?: unknown): Promise<any> => handlers.get(channel)!(payload);
   /** Settles once `count` looks at the disk have ended. */
@@ -38,7 +39,7 @@ function host(library: string) {
     };
     await ended();
   };
-  return { fake: fake as unknown as NeoMainHost, call, until };
+  return { fake: fake as unknown as NeoMainHost, call, until, logs };
 }
 
 const words = (answer: { rows: { id: string; words: number }[] }) => answer.rows.map((r) => [r.id, r.words]);
@@ -84,6 +85,23 @@ test('each question is answered from memory and then finds what changed outside'
     assert.notDeepEqual(await h.call(channel, payload), first, channel);
     await h.until(3);
   }
+});
+
+test('a look at the disk that fails is logged, and the old answer given', async (t) => {
+  const { library, put } = pagesLibrary(t);
+  put('wiki/Tide.html', '<p>one</p>');
+  let gone = false;
+  const h = host(() => { if (gone) throw new Error('no library'); return library; });
+  startPages(h.fake, undefined);
+  const first = await h.call('pages.names');
+  await h.until(1);
+  const failed = () => h.logs.filter((l) => l === 'warn pages.names: the look for changes made outside NEO failed').length;
+  assert.equal(failed(), 0);
+  gone = true;
+  assert.deepEqual(await h.call('pages.names'), first);
+  assert.deepEqual(await h.call('pages.names'), first);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(failed(), 2);
 });
 
 test('names asked for with the revision held come without rows until something changes', async (t) => {
