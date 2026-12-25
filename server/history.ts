@@ -11,9 +11,8 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim } from './history/claims.ts';
 import { creditedText } from './history/credit.ts';
-import { GateRefused } from './history/gate.ts';
 import { commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
-import { Gate } from './history/gate.ts';
+import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
