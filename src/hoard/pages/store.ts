@@ -101,13 +101,15 @@ const CHAPTER = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/;
 // a vault's superseded pages, which stay as they were.
 const LEFT_AS_THEY_ARE = new Set(['Backups', 'Exports', '_deprecated', 'node_modules']);
 const sidecarOf = (id: string) => `.neo/pages/${id}.json`;
-const readNow = (file: string): string | null => {
+// A write's base must be the bytes: text decoded from a file that is not UTF-8 does not give them back.
+const bytesNow = (file: string): Buffer | null => {
   try {
-    return readFileSync(file, 'utf8');
+    return readFileSync(file);
   } catch {
     return null;
   }
 };
+const readNow = (file: string): string | null => bytesNow(file)?.toString('utf8') ?? null;
 const sameFile = (a: string, b: string) => {
   const [x, y] = [statSync(a), statSync(b)];
   return x.ino === y.ino && x.dev === y.dev;
@@ -778,7 +780,7 @@ export class PageStore {
     const step = this.o.onStep;
     const result: Renamed = { id: plan.to, from: plan.from, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] };
     step?.('journal', JOURNAL);
-    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`, readNow(abs(JOURNAL)));
+    await this.#writer.write(abs(JOURNAL), `${JSON.stringify(plan, null, 2)}\n`, bytesNow(abs(JOURNAL)));
     step?.('move', plan.from);
     if (plan.from !== plan.to) await this.#movePage(plan);
     // a page made here, not imported, has no sidecar; one already moved by an earlier run is not there to move
@@ -827,8 +829,8 @@ export class PageStore {
     }
     if (plan.from !== plan.to) {
       await this.#untilFresh(plan, async () => {
-        const was = readNow(abs(RECORD));
-        const record = [...this.#finished(was).filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
+        const was = bytesNow(abs(RECORD));
+        const record = [...this.#finished(was?.toString('utf8') ?? null).filter((r) => r.from !== plan.from), { from: plan.from, to: plan.to }].slice(-RECORD_LENGTH);
         await this.#writer.write(abs(RECORD), `${JSON.stringify(record, null, 2)}\n`, was);
       });
     }

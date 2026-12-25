@@ -142,8 +142,8 @@ test('Embed-On-The-Server: ripple.embed tops up waiting packets through the tree
   await op('ripple.run', {});
   const [job] = (await op('ripple.overview', null)).json.result.jobs;
   assert.match((await client.get(job.packet)).body.toString('utf8'), /meaning model is not set up/);
-  // A line added to the packet outside the server is read with it, so it does not stop the top-up.
-  writeFileSync(path.join(lib, job.packet), `${readFileSync(path.join(lib, job.packet), 'utf8')}a line by hand\n`);
+  // A line added to the packet outside the server, in an encoding that is not UTF-8, is read with it, so it does not stop the top-up.
+  writeFileSync(path.join(lib, job.packet), Buffer.concat([readFileSync(path.join(lib, job.packet)), Buffer.from('a line by h\u00e4nd\n', 'latin1')]));
   const embedded = await op('ripple.embed', {});
   assert.ok(embedded.job, 'ripple.embed runs as a job');
   assert.equal(embedded.status, 200, JSON.stringify(embedded.json));
