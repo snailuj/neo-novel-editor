@@ -25,7 +25,7 @@ export interface SettleOptions {
 }
 
 export interface Settled {
-  commit: string;
+  server: string | null; remote: string; commit: string;
   /** Library paths that clashed, and the copies of the remote's versions. */
   paths: string[]; copies: string[];
 }
@@ -156,7 +156,7 @@ export async function settle({ git, repo, author, state, timeoutMs, server, remo
   const paths = plain.clashes.map((c) => inLibrary(repo, c.path)!);
   const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
   const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv(author))).trim();
-  return { commit, paths, copies };
+  return { server, remote, commit, paths, copies };
 }
 
 /** `tree` with `files` put into it, through an index of its own: the clone's index is never touched. */

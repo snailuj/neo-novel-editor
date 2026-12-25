@@ -154,7 +154,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     const remote = (await run(['rev-parse', 'FETCH_HEAD^{commit}'])).stdout.trim();
     const server = await history.head();
     if (server && await holds(server, remote)) return null;
-    if (!server || await holds(remote, server)) return { commit: remote, paths: [], copies: [] };
+    if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [] };
     try {
       return await settle({ git, repo, author: history.author, state: path.dirname(history.pullMarker), timeoutMs, server, remote });
     } catch (err) {
@@ -175,7 +175,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
   }
 
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
-  async function move({ commit, paths, copies }: Settled): Promise<void> {
+  async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
     await recovery.mark(commit);
     try {
       await run(['merge', '--ff-only', '-q', commit]);
@@ -185,7 +185,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
     }
     if (!paths.length) return;
-    log('warn', 'sync.clash_settled', { paths, copies, commit });
+    log('warn', 'sync.clash_settled', { paths, copies, server, remote, commit });
     const count = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
     clean = `in sync with the remote; ${count} clashed with GitHub at ${new Date().toISOString()}, and ${copies.length ? `the other versions are in Conflicts/ (${copies.length})` : 'each was deleted on one side, so the changed version was kept'}`;
   }

@@ -157,8 +157,7 @@ test('what a settled clash changed reaches the clients, copies included, and a s
   assert.equal(line.level, 'warn');
   assert.deepEqual(line.paths, ['notes/a.html', 'notes/b.html']);
   assert.deepEqual(line.copies, [`Conflicts/notes/a (from GitHub ${remote}).html`, `Conflicts/notes/b (from GitHub ${remote}).html`]);
-  assert.equal(line.commit, head(h.repo), 'the merge, whose parents are the two sides');
-  assert.equal(head(h.repo, 'HEAD^2').slice(0, 7), remote);
+  assert.deepEqual([line.server, line.remote, line.commit], [head(h.repo, 'HEAD^1'), head(h.repo, 'HEAD^2'), head(h.repo)]);
   assert.equal(git(h.repo, 'log', '-1', '--format=%an <%ae> %cn <%ce>').trim(), 'Test <test@example.invalid> Test <test@example.invalid>');
   assert.match(git(h.repo, 'log', '-1', '--format=%s'), /2 files/);
 });
