@@ -303,6 +303,34 @@ describe("undo in a cell after another hand changed the table", () => {
     });
   }
 
+  it("finds a cell taken out where the undo brings it back, though the note has moved round it since", () => {
+    const editor = mount(tableOf(ROWS, "\n"));
+    pressOn(tableCell(editor, 1, 1));
+    wipe(editor);
+    inHtml(() => ["<tr><td>Tue", "</tr>\n"])(editor);
+    editor.setMode("live");
+    const [sun, ...rest]: Rows = [["Sun", "9"], ...ROWS];
+    editor.update(tableOf([sun!, ROWS[0]!, ROWS[2]!], "\n"));
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(tableOf([sun!, ROWS[0]!, ["Tue", ""], ROWS[2]!], "\n"));
+    editor.run("undo");
+    expect(editor.getDoc()).toBe(tableOf([sun!, ...rest], "\n"));
+  });
+
+  it("refuses an undo that does not say by name which cell it was made in", () => {
+    quiet();
+    const editor = mount(NOTE);
+    const { from } = cell("three");
+    const nameless = (userEvent: string) => {
+      editor.view.dispatch({ changes: { from, insert: "x" }, effects: throughCell.of(from), annotations: trusted.of(true), userEvent, filter: false });
+    };
+    for (const event of ["undo", "redo"]) nameless(event);
+    expect(editor.getDoc()).toBe(NOTE);
+    expect(warned).toHaveLength(2);
+    nameless("input.type");
+    expect(editor.getDoc()).toBe(NOTE.replace("three", "xthree"));
+  });
+
   it("does not find a cell taken out in another put there before the undo", () => {
     quiet();
     const editor = mount(tableOf(ROWS, "\n"));
