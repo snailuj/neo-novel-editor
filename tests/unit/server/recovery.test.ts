@@ -208,6 +208,19 @@ test('a merge a person began in a half-written clone stops the start, and what i
   assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), LINES);
 });
 
+test('a library folder that is not there stops the undoing: no part of it is made again, which would read as every other page deleted', async (t) => {
+  const { h, from } = await killed(t);
+  const away = path.join(h.root, 'away');
+  renameSync(file(h, ''), away);
+  await assert.rejects(openWithHistory(t, h, SYNC), /could not be undone .*library folder/);
+  assert.equal(existsSync(file(h, '')), false);
+  assert.ok(existsSync(marker(h)));
+  renameSync(away, file(h, ''));
+  longAgo(h);
+  await openWithHistory(t, h, SYNC);
+  assertAsBefore(h, from);
+});
+
 test('where git writes other line endings than it stores, half-written files are still known for git\'s own', async (t) => {
   const { h, from } = await killed(t, ['core.autocrlf', 'true'], '\r\n');
   assert.match(readFileSync(file(h, 'a.html'), 'utf8'), /\r\n/, 'the baseline: the disk holds other bytes than the blob');

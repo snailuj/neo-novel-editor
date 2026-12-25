@@ -103,6 +103,8 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
   async function putBack({ from, to }: Step, paths: string[]): Promise<void> {
     await mkdir(scratch, { recursive: true });
     let old = await compare(from);
+    // Moved away for a minute, say. Made again with these files alone, it would read as every other page deleted.
+    if (!existsSync(repo.library) && [...old.has].some((p) => p.startsWith(repo.prefix) && !paths.includes(p))) throw new Error('the library folder is not there');
     const next = await compare(to);
     const left: string[] = [];
     const removed: string[] = [];
