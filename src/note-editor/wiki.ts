@@ -26,6 +26,7 @@ function masked(model: Model, run: Run): string {
     for (let i = Math.max(from, run.from); i < Math.min(to, run.to); i++) chars[i - run.from] = by;
   };
   for (const e of run.inlines) {
+    if (e.tag === WIKI) continue;
     if (e.tag === "code") blank(e.from, e.to, CODE);
     else if (e.role === "atom" || e.isVoid) blank(e.from, e.to, TAG);
     else {
@@ -74,14 +75,30 @@ const place = (list: Elem[], elem: Elem): void => {
   list.splice(at < 0 ? list.length : at, 0, elem);
 };
 
+/** A run's typed links, read afresh. Those already in the model change nothing. */
+function linksOf(model: Model, run: Run): Found[] {
+  if (run.pre || !model.source.slice(run.from, run.to).includes(WIKI)) return [];
+  const links: Found[] = [];
+  for (const m of maskCodeSpans(masked(model, run)).matchAll(WIKILINK)) {
+    const link = found(run, m as RegExpExecArray);
+    if (link && fits(run, link)) links.push(link);
+  }
+  return links;
+}
+
+const touching = (run: Run, at: Found): Elem[] => run.inlines.filter((e) => e.tag !== WIKI && e.from < at.to && e.to > at.from);
+const isAround = (e: Elem, at: Found): boolean => e.openTo <= at.from && at.to <= e.closeFrom;
+
+/** Brackets that cross a tag are not a link, and there is no link inside a link. */
+const fits = (run: Run, at: Found): boolean =>
+  touching(run, at).every((e) => (isAround(e, at) ? e.tag !== "a" : e.from >= at.openTo && e.to <= at.closeFrom));
+
 /** Puts a link into the tree, between what surrounds it and what its words hold. */
-function add(model: Model, run: Run, { name, ...at }: Found): void {
-  const touching = run.inlines.filter((e) => e.from < at.to && e.to > at.from);
-  const around = touching.filter((e) => e.openTo <= at.from && at.to <= e.closeFrom);
-  const inside = touching.filter((e) => e.from >= at.openTo && e.to <= at.closeFrom);
-  // Brackets that cross a tag are not a link, and there is no link inside a link.
-  if (around.length + inside.length !== touching.length || around.some((e) => e.tag === "a")) return;
-  const parent = around.at(-1) ?? run.block;
+function add(model: Model, run: Run, link: Found): void {
+  const { name, ...at } = link;
+  const near = touching(run, link);
+  const inside = near.filter((e) => !isAround(e, link));
+  const parent = near.findLast((e) => isAround(e, link)) ?? run.block;
   const elem: Elem = { tag: WIKI, role: "inline", ...at, closed: true, isVoid: false, attrs: { name }, attrRanges: {}, parent, children: [] };
   elem.children = parent.children.filter((c) => inside.includes(c));
   for (const child of elem.children) child.parent = elem;
@@ -91,11 +108,15 @@ function add(model: Model, run: Run, { name, ...at }: Found): void {
 
 /** Adds the typed links to a model that has just been read. */
 export function addTypedLinks(model: Model): void {
-  for (const run of model.runs) {
-    if (run.pre || !model.source.slice(run.from, run.to).includes(WIKI)) continue;
-    for (const m of maskCodeSpans(masked(model, run)).matchAll(WIKILINK)) {
-      const link = found(run, m as RegExpExecArray);
-      if (link) add(model, run, link);
-    }
-  }
+  for (const run of model.runs) for (const link of linksOf(model, run)) add(model, run, link);
+}
+
+/** True when the typed links a run holds are those a fresh read would find in it. */
+export function typedLinksHold(model: Model, run: Run): boolean {
+  const held = run.inlines.filter((e) => e.tag === WIKI);
+  const read = linksOf(model, run);
+  return held.length === read.length && held.every((e, i) => {
+    const link = read[i]!;
+    return e.from === link.from && e.openTo === link.openTo && e.closeFrom === link.closeFrom && e.to === link.to && e.attrs["name"] === link.name;
+  });
 }

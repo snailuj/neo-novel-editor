@@ -14,7 +14,7 @@ afterEach(() => {
   document.body.textContent = "";
 });
 
-const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from];
+const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from, e.attrs["name"]];
 
 /** A model as plain data, without the object links. */
 const plain = (model: Model) => ({
@@ -80,6 +80,9 @@ describe("typing in place", () => {
     ["a letter beside a link", "a^ [[Keeper]] b", "x"],
     ["the letter between two brackets taken out", "a [x^[Keeper]] b", ""],
     ["the second bracket of an opening typed", "a [^Keeper]] b", "["],
+    ["the space after a < taken out", "a < ^b c", ""],
+    ["the letter between a ! and a link taken out", "oh!x^[[Keeper]]", ""],
+    ["the letter between a bracket and a link taken out", "a [x^[[Keeper]] b", ""],
   ];
   it.each(unsettling)("draws what a full read draws after %s", (_name, body, key) => {
     const editor = mount(`<p>${body.replace("^", "")}</p>`);
@@ -89,6 +92,39 @@ describe("typing in place", () => {
     const state = editor.view.state;
     expect(plain(state.field(modelField))).toEqual(plain(parseModel(state.sliceDoc())));
     expect(drawn(editor)).toEqual(drawn(mount(editor.getDoc())));
+  });
+
+  // The characters a typed link is made of, one put in or taken out at a time. A stale link
+  // shows here as a drawing that differs from a full one.
+  it("draws what a full read draws after every edit to the signs of typed links", () => {
+    const SIGNS = ["[", "]", "[", "]", "|", "!", "`", "#", "x", " ", "&", ";", "\\"];
+    let quick = 0;
+    let linked = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      let at = seed * 7919;
+      const next = (n: number) => (at = (at * 48271) % 2147483647) % n;
+      let source = "<p>oh!x[[Keeper]] [x[[Nobody|him]] by `y[[Quay]]` &amp;[[Salt &amp; Road|<em>the</em> road]]</p>";
+      let model = parseModel(source);
+      for (let step = 0; step < 150; step++) {
+        const from = "<p>".length + next(source.length - "<p></p>".length + 1);
+        const text = next(2) ? SIGNS[next(SIGNS.length)]! : "";
+        const to = text ? from : from + 1;
+        if (source.slice(from, to).match(/[<>]/) || to > source.length - "</p>".length) continue;
+        const after = source.slice(0, from) + text + source.slice(to);
+        const full = parseModel(after);
+        const moved = typedInPlace(model, after, from, to, text);
+        if (moved) {
+          quick++;
+          expect({ at: `${seed}/${step} ${after}`, ...plain(moved) }).toEqual({ at: `${seed}/${step} ${after}`, ...plain(full) });
+        }
+        linked += full.elements.filter((e) => e.tag === "[[").length;
+        source = after;
+        model = moved ?? full;
+      }
+    }
+    // Vacuous if every edit was read in full, or the links were soon gone.
+    expect(quick).toBeGreaterThan(300);
+    expect(linked).toBeGreaterThan(300);
   });
 
   it("is still used beside a typed link, and in its words", () => {
