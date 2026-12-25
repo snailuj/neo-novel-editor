@@ -12,6 +12,7 @@ import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
+import { PHONE, shownIn } from './phone.ts';
 import { composed, composing, goesOn, modelField, pending, revealed, trusted } from './state.ts';
 import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
@@ -28,6 +29,7 @@ function onlyMarkup(model: Model, from: number, to: number): boolean {
 }
 
 function typedText(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null): Edit {
+  if (PHONE) return insertText(model, from, to, text, pendingWrap(model, from, tr.startState.field(pending)), true);
   if (goesOn(tr.startState.field(composed), tr, from, to)) return textAt(from, to, text);
   // A word just begun by an input method goes on one side whole, letters or not.
   const whole = composing(tr);
@@ -145,11 +147,16 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   };
 }
 
+/** On a phone the caret is the keyboard's while it types: moved then, it would part it from its text. */
+const typesOnPhone = (tr: Transaction): boolean =>
+  PHONE && (tr.isUserEvent("input.type") || tr.startState.facet(shownIn).view?.compositionStarted === true);
+
 /**
  * Whatever moved the caret, it does not stop on a link's inner edge. It is moved before
  * anything is typed: a letter being composed cannot be moved without breaking the word.
  */
 function keepOutside(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
+  if (typesOnPhone(tr)) return tr;
   // Letting go of the caret moves it out too, though that says nothing of the caret.
   if (!tr.docChanged && !tr.selection && !tr.startState.field(held) && !tr.startState.field(composed)) return tr;
   const { head, empty } = tr.newSelection.main;

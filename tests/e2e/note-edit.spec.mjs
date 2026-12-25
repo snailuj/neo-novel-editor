@@ -459,6 +459,206 @@ test('over random words and places beside links, what is composed reads as it wo
   });
 });
 
+// Chrome on Android, where CodeMirror takes text in through an EditContext: the keyboard sees
+// the note's source, and no composition is told of on the page. Text goes where it is sent there.
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+const keyboardSees = (page) => page.locator(EDITOR).evaluate((content) => content.editContext?.text ?? '');
+const shown = async (page) => (await page.locator('.hoard-note-editor .cm-line').allTextContents()).join('\n').replaceAll('\u200b', '');
+const noteOf = (lines) => quay(lines.join('</p>\n<p>'));
+
+/** What a reader sees of a source's lines, one entry a character, a line's end being "\n". */
+function charactersOf(source) {
+  const start = source.indexOf('<p>') + '<p>'.length;
+  const body = source.slice(start, source.lastIndexOf('</p>'));
+  return [...body.matchAll(/<\/p>\s*<p>|<[^>]*>|\[\[(?:[^\]|]*\|)?|\]\]|[^]/g)].flatMap(({ 0: found, index }) => {
+    const char = found.startsWith('</p>') ? '\n' : found;
+    return char.length > 1 ? [] : [{ char, from: start + index, to: start + index + found.length }];
+  });
+}
+const wordsIn = (source) => charactersOf(source).map(({ char }) => char).join('');
+
+/** A phone's keyboard, which does not wait for the page, and beside it what its keys do to plain text. */
+async function phoneOn(page, stall) {
+  const cdp = await page.context().newCDPSession(page);
+  const sent = [];
+  const send = async (method, params) => {
+    sent.push(cdp.send(method, params));
+    await page.waitForTimeout(35);
+  };
+  const key = async (name, code, text) => {
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code: name, windowsVirtualKeyCode: code, text });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
+  };
+  const phone = {
+    text: await shown(page), from: 0, to: 0, did: [],
+    put(text) {
+      phone.text = phone.text.slice(0, phone.from) + text + phone.text.slice(phone.to);
+      phone.from = phone.to = phone.from + text.length;
+    },
+    async select(from, to = from) {
+      Object.assign(phone, { from, to });
+      phone.did.push(`${JSON.stringify(phone.text.slice(0, from))} ${JSON.stringify(phone.text.slice(from, to))} ${JSON.stringify(phone.text.slice(to))}`);
+      await caretAt(page, from);
+      for (let i = from; i < to; i++) await page.keyboard.press('Shift+ArrowRight');
+      await page.waitForTimeout(40);
+    },
+    /** Text shown one step after another and kept, or cancelled when the last is empty, over the selection or over `picked`. */
+    async compose(texts, picked = null) {
+      phone.did.push(`compose ${JSON.stringify(texts)}${picked ? ` over ${phone.text.slice(picked.from, picked.to)}` : ''}`);
+      for (const [step, text] of texts.entries()) {
+        const over = picked && !step ? { replacementStart: picked.start, replacementEnd: picked.end } : {};
+        await send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length, ...over });
+      }
+      if (texts.at(-1)) await send('Input.insertText', { text: texts.at(-1) });
+      if (picked) Object.assign(phone, { from: picked.from, to: picked.to });
+      phone.put(texts.at(-1));
+    },
+    async space() {
+      phone.did.push('space');
+      await send('Input.insertText', { text: ' ' });
+      phone.put(' ');
+    },
+    async backspace() {
+      phone.did.push('Backspace');
+      await key('Backspace', 8);
+      if (phone.from === phone.to) phone.from = Math.max(0, phone.from - 1);
+      phone.put('');
+    },
+    async enter() {
+      phone.did.push('Enter');
+      // CodeMirror holds an Enter back for a frame, and loses one that text follows within it
+      await key('Enter', 13, '\r');
+      await page.waitForTimeout(100 + 2 * stall);
+      phone.put('\n');
+    },
+    /** The page kept busy for `stall` ms at a time while `run` goes on, and all it sent taken in. */
+    async during(run) {
+      await page.evaluate((ms) => {
+        window.stalled = ms > 0;
+        const busy = () => {
+          for (const end = performance.now() + ms; performance.now() < end;);
+          if (window.stalled) setTimeout(busy, 20);
+        };
+        if (ms) setTimeout(busy);
+      }, stall);
+      await run();
+      await Promise.all(sent.splice(0));
+      await page.evaluate(() => { window.stalled = false; });
+      await page.waitForTimeout(120 + stall);
+    },
+  };
+  return phone;
+}
+
+/** The letters just before the caret that a keyboard would take for a word: no markup is between them. */
+function wordBefore(source, at) {
+  const characters = charactersOf(source);
+  let from = at;
+  while (from > 0 && /\w/.test(characters[from - 1].char) && (from === at || characters[from - 1].to === characters[from].from)) from--;
+  return from === at ? null : { from, to: at, start: characters[from].from, end: characters[at - 1].to };
+}
+
+/** True when a [[name]] would be cut in two just before the character `at`. */
+const inName = (source, at) => {
+  const characters = charactersOf(source);
+  return characters[at]?.from === characters[at - 1].to && /\[\[[^\][|]*$/.test(source.slice(0, characters[at].from));
+};
+
+const LINE = 'by Quay and old Pier now';
+const BESIDE = {
+  'away from links': LINE,
+  'beside address links': 'by <a href="Harbour.html">Quay</a> and <a href="Harbour.html">old Pier</a> now',
+  'beside typed links': 'by [[Quay]] and [[Harbour|old Pier]] now',
+  'beside links in bold and italic': 'by <strong>[[Quay]]</strong> and <a href="Harbour.html">old <em>Pier</em></a> now',
+};
+for (const [where, line] of Object.entries(BESIDE)) {
+  for (const stall of [0, 150, 300]) {
+    test(`on Android, text typed and composed ${where} reads as it would in plain text${stall ? `, the page stalling for ${stall} ms` : ''}`, async () => {
+      test.setTimeout(180_000);
+      let seed = 11;
+      const pick = (of) => of[(seed = (seed * 48271) % 2147483647) % of.length];
+      await withLine(line, async ({ page, library }) => {
+        const phone = await phoneOn(page, stall);
+        const actions = [
+          () => phone.compose(pick([['s', 'se', 'sea'], ['sea', 'se', 'sew'], ['s', 'se', 's', ''], ['n', 'ni h', '\u4f60\u597d']])),
+          () => phone.space(),
+          async () => { for (let n = pick([1, 2, 3]); n; n--) await phone.backspace(); },
+          () => phone.enter(),
+        ];
+        for (let round = 0; round < (stall ? 8 : 20); round++) {
+          // After some Backspaces CodeMirror leaves the keyboard an older text than the note's, until it opens again.
+          await editing(page).click();
+          await edit(page);
+          const at = 1 + pick([...phone.text].map((_, i) => i));
+          const lineStart = phone.text.lastIndexOf('\n', at - 1) + 1;
+          await phone.select(pick([at, Math.max(lineStart, at - 3)]), at);
+          const source = await keyboardSees(page);
+          const word = phone.from === at && wordBefore(source, at);
+          await phone.during(async () => {
+            if (word) {
+              const old = phone.text.slice(word.from, word.to);
+              await phone.compose(pick([[old, `${old}s`], [`${old}s`, old, `${old}z`], [old, old.slice(0, -1)], [old, old.slice(0, 1), ''], [old, '', 'zed'], ['zed', 'ze', 'zest']]), word);
+            }
+            // A name cut in two is no link, and shows its brackets. The test after this one does that.
+            const open = inName(source, at) ? actions.slice(0, -1) : actions;
+            for (let n = pick([1, 2, 3]); n; n--) await pick(open)();
+          });
+          expect(await shown(page), phone.did.splice(0).join(', ')).toBe(phone.text);
+        }
+        await expect.poll(() => wordsIn(pageFile(library, QUAY))).toBe(phone.text);
+        expect(await keyboardSees(page)).toContain('<body>');
+        if (line === LINE) expect(pageFile(library, QUAY)).toBe(noteOf(phone.text.split('\n')));
+      }, { userAgent: ANDROID });
+    });
+  }
+}
+
+test('on Android, Enter in the words of a link cuts them where the caret is, and Backspace joins them again', async () => {
+  const [address, line] = ['<a href="Harbour.html">', (cut) => `by [[Qu${cut}ay]] and <a href="Harbour.html">old Pier</a> now`];
+  await withLine(line(''), async ({ page, library }) => {
+    const phone = await phoneOn(page, 0);
+    await phone.select('by Quay and old'.length);
+    await phone.enter();
+    await phone.select('by Qu'.length);
+    await phone.enter();
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('</p>\n<p>').replace('old Pier', `old</a></p>\n<p>${address} Pier`)));
+    await phone.backspace();
+    await phone.compose(['a', 'ar']);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('ar').replace('old Pier', `old</a></p>\n<p>${address} Pier`)));
+  }, { userAgent: ANDROID });
+});
+
+test('on Android, a note emptied and written anew holds only the new words', async () => {
+  for (const line of Object.values(BESIDE)) {
+    await withLine(line, async ({ page, library }) => {
+      const phone = await phoneOn(page, 0);
+      await phone.select(2);
+      await phone.enter();
+      await page.keyboard.press('Control+a');
+      Object.assign(phone, { from: 0, to: phone.text.length });
+      await phone.backspace();
+      await phone.compose(['N', 'Ne', 'New']);
+      await phone.enter();
+      await phone.compose(['w', 'words']);
+      await expect.poll(() => pageFile(library, QUAY)).toBe(noteOf(['New', 'words']).replace('<body>\n', '<body>').replace('\n</body>', '</body>'));
+    }, { userAgent: ANDROID });
+  }
+});
+
+test('on Android, a word begun just after a link stays outside it, and a word in it put right stays in', async () => {
+  const link = { address: (words) => `<a href="Harbour.html">${words}</a>`, typed: (words) => `[[${words}]]` };
+  await withLine(`by ${link.address('Quay')} and ${link.typed('Pier')} now`, async ({ page, library }) => {
+    const phone = await phoneOn(page, 0);
+    for (const at of ['by Quay and Pier'.length, 'by Quay'.length]) {
+      await phone.select(at);
+      await phone.compose(['s', 'se']);
+      await phone.select(at);
+      await phone.compose(['Quai', 'Quail'], wordBefore(await keyboardSees(page), at));
+    }
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`by ${link.address('Quail')}se and ${link.typed('Quail')}se now`));
+  }, { userAgent: ANDROID });
+});
+
 test('text replacing a selection that only touches a link stays outside it, and a bar typed in a name is followed by the words', async () => {
   await withLine(`By [[Harbour]] now, ${ALONG} then, [[Quay Master]] end`, async ({ page, library }) => {
     const holds = (line) => expect.poll(() => pageFile(library, QUAY)).toBe(quay(line));

@@ -13,6 +13,7 @@ import { editFilter } from './filter.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { liveKeys } from './keymap.ts';
 import { links, linkState } from './links.ts';
+import { shownIn } from './phone.ts';
 import { shortcuts } from './shortcuts.ts';
 import { difference } from './patch.ts';
 import { modelField, pending, revealed, trusted } from './state.ts';
@@ -94,6 +95,7 @@ function firstText(state: EditorState): number {
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
+  const shown: { view: EditorView | null } = { view: null };
   const modes = new Compartment();
   const locks = new Compartment();
 
@@ -107,6 +109,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         drawSelection(),
         EditorView.lineWrapping,
         noteHost.of(options.host),
+        shownIn.of(shown),
         theme,
         linkState,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
@@ -124,6 +127,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   };
 
   const view = new EditorView({ state: newState(options.doc), parent });
+  shown.view = view;
 
   return {
     view,

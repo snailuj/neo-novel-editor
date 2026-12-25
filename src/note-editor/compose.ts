@@ -11,6 +11,7 @@ import { deleteRange, insertText, type Edit } from './edits.ts';
 import { held, setHeld, textAt } from './mend.ts';
 import { parseModel, type Elem, type Model, type Range, type Run } from './model.ts';
 import { applyChanges, difference } from './patch.ts';
+import { PHONE } from './phone.ts';
 import { decodeEntity } from './render.ts';
 import { composed, inSource, modelField, pending, setComposed, trusted, type Stood } from './state.ts';
 import { isLink, linkEdge, nextUnit, openAt, prevUnit, runAt, sameSpot } from './units.ts';
@@ -258,7 +259,8 @@ const settle = (view: EditorView): boolean => {
   return false;
 };
 
-export const composition: Extension = [
+/** On a phone nothing is given a place or settled. */
+export const composition: Extension = PHONE ? [] : [
   settling,
   Prec.highest(EditorView.domEventObservers({
     compositionstart: (_event, view) => onStart(view),
