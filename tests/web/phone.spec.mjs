@@ -338,6 +338,51 @@ for (const what of ['chapter', 'book']) {
   });
 }
 
+for (const where of ['here, before a reload', 'on another device while the book is open here']) {
+  test(`a chapter deleted ${where} is back in its file when it is restored from a snapshot`, async () => {
+    const { page, errors } = await phone();
+    const id = await newBook(page);
+    await body(page).tap();
+    await page.keyboard.type(`Deleted ${where}.`);
+    await expect.poll(() => chaptersWith(`Deleted ${where}.`).length).toBe(1);
+    const [chapter] = chaptersWith(`Deleted ${where}.`);
+    const chId = path.basename(chapter, '.html');
+    const list = () => JSON.parse(library()[`${id}/book.json`]);
+    await expect.poll(() => list().chapterOrder).toContain(chId);
+    // a second chapter, so there is a book left
+    const res = await fetch(api.file(`${id}/chapters/ch-stays.html`), { method: 'PUT', body: '<p>This one stays.</p>', headers: { 'If-None-Match': '*' } });
+    expect(res.ok).toBe(true);
+    await api.put(`${id}/book.json`, JSON.stringify({ ...list(), chapterOrder: [chId, 'ch-stays'] }));
+    await page.reload();
+    await openBook(page, id);
+    await page.evaluate('snapshotStructure("delete")');
+    const snapshots = () => Object.keys(library()).filter((name) => name.startsWith(`${id}/`) && name.endsWith('/snapshot.json'));
+    await expect.poll(() => snapshots().length).toBeGreaterThan(0);
+
+    if (where.startsWith('here')) {
+      await page.evaluate(`(async () => { book.chapterOrder = ['ch-stays']; await saveMeta(); await deleteChapterFile(book.id, '${chId}'); renderChapters(); })()`);
+      await expect.poll(() => chapter in library()).toBe(false);
+      await page.reload();
+      await openBook(page, id);
+    } else {
+      await api.put(`${id}/book.json`, JSON.stringify({ ...list(), chapterOrder: ['ch-stays'], removedChapters: [chId] }));
+      await api.remove(chapter);
+      await page.evaluate('refreshFromDisk()'); // as it does by itself every half minute
+    }
+    await expect.poll(() => page.evaluate('book.chapterOrder')).toEqual(['ch-stays']);
+
+    await page.evaluate(`switchTab('darlings'); showSnapshot(${JSON.stringify(snapshots().at(-1).split('/').at(-2))})`);
+    await page.locator(`.snap-chapter[data-id="${chId}"] .snap-one`).first().click();
+    await expect.poll(() => list().chapterOrder).toContain(chId);
+    await expect.poll(() => library()[chapter] ?? 'no file').toContain(`Deleted ${where}.`);
+    await page.waitForTimeout(1500); // a notice would have come by now
+    expect(library()[chapter]).toContain(`Deleted ${where}.`);
+    expect(holding(`Deleted ${where}.`).filter((name) => name.startsWith('Unsaved/'))).toEqual([]);
+    expect(await page.locator('#web-net').textContent()).not.toContain('Unsaved/');
+    expect(errors).toEqual([]);
+  });
+}
+
 test('a page that dies while its writer types without a pause has lost no more than the last two seconds', async () => {
   const { context, page } = await phone();
   await newBook(page);
