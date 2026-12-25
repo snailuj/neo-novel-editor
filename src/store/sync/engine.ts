@@ -185,8 +185,8 @@ export interface Sync {
   trace(source: string, line: string): void;
   /** Whether chapter `p` has no file here because it is still to come: another device's list named it first. */
   onItsWay(p: string): Promise<boolean>;
-  /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
-  keepAside(p: string, why: string): void;
+  /** Keeps the local bytes of `p`, or `text`, aside with a clash record, before a write that replaces part of them. Without `text`, call it inside `write`. */
+  keepAside(p: string, why: string, text?: string): void;
 }
 
 export interface SyncOptions {
@@ -531,7 +531,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return fs.existsSync(file) ? keepBytes(p, at, fs.readFileSync(file)) : undefined;
   }
   function keepBytes(p: string, at: string, bytes: Uint8Array): string {
-    const dest = path.join(dir, 'clashes', at.replace(/[:.]/g, '-'), ...p.split('/'));
+    const place = (n: number) => path.join(dir, 'clashes', at.replace(/[:.]/g, '-') + (n ? `-${n}` : ''), ...p.split('/'));
+    let n = 0;
+    while (fs.existsSync(place(n))) n += 1; // kept in the same millisecond
+    const dest = place(n);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     writeFileDurable(dest, Buffer.from(bytes), platform);
     return wirePath(root, dest);
@@ -1446,10 +1449,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       checkOne(at.list);
       return listed(at.list)?.ids.has(at.id) === true && state.missing?.[p] !== NO_FILE;
     }),
-    keepAside(p, why) {
+    keepAside(p, why, text) {
       open();
       const at = new Date().toISOString();
-      const kept = keepLocal(p, at);
+      const kept = text === undefined ? keepLocal(p, at) : keepBytes(p, at, Buffer.from(text));
       record({ at, path: p, kind: 'stale', code: why, ...(kept ? { kept } : {}) });
     },
   };

@@ -1695,3 +1695,43 @@ test('the answer to a save is lost and the librarian then edits the page: the se
   assert.equal(await there(), p3('one A', 'two', 'three L'));
   assert.equal(credits(s).length, 1);
 });
+
+test('of two librarian edits of a page one is refused and the next is stale, the server\'s copy not to be fetched between: the server is told of both before the page goes up', async (t) => {
+  let refused = () => {};
+  const { s, online, d, ops, edit, there } = await noteDevice(t, { get: (p) => { if (p === NOTE) refused(); } });
+  online.on = false;
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one', 'two L', 'three L'), 'librarian');
+  await edit(p3('one A', 'two L', 'three L'));
+  assert.equal(ops.pending(), 2);
+  s.control.answer = REFUSED;
+  refused = () => { refused = () => {}; s.control.answer = null; throw new SyncOffline(`GET ${NOTE}: 403`); };
+  online.on = true;
+  for (let i = 0; i < 4; i += 1) await d.sync.tick();
+  assert.deepEqual([ops.pending(), await there()], [0, p3('one A', 'two L', 'three L')]);
+  assert.deepEqual(credits(s).map((c) => c.after), [p3('one', 'two', 'three L'), p3('one', 'two L', 'three L')]);
+  await edit(p3('one A', 'two L', 'three A'));
+  await d.sync.tick();
+  assert.equal(credits(s).length, 2, 'told once');
+});
+
+// Rule: a clash keeps every word written here aside, also the writer's own words that the librarian replaced before they were ever sent.
+for (const n of [1, 2]) {
+  test(`the writer's words that ${n} librarian edit(s) replaced offline are kept aside when the page clashes`, async (t) => {
+    const { s, online, d, edit, kept } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one', 'two', 'three mine'));
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    if (n === 2) {
+      await edit(p3('one ours', 'two', 'three L'));
+      await edit(p3('one L', 'two', 'three L'), 'librarian');
+    }
+    await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+    online.on = true;
+    await d.sync.tick();
+    assert.equal(d.read(NOTE), p3('one', 'two B', 'three'));
+    const texts = kept().map(([, text]) => text);
+    assert.equal(new Set(d.sync.clashes().map((c) => c.kept)).size, n + 1, 'no copy is written over another');
+    for (const words of ['three mine', ...(n === 2 ? ['one ours', 'one L'] : ['three L'])]) assert.ok(texts.some((x) => x?.includes(words)), words);
+  });
+}

@@ -5,6 +5,7 @@ import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { STOP_AFTER, SYNC_DIR, type Ahead, type Fetched, type Sync, type Touched } from './engine.ts';
 import { localPath } from './paths.ts';
+import { holdsMore } from './words.ts';
 import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 
 // The librarian's write channels (marks, page edits, verdicts) as ops on the server
@@ -237,7 +238,13 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   /** How often each credit got no answer, or one that may pass, from a server that answered other requests. */
   const unanswered = new Map<string, number>();
   sync.setBeforePut(async (r, p, takes) => {
-    load();
+    // Refused, and the server's copy not here yet: a later op of the page was let go, so the file goes first, with this edit in it.
+    for (const op of load()) {
+      if (op.sent?.refused === undefined || pageOf(op.payload) !== p || !op.touched.some((x) => x.path === p)) continue;
+      credit(op.channel, op.payload, op.id);
+      op.touched = op.touched.filter((x) => x.path !== p);
+      append({ left: op.id, touched: op.touched });
+    }
     // in the order they were made: an op can be refused, or let go, after a later edit went into the file
     const told = credits.filter((x) => x.page === p).sort((a, b) => a.n - b.n);
     if (!told.length) return;
@@ -249,7 +256,11 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     }
     if (!takes(version)) {
       trace(`${p} changed on the server, so it is not told of ${told.length} librarian edit(s) made here`);
-      for (const c of told) append({ credited: c.credit });
+      for (const c of told) {
+        // the writer's words that the librarian replaced before they were sent are in no other copy
+        if (holdsMore(p, Buffer.from(c.before), Buffer.from(c.after))) sync.keepAside(p, 'as it was before a librarian edit', c.before);
+        append({ credited: c.credit });
+      }
       credits = credits.filter((c) => !told.includes(c));
       return;
     }
