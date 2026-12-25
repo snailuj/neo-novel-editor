@@ -18,9 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-15, macos-15-intel, macos-26-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+        tests:
+          - node --test --test-timeout=60000 --test-force-exit --test-reporter=spec "scripts/*.test.js"
+          - npm run gen && node --test --test-timeout=120000 --test-force-exit --test-reporter=spec "tests/unit/**/*.test.ts"
+          - npm run test:e2e
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,11 +31,4 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Quick tests
-        run: npm test
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm run gen && npm run test:unit
-      - name: End-to-end tests
-        if: ${{ !cancelled() }}
-        run: npm run test:e2e
+      - run: ${{ matrix.tests }}
