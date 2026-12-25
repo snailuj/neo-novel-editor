@@ -157,13 +157,14 @@ test('half-written files are put back too when a person moved HEAD by hand after
   const { h } = await killed(t);
   writeFileSync(file(h, 'by-hand.html'), 'by hand');
   git(h.repo, 'add', 'library/by-hand.html');
+  git(h.repo, 'rm', '-q', 'library/missing.html'); // and what they deleted there stays deleted
   git(h.repo, 'commit', '-q', '-m', 'by hand');
   const head = git(h.repo, 'rev-parse', 'HEAD').trim();
   longAgo(h);
   const l = await openWithHistory(t, h, SYNC);
   assertAsBefore(h, head);
   const pages = l.tree.changes(0, 500).changes;
-  assert.ok(NAMES.every((n) => pages.some((c) => c.path === n && c.version !== null)));
+  assert.deepEqual(NAMES.filter((n) => !pages.some((c) => c.path === n && c.version !== null)), ['missing.html']);
   assert.equal((await l.tree.read('empty.html')).bytes.toString(), LINES);
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assertMerged(h, false);
@@ -253,9 +254,11 @@ test('a marker whose commits the clone does not have is dropped with a line in t
   assert.equal((await again.sync.runOnce()).state, 'ok');
 });
 
-test('a marker that does not read, or names a commit that is gone from the clone it stands in, stops the start with its full path and when it may be deleted', async (t) => {
+test('a marker that does not read, or names a commit that is gone from the clone it was written in, stops the start with its full path and when it may be deleted, wherever HEAD is', async (t) => {
   const { h, from } = await killed(t);
-  for (const text of ['x{', '{}', '[]', 'null', '\0\0\0', JSON.stringify({ from, to: 'deadbeef'.repeat(5) })]) {
+  const gone = JSON.stringify({ from, to: 'deadbeef'.repeat(5) });
+  for (const text of ['x{', '{}', '[]', 'null', '\0\0\0', gone, `${gone}\n`]) {
+    if (text.endsWith('\n')) git(h.repo, 'commit', '-q', '--allow-empty', '-m', 'HEAD moved by hand');
     writeFileSync(marker(h), text);
     await assert.rejects(openWithHistory(t, h, SYNC), (err: Error) => err.message.includes(path.resolve(marker(h))) && /delete that file/.test(err.message), JSON.stringify(text));
     assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), '', 'nothing is touched');
@@ -313,6 +316,9 @@ test('a page the laptop deleted or renamed does not come back while a program ho
   assert.equal((await l.tree.read('new.html')).bytes.toString(), 'new', 'the library is not held');
   assert.ok(existsSync(marker(h)));
   await assert.rejects(l.tree.exclusive(() => l.history.commit('idle')), /not committed/);
+  let ran = false;
+  await refused(l.history.around(['new.html'], async () => { ran = true; }, 'author'), 'rebase_in_progress', 503);
+  assert.equal(ran, false, 'a rename or a librarian edit is told to try again, and changes nothing');
   longAgo(h);
   assert.equal((await l.sync.runOnce()).state, 'error', 'and again while it is open');
   await l.close();
@@ -333,6 +339,40 @@ test('a page the laptop deleted or renamed does not come back while a program ho
   assert.equal(git(h.remote, 'show', 'main:library/typed.html'), 'typed in the program');
   assert.ok(['old/open.html', 'gone.html'].every((p) => l.tree.version(p) === null));
   assert.equal(git(h.repo, 'log', '--format=', '--diff-filter=A', '--name-only', '--', 'library/gone.html').trim(), 'library/gone.html', 'it was only ever added once');
+});
+
+test('a lock a person\'s git takes while a deleted page is held open is left to them, and the cycles do not wait for it', async (t) => {
+  const { h, l } = await behind(t, false);
+  const close = heldOpen(t, h, l, ['gone.html']);
+  assert.match((await l.sync.runOnce()).message, /held open by a program.*gone\.html/, 'the baseline');
+  const lock = path.join(h.repo, '.git', 'index.lock');
+  writeFileSync(lock, 'a commit with its editor open');
+  const start = Date.now();
+  assert.match((await l.sync.runOnce()).message, /held open by a program.*gone\.html/);
+  assert.ok(Date.now() - start < 8000, 'the step ended long ago, so there is no git to outlast');
+  assert.equal(readFileSync(lock, 'utf8'), 'a commit with its editor open');
+  rmSync(lock);
+  close();
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assertMerged(h, false);
+});
+
+test('a deleted page saved just before it would be removed keeps its words', async (t) => {
+  const { h, l } = await behind(t, false);
+  const close = heldOpen(t, h, l, ['gone.html']);
+  const run = l.history.git.run.bind(l.history.git);
+  let saved = 0;
+  l.history.git.run = async (cwd, args, options) => {
+    const r = await run(cwd, args, options);
+    // The last thing git is asked before the removal: the page was compared by then, and held the old text.
+    if (args[0] === 'ls-tree' && args.at(-1) === 'HEAD' && existsSync(marker(h))) { saved += 1; close(); writeFileSync(file(h, 'gone.html'), 'typed just now'); }
+    return r;
+  };
+  await l.sync.runOnce();
+  assert.equal(saved, 1, 'the baseline: it was saved in that moment');
+  assert.equal(readFileSync(file(h, 'gone.html'), 'utf8'), 'typed just now');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(git(h.remote, 'show', 'main:library/gone.html'), 'typed just now');
 });
 
 test('a deleted page a program lets go of within moments is gone in the same cycle, and the clients hear of it', async (t) => {
@@ -371,31 +411,39 @@ test('a server that is only behind moves to the remote\'s commit and makes none 
   assertMerged(h, false);
 });
 
-test('after a move that ran out of time nothing is put back while its git may still be writing', async (t) => {
-  const { h, l, from } = await behind(t, false);
-  const run = l.history.git.run.bind(l.history.git);
-  let writing: NodeJS.Timeout | undefined;
-  let turns = 0;
-  l.history.git.run = (cwd, args, options) => {
-    if (!isMove(args)) return run(cwd, args, options);
-    halfWritten(h);
-    // The git that is left writes for a second more, and its files then lie still for another before they look old.
-    writing = setInterval(() => {
-      assert.equal(existsSync(file(h, 'missing.html')), false, 'put back beside a live git');
-      turns += 1;
-      if (turns <= 10) writeFileSync(file(h, 'a.html'), LAPTOP);
-      if (turns < 20) return;
-      clearInterval(writing);
-      longAgo(h);
-    }, 100);
-    return Promise.reject(new GitError('timeout', args, {}));
-  };
-  t.after(() => clearInterval(writing));
-  const status = await l.sync.runOnce();
-  assert.equal(status.state, 'error', status.message);
-  assert.equal(turns, 20, 'it waited until the clone had been quiet');
-  assertAsBefore(h, from);
-});
+for (const [when, held] of [['', false], [', nor when a page held open after the move before it had spared the cycles that wait', true]] as const) {
+  test(`after a move that ran out of time nothing is put back while its git may still be writing${when}`, async (t) => {
+    const { h, l, from } = await behind(t, false);
+    if (held) {
+      const close = heldOpen(t, h, l, ['gone.html']);
+      assert.match((await l.sync.runOnce()).message, /held open by a program/);
+      close();
+      git(h.repo, 'reset', '-q', '--hard', from);
+    }
+    const run = l.history.git.run.bind(l.history.git);
+    let writing: NodeJS.Timeout | undefined;
+    let turns = 0;
+    l.history.git.run = (cwd, args, options) => {
+      if (!isMove(args)) return run(cwd, args, options);
+      halfWritten(h);
+      // The git that is left writes for a second more, and its files then lie still for another before they look old.
+      writing = setInterval(() => {
+        assert.equal(existsSync(file(h, 'missing.html')), false, 'put back beside a live git');
+        turns += 1;
+        if (turns <= 10) writeFileSync(file(h, 'a.html'), LAPTOP);
+        if (turns < 20) return;
+        clearInterval(writing);
+        longAgo(h);
+      }, 100);
+      return Promise.reject(new GitError('timeout', args, {}));
+    };
+    t.after(() => clearInterval(writing));
+    const status = await l.sync.runOnce();
+    assert.equal(status.state, 'error', status.message);
+    assert.equal(turns, 20, 'it waited until the clone had been quiet');
+    assertAsBefore(h, from);
+  });
+}
 
 test('where git writes other line endings than it stores, half-written files are still known for git\'s own', async (t) => {
   const { h, from } = await killed(t, ['core.autocrlf=true'], '\r\n');

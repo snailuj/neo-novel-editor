@@ -124,10 +124,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     if (restored.length || removed.length) log('warn', 'recovery.put_back: a sync stopped part way, so the library is as it was before it', { from, restored: restored.length, removed: removed.length });
   }
 
-  /**
-   * The step the marker names. Null when it is not this clone's, or an older server's: that one is
-   * empty, and only said that a rebase, which is no longer there, was its own.
-   */
+  /** The step the marker names. Null when it is not this clone's, or an older server's: that one is empty, and only said that a rebase, no longer there, was its own. */
   async function begun(): Promise<Step | null> {
     const text = await readFile(marker, 'utf8');
     if (text.trim() === '') return null;
@@ -136,15 +133,16 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     try { step = JSON.parse(text) as Partial<Step> | null; } catch (err) { throw unclear(err); }
     if (typeof step?.from !== 'string' || typeof step.to !== 'string') throw unclear();
     const { from, to } = step;
-    if (await ask(['cat-file', '-t', from]) && await ask(['cat-file', '-t', to])) return { from, to };
-    if (from === await at()) throw unclear();
+    const ours = await ask(['cat-file', '-t', from]);
+    if (ours && await ask(['cat-file', '-t', to])) return { from, to };
+    if (ours) throw unclear();
     log('warn', 'recovery.marker_dropped: it names commits this clone does not have, so it was written for another', { from, to });
     return null;
   }
 
   async function undo(step: Step, ended: boolean): Promise<boolean> {
     const paths = split(await run(['diff', '--no-renames', '--name-only', '-z', step.from, step.to]));
-    await outlast(paths, ended);
+    if (!written) await outlast(paths, ended);
     // Git moves HEAD last, so once it holds the new commit every file is written. A HEAD that a
     // person moved elsewhere since says nothing of the files: they go back to what it holds.
     const head = await at();
@@ -155,6 +153,8 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
     return false;
   }
 
+  /** The step under the marker wrote all it will, and only waits for a file to be let go of: a lock taken since is a person's. */
+  let written = false;
   const clear = () => rm(marker, { force: true });
 
   /**
@@ -177,14 +177,15 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
       }
       await rm(scratch, { recursive: true, force: true });
     }
-    if (held.length) log('warn', 'recovery.held: files deleted by the sync cannot be removed yet', { paths: held });
+    written = held.length > 0;
+    if (written) log('warn', 'recovery.held: files deleted by the sync cannot be removed yet', { paths: held });
     else await clear();
     return held;
   }
 
   return {
     /** Writes the marker. Call it before git touches a file, and `finish` once it has written them all. */
-    mark: async (to: string) => writeFileDurable(marker, JSON.stringify({ from: await at(), to } satisfies Step), syncDir),
+    mark: async (to: string) => { written = false; await writeFileDurable(marker, JSON.stringify({ from: await at(), to } satisfies Step), syncDir); },
     finish,
     /** A step was begun and is not known to be whole. */
     pending: () => existsSync(marker),

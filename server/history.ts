@@ -158,8 +158,8 @@ export async function rebaseInProgress(git: Git, top: string): Promise<boolean> 
 }
 
 /** A commit refused because the library may be half way through a rebase or a sync; it is retried like any failed commit. */
-export class RebaseInProgress extends Error {
-  constructor(what = 'a rebase is in progress in the clone', until = 'it is finished or aborted') { super(`${what}, so the library is not committed until ${until}`); }
+export class RebaseInProgress extends ApiError {
+  constructor(what = 'a rebase is in progress in the clone', until = 'it is finished or aborted') { super('rebase_in_progress', 503, `${what}, so the library is not committed until ${until}`); }
 }
 
 /** What hoard's log says of a librarian commit made now, for `device`. */
