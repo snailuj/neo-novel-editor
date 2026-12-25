@@ -5,11 +5,12 @@
 // retried save, or a save of what the disk already holds, is still a success.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { openTree } from '../../../server/tree.ts';
+import { openTree, type TreeOptions } from '../../../server/tree.ts';
 import { captureLog, foldingDisk, openTestTree, refused, tempHoard } from './hoard.ts';
+import { startServer } from './support.ts';
 
 const NEW = { ifNoneMatch: '*' } as const;
 const at = (h: { repo: string }, rel: string) => path.join(h.repo, 'library', rel);
@@ -123,16 +124,62 @@ test('on a disk that folds case, a create or a save under another spelling than 
   await tree.close();
 });
 
-test('an outside change met by a write is told to onChange as the server\'s, and a write that meets none tells only its own', async (t) => {
-  const h = tempHoard(t);
-  const devices: (string | undefined)[] = [];
-  const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, onChange: (d) => devices.push(d) });
-  const { version } = await tree.put('a.html', Buffer.from('v1'), { ...NEW, device: 'tablet' });
-  await tree.put('a.html', Buffer.from('v2'), { ifMatch: version, device: 'tablet' });
-  assert.deepEqual(devices, ['tablet', 'tablet']);
-  mkdirSync(at(h, 'x'));
-  writeFileSync(at(h, 'a.html'), 'by hand');
-  await refused(tree.put('a.html', Buffer.from('v3'), { ifMatch: tree.version('a.html')!, device: 'tablet' }), 'stale', 412);
-  assert.deepEqual(devices, ['tablet', 'tablet', 'server']);
+/** Every object in the repo's store. */
+const objects = (repo: string) => execFileSync('git', ['cat-file', '--batch-all-objects', '--batch-check=%(objectname)'], { cwd: repo, encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+
+test('a read after an outside edit gives the new bytes under their own version, raises it once, and stores nothing in git; a read of a file deleted outside is 404 and raises the delete', async (t) => {
+  const { h, tree, since } = await changedOutside(t, edited);
+  const hand = blob(h.repo, 'by hand');
+  const stored = objects(h.repo);
+  assert.ok(!stored.includes(hand), 'the baseline: the edit is not in the store');
+  for (const again of [false, true]) {
+    const got = await tree.read('wiki/a.html');
+    assert.deepEqual([got.bytes.toString(), got.version], ['by hand', hand], `again: ${again}`);
+    assert.deepEqual(since(), [{ path: 'wiki/a.html', version: hand }]);
+  }
+  assert.deepEqual(objects(h.repo), stored);
+  await tree.exclusive(async () => {
+    writeFileSync(at(h, 'wiki/a.html'), 'by hand, in a hold');
+    assert.equal((await tree.read('wiki/a.html')).version, blob(h.repo, 'by hand, in a hold'), 'the job that holds the tree reads the same way');
+  });
+  rmSync(at(h, 'wiki/a.html'));
+  await refused(tree.read('wiki/a.html'), 'not_found', 404);
+  assert.deepEqual(since(), [{ path: 'wiki/a.html', version: null }]);
   await tree.close();
+});
+
+test('an outside edit that lands while a read is under way is not returned under the version before it', async (t) => {
+  const h = tempHoard(t);
+  let interfere = false;
+  let reads = 0;
+  const readFile: NonNullable<TreeOptions['readFile']> = async (file) => {
+    reads += 1;
+    if (interfere) { interfere = false; writeFileSync(file, 'by hand'); }
+    return readFileSync(file);
+  };
+  const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, readFile });
+  await tree.put('a.html', Buffer.from('v1'), NEW);
+  assert.equal((await tree.read('a.html')).bytes.toString(), 'v1');
+  assert.equal(reads, 1, 'the twin: a read that meets no change reads the file once');
+  interfere = true;
+  const got = await tree.read('a.html');
+  assert.equal(interfere, false, 'the edit landed inside the read');
+  assert.deepEqual([got.bytes.toString(), got.version], ['by hand', blob(h.repo, 'by hand')]);
+  await tree.close();
+});
+
+test('a client that read before an outside edit has its save refused, reads the edit and its version, finds it in changes, and then saves', async (t) => {
+  const h = tempHoard(t);
+  const { client } = await startServer(t, h);
+  await client.put('wiki/a.html', 'v1', { 'If-None-Match': '*' });
+  const first = await client.get('wiki/a.html');
+  const cursor = (await client.changes(0)).json.seq;
+  edited(h);
+  const save = await client.put('wiki/a.html', 'v2', { 'If-Match': String(first.headers.etag) });
+  assert.deepEqual([save.status, save.json.code, save.json.version], [412, 'stale', blob(h.repo, 'by hand')]);
+  const second = await client.get('wiki/a.html');
+  assert.deepEqual([second.body.toString(), second.headers.etag], ['by hand', `"${blob(h.repo, 'by hand')}"`]);
+  assert.deepEqual((await client.changes(cursor)).json.changes, [{ path: 'wiki/a.html', version: blob(h.repo, 'by hand') }]);
+  assert.equal((await client.put('wiki/a.html', 'both', { 'If-Match': String(second.headers.etag) })).status, 200);
+  assert.equal(onDisk(h, 'wiki/a.html'), 'both');
 });
