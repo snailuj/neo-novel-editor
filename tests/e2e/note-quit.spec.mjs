@@ -268,6 +268,56 @@ for (const [size, { width, height, zoom, lines }] of Object.entries({
   });
 }
 
+// Rule: that box never takes the pane from where the writer has it: a place the note was
+// opened at, or the line being typed in.
+const LONG = HARBOUR.replace('</body>', `${Array.from({ length: 60 }, (_, n) => `<p>Line ${n} of the note.</p>\n`).join('')}<p>The {++long ++}end.</p>\n</body>`);
+/** A long note, opened by `run`, with `stored` put in this window's store before NEO starts. */
+async function longNote(stored, run) {
+  const beside = await pageBeside(VELL_HTML, { extra: { [NOTE]: LONG } });
+  const { fixture, page } = beside;
+  try {
+    await page.evaluate(([name, value]) => localStorage.setItem(name, JSON.stringify({ 'lore/Harbour.html': value })), stored);
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard);
+    await page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
+    await openPage(page, 'wiki/Vell.html');
+    await paneSettled(page);
+    await run(beside);
+  } finally {
+    await fixture.close();
+  }
+}
+const OPENED = {
+  'at words found in it': { open: (page) => page.evaluate((id) => window.hoard.wiki.pane.open(id, { pIdx: 50, off: 0, len: 7 }), NOTE), sees: 'Line 48 of the note.' },
+  'at its first suggestion': { open: (page) => page.evaluate((id) => window.hoard.paneMarks.openSuggestions(id), NOTE), sees: 'end.' },
+};
+for (const [how, { open, sees }] of Object.entries(OPENED)) {
+  test(`a note opened ${how} is shown there, though words are kept beside it`, async () => {
+    await longNote(['hoard-note-beside', 'The wall is old. It leans.'], async ({ page }) => {
+      await open(page);
+      await expect(page.locator(`${BESIDE}-words`)).toHaveText('The wall is old. It leans.');
+      await page.waitForTimeout(500);
+      await expect(page.locator(`${PAGE} > p`, { hasText: sees })).toBeInViewport();
+    });
+  });
+}
+test('words put beside a note while the writer types in it leave the line typed in where it is', async () => {
+  const typed = LONG.replace('old.', `old.${TYPED}`);
+  await longNote(['hoard-note-drafts', { base: LONG, sent: typed, typed }], async ({ page, library }) => {
+    await openPage(page, NOTE);
+    await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, conflict: true });
+    const line = page.locator('.hoard-note-editor .cm-line', { hasText: 'Line 45 of' });
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' More');
+    await writeFile(path.join(library, ...NOTE.split('/')), LONG.replace('The wall is old.', 'The fence is new. It leant.'));
+    await page.evaluate(() => window.hoard.wiki.pane.reload());
+    await expect(page.locator(`${BESIDE}-words`)).toContainText('It leans.');
+    await page.waitForTimeout(500);
+    await expect(line).toBeInViewport();
+  });
+});
+
 for (const [where, seen] of Object.entries({ 'before the pane has seen it': false, 'and the pane has shown it': true })) {
   test(`words put back never go over a change made to their line while the question is open, ${where}`, async () => {
     await sentThenChanged(HARBOUR, async ({ page, library }) => {

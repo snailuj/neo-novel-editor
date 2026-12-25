@@ -179,12 +179,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const whose = page && o.isLibrarians(page.id) ? 'The librarian\'s note. A change you make here is yours, and the history says so.' : 'Your note.';
     const words = page && beside.get(page.id);
     aside.hidden = !words;
-    if (asideWords.textContent !== (words ?? '')) {
+    const other = asideWords.textContent !== (words ?? '');
+    if (other) {
       asideWords.textContent = words ?? '';
       removing(false);
-      if (words) inView();
     }
     text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
+    if (other && words) inView();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -197,12 +198,15 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
   removing(false);
 
-  /** The words beside a note scrolled to once the pane is laid out; its buttons first, where there is not room for all of it. */
+  /**
+   * The words beside a note scrolled to: its buttons first, where there is not room for all of it.
+   * Not from under a writer who is typing. Done at once, so that a page opened at a place in it
+   * goes there after.
+   */
   function inView() {
-    requestAnimationFrame(() => {
-      aside.scrollIntoView({ block: 'nearest' });
-      (remove.hidden ? removeNow : remove).scrollIntoView({ block: 'nearest' });
-    });
+    if (document.activeElement?.closest('.hoard-note-editor, textarea')) return;
+    aside.scrollIntoView({ block: 'nearest' });
+    (remove.hidden ? removeNow : remove).scrollIntoView({ block: 'nearest' });
   }
 
   // ---- links --------------------------------------------------------------------------
