@@ -81,10 +81,12 @@ function parseMerge(stdout: string): Merge {
     clashes.set(name, clash);
   }
   const kinds: Merge['kinds'] = [];
-  for (i += 1; fields[i]; i += Number(fields[i]) + 3) {
+  for (i += 1; /^\d+$/.test(fields[i] ?? ''); i += Number(fields[i]) + 3) {
     const end = i + Number(fields[i]) + 1;
     kinds.push({ kind: fields[end], paths: fields.slice(i + 1, end) });
   }
+  // Git ends with advice for a person when a repository inside the clone clashes.
+  if (fields[i] && !fields[i].startsWith('Recursive merging with submodules')) throw new Unsettled('git merge-tree gave a record that names no files');
   return { tree, clashes: [...clashes.values()], kinds };
 }
 

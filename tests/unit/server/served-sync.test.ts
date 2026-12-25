@@ -516,7 +516,7 @@ test('a git repository inside the clone, off the list, that each side points els
   assert.equal(status.state, 'conflict');
   assert.match(status.message, /both changed 1 file the server does not serve/);
   assert.doesNotMatch(status.message, /sub/);
-  assert.match(logged(l, 'sync.conflict'), /_meta\/sub/);
+  assert.match(logged(l, 'sync.conflict'), /_meta\/sub.*_meta\/sub is not an ordinary file/);
   assert.deepEqual([head(h.repo), head(h.remote, 'main'), files(h, ASIDE)], [from, pushed, []]);
 });
 
