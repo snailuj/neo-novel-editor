@@ -278,6 +278,23 @@ describe('the caret, the note and its history', () => {
     expect(editor.getDoc()).toBe(NOTE);
   });
 
+  it('keeps a space typed at the end of words the file lays out over lines, and the lines too', () => {
+    const source = '<body>\n<table>\n<tr>\n<td>one</td>\n<td>\n  two\n</td>\n</tr>\n</table>\n</body>';
+    const editor = mount(source);
+    enter(editor, 0, 1);
+    select(inCell(editor), 3);
+    for (const [i, letter] of [' ', 'b', ' ', 'c'].entries()) {
+      type(inCell(editor), letter);
+      if (i === 2) editor.update(editor.getDoc().replace('one', 'won'));
+      expect(inCell(editor).view.state.sliceDoc()).toBe('two b c'.slice(0, 4 + i));
+    }
+    expect(editor.getDoc()).toBe(source.replace('one', 'won').replace('two', 'two b c'));
+    // an undo from the other cell brings the same words, without the lines round them
+    enter(editor, 0, 0);
+    editor.run('undo');
+    expect([where(editor), inCell(editor).view.state.sliceDoc()]).toEqual(['0,1', 'two']);
+  });
+
   it('answers a phone keyboard that asks for undo with no key', () => {
     const editor = mount(NOTE);
     enter(editor, 1, 1);

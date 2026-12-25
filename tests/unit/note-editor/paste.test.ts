@@ -71,6 +71,12 @@ describe("pasting rich text", () => {
     expect(pasted("<p>a |z</p>", { html: "<p><strong>b</strong> </p>" })).toBe("<p>a <strong>b</strong>|z</p>");
   });
 
+  it("puts no link inside a link", () => {
+    const html = '<a href="keeper.html">the <b>keeper</b></a>';
+    expect(pasted('<p><a href="k.html">see |now</a></p>', { html })).toBe('<p><a href="k.html">see the <strong>keeper</strong>|now</a></p>');
+    expect(pasted('<p><a href="k.html">see</a> |now</p>', { html })).toBe('<p><a href="k.html">see</a> <a href="keeper.html">the <strong>keeper</strong></a>|now</p>');
+  });
+
   it("never puts a block between list items", () => {
     const editor = open("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     editor.view.dispatch({ selection: { anchor: "<ul>\n<li>a</li>".length } });

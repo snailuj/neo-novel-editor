@@ -76,6 +76,14 @@ describe("typing in place", () => {
     expect(typedInPlace(model, "<p>a\n</p>", 5, 6, "")).toBeNull();
   });
 
+  it("reads again where words pushed out of a table took the table apart", () => {
+    const apart = "<body>\n<table><tr><td>x</td></tr>w<b></b></table>\n</body>";
+    const model = parseModel(apart);
+    expect(model.blocks).toEqual([]);
+    const at = apart.indexOf("w<b>");
+    expect(typedInPlace(model, apart.replace("w<b>", "wo<b>"), at + 1, at + 1, "o")).toBeNull();
+  });
+
   it("is used for a letter typed into a paragraph, and not for one that changes structure", () => {
     const model = parseModel(SAMPLE);
     const at = SAMPLE.indexOf("quay") + 2;

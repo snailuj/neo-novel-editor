@@ -31,11 +31,19 @@ const rowsOf = (grid: Grid, but: number): string[] =>
 const columnOf = (grid: Grid, col: number): string[] => grid.at.map((line) => grid.cells[line[col] ?? -1]?.text ?? "");
 const headingsOf = (grid: Grid): string[] => (grid.at[0] ?? []).map((i) => grid.cells[i]!.text);
 
+/** The row that reads differently with every other row as it was, for a cell that still says the same. */
+function rowRenamed(was: Grid, now: Grid, row: number, col: number): number | null {
+  const [before, after] = [rowsOf(was, -1), rowsOf(now, -1)];
+  const own = columnOf(was, col)[row];
+  return before.length === after.length && own && own === columnOf(now, col)[row] && before.every((words, i) => i === row || words === after[i]) ? row : null;
+}
+
 function cellNow(was: Grid, now: Grid, { row, col }: { row: number; col: number }) {
   const sameWidth = headingsOf(was).length === headingsOf(now).length;
   const column = align(headingsOf(was), headingsOf(now), col) ?? (sameWidth ? col : null);
   if (column === null) return null;
-  const line = (sameWidth ? align(rowsOf(was, col), rowsOf(now, column), row) : null) ?? align(columnOf(was, 0), columnOf(now, 0), row);
+  const line = (sameWidth ? align(rowsOf(was, col), rowsOf(now, column), row) : null) ?? align(columnOf(was, 0), columnOf(now, 0), row)
+    ?? (sameWidth && column === col ? rowRenamed(was, now, row, col) : null);
   return line === null ? null : (now.cells[now.at[line]?.[column] ?? -1] ?? null);
 }
 

@@ -28,6 +28,7 @@ const CHANGES: [string, string][] = [
   ['the row below taken out', note(table(HEAD, MON, TUE))],
   ['every other row changed', note(table(HEAD, ['Monday', '05:12', '11:22'], TUE, ['Wednesday', '', '']))],
   ['another cell of its row changed', note(table(HEAD, MON, ['Tuesday', '05:58', '12|:08'], WED))],
+  ['the name of its row changed', note(table(HEAD, MON, ['Tues', '05:58', '12|:08'], WED))],
   ['the text on both sides changed', note(table(HEAD, MON, TUE, WED), 'Over it.', 'Under it.')],
   ['words added behind the caret in its cell', note(table(HEAD, MON, ['Tuesday', '', '12|:08 or so'], WED))],
   ['words added before the caret in its cell', note(table(HEAD, MON, ['Tuesday', '', 'at 12|:08'], WED))],
@@ -41,6 +42,7 @@ const CHANGES: [string, string][] = [
   ['its own row taken out', note(table(HEAD, MON, WED), 'Above.', '|Below.')],
   ['its own column taken out', note(table(['Day', 'High'], ['Monday', '05:10'], ['Tuesday', ''], ['Wednesday', '06:47']), 'Above.', '|Below.')],
   ['its row swapped for another', note(table(HEAD, MON, ['Thursday', '07:38', '13:49'], WED), 'Above.', '|Below.')],
+  ['its row swapped for another with nothing in its cell', note(table(HEAD, MON, ['Thursday', '07:38', ''], WED), 'Above.', '|Below.')],
   ['the table taken out', note('<p>Gone.</p>', 'Above.', '|Below.')],
   ['the table and all under it taken out', '<body>\n<p>Above.|</p>\n</body>\n'],
 ];
@@ -87,6 +89,13 @@ describe('a change from outside, with the caret in a cell', () => {
       expect(caret === gone ? ['out'] : ['out', twins[caret]![1]]).toContain(words);
       editor.destroy();
     }
+  });
+
+  it('knows an empty cell in a row that reads differently for no cell of its own', () => {
+    const editor = mount(note(table(HEAD, MON, TUE, WED).replace('|', '')));
+    pressOn(tableCell(editor, 2, 1));
+    editor.update(note(table(HEAD, MON, ['Thursday', '', '13:49'], WED)));
+    expect(cellWithCaret(editor)).toBe(null);
   });
 
   it('tells rows with the same first cell apart by the rest of their words', () => {

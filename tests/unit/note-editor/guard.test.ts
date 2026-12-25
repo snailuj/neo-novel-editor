@@ -55,6 +55,7 @@ describe("an edit made through a cell", () => {
       ["also writes elsewhere in the note", [{ from: 3, insert: "x" }, { from, insert: "x" }]],
       ["swaps a letter above the table", [{ from: 3, to: 4, insert: "z" }, { from, insert: "x" }]],
       ["writes only elsewhere", [{ from: 3, insert: "x" }]],
+      ["leaves a tag open", [{ from, insert: "<b>" }]],
     ];
     for (const [why, changes] of wrong) {
       const editor = mount(NOTE);
@@ -112,6 +113,33 @@ describe("undo of an edit made through a cell", () => {
     outside(editor, "<tr><td>Bell", "<tr><td>Post</td><td>one</td></tr>\n<tr><td>Bell");
     undo(editor.view);
     expect(editor.getDoc()).toContain("<tr><td>Post</td><td>one</td></tr>\n<tr><td>Bell</td><td>three</td></tr>");
+  });
+
+  it("puts nothing back inside a tag another hand has written there", () => {
+    quiet();
+    const start = NOTE.replace("three", "three>");
+    const editor = mount(start);
+    const { from, to } = cell("three");
+    through(editor, from, [{ from, to, insert: "four" }]);
+    // the > stays, and becomes the end of a tag
+    editor.update(start.replace("three>", "<b>gull</b>"));
+    const theirs = editor.getDoc();
+    undo(editor.view);
+    expect(editor.getDoc()).toBe(theirs);
+    expect(warned).toHaveLength(1);
+  });
+
+  it("gives back a cell whose tags never matched, and redo takes it again", () => {
+    const odd = NOTE.replace("three", "th</i>ree");
+    const editor = mount(odd);
+    const from = odd.indexOf("th</i>ree");
+    through(editor, from, [{ from, to: from + "th</i>ree".length, insert: "four" }]);
+    expect(editor.getDoc()).toBe(NOTE.replace("three", "four"));
+    undo(editor.view);
+    expect(editor.getDoc()).toBe(odd);
+    redo(editor.view);
+    undo(editor.view);
+    expect(editor.getDoc()).toBe(odd);
   });
 
   it("puts nothing back between the rows when its own is gone, and goes on to what came before", () => {

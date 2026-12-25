@@ -107,10 +107,13 @@ function intoBlock(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
 function place(model: Model, aimed: number, blocks: Block[]): Edit {
   const pos = landing(model, aimed);
   const run = runAt(model, pos);
+  // A link cannot hold another: a browser would end the first where the second starts.
+  const inLink = !!run && openAt(run, pos).some((e) => e.tag === "a");
+  const inline = (html: string) => insertMarkup(model, pos, pos, inLink ? html.replace(/<\/?a\b(?:"[^"]*"|[^">])*>/g, "") : html);
   // Code takes the words and nothing else.
   if (run?.pre) return insertMarkup(model, pos, pos, escapeText(words(blocks.map(write).join("\n"))));
-  if (run?.block.tag === "figcaption" || isCell(model)) return insertMarkup(model, pos, pos, lines(blocks));
-  if (blocks.length === 1 && blocks[0]!.tag === "p") return insertMarkup(model, pos, pos, blocks[0]!.html);
+  if (run?.block.tag === "figcaption" || isCell(model)) return inline(lines(blocks));
+  if (blocks.length === 1 && blocks[0]!.tag === "p") return inline(blocks[0]!.html);
   if (run && run.block.tag === "li") return intoList(model, run, pos, blocks);
   if (run && !isBare(run.block)) return intoBlock(model, run, pos, blocks);
   const patch = new Patch(model.source);

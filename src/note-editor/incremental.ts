@@ -10,8 +10,12 @@ const PLAIN = /^[^<\r\n]*$/;
 /** A run edge next to a line break would be trimmed differently by a full read. */
 const UNTRIMMED = /^[ \t\f]*[\r\n]|[\r\n][ \t\f]*$/;
 
+/** Tags of a table the parser took apart, which a letter more or less can put together again. */
+const TABLE_TAG = /<\/?(?:table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th)\b/i;
+
 function eligible(model: Model, run: Run, from: number, to: number, text: string): boolean {
   if (run.from === run.to || run.to - run.from + text.length - (to - from) <= 0) return false;
+  if (TABLE_TAG.test(model.source.slice(run.from, run.to))) return false;
   if (!PLAIN.test(text) || !PLAIN.test(model.source.slice(from, to))) return false;
   if (snap(model, from, -1) !== from || snap(model, to, 1) !== to) return false;
   if (from === run.from && model.source[from - 1] !== ">") return false;

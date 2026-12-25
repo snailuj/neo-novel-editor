@@ -1,16 +1,20 @@
 // Keeps an edit made through a table cell inside that cell. The note editor's own check
 // (filter.ts) counts tags that do not match, which cannot tell that two cells were joined
 // or one was lost, so each of these edits is held against the table itself: the same rows
-// and cells after it as before, and no other byte changed.
+// and cells after it as before, no other byte changed, and no tag left open in the cell.
 
 import { invertedEffects } from '@codemirror/commands';
 import { EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
+import { defects } from './balance.ts';
 import { readGrid, sameTable, type Cell } from './grid.ts';
 import { parseModel } from './model.ts';
 import { modelField, rawChanges, trusted } from './state.ts';
 
 /** Marks an edit as made through one cell, by where that cell's content starts. */
 export const throughCell = StateEffect.define<number>({ map: (start, changes) => changes.mapPos(start, -1) });
+
+/** How many faults a cell's tags had before an edit, which undoing the edit may bring back. */
+const faultsBefore = StateEffect.define<number>();
 
 /** The cell whose content starts at a place in the note, and the table it is in. */
 function cellStarting(state: EditorState, start: number): { table: { from: number; to: number }; cell: Cell } | null {
@@ -26,9 +30,22 @@ function keepsTo(tr: Transaction, start: number): boolean {
   const found = cellStarting(tr.startState, start);
   if (!found) return false;
   const { table, cell } = found;
-  const inside = rawChanges(tr).every((c) => c.from >= table.from + cell.from && c.to <= table.from + cell.to);
+  const [from, to] = [table.from + cell.from, table.from + cell.to];
   const grown = tr.newDoc.length - tr.startState.doc.length;
-  return inside && sameTable(tr.startState.sliceDoc(table.from, table.to), tr.newDoc.sliceString(table.from, table.to + grown, "\n"), cell);
+  if (!rawChanges(tr).every((c) => c.from >= from && c.to <= to)) return false;
+  if (!sameTable(tr.startState.sliceDoc(table.from, table.to), tr.newDoc.sliceString(table.from, table.to + grown, "\n"), cell)) return false;
+  const allowed = Math.max(defects(tr.startState.sliceDoc(from, to)), ...tr.effects.filter((e) => e.is(faultsBefore)).map((e) => e.value as number));
+  return defects(tr.newDoc.sliceString(from, to + grown, "\n")) <= allowed;
+}
+
+/** What the history keeps with an edit, so an undo can be held to the same cell. */
+function toUndo(tr: Transaction): StateEffect<number>[] {
+  const through = tr.effects.filter((e) => e.is(throughCell));
+  const faults = through.map((e) => {
+    const found = cellStarting(tr.startState, e.value);
+    return found ? defects(tr.startState.sliceDoc(found.table.from + found.cell.from, found.table.from + found.cell.to)) : 0;
+  });
+  return faults.some(Boolean) ? [...through, faultsBefore.of(Math.max(...faults))] : through;
 }
 
 /** True when a transaction says it goes through a cell and does not keep to it. */
@@ -41,8 +58,7 @@ function strays(tr: Transaction): boolean {
 
 export const cellGuard: Extension = [
   EditorState.transactionFilter.of((tr) => (strays(tr) ? [] : tr)),
-  // The history keeps the mark with the edit, so an undo can be held to the same cell.
-  invertedEffects.of((tr) => tr.effects.filter((e) => e.is(throughCell))),
+  invertedEffects.of(toUndo),
 ];
 
 /**

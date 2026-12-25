@@ -150,7 +150,7 @@ function removeSpan(model: Model, patch: Patch, span: Span, inserting: boolean):
 
 /** The cursor must end up where it can be seen. */
 function settle(model: Model, patch: Patch, span: Span): Edit {
-  if (span.first || span.last) return at(patch, span.cursor);
+  if (span.first || span.last || isCell(model)) return at(patch, span.cursor);
   const { body } = model;
   if (isBlankSource(patch.remaining(body.from, body.to))) {
     patch.insert(span.from, "<p></p>");

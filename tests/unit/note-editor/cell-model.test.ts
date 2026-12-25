@@ -46,6 +46,9 @@ describe("edits in a cell", () => {
     expect(run("|", (m, p) => insertText(m, p, p, "a<b"))).toBe("a&lt;b|");
     expect(run("|<b>a</b> c|", (m, a, b) => deleteRange(m, a, b))).toBe("|");
     expect(run("|\n", (m, p) => insertText(m, p, p, "x"))).toBe("x|\n");
+    // the layout round the words can be in the selection
+    expect(run("|\n x \n|", (m, a, b) => deleteRange(m, a, b))).toBe("|");
+    expect(run("|\n x \n|", (m, a, b) => insertPlain(m, a, b, "a\nb"))).toBe("a<br>b|");
   });
 
   it("break the line and never the cell, whichever break is asked for", () => {
@@ -57,6 +60,7 @@ describe("edits in a cell", () => {
   it("take pasted blocks as lines", () => {
     const html = "<h2>Bell</h2><p>three <b>strokes</b></p><ul><li>one</li><li>two</li></ul><table><tr><td>x</td><td>y</td></tr></table>";
     expect(run("a|b", (m, p) => insertBlocks(m, p, p, sanitise(html)))).toBe("aBell<br>three <strong>strokes</strong><br>one<br>two<br>x<br>y|b");
+    expect(run('<a href="k.html">a|b</a>', (m, p) => insertBlocks(m, p, p, sanitise('<p>see <a href="keeper.html">keeper</a></p><p>now</p>')))).toBe('<a href="k.html">asee keeper<br>now|b</a>');
     expect(run("|ab|", (m, a, b) => insertPlain(m, a, b, "one\n\ntwo\nthree"))).toBe("one<br>two<br>three|");
   });
 });

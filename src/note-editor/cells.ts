@@ -58,7 +58,21 @@ function carry<T>(tr: Transaction, kind: AnnotationType<T>): Annotation<T>[] {
   return value === undefined ? [] : [kind.of(value)];
 }
 
-const words = ({ lead, trail }: Seat, content: string): string => content.slice(lead.length, content.length - trail.length);
+type Layout = Pick<Seat, "lead" | "trail">;
+
+const words = ({ lead, trail }: Layout, content: string): string => content.slice(lead.length, content.length - trail.length);
+
+function layoutOf(content: string): Layout {
+  const { from, to } = wordsIn(content);
+  return { lead: content.slice(0, from), trail: content.slice(to) };
+}
+
+/** Whether a cell is still laid out as it was. A space typed at the end of its words is one of them, not layout. */
+function laidOutAs(was: Layout, content: string): boolean {
+  if (!content.startsWith(was.lead) || !content.endsWith(was.trail) || content.length < was.lead.length + was.trail.length) return false;
+  const { lead, trail } = layoutOf(words(was, content));
+  return !lead && !trail;
+}
 
 /** What the strip says of the caret's cell. */
 function saying({ lock, filled }: Place, held: string): string {
@@ -169,8 +183,7 @@ class Keeper implements PluginValue {
 
   private sit({ place, box, cell }: Found): Seat {
     const content = this.note.state.sliceDoc(place.from, place.to);
-    const inner = wordsIn(content);
-    const seat: Seat = { box, cell, lock: place.lock, view: null, lead: content.slice(0, inner.from), trail: content.slice(inner.to) };
+    const seat: Seat = { box, cell, lock: place.lock, view: null, ...layoutOf(content) };
     cell.classList.add(place.lock ? "hne-cell-read" : "hne-cell-on");
     if (place.lock === "blocks") {
       cell.tabIndex = -1;
@@ -178,7 +191,7 @@ class Keeper implements PluginValue {
       cellEditors.delete(this.note);
     } else {
       cell.replaceChildren();
-      seat.view = this.editor(seat, place, content.slice(inner.from, inner.to));
+      seat.view = this.editor(seat, place, words(seat, content));
       cellEditors.set(this.note, seat.view);
     }
     openMore(box, place.lock === "blocks");
@@ -243,7 +256,7 @@ class Keeper implements PluginValue {
     const { note } = this;
     const place = note.state.field(placeField, false);
     if (tr.annotation(fromNote) || !(tr.docChanged || tr.selection)) return seat.view!.update([tr]);
-    if (!place || this.seat !== seat) return;
+    if (!place || this.seat !== seat || (seat.lock && tr.docChanged)) return;
     const start = place.from + seat.lead.length;
     const { anchor, head } = tr.newSelection.main;
     this.sending = tr;
@@ -262,10 +275,7 @@ class Keeper implements PluginValue {
     const { view } = seat;
     if (!view) return;
     const content = this.note.state.sliceDoc(place.from, place.to);
-    if (!(content.startsWith(seat.lead) && content.endsWith(seat.trail) && content.length >= seat.lead.length + seat.trail.length)) {
-      const inner = wordsIn(content);
-      Object.assign(seat, { lead: content.slice(0, inner.from), trail: content.slice(inner.to) });
-    }
+    if (!laidOutAs(seat, content)) Object.assign(seat, layoutOf(content));
     const now = words(seat, content);
     const change = difference(view.state.sliceDoc(), now);
     const selection = this.within(place, seat, now.length);
