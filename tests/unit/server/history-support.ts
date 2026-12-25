@@ -22,7 +22,7 @@ export async function openWithHistory(t: Cleanup, hoard: Hoard, extra: Partial<L
   const captured = captureLog();
   const lib = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log: captured.log,
-    author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: time.clock, ...extra,
+    author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: time.clock, ...extra,
   });
   t.after(async () => { await lib.close(); });
   return { ...lib, time, lines: captured.lines };

@@ -45,7 +45,7 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
   // the librarian wrote the wiki page, so blame gives its words to the librarian
   git(h.repo, '-c', `user.name=${LIBRARIAN.name}`, '-c', `user.email=${LIBRARIAN.email}`, 'commit', '-q', '-m', 'seed');
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...extra });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -83,7 +83,7 @@ test('Ripple-Writes-Through-The-Tree: a run, a judge\'s answer and an apply on t
 
   // the judge answers from a device, into the local copy, and the answer reaches the server
   const answer = [
-    { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    { kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'The storm broke the wall.', quote: 'It was rebuilt in stone the next spring' },
   ].map((l) => JSON.stringify(l)).join('\n');
   assert.equal((await client.put(job.answer, answer, { 'If-None-Match': '*' })).status, 200);
@@ -166,7 +166,7 @@ for (const tree of ['wiki', 'lore'] as const) {
     if (tree === 'lore') await put('lore/Quay.html', newNote('Quay', [['type', 'lore']], ['<p>The quay is old.</p>']));
     const asked = await op('ripple.ask', { page: 'sources/Notes.html' });
     await put(`.neo/ripple/inbox/${asked.json.result.job}.jsonl`, [
-      { kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+      { kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
       { kind: 'mint', title: 'Field Notes', text: 'Notes on the [[Harbour]].', reason: 'r', quote: 'Field notes on the harbour' },
     ].map((l) => JSON.stringify(l)).join('\n'));
     assert.deepEqual((await op('ripple.run', {})).json.result.problems, []);
