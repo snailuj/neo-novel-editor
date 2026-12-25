@@ -159,7 +159,8 @@ test('a note in a folder that differs from the server\'s by case only is refused
   await b.write('wiki/other.html', '<p>b</p>');
   for (let i = 0; i < 3; i += 1) await b.sync.tick();
   assert.deepEqual(b.sync.clashes().map((c) => [c.kind, c.path]), [['refused', 'wiki/other.html']]);
-  assert.deepEqual(b.files(), { 'Wiki/Page.html': '<p>a</p>', 'wiki/other.html': '<p>b</p>' });
+  // two folders here, or one where the disk ignores case
+  assert.deepEqual([b.read('Wiki/Page.html'), b.read('wiki/other.html'), Object.keys(b.files()).length], ['<p>a</p>', '<p>b</p>', 2]);
 });
 
 // Rule: where the disk takes two spellings for one file, they are one file, and it goes by the name the server has for it.
