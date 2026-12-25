@@ -113,14 +113,16 @@ export function bothActed(limits: Limits, page: string): void {
 /** Someone about to write in a chapter: the book as they have it before them, and what they had heard of the chapter as they last read it. `inWindow`: that is a window, which a settle need not have made look. */
 export interface Writer { who: string; copy: Copy; knew: Knew; inWindow?: boolean }
 
+const SPLIT = 'Split-Of-A-Changed-Chapter-Doubles';
 /**
  * The writer had not heard of a split or a merge since the last settle, though their list looks as if they had, and what
- * they write doubles it: they took the chapter out themselves and put it back, or their page of it still has words that went.
+ * they write doubles it: they took the chapter out themselves and put it back, or their page still has words a split took
+ * from it. One that still has a merged chapter below the page its words are on has them twice before writing: that is a fault.
  */
 function writesUnheard(act: Act, { copy, knew }: Writer): boolean {
   if (!act.went || act.met || hadHeard(knew, act.by, act.writes + 1)) return false;
   const { id } = chapterIn(act.p)!;
-  return !copy.order.includes(id) || wordsIn(copy.text(id) ?? '').some((x) => act.went!.includes(x));
+  return !copy.order.includes(id) || (act.name === SPLIT && wordsIn(copy.text(id) ?? '').some((x) => act.went!.includes(x)));
 }
 
 /** The chapter `p` is about to be written in: a split or a merge of it which the writer's copy does not show, or which they had not heard of, is now one of a changed chapter. */

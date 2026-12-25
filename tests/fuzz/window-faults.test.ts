@@ -522,6 +522,25 @@ test('twin: a page that never had the words that went doubles none of them: one 
   assert.deepEqual(out.limits, []);
 });
 
+/** A runs its last chapter into the one above; B's device gets the longer chapter before the list, so its book has the words twice, and B types in the one that is to go. */
+const typesInMerged = (types: boolean): Script => story({ pulled: false, mine: async (w) => {
+  const { A, B } = w.run.world.devices;
+  const [above, p] = pages(w).slice(-2);
+  const word = wordOf(w, -1);
+  await merges(w);
+  await tick(w.run, A);
+  B.link.wall = { path: 'book-a/book.json', on: 'get', answer: () => ({ status: 503, body: '<h1>Not now</h1>' }) };
+  await tick(w.run, B);
+  B.link.wall = null;
+  assert.ok([above, p].every((at) => readText(fileOf(B, at))?.includes(word)), 'B has it in both');
+  if (types) await typesIn(-1)(w.run, reopen(w.run, B, 'book-a')!);
+} });
+test('one that has both a merged chapter and the page its words went to is covered by no limit: what it doubles by writing there fails', limit, async () => {
+  const out = await played(typesInMerged(true), null);
+  assert.deepEqual([out.classes, out.limits], [['Doubled-Words'], []], out.said);
+});
+test('twin: it writes nothing', limit, () => clean(typesInMerged(false), null));
+
 // was Doubled-Words, by each of the two ways above; played as before the latest kinds of step came, by which they were found
 for (const seed of [100294, 100144]) {
   test(`seed ${seed} ends clean`, limit, async () => { const { violations } = await runHistory(seed, { without: LATEST }); assert.deepEqual(violations, []); });
