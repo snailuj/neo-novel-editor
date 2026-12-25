@@ -28,20 +28,32 @@ export function pointIn(lines: Element[], node: Node, offset: number): Point | n
   return { pIdx, off: before.toString().length };
 }
 
+/** A point and the block its line is ('' for a line with no id), which is told apart when lines come before it. */
+interface End extends Point { block: string }
+interface Ends { anchor: End; focus: End }
+
+const blockOf = (line: Element | undefined) => line?.getAttribute('data-block') ?? '';
+
 /** The selection's two ends in the pane's page, or null while the writer is not in it. */
-export function selectionIn(body: HTMLElement): { anchor: Point; focus: Point } | null {
+export function selectionIn(body: HTMLElement): Ends | null {
   const sel = getSelection();
   if (document.activeElement !== body || !sel?.anchorNode || !sel.focusNode) return null;
   const lines = [...body.children];
-  const anchor = pointIn(lines, sel.anchorNode, sel.anchorOffset);
-  const focus = pointIn(lines, sel.focusNode, sel.focusOffset);
+  const end = (node: Node, offset: number): End | null => {
+    const at = pointIn(lines, node, offset);
+    return at && { ...at, block: blockOf(lines[at.pIdx]) };
+  };
+  const anchor = end(sel.anchorNode, sel.anchorOffset);
+  const focus = end(sel.focusNode, sel.focusOffset);
   return anchor && focus && { anchor, focus };
 }
 
 /** The selection put back on the lines as they now are; at a line's end where it is shorter. */
-export function selectAgain(body: HTMLElement, at: { anchor: Point; focus: Point }) {
-  const end = ({ pIdx, off }: Point): [Node, number] | null => {
-    const line = body.children[pIdx];
+export function selectAgain(body: HTMLElement, at: Ends) {
+  const lines = [...body.children];
+  const end = ({ pIdx, off, block }: End): [Node, number] | null => {
+    const same = blockOf(lines[pIdx]) === block ? undefined : lines.find((line) => blockOf(line) === block);
+    const line = same ?? lines[pIdx];
     if (!line) return null;
     const range = rangeIn(line, off, 0);
     return range ? [range.startContainer, range.startOffset] : [line, line.childNodes.length];
