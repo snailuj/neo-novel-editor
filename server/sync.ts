@@ -6,6 +6,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
+import { Discreet, toldError } from './errors.ts';
 import { stoppedOperation } from './history/commit.ts';
 import { IGNORED, ignoreSpecs, inLibrary, libraryNames, wholeSpecs } from './history/pathspec.ts';
 import { GitError } from './history/runner.ts';
@@ -38,12 +39,15 @@ export interface Sync {
   settled(): Promise<void>;
 }
 
-class Conflict extends Error {}
+class Conflict extends Discreet {}
 /** A conflicted rebase that could not be aborted: the library may hold markers until it is gone. */
-class Stuck extends Error {}
+class Stuck extends Discreet {}
 
 /** How many blocking files a sync error names; the rest are counted. */
 const LISTED = 10;
+
+/** Files the server does not serve, as a device is told of them. */
+const unnamed = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} the server does not serve, named in its log`;
 
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
@@ -114,11 +118,11 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     };
   }
 
-  /** Why the pull cannot run, one clause per kind of blocking file; '' when nothing blocks. */
-  function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>): string {
+  /** Why the pull cannot run, one clause per kind of blocking file; '' when nothing blocks. `named` gives the names of files that are not served, for the log alone. */
+  function blockedBy({ outside, ignored, held }: Awaited<ReturnType<typeof blockers>>, named: boolean): string {
     const list = (names: string[], show = (p: string) => p) => names.slice(0, LISTED).map(show).join(', ') + (names.length > LISTED ? ` and ${names.length - LISTED} more` : '');
     const why: string[] = [];
-    if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${list(outside)}`);
+    if (outside.length) why.push(`files the server does not commit have uncommitted changes, so it cannot pull until they are committed or reverted by hand: ${named ? list(outside) : unnamed(outside.length)}`);
     // Committing an ignored file by hand would only block its next change, so the cure is to stop tracking it.
     if (ignored.length) why.push(`library files the history ignores are tracked and changed, so it cannot pull until each is untracked with \`git rm --cached <path>\` and committed: ${list(ignored, (p) => `git rm --cached ${p}`)}`);
     if (held.length) why.push(`library files are held back from history, so it cannot pull until each is put right (a librarian edit the gate refused must be fixed and committed or reverted, and a file that cannot be read, or has a pipe, a folder or a link in its place, must be a file the server can read again): ${list(held)}`);
@@ -141,8 +145,9 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       // The clone's own HEAD, since the history does not know of a commit or a reset made by hand.
       const before = await history.head();
       // After the commit above, whatever is still changed is a file the server leaves alone.
-      const why = blockedBy(await blockers());
-      if (why) throw new Error(why);
+      const blocking = await blockers();
+      const why = blockedBy(blocking, true);
+      if (why) throw new Discreet(blockedBy(blocking, false), why);
       let pulled = true;
       // A rebase found at the next start with the marker is this pull's, and is aborted there.
       await writeFile(history.pullMarker, '');
@@ -153,17 +158,20 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
         if (!(err instanceof GitError)) throw err;
         if (await rebaseInProgress()) {
           // Aborting puts the library back as it was before the pull, so no client reads conflict markers.
-          const files = (await run(['diff', '--name-only', '--diff-filter=U']).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean);
+          const files = (await run(['diff', '--name-only', '-z', '--diff-filter=U']).catch(() => ({ stdout: '' }))).stdout.split('\0').filter(Boolean);
           try {
             await run(['rebase', '--abort']);
           } catch (abortErr) {
             // Set before the hold ends, so no read waiting on it reaches the markers. The
             // marker stays: a restart aborts the rebase as the server's own.
-            set('rebase_in_progress', `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${abortErr instanceof Error ? abortErr.message : String(abortErr)}); library reads and writes are refused until it is aborted`);
-            throw new Stuck(current.message);
+            const stuck = (why: string) => `the pull's rebase stopped on a conflict and \`git rebase --abort\` failed (${why}); library reads and writes are refused until it is aborted`;
+            set('rebase_in_progress', stuck(toldError(abortErr)));
+            throw new Stuck(current.message, stuck(abortErr instanceof Error ? abortErr.message : String(abortErr)));
           }
           await rm(history.pullMarker, { force: true });
-          throw new Conflict(`the remote and the server both changed ${files.length ? files.join(', ') : 'the same lines'}; the server's version stays until the remote's is merged by hand`);
+          const both = (what: string) => `the remote and the server both changed ${what || 'the same lines'}; the server's version stays until the remote's is merged by hand`;
+          const served = files.filter((p) => inLibrary(repo, p));
+          throw new Conflict(both([...served, ...(files.length > served.length ? [unnamed(files.length - served.length)] : [])].join(', ')), both(files.join(', ')));
         }
         await rm(history.pullMarker, { force: true });
         // A remote with no such branch yet has nothing to pull; the push below creates it.
@@ -221,10 +229,10 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       }
       if (err instanceof Conflict) {
         once(`conflict:${message}`, () => log('error', 'sync.conflict', { message }));
-        return set('conflict', message);
+        return set('conflict', err.told);
       }
       once(`error:${message}`, () => log('error', 'sync.failed', { message }));
-      return set('error', message);
+      return set('error', toldError(err));
     } finally {
       running = false;
     }

@@ -206,7 +206,7 @@ test('the push runs after the tree is released, so clients read and write while 
   assert.ok(remoteFiles(h).includes('library/wiki/mine.html'));
 });
 
-test('a tracked file with changes outside the library stops the pull with an error naming it, leaves it untouched, and the library is still committed', async (t) => {
+test('a tracked file with changes outside the library stops the pull with an error that counts it and a log line that names it, leaves it untouched, and the library is still committed', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   writeFileSync(path.join(h.repo, 'README.md'), 'edited by hand');
@@ -215,7 +215,9 @@ test('a tracked file with changes outside the library stops the pull with an err
 
   const blocked = await l.sync.runOnce();
   assert.equal(blocked.state, 'error');
-  assert.match(blocked.message, /README\.md/);
+  assert.match(blocked.message, /: 1 file the server does not serve, named in its log$/);
+  const logged = () => l.lines.filter((x) => x.level === 'error' && x.msg === 'sync.failed').map((x) => String(x.message));
+  assert.match(logged()[0]!, /README\.md/);
   assert.equal(readFileSync(path.join(h.repo, 'README.md'), 'utf8'), 'edited by hand');
   assert.deepEqual(git(h.repo, 'status', '--porcelain').trim(), 'M README.md');
   assert.ok(commits(h.repo).some((c) => c.files.includes('library/wiki/mine.html')), 'the library write is committed');
@@ -223,15 +225,16 @@ test('a tracked file with changes outside the library stops the pull with an err
   await l.sync.runOnce();
   assert.equal(l.lines.filter((x) => x.level === 'error' && x.msg === 'sync.failed').length, 1, 'logged once while the files stay the same');
 
-  // Many such files: the message names ten, and the count of the rest.
+  // Many such files: the log names ten, and the count of the rest.
   for (let i = 0; i < 12; i += 1) writeFileSync(path.join(h.repo, `note-${String(i).padStart(2, '0')}.md`), 'v1');
   git(h.repo, 'add', 'note-*.md');
   git(h.repo, 'commit', '-q', '-m', 'notes');
   for (let i = 0; i < 12; i += 1) writeFileSync(path.join(h.repo, `note-${String(i).padStart(2, '0')}.md`), 'v2');
   const many = await l.sync.runOnce();
   assert.equal(many.state, 'error');
-  assert.equal((many.message.match(/note-\d\d\.md|README\.md/g) ?? []).length, 10);
-  assert.match(many.message, /3 more/);
+  assert.match(many.message, /: 13 files the server does not serve, named in its log$/);
+  assert.equal((logged()[1]!.match(/note-\d\d\.md|README\.md/g) ?? []).length, 10);
+  assert.match(logged()[1]!, /3 more/);
   assert.equal(l.lines.filter((x) => x.level === 'error' && x.msg === 'sync.failed').length, 2, 'a changed list is logged again');
 
   git(h.repo, 'checkout', '--', '.');
@@ -310,8 +313,8 @@ test('a tracked library file the history ignores stops the pull with its own err
   const blocked = await l.sync.runOnce();
   assert.equal(blocked.state, 'error');
   assert.match(blocked.message, /git rm --cached library\/wiki\/old\.bak/);
-  assert.doesNotMatch(blocked.message, /git rm --cached README\.md/, 'a file outside the library keeps the commit-or-revert advice');
-  assert.match(blocked.message, /README\.md/);
+  assert.match(blocked.message, /committed or reverted by hand: 1 file/, 'a file outside the library keeps the commit-or-revert advice, unnamed');
+  assert.doesNotMatch(blocked.message, /README/);
 
   git(h.repo, 'checkout', '--', 'README.md');
   git(h.repo, 'rm', '-q', '--cached', 'library/wiki/old.bak');
@@ -376,7 +379,7 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
 
-test('a pull blocked by changed tracked files names each in its own bucket: an ignored library file is told to untrack, a library file the history held back is told to fix and commit or revert, an outside file to commit or revert; none is touched', async (t) => {
+test('a pull blocked by changed tracked files tells each in its own bucket, the outside file by count: an ignored library file is told to untrack, a library file the history held back is told to fix and commit or revert, an outside file to commit or revert; none is touched', async (t) => {
   const h = syncHoard(t);
   pushFrom(h.other, { 'library/wiki/old.bak': 'v1' });
   const l = await openWithHistory(t, h, SYNC);
@@ -404,7 +407,7 @@ test('a pull blocked by changed tracked files names each in its own bucket: an i
   assert.match(held, /librarian edit the gate refused/);
   assert.match(held, /fixed and committed or reverted/);
   assert.match(held, /cannot be read, or has a pipe, a folder or a link in its place/);
-  const named = { 'library/wiki/old.bak': untrack, 'library/wiki/shared.html': held, 'README.md': outside };
+  const named = { 'library/wiki/old.bak': untrack, 'library/wiki/shared.html': held, '1 file the server does not serve': outside };
   for (const [file, home] of Object.entries(named)) {
     for (const part of parts) assert.equal(part.includes(file), part === home, `${file} is named only in its own bucket: ${part}`);
   }

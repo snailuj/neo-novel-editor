@@ -155,7 +155,8 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
           job.error = { code: reported.code, message: reported.message, status: reported.status, ...reported.extra };
         } else {
           o.log('error', 'ops.job.failed', { id: job.id, channel, stack: err instanceof Error ? err.stack : String(err) });
-          job.error = { code: 'internal', message: err instanceof Error ? err.message : String(err), status: 500 };
+          // its own words can name any file, so they stay in the log
+          job.error = { code: 'internal', message: 'internal error', status: 500 };
         }
         return end('failed');
       });

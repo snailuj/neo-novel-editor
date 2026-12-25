@@ -118,10 +118,11 @@ test('a blocked pull of a served vault says which changed files are unserved, ig
   assert.equal(blocked.state, 'error');
   const parts = blocked.message.split('; ');
   assert.equal(parts.length, 3, blocked.message);
-  const named = { 'secret.txt': /files the server does not commit/, 'inbox/old.bak': /git rm --cached inbox\/old\.bak/, 'lore/b.html': /held back from history/ };
+  const named = { '1 file the server does not serve': /files the server does not commit/, 'inbox/old.bak': /git rm --cached inbox\/old\.bak/, 'lore/b.html': /held back from history/ };
   for (const [file, bucket] of Object.entries(named)) {
     assert.deepEqual(parts.filter((part) => part.includes(file)).map((part) => bucket.test(part)), [true], `${file} in ${blocked.message}`);
   }
+  assert.doesNotMatch(blocked.message, /secret/);
 });
 
 test('the history of a served vault blames a served page, and neither blames nor shows a file the list does not serve', async (t) => {
