@@ -1253,6 +1253,59 @@ test('typed, renamed, typed, renamed and typed offline: every word is on the pag
   assert.deepEqual([ops.pending(), d.sync.pending(), kept()], [0, [], []]);
 });
 
+// Rule: words the server did not take from an op are in no copy it is given as one both sides started from, or its merge would take them out as the other device's doing.
+for (const as of ['author', 'librarian'] as const) {
+  for (const restart of [false, true]) {
+    test(`${as === 'author' ? 'a save that dropped' : 'a librarian edit made offline'}, then a rename and more words, with the note changed elsewhere: every word is kept${restart ? ', a restart between' : ''}`, async (t) => {
+      let clock = Date.now();
+      const now = () => clock;
+      const one = await noteDevice(t, { now });
+      merges(one.s);
+      if (as === 'author') one.s.control.answer = [500, { code: 'internal', message: 'broke' }]; // it may have run, so it is queued under its key
+      else one.online.on = false;
+      await one.edit(p3('one A', 'two', 'three'), as);
+      one.online.on = false;
+      one.s.control.answer = null;
+      await one.call('pages.rename', { id: NOTE, path: SURF });
+      await one.edit(p3('one A', 'two A', 'three'), 'author', SURF);
+      assert.equal(one.ops.pending(), 2, 'the edit and the rename wait');
+      await one.s.tree.put(NOTE, Buffer.from(p3('one', 'two', 'three B')), { ifMatch: (await one.s.tree.read(NOTE)).version });
+      if (restart) await one.d.sync.stop();
+      const { d, ops } = restart ? opsDevice(t, one.s.url, one.online, { root: one.d.root, now }) : one;
+      one.online.on = true;
+      for (let i = 0; i < 30; i += 1) { clock += 5 * 60_000; await d.sync.tick(); }
+      // the two cannot be merged without the words, so the note as typed here is kept beside the other device's
+      const want = { [SURF]: p3('one', 'two', 'three B'), 'lore/Surf (2).html': p3('one A', 'two A', 'three') };
+      assert.deepEqual(await onServer(one.s.tree), want);
+      assert.deepEqual(d.files(), want);
+      assert.deepEqual([ops.pending(), d.sync.pending()], [0, []]);
+    });
+  }
+}
+
+for (const what of ['a librarian edit of another note', 'a comment on the note'] as const) {
+  test(`${what} the server refuses does not keep words typed after a rename from being merged`, async (t) => {
+    let sent = 0;
+    const one = await noteDevice(t, { duringOp: () => { one.s.control.answer = sent++ ? null : [409, { code: 'refused', message: 'not this one' }]; } });
+    const { s, online, d, ops, call, edit } = one;
+    merges(s);
+    await s.tree.put('lore/Other.html', Buffer.from('<p>other</p>\n'), { ifNoneMatch: '*' });
+    await d.sync.tick();
+    online.on = false;
+    if (what === 'a comment on the note') await call('marks.add', { page: NOTE, text: 'why' });
+    else await edit('<p>other L</p>\n', 'librarian', 'lore/Other.html');
+    await call('pages.rename', { id: NOTE, path: SURF });
+    await edit(p3('one A', 'two', 'three'), 'author', SURF);
+    await s.tree.put(NOTE, Buffer.from(p3('one', 'two', 'three B')), { ifMatch: (await s.tree.read(NOTE)).version });
+    online.on = true;
+    for (let i = 0; i < 2; i += 1) await d.sync.tick();
+    assert.equal(d.sync.clashes()[0]?.kind, 'refused');
+    assert.equal(ops.pending(), 0);
+    const files = await onServer(s.tree);
+    assert.deepEqual([files[SURF], files['lore/Surf (2).html']], [p3('one A', 'two', 'three B'), undefined]);
+  });
+}
+
 test('the server is lost between an op and the words typed on top of it: they still meet the other device\'s', async (t) => {
   // every request the first tick back makes is the last one, in turn
   for (let cut = 1; cut < 30; cut += 1) {
