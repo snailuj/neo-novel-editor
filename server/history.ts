@@ -18,6 +18,7 @@ import { createGit, GitError, type Git } from './history/runner.ts';
 import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
 import { currentChannel, currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
+import type { HoardCheck } from './hoard-check.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
 
@@ -38,6 +39,8 @@ export interface HistoryOptions {
   exclusive<T>(job: () => Promise<T>): Promise<T>;
   /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
   version?: (p: string) => string | null;
+  /** Hoard's own commit check, asked of each librarian commit. */
+  check?: HoardCheck;
   clock?: Clock;
   /** How long close waits for its last commit. Default 30 s. */
   closeTimeoutMs?: number;
@@ -231,6 +234,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
         entry: logEntry(names.join(', ')),
+        check: options.check,
       });
       lastFailure = '';
       clearRetry();
