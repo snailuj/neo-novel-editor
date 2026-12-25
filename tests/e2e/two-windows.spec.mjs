@@ -587,6 +587,9 @@ for (const name of ['split', 'merge', 'delete']) {
 // chapter meanwhile. Its first save reached the server here, and the line went before the answer.
 test('a new book whose last chapter the other window sent to Darlings before this one heard it was there', async () => {
   await clock(a, { online: false });
+  // the first save tried offline goes again as it was, and the rest wait behind it: not the book's list, whose chapters are not in it yet
+  await a.page.evaluate(() => { library.penNames = ['Synthetic pen']; return neo.writeLibrary(library); });
+  await expect.poll(() => readFile(path.join(a.library, '.neo-sync/sync.log'), 'utf8')).toContain('PUT /v1/files/library.json: no network');
   const id = await a.page.evaluate(async (chapters) => {
     const meta = await neo.createBook({ title: 'Synthetic book', author: 'Test author' });
     for (const [c, html] of Object.entries(chapters)) await neo.writeChapter(meta.id, c, html);
@@ -595,7 +598,11 @@ test('a new book whose last chapter the other window sent to Darlings before thi
     return meta.id;
   }, CHAPTERS);
   const type = async (words) => { await paragraph(a, 'Delta line').click(); await a.page.keyboard.press('End'); await a.page.keyboard.insertText(words); await a.page.evaluate(() => flushAllSaves()); };
-  await type(' Kiwi.'); // typed last, so it goes up last
+  await type(' Ki');
+  await expect.poll(async () => [JSON.parse(await readFile(path.join(a.library, id, 'book.json'), 'utf8')).lastPosition?.chapterId, (await onDisk(a.library, id))[2]]).toEqual(['ch-three', 'Delta line. Ki']);
+  // saved alone, after the book's list, so it goes up last
+  await a.page.keyboard.insertText('wi.');
+  await a.page.evaluate(() => { Object.values(saveTimers).forEach(clearTimeout); return persistChapter('ch-three'); });
   await clock(a, { online: true, cut: `${id}/chapters/ch-three` });
   await expect.poll(() => onDisk(b.library, id).catch(() => null), { timeout: 20_000 }).toEqual([...BEFORE.slice(0, 2), 'Delta line. Kiwi.']);
   await b.page.evaluate((bookId) => openBook(bookId), id);

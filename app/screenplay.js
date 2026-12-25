@@ -1183,35 +1183,24 @@ function spMoveScene(k, to) {
 // A scene card's Delete: the scene's lines leave the script for Darlings
 // (saved there first), its note goes with it, and ⌘Z puts it all back
 async function deleteSceneToDarlings(cell, quiet = false) {
-  const sc = sceneOfCell(cell);
+  let sc = sceneOfCell(cell);
   if (!sc || !sc.s.p.isConnected) return;
-  const nodes = sceneNodes(sc.s);
-  const body = spBodyOf(sc.s.p);
-  const chId = body.closest('.chapter').dataset.id;
-  if (refuseNotLoaded([chId])) return;
+  if (refuseNotLoaded([spChapterOf(sc.s.p)])) return;
   if (!quiet) snapshotStructure('scene delete');
-  const holder = document.createElement('div');
-  for (const n of nodes) holder.appendChild(n.cloneNode(true));
-  const text = nodes.map((n) => n.textContent).join('\n').trim();
-  if (text) {
-    darlings.unshift({
-      id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      html: captureBody(holder),
-      text: text.slice(0, 2000),
-      chapterId: chId,
-      chapterLabel: sc.s.p.textContent.trim() || t('Scene'),
-      date: new Date().toISOString()
+  const written = sceneNodes(sc.s).some((n) => n.textContent.trim());
+  if (written) {
+    sc = await cardToDarlings(sc, {
+      cards: () => [sceneOfCell(cell), ...scriptScenes()],
+      linesOf: (s) => sceneNodes(s.s),
+      chId: spChapterOf(sc.s.p),
+      label: sc.s.p.textContent.trim() || t('Scene'),
+      refused: t('NEO couldn’t save to Darlings, so the scene stays where it was')
     });
-    try {
-      await writeSidecar(book.id, 'darlings', darlings);
-    } catch {
-      darlings.shift();
-      toast(t('NEO couldn’t save to Darlings, so the scene stays where it was'));
-      return;
-    }
-    renderDarlings();
+    if (!sc) return;
   }
-  for (const n of nodes) n.remove();
+  const body = spBodyOf(sc.s.p); // the one on the page now
+  const chId = spChapterOf(sc.s.p);
+  for (const n of sceneNodes(sc.s)) n.remove();
   if (!body.querySelector('p')) body.innerHTML = '<p><br></p>';
   if (cell.dataset.sid && book.sceneNotes) delete book.sceneNotes[cell.dataset.sid];
   syncChapter(body, chId);
@@ -1223,7 +1212,7 @@ async function deleteSceneToDarlings(cell, quiet = false) {
   renderNav();
   renderBoard();
   updateCounters();
-  if (text && !quiet) toast(t('Scene removed — its lines are in Darlings, or {key} to undo', { key: KZ }));
+  if (written && !quiet) toast(t('Scene removed — its lines are in Darlings, or {key} to undo', { key: KZ }));
 }
 
 // ---- the title page: title, "Written by", the writer, and at the foot
