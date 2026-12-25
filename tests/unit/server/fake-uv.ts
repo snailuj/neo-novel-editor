@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tempDir } from './history/git-support.ts';
+import { until } from './wait.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -87,11 +88,8 @@ export function fakeUv(t: Cleanup, { installed = true } = {}): FakeUv {
     checks: () => { const file = path.join(control, 'checks.jsonl'); return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; },
     hold: () => writeFileSync(path.join(control, 'hold'), ''),
     waitHeld: async (n) => {
-      for (let i = 0; i < 500; i++) {
-        if (existsSync(path.join(control, 'held')) && readFileSync(path.join(control, 'held'), 'utf8').length >= n) return;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      throw new Error(`fewer than ${n} runs reached the hold`);
+      const held = path.join(control, 'held');
+      await until(() => existsSync(held) && readFileSync(held, 'utf8').length >= n, `run ${n} at the hold`, { every: 20 });
     },
     unhold: () => rmSync(path.join(control, 'hold'), { force: true }),
     release: () => writeFileSync(path.join(control, 'release'), ''),

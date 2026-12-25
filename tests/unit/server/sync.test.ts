@@ -14,6 +14,7 @@ import { createServer } from '../../../server/http.ts';
 import { commits, git, longAgo, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 import { clientFor } from './support.ts';
+import { until, within } from './wait.ts';
 
 const lib = (h: { repo: string }, rel: string) => path.join(h.repo, 'library', rel);
 const remoteFiles = (h: { remote: string }) => git(h.remote, 'log', 'main', '--format=', '--name-only').split('\n').filter(Boolean).sort();
@@ -219,14 +220,16 @@ test('the push runs after the tree is released, so clients read and write while 
 
   const cycle = l.sync.runOnce();
   try {
-    for (let i = 0; i < 400 && !existsSync(entered); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(existsSync(entered), 'the push reached the remote');
-    const within = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('held while the push ran')), 3_000))]);
-    assert.equal((await within(l.tree.read('wiki/mine.html'))).bytes.toString(), 'mine');
-    await within(l.tree.put('wiki/during.html', Buffer.from('during'), { ...NEW, device: 'tablet' }));
+    await until(() => existsSync(entered), 'the push at the remote');
+    // The hook holds the push until the end of this block, so a read or a write that waits for it
+    // never comes. (The server gives up a push after 120 s, so these waits must stay shorter.)
+    assert.equal((await within(l.tree.read('wiki/mine.html'), 'a read while the push runs')).bytes.toString(), 'mine');
+    await within(l.tree.put('wiki/during.html', Buffer.from('during'), { ...NEW, device: 'tablet' }), 'a write while the push runs');
   } finally {
-    // Released whatever the outcome, or the held cycle would keep the test from ending.
+    // Released and seen out whatever the outcome: clearing up takes the release file away, and the
+    // push would then hold the test for the server's 120 s.
     writeFileSync(release, '');
+    await cycle.catch(() => {});
   }
   assert.equal((await cycle).state, 'ok');
   assert.ok(remoteFiles(h).includes('library/wiki/mine.html'));
