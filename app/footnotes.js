@@ -67,6 +67,7 @@ function insertFootnote() {
   const range = sel.getRangeAt(0);
   range.collapse(false);
   const mark = footnoteMark('');
+  sealUndoOnEdit(); // the note is written after the last action, not by it
   range.insertNode(mark);
   syncChapter(body, chId);
   renderAllFootnoteLists();
@@ -108,6 +109,7 @@ function openFootnote(mark) {
     if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFootnote(true); }
   });
   text.addEventListener('input', () => {
+    sealUndoOnEdit(); // as typing in the chapter does
     mark.dataset.note = text.textContent.replace(/\s*\n\s*/g, ' ');
     syncChapter(body, chId);
     queueFootnoteList(body);
@@ -213,20 +215,28 @@ function renderAllFootnoteLists() {
   for (const body of document.querySelectorAll('.chapter-body')) renderFootnoteList(body);
 }
 
+const footnoteDarling = (note, chId) => ({
+  id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+  html: '<p>' + escHtml(note) + '</p>',
+  text: note.slice(0, 2000),
+  chapterId: chId,
+  chapterLabel: t('Footnote'),
+  date: new Date().toISOString()
+});
+
 // a marker deleted with Backspace or Delete: its words go to Darlings
 function footnoteToDarlings(mark, chId) {
   const note = (mark.dataset.note || '').trim();
   if (!note) return;
-  darlings.unshift({
-    id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-    html: '<p>' + escHtml(note) + '</p>',
-    text: note.slice(0, 2000),
-    chapterId: chId,
-    chapterLabel: t('Footnote'),
-    date: new Date().toISOString()
-  });
+  darlings.unshift(footnoteDarling(note, chId));
   writeSidecar(book.id, 'darlings', darlings);
   toast(t('Footnote removed — its words are in Darlings'));
+}
+
+function footnotesIn(html) {
+  const holder = document.createElement('template');
+  holder.innerHTML = html || '';
+  return [...holder.content.querySelectorAll('.fn')].map((m) => (m.dataset.note || '').trim()).filter(Boolean);
 }
 
 /* ================================================================== */
@@ -325,6 +335,7 @@ function renderStickies() {
     ta.value = s.text;
     ta.addEventListener('focus', () => markCurrentSticky(s.id));
     ta.addEventListener('input', () => {
+      sealUndoOnEdit(); // as typing in the chapter does
       s.text = ta.value;
       scheduleStickiesSave();
     });
@@ -352,7 +363,8 @@ function scheduleStickiesSave() {
   clearTimeout(saveTimers.stickies);
   saveTimers.stickies = setTimeout(() => {
     delete saveTimers.stickies;
-    writeSidecar(bookId, 'stickies', list);
+    // with the book still open, the list as it is now: an undo may have replaced it since
+    writeSidecar(bookId, 'stickies', book && book.id === bookId ? stickies : list);
   }, 600);
 }
 
