@@ -2,7 +2,7 @@
 // the browser's own editing, drag and drop), it is redone as a balanced edit
 // before it reaches the document.
 
-import { EditorSelection, EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
+import { EditorSelection, EditorState, Prec, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
@@ -124,4 +124,23 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   };
 }
 
-export const editFilter: Extension = [mending, mendEvents, EditorState.transactionFilter.of(filter)];
+/**
+ * Whatever moved the caret, it does not stop on a link's inner edge. It is moved before
+ * anything is typed: a letter being composed cannot be moved without breaking the word.
+ */
+function keepOutside(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
+  // The end of a mending moves it out too, though that says nothing of the caret.
+  if (!tr.docChanged && !tr.selection && tr.startState.field(mending) === null) return tr;
+  const { head, empty } = tr.newSelection.main;
+  if (!empty || tr.state.field(mending) === head) return tr;
+  const at = outsideLink(tr.state.field(modelField), head);
+  return at === head ? tr : [tr, { selection: EditorSelection.cursor(at), sequential: true }];
+}
+
+export const editFilter: Extension = [
+  mending,
+  mendEvents,
+  EditorState.transactionFilter.of(filter),
+  // Filters run from the last to the first, so this one sees the edit the one above made.
+  Prec.highest(EditorState.transactionFilter.of(keepOutside)),
+];

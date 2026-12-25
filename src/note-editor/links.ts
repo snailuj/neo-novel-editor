@@ -7,7 +7,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { sound } from './filter.ts';
 import { noteHost, type NoteRef } from './host.ts';
 import { escapeAttr, escapeText } from './markup.ts';
-import { addMark, enclosing, MARKS } from './marks.ts';
+import { addMark, enclosing, linkAtCursor, MARKS } from './marks.ts';
 import { Patch } from './patch.ts';
 import { modelField, trusted } from './state.ts';
 import { runAt, snap } from './units.ts';
@@ -110,10 +110,10 @@ function follow(event: MouseEvent, view: EditorView): boolean {
 
 /** Opens the link the cursor is in. */
 function followAtCursor(view: EditorView): boolean {
-  const { head } = view.state.selection.main;
+  const { head, empty } = view.state.selection.main;
   const model = view.state.field(modelField, false);
   const run = model && runAt(model, head);
-  const link = run && enclosing(run, head, MARKS.link);
+  const link = run && (empty ? linkAtCursor(run, head) : enclosing(run, head, MARKS.link));
   const href = link?.attrs["href"];
   if (href === undefined) return false;
   view.state.facet(noteHost).openLink(href, false);

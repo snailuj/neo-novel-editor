@@ -1,7 +1,7 @@
 // What is typed at the edge of a link, and the one time it may join it.
 
 import { afterEach, describe, expect, it } from './kit.ts';
-import { mount, paste, press, select, type } from './mount.ts';
+import { host, mount, paste, press, select, type } from './mount.ts';
 
 afterEach(() => {
   document.body.textContent = "";
@@ -213,5 +213,71 @@ describe("letters typed straight after erasing from inside a link go back into i
     select(editor, editor.getDoc().indexOf("</a>"));
     type(editor, "ds");
     expect(editor.getDoc()).toBe(apart);
+  });
+});
+
+describe("the cursor rests just outside a link, never on an inner edge of it", () => {
+  const places = [
+    ["from the right edge", `by ${LINK}road`, `by ${LINK}road</a>`],
+    ["from the left edge", `by ${LINK}`, "by "],
+    ["but stays within the link's words", `by ${LINK}ro`, `by ${LINK}ro`],
+  ] as const;
+  for (const [name, put, rests] of places) {
+    it(name, () => {
+      const editor = mount(ROAD);
+      caretAfter(editor, put);
+      expect(editor.view.state.selection.main.head).toBe(note(rests).indexOf(rests) + rests.length);
+    });
+  }
+
+  it("and on the inner edge of bold as before", () => {
+    const editor = mount(note("by <strong>road</strong>"));
+    caretAfter(editor, "<strong>road");
+    expect(editor.view.state.selection.main.head).toBe("<p>by <strong>road".length);
+  });
+
+  it("stepping out when a mending ends", () => {
+    const editor = mount(ROAD);
+    caretAfter(editor, `by ${LINK}road`);
+    press(editor, "Backspace");
+    expect(editor.view.state.selection.main.head).toBe(note(`by ${LINK}roa`).indexOf("</p>"));
+    press(editor, "Escape");
+    expect(editor.view.state.selection.main.head).toBe(note(`by ${LINK}roa</a>`).indexOf("</p>"));
+  });
+});
+
+describe("the link just before the cursor is still the one the link commands act on", () => {
+  const after = (put: string) => {
+    const followed: string[] = [];
+    const editor = mount(ROAD, { host: { ...host, openLink: (href) => followed.push(href) } });
+    caretAfter(editor, put);
+    return { editor, followed };
+  };
+
+  it("to open it, to show it, and to take it off", () => {
+    const { editor, followed } = after(`by ${LINK}road`);
+    expect(editor.active().has("link")).toBe(true);
+    press(editor, "Enter", { ctrlKey: true });
+    expect(followed).toEqual(["k.html"]);
+    press(editor, "k", { ctrlKey: true });
+    expect(editor.getDoc()).toBe(note("by road home"));
+  });
+
+  it("but not once a space further on", () => {
+    const { editor, followed } = after(`by ${LINK}road</a> `);
+    expect(editor.active().has("link")).toBe(false);
+    press(editor, "Enter", { ctrlKey: true });
+    expect(followed).toEqual([]);
+    press(editor, "k", { ctrlKey: true });
+    expect(editor.getDoc()).toContain(`${LINK}road</a>`);
+  });
+
+  it("nor for words selected after it", () => {
+    const { editor } = after(`by ${LINK}road</a>`);
+    const at = editor.view.state.selection.main.head;
+    select(editor, at, at + " home".length);
+    expect(editor.active().has("link")).toBe(false);
+    press(editor, "k", { ctrlKey: true });
+    expect(editor.getDoc()).toContain(`${LINK}road</a>`);
   });
 });

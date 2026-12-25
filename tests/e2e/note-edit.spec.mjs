@@ -243,3 +243,61 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await expect.poll(() => pageAuthors(library, 'lore/Quay.html')[0], { timeout: 10_000 }).toBe('Ada Author');
   });
 });
+
+const QUAY = 'lore/Quay.html';
+const quay = (line) => `<!doctype html>\n<meta charset="utf-8">\n<title>Quay</title>\n<body>\n<p>${line}</p>\n</body>\n`;
+const ALONG = '<a href="Harbour.html">the wall</a>';
+
+/** The quay note open for editing, its line being `line`. */
+async function withLine(line, run) {
+  await withNote(async (beside) => {
+    const { page } = beside;
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
+    await expect(page.locator(LINES)).toHaveCount(1);
+    await edit(page);
+    await run(beside);
+  }, { extra: { [QUAY]: quay(line) } });
+}
+/** The caret moved by keys to just after the `n`th visible thing of the first line. */
+async function caretAt(page, n) {
+  await page.locator('.hoard-note-editor .cm-line').first().click();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight');
+}
+/** A word as a phone keyboard or an input method sends it: composed letter by letter, then kept. */
+async function compose(page, word) {
+  const cdp = await page.context().newCDPSession(page);
+  for (let i = 1; i <= word.length; i++) {
+    await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i });
+    await page.waitForTimeout(30);
+  }
+  await cdp.send('Input.insertText', { text: word });
+  await page.waitForTimeout(80);
+  await cdp.detach();
+}
+const BY_THE_WALL = 'By the wall'.length;
+
+test('what is typed or composed at the end of a link stays outside it, but for a fix just made there', async () => {
+  await withLine(`By ${ALONG} now`, async ({ page, library }) => {
+    const holds = (line) => expect.poll(() => pageFile(library, QUAY)).toBe(quay(line));
+    await caretAt(page, BY_THE_WALL);
+    await page.keyboard.type('XY');
+    await holds(`By ${ALONG}XY now`);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await holds(`By ${ALONG} now`);
+
+    await caretAt(page, BY_THE_WALL);
+    await compose(page, 'side');
+    await holds(`By ${ALONG}side now`);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+    await holds(`By ${ALONG} now`);
+
+    await caretAt(page, BY_THE_WALL);
+    await page.keyboard.press('Backspace');
+    await compose(page, 'ls');
+    await holds('By <a href="Harbour.html">the walls</a> now');
+    await page.keyboard.type(' end');
+    await holds('By <a href="Harbour.html">the walls</a> end now');
+  });
+});

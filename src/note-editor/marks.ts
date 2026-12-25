@@ -26,6 +26,10 @@ const markOfTag = (tag: string): Mark | undefined => Object.values(MARKS).find((
 
 export const enclosing = (run: Run, pos: number, mark: Mark): Elem | undefined => openAt(run, pos).find((e) => mark.names.includes(e.tag));
 
+/** The link the cursor is in, or has just left: it never rests on a link's inner right edge. */
+export const linkAtCursor = (run: Run, pos: number): Elem | undefined =>
+  enclosing(run, pos, MARKS.link) ?? run.inlines.find((e) => MARKS.link.names.includes(e.tag) && e.to === pos);
+
 /** True when something visible lies in [from, to). */
 const sees = (model: Model, run: Run, from: number, to: number): boolean => {
   const unit = nextUnit(model, run, from);

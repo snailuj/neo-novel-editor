@@ -7,8 +7,8 @@ import { addRule, blockNames, setBlock, type BlockName } from './blocks.ts';
 import { sound } from './filter.ts';
 import type { CommandName } from './index.ts';
 import { startLink } from './links.ts';
-import { addMark, enclosing, MARKS, removeMark, wordAt, type MarkName } from './marks.ts';
-import type { Model, Run } from './model.ts';
+import { addMark, enclosing, linkAtCursor, MARKS, removeMark, wordAt, type MarkName } from './marks.ts';
+import type { Elem, Model, Run } from './model.ts';
 import { Patch } from './patch.ts';
 import { inSource, modelField, pending, setPending, trusted } from './state.ts';
 import { nextUnit, prevUnit, runAt, snap } from './units.ts';
@@ -78,9 +78,13 @@ function formatCursor(view: EditorView, model: Model, pos: number, name: MarkNam
   return true;
 }
 
+/** The link a command with no selection, or one starting at `pos`, means. */
+const linkFor = (view: EditorView, run: Run, pos: number): Elem | undefined =>
+  view.state.selection.main.empty ? linkAtCursor(run, pos) : enclosing(run, pos, MARKS.link);
+
 function unlink(view: EditorView, model: Model, pos: number): boolean {
   const run = runAt(model, pos);
-  const link = run && enclosing(run, pos, MARKS.link);
+  const link = run && linkFor(view, run, pos);
   if (!link) return false;
   const patch = new Patch(model.source);
   patch.delete(link.from, link.openTo);
@@ -123,7 +127,7 @@ export function activeCommands(view: EditorView): Set<CommandName> {
   const first = from === to ? from : (nextUnit(model, run, from)?.from ?? from);
   const waiting = view.state.field(pending);
   for (const name of Object.keys(MARKS) as MarkName[]) {
-    const on = !!enclosing(run, first, MARKS[name]);
+    const on = !!(name === "link" ? linkFor(view, run, first) : enclosing(run, first, MARKS[name]));
     if (on !== waiting.includes(MARKS[name].tag)) out.add(name);
   }
   return out;
