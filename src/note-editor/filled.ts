@@ -16,6 +16,7 @@ export const LOCKED: Record<Lock, string> = {
   blocks: "This cell holds a list or paragraphs. Change it with Edit HTML.",
 };
 export const EMPTY = "Left empty, this cell changes nothing in the other note.";
+export const MARKED = "The other note keeps plain words. With bold or italic here, the librarian leaves this whole table alone.";
 
 export interface Filled {
   /** The column of page names, or -1 where there is none to go by. */

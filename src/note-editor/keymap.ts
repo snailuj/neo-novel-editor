@@ -2,7 +2,8 @@
 // the browser's own editing cannot disagree.
 
 import { EditorSelection, Prec, Transaction, type Extension } from '@codemirror/state';
-import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
+import { EditorView, type KeyBinding } from '@codemirror/view';
+import { outsideCells } from './cell-state.ts';
 import { runCommand } from './commands.ts';
 import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, softBreak, splitBlock, type Edit } from './edits.ts';
@@ -102,4 +103,4 @@ function takeSide(event: KeyboardEvent, view: EditorView): boolean {
   return false;
 }
 
-export const liveKeys: Extension = [Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })), keymap.of(bindings)];
+export const liveKeys: Extension = [Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })), outsideCells(bindings)];

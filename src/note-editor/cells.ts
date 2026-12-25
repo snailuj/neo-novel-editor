@@ -1,0 +1,322 @@
+// Typing in a table cell. The note's own editor draws a table as one block; the cell with
+// the caret holds a small editor for that cell's words. Every edit there is sent on as an
+// edit to that cell's stretch of the note, and the note decides: the small editor only shows
+// what the note took. The note's selection says which cell has the caret, and the note's
+// history undoes, so there is one text, one caret and one history.
+//
+//   resting    a press or an arrow puts the caret in -> typing, or read-only
+//   typing     text goes to the note; Tab, Enter, the arrows and Esc move the caret on
+//   composing  as typing, and nothing redraws the cell until the word is done
+//   read-only  the same moves, no text; the strip says why (filled.ts)
+//   as HTML    the whole table as source, until the caret leaves it
+//
+// An undo or a change from outside moves the caret with the note's selection
+// (keep-place.ts). A blur keeps the cell, a note that turns read-only lets it go.
+
+import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
+import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
+import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
+import { cellMoves, textMoves } from './cell-moves.ts';
+import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { EMPTY, LOCKED, MARKED } from './filled.ts';
+import { nameOf } from './grid.ts';
+import { cellGuard, throughCell } from './guard.ts';
+import { noteHost } from './host.ts';
+import { keepPlace } from './keep-place.ts';
+import { linkState } from './links.ts';
+import { live } from './live.ts';
+import { parseCell } from './model.ts';
+import { difference } from './patch.ts';
+import { modelField, rawChanges, trusted } from './state.ts';
+import { cellsOf, fillCell, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
+import { theme } from './theme.ts';
+
+/** Marks what the note tells the cell's editor, so it is not sent back. */
+const fromNote = Annotation.define<boolean>();
+
+interface Seat {
+  box: HTMLElement;
+  cell: HTMLElement;
+  lock: Place["lock"];
+  /** The cell's editor, or null for one that is not a run of words. */
+  view: EditorView | null;
+  /** How the file lays the cell's tags out around its words. */
+  lead: string;
+  trail: string;
+}
+
+/** The caret's cell and where it is on screen. */
+interface Found {
+  place: Place;
+  box: HTMLElement;
+  cell: HTMLElement;
+}
+
+/** One of a transaction's marks, for the one that stands for it in the note. */
+function carry<T>(tr: Transaction, kind: AnnotationType<T>): Annotation<T>[] {
+  const value = tr.annotation(kind);
+  return value === undefined ? [] : [kind.of(value)];
+}
+
+const words = ({ lead, trail }: Seat, content: string): string => content.slice(lead.length, content.length - trail.length);
+
+/** What the strip says of the caret's cell. */
+function saying({ lock, filled }: Place, held: string): string {
+  if (lock) return LOCKED[lock];
+  if (!filled) return "";
+  if (!held.trim()) return EMPTY;
+  return /<(?!br\b|a\b)[a-z]/i.test(held) ? MARKED : "";
+}
+
+/** The note's own undo and redo, from inside a cell. */
+const historyOf = (note: EditorView): Extension => [
+  keymap.of(historyKeymap.map(({ run, shift, ...rest }) => ({ ...rest, ...(run && { run: () => run(note) }), ...(shift && { shift: () => shift(note) }) }))),
+  // a phone's keyboard asks for these with no key
+  EditorView.domEventHandlers({
+    beforeinput(event) {
+      const back = { historyUndo: undo, historyRedo: redo }[event.inputType];
+      if (!back) return false;
+      event.preventDefault();
+      return back(note);
+    },
+  }),
+];
+
+class Keeper implements PluginValue {
+  private seat: Seat | null = null;
+  private focused = false;
+  /** The cell's own edit while the note is taking it in. */
+  private sending: Transaction | null = null;
+
+  private readonly note: EditorView;
+
+  constructor(note: EditorView) {
+    this.note = note;
+  }
+
+  /** Before anything is drawn, which can drop the focus. */
+  update(update: ViewUpdate): void {
+    const asked = update.transactions.some((tr) => tr.effects.some((e) => e.is(enterCell)));
+    this.focused = asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
+  }
+
+  destroy(): void {
+    cellEditors.delete(this.note);
+    this.seat?.view?.destroy();
+  }
+
+  /** After the note is drawn: the caret's cell gets its editor, and the last one its words back. */
+  settle(update: ViewUpdate): void {
+    this.adopt(update);
+    const place = this.note.state.field(placeField, false) ?? null;
+    if (!place && this.ashore()) return;
+    const at = place && this.found(place);
+    if (at && this.seat?.cell === at.cell && this.seat.lock === at.place.lock) this.take(this.seat, at.place);
+    else this.change(at);
+    this.focus();
+    if (this.seat && at) say(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))));
+  }
+
+  /** The caret's cell on screen, or null while its table is scrolled out of what is drawn. */
+  private found(place: Place): Found | null {
+    const box = tableBox(this.note, place.table);
+    const cell = box && cellsOf(box)[place.cell.index];
+    return cell ? { place, box, cell } : null;
+  }
+
+  /** The caret goes from one cell to another, in or out of a table, or its cell changes kind. */
+  private change(at: Found | null): void {
+    const old = this.seat;
+    if (old && old.cell === at?.cell) this.rise(old);
+    this.seat = at && this.sit(at);
+    // before the old editor goes, so a phone's keyboard stays up
+    this.focus();
+    if (old && old.cell !== at?.cell) this.rise(old);
+  }
+
+  /**
+   * Gives the cell's editor its own edit back, once the note has taken it: as it was made,
+   * so a word being composed is not disturbed. That can set off another, such as the bold
+   * that follows a typed `**`, so nothing read of the note before this holds after it.
+   */
+  private adopt({ docChanged }: ViewUpdate): void {
+    const { sending } = this;
+    this.sending = null;
+    if (sending && docChanged === sending.docChanged) this.seat?.view?.update([sending]);
+  }
+
+  /** A caret between the cells of a table, as an undo can leave it, goes to the cell before it. */
+  private ashore(): boolean {
+    const { state } = this.note;
+    const model = state.field(modelField, false);
+    const { head, from, to } = state.selection.main;
+    const table = model && tableAround(model, from, to);
+    const grid = table && typedInto(state, table) ? gridOf(model, table) : null;
+    if (!table || !grid) return false;
+    const cell = grid.cells.findLast((c) => table.from + c.from <= head) ?? grid.cells[0]!;
+    this.note.dispatch({ selection: { anchor: Math.min(Math.max(head, table.from + cell.from), table.from + cell.to) } });
+    return true;
+  }
+
+  private focus(): void {
+    const { activeElement } = this.note.dom.ownerDocument;
+    if (!this.focused || (activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
+    const target = this.seat ? (this.seat.view?.contentDOM ?? this.seat.cell) : this.note.contentDOM;
+    if (target === activeElement) return;
+    if (target === this.seat?.cell) target.focus({ preventScroll: true });
+    else (this.seat?.view ?? this.note).focus();
+  }
+
+  private sit({ place, box, cell }: Found): Seat {
+    const content = this.note.state.sliceDoc(place.from, place.to);
+    const inner = wordsIn(content);
+    const seat: Seat = { box, cell, lock: place.lock, view: null, lead: content.slice(0, inner.from), trail: content.slice(inner.to) };
+    cell.classList.add(place.lock ? "hne-cell-read" : "hne-cell-on");
+    if (place.lock === "blocks") {
+      cell.tabIndex = -1;
+      cell.addEventListener("keydown", this.key);
+      cellEditors.delete(this.note);
+    } else {
+      cell.replaceChildren();
+      seat.view = this.editor(seat, place, content.slice(inner.from, inner.to));
+      cellEditors.set(this.note, seat.view);
+    }
+    openMore(box, place.lock === "blocks");
+    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event) });
+    return seat;
+  }
+
+  private rise(seat: Seat): void {
+    if (seated.get(seat.box)?.cell === seat.cell) {
+      seated.delete(seat.box);
+      say(seat.box, "");
+      openMore(seat.box, false);
+    }
+    if (!this.seat?.view) cellEditors.delete(this.note);
+    seat.view?.destroy();
+    seat.cell.classList.remove("hne-cell-read", "hne-cell-on");
+    seat.cell.removeAttribute("tabindex");
+    seat.cell.removeEventListener("keydown", this.key);
+    if (!seat.view || !seat.cell.isConnected) return;
+    const drawn = shownIn(this.note, seat.box);
+    const cell = drawn?.grid.cells[cellsOf(seat.box).indexOf(seat.cell)];
+    if (cell) fillCell(seat.cell, this.note.state.sliceDoc(drawn!.table.from + cell.from, drawn!.table.from + cell.to), this.note);
+  }
+
+  private editor(seat: Seat, place: Place, doc: string): EditorView {
+    const { note } = this;
+    const name = () => {
+      const { grid, cell } = note.state.field(placeField, false) ?? place;
+      return { "aria-label": nameOf(grid, cell) };
+    };
+    const state = EditorState.create({
+      doc,
+      selection: this.within(place, seat, doc.length),
+      extensions: [
+        EditorState.lineSeparator.of("\n"),
+        linkState,
+        Prec.highest(keymap.of(cellMoves.map(([key, move]) => ({ key, run: () => move(note) })))),
+        historyOf(note),
+        drawSelection(),
+        EditorView.lineWrapping,
+        noteHost.of(note.state.facet(noteHost)),
+        theme,
+        modelField.init(({ doc: text }) => parseCell(text.sliceString(0, text.length, "\n"))),
+        live,
+        EditorView.contentAttributes.of(name),
+        EditorView.editorAttributes.of({ class: "hne-cell" }),
+        place.lock ? [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: "-1" })] : [],
+      ],
+    });
+    return new EditorView({ state, parent: seat.cell, root: note.root as Document | ShadowRoot, dispatchTransactions: (trs) => trs.forEach((tr) => this.send(seat, tr)) });
+  }
+
+  /** The note's selection, counted from the cell's words. */
+  private within(place: Place, { lead }: Seat, length: number): { anchor: number; head: number } {
+    const { anchor, head } = this.note.state.selection.main;
+    const to = (pos: number) => Math.min(Math.max(pos - place.from - lead.length, 0), length);
+    return { anchor: to(anchor), head: to(head) };
+  }
+
+  /** Offers the note what was done in the cell. The cell's editor changes when the note has (adopt). */
+  private send(seat: Seat, tr: Transaction): void {
+    const { note } = this;
+    const place = note.state.field(placeField, false);
+    if (tr.annotation(fromNote) || !(tr.docChanged || tr.selection)) return seat.view!.update([tr]);
+    if (!place || this.seat !== seat) return;
+    const start = place.from + seat.lead.length;
+    const { anchor, head } = tr.newSelection.main;
+    this.sending = tr;
+    note.dispatch({
+      changes: rawChanges(tr).map((c) => ({ from: start + c.from, to: start + c.to, insert: c.text })),
+      selection: { anchor: start + anchor, head: start + head },
+      effects: tr.docChanged ? throughCell.of(place.from) : [],
+      annotations: [trusted.of(true), ...carry(tr, Transaction.userEvent), ...carry(tr, Transaction.addToHistory), ...carry(tr, isolateHistory)],
+      scrollIntoView: tr.scrollIntoView,
+    });
+    this.sending = null;
+  }
+
+  /** Brings the cell's editor up to what the note holds. */
+  private take(seat: Seat, place: Place): void {
+    const { view } = seat;
+    if (!view) return;
+    const content = this.note.state.sliceDoc(place.from, place.to);
+    if (!(content.startsWith(seat.lead) && content.endsWith(seat.trail) && content.length >= seat.lead.length + seat.trail.length)) {
+      const inner = wordsIn(content);
+      Object.assign(seat, { lead: content.slice(0, inner.from), trail: content.slice(inner.to) });
+    }
+    const now = words(seat, content);
+    const change = difference(view.state.sliceDoc(), now);
+    const selection = this.within(place, seat, now.length);
+    const { anchor, head } = view.state.selection.main;
+    if (!change && anchor === selection.anchor && head === selection.head) return;
+    view.dispatch({ ...(change && { changes: change }), selection, annotations: [fromNote.of(true), trusted.of(true)] });
+  }
+
+  private readonly key = (event: KeyboardEvent): void => {
+    if (runScopeHandlers(this.note, event, "editor")) event.preventDefault();
+  };
+
+  private caret({ view, cell }: Seat): Rect | null {
+    return view?.coordsAtPos(view.state.selection.main.head) ?? cell.getBoundingClientRect();
+  }
+
+  /** Lets the cell's new editor place the caret for the press that opened it, and follow the drag. */
+  private press({ view, cell }: Seat, event: MouseEvent): void {
+    if (!view || view.contentDOM.contains(event.target as Node)) return;
+    const { clientX, clientY, screenX, screenY, button, buttons, detail } = event;
+    const View = cell.ownerDocument.defaultView!;
+    view.contentDOM.dispatchEvent(new View.MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX, clientY, screenX, screenY, button, buttons, detail }));
+  }
+}
+
+const keeper = ViewPlugin.fromClass(Keeper);
+
+/** The note's keys while a cell has the caret: the app hands some of them to the note (note-edit.ts). */
+function forward(note: EditorView, event: KeyboardEvent): boolean {
+  const strip = note.dom.ownerDocument.activeElement?.closest(".hne-table-strip");
+  if (event.key === "Escape" && strip && note.dom.contains(strip)) {
+    openMore(strip.parentElement!, false);
+    (strip.ownerDocument.activeElement as HTMLElement).blur();
+    note.dispatch({ effects: enterCell.of(null) });
+    return true;
+  }
+  const view = cellEditors.get(note);
+  return !!view && runScopeHandlers(view, event, "editor");
+}
+
+/** While a cell that is not typed into has the caret, there is no editor in it to answer its keys. */
+const blockKeys = keymap.compute([placeField], (state) =>
+  state.field(placeField)?.lock === "blocks" ? cellMoves.map(([key, run]) => ({ key, run })) : []);
+
+export const cells: Extension = [
+  placeField,
+  cellGuard,
+  keepPlace,
+  keeper,
+  Prec.highest([keymap.of([{ any: forward }]), blockKeys]),
+  Prec.highest(keymap.of(textMoves)),
+  EditorView.updateListener.of((update) => update.view.plugin(keeper)?.settle(update)),
+  EditorView.editorAttributes.compute([placeField], (state): Record<string, string> => (state.field(placeField) ? { class: "hne-in-cell" } : {})),
+];

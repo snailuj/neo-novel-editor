@@ -1,0 +1,222 @@
+// A table on screen: real rows and cells, and a strip of room under it for what can be done
+// to it. The cell with the caret holds a small editor (cells.ts), so a change to the source
+// is drawn around that cell and never through it.
+
+import { WidgetType, type EditorView, type Rect } from '@codemirror/view';
+import { enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { lockOf, type Filled } from './filled.ts';
+import { readGrid, type Cell, type Grid } from './grid.ts';
+import { noteHost } from './host.ts';
+import { linkAt } from './links.ts';
+import type { Elem, Range } from './model.ts';
+import { renderInert } from './render.ts';
+import { modelField } from './state.ts';
+import { showSource } from './widgets.ts';
+
+/** The cell with the caret in it, by the box of its table, and the way into its editor. */
+export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void }>();
+
+const isCell = (node: Element): node is HTMLElement => node.tagName === "TD" || node.tagName === "TH";
+
+/** A table's own cells in the order of its source, without those of a table inside one. */
+const cellsIn = (table: Element): HTMLElement[] =>
+  [...table.children].flatMap((group) => [...group.children].flatMap((row) => [...row.children].filter(isCell)));
+
+export const cellsOf = (box: HTMLElement): HTMLElement[] => cellsIn(box.querySelector("table")!);
+
+/** Puts a cell's words on screen. */
+export const fillCell = (el: HTMLElement, content: string, view: EditorView): void =>
+  el.replaceChildren(renderInert(view.dom.ownerDocument, content, view.state.facet(noteHost)));
+
+/** Everything in a table's source but what its cells hold. */
+function frameOf(source: string, { cells }: Grid): string {
+  const ends = [0, ...cells.map((c) => c.to)];
+  return [...cells.map((c, i) => source.slice(ends[i], c.from)), source.slice(ends.at(-1))].join("\n");
+}
+
+const button = (document: Document, className: string, text: string): HTMLButtonElement => {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = className;
+  el.textContent = text;
+  return el;
+};
+
+/** Shows or hides what the "..." under a table holds. */
+export function openMore(box: HTMLElement, open: boolean): void {
+  box.querySelector(".hne-table-more")!.setAttribute("aria-expanded", String(open));
+  box.querySelector<HTMLElement>(".hne-block-edit")!.hidden = !open;
+}
+
+/** What the strip says of the caret's cell. */
+export function say(box: HTMLElement, words: string): void {
+  const line = box.querySelector(".hne-table-say")!;
+  if (line.textContent !== words) line.textContent = words;
+}
+
+export class TableWidget extends WidgetType {
+  readonly source: string;
+  readonly filled: Filled | null;
+  readonly grid: Grid;
+
+  constructor(source: string, filled: Filled | null) {
+    super();
+    this.source = source;
+    this.filled = filled;
+    this.grid = readGrid(source)!;
+  }
+
+  override eq(other: TableWidget): boolean {
+    return other.source === this.source && other.filled?.page === this.filled?.page;
+  }
+
+  private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
+
+  private table(view: EditorView): HTMLElement {
+    const drawn = renderInert(view.dom.ownerDocument, this.source, view.state.facet(noteHost));
+    return drawn.querySelector("table")!;
+  }
+
+  private strip(view: EditorView, box: HTMLElement): HTMLElement {
+    const { ownerDocument: document } = view.dom;
+    const strip = document.createElement("div");
+    strip.className = "hne-table-strip";
+    strip.setAttribute("role", "toolbar");
+    strip.setAttribute("aria-label", "This table");
+    const more = button(document, "hne-table-more", "\u22ef");
+    more.setAttribute("aria-label", "More for this table");
+    more.addEventListener("click", () => openMore(box, more.getAttribute("aria-expanded") !== "true"));
+    const edit = button(document, "hne-block-edit", "Edit HTML");
+    edit.addEventListener("click", () => {
+      const drawn = shownIn(view, box);
+      if (drawn) showSource(view, drawn.table.from, drawn.table.to - drawn.table.from);
+    });
+    const line = document.createElement("span");
+    line.className = "hne-table-say";
+    line.setAttribute("role", "status");
+    strip.append(more, edit, line);
+    // the caret stays in its cell while these are pressed
+    strip.addEventListener("mousedown", (event) => event.preventDefault());
+    return strip;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const document = view.dom.ownerDocument;
+    const box = document.createElement("div");
+    box.className = "hne-table";
+    box.contentEditable = "false";
+    const frame = box.appendChild(document.createElement("div"));
+    frame.className = "hne-table-frame";
+    frame.append(this.table(view));
+    box.append(this.strip(view, box));
+    this.markLocks(box);
+    openMore(box, false);
+    frame.addEventListener("mousedown", (event) => press(view, box, event));
+    for (const type of ["click", "auxclick"] as const) frame.addEventListener(type, (event) => follow(view, box, event));
+    return box;
+  }
+
+  private markLocks(box: HTMLElement): void {
+    for (const [i, el] of cellsOf(box).entries()) {
+      const lock = lockOf(this.grid.cells[i]!, this.filled);
+      el.classList.toggle("hne-cell-locked", lock === "name" || lock === "heading");
+    }
+  }
+
+  override updateDOM(box: HTMLElement, view: EditorView, was: TableWidget): boolean {
+    if (!(was instanceof TableWidget)) return false;
+    const held = seated.get(box)?.cell;
+    const place = view.state.field(placeField);
+    // rows can move without the frame telling, and the caret's cell with them
+    const stayed = !held || place?.grid !== this.grid || cellsOf(box)[place.cell.index] === held;
+    if (stayed && frameOf(this.source, this.grid) === frameOf(was.source, was.grid)) this.redraw(box, view, was, held);
+    else if (held) return this.redrawAround(box, view, held, place);
+    else box.querySelector("table")!.replaceWith(this.table(view));
+    this.markLocks(box);
+    return true;
+  }
+
+  /** Draws the cells that changed, but for the one being typed into. */
+  private redraw(box: HTMLElement, view: EditorView, was: TableWidget, held: HTMLElement | undefined): void {
+    const cells = cellsOf(box);
+    for (const [i, cell] of this.grid.cells.entries()) {
+      if (cells[i] !== held && this.content(cell) !== was.content(was.grid.cells[i]!)) fillCell(cells[i]!, this.content(cell), view);
+    }
+  }
+
+  /** Draws every row and cell afresh around the one being typed into, which never leaves the page. */
+  private redrawAround(box: HTMLElement, view: EditorView, held: HTMLElement, place: Place | null): boolean {
+    if (place?.grid !== this.grid) return false;
+    const fresh = cellsIn(this.table(view))[place.cell.index]!;
+    if (fresh.tagName !== held.tagName) return false;
+    graft(held, fresh, box.querySelector("table")!);
+    return true;
+  }
+
+  /** Where the caret is, so the note scrolls to the cell and not to the table's top. */
+  override coordsAt(box: HTMLElement): Rect | null {
+    return seated.get(box)?.caret() ?? null;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** Swaps everything around a kept element, up to `top`, for what stands around its new self. */
+function graft(kept: Element, fresh: Element, top: Element): void {
+  for (let old = kept, now = fresh; ; old = old.parentElement!, now = now.parentElement!) {
+    for (const { name } of [...old.attributes]) if (name !== "class" && name !== "tabindex") old.removeAttribute(name);
+    for (const { name, value } of [...now.attributes]) old.setAttribute(name, value);
+    if (old === top) return;
+    while (old.previousSibling) old.previousSibling.remove();
+    while (old.nextSibling) old.nextSibling.remove();
+    const [before, after] = [[] as Node[], [] as Node[]];
+    for (let n = now.previousSibling; n; n = n.previousSibling) before.unshift(n);
+    for (let n = now.nextSibling; n; n = n.nextSibling) after.push(n);
+    old.before(...before);
+    old.after(...after);
+  }
+}
+
+interface Drawn {
+  table: Elem;
+  grid: Grid;
+}
+
+/** The table a box shows, as the note has it now. */
+export function shownIn(view: EditorView, box: HTMLElement): Drawn | null {
+  const from = view.posAtDOM(box);
+  const model = view.state.field(modelField);
+  const table = model.blocks.find((b) => b.from === from && b.tag === "table");
+  const grid = table && gridOf(model, table);
+  return grid ? { table, grid } : null;
+}
+
+/** Where a table of the note is on screen, or null while it is scrolled out of what is drawn. */
+export const tableBox = (view: EditorView, table: Range): HTMLElement | null =>
+  [...view.contentDOM.querySelectorAll<HTMLElement>(".hne-table")].find((box) => view.posAtDOM(box) === table.from) ?? null;
+
+const typingIn = (box: HTMLElement, node: Node): boolean => !!seated.get(box)?.cell.querySelector(".cm-editor")?.contains(node);
+
+/** A press puts the caret in the cell where it landed. One on a link waits, and follows it. */
+function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
+  const target = event.target as Element;
+  if (typingIn(box, target) || event.button > 2) return;
+  if (linkAt(target) !== null && event.button < 2) return event.preventDefault();
+  const drawn = shownIn(view, box);
+  const cell = drawn?.grid.cells[cellsOf(box).findIndex((el) => el.contains(target))];
+  if (!drawn || !cell || event.button === 1 || !typedInto(view.state, drawn.table)) return;
+  event.preventDefault();
+  const from = drawn.table.from + cell.from;
+  const words = wordsIn(view.state.sliceDoc(from, drawn.table.from + cell.to));
+  view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select.pointer" });
+  seated.get(box)?.press(event);
+}
+
+function follow(view: EditorView, box: HTMLElement, event: MouseEvent): void {
+  const href = linkAt(event.target);
+  if (href === null || event.button > 1 || typingIn(box, event.target as Node)) return;
+  event.preventDefault();
+  view.state.facet(noteHost).openLink(href, event.ctrlKey || event.metaKey || event.button === 1);
+}

@@ -1,0 +1,324 @@
+// Rule: the cell with the caret is typed into in place. What happens there changes that
+// cell's words in the note and no other byte, the note's selection and history stay the only
+// ones, and the cell on screen is never drawn again under the caret.
+
+import { runScopeHandlers } from '@codemirror/view';
+import { afterEach, describe, expect, it, mock } from './kit.ts';
+import type { HtmlEditor } from '../../../src/note-editor/index.ts';
+import { readGrid } from '../../../src/note-editor/grid.ts';
+import { cellWithCaret, inCell, mount, paste, press, pressOn, select, tableCell, type } from './mount.ts';
+
+const TABLE = "<table>\n<thead>\n<tr><th>Day</th><th>High</th><th>Low</th></tr>\n</thead>\n<tbody>\n<tr><td>Monday</td><td>05:10</td><td>11:20</td></tr>\n<tr><td>Tuesday</td><td></td><td>12:08</td></tr>\n</tbody>\n</table>";
+const NOTE = `<body>\n<p>Above.</p>\n${TABLE}\n<p>Below.</p>\n</body>\n`;
+
+afterEach(() => { document.body.replaceChildren(); });
+
+const enter = (editor: HtmlEditor, row: number, col: number, table = 0) => pressOn(tableCell(editor, row, col, table));
+
+/** Where the caret is: the cell by row and column, or the words of the line. */
+function where(editor: HtmlEditor): string {
+  const cell = cellWithCaret(editor);
+  const { view } = editor;
+  if (!cell) return view.state.sliceDoc(...lineAt(editor));
+  const focus = document.activeElement;
+  if (!cell.contains(focus)) throw new Error(`the caret's cell has no focus, ${focus?.className} has`);
+  return `${(cell.parentElement as HTMLTableRowElement).rowIndex},${cell.cellIndex}`;
+}
+function lineAt(editor: HtmlEditor): [number, number] {
+  const { doc, selection } = editor.view.state;
+  const line = doc.lineAt(selection.main.head);
+  return [line.from, line.to];
+}
+
+const tablesIn = (source: string) => [...source.matchAll(/<table[\s\S]*?<\/table\s*>/gi)];
+
+/** Every cell of every table on screen reads as the note's source has it. */
+function agrees(editor: HtmlEditor): void {
+  const sources = tablesIn(editor.getDoc()).map((m) => m[0]);
+  const boxes = [...editor.view.dom.querySelectorAll('.hne-table table')];
+  expect(boxes.length).toBe(sources.length);
+  for (const [i, source] of sources.entries()) {
+    const shown = [...boxes[i]!.querySelectorAll('td, th')].map((el) => (el.querySelector('.cm-content') ?? el).textContent!.replace(/\s+/g, ' ').trim());
+    expect(shown).toEqual(readGrid(source)!.cells.map((c) => c.text));
+  }
+}
+
+const SOURCES: [string, string][] = [
+  ['a plain table', NOTE],
+  ['odd spacing and capitals', '<body>\n<p>a</p>\n<TABLE class=x >\n  <tr ><TD  id="k" >one</TD >\n\t<td\n>two</td></tr>\n</TABLE  >\n</body>'],
+  ['ends left out', '<body>\n<table><tr><td>one<td>two<tr><td>three<td>four</table>\n</body>'],
+  ['joined cells', '<body>\n<table><tr><th colspan=2>wide</th><th>c</th></tr><tr><td rowspan="2">tall</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td></tr></table>\n</body>'],
+  ['cells laid out over lines', '<body>\n<table>\n<tr>\n<td>\n  one\n</td>\n<td>\n</td>\n</tr>\n</table>\n</body>'],
+  ['formats, links and references', '<body>\n<table><tr><td><b>bell</b></td><td><a href="keeper.html">Keeper</a> &amp; co</td><td>a<br>b</td></tr></table>\n</body>'],
+  ['a table in a list and one in a quote', '<body>\n<ul><li>x<table><tr><td>one</td></tr></table></li></ul>\n<blockquote><table><tr><td>two</td></tr></table></blockquote>\n</body>'],
+];
+
+describe('typing in a cell', () => {
+  for (const [name, source] of SOURCES) {
+    it(`changes that cell and no other byte: ${name}`, () => {
+      let cells = 0;
+      for (const [t, match] of tablesIn(source).entries()) {
+        for (const cell of readGrid(match[0])!.cells) {
+          const editor = mount(source);
+          pressOn(editor.view.dom.querySelectorAll('.hne-table table')[t]!.querySelectorAll('td, th')[cell.index]!);
+          const typed = inCell(editor);
+          select(typed, typed.view.state.doc.length);
+          type(typed, ' 6 & <i> ');
+          const was = match[0].slice(cell.from, cell.to);
+          const at = match.index + cell.from + (was.trim() ? was.trimEnd().length : was.length);
+          expect([cell.index, editor.getDoc()]).toEqual([cell.index, `${source.slice(0, at)} 6 &amp; &lt;i> ${source.slice(at)}`]);
+          agrees(editor);
+          editor.destroy();
+          cells++;
+        }
+      }
+      expect(cells).toBeGreaterThan(0);
+    });
+  }
+
+  it('keeps the cell and its editor as they are under the caret, whatever is typed', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    const cell = tableCell(editor, 1, 1);
+    const box = cell.querySelector('.cm-content')!;
+    type(inCell(editor), 'abc ');
+    press(inCell(editor), 'Backspace');
+    press(inCell(editor), 'b', { ctrlKey: true });
+    paste(inCell(editor), { text: 'one\ntwo' });
+    expect(editor.getDoc()).not.toBe(NOTE);
+    expect(tableCell(editor, 1, 1)).toBe(cell);
+    expect(cell.querySelector('.cm-content')).toBe(box);
+    expect(document.activeElement).toBe(box);
+    agrees(editor);
+  });
+
+  it('is what the note takes: an edit that would add a cell is shown nowhere', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    const typed = inCell(editor);
+    for (const insert of ['</td><td>', '<table>', '<!--', '</tr>']) {
+      typed.view.dispatch({ changes: { from: 0, insert }, filter: false });
+      expect([insert, editor.getDoc(), typed.view.state.sliceDoc()]).toEqual([insert, NOTE, '05:10']);
+    }
+    typed.view.dispatch({ changes: { from: 0, insert: '<i>x</i>' }, filter: false });
+    expect(editor.getDoc()).toBe(NOTE.replace('05:10', '<i>x</i>05:10'));
+  });
+
+  it('at its edges deletes nothing: Backspace at the start, Delete at the end', () => {
+    for (const [row, col, words] of [[1, 1, '05:10'], [2, 1, ''], [0, 0, 'Day']] as const) {
+      const editor = mount(NOTE);
+      enter(editor, row, col);
+      select(inCell(editor), 0);
+      press(inCell(editor), 'Backspace');
+      press(inCell(editor), 'Backspace', { ctrlKey: true });
+      select(inCell(editor), words.length);
+      press(inCell(editor), 'Delete');
+      press(inCell(editor), 'Delete', { ctrlKey: true });
+      expect(editor.getDoc()).toBe(NOTE);
+      expect(where(editor)).toBe(`${row},${col}`);
+      if (words) press(inCell(editor), 'Backspace');
+      expect(editor.getDoc()).toBe(words ? NOTE.replace(words, words.slice(0, -1)) : NOTE);
+      editor.destroy();
+    }
+  });
+});
+
+describe('formats in a cell', () => {
+  const made = (act: (editor: HtmlEditor) => void, [row, col] = [1, 1] as [number, number]): string => {
+    const editor = mount(NOTE);
+    enter(editor, row, col);
+    act(editor);
+    agrees(editor);
+    const doc = editor.getDoc();
+    const [from, to] = [NOTE.indexOf('05:10'), NOTE.length - NOTE.indexOf('05:10') - 5];
+    expect([doc.slice(0, from), doc.slice(doc.length - to)]).toEqual([NOTE.slice(0, from), NOTE.slice(-to)]);
+    return doc.slice(from, doc.length - to);
+  };
+  const all = (editor: HtmlEditor) => select(inCell(editor), 0, inCell(editor).view.state.doc.length);
+
+  it('are the note\'s own: by key, by the app\'s command and by typed marks', () => {
+    expect(made((e) => { all(e); press(inCell(e), 'b', { ctrlKey: true }); })).toBe('<strong>05:10</strong>');
+    expect(made((e) => { all(e); e.run('italic'); })).toBe('<em>05:10</em>');
+    expect(made((e) => { all(e); runScopeHandlers(e.view, new KeyboardEvent('keydown', { key: 'i', ctrlKey: true }), 'editor'); })).toBe('<em>05:10</em>');
+    expect(made((e) => { select(inCell(e), 5); type(inCell(e), ' **bell**'); })).toBe('05:10 <strong>bell</strong>');
+    expect(made((e) => { all(e); paste(inCell(e), { text: 'https://tide.example/' }); })).toBe('<a href="https://tide.example/">05:10</a>');
+  });
+
+  it('make no blocks: commands refuse, and pasted blocks come in as lines', () => {
+    for (const command of ['heading1', 'bulletList', 'taskList', 'quote', 'rule', 'paragraph'] as const) {
+      expect([command, made((e) => expect(e.run(command)).toBe(false))]).toEqual([command, '05:10']);
+    }
+    const warned = mock.method(console, 'warn');
+    for (const typed of ['- ', '# ', '> ', '1. ', '[] ', '---']) {
+      expect(made((e) => { select(inCell(e), 0); type(inCell(e), typed); })).toBe(`${typed}05:10`);
+    }
+    // not tried and turned down: never tried
+    expect(warned.mock.callCount()).toBe(0);
+    warned.mock.restore();
+    expect(made((e) => { all(e); paste(inCell(e), { html: '<h1>a</h1><ul><li>b</li><li><b>c</b></li></ul>' }); })).toBe('a<br>b<br><strong>c</strong>');
+    expect(made((e) => { select(inCell(e), 2); press(inCell(e), 'Enter', { shiftKey: true }); })).toBe('05<br>:10');
+  });
+});
+
+const key = (name: string): [string, KeyboardEventInit] => [name.replace(/^(?:Shift|Ctrl)-/, ''), { shiftKey: name.startsWith('Shift-'), ctrlKey: name.startsWith('Ctrl-') }];
+
+describe('moving between cells', () => {
+  // from a cell, with the caret at its start or end, to a cell or a line of text
+  const MOVES: [string, 'start' | 'end', string, string][] = [
+    ['1,1', 'end', 'Tab', '1,2'], ['1,2', 'end', 'Tab', '2,0'], ['0,2', 'start', 'Tab', '1,0'], ['2,2', 'end', 'Tab', '<p>Below.</p>'],
+    ['1,1', 'end', 'Shift-Tab', '1,0'], ['2,0', 'end', 'Shift-Tab', '1,2'], ['0,0', 'end', 'Shift-Tab', '<p>Above.</p>'],
+    ['0,1', 'end', 'Enter', '1,1'], ['1,1', 'start', 'Enter', '2,1'], ['2,1', 'end', 'Enter', '2,1'],
+    ['1,1', 'end', 'ArrowDown', '2,1'], ['2,1', 'end', 'ArrowDown', '<p>Below.</p>'], ['1,1', 'start', 'ArrowUp', '0,1'], ['0,1', 'end', 'ArrowUp', '<p>Above.</p>'],
+    ['1,1', 'end', 'ArrowRight', '1,2'], ['1,1', 'start', 'ArrowRight', '1,1'], ['1,2', 'end', 'ArrowRight', '2,0'], ['2,2', 'end', 'ArrowRight', '<p>Below.</p>'],
+    ['1,1', 'start', 'ArrowLeft', '1,0'], ['1,1', 'end', 'ArrowLeft', '1,1'], ['2,0', 'start', 'ArrowLeft', '1,2'], ['0,0', 'start', 'ArrowLeft', '<p>Above.</p>'],
+    ['1,1', 'end', 'Escape', '<p>Below.</p>'], ['0,0', 'end', 'Shift-ArrowLeft', '0,0'], ['1,1', 'end', 'Shift-ArrowRight', '1,1'],
+  ];
+  for (const [from, end, name, to] of MOVES) {
+    it(`${name} from the ${end} of ${from} goes to ${to}`, () => {
+      const editor = mount(NOTE);
+      const [row, col] = from.split(',').map(Number) as [number, number];
+      enter(editor, row, col);
+      const typed = inCell(editor);
+      select(typed, end === 'end' ? typed.view.state.doc.length : 0);
+      expect(where(editor)).toBe(from);
+      press(typed, ...key(name));
+      expect(where(editor)).toBe(to);
+      expect(editor.getDoc()).toBe(NOTE);
+      expect(editor.view.dom.querySelectorAll('.hne-table .cm-editor').length).toBe(to.startsWith('<') ? 0 : 1);
+      if (to.startsWith('<')) expect(document.activeElement).toBe(editor.view.contentDOM);
+      agrees(editor);
+    });
+  }
+
+  it('goes in from the text above and below, and only from the edge that touches the table', () => {
+    const above = NOTE.indexOf('Above.');
+    const below = NOTE.indexOf('Below.');
+    for (const [at, name, to] of [
+      [above + 6, 'ArrowRight', '0,0'], [above + 6, 'ArrowDown', '0,0'], [below, 'ArrowLeft', '2,2'], [below, 'ArrowUp', '2,0'],
+      [above + 3, 'ArrowRight', '<p>Above.</p>'], [below + 2, 'ArrowLeft', '<p>Below.</p>'], [above + 6, 'ArrowLeft', '<p>Above.</p>'], [above + 6, 'Shift-ArrowRight', '<p>Below.</p>'],
+    ] as const) {
+      const editor = mount(NOTE);
+      editor.focus();
+      select(editor, at);
+      press(editor, ...key(name));
+      expect([at, name, where(editor)]).toEqual([at, name, to]);
+      editor.destroy();
+    }
+  });
+
+  it('goes by what stands above and below in a table with joined cells, and on through every cell with Tab', () => {
+    const editor = mount('<body>\n<table><tr><th colspan="2">wide</th><th>c</th></tr><tr><td rowspan="2">tall</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td></tr></table>\n<p>Below.</p>\n</body>');
+    const words = () => cellWithCaret(editor)?.textContent ?? 'out';
+    const walk = (...names: string[]) => names.map((name) => { press(inCell(editor), ...key(name)); return words(); });
+    enter(editor, 0, 0);
+    expect(walk('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab')).toEqual(['c', 'tall', 'b', 'c', 'd', 'e']);
+    expect(walk('Enter')).toEqual(['e']);
+    enter(editor, 0, 0);
+    expect(walk('ArrowDown', 'ArrowUp', 'Tab', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Shift-Tab', 'ArrowDown', 'ArrowUp', 'ArrowUp')).toEqual(['tall', 'wide', 'c', 'c', 'e', 'c', 'b', 'd', 'b', 'wide']);
+    expect(walk('ArrowDown', 'ArrowDown')).toEqual(['tall', 'out']);
+  });
+
+  it('with nothing under the table goes beside it, where typing starts a paragraph', () => {
+    const editor = mount(`<body>\n${TABLE}\n</body>`);
+    enter(editor, 2, 2);
+    press(inCell(editor), 'Tab');
+    expect(document.activeElement).toBe(editor.view.contentDOM);
+    type(editor, 'x');
+    expect(editor.getDoc()).toBe(`<body>\n${TABLE}<p>x</p>\n</body>`);
+  });
+});
+
+describe('the caret, the note and its history', () => {
+  it('undo and redo are one history, and go to the cell or line each change was made in', async () => {
+    const editor = mount(NOTE);
+    select(editor, NOTE.indexOf('Above.') + 6);
+    type(editor, 'A');
+    enter(editor, 1, 1);
+    select(inCell(editor), 5);
+    // letters typed in one go are one step
+    type(inCell(editor), 'BB');
+    press(inCell(editor), 'Tab');
+    type(inCell(editor), 'C');
+    // Esc right after a letter closes the list of notes that letter might have opened
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+    press(inCell(editor), 'Escape');
+    type(editor, 'D');
+    const full = editor.getDoc();
+    expect(full).toBe(NOTE.replace('Above.', 'Above.A').replace('05:10', '05:10BB').replace('11:20', '11:20C').replace('Below.', 'DBelow.'));
+    const target = () => (cellWithCaret(editor) ? inCell(editor) : editor);
+    const states: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      press(target(), 'z', { ctrlKey: true });
+      agrees(editor);
+      states.push(where(editor));
+    }
+    expect(states).toEqual(['<p>Below.</p>', '1,2', '1,1', '<p>Above.</p>']);
+    expect(editor.getDoc()).toBe(NOTE);
+    states.length = 0;
+    for (let i = 0; i < 4; i++) {
+      if (i % 2) editor.run('redo');
+      else press(target(), 'y', { ctrlKey: true });
+      agrees(editor);
+      states.push(where(editor));
+    }
+    expect(states).toEqual(['<p>Above.A</p>', '1,1', '1,2', '<p>DBelow.</p>']);
+    expect(editor.getDoc()).toBe(full);
+  });
+
+  it('undoes a paste apart from the letters typed before it', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    select(inCell(editor), 5);
+    type(inCell(editor), 'BB');
+    paste(inCell(editor), { text: 'P' });
+    expect(editor.getDoc()).toBe(NOTE.replace('05:10', '05:10BBP'));
+    editor.run('undo');
+    expect(editor.getDoc()).toBe(NOTE.replace('05:10', '05:10BB'));
+    editor.run('undo');
+    expect(editor.getDoc()).toBe(NOTE);
+  });
+
+  it('answers a phone keyboard that asks for undo with no key', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    type(inCell(editor), 'B');
+    const ask = (inputType: string) => inCell(editor).view.contentDOM.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }));
+    expect(ask('historyUndo')).toBe(false);
+    expect(editor.getDoc()).toBe(NOTE);
+    ask('historyRedo');
+    expect(editor.getDoc()).not.toBe(NOTE);
+    expect(where(editor)).toBe('1,1');
+  });
+
+  it('gives a cell the focus only when the note had it', () => {
+    const editor = mount(NOTE);
+    const other = document.body.appendChild(document.createElement('input'));
+    other.focus();
+    select(editor, NOTE.indexOf('05:10'));
+    expect(cellWithCaret(editor)).toBe(tableCell(editor, 1, 1));
+    editor.update(NOTE.replace('Below.', 'Under.'));
+    expect(document.activeElement).toBe(other);
+    editor.focus();
+    expect(where(editor)).toBe('1,1');
+  });
+
+  it('is let go when the note turns read-only or shows as HTML, and taken up again after', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    type(inCell(editor), 'x');
+    editor.setReadOnly(true);
+    expect(cellWithCaret(editor)).toBe(null);
+    agrees(editor);
+    pressOn(tableCell(editor, 1, 2));
+    expect(cellWithCaret(editor)).toBe(null);
+    editor.setReadOnly(false);
+    expect(where(editor)).toBe('1,1');
+    editor.setMode('source');
+    expect(editor.view.dom.querySelector('.hne-table')).toBe(null);
+    expect(document.activeElement).toBe(editor.view.contentDOM);
+    press(editor, 'z', { ctrlKey: true });
+    expect(editor.getDoc()).toBe(NOTE);
+    editor.setMode('live');
+    expect(where(editor)).toBe('1,1');
+  });
+});

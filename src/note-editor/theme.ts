@@ -10,7 +10,41 @@ const codeBg = "var(--hne-code-bg, #f6f8fa)";
 const border = "var(--hne-border, #d0d7de)";
 const mono = "var(--hne-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
 
+/** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
+const table = {
+  // the text around it breaks long words anywhere, which would squeeze a column to a letter
+  ".hne-table": { whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
+  ".hne-table-frame": { overflowX: "auto" },
+  ".hne-table td, .hne-table th": { padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
+  // its first words stand under the text's
+  ".hne-table tr > :first-child": { paddingInlineStart: "6px" },
+  ".hne-table td": { borderBlockStart: `1px solid ${border}` },
+  ".hne-table th": { fontWeight: "inherit" },
+  ".hne-table thead th": { fontSize: "0.85em", fontWeight: "400", color: muted, padding: "6px 10px" },
+  ".hne-table caption": { color: muted, fontSize: "0.9em" },
+  ".hne-table .hne-cell-locked": { cursor: "default" },
+  ".hne-table:focus-within .hne-cell-on": { boxShadow: `inset 0 0 0 2px ${accent}`, borderRadius: "3px" },
+  // only read: a thinner, broken line, and no caret
+  ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
+  "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },
+  "&.hne-cell .cm-content": { padding: "0", overflowWrap: "break-word", wordBreak: "normal" },
+  "&.hne-cell .cm-line": { padding: "0" },
+  ".hne-cell-read .cm-cursorLayer": { display: "none" },
+  "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
+  ".hne-table-strip": { display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, opacity: "0" },
+  ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
+  ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
+  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 8px", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-strip button:hover": { color: accent },
+  ".hne-table-strip button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-4px" },
+  ".hne-table-strip .hne-block-edit": { position: "static", textDecoration: "underline", textUnderlineOffset: "3px" },
+  ".hne-table-strip [hidden]": { display: "none" },
+  ".hne-table-say": { marginInlineStart: "8px" },
+};
+
 export const theme = EditorView.baseTheme({
+  ...table,
   "&": { color: text, backgroundColor: "var(--hne-bg, transparent)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--hne-font, system-ui, sans-serif)", lineHeight: "1.6" },

@@ -3,7 +3,8 @@
 // so nothing in it can run or fetch.
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import type { NoteHost } from './host.ts';
+import { isMissing, type NoteHost } from './host.ts';
+import { safeHref } from './sanitise.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -49,6 +50,15 @@ export function imageElement(document: Document, src: string, alt: string, host:
   return img;
 }
 
+/** A link looks the same here as in the text, and keeps its address only where a press may follow it. */
+function linkLook(el: Element, href: string, host: NoteHost): void {
+  const safe = href !== "" && safeHref(href);
+  el.setAttribute("class", safe && isMissing(host, href) ? "hne-link hne-link-missing" : "hne-link");
+  if (!safe) return;
+  el.setAttribute("data-href", href);
+  el.setAttribute("title", href);
+}
+
 function placeholder(document: Document, tag: string): HTMLElement {
   const note = document.createElement("span");
   note.className = "hne-inert";
@@ -74,7 +84,7 @@ function build(document: Document, node: P5Node, host: NoteHost, out: Node): voi
     return;
   }
   const el = svg ? document.createElementNS(SVG_NS, node.tagName) : document.createElement(tag === "a" ? "span" : tag);
-  if (tag === "a") el.setAttribute("class", "hne-link");
+  if (tag === "a") linkLook(el, node.attrs.find((a) => a.name === "href")?.value ?? "", host);
   copyAttributes(node, el, svg ? SVG_ATTRS : HTML_ATTRS);
   if (tag === "details") el.setAttribute("open", "");
   for (const child of node.childNodes) build(document, child, host, el);

@@ -22,7 +22,7 @@ export function rawChanges(tr: Transaction): Raw[] {
 function follow(model: Model, tr: Transaction): Model {
   const source = tr.state.sliceDoc();
   const [only, ...more] = rawChanges(tr);
-  return (only && !more.length && typedInPlace(model, source, only.from, only.to, only.text)) || parseModel(source);
+  return (only && !more.length && typedInPlace(model, source, only.from, only.to, only.text)) || model.read(source);
 }
 
 export const modelField = StateField.define<Model>({

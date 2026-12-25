@@ -3,11 +3,14 @@
 // block decorations.
 
 import { RangeSet, StateField, type EditorState, type Extension, type Range as Ranged, type Transaction } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
-import { noteHost, type NoteHost } from './host.ts';
+import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
+import { filledIn } from './filled.ts';
+import { readGrid } from './grid.ts';
+import { isMissing, noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
 import { modelField, revealed } from './state.ts';
 import { pieces } from './units.ts';
+import { TableWidget } from './table-widget.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
 
 interface Picture {
@@ -38,18 +41,14 @@ const MARKS: Record<string, string> = {
   sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
 };
 
-/** True for hrefs that name another site or a scheme, which are never "missing notes". */
-const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
-
 function markFor(elem: Elem, host: NoteHost): Decoration | null {
   const name = MARKS[elem.tag];
   if (!name) return null;
   if (elem.tag !== "a") return Decoration.mark({ class: name });
   const href = elem.attrs["href"];
   if (href === undefined) return null;
-  const missing = !isExternal(href) && !host.linkExists(href);
   return Decoration.mark({
-    class: missing ? `${name} hne-link-missing` : name,
+    class: isMissing(host, href) ? `${name} hne-link-missing` : name,
     attributes: { "data-href": href, title: href },
   });
 }
@@ -174,6 +173,12 @@ function drawSource(build: Build, item: Item): void {
   }
 }
 
+function blockWidget(model: Model, block: Elem): WidgetType {
+  const source = model.source.slice(block.from, block.to);
+  const table = block.tag === "table" && readGrid(source) !== null;
+  return table ? new TableWidget(source, filledIn(model, block)) : new BlockWidget(source, block.tag);
+}
+
 function picture(state: EditorState): Picture {
   const model = state.field(modelField);
   const build: Build = { model, source: model.source, host: state.facet(noteHost), deco: [], atomic: [] };
@@ -191,10 +196,7 @@ function picture(state: EditorState): Picture {
     drawGap(build, at, before, item);
     if (shownAsSource) drawSource(build, item);
     else if (item.run) drawRun(build, item.run);
-    else {
-      const widget = new BlockWidget(build.source.slice(item.from, item.to), item.block!.tag);
-      swap(build, item.from, item.to, Decoration.replace({ widget, block: true }));
-    }
+    else swap(build, item.from, item.to, Decoration.replace({ widget: blockWidget(model, item.block!), block: true }));
     before = item;
     at = item.to;
   }
