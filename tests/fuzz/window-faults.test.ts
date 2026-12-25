@@ -15,10 +15,11 @@ import { changeOn, detail, fileOf, mintFor, readText, writeText, type Run } from
 import { rest, settle } from './lib/settle.ts';
 import { addChapter, deleteChapter as deleteOn, restoreChapter, sharedBook, tick, tickLosing } from './lib/steps-list.ts';
 import { typesAhead } from './lib/steps-trouble.ts';
+import { adds, cutAtEnd, doubled, last, pages, plants, splitAt, splits, wordOf } from './lib/scripted.ts';
 import { refuses } from './lib/steps-undo.ts';
 import { closes } from './lib/window-leave.ts';
 import { sidePath, type SideName } from './lib/window-sides.ts';
-import { addBlank, chaptersIn, deleteChapter, deleteToDarlings, footnoteOut, look, mergeUp, redo, reopen, savePlace, split, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
+import { addBlank, chaptersIn, deleteChapter, deleteToDarlings, footnoteOut, look, mergeUp, redo, reopen, savePlace, stick, typeAhead, typeIn, undo, type Win } from './lib/window.ts';
 import type { Device } from './lib/world.ts';
 import { runHistory } from './sync-history.ts';
 
@@ -27,9 +28,6 @@ const [SPLIT, MERGE] = ['Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Change
 const BOTH = 'Both-Act-On-One-Chapter-Doubles';
 const TWIN = 'Twin-Chapter-Doubles-What-Is-Written-On';
 const [SPLIT_LATE, MERGE_LATE] = ['Late-Write-In-A-Split-Chapter-Doubles', 'Late-Write-In-A-Merged-Chapter-Doubles'] as const;
-const pages = (w: Win) => chaptersIn(w).map((id) => chapterPath(w.book, id));
-const adds = async (run: Run, d: Device, p: string) =>
-  detail(run, `${d.name}: ${await changeOn(run, d, p, (before, mint) => ({ name: 'new paragraph', after: `${before}<p>${mint()}</p>` }))} in ${p}`);
 
 interface Story {
   /** What B does once both have the book. */
@@ -59,15 +57,6 @@ const story = ({ theirs, pulled, reopens, mine }: Story): Script => async (run) 
   await settle(run);
 };
 
-const last = (w: Win) => chaptersIn(w).at(-1)!;
-/** The last paragraph goes to a chapter of its own. */
-function cutAtEnd(w: Win, id: string): [string, string] {
-  const at = w.pages.get(id)!.lastIndexOf('<p>');
-  assert.ok(at > 0);
-  return [w.pages.get(id)!.slice(0, at), w.pages.get(id)!.slice(at)];
-}
-const splitAt = (w: Win, id: string) => split(w, id, cutAtEnd(w, id));
-const splits = (w: Win) => splitAt(w, last(w));
 const splits0 = (w: Win) => splitAt(w, chaptersIn(w)[0]);
 const deletes = (w: Win) => deleteChapter(w, last(w));
 const merges = (w: Win) => mergeUp(w, last(w));
@@ -216,21 +205,6 @@ test('twin: it had heard of the merge: clean, and a word doubled there fails', l
   const out = await doubled(() => word, unheard({ does: mergesAndSends, mine: async (w) => { word = wordOf(w, 0); await splits0(w); }, heard: true, then: (w) => plants(w.run, pages(w)[0], word) }));
   assert.deepEqual(out.limits, []);
 });
-
-/** Puts a word on the page `p` once more, as a fault would: no writer did it. */
-async function plants(run: Run, p: string, word: string): Promise<void> {
-  const { A } = run.world.devices;
-  await A.sync.write([''], () => writeText(fileOf(A, p), `${readText(fileOf(A, p))!}<p>${word}</p>`));
-  detail(run, `${word} is planted in ${p}`);
-}
-/** A word of the chapter the split takes, and one of the chapter above it. */
-const wordOf = (w: Win, which: number) => wordsIn(w.pages.get(chaptersIn(w).at(which)!)!).at(-1)!;
-const doubled = async (word: () => string, script: Script) => {
-  const out = await played(script, null);
-  assert.deepEqual(out.classes, ['Doubled-Words'], out.said);
-  assert.match(out.said, new RegExp(`Doubled-Words step \\d+: ${word()} `), 'the planted word is the one told of');
-  return out;
-};
 
 test('a word doubled outside the chapter that was split fails, though the same split doubles others', limit, async () => {
   let word = '';
