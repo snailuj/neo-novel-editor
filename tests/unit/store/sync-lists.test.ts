@@ -539,3 +539,86 @@ for (const kind of ['lost', 'drop'] as const) {
     assert.deepEqual([...a.sync.clashes(), ...b.sync.clashes()].map((c) => c.kind), []);
   });
 }
+
+// Rule: comments are entries too. What either device wrote while they were apart is on both, what either
+// closed is gone unless the other changed it, and a comment's place and its words are changed apart.
+const COMMENTS = 'book-a/stickies.json';
+const comment = (id: string, text = `words of ${id}`, chapterId = 'c1') => ({ id, chapterId, text, resolved: false });
+const com = (...entries: (string | object)[]) => json(entries.map((e) => (typeof e === 'string' ? comment(e) : e)));
+const commentsOf = (d: Device): ReturnType<typeof comment>[] => JSON.parse(d.read(COMMENTS)!);
+const agree = (a: Device, b: Device) => { assert.equal(a.read(COMMENTS), b.read(COMMENTS)); assert.deepEqual([a.sync.pending(), b.sync.pending()], [[], []]); };
+const clashed = (...ds: Device[]) => ds.flatMap((d) => d.sync.clashes().map((c) => fs.readFileSync(path.join(d.root, ...c.kept!.split('/')), 'utf8')));
+
+for (const [server, remote] of [['a server that merges', undefined], ['a server that refuses every stale save', refusing]] as const) {
+  test(`comments added and closed on two devices while apart come to one list (${server})`, async (t) => {
+    const { a, b } = await two(t, { [COMMENTS]: com('s1', 's2', 's3') }, remote);
+    await a.write(COMMENTS, com('s1', 's3', 'a1'));
+    await b.write(COMMENTS, com('s1', 's2', 'b1', 'b2'));
+    await settle(a, b);
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a1', 'b1', 'b2', 's1']);
+    assert.equal(commentsOf(a)[0].id, 's1', 'the new ones are below the old, as when they are written');
+    assert.deepEqual(clashed(a, b), [], 'nothing to tell the writer');
+  });
+}
+
+test('the first comments of a book, written on two devices at once, are all in the list', async (t) => {
+  const { a, b } = await two(t, { [BOOK]: book([]) });
+  await a.write(COMMENTS, com('a1'));
+  await b.write(COMMENTS, com('b1'));
+  await settle(a, b);
+  agree(a, b);
+  assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a1', 'b1']);
+});
+
+test('a comment moved to another chapter on one device and rewritten on the other is both; one closed here and rewritten there stays', async (t) => {
+  const { a, b } = await two(t, { [COMMENTS]: com('s1', 's2') });
+  await a.write(COMMENTS, com(comment('s1', 'words of s1', 'c2')));
+  await b.write(COMMENTS, com(comment('s1', 'new words'), comment('s2', 'more here')));
+  await settle(a, b);
+  agree(a, b);
+  assert.deepEqual(commentsOf(a), [comment('s1', 'new words', 'c2'), comment('s2', 'more here')]);
+});
+
+test('a comment rewritten on both devices has one side in the list and the other kept aside', async (t) => {
+  const { a, b } = await two(t, { [COMMENTS]: com('s1') });
+  await a.write(COMMENTS, com(comment('s1', 'as a has it')));
+  await b.write(COMMENTS, com(comment('s1', 'as b has it')));
+  await settle(a, b);
+  agree(a, b);
+  const all = [a.read(COMMENTS)!, ...clashed(a, b)].join(' ');
+  for (const words of ['as a has it', 'as b has it']) assert.match(all, new RegExp(words));
+});
+
+// app/footnotes.js reconcileMarks: a mark whose comment has not arrived gets an empty one
+for (const first of ['the empty one', 'the words'] as const) {
+  test(`an empty comment made for a mark whose comment had not arrived gives way to it, with ${first} on the server first`, async (t) => {
+    const { a, b } = await two(t, { [COMMENTS]: com('s1') });
+    await a.write(COMMENTS, com('s1', comment('n1', '', 'c2')));
+    await b.write(COMMENTS, com('s1', comment('n1', 'what it says')));
+    await settle(...(first === 'the empty one' ? [a, b] as const : [b, a] as const));
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.text), ['words of s1', 'what it says']);
+    assert.deepEqual(clashed(a, b), []);
+  });
+}
+
+for (const kind of ['lost', 'drop'] as const) {
+  test(`comments saved with ${kind === 'lost' ? 'the answer lost' : 'the save lost'}, then changed on both devices: each change counts once`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.write(COMMENTS, com('s1', 's2'));
+    await settle(a, b);
+    await a.write(COMMENTS, com('s1', 'a1')); // a1 in, s2 out
+    a.faults.push({ kind, call: 'put', path: COMMENTS });
+    await a.sync.tick();
+    await b.sync.tick();
+    await b.write(COMMENTS, com(...commentsOf(b), 'b1'));
+    await b.sync.tick();
+    await a.write(COMMENTS, com('s1', 's2', 'a2')); // a1 out again, s2 put back
+    await settle(a, b);
+    agree(a, b);
+    assert.deepEqual(commentsOf(a).map((c) => c.id).sort(), ['a2', 'b1', 's1', 's2']);
+    assert.deepEqual(clashed(a, b), []);
+  });
+}

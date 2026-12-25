@@ -328,6 +328,35 @@ test('Darlings set aside and thrown away on both devices while apart: both have 
   await both(['Charlie line.', 'Old three.', 'Set aside there.']);
 });
 
+// Rule: the same holds for comments, written and closed in the page as the writer does it.
+test('comments written and closed on both devices while apart: both have every one that was kept, with its words', async () => {
+  await openInBoth();
+  const write = async (d, chapter, text) => {
+    await d.page.evaluate((c) => {
+      const p = document.querySelector(`.chapter[data-id="${c}"] .chapter-body p`);
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      currentChapterId = c;
+      insertPlaceholder();
+    }, chapter);
+    await d.page.evaluate((words) => { stickies.at(-1).text = words; scheduleStickiesSave(); flushStickiesSave(); return flushAllSaves(); }, text);
+  };
+  const close = (d, text) => d.page.evaluate((words) => { resolveSticky(stickies.find((s) => s.text === words).id); return flushAllSaves(); }, text);
+  const both = (expected) => expect.poll(async () => { for (const d of [a, b]) await look(d); return Promise.all([a, b].map(async (d) => [...(await linesOf(d))].sort())); }, { timeout: 20_000 }).toEqual([expected, expected]);
+  await write(a, 'ch-one', 'Old one.');
+  await write(a, 'ch-two', 'Old two.');
+  await both(['Old one.', 'Old two.']);
+  for (const d of [a, b]) await clock(d, { online: false });
+  await close(a, 'Old one.');
+  await write(a, 'ch-one', 'Written here.');
+  await write(b, 'ch-two', 'Written there.');
+  for (const d of [a, b]) await clock(d, { online: true });
+  await both(['Old two.', 'Written here.', 'Written there.']);
+});
+
 // An action of several steps meets the other device's words in one of its own saves.
 test('several section cards deleted, over words from the other device not shown yet, and undone: every word is in the book or in Darlings', async () => {
   const id = await openInBoth();

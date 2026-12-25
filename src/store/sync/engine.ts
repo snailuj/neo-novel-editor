@@ -5,7 +5,7 @@ import { appendLineDurable, writeFileDurable } from '../durable.ts';
 import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
-import { chaptersOf, isList, isMerged, listedIn, mergeDarlings, mergeList, withChapters } from './lists.ts';
+import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
 import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
@@ -18,7 +18,7 @@ import { SyncOffline, type Change, type PutResult, type Refused, type Remote } f
 // - push sends the current bytes of each journalled path with the indexed version as its base.
 // - pull applies the server's changes to every path with nothing pending.
 // - A clash (412) keeps the server copy and files the local bytes under .neo-sync/clashes/.
-//   Book lists and Darlings are merged instead (lists.ts).
+//   Book lists, Darlings and comments are merged instead (lists.ts).
 //
 // The index is saved a moment after it changes rather than on every write: the journal is what
 // must survive a crash, and a stale index heals itself, because the scan journals bytes it does
@@ -345,7 +345,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
 
-  // --- the server's bytes a list file or a darlings.json here is based on, kept so a refused save
+  // --- the server's bytes a merged file here is based on, kept so a refused save
   // of it can be merged (lists.ts). Named by version, so one that does not match is never used.
   const baseDir = (p: string) => path.join(dir, 'bases', ...p.split('/'));
   function keepBase(p: string, version: string, bytes: Uint8Array): void {
@@ -468,14 +468,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   /**
-   * A stale list file or darlings.json (lists.ts): the server's copy with this device's changes in it becomes the
+   * A stale file that is merged (lists.ts): the server's copy with this device's changes in it becomes the
    * local file, and goes up as a new save on the server's version. False when it cannot be merged.
    */
   function mergeStaleList(p: string, got: Fetched, sent: Uint8Array | null): boolean {
     const file = localPath(root, p);
     let local: Buffer;
     try { local = fs.readFileSync(file); } catch { return false; }
-    const merged = (isList(p) ? mergeList : mergeDarlings)(baseOf(p), got.bytes, local, sent);
+    const merged = mergeStale(p, baseOf(p), got.bytes, local, sent);
     if (!merged) return false;
     if (merged.conflicts.length) {
       const at = new Date().toISOString();
