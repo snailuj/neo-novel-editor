@@ -103,6 +103,7 @@ The sync works the same way. When a file outside the list stops a pull, by a cha
 - A hard link is not a symbolic link. The server cannot tell it from an ordinary file and serves it.
 - On Windows git writes through a junction. The server looks for links just before a pull and makes no pull that would go through one, but a junction made in the instant between is not seen. A pull you run by hand in the clone has no such check.
 - On Windows without `core.symlinks`, a page written over a file that git keeps as a link goes into the history as that link's target, and another clone gets a broken link. Delete the link from the history in one commit, then add the page in the next.
+- Git writes over a file that `.gitignore` names, without a word, when a pull brings a file of the same name. That holds for a listed note that is saved and never committed too, and with one library folder as well.
 - When the clone's top holds a name that differs from a listed one only by case, the refusal says so (409 `case_clash`).
 
 ## When the list changes
