@@ -7,7 +7,7 @@ import { chain } from './chain.ts';
 import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
-import { isBlank, nextUnit, openAt, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
+import { isBlank, nextUnit, openAt, outsideLink, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
 
 export interface Edit {
   changes: Change[];
@@ -197,11 +197,15 @@ export interface Wrap {
   after: string;
 }
 
-/** Puts ready-made inline markup where the selection is. */
-export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }): Edit {
+/**
+ * Puts ready-made inline markup where the selection is. With nothing selected, a place at
+ * the edge of a link means just outside it, unless the caller asks to stay `inside`.
+ */
+export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }, inside = false): Edit {
   let span = spanOf(model, a, b);
   if (span.from === span.to) {
-    const to = landing(model, span.from);
+    const aim = landing(model, span.from);
+    const to = inside ? aim : outsideLink(model, aim);
     span = spanOf(model, to, to);
   } else if (!span.first && !span.last) {
     // Nothing at either end survives to type into, so find a place afterwards.

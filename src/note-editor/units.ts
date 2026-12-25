@@ -132,3 +132,29 @@ export function snap(model: Model, pos: number, dir: -1 | 1): number {
   const code = model.source.charCodeAt(at);
   return code >= 0xdc00 && code <= 0xdfff ? at + dir : at;
 }
+
+/** An anchor with nowhere to go is not a link: typing treats it as any other formatting. */
+export const isLink = (elem: Elem): boolean => elem.tag === "a" && elem.attrs["href"] !== undefined;
+
+export interface Edge {
+  link: Elem;
+  /** The right-hand edge; otherwise the left. */
+  end: boolean;
+}
+
+/** The link that shows nothing between `pos`, inside it, and one of its ends. */
+export function linkEdge(model: Model, pos: number): Edge | null {
+  const run = runAt(model, pos);
+  const link = run && openAt(run, pos).find(isLink);
+  if (!link) return null;
+  const next = nextUnit(model, run, pos);
+  if (!next || next.from >= link.closeFrom) return { link, end: true };
+  const before = prevUnit(model, run, pos);
+  return !before || before.to <= link.openTo ? { link, end: false } : null;
+}
+
+/** A link's inner edge looks the same as the place just outside it, which is where new text goes. */
+export function outsideLink(model: Model, pos: number): number {
+  const edge = linkEdge(model, pos);
+  return edge ? (edge.end ? edge.link.to : edge.link.from) : pos;
+}
