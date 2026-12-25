@@ -79,7 +79,7 @@ test('on the server the three channels are reads: a key sent with one is not kep
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const { log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
   t.after(async () => { await ops.close(); await library.close(); });
 
