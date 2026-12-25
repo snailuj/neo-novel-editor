@@ -259,7 +259,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function show(commit: string, rel: string): Promise<string | null> {
     if (!repo.serves(rel)) return null;
     try {
-      return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+      const { stdout } = await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`]);
+      // a link's blob is the name it leads to, on one line; the path may have been a link then
+      const link = !stdout.includes('\n') && (await git.run(repo.top, ['ls-tree', commit, '--', blobPath(repo, rel)])).stdout.startsWith('120000');
+      return link ? null : stdout;
     } catch (err) {
       if (err instanceof GitError && err.kind === 'exit') return null;
       throw err;
