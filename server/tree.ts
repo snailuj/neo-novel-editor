@@ -3,7 +3,7 @@
 // later server code that go through it cannot disagree about either.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { Dirent } from 'node:fs';
+import { existsSync, type Dirent } from 'node:fs';
 import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
@@ -134,7 +134,8 @@ async function walk(root: string, log: Log, clearTemps: boolean, folders?: Folde
 
 /** `files` without those that cannot be read, which stay as the index has them: told as gone, a device would delete its copy. */
 function readableOf(root: string, files: readonly string[], log: Log): string[] {
-  const closed = files.filter((p) => unreadable(root, p));
+  // one that is not there has a name that is not text, which the listing gave in another spelling
+  const closed = files.filter((p) => unreadable(root, p) || !existsSync(path.join(root, p)));
   if (closed.length) log('warn', 'reconcile.unreadable: files that cannot be read are left as they were last known', { paths: closed });
   return files.filter((p) => !closed.includes(p));
 }
