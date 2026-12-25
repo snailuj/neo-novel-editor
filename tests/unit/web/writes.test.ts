@@ -270,3 +270,35 @@ test('words a page is showing never take the place of what another page load is 
   assert.equal(await server.text(CH), '<p>Typed in another tab.</p>');
   assert.deepEqual(page.unsent.list(), []);
 });
+
+test('a save is never reported saved on the strength of the copy this page holds', async (t) => {
+  const server = await shelf(t);
+  const page = load(server);
+  const was = (await read(page))!;
+  await server.put(CH, '<p>Rewritten on the desk.</p>');
+  // the very text the page was given, so its held copy says there is nothing to send
+  assert.deepEqual(await page.writes.chapter(BOOK, 'ch-a', was, was), { conflict: '<p>Rewritten on the desk.</p>' });
+  assert.equal(await server.text(CH), '<p>Rewritten on the desk.</p>');
+});
+
+test('a page save that names nothing it saw keeps no copy of words the page itself was given', async (t) => {
+  const server = await shelf(t, '<p>For my mother.</p>');
+  const page = load(server);
+  page.writes.saw(CH, (await read(page))!);
+  assert.equal(await page.writes.chapter(BOOK, 'ch-a', '<p>For my father.</p>'), true);
+  assert.equal(await server.text(CH), '<p>For my father.</p>');
+  assert.deepEqual(await unsaved(server), []);
+});
+
+test('two saves of a chapter arrive in the order they were asked for, the older never over the newer', async (t) => {
+  const server = await shelf(t);
+  const page = load(server);
+  const was = (await read(page))!;
+  // the first is slow on the way there
+  page.net.before((method) => method === 'PUT', () => new Promise((resolve) => setTimeout(resolve, 200)));
+  const first = page.writes.chapter(BOOK, 'ch-a', '<p>One.</p>', was);
+  const second = page.writes.chapter(BOOK, 'ch-a', '<p>One.</p><p>Two.</p>', '<p>One.</p>');
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.equal(await server.text(CH), '<p>One.</p><p>Two.</p>');
+  assert.deepEqual(await unsaved(server), []);
+});

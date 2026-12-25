@@ -180,3 +180,16 @@ test('a second save waits for the first, and both changes arrive', async (t) => 
   assert.deepEqual((await server.json(STICKIES)).map((n: { id: string }) => n.id), ['a', 'b']);
   assert.deepEqual(await unsaved(server), []);
 });
+
+test('a value changed twice before the first save lands is the page\'s own, with no copy and no notice', async (t) => {
+  const server = await shelf(t);
+  await server.put(STICKIES, compact([{ id: 'a', text: 'start' }]));
+  const page = load(server);
+  const was = compact([{ id: 'a', text: 'start' }]);
+  const first = page.writes.json(STICKIES, compact([{ id: 'a', text: 'once' }]), was);
+  const second = page.writes.json(STICKIES, compact([{ id: 'a', text: 'twice' }]), was);
+  await Promise.all([first, second]);
+  assert.deepEqual(await server.json(STICKIES), [{ id: 'a', text: 'twice' }]);
+  assert.deepEqual(await unsaved(server), []);
+  assert.deepEqual(page.notices, []);
+});

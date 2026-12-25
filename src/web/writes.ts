@@ -229,7 +229,8 @@ export function createWrites(options: WriteOptions) {
     const { entry } = unsent.add(words);
     known.set(words.path, words.words);
     changed();
-    return lock(entry.path, () => act(entry)).finally(changed);
+    // read again at its turn: the save before it may have sent what this one must know as its own
+    return lock(entry.path, () => act(unsent.refreshed(entry))).finally(changed);
   }
 
   async function discard(path: string, stem: string, seen: string[]): Promise<true> {

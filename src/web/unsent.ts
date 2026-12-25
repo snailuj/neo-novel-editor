@@ -29,6 +29,8 @@ export interface Unsent {
   confirm(path: string, upto: number, words: string): void;
   /** This revision is dealt with, and the older ones from the same page load with it. */
   drop(entry: Entry): void;
+  /** The entry with every version sent for it since it was made. */
+  refreshed(entry: Entry): Entry;
   /** Whether this revision is in the browser's storage, and so outlives the page. */
   stored(entry: Entry): boolean;
   hasUnstored(): boolean;
@@ -123,6 +125,11 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
       for (const [, same] of all()) if (same.path === path && same.words === words) drop(same);
     },
     drop,
+    // `note` reaches the stored copies, not an object a waiting save already holds
+    refreshed(entry) {
+      const later = [...all().values()].filter((e) => sameRun(e, entry) && e.n >= entry.n);
+      return { ...entry, sent: [...new Set([...entry.sent, ...later.flatMap((e) => e.sent)])].slice(-SENT_KEPT) };
+    },
     stored: (entry) => !held.has(keyOf(entry)),
     hasUnstored: () => held.size > 0,
   };
