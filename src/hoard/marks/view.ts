@@ -4,10 +4,12 @@
 // the list but not on the page. An open or flagged mark whose quote is gone is stale:
 // listed, not drawn. A closed one is not, since an accepted change takes its words away.
 // An insertion has no words, so it is drawn on the letter after its point, or the one
-// before at a paragraph's end.
+// before at a paragraph's end. One that swaps whole paragraphs is drawn on all of those.
 import type { Mark } from '../../generated/hoard-marks-v1.js';
-import { locate, type Span } from './anchor.ts';
+import { lettersAndNotes } from '../html.ts';
+import { agreement, locate, type Span } from './anchor.ts';
 import { isSuggestion } from './model.ts';
+import { aim, isSwap, type PageLetters, type SwapMark } from './swap.ts';
 
 export const NAMES = ['comment', 'highlight', 'suggestion', 'insertion', 'flagged'] as const;
 export type DrawName = (typeof NAMES)[number];
@@ -19,6 +21,14 @@ export interface Drawn {
   found: Map<string, Span | null>;
   places: Record<DrawName, Place[]>;
   stale: string[];
+}
+
+/** A page's paragraphs in both ways marks are placed by, each read when it is first asked for. */
+export interface PageText {
+  /** Each one's textContent. */
+  paragraphs(): readonly string[];
+  /** The same, as a card of a clash is held against them. */
+  letters(): PageLetters;
 }
 
 const drawnUnder = (mark: Mark): DrawName | null => {
@@ -40,21 +50,52 @@ function letterBeside(text: string, off: number): { off: number; len: number } |
   return pair ? { off: off - 2, len: 2 } : { off: off - 1, len: 1 };
 }
 
-export function drawChapter(chId: string, marks: readonly Mark[], paragraphs: readonly string[]): Drawn {
+// The paragraphs a swap changes, or has changed, each a span over the whole of it, and for one that only puts some in the point they go after.
+function spansOf(mark: SwapMark, text: PageText): Span[] {
+  const [found, paragraphs] = [aim(text.letters(), mark), text.paragraphs()];
+  if (!found) return [];
+  if (found.count > 0) return paragraphs.slice(found.at, found.at + found.count).map((p, i) => ({ pIdx: found.at + i, off: 0, len: p.length }));
+  const pIdx = Math.max(0, found.at - 1);
+  return [{ pIdx, off: found.at === 0 ? 0 : (paragraphs[pIdx] ?? '').length, len: 0 }];
+}
+
+export function drawChapter(chId: string, marks: readonly Mark[], text: PageText): Drawn {
+  const paragraphs = text.paragraphs();
   const drawn: Drawn = { found: new Map(), places: { comment: [], highlight: [], suggestion: [], insertion: [], flagged: [] }, stale: [] };
   for (const mark of marks) {
-    const span = locate(paragraphs, mark.anchor);
-    drawn.found.set(mark.id, span);
+    const spans = isSwap(mark) ? spansOf(mark, text) : [locate(paragraphs, mark.anchor)].filter((s) => s !== null);
+    drawn.found.set(mark.id, spans[0] ?? null);
     const name = drawnUnder(mark);
-    if (span === null) {
-      if (name) drawn.stale.push(mark.id);
-      continue;
-    }
+    if (name && spans.length === 0) drawn.stale.push(mark.id);
     if (!name) continue;
-    const at = span.len > 0 ? span : letterBeside(paragraphs[span.pIdx], span.off);
-    if (at) drawn.places[name].push({ chId, pIdx: span.pIdx, off: at.off, len: at.len });
+    for (const span of spans) {
+      const at = span.len > 0 ? span : letterBeside(paragraphs[span.pIdx] ?? '', span.off);
+      if (at) drawn.places[name].push({ chId, pIdx: span.pIdx, off: at.off, len: at.len });
+    }
   }
   return drawn;
+}
+
+/**
+ * The marks still waiting in the files of chapters the book no longer lists, and any of
+ * those files' in `also`; none while no book is open. A chapter that is listed but not
+ * loaded is not gone.
+ */
+export function straysOf(marks: Readonly<Record<string, readonly Mark[]>>, chapterOrder: readonly string[] | null, also: ReadonlySet<string> = new Set()): Mark[] {
+  if (!chapterOrder) return [];
+  const listed = new Set(chapterOrder);
+  return Object.keys(marks).filter((chId) => !listed.has(chId)).flatMap((chId) => marks[chId].filter((m) => drawnUnder(m) !== null || also.has(m.id)));
+}
+
+/** Letters of a mark's quote and surroundings that must read the same in another chapter to say its words are there now. */
+const SURE = 20;
+
+/** Whether these paragraphs, of another chapter than the mark's own, hold the words it was made on. */
+export function isIn(mark: Mark, text: PageText): boolean {
+  const paragraphs = text.paragraphs();
+  if (isSwap(mark)) return spansOf(mark, text).reduce((n, span) => n + span.len, 0) >= SURE;
+  const span = locate(paragraphs, mark.anchor);
+  return span !== null && agreement(paragraphs, mark.anchor, span) >= SURE;
 }
 
 // In page order; a stale mark sits where it was made.
@@ -64,16 +105,18 @@ export function orderForList(marks: readonly Mark[], drawn: Drawn): Mark[] {
 }
 
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-const quoted = (text: string) => `“${clip(text)}”`;
+const quoted = (text: string) => `“${text}”`;
 
-// What a card says its mark is about: a note's words, or the change a suggestion asks.
+// What a card says its mark is about: a note's words, or the change a suggestion asks. A
+// suggestion is given whole, since the writer accepts or rejects it on what the card says.
 export function label(mark: Mark): string {
-  const proposed = mark.proposed ?? '';
+  const whole = (list: readonly string[]) => list.map(lettersAndNotes).join('\n');
+  const [was, proposed] = isSwap(mark) ? [whole(mark.swap.page), whole(mark.swap.card)] : [mark.anchor.exact, mark.proposed ?? ''];
   switch (mark.kind) {
     case 'insertion': return `Insert ${quoted(proposed)}`;
-    case 'deletion': return `Delete ${quoted(mark.anchor.exact)}`;
-    case 'substitution': return `Replace ${quoted(mark.anchor.exact)} with ${quoted(proposed)}`;
-    default: return quoted(mark.anchor.exact);
+    case 'deletion': return `Delete ${quoted(was)}`;
+    case 'substitution': return `Replace ${quoted(was)}${isSwap(mark) ? '\n' : ' '}with ${quoted(proposed)}`;
+    default: return quoted(clip(mark.anchor.exact));
   }
 }
 

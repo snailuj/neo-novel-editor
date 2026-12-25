@@ -4,7 +4,7 @@
   "type": "object",
   "additionalProperties": false,
   "oneOf": [
-    { "required": ["page"], "properties": { "page": true, "bookId": false } },
+    { "required": ["page"], "properties": { "page": true, "bookId": false, "stamp": false } },
     { "required": ["bookId"], "properties": { "bookId": true, "page": false } }
   ],
   "properties": {
@@ -13,6 +13,10 @@
       "type": "string",
       "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+$"
     },
-    "bookId": { "type": "string", "minLength": 1 }
+    "bookId": { "type": "string", "minLength": 1 },
+    "stamp": {
+      "description": "The stamp the last answer for this book carried. While no marks file of the book has changed since, the answer is { unchanged: true }.",
+      "type": "string"
+    }
   }
 }

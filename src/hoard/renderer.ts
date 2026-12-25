@@ -8,7 +8,8 @@
 // and it runs Keep Library History from the Plugins menu.
 //
 // The writer's comments are drawn on the page and listed in a Comments section beside
-// the manuscript (marks/window.ts), which needs API 3's side sections. The wiki
+// the manuscript (marks/window.ts), which needs API 3's side sections, where a suggestion's
+// card has Accept and Reject (review/chapters.ts). The wiki
 // (wiki/window.ts) imports pages and follows links into its pane, which shows stored
 // pages. The pane edits the stored page shown in place (wiki/pane-edit.ts),
 // with API 5's wider pane while the writer types there, and carries the page's marks
@@ -21,6 +22,7 @@
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';
+import { reviewChapters } from './review/chapters.ts';
 import { startRipple } from './ripple/window.ts';
 import { startSearch } from './search/window.ts';
 import type { Listed } from './wiki/tree.ts';
@@ -28,7 +30,7 @@ import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
   id: 'hoard',
-  apiVersion: 5,
+  apiVersion: 6,
   async activate(neo) {
     const ping = (payload: unknown) => neo.invoke('ping', payload);
     const sent = { n: 1 };
@@ -56,6 +58,7 @@ NeoPlugins.register({
     const blame = (bookId: string, chId: string) => neo.invoke('git.blame', { bookId, chId });
     const gitStatus = () => neo.invoke('git.status');
     const marks = startMarks(neo, { follow: (target) => { wiki.follow(target); } });
+    reviewChapters(neo, marks);
     const wiki = startWiki(neo);
     const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });

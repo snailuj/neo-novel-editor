@@ -378,12 +378,12 @@ test('Ops-Refuse-A-Stopped-Clone: an edit whose commit meets a merge that stoppe
   const { h, library, op } = await started(t);
   const put = library.tree.put.bind(library.tree);
   let sent = false;
-  library.tree.put = async (...args) => {
+  library.tree.put = (async (...args: Parameters<typeof put>) => {
     const done = await put(...args);
     if (!sent) writeFileSync(path.join(h.repo, '.git', 'MERGE_HEAD'), git(h.repo, 'rev-parse', 'HEAD'));
     sent = true;
     return done;
-  };
+  }) as typeof put;
   const { status, json } = await op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' }, 'edit-1');
   assert.ok(sent, 'the baseline: the merge stopped after the edit was written');
   assert.deepEqual([status, json.code], [503, 'rebase_in_progress']);
@@ -476,7 +476,7 @@ for (const [what, newPath, step] of [['in its folder', 'Tide 2.html', 'move'], [
         else await real.put(from, Buffer.from(note('Tide', '<p>It turns, says the phone.</p>')), { ifMatch: v, device: 'phone' });
       };
       tree.move = async (...args) => { if (!raced && step === 'move' && args[0] === from) await device(); return real.move(...args); };
-      tree.put = async (...args) => { if (!raced && step === 'put' && args[0] === '.neo/pages/.rename.json') await device(); return real.put(...args); };
+      tree.put = (async (...args: Parameters<typeof tree.put>) => { if (!raced && step === 'put' && args[0] === '.neo/pages/.rename.json') await device(); return real.put(...args); }) as typeof tree.put;
       const renamed = await op('pages.rename', { id: from, newPath, openBookId: null }, 'rename-1');
       assert.ok(raced, 'the baseline: the device came first');
       if (act === 'saves') {

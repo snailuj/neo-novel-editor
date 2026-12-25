@@ -1,6 +1,6 @@
 {
   "id": "probe",
-  "apiVersion": 5,
+  "apiVersion": 6,
   "renderer": "renderer.js",
   "main": "main.js",
   "style": "style.css",

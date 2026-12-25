@@ -213,7 +213,7 @@ for (const long of ['ripple.embed', 'ripple.run'] as const) {
     const running = long === 'ripple.run' ? s.op('ripple.run', {}) : null; // waits its turn behind the model
     if (running) await new Promise((resolve) => setTimeout(resolve, 50));
     const put = s.library.tree.put.bind(s.library.tree);
-    s.library.tree.put = (...args) => { end(); return put(...args); };
+    s.library.tree.put = ((...args: Parameters<typeof put>) => { end(); return put(...args); }) as typeof put;
     lift = stopMerge(s.h.repo, path.join(s.lib, 'wiki', 'Harbour.html'), path.join(s.lib, 'sources', 'Notes.html'));
     load();
     const refused = await (running ?? embedding);

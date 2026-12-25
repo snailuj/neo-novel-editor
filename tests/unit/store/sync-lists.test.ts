@@ -351,14 +351,16 @@ async function takenOutUnheard(t: Cleanup, wrap?: (r: Remote) => Remote) {
   return { a, b, clock };
 }
 for (const typed of ['before the save goes again', 'after it went again', 'not at all'] as const) {
-  test(`a new chapter whose answer was lost, taken out on another device, is in the book again: words typed ${typed}`, async (t) => {
+  // With nothing typed since, the other device saw every word it took out, and the server knows the save
+  // sent again for the one it had, so the delete stands.
+  test(`a new chapter whose answer was lost, taken out on another device, is ${typed === 'not at all' ? 'still out' : 'in the book again'}: words typed ${typed}`, async (t) => {
     const { a, b, clock } = await takenOutUnheard(t);
     const more = '<p>c3 and more of a</p>';
     if (typed === 'before the save goes again') await a.write(chapter('c3'), more);
     if (typed === 'after it went again') a.faults.push({ kind: 'during', call: 'put', path: chapter('c3'), run: () => a.write(chapter('c3'), more) });
     await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
     agreed(a, b);
-    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], typed === 'not at all' ? '<p>c3</p>' : more]);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], typed === 'not at all' ? [['c1'], null] : [['c1', 'c3'], more]);
   });
 }
 

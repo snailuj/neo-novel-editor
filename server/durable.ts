@@ -23,17 +23,15 @@ export async function whileLocked<T>(act: () => Promise<T>, attempts = 8): Promi
 }
 
 export interface RenameOptions {
-  /** Runs ahead of every try but the first, since the program that held the file may have saved it; it throws to give up. */
-  again?: () => Promise<void>;
+  /** Runs right ahead of every try, since another program may have saved the file since it was last looked at; it throws to give up. */
+  lookAgain?: () => Promise<void>;
   /** Default: the disk's. A test refuses it, as Windows does. */
   rename?: (from: string, to: string) => Promise<void>;
 }
 
 export async function renameRetrying(from: string, to: string, options: RenameOptions = {}): Promise<void> {
-  let first = true;
   await whileLocked(async () => {
-    if (!first) await options.again?.();
-    first = false;
+    await options.lookAgain?.();
     await (options.rename ?? rename)(from, to);
   });
 }
@@ -57,6 +55,12 @@ export function makeSyncDir(log: Log): SyncDir {
     }
   };
 }
+
+/**
+ * Writes a whole file so that after a crash it holds either the old bytes or the new ones.
+ * `options` say what happens while another program has the file open.
+ */
+export type WriteDurable = (file: string, bytes: Buffer | string, options?: RenameOptions) => Promise<void>;
 
 export async function writeFileDurable(file: string, bytes: Buffer | string, sync: SyncDir, options?: RenameOptions): Promise<void> {
   const dir = path.dirname(file);
