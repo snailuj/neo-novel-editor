@@ -8,14 +8,16 @@ import { createRequire } from 'node:module';
 
 // Rule: a saved chapter file holds exactly the HTML upstream Neo would write
 // for the same page. The reference is upstream's own captureBody and
-// persistChapter, read from the upstream/main ref and run against the same
-// body the fork's page holds.
+// persistChapter, read from the last upstream commit this fork took in (NEO
+// 2.0.0) and run against the same body the fork's page holds. That commit is in
+// the fork's own history, so a full clone has it without upstream as a remote.
 const appRoot = fileURLToPath(new URL('../..', import.meta.url));
+const UPSTREAM = '7366b41f5a21d90b049e0408f250a42da056c900';
 const { APP_FILES } = createRequire(import.meta.url)('../../scripts/app-files.js');
-const upstreamApp = APP_FILES.map((f) => execFileSync('git', ['show', `upstream/main:${f}`], { cwd: appRoot, encoding: 'utf8', maxBuffer: 1 << 28 })).join('\n');
+const upstreamApp = APP_FILES.map((f) => execFileSync('git', ['show', `${UPSTREAM}:${f}`], { cwd: appRoot, encoding: 'utf8', maxBuffer: 1 << 28 })).join('\n');
 const between = (from, to) => {
   const at = upstreamApp.indexOf(from);
-  if (at < 0) throw new Error('upstream/main app.js has no ' + from);
+  if (at < 0) throw new Error('upstream app.js has no ' + from);
   return upstreamApp.slice(at, upstreamApp.indexOf(to, at));
 };
 const UPSTREAM_CAPTURE = between('function captureBody(', '// A chapter that opens on a line of dialogue');
