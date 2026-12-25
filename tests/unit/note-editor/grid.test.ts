@@ -56,7 +56,7 @@ describe("reading a table", () => {
 
 describe("where a table's rows and cells stand, their own tags included", () => {
   const whole = (source: string) => readGrid(source)!.cells.map((c) => source.slice(c.start, c.end));
-  const rows = (source: string) => readGrid(source)!.rows.map((r) => r && [source.slice(r.from, r.openTo), source.slice(r.closeFrom, r.to), source.slice(r.from, r.to)]);
+  const rows = (source: string) => readGrid(source)!.rows.map((r) => r && [source.slice(r.start, r.from), source.slice(r.to, r.end), source.slice(r.start, r.end)]);
 
   it("is from the first letter of the open tag to the last of the close tag", () => {
     expect(whole(WEEK).slice(2, 5)).toEqual(["<th>Low</th>", "<td>Monday</td>", "<td>05:10</td>"]);

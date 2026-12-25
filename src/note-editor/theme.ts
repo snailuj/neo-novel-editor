@@ -21,7 +21,7 @@ const looks = {
 /** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
 const table = {
   // the text around it breaks long words anywhere, which would squeeze a column to a letter
-  ".hne-table": { whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
+  ".hne-table": { position: "relative", paddingBlockEnd: "44px", whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "normal" },
   ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
   // a table too wide for the page scrolls by itself, and does not widen the text's lines
   ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
@@ -48,17 +48,22 @@ const table = {
   "&.hne-cell .cm-line": { padding: "0" },
   ".hne-cell-read .cm-cursorLayer": { display: "none" },
   "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
-  ".hne-table-strip": { display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, opacity: "0" },
+  // one line of room is kept for it, and on a phone the rest of it lies over the text below, so nothing moves
+  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0" },
+  // where it takes more than that line, a rule parts it from the text it lies over
+  ".hne-table-strip::after": { content: "''", position: "absolute", top: "calc(max(46px, 100%) - 1px)", insetInline: "0", borderBlockStart: `1px solid ${border}` },
   ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
   ".hne-table:not(:focus-within) .hne-table-strip": { pointerEvents: "none" },
-  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 8px", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
-  ".hne-table-strip button:hover": { color: accent },
+  ".hne-table-strip button": { minHeight: "44px", minWidth: "44px", padding: "0 clamp(5px, 1.4vw, 8px)", font: "inherit", color: "inherit", background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-table-act:nth-child(-n+2), .hne-table-strip button:not([aria-disabled=true]):hover": { color: accent },
+  // a short rule between adding and removing
+  ".hne-table-act:nth-child(2)": { marginInlineEnd: "4px", paddingInlineEnd: "12px", background: `linear-gradient(${border} 0 0) right / 1px 18px no-repeat` },
+  ".hne-table-strip [aria-disabled=true]": { opacity: "0.5", cursor: "default" },
   ".hne-table-strip button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-4px" },
   ".hne-table-strip .hne-block-edit": { position: "static", textDecoration: "underline", textUnderlineOffset: "3px" },
   ".hne-table-strip [hidden]": { display: "none" },
-  // beside the dots on a phone too, so the text below does not move
-  ".hne-table-say": { flex: "1 1 12em", padding: "4px 6px" },
-  // its dots stand under the text's first letters
+  ".hne-table-say:not(:empty)": { flex: "1 1 12em", padding: "4px 6px" },
+  // its words stand under the text's first letters
   ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
   // a finger needs more room than a pointer
   "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },

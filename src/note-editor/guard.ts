@@ -33,9 +33,9 @@ interface TakenOut {
 }
 
 /**
- * Each cell typed into, or that a row or column went in or out beside, by a number of its own: where it starts now, or -1 for good once a
- * change from outside left that uncertain. One the writer took out is not lost, since undoing
- * that brings it back.
+ * Each cell typed into, or that a row or column went in or out beside, by a number of its own:
+ * where it starts now, or -1 for good once a change from outside left that uncertain. One the
+ * writer took out is not lost, since undoing that brings it back.
  */
 type Typed = ReadonlyMap<number, number | TakenOut>;
 
@@ -45,7 +45,7 @@ const cellNamed = StateEffect.define<number>();
 const tookOut = StateEffect.define<readonly number[]>();
 let names = 0;
 
-const effectsOf = <T>(tr: Transaction, kind: StateEffectType<T>): T[] =>
+export const effectsOf = <T>(tr: Transaction, kind: StateEffectType<T>): T[] =>
   tr.effects.flatMap((e) => (e.is(kind) ? [e.value] : []));
 
 const goesBack = (tr: Transaction): boolean => tr.isUserEvent("undo") || tr.isUserEvent("redo");

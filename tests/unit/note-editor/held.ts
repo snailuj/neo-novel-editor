@@ -27,7 +27,7 @@ export function readAfresh(source: string): Grid | null {
   return grid && {
     ...grid,
     cells: grid.cells.map((c) => ({ ...c, start: c.start - 1, from: c.from - 1, to: c.to - 1, end: c.end - 1 })),
-    rows: grid.rows.map((r) => r && { from: r.from - 1, openTo: r.openTo - 1, closeFrom: r.closeFrom - 1, to: r.to - 1 }),
+    rows: grid.rows.map((r) => r && { start: r.start - 1, from: r.from - 1, to: r.to - 1, end: r.end - 1 }),
   };
 }
 

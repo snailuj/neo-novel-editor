@@ -35,15 +35,10 @@ interface Spot {
 }
 
 /** What is looked at of a note here, which can be kept without the rest of its model. */
-export interface Tables {
-  source: string;
-  blocks: readonly (Range & { tag: string })[];
-}
-
-export const tablesIn = ({ source, blocks }: Model): Tables =>
-  ({ source, blocks: blocks.filter((b) => b.tag === "table").map(({ tag, from, to }) => ({ tag, from, to })) });
+export type Tables = { source: string; blocks: readonly (Range & { tag: string })[] };
 
 const tablesOf = ({ blocks }: Tables) => blocks.filter((b) => b.tag === "table");
+export const tablesIn = (model: Model): Tables => ({ source: model.source, blocks: tablesOf(model).map(({ tag, from, to }) => ({ tag, from, to })) });
 
 function read(model: Tables): Table[] {
   return tablesOf(model).flatMap((b) => {

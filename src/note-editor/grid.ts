@@ -8,11 +8,14 @@ import { isBlockTag, type Elem, type Model, type Range } from './model.ts';
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
 
-/** One cell. The range is what lies between its tags, counted from the table's start. */
-export interface Cell extends Range {
-  /** Where its own tags start and end. With no end tag it ends where its words do. */
+/** A row or a cell, counted from the table's start: what lies between its tags, and where the tags themselves start and end. With no end tag it ends where its content does. */
+export interface Tagged extends Range {
   start: number;
   end: number;
+}
+
+/** One cell. */
+export interface Cell extends Tagged {
   index: number;
   tag: string;
   row: number;
@@ -29,16 +32,10 @@ export interface Cell extends Range {
   text: string;
 }
 
-/** A row's own tags. With no end tag the last two are both where the next tag starts. */
-export interface Row extends Range {
-  openTo: number;
-  closeFrom: number;
-}
-
 export interface Grid {
   cells: Cell[];
   /** Each row, or null for one the source has no tag for. */
-  rows: (Row | null)[];
+  rows: (Tagged | null)[];
   /** Which cell covers each place, by row and column. */
   at: number[][];
 }
@@ -64,11 +61,11 @@ function groupsOf(table: P5Element): { head: boolean; rows: P5Element[] }[] {
     .map((group) => ({ head: group.tagName === "thead", rows: elements(group).filter((c) => c.tagName === "tr") }));
 }
 
-/** Where an element and its content are, or null where the source does not say. */
-function placeOf(node: P5Element): Row | null {
+/** Where a row or cell is, or null where the source does not say. */
+function placeOf(node: P5Element): Tagged | null {
   const loc = node.sourceCodeLocation;
   if (!loc?.startTag) return null;
-  return { from: loc.startOffset, openTo: loc.startTag.endOffset, closeFrom: loc.endTag?.startOffset ?? loc.endOffset, to: loc.endOffset };
+  return { start: loc.startOffset, from: loc.startTag.endOffset, to: loc.endTag?.startOffset ?? loc.endOffset, end: loc.endOffset };
 }
 
 interface Reading extends Grid {
@@ -83,8 +80,8 @@ function addRow(grid: Reading, tr: P5Element, row: number, rowsLeft: number, inH
   grid.rows.push(placeOf(tr));
   let col = 0;
   for (const node of cells) {
-    const place = placeOf(node);
-    if (!place || place.openTo < (grid.cells.at(-1)?.to ?? 0) || place.closeFrom < place.openTo) {
+    const range = placeOf(node);
+    if (!range || range.from < (grid.cells.at(-1)?.to ?? 0) || range.to < range.from) {
       grid.plain = false;
       return;
     }
@@ -92,7 +89,7 @@ function addRow(grid: Reading, tr: P5Element, row: number, rowsLeft: number, inH
     const index = grid.cells.length;
     const down = span(node, "rowspan", Infinity);
     const cell: Cell = {
-      start: place.from, from: place.openTo, to: place.closeFrom, end: place.to, index, tag: node.tagName, row, col, heading,
+      ...range, index, tag: node.tagName, row, col, heading,
       rowSpan: Math.min(down, rowsLeft), grows: down > rowsLeft, colSpan: span(node, "colspan", 1000),
       blocks: holdsBlocks(node), text: textOf(node).replace(/\s+/g, " ").trim(),
     };
@@ -150,10 +147,10 @@ function retyped(grid: Grid, { index }: { index: number }, content: string): Gri
   const alone = own && read(`${OPEN}${content}</td></tr></table>`)?.cells;
   if (alone?.length !== 1 || own!.blocks || alone[0]!.blocks || alone[0]!.from !== OPEN.length || alone[0]!.to !== OPEN.length + content.length) return null;
   const moved = own!.from + content.length - own!.to;
-  const cells = grid.cells.map((c) => (c.index < index ? c
-    : { ...c, ...(c === own ? { text: alone[0]!.text } : { start: c.start + moved, from: c.from + moved }), to: c.to + moved, end: c.end + moved }));
-  const rows = grid.rows.map((r, i) => (!r || i < own!.row ? r
-    : { ...r, ...(i > own!.row && { from: r.from + moved, openTo: r.openTo + moved }), closeFrom: r.closeFrom + moved, to: r.to + moved }));
+  // what holds the words only ends later, and what comes after them starts later too
+  const shift = <T extends Tagged>(t: T): T => ({ ...t, ...(t.start > own!.start && { start: t.start + moved, from: t.from + moved }), to: t.to + moved, end: t.end + moved });
+  const cells = grid.cells.map((c) => (c.index < index ? c : { ...shift(c), ...(c === own && { text: alone[0]!.text }) }));
+  const rows = grid.rows.map((r) => (!r || r.end < own!.end ? r : shift(r)));
   return { cells, rows, at: grid.at };
 }
 

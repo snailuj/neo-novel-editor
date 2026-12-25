@@ -4,17 +4,18 @@
 
 import { WidgetType, type EditorView, type Rect } from '@codemirror/view';
 import { enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
-import { lockOf, type Filled } from './filled.ts';
+import { BARRED, lockOf, type Filled } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import type { Elem, Range } from './model.ts';
 import { renderInert } from './render.ts';
+import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField } from './state.ts';
 import { showSource } from './widgets.ts';
 
 /** The cell with the caret in it, by the box of its table, and the way into its editor. */
-export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void }>();
+export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act): void }>();
 
 const isCell = (node: Element): node is HTMLElement => node.tagName === "TD" || node.tagName === "TH";
 
@@ -42,6 +43,34 @@ const button = (document: Document, className: string, text: string): HTMLButton
   return el;
 };
 
+/** The strip's buttons for rows and columns, and what one is called where its words are short. Remove table stands where the one it is there for would. The last two wait behind the "...". */
+const ACTS: readonly [Act, string, string?][] = [
+  ["row-below", "+ Row", "Add a row below"],
+  ["column-after", "+ Column", "Add a column after"],
+  ["remove-row", "Remove row"],
+  ["remove-table", "Remove table"],
+  ["remove-column", "Remove column"],
+  ["row-above", "Add a row above"],
+  ["column-before", "Add a column before"],
+];
+
+/** What is in the way of an act at the caret's cell, or null. */
+export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled" | null => (filled ? "filled" : barred(grid, cell, act));
+
+/** Shows the buttons with a use in the caret's cell, or none where this table does not have it, and turns off those that cannot work there. Gives the reasons. */
+export function showActs(box: HTMLElement, place: Place | null): string[] {
+  const open = box.querySelector(".hne-table-more")!.getAttribute("aria-expanded") === "true";
+  const why = [...box.querySelectorAll<HTMLElement>(".hne-table-act")].map((el, i) => {
+    const [act] = ACTS[i]!;
+    const bar = place && inTheWay(place, act);
+    el.hidden = !place || !offers(place.grid, place.cell, act) || (i > 4 && !open);
+    el.setAttribute("aria-disabled", String(!!bar));
+    if (el.hidden) el.blur();
+    return bar && !el.hidden ? BARRED[bar] : "";
+  });
+  return [...new Set(why)];
+}
+
 /** Shows or hides what the "..." under a table holds. */
 export function openMore(box: HTMLElement, open: boolean): void {
   box.querySelector(".hne-table-more")!.setAttribute("aria-expanded", String(open));
@@ -51,15 +80,15 @@ export function openMore(box: HTMLElement, open: boolean): void {
 /** From the strip back to the caret's cell, or to the text while no cell has it. */
 export function leaveStrip(view: EditorView, box: HTMLElement): void {
   openMore(box, false);
-  (view.dom.ownerDocument.activeElement as HTMLElement | null)?.blur();
   view.dispatch({ effects: enterCell.of(null) });
 }
 
-/** What the strip says of the caret's cell. */
-export function say(box: HTMLElement, words: string): void {
+/** What the strip says of the caret's cell, read out when it changes, and again when it is news. */
+export function say(box: HTMLElement, words: string, news = false): void {
   const line = box.querySelector(".hne-table-say")!;
-  if (line.textContent !== words) line.textContent = words;
+  if (news || line.textContent !== words) line.textContent = words;
 }
+
 
 export class TableWidget extends WidgetType {
   readonly source: string;
@@ -92,7 +121,18 @@ export class TableWidget extends WidgetType {
     strip.setAttribute("aria-label", "This table");
     const more = button(document, "hne-table-more", "\u22ef");
     more.setAttribute("aria-label", "More for this table");
-    more.addEventListener("click", () => openMore(box, more.getAttribute("aria-expanded") !== "true"));
+    more.addEventListener("click", () => {
+      openMore(box, more.getAttribute("aria-expanded") !== "true");
+      // what it holds goes by the caret's cell (cells.ts)
+      view.dispatch({});
+    });
+    const acts = ACTS.map(([act, words, name]) => {
+      const el = button(document, "hne-table-act", words);
+      if (name) el.setAttribute("aria-label", name);
+      // the last of some quick presses on the button that was in its place is not for the table
+      el.addEventListener("click", ({ detail }) => { if (act !== "remove-table" || detail < 2) seated.get(box)?.act(act); });
+      return el;
+    });
     const edit = button(document, "hne-block-edit", "Edit HTML");
     edit.addEventListener("click", () => {
       const drawn = shownIn(view, box);
@@ -101,7 +141,7 @@ export class TableWidget extends WidgetType {
     const line = document.createElement("span");
     line.className = "hne-table-say";
     line.setAttribute("role", "status");
-    strip.append(more, edit, line);
+    strip.append(...acts.slice(0, 5), more, ...acts.slice(5), edit, line);
     // the caret stays in its cell while these are pressed
     strip.addEventListener("mousedown", (event) => event.preventDefault());
     strip.addEventListener("keydown", (event) => {
@@ -123,6 +163,7 @@ export class TableWidget extends WidgetType {
     box.append(this.strip(view, box));
     this.markLocks(box);
     openMore(box, false);
+    showActs(box, null);
     frame.addEventListener("mousedown", (event) => press(view, box, event));
     for (const type of ["click", "auxclick"] as const) frame.addEventListener(type, (event) => follow(view, box, event));
     return box;

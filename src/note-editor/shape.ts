@@ -3,7 +3,7 @@
 // worked out here is then held to one rule, and an undo of it to the same (guard.ts): the
 // table is what it was with one whole row or column more or less, every other cell to the letter.
 
-import { above, below, readGrid, type Cell, type Grid } from './grid.ts';
+import { above, below, readGrid, type Cell, type Grid, type Tagged } from './grid.ts';
 import type { Range } from './model.ts';
 import type { Change } from './patch.ts';
 
@@ -58,43 +58,26 @@ export function barred(grid: Grid, cell: Cell, act: Act): Bar | null {
   }
 }
 
-const isSpace = (letter: string | undefined): boolean => letter !== undefined && " \t\r\n\f".includes(letter);
-
-function spaceBefore(source: string, pos: number): string {
-  let from = pos;
-  while (isSpace(source[from - 1])) from--;
-  return source.slice(from, pos);
+/** The space in a source in front of a place, or behind it. */
+function space(source: string, pos: number, way: 1 | -1 = -1): string {
+  let end = pos;
+  while (" \t\r\n\f".includes(source[way > 0 ? end : end - 1] ?? "none")) end += way;
+  return way > 0 ? source.slice(pos, end) : source.slice(end, pos);
 }
 
-function spaceAfter(source: string, pos: number): string {
-  let to = pos;
-  while (isSpace(source[to])) to++;
-  return source.slice(pos, to);
-}
-
-/** A row or cell with its tags, and whether it has an end tag. */
-interface Whole extends Range {
-  closed: boolean;
-}
-
-const wholeCell = (cell: Cell): Whole => ({ from: cell.start, to: cell.end, closed: cell.end > cell.to });
-const wholeRow = (grid: Grid, row: number): Whole | null => {
-  const at = grid.rows[row];
-  return at ? { from: at.from, to: at.to, closed: at.to > at.closeFrom } : null;
-};
-
-const ahead = (source: string, { from }: Whole, text: string): Change => ({ from, to: from, insert: text + spaceBefore(source, from) });
+const ahead = (source: string, { start }: Tagged, text: string): Change => ({ from: start, to: start, insert: text + space(source, start) });
 
 /** Puts something behind a row or cell, as far from it as that is from the one before. After one with no end tag that room would be more of its words, so there it comes last. */
-function behind(source: string, { from, to, closed }: Whole, text: string): Change {
-  const space = spaceBefore(source, from);
-  return { from: to, to, insert: closed ? space + text : text + space };
+function behind(source: string, { start, to, end }: Tagged, text: string): Change {
+  const room = space(source, start);
+  return { from: end, to: end, insert: end > to ? room + text : text + room };
 }
 
 /** Takes out a row or cell and the space before it, or the space behind it where that before is words of a cell with no end tag. */
-function without(source: string, { from, to, closed }: Whole, wordsEnd: number): Change {
-  const start = closed ? Math.max(from - spaceBefore(source, from).length, wordsEnd) : from;
-  return { from: start, to: closed && start === from ? to + spaceAfter(source, to).length : to, insert: "" };
+function without(source: string, { start, to, end }: Tagged, wordsEnd: number): Change {
+  const closed = end > to;
+  const from = closed ? Math.max(start - space(source, start).length, wordsEnd) : start;
+  return { from, to: closed && from === start ? end + space(source, end, 1).length : end, insert: "" };
 }
 
 /** An empty cell with the tag of another, as that is written. */
@@ -107,24 +90,24 @@ const covering = (grid: Grid, row: number, col: number): Cell | undefined => gri
 
 /** An empty row for the body, laid out as another. */
 function rowLike(source: string, grid: Grid, row: number): string {
-  const { from, closeFrom, to } = grid.rows[row]!;
-  const tag = source.slice(from + 1, from + 3);
+  const { start, to, end } = grid.rows[row]!;
+  const tag = source.slice(start + 1, start + 3);
   const first = grid.cells.find((c) => c.row === row);
-  const space = first ? spaceBefore(source, first.start) : "";
+  const room = first ? space(source, first.start) : "";
   const cells = Array.from({ length: columns(grid) }, (_, col) => {
     const cell = covering(grid, row, col);
-    return space + emptyLike(source, cell?.heading ? undefined : cell);
+    return room + emptyLike(source, cell?.heading ? undefined : cell);
   });
-  return `<${tag}>${cells.join("")}${to > closeFrom ? spaceBefore(source, closeFrom) : ""}</${tag}>`;
+  return `<${tag}>${cells.join("")}${end > to ? space(source, to) : ""}</${tag}>`;
 }
 
 function newRow(source: string, grid: Grid, cell: Cell, act: Act): Change {
   const line = act === "row-above" ? cell.row : under(grid, cell);
-  if (act === "row-above" || (cell.heading && grid.rows[line])) return ahead(source, wholeRow(grid, line)!, rowLike(source, grid, line));
-  const last = wholeRow(grid, line - 1)!;
+  if (act === "row-above" || (cell.heading && grid.rows[line])) return ahead(source, grid.rows[line]!, rowLike(source, grid, line));
+  const last = grid.rows[line - 1]!;
   // under headings that stand alone, past the end of their group too
-  const end = cell.heading ? (/^\s*<\/thead\s*>/i.exec(source.slice(last.to))?.[0].length ?? 0) : 0;
-  return behind(source, { ...last, to: last.to + end, closed: last.closed || end > 0 }, rowLike(source, grid, line - 1));
+  const more = cell.heading ? (/^\s*<\/thead\s*>/i.exec(source.slice(last.end))?.[0].length ?? 0) : 0;
+  return behind(source, { ...last, end: last.end + more }, rowLike(source, grid, line - 1));
 }
 
 /** An empty cell for one row of a new column, or null for a row that ends before it. */
@@ -135,15 +118,11 @@ function newCell(source: string, grid: Grid, row: number, line: number, beside: 
   const text = emptyLike(source, next.heading ? next : (td ?? next));
   const own = grid.cells.filter((c) => c.row === row);
   const before = own.findLast((c) => c.col < line);
-  if (before) return behind(source, wholeCell(before), text);
-  if (own[0]) return ahead(source, wholeCell(own[0]), text);
-  const at = grid.rows[row]!.openTo;
+  if (before) return behind(source, before, text);
+  if (own[0]) return ahead(source, own[0], text);
+  const at = grid.rows[row]!.from;
   return { from: at, to: at, insert: text };
 }
-
-/** What comes out for a column: its cell in each row that has one of its own there. */
-const oldColumn = (source: string, grid: Grid, col: number): Change[] =>
-  grid.cells.filter((c) => c.col === col).map((c) => without(source, wholeCell(c), grid.cells[c.index - 1]?.end ?? 0));
 
 /** Where the caret goes when its row or column has gone. */
 function nearest(grid: Grid, cell: Cell, act: Act): Cell {
@@ -167,8 +146,8 @@ export function reshaped(source: string, grid: Grid, cell: Cell, act: Act, col =
     const change = { from: 0, to: source.length, insert: LINE };
     return { changes: [change], into: { change, at: LINE.indexOf("</") } };
   }
-  if (act === "remove-row") return { changes: [without(source, wholeRow(grid, cell.row)!, grid.cells.findLast((c) => c.row < cell.row)?.end ?? 0)], to: nearest(grid, cell, act) };
-  if (act === "remove-column") return { changes: oldColumn(source, grid, cell.col), to: nearest(grid, cell, act) };
+  if (act === "remove-row") return { changes: [without(source, grid.rows[cell.row]!, grid.cells.findLast((c) => c.row < cell.row)?.end ?? 0)], to: nearest(grid, cell, act) };
+  if (act === "remove-column") return { changes: grid.cells.filter((c) => c.col === cell.col).map((c) => without(source, c, grid.cells[c.index - 1]?.end ?? 0)), to: nearest(grid, cell, act) };
   if (act === "row-below" || act === "row-above") {
     const change = newRow(source, grid, cell, act);
     return { changes: [change], into: { change, at: inside(change.insert)[col]! } };
@@ -198,13 +177,14 @@ const standing = (source: string, c: Cell, way?: "row" | "col", gone = 0) =>
 
 /** The one row or column that some stretches of a table are, each a row or a cell of its own, or null. */
 function lineAt(source: string, grid: Grid, parts: readonly Range[]): { way: "row" | "col"; at: number; cells: Set<Cell> } | null {
-  const is = (part: Range, whole: Range) => part.from + spaceAfter(source, part.from).length === whole.from && source.slice(part.from, part.to).trim() === source.slice(whole.from, whole.to).trim();
+  const first = (part: Range) => part.from + space(source, part.from, 1).length;
+  const is = (part: Range, { start, end }: Tagged) => first(part) === start && source.slice(part.from, part.to).trim() === source.slice(start, end).trim();
   const row = parts.length === 1 ? grid.rows.findIndex((r) => r && is(parts[0]!, r)) : -1;
   if (row >= 0) return { way: "row", at: row, cells: new Set(grid.cells.filter((c) => c.row === row && !c.heading && c.rowSpan === 1)) };
   const starts = new Map(grid.cells.map((c) => [c.start, c]));
-  const cells = parts.map((part) => starts.get(part.from + spaceAfter(source, part.from).length));
+  const cells = parts.map((part) => starts.get(first(part)));
   const at = cells[0]?.col ?? -1;
-  const whole = cells.every((c, i) => c?.col === at && c.colSpan === 1 && is(parts[i]!, wholeCell(c)));
+  const whole = cells.every((c, i) => c?.col === at && c.colSpan === 1 && is(parts[i]!, c));
   return whole ? { way: "col", at, cells: new Set(cells as Cell[]) } : null;
 }
 

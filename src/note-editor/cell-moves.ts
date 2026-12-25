@@ -13,9 +13,9 @@ import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
-import { barred, offers, reshaped, type Act, type Bar } from './shape.ts';
+import { offers, reshaped, type Act } from './shape.ts';
 import { inSource, modelField, rawChanges, reshape, trusted } from './state.ts';
-import { cellsOf, tableBox } from './table-widget.ts';
+import { cellsOf, inTheWay, tableBox } from './table-widget.ts';
 import { nextUnit, prevUnit, runAfter, runAt, runBefore } from './units.ts';
 import { showSource } from './widgets.ts';
 
@@ -138,9 +138,6 @@ const inPlace = (move: (note: EditorView, place: Place) => boolean): Move => (no
   return !!place && move(note, place);
 };
 
-/** What is in the way of an act at the caret's cell, or null. */
-export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled" | null => (filled ? "filled" : barred(grid, cell, act));
-
 const GONE: Partial<Record<Act, string>> = { "remove-row": "Row removed.", "remove-column": "Column removed.", "remove-table": "Table removed." };
 
 /** Puts in or takes out a row or column by the caret's cell, or takes out the table, as one step of its own. False where that cannot be. The caret goes to a column of a new row. */
@@ -249,7 +246,7 @@ const openName = inPlace((note, place) => {
 
 /** The strip under the table, for a keyboard. */
 const toStrip = inPlace((note, { table }) => {
-  tableBox(note, table)?.querySelector<HTMLElement>(".hne-table-more")?.focus();
+  tableBox(note, table)?.querySelector<HTMLElement>(".hne-table-strip button:not([hidden])")?.focus();
   return true;
 });
 

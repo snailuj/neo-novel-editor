@@ -18,19 +18,19 @@
 import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
-import { cellMoves, dropRepeats, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
+import { alter, cellMoves, dropRepeats, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
-import { cellGuard } from './guard.ts';
+import { cellGuard, effectsOf } from './guard.ts';
 import { noteHost } from './host.ts';
 import { keepPlace } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
-import { modelField, rawChanges, throughCell, trusted } from './state.ts';
-import { cellsOf, fillCell, leaveStrip, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
+import { modelField, rawChanges, reshape, throughCell, trusted } from './state.ts';
+import { cellsOf, fillCell, leaveStrip, openMore, say, seated, showActs, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
 
 /** Marks what the note tells the cell's editor, so it is not sent back. */
@@ -92,6 +92,9 @@ function saying({ lock, filled }: Place, held: string): string {
   if (!held.trim()) return EMPTY;
   return /<(?!br\b|a\b)[a-z]/i.test(held) ? MARKED : "";
 }
+
+/** What was said with each row or column that went in or came out. */
+const reshapes = ({ transactions }: ViewUpdate): string[] => transactions.flatMap((tr) => effectsOf(tr, reshape));
 
 /** The note's own undo and redo, from inside a cell. */
 const historyOf = (note: EditorView): Extension => [
@@ -177,6 +180,8 @@ class Keeper implements PluginValue {
   private cutShort = false;
   /** The cell's own edit while the note is taking it in. */
   private sending: Transaction | null = null;
+  /** What was last taken out of the table, until the writer goes on. */
+  private gone = "";
 
   private readonly note: EditorView;
 
@@ -195,6 +200,8 @@ class Keeper implements PluginValue {
     this.asked = update.transactions.some((tr) => tr.effects.some((e) => e.is(enterCell)));
     this.cutShort = !!this.seat?.view?.compositionStarted && !update.state.field(placeField, false)
       && update.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false);
+    // a word being composed would go on in the new row or column, if its editor went along
+    if (this.seat?.view?.compositionStarted && reshapes(update).length) seated.delete(this.seat.box);
     this.focused = this.asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
   }
 
@@ -215,9 +222,16 @@ class Keeper implements PluginValue {
     const at = place && this.found(place);
     if (at && this.seat?.cell === at.cell && this.seat.lock === at.place.lock) this.take(this.seat, at.place);
     else this.change(at);
+    if (this.seat && at) this.tell(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))), at.place, update);
     this.focus();
     if (this.seat && !typed && update.transactions.some((tr) => tr.scrollIntoView)) this.bring(this.seat);
-    if (this.seat && at) say(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))));
+  }
+
+  /** Brings the strip up to the caret's cell. */
+  private tell(box: HTMLElement, held: string, place: Place, update: ViewUpdate): void {
+    const news = reshapes(update);
+    if (news.length || update.docChanged || !update.startState.selection.eq(update.state.selection)) this.gone = news.at(-1) ?? "";
+    say(box, [this.gone, held, ...showActs(box, place)].filter(Boolean).join(" "), !!news.at(-1));
   }
 
   /** The caret's cell on screen, or null while its table is scrolled out of what is drawn. */
@@ -288,7 +302,7 @@ class Keeper implements PluginValue {
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (activeElement === this.note.dom && !this.asked) return;
-    if (!this.focused || (activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
+    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
     const target = this.target();
     if (target === activeElement) return;
     if (target === this.seat?.cell) target.focus({ preventScroll: true });
@@ -309,7 +323,7 @@ class Keeper implements PluginValue {
       cellEditors.set(this.note, seat.view);
     }
     openMore(box, place.lock === "blocks");
-    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event) });
+    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event), act: (act) => { if (alter(this.note, act)) dropRepeats(this.note); } });
     return seat;
   }
 
@@ -318,6 +332,7 @@ class Keeper implements PluginValue {
       seated.delete(seat.box);
       say(seat.box, "");
       openMore(seat.box, false);
+      showActs(seat.box, null);
     }
     if (!this.seat?.view) cellEditors.delete(this.note);
     seat.view?.destroy();
