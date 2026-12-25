@@ -55,11 +55,14 @@ export function attachmentsIn(markdown: string): string[] {
 export class AttachmentFinder {
   readonly #root: string;
   readonly #further: AttachmentFinder[];
+  readonly #mayRead: (file: string) => boolean;
   #byName: Map<string, string> | null = null;
 
-  constructor(vaultRoot: string, further: readonly string[] = []) {
+  /** A file `mayRead` says no to is not there. */
+  constructor(vaultRoot: string, further: readonly string[] = [], mayRead: (file: string) => boolean = () => true) {
     this.#root = path.resolve(vaultRoot);
-    this.#further = further.map((dir) => new AttachmentFinder(dir));
+    this.#further = further.map((dir) => new AttachmentFinder(dir, [], mayRead));
+    this.#mayRead = mayRead;
   }
 
   #inside(file: string): boolean {
@@ -69,7 +72,7 @@ export class AttachmentFinder {
 
   #isFile(file: string): boolean {
     try {
-      return statSync(file).isFile();
+      return this.#mayRead(file) && statSync(file).isFile();
     } catch {
       return false;
     }
@@ -91,7 +94,7 @@ export class AttachmentFinder {
         if (e.name.startsWith('.')) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) walk(full);
-        else if (e.isFile() && KINDS.test(e.name) && !byName.has(e.name.toLowerCase())) byName.set(e.name.toLowerCase(), full);
+        else if (e.isFile() && KINDS.test(e.name) && !byName.has(e.name.toLowerCase()) && this.#mayRead(full)) byName.set(e.name.toLowerCase(), full);
       }
     };
     walk(this.#root);

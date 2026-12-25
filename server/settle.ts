@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { identityEnv, type Identity } from './history/commit.ts';
+import { onList } from './folders.ts';
 import { blobPath, libraryNames, type LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import { checkPath } from './paths.ts';
@@ -105,16 +106,19 @@ export function copyPath(library: string, rel: string, remote: string): string {
   return cut;
 }
 
-/** A path from the clone's top as a library path, or undefined when it is outside the library: the only place that tells. */
-const inLibrary = (repo: LibraryRepo, name: string): string | undefined => libraryNames(repo, [name])[0];
+/** A path from the clone's top as a library path, or undefined when it is outside the library or not on its list of folders: the only place that tells. */
+export function listedPath(repo: LibraryRepo, name: string): string | undefined {
+  const [rel] = libraryNames(repo, [name]);
+  return rel !== undefined && onList(repo.folders, rel) ? rel : undefined;
+}
 
-/** Throws Unsettled unless every clash is one the rule covers: ordinary files of the library, changed or deleted. */
+/** Throws Unsettled unless every clash is one the rule covers: ordinary files the server serves, changed or deleted. A copy of any other would put its words in Conflicts/, which every device gets. */
 function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
   const paths = clashes.map((c) => c.path);
   const other = kinds.find((kind) => !SETTLED_KINDS.has(kind));
   if (other !== undefined) throw new Unsettled(`git calls it ${other}`, paths);
-  const outside = paths.find((p) => inLibrary(repo, p) === undefined);
-  if (outside !== undefined) throw new Unsettled(`${outside} is outside the library`, paths);
+  const outside = paths.find((p) => listedPath(repo, p) === undefined);
+  if (outside !== undefined) throw new Unsettled(`${outside} is not a file the server serves`, paths);
   const special = clashes.find((c) => [c.ours, c.theirs].some((side) => side && !side.mode.startsWith('100')));
   if (special) throw new Unsettled(`${special.path} is not an ordinary file`, paths);
 }
@@ -147,12 +151,12 @@ export async function settle({ git, repo, author, timeoutMs, server, remote }: S
     const marked = new Set(merged.clashes.filter(bothChanged).map((c) => c.path));
     const files = clashes.filter((c) => marked.has(c.path) || /\.json$/i.test(c.path)).map((c) => ({ ...c.ours, at: c.path }));
     for (const c of clashes) {
-      copies.push(copyPath(repo.library, inLibrary(repo, c.path)!, remote));
+      copies.push(copyPath(repo.library, listedPath(repo, c.path)!, remote));
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
     tree = await withFiles(run, merged.tree, files);
   }
-  const paths = plain.clashes.map((c) => inLibrary(repo, c.path)!);
+  const paths = plain.clashes.map((c) => listedPath(repo, c.path)!);
   const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
   const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv('author', { author }))).trim();
   return { server, remote, commit, paths, copies };

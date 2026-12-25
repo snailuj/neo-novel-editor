@@ -11,9 +11,12 @@ import path from 'node:path';
 import { makeSyncDir, writeFileDurable } from './durable.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
+import { sameScope, type Scope } from './state.ts';
 
 export interface OpKeysOptions {
   state: string;
+  /** What the server serves: an answer kept under another scope is not told (see unsaid). */
+  scope: Scope;
   log: Log;
   /** How long a key is remembered. Default 7 days. */
   retentionMs?: number;
@@ -35,15 +38,16 @@ export interface OpKeys {
 }
 
 export type Answer = { value: unknown } | { refusal: { code: string; status: number; message: string; extra: Record<string, unknown> } };
-interface Record_ { key: string; fp: string; at: number; answer: Answer }
+interface Record_ { key: string; fp: string; at: number; answer: Answer; /** What was served when it ran. */ scope?: string }
 
 const FILE = 'ops-keys.jsonl';
 export const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 // Refusals that pass on their own: a job that ends (busy), a device write that a re-read takes
-// in (stale), a page the writer saves (held), a rebase that is cleared (rebase_in_progress, 503),
-// and whatever stopped an import part way, which importing again finishes (import_stopped).
-const PASSING = new Set(['busy', 'stale', 'held', 'rebase_in_progress', 'import_stopped']);
+// in (stale), a page the writer saves (held), a link in .neo that is taken away (linked), a
+// rebase that is cleared (rebase_in_progress, 503), and whatever stopped an import part way,
+// which importing again finishes (import_stopped).
+const PASSING = new Set(['busy', 'stale', 'held', 'linked', 'rebase_in_progress', 'import_stopped']);
 
 /**
  * Whether `answer` is the op's last word, to be kept for its key. A refusal comes as an
@@ -54,6 +58,17 @@ export function isFinal(answer: Answer): boolean {
   if ('refusal' in answer) return answer.refusal.status < 500 && !PASSING.has(answer.refusal.code);
   const result = (answer.value as { result?: unknown } | null)?.result as { ok?: unknown; reason?: unknown } | null | undefined;
   return !(result?.ok === false && typeof result.reason === 'string' && PASSING.has(result.reason));
+}
+
+/**
+ * What is told of `answer`, kept while the server served other folders: its words can name or
+ * quote a page that is no longer served. An op that ran is not run again, since that could
+ * undo what came after it. Its retry is refused, so the client reads what the server holds
+ * and keeps its own version aside. A refusal is told by its code alone.
+ */
+export function unsaid(answer: Answer): { refusal: { code: string; status: number; message: string; extra: Record<string, unknown> } } {
+  if ('refusal' in answer) return { refusal: { ...answer.refusal, message: 'refused, before the folders the server serves were changed', extra: {} } };
+  return { refusal: { code: 'outcome_unknown', status: 409, message: 'this ran before the folders the server serves were changed, so its answer is no longer told; read the page again', extra: {} } };
 }
 
 const reused = (key: string) => new ApiError('key_reused', 422, `idempotency key ${key} was used for a different op or payload`);
@@ -128,11 +143,12 @@ export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
   log('info', 'ops.keys.open', { keys: kept.size, retentionMs, maxEntries });
 
   const replay = <T>(r: Record_): { value: T; replayed: boolean } => {
-    if ('refusal' in r.answer) {
-      const { code, status, message, extra } = r.answer.refusal;
+    const answer = sameScope(r.scope, options.scope) ? r.answer : unsaid(r.answer);
+    if ('refusal' in answer) {
+      const { code, status, message, extra } = answer.refusal;
       throw new ApiError(code, status, message, { ...extra, replayed: true });
     }
-    return { value: r.answer.value as T, replayed: true };
+    return { value: answer.value as T, replayed: true };
   };
 
   return {
@@ -165,7 +181,7 @@ export async function openOpKeys(options: OpKeysOptions): Promise<OpKeys> {
           if (refusal) throw refusal;
           return value as T;
         }
-        const r: Record_ = { key, fp: fingerprint, at: now(), answer };
+        const r: Record_ = { key, fp: fingerprint, at: now(), answer, scope: options.scope.said };
         // Kept before the append, so a compaction the append sets off writes this answer too.
         remember(r);
         try {

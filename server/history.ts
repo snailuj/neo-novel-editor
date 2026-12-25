@@ -11,14 +11,16 @@ import { blameChapter, blamePage, textconvCommand, type BlameLine } from './hist
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
 import { creditedText, lost, piecesOf, undoneText } from './history/credit.ts';
-import { checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
+import { canCommit, checkText, commitAll, commitText, keepTracked, stoppedOperation, whoFor, type Identity, type Moved, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
+import { linkOn } from './history/links.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
-import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
+import { dropLeftLines, linkedLog, type LogEntry } from './history/vault-log.ts';
 import { type BeforePage, currentChannel, currentDevice, recordingWrites } from './device.ts';
+import { notServed, servedIn, type Folders, type Served } from './folders.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import { ApiError } from './errors.ts';
 import type { HoardCheck } from './hoard-check.ts';
@@ -31,6 +33,8 @@ export interface HistoryOptions {
   repo: string;
   /** The library's folder name in the clone. */
   library: string;
+  /** The names at the clone's top to serve, in place of one library folder. */
+  folders?: Folders;
   /** The state folder; an empty hooks folder is made inside it. */
   state: string;
   /** The commit author; null takes the clone's git config, and a missing identity fails the start. */
@@ -53,7 +57,7 @@ export interface HistoryOptions {
 }
 
 export interface History {
-  readonly repo: LibraryRepo;
+  readonly repo: LibraryRepo & { serves: Served };
   /** The file that is there while the sync moves the clone to what the remote brought. */
   readonly pullMarker: string;
   /** Writes that file, and undoes what it says was begun. */
@@ -87,9 +91,10 @@ export interface History {
    * the edit wrote: a device's write that lands on top is left for the author's next commit.
    * The second commit names the device the edit was asked from (`asDevice`). As
    * GitLayer.around: a failed first commit refuses the edit, a failed apply still has what it
-   * wrote committed, and `wrote` returning false means no second commit.
+   * wrote committed, and `wrote` returning false means no second commit. `moved` names the
+   * files the edit renames: one git tracked stays tracked, whatever the clone ignores.
    */
-  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
+  around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean, moved?: readonly Moved[]): Promise<Paired<T>>;
   /**
    * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
    * commit without an edit until the returned release is called: for a job like an import,
@@ -178,13 +183,16 @@ function logEntry(device: string, channel = currentChannel() ?? ''): LogEntry {
   return { operation: operation!, text: `Neohoard's librarian ${did}, asked from ${device}.` };
 }
 
-/** The library as a folder of the clone, with the tree's temp files kept out of every commit. */
-async function locate(repo: string, library: string): Promise<LibraryRepo> {
+/** The library as a folder of the clone or a list of names at its top, with the tree's temp files kept out of every commit. */
+async function locate(repo: string, library: string, folders?: Folders): Promise<LibraryRepo & { serves: Served }> {
   const top = path.resolve(await topLevel(repo));
-  const libraryDir = path.join(await realpath(repo), ...checkPath(library.replace(/\/+$/, '')).split('/'));
+  const inner = folders ? [] : checkPath(library.replace(/\/+$/, '')).split('/');
+  const libraryDir = path.join(await realpath(repo), ...inner);
   const rel = path.relative(top, libraryDir).split(path.sep).join('/');
   if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) throw new Error(`the library ${libraryDir} is not inside the work tree ${top}`);
-  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`] };
+  // the list's names are the top's own, and git's names are all from there
+  if (folders && rel !== '') throw new Error(`--folders needs --repo to be the top of its clone, ${top}`);
+  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`], serves: servedIn(libraryDir, folders), ...(folders ? { folders } : {}) };
 }
 
 /** The author git would commit as, or an error that names the way to give one. */
@@ -209,7 +217,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const asData = (data: unknown): Record<string, unknown> | undefined => (data !== null && typeof data === 'object' ? data as Record<string, unknown> : data === undefined ? undefined : { data });
   const gitLog = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => log(level, message, asData(data));
   const git = createGit({ hooksPath: hooks, log: gitLog });
-  const repo = await locate(options.repo, options.library);
+  const repo = await locate(options.repo, options.library, options.folders);
   const pullMarker = path.join(options.state, PULL_MARKER);
   const recovery = createRecovery({ git, repo, marker: pullMarker, log });
   // The server begins no rebase, so one found here is somebody's hand work, which an abort would throw away.
@@ -220,9 +228,11 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
   if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
+  const link = linkedLog(repo.top);
+  if (link !== null) log('warn', 'history.log_linked: no line of hoard\'s log is written, as a link leads to its folder', { link });
   const left = await dropLeftLines(git, repo.top);
   if (left.length) log('info', 'history.log_lines: lines of the log whose commit was never made were removed', { lines: left });
-  const gate = new Gate({ library: () => repo.library, log: gitLog });
+  const gate = new Gate({ library: () => repo.library, log: gitLog, serves: repo.serves });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
   /** Devices whose writes are not yet in a commit. */
@@ -258,8 +268,14 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     }
   }
 
-  /** What a commit holds of a library file; null when it lacks it. */
-  const show = (commit: string, rel: string) => blob(`${commit}:${blobPath(repo, rel)}`);
+  /** What a commit holds of a library file; null when it lacks it, or the file is not served. */
+  async function show(commit: string, rel: string): Promise<string | null> {
+    if (!repo.serves(rel)) return null;
+    const text = await blob(`${commit}:${blobPath(repo, rel)}`);
+    // a link's blob is the name it leads to, on one line; the path may have been a link then
+    if (text === null || text.includes('\n')) return text;
+    return (await git.run(repo.top, ['ls-tree', commit, '--', blobPath(repo, rel)])).stdout.startsWith('120000') ? null : text;
+  }
 
   /** Whether `rel` can never be a page's file: a folder is there, or a file stands where its folder should be. */
   async function badPage(rel: string): Promise<boolean> {
@@ -277,9 +293,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     }
   }
 
-  /** What the library's file holds; null where there is none, or where no file of that name can be. */
+  /** What the library's file holds; null where there is none, where no file of that name can be, or where a link leads to it, which git keeps as a link. */
   async function onDisk(rel: string): Promise<string | null> {
     try {
+      if (linkOn(repo.library, rel) !== null) return null;
       return await readFile(path.join(repo.library, ...rel.split('/')), 'utf8');
     } catch (err) {
       if (NO_FILE.has((err as NodeJS.ErrnoException).code ?? '')) return null;
@@ -396,6 +413,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     await claims.lapse(coming.map((c) => c.id));
     for (const [page, claimed] of Map.groupBy(here, (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
+      // it may have been claimed under another list, or never be committed at all
+      if (!await canCommit(git, repo, page)) { await claims.lapse(claimed.map((c) => c.id)); continue; }
       if (stopped ? await onDisk(page) !== await show('HEAD', page) : await creditPage(page, claimed, reason, devices)) waiting.add(page);
     }
     gate.setWaiting(waiting);
@@ -476,7 +495,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   await writeFile(attributesFile, `${attributeLines(repo.prefix).join('\n')}\n`);
   const blameOptions = { librarian: options.librarian, attributesFile, textconv: textconvCommand(process.execPath, TEXTCONV), top: repo.top };
 
-  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true): Promise<Paired<T>> {
+  async function around<T>(paths: readonly string[], apply: () => Promise<T>, as: Who = 'librarian', wrote: (result: T) => boolean = () => true, moved?: readonly Moved[]): Promise<Paired<T>> {
     const [first, second]: [Reason, Reason] = as === 'author' ? ['page-before', 'page-rename'] : ['librarian-before', 'librarian-after'];
     const device = deviceName(currentDevice());
     const start = performance.now();
@@ -504,6 +523,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     };
     const letGo = (of: readonly string[]) => claims.drop(of.flatMap((p) => claimed.get(p) ?? []));
     const commitEdit = () => options.exclusive(async () => {
+      await keepTracked(git, repo, moved, gitLog);
       const standing = await options.standing?.([...writes].filter(([p]) => paths.includes(p))) ?? [];
       const dropped = paths.filter((p) => !standing.includes(p));
       if (dropped.length) log('info', 'history.edit: paths the edit did not write, or something else wrote over, wait for the author\'s next commit', { paths: dropped });
@@ -558,11 +578,14 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       };
     },
     async credit(claim) {
+      // first, as what follows says whether a file is there
+      if (!repo.serves(claim.path)) throw notServed(claim.path);
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
       await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel(), sent: {} });
     },
     async saving(page, { device, base }, save) {
-      const told = () => claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent);
+      // a page told of under another list is not read: its save is refused
+      const told = () => (repo.serves(page) ? claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent) : []);
       if (!told().length) return save();
       // held, so that no other write or commit comes between the save and the note of it
       return options.exclusive(async () => {
@@ -589,6 +612,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       });
     },
     async uncredit(claim) {
+      if (!repo.serves(claim.path)) throw notServed(claim.path);
       // held, as a commit under way may be using it
       const held = await options.exclusive(() => claims.withdraw({ ...claim, device: deviceName(currentDevice()) }));
       log('info', 'history.uncredit: the page with a librarian edit in it was refused, so the edit is forgotten', { page: claim.path, held });
@@ -596,9 +620,13 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();
+      const file = String('page' in target ? target.page : `${target.bookId}/chapters/${target.chId}.html`);
+      if (!repo.serves(file)) throw notServed(file);
       const lines = 'page' in target
         ? await blamePage(git, repo.library, target.page, blameOptions)
         : await blameChapter(git, repo.library, target, blameOptions);
+      // a pull can put a link in the page's place while git reads it
+      if (!repo.serves(file)) throw notServed(file);
       log('debug', 'history.blame', { ...target, lines: lines.length, ms: Math.round(performance.now() - start) });
       return lines;
     },

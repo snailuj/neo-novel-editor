@@ -16,6 +16,7 @@ export function startMarks(host: ChannelHost, layer: Pick<GitLayer, 'head' | 'wr
     head: () => layer.head(),
     wrote: (name) => layer.wrote(name),
     writer,
+    serves: host.paths.serves,
     log: host.log.bind(host),
   });
   host.handle('marks.list', (payload) => {

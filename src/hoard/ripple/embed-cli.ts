@@ -29,15 +29,15 @@ export interface TopUp {
 }
 
 /** Writes each waiting packet again with the model's pages; returns how many changed. */
-export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}, o: { writer?: LibraryWriter; shown?: (file: string) => string; steady?: Steady } = {}): Promise<TopUp> {
+export async function topUp(library: string, embed: Embed, log: (message: string) => void = () => {}, o: { writer?: LibraryWriter; shown?: (file: string) => string; steady?: Steady; serves?: (path: string) => boolean } = {}): Promise<TopUp> {
   const writer = o.writer ?? diskWriter;
   const steady = o.steady ?? asRead;
   const quiet = () => {};
-  const store = new PageStore({ library: () => library, log: quiet });
+  const store = new PageStore({ library: () => library, log: quiet, serves: o.serves });
   const pages = await steady(() => readLibrary({ root: library, store, ownerOf: (root, page) => ownerOf(root, page, quiet), log: quiet }));
   if (!pages.pages.length) throw new Error(`${library} has no pages yet`);
   const state = new Rulings(() => library).read();
-  const waiting = [...state.jobs.values()].filter((j) => j.state === 'packeted' && !existsSync(rippleFiles(library, j.id).answer));
+  const waiting = [...state.jobs.values()].filter((j) => j.state === 'packeted' && store.serves(j.source.page) && !existsSync(rippleFiles(library, j.id).answer));
   const out: TopUp = { waiting: waiting.length, written: 0 };
   if (!waiting.length) return out;
   const { corpus, byPath } = pagesCorpus(pages, quiet);

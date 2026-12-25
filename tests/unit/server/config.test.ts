@@ -100,3 +100,44 @@ test('the librarian\'s identity comes from the flag or the environment, and the 
   await refuses(parseConfig([], env), /--librarian/);
   for (const bad of ['', 'Just A Name', 'Name <>']) await refuses(parseConfig(['--librarian', bad], env), /librarian/);
 });
+
+test('--folders or NEO_SERVER_FOLDERS names what of the clone\'s top is served, a dot making a file, and leaves no library folder', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const flag = await parseConfig(['--folders', ' inbox, lore/ ,INDEX.html'], { ...base, NEO_SERVER_FOLDERS: 'writing' });
+  assert.equal(flag.library, '');
+  assert.deepEqual(flag.folders?.names(), ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/']);
+  const env = await parseConfig([], { ...base, NEO_SERVER_FOLDERS: 'writing' });
+  assert.equal(env.folders?.serves('writing/a.html'), true);
+  assert.equal(env.folders?.serves('inbox/a.html'), false);
+  assert.equal((await parseConfig([], base)).folders, undefined, 'without a list the server serves one folder, as before');
+});
+
+test('a list that could not be served as written is refused with the entry named', async (t) => {
+  const h = tempHoard(t);
+  const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const cases: [string, RegExp][] = [
+    ['', /names nothing/], ['  ', /names nothing/],
+    ['inbox,,lore', /""/], ['inbox,lore,', /""/],
+    ['inbox/sub', /"inbox\/sub"/], ['inbox//', /"inbox\/\/"/], ['/inbox', /"\/inbox"/], ['INDEX.html/', /"INDEX\.html\/"/],
+    ['lore\\x', /"lore\\\\x"/], ['a*b', /"a\*b"/], ['con', /"con"/],
+    ['.github', /"\.github"/], ['.neo', /"\.neo"/], ['_meta', /"_meta"/], ['_index.html', /"_index\.html"/],
+    ['lore,Lore', /case.*"lore"|"lore".*case/i], ['a.html,A.html', /case/],
+    ['backups', /"backups"/], ['EXPORTS', /"EXPORTS"/], ['Node_Modules', /"Node_Modules"/],
+    ['library.json', /"library\.json"/], ['Library.JSON', /"Library\.JSON"/], ['book-fox', /"book-fox"/], ['Book-1', /"Book-1"/], ['unsaved', /"unsaved"/], ['Unsaved/', /"Unsaved\/"/],
+    ['Conflicts', /"Conflicts"/], ['conflicts/', /"conflicts\/"/],
+  ];
+  for (const [list, pattern] of cases) await refuses(parseConfig(['--folders', list], env), pattern);
+  // The twin: names that only look like the refused ones are served.
+  const ok = await parseConfig(['--folders', 'backups.html,my_notes,books,library,v1.2'], env);
+  for (const p of ['backups.html', 'my_notes/a', 'books/a', 'library/a', 'v1.2']) assert.equal(ok.folders?.serves(p), true, p);
+});
+
+test('a list and a library folder together are refused, wherever each comes from', async (t) => {
+  const h = tempHoard(t);
+  const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const both = /--folders.*--library/;
+  await refuses(parseConfig(['--folders', 'inbox', '--library', 'library'], env), both);
+  await refuses(parseConfig(['--folders', 'inbox'], { ...env, NEO_SERVER_LIBRARY: 'library' }), both);
+  await refuses(parseConfig(['--library', 'library'], { ...env, NEO_SERVER_FOLDERS: 'inbox' }), both);
+});

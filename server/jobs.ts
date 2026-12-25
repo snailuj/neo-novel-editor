@@ -13,7 +13,8 @@ import path from 'node:path';
 import { makeSyncDir, writeFileDurable } from './durable.ts';
 import { ApiError } from './errors.ts';
 import type { Log } from './log.ts';
-import { isFinal } from './op-keys.ts';
+import { isFinal, unsaid } from './op-keys.ts';
+import { sameScope, type Scope } from './state.ts';
 
 export interface OpJob {
   id: string;
@@ -31,6 +32,8 @@ export interface OpJob {
   seq: number | null;
   /** The Idempotency-Keys it answers, with their op's fingerprint: the one it started under first. */
   idems?: { key: string; fp: string }[];
+  /** What the server served when it ran; not told to a client. */
+  scope?: string;
 }
 
 export interface OpJobs {
@@ -55,7 +58,7 @@ export interface OpJobs {
 const ID = /^[0-9a-f-]{36}$/;
 const INTERRUPTED = { code: 'interrupted', message: 'the server stopped before this job ended, so its work may be part done; ask for it again', status: 503 };
 
-export async function openJobs(o: { log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown; dir?: string }): Promise<OpJobs> {
+export async function openJobs(o: { scope: Scope; log: Log; seq: () => number; keep?: number; reported: (err: unknown, channel: string) => unknown; dir?: string }): Promise<OpJobs> {
   const keep = o.keep ?? 50;
   const jobs = new Map<string, OpJob>();
   const running = new Map<string, { job: OpJob; done: Promise<void>; key: string }>();
@@ -81,6 +84,13 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
     }).then(() => { writes.delete(id); });
     writes.set(id, removed);
   };
+  /** An ended job of a server that served other folders is known as op-keys' `unsaid` tells it; its record stays as it is. */
+  const told = (job: OpJob): OpJob => {
+    if (sameScope(job.scope, o.scope) || job.state === 'interrupted') return job;
+    const { result, error, ...rest } = job;
+    const { code, message, status } = unsaid(error ? { refusal: { ...error, extra: {} } } : { value: result }).refusal;
+    return { ...rest, state: 'failed', error: { code, message, status } };
+  };
   const evict = (id: string) => {
     ended.push(id);
     for (const old of ended.splice(0, Math.max(0, ended.length - keep))) drop(old);
@@ -105,7 +115,7 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
       await save(job);
     }
     found.sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? ''));
-    for (const job of found) jobs.set(job.id, job);
+    for (const job of found) jobs.set(job.id, told(job));
     for (const job of found) evict(job.id);
     o.log('info', 'ops.jobs.open', { kept: jobs.size, interrupted });
   }
@@ -131,7 +141,7 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
       }
       if (live) throw new ApiError('busy', 409, `${channel} is running another job; wait for it to end`, { job: live.job.id });
       const t0 = performance.now();
-      const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null, ...(idem ? { idems: [idem] } : {}) };
+      const job: OpJob = { id: randomUUID(), channel, state: 'running', startedAt: new Date().toISOString(), endedAt: null, ms: null, seq: null, scope: o.scope.said, ...(idem ? { idems: [idem] } : {}) };
       jobs.set(job.id, job);
       save(job).catch(() => {}); // save logs its own failure
       o.log('info', 'ops.job.start', { id: job.id, channel });
@@ -155,7 +165,8 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
           job.error = { code: reported.code, message: reported.message, status: reported.status, ...reported.extra };
         } else {
           o.log('error', 'ops.job.failed', { id: job.id, channel, stack: err instanceof Error ? err.stack : String(err) });
-          job.error = { code: 'internal', message: err instanceof Error ? err.message : String(err), status: 500 };
+          // its own words can name any file, so they stay in the log
+          job.error = { code: 'internal', message: 'internal error', status: 500 };
         }
         return end('failed');
       });
@@ -165,7 +176,8 @@ export async function openJobs(o: { log: Log; seq: () => number; keep?: number; 
     get(id) {
       const job = jobs.get(id);
       if (!job) throw new ApiError('not_found', 404, 'no such job');
-      return job;
+      const { scope, ...rest } = job;
+      return rest;
     },
     async settled() {
       await Promise.all([...running.values()].map((r) => r.done));

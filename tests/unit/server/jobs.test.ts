@@ -14,7 +14,7 @@ import { openJobs } from '../../../server/jobs.ts';
 import { tempDir } from './history/git-support.ts';
 import { captureLog } from './hoard.ts';
 
-const jobsFor = (keep = 50, dir?: string) => openJobs({ log: captureLog().log, seq: () => 7, keep, reported: (err) => err, ...(dir ? { dir } : {}) });
+const jobsFor = (keep = 50, dir?: string) => openJobs({ scope: { said: 'lore', listed: false }, log: captureLog().log, seq: () => 7, keep, reported: (err) => err, ...(dir ? { dir } : {}) });
 
 test('One-Job-Per-Channel: a second ask while a job runs gets that job', async () => {
   const jobs = await jobsFor();
@@ -38,7 +38,7 @@ test('Jobs-Keep-Their-End: an error is kept as the API reports it, and old jobs 
   assert.deepEqual(jobs.get(failed.id).error, { code: 'bad_payload', message: 'no', status: 400 });
   const crashed = jobs.start('ripple.run', async () => { throw new Error('boom'); });
   await jobs.settled();
-  assert.deepEqual(jobs.get(crashed.id).error, { code: 'internal', message: 'boom', status: 500 });
+  assert.deepEqual(jobs.get(crashed.id).error, { code: 'internal', message: 'internal error', status: 500 }, 'its own words stay in the log');
   assert.throws(() => jobs.get(failed.id), (e: unknown) => e instanceof ApiError && e.status === 404);
 });
 

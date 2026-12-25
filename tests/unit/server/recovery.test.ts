@@ -92,7 +92,8 @@ for (const [to, clash] of [["the remote's commit", false], ['a merge of both sid
     const { seq } = await l.tree.state();
     const status = await l.sync.runOnce();
     assert.equal(status.state, 'error', status.message);
-    assert.match(status.message, /unable to create file/);
+    assert.match(status.message, /^git merge failed; the server's log has its words$/);
+    assert.ok(l.lines.some((x) => x.msg === 'sync.failed' && /unable to create file/.test(String(x.message))), 'and the log has them');
     assert.ok(l.lines.some((x) => x.msg.startsWith('recovery.put_back')), 'the baseline: files had to be put back');
     assertAsBefore(h, from);
     assert.equal((await l.tree.read('a.html')).bytes.toString(), LINES);
@@ -561,9 +562,9 @@ test('files that cannot be put back hold every read, write and commit until a cy
   const [seq, last] = [l.tree.currentSeq(), l.history.lastCommit()];
   const status = await l.sync.runOnce();
   assert.equal(status.state, 'rebase_in_progress');
-  assert.match(status.message, /the file is locked/);
+  assert.match(status.message, /git checkout-index failed; the server's log has its words/);
   assert.match(status.message, /library reads and writes are refused/);
-  assert.ok(l.lines.some((x) => x.level === 'error' && x.msg.startsWith('sync.stuck')), 'an error says so');
+  assert.ok(l.lines.some((x) => x.level === 'error' && x.msg.startsWith('sync.stuck') && /the file is locked/.test(String(x.message))), 'an error says so, with git\'s words');
   assert.ok(existsSync(marker(h)), 'the marker stays, so a restart undoes it too');
   assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), '', 'the baseline: the library is half written');
   await refused(l.tree.read('a.html'), 'rebase_in_progress', 503);

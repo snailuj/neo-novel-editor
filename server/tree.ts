@@ -3,17 +3,24 @@
 // later server code that go through it cannot disagree about either.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
+import { existsSync, type Dirent } from 'node:fs';
+import { access, mkdir, readFile, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type RenameOptions, type SyncDir } from './durable.ts';
+import { keptFor, notServed, pageOf, servedIn, type Folders, type Served } from './folders.ts';
+import { unreadable } from './history/links.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
-import { assertOutsideRepo, loadState, saveState, type Entry } from './state.ts';
+import { assertOutsideRepo, builtFor, loadState, saveState, type Entry, type Scope } from './state.ts';
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
+  /** When given, the library is the clone's top, serving these names only; `library` is not read. */
+  folders?: Folders;
+  /** What of the library may be touched, where the caller asks the same; made from the library and `folders` when absent. */
+  serves?: Served;
   /** Folder fsync; a test records the calls. */
   syncDir?: SyncDir;
   /** Reads a library file; a test interleaves a write with it. */
@@ -48,6 +55,8 @@ export interface Change { path: string; version: string | null }
 export interface Tree {
   state(): Promise<{ epoch: string; seq: number; head: string | null; library: string; serverTime: string } & Record<string, unknown>>;
   currentSeq(): number;
+  /** What this start serves; an answer kept from a start that served something else is not repeated. */
+  readonly scope: Scope;
   changes(since: number, limit: number): { epoch: string; seq: number; changes: Change[]; more: boolean };
   read(p: string): Promise<{ bytes: Buffer; version: string }>;
   put(p: string, bytes: Buffer, pre: Preconditions): Promise<{ version: string; seq: number }>;
@@ -78,11 +87,28 @@ const stale = (version: string | null) => new ApiError('stale', 412, 'the base v
 const notFound = (p: string) => new ApiError('not_found', 404, `no such file: ${p}`);
 const needsPrecondition = () => new ApiError('precondition_required', 428, 'send If-Match with the version you saw, or If-None-Match: * to create');
 
+/** Whether a name at the clone's top is listed: as the file or folder it is, and a link as either, so a listed one is reported. */
+const listedAtTop = (folders: Folders, entry: Dirent) =>
+  (!entry.isDirectory() && folders.serves(entry.name)) || (!entry.isFile() && folders.serves(`${entry.name}/_`));
+
+/** Removes one leftover temp file of the server's own, in the folder `dir`. */
+async function clearTemp(dir: string, entry: Dirent, relative: string, log: Log): Promise<void> {
+  // Only this process writes here, and it has not started yet, so a temp file is the debris of a crash.
+  if (!entry.isFile()) { log('warn', 'reconcile.skip_bad_path', { path: relative }); return; }
+  try {
+    await unlink(path.join(dir, entry.name));
+    log('warn', 'reconcile.temp_removed', { path: relative });
+  } catch (e) {
+    log('warn', 'reconcile.temp_remove_failed', { path: relative, code: (e as NodeJS.ErrnoException).code });
+  }
+}
+
 /**
  * Every file under `root` whose relative path is acceptable; the rest are logged and skipped.
+ * With `folders`, a name at the top that is not listed is passed over in silence.
  * `clearTemps` removes the debris of a crash, so it is given only before this process writes.
  */
-async function walk(root: string, log: Log, clearTemps: boolean): Promise<string[]> {
+async function walk(root: string, log: Log, clearTemps: boolean, folders?: Folders): Promise<string[]> {
   const found: string[] = [];
   async function visit(abs: string, rel: string): Promise<void> {
     let entries;
@@ -96,17 +122,10 @@ async function walk(root: string, log: Log, clearTemps: boolean): Promise<string
     for (const entry of entries) {
       const relative = rel === '' ? entry.name : `${rel}/${entry.name}`;
       if (entry.name.startsWith(TEMP_PREFIX)) {
-        if (!clearTemps) continue;
-        // Only this process writes here, and it has not started yet, so a temp file is the debris of a crash.
-        if (!entry.isFile()) { log('warn', 'reconcile.skip_bad_path', { path: relative }); continue; }
-        try {
-          await unlink(path.join(abs, entry.name));
-          log('warn', 'reconcile.temp_removed', { path: relative });
-        } catch (e) {
-          log('warn', 'reconcile.temp_remove_failed', { path: relative, code: (e as NodeJS.ErrnoException).code });
-        }
+        if (clearTemps) await clearTemp(abs, entry, relative, log);
         continue;
       }
+      if (rel === '' && folders && !listedAtTop(folders, entry)) continue;
       try { checkPath(relative); } catch { log('warn', 'reconcile.skip_bad_path', { path: relative }); continue; }
       if (entry.isDirectory()) await visit(path.join(abs, entry.name), relative);
       else if (entry.isFile()) found.push(relative);
@@ -115,6 +134,26 @@ async function walk(root: string, log: Log, clearTemps: boolean): Promise<string
   }
   await visit(root, '');
   return found.sort();
+}
+
+/** `files` without those that cannot be read, which stay as the index has them: told as gone, a device would delete its copy. */
+function readableOf(root: string, files: readonly string[], log: Log): string[] {
+  // one that is not there has a name that is not text, which the listing gave in another spelling
+  const closed = files.filter((p) => unreadable(root, p) || !existsSync(path.join(root, p)));
+  if (closed.length) log('warn', 'reconcile.unreadable: files that cannot be read are left as they were last known', { paths: closed });
+  return files.filter((p) => !closed.includes(p));
+}
+
+/**
+ * The library's folder in the clone ('' for the clone's top), how /v1/state says what is
+ * served, that answer again as the scope the saved index is kept for, whether a path is on
+ * the list, and whether it may be touched (servedIn).
+ */
+function servedBy({ repo, folders, library, serves }: TreeOptions) {
+  const libraryName = folders ? '' : checkPath(library.replace(/\/+$/, ''));
+  const said = folders ? { library: '', folders: folders.names() } : { library: `${libraryName}/` };
+  const libraryDir = path.join(repo, ...libraryName.split('/'));
+  return { libraryDir, said, scope: { said: JSON.stringify(said), listed: folders !== undefined }, isListed: (p: string) => folders?.serves(p) ?? true, serves: serves ?? servedIn(libraryDir, folders) };
 }
 
 /** `\\?\D:\x` as `D:\x`, and `\\?\UNC\server\share` as `\\server\share`. Other paths are unchanged. */
@@ -136,8 +175,7 @@ export function parentsOfMade(first: string, dir: string, paths: path.PlatformPa
 
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
-  const libraryName = checkPath(options.library.replace(/\/+$/, ''));
-  const libraryDir = path.join(repo, ...libraryName.split('/'));
+  const { libraryDir, said, scope, isListed, serves } = servedBy(options);
   const git = createRepoGit(repo);
   const sync = options.syncDir ?? makeSyncDir(log);
   const readBytes = options.readFile ?? ((file: string) => readFile(file));
@@ -153,7 +191,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     log('info', 'library.created', { dir: libraryDir });
   }
 
-  const loaded = await loadState(stateDir, log);
+  /** Asked in the queue, just before the disk is touched: a pull can bring a link while a request waits. */
+  const refuseUnserved = (...paths: string[]) => {
+    const no = paths.find((p) => !serves(p));
+    if (no !== undefined) throw notServed(no);
+  };
+
+  const loaded = builtFor(await loadState(stateDir, log), scope, log);
   if (loaded === null) log('warn', 'state.fresh', { stateDir, note: 'seq restarts from 0: clients must resync when state.seq is below their own' });
   // A fresh or rebuilt index starts a new epoch: its seqs mean nothing to a client of the old one.
   const epoch = loaded?.epoch ?? randomUUID();
@@ -163,6 +207,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   const folds = new Map<string, string>();
   for (const [p, e] of index) if (e.version !== null) folds.set(p, foldKey(p));
 
+  const version = (p: string) => (isListed(p) ? index.get(p)?.version ?? null : null);
   function setEntry(p: string, version: string | null, at: number): void {
     index.set(p, { version, seq: at });
     if (version === null) folds.delete(p); else folds.set(p, foldKey(p));
@@ -192,14 +237,17 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (removed) await sync(stoppedAt);
   }
-  const persist = () => saveState(stateDir, { format: 1, epoch, seq, entries: Object.fromEntries(index) }, sync);
+  /** The library's files, without the marks and details of a page that is not served. */
+  const files = async (said: Log, clearTemps: boolean) => (await walk(libraryDir, said, clearTemps, options.folders)).filter((p) => pageOf(p) === null || serves(p));
+  const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope: scope.said }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
   {
-    const files = await walk(libraryDir, log, true);
-    const versions = await git.hashPaths(files.map(onDisk));
-    const present = new Set(files);
+    const found = await files(log, true);
+    const present = new Set(found);
+    const read = readableOf(libraryDir, found, log);
+    const versions = await git.hashPaths(read.map(onDisk));
     let changed = 0;
     // Vanished files first: a rename the server did not finish recording then replays as delete, then create.
     for (const [p, e] of [...index].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -208,14 +256,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       setEntry(p, null, seq);
       log('info', 'reconcile.vanished', { path: p, seq });
     }
-    files.forEach((p, i) => {
+    read.forEach((p, i) => {
       if (index.get(p)?.version === versions[i]) return;
       seq += 1; changed += 1;
       setEntry(p, versions[i], seq);
       log('info', 'reconcile.changed', { path: p, version: versions[i], seq });
     });
-    if (changed > 0 || loaded === null) await persist();
-    log('info', 'reconcile.done', { files: files.length, changed, seq });
+    // an index from before the scope was recorded gets it at once, so that the next start can tell a change
+    if (changed > 0 || loaded?.scope !== scope.said) await persist();
+    log('info', 'reconcile.done', { files: found.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }
 
@@ -294,6 +343,21 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     };
   }
 
+  /**
+   * Refuses to make `p` where it cannot stand beside what is there (conflict). With a list,
+   * also where the clone's top holds its first name in another spelling, which the list does
+   * not serve: on a disk that folds case the page would land in there. The start looks for
+   * such a name (checkTop), and a pull can bring one after it.
+   */
+  async function refuseClash(p: string, ignore?: string): Promise<void> {
+    const clash = conflict(p, ignore);
+    if (clash) throw clash;
+    if (!options.folders) return;
+    const top = p.split('/', 1)[0]!;
+    const real = await speller()(top);
+    if (real !== null && !isListed(real + p.slice(top.length))) throw new ApiError('case_clash', 409, `${p} is not written: the clone's top holds a name the server does not serve that differs from ${top} only by case`);
+  }
+
   /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
   async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
@@ -301,11 +365,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     for (const p of [...new Set(paths)].sort()) {
       try { wanted.push(checkPath(p)); } catch { log('warn', 'rescan.skip_bad_path', { path: p }); }
     }
+    // a page that is new here, or that a link has taken the place of, brings or takes what is kept for it
+    const kept = wanted.filter((p) => p.endsWith('.html') && (version(p) === null || !serves(p))).flatMap(keptFor);
+    const asked = new Set(wanted);
+    wanted.push(...kept.filter((p) => !asked.has(p)));
     // A name the disk now spells in another case is gone, or a case-only rename would leave both live.
     const spelt = speller();
     const present: string[] = [];
     for (const p of wanted) {
-      if (await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
+      if (serves(p) && await disk.stat(onDisk(p)).then((s) => s.isFile(), () => false) && await spelt(p) === p) present.push(p);
     }
     const versions = new Map(present.map((p, i) => [p, i]));
     const hashed = await git.hashPaths(present.map(onDisk));
@@ -329,11 +397,15 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     return changed;
   }
 
-  /** The bytes at `p`, or null when no file is there. */
-  const bytesAt = (p: string) => readBytes(onDisk(p)).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === 'ENOENT' || e.code === 'EISDIR') return null;
-    throw e;
-  });
+  /** The bytes at `p`, or null when no file is there. Asked first, since a read of a pipe never ends. */
+  const bytesAt = async (p: string): Promise<Buffer | null> => {
+    try {
+      return (await disk.stat(onDisk(p))).isFile() ? await readBytes(onDisk(p)) : null;
+    } catch (e) {
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return null;
+      throw e;
+    }
+  };
 
   /**
    * Raises what changed on disk at `paths` behind the tree's back, so the write that follows
@@ -343,12 +415,13 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
    */
   async function catchUp(paths: readonly string[], attempts?: number): Promise<void> {
     checkHold();
+    refuseUnserved(...paths);
     const spelt = speller();
     const changed: string[] = [];
     for (const p of paths) {
       const real = await spelt(p);
-      // A file under another spelling is raised under its own name, so a write to `p` clashes with it.
-      for (const q of new Set([p, real ?? p])) {
+      // A file under another spelling is raised under its own name, so a write to `p` clashes with it; one the list does not serve is not (refuseClash).
+      for (const q of new Set([p, real !== null && isListed(real) ? real : p])) {
         const bytes = q === real ? await whileLocked(() => bytesAt(q), attempts) : null;
         if ((bytes && await git.blobId(bytes)) !== (index.get(q)?.version ?? null)) changed.push(q);
       }
@@ -363,7 +436,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   const judgedAgain = (paths: readonly string[], refusal: (p: string, now: string | null) => ApiError): RenameOptions => {
     const judged = paths.map((p) => index.get(p)?.version ?? null);
     return {
-      rename: options.rename,
+      // the last look before the file is in place
+      rename: async (from, to) => { refuseUnserved(...paths); await (options.rename ?? rename)(from, to); },
       again: async () => {
         await catchUp(paths, 1);
         paths.forEach((p, i) => { const now = index.get(p)?.version ?? null; if (now !== judged[i]) throw refusal(p, now); });
@@ -375,8 +449,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     const start = performance.now();
     const found: string[] = [];
     // What it skips was logged at open; a warning every cycle would fill the log.
-    const files = await walk(libraryDir, (_level, msg, data) => log('debug', msg, data), false);
-    for (const p of files) {
+    const there = await files((_level, msg, data) => log('debug', msg, data), false);
+    for (const p of there) {
       try {
         const bytes = await bytesAt(p);
         if (bytes === null || await git.blobId(bytes) !== index.get(p)?.version) found.push(p);
@@ -384,18 +458,19 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         log('warn', 'differing.unread: the file is looked at again next time', { path: p, code: (e as NodeJS.ErrnoException).code });
       }
     }
-    const present = new Set(files);
+    const present = new Set(there);
     for (const [p, e] of index) if (e.version !== null && !present.has(p)) found.push(p);
-    log('info', 'differing.done', { files: files.length, differing: found.length, ms: Math.round(performance.now() - start) });
+    log('info', 'differing.done', { files: there.length, differing: found.length, ms: Math.round(performance.now() - start) });
     return found;
   }
 
   return {
     async state() {
-      return { epoch, seq, head: await git.head(), library: `${libraryName}/`, serverTime: new Date().toISOString(), ...options.stateExtra?.() };
+      return { epoch, seq, head: await git.head(), ...said, serverTime: new Date().toISOString(), ...options.stateExtra?.() };
     },
 
     currentSeq: () => seq,
+    scope,
 
     changes(since, limit) {
       const later = [...index].filter(([, e]) => e.seq > since)
@@ -424,6 +499,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         while (mustWait(p) && !insideHold()) await tail;
         checkHold();
+        refuseUnserved(p);
         const entry = index.get(p);
         if (entry?.version == null) {
           if (looked) throw notFound(p);
@@ -433,6 +509,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
           continue;
         }
         const bytes = await bytesAt(p);
+        // a link that took its place meanwhile may be what was read
+        refuseUnserved(p);
         if ((mustWait(p) && !insideHold()) || index.get(p)?.seq !== entry.seq) continue;
         // No write of the tree's touched the path, so other bytes are an outside change: raise it, in the queue, and read again.
         if (bytes === null || await git.blobId(bytes) !== entry.version) {
@@ -463,11 +541,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         } else {
           if (ifMatch !== undefined) throw stale(null);
           if (ifNoneMatch !== '*') throw needsPrecondition();
-          const clash = conflict(p);
-          if (clash) throw clash;
+          await refuseClash(p);
         }
         const file = onDisk(p);
         await mkdirDurable(path.dirname(file));
+        refuseUnserved(p);
         await writeFileDurable(file, bytes, sync, judgedAgain([p], (_, now) => stale(now)));
         const before = seq;
         seq += 1;
@@ -489,6 +567,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if (ifMatch === undefined) throw needsPrecondition();
         if (ifMatch !== entry.version) throw stale(entry.version);
         let unlinked = true;
+        refuseUnserved(p);
         try {
           await unlink(onDisk(p));
         } catch (e) {
@@ -523,8 +602,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if (ifMatch === undefined) throw needsPrecondition();
         if (ifMatch !== version) throw stale(version);
         if (target !== null) throw new ApiError('exists', 409, `${to} already exists`, { version: target });
-        const clash = conflict(to, from);
-        if (clash) throw clash;
+        await refuseClash(to, from);
         const caseOnly = foldKey(from) === foldKey(to);
         if (!caseOnly && await access(onDisk(to)).then(() => true, () => false)) {
           log('warn', 'move.untracked_target', { from, to });
@@ -569,16 +647,19 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       return (insideHold() ? run() : enqueue([], run)).finally(() => { exclusives -= 1; });
     },
 
-    version: (p) => index.get(p)?.version ?? null,
+    version,
 
     hash: (bytes) => git.blobId(bytes),
 
     rescan: (paths) => enqueue([], () => rescanNow(paths)),
 
     standing(writes) {
-      const all = [...writes];
+      const listed = [...writes].filter(([p]) => isListed(p));
       return enqueue([], async () => {
+        const all = listed.filter(([p]) => serves(p));
         await catchUp(all.map(([p]) => p));
+        // a link in a file's place is not what its writer left, and is told as gone
+        await rescanNow(listed.map(([p]) => p).filter((p) => !serves(p)));
         return all.filter(([p, version]) => (index.get(p)?.version ?? null) === version).map(([p]) => p);
       });
     },

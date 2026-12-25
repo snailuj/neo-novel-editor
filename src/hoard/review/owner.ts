@@ -56,11 +56,12 @@ function ownerOfNote(page: string, html: string, log: Log): Owner {
  * Who owns a page, named by its id (<tree>/<path>). Every page of an author's tree
  * (AUTHOR_TREES) is the author's. An ordinary HTML note's own properties decide. Any other page is the librarian's only if its sidecar says so; a sidecar that is missing
  * or does not read leaves it the author's, since the librarian must never write to a
- * page it cannot show is its own. An id that is not a safe page id is refused.
+ * page it cannot show is its own. An id that is not a safe page id is refused. A page
+ * `serves` leaves out is answered as one that is not there: the author's, and not read.
  */
-export async function ownerOf(library: string, page: string, log: Log = () => {}): Promise<Owner> {
+export async function ownerOf(library: string, page: string, log: Log = () => {}, serves?: (path: string) => boolean): Promise<Owner> {
   const ref = parseId(page);
-  if (AUTHOR_TREES.has(ref.tree)) return 'author';
+  if (AUTHOR_TREES.has(ref.tree) || serves?.(page) === false) return 'author';
   const html = await readFile(path.join(library, ref.tree, ...ref.path.split('/')), 'utf8').catch(() => '');
   if (isHtmlNote(html)) return ownerOfNote(page, html, log);
   const file = path.join(library, '.neo', 'pages', ref.tree, ...ref.path.split('/')) + '.json';

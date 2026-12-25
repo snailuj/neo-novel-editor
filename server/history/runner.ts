@@ -45,6 +45,8 @@ export interface GitRunOptions {
   maxBuffer?: number;
   /** Added to the environment git runs with. */
   env?: Record<string, string>;
+  /** Written to git's standard input: a list too long for a command line. */
+  input?: string;
 }
 
 export interface GitResult {
@@ -89,7 +91,7 @@ export function createGit(config: GitConfig): Git {
       const full = [...(config.prefix ?? []), ...fixed, ...args];
       const start = performance.now();
       return new Promise((resolve, reject) => {
-        execFile(binary, full, {
+        const child = execFile(binary, full, {
           cwd,
           env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...options.env },
           timeout: options.timeoutMs ?? 30_000,
@@ -111,6 +113,10 @@ export function createGit(config: GitConfig): Git {
             exitCode, signal: failure.signal ?? null, stderr, stdout, cause: err,
           }));
         });
+        if (options.input === undefined) return;
+        // git may exit before it has read it all; its exit code says why, so EPIPE is not the story
+        child.stdin?.on('error', () => {});
+        child.stdin?.end(options.input);
       });
     },
   };

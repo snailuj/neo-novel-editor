@@ -403,7 +403,10 @@ for (const [kind, { server, laptop, inFolder, before }] of Object.entries(UNSETT
     const pushed = head(h.remote, 'main');
     const status = await l.sync.runOnce();
     assert.equal(status.state, 'conflict', status.message);
-    assert.match(status.message, /the remote and the server both changed .*(a[-.\w]*\.html|README\.md|link).*; the server's version stays until the remote's is merged by hand/);
+    // A device is told only the number of files outside the library; the log names them.
+    assert.match(status.message, /the remote and the server both changed .*(a[-.\w]*\.html|1 file the server does not serve, named in its log|link).*; the server's version stays until the remote's is merged by hand/);
+    assert.doesNotMatch(status.message, /README/);
+    assert.match(String(l.lines.find((x) => x.msg === 'sync.conflict')?.message), /both changed .*(a[-.\w]*\.html|README\.md|link)/);
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
     assert.deepEqual([copies(h), markedFiles(h.repo), settledLines(l)], [[], [], []]);
     assert.equal(head(h.remote, 'main'), pushed);
