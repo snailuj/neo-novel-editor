@@ -1,6 +1,6 @@
 // One seeded random history of two devices, or three, and a server, checked at each settle point for
 // convergence and lost words. The same seed gives the same steps.
-import { randomStep, weightsWithout } from './lib/actions.ts';
+import { MIXED, randomStep, weightsWithout } from './lib/actions.ts';
 import type { KeptSplit } from './lib/clashes.ts';
 import { PATHS } from './lib/content.ts';
 import { limitReport, type LimitReport } from './lib/limits.ts';
@@ -104,6 +104,7 @@ export async function runHistory(seed: number, { stepTimeoutMs = 30_000, without
   const started = performance.now();
   const weights = weightsWithout(without);
   const run = await newRun(seed, worldOf(seed));
+  run.mixed = new Set(MIXED.filter((kind) => !without.includes(kind)));
   if (stretch?.ops) run.replay = { nth: stretch.nth, ops: stretch.ops };
   const { world, found } = run;
   let events: Events;

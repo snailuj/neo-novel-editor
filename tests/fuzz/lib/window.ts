@@ -22,7 +22,7 @@ type Pages = Map<string, string>;
 
 /** What ⌘Z puts back (app/undo.js captureStructure). `after` is the state the action itself left, until something is typed. */
 interface Put { chapters: string[]; notes: string[] }
-export interface Snap { label: 'split' | 'merge' | 'delete' | 'move'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act; /** For a redo: the chapters and the notes the undo had put back, which is all that this may take out. */ put?: Put }
+export interface Snap { label: 'split' | 'merge' | 'delete' | 'move' | 'throw'; order: string[]; pages: Pages; lists: Lists; after: { pages: Pages; lists: Lists } | null; act: Act | null; /** For a split taken back: that, as an act of its own on the chapter the split had made. */ turned?: Act; /** For a redo: the chapters and the notes the undo had put back, which is all that this may take out. */ put?: Put }
 
 export interface Win {
   run: Run; d: Device; book: string; store: SyncedStore; introduced: boolean;
@@ -663,6 +663,30 @@ export async function deleteToDarlings(w: Win, id: string): Promise<boolean> {
   return true;
 }
 
+/** An entry of Darlings goes from the list by the writer's hand, or comes `back` to it. */
+function accountForEntry(w: Win, entry: Entry, back: boolean): void {
+  const words = wordsIn(JSON.stringify(entry));
+  if (!words.length) return;
+  const onPages = new Set([...w.pages.values()].flatMap(wordsIn));
+  if (!back) for (const x of words) if (onPages.has(x)) w.run.besidePage.add(x);
+  note(w.run.ledger, sidePath(w.book, 'darlings'), back ? null : words.join(' '), back ? words.join(' ') : null, w.d.name, back);
+}
+/** The writer deletes an entry of Darlings forever (app/cards.js renderDarlings). False when the disk refused it: the next flush tries again. */
+export async function throwAway(w: Win, key: string): Promise<boolean> {
+  snapshot(w, 'throw');
+  const side = w.sides.darlings;
+  for (const e of side.now.filter((one) => keyOfEntry(one) === key)) accountForEntry(w, e, false);
+  side.now = side.now.filter((e) => keyOfEntry(e) !== key);
+  w.run.events.darlingsThrownAway += 1;
+  return writeSide(w, 'darlings');
+}
+/** An undo puts back in Darlings what was thrown away; a redo throws it away again. */
+function accountForThrow(w: Win, { label }: Snap, back: Entry[], taken: Set<string>): void {
+  if (label !== 'throw') return;
+  for (const e of back) accountForEntry(w, e, true);
+  for (const e of w.sides.darlings.now) if (taken.has(keyOfEntry(e))) accountForEntry(w, e, false);
+}
+
 /** The pages an undo puts back, and the ones whose later writing goes to Darlings (app/undo.js planTakeBack). */
 function putBack(w: Win, snap: Snap): { pages: Pages; displaced: string[] } {
   const pages = new Map(snap.pages);
@@ -843,6 +867,7 @@ async function turnBack(w: Win, again: boolean): Promise<Snap['label'] | null> {
   noteTurn(w, snap, forward, again);
   const by = takenBy(snap, again);
   accountForUndo(w, { order: snap.order, by }, pages, displaced, new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e)))))));
+  accountForThrow(w, snap, back, taken);
   forward.put = { chapters: snap.order, notes: undoNotes(w, snap.after!.lists, snap.lists, taken) };
   // one put back has its words from the step, whatever the look made of its file
   for (const id of snap.order) if (!before.order.includes(id)) w.unloaded.delete(id);

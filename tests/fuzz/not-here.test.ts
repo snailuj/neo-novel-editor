@@ -137,7 +137,7 @@ for (const how of ['look', 'open'] as const) for (const does of DOES) {
   });
 }
 /** The other routes: a free stretch and stepWindow act with no `acts`, and draw from what the window counts as loaded. */
-run1('late by open, the first thing the window does is to type in it: steps-free.ts:21 typable() may not offer it (app/editor.js:196)', async (run) => {
+run1('late by open, the first thing the window does is to type in it: steps-free.ts:22 typable() may not offer it (app/editor.js:196)', async (run) => {
   const { w, made } = await late(run, 'open');
   run.world.devices.A.link.wall = null;
   assert.ok(!w.meta.chapterOrder.filter((id) => !w.unloaded.has(id)).includes(made), 'typable() offers a late chapter to type in');

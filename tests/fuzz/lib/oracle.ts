@@ -136,6 +136,14 @@ export function settleLedger(ledger: Ledger, server: Files): void {
   }
 }
 
+/** Words that were taken out of a list while a page held them too: the ones a listed chapter still has, now that every device has seen every write, are owed there. */
+export function owedOnPages(ledger: Ledger, words: Set<string>, server: Files): void {
+  if (!words.size) return;
+  const inBooks = inListedChapters(tallyWords(server), server);
+  for (const word of words) if (ledger.removed.has(word) && inBooks.has(word)) note(ledger, ledger.written.get(word)!, null, word, '', true);
+  words.clear();
+}
+
 export interface Counts {
   written: number; removed: number;
   onPage: number; keptOnServer: number; keptOnDeviceOnly: number; lost: number;

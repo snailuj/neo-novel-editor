@@ -58,6 +58,7 @@ export const COPIED: Copied[] = [
   of('undo.js', 'structuralRedo', `${WINDOW} redo`, 'cf3d1c6b0a02'),
   of('footnotes.js', 'footnoteToDarlings', `${WINDOW} footnoteOut`, 'ffeffa23fbe5'),
   of('footnotes.js', 'insertPlaceholder', `${WINDOW} stick`, 'a98075dd66d3'),
+  of('cards.js', 'renderDarlings', `${WINDOW} throwAway`, 'e7b621f5403f'),
   of('cards.js', 'moveChapterCard', `${WINDOW} moveTo`, 'eb7456764411'),
   of('cards.js', 'mergeSidecar', `${SIDES} mergeSidecar`, 'e36ccee3dbc6'),
   of('cards.js', 'writeSidecar', `${SIDES} writeSide`, '3a14e0e041c8'),

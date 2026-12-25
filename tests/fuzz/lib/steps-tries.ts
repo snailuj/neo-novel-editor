@@ -57,7 +57,7 @@ const addNote: Adds = async (w) => {
   detail(w.run, `${w.d.name} sticks ${word} to ${lastOf(w)}`);
   return stick(w, lastOf(w), word);
 };
-const addDarling: Adds = async (w) => {
+export const addDarling: Adds = async (w) => {
   const id = lastOf(w);
   const page = w.pages.get(id)!;
   // a page with no paragraph goes whole

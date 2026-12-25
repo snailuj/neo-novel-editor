@@ -7,7 +7,7 @@ import { allAlike, cameBack, owedFaults, remoteMerged } from './gone.ts';
 import { settled, writtenAfter } from './limits.ts';
 import { classifyMarks, markViolations } from './marks.ts';
 import { awaited, looksForLate, stuckNotHere } from './not-here.ts';
-import { classify, divergences, hiddenWords, listFaults, settleLedger, type Files } from './oracle.ts';
+import { classify, divergences, hiddenWords, listFaults, owedOnPages, settleLedger, type Files } from './oracle.ts';
 import { say, type Run } from './run.ts';
 import { endStuck } from './steps-git.ts';
 import { thrownBack } from './thrown.ts';
@@ -63,6 +63,7 @@ async function check(run: Run): Promise<void> {
   for (const difference of divergences(server, Object.fromEntries(all.map((d) => [d.name, copyOf(d)])))) found.violations.push(`Diverged step ${step}: ${difference}`);
   const verdict = classify(run.ledger, server, aside, run.world.origin.files(), sentAlone(run));
   settleLedger(run.ledger, server);
+  owedOnPages(run.ledger, run.besidePage, server);
   Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) ?? run.twins.get(word) ?? null });
   wordViolations(found, step, verdict, proposedDeletions(server));
   hiddenViolations(found, step, hiddenWords(run.ledger, server, aside));

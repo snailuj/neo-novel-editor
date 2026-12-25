@@ -12,7 +12,8 @@ import { restWithBook, sharedBook, type BookId } from './steps-list.ts';
 import { typesAhead } from './steps-trouble.ts';
 import { acts, takesBack } from './steps-undo.ts';
 import { closes } from './window-leave.ts';
-import { addBlank, chaptersIn, footnoteOut, look, moveTo, pageOf, reopen, retitle, savePlace, sigOf, stick, typeIn, windowOn, type Win } from './window.ts';
+import { addBlank, chaptersIn, footnoteOut, look, moveTo, pageOf, reopen, retitle, savePlace, sigOf, stick, throwAway, typeIn, windowOn, type Win } from './window.ts';
+import { keyOfEntry } from './window-sides.ts';
 import { rng } from './rng.ts';
 import type { Device, Name } from './world.ts';
 
@@ -75,6 +76,11 @@ const WINDOW: Record<string, { weight: number; can(w: Win): boolean; do: Doing }
     const [stays, goes] = lastPart(w, id)!;
     detail(w.run, `${w.d.name} deletes the footnote ${wordsIn(goes).join()} of ${id}`);
     await footnoteOut(w, id, [stays, goes]);
+  } },
+  throw: { weight: 4, can: (w) => w.run.mixed.has('throw') && w.sides.darlings.now.length > 0, do: async (w) => {
+    const entry = w.run.rng.pick(w.sides.darlings.now);
+    detail(w.run, `${w.d.name} deletes ${wordsIn(JSON.stringify(entry)).join()} from Darlings forever`);
+    await throwAway(w, keyOfEntry(entry));
   } },
   close: { weight: 4, can: () => true, async do(w) { await closes(w); reopen(w.run, w.d, w.book); } },
 };

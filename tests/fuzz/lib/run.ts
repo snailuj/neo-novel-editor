@@ -71,11 +71,15 @@ export interface Run {
   aside: Aside;
   /** For each word that went to Darlings with its whole chapter: which one, and who sent it. */
   sent: Map<string, { p: string; by: string }>;
+  /** Words deleted from Darlings forever since the last settle, while a page held them too. */
+  besidePage: Set<string>;
   /** The entries thrown away from Darlings. */
   thrown: Thrown;
   /** What each free stretch so far did, and the one to be played with other things in it. */
   stretches: FreeOp[][];
   replay: { nth: number; ops: readonly FreeOp[] } | null;
+  /** The kinds of step whose doings come up inside other steps too: in a seeded history alone, as a script does only what it says. */
+  mixed: ReadonlySet<string>;
 }
 
 /** The world of a seeded history: one in four has a third device. */
@@ -88,7 +92,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), sent: new Map(), thrown: newThrown(), stretches: [], replay: null,
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), sent: new Map(), besidePage: new Set(), thrown: newThrown(), stretches: [], replay: null, mixed: new Set(),
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), stuck: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };
