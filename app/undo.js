@@ -297,6 +297,17 @@ async function structuralUndo(fromRedo) {
   await saveUndone(book.id, forward.chapterOrder);
 }
 
+// The darlings that go with an undo: those the file holds, or will once the write still on its
+// way (or refused, and waiting) lands, that `list` no longer has. Each one once, at its newest.
+function darlingsLeaving(bookId, list) {
+  const key = bookId + '/darlings';
+  const id = (d) => d.id || JSON.stringify(d);
+  const held = [...JSON.parse(sidecarBase[key] || '[]'), ...(sidecarPending[key] ? sidecarPending[key].data : [])];
+  const leaving = new Map(held.map((d) => [id(d), d]));
+  for (const d of list) leaving.delete(id(d));
+  return [...leaving.values()];
+}
+
 // What an undo owes the disk, once the page already shows it. `was`: the
 // chapter order it undid.
 const undoSaves = {}; // by book, the newest of them: it alone settles what Darlings ends with
@@ -311,7 +322,7 @@ async function saveUndone(bookId, was) {
   // Darlings goes first, holding what this undo sent there and still holding what it took
   // out: whichever way words move, they are in a file until the chapters are saved.
   // (a list that can't be written now is kept in Unsaved, stays queued and is tried again)
-  const leaving = JSON.parse(sidecarBase[bookId + '/darlings'] || '[]').filter((d) => !list.some((x) => x.id === d.id));
+  const leaving = darlingsLeaving(bookId, list);
   const listSaved = writeSidecar(bookId, 'darlings', leaving.length ? [...list, ...leaving] : list).catch(() => {});
   const notesSaved = writeSidecar(bookId, 'stickies', stickies).catch(() => {});
   // resurrect any chapter files the action may have deleted, all at once: one

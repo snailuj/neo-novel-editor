@@ -1219,8 +1219,9 @@ for (const c of [
 // its words are on disk and the page's are typed over the text from before them, so the next
 // save finds two texts and keeps both. The late saves of one chapter are one another's own.
 
-// in the main process: the next write of this chapter waits for release() before it is carried out
-const holdWrite = (fixture, chId) => fixture.app.evaluate(({ ipcMain }, chId) => {
+// in the main process: the next write of this chapter (after `skip` others) waits for release()
+// before it is carried out
+const holdWrite = (fixture, chId, skip = 0) => fixture.app.evaluate(({ ipcMain }, { chId, skip }) => {
   const original = ipcMain._invokeHandlers.get('chapter:write');
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -1228,10 +1229,10 @@ const holdWrite = (fixture, chId) => fixture.app.evaluate(({ ipcMain }, chId) =>
   globalThis.__held = 0;
   ipcMain.removeHandler('chapter:write');
   ipcMain.handle('chapter:write', async (...args) => {
-    if (args[2] === chId && !globalThis.__held++) await gate;
+    if (args[2] === chId && --skip < 0 && !globalThis.__held++) await gate;
     return original(...args);
   });
-}, chId);
+}, { chId, skip });
 
 for (const c of [
   { name: 'typed in before it lands, and saved after', saveFirst: false },
@@ -1310,4 +1311,36 @@ for (const spot of ['its spot', 'the end of its chapter']) {
       }));
     }
   }
+}
+
+// Rule: words a redo takes out of Darlings are in a file until their chapter is saved, also
+// when the undo's own write of Darlings, which put them there, has not landed yet.
+const zuluKept = async (fixture, bookId) =>
+  [...await darlingsOnDisk(fixture, bookId), ...await unsavedWords(fixture)].some((w) => w.includes(ZULU));
+const undoRefused = async (fixture, bookId) => {
+  await lock(fixture, 'darlings.json');
+  await fixture.page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => refused(fixture), 'the save really was refused').toBeGreaterThan(0);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+};
+for (const c of [
+  { name: 'is still unanswered', skip: 1 },
+  { name: 'was refused, and is refused again', undo: undoRefused },
+  { name: 'was refused, the file being free by then', undo: async (fixture, bookId) => { await undoRefused(fixture, bookId); await unlock(fixture); } },
+]) {
+  test(`an undo redone while its write of Darlings ${c.name} keeps the words in a file until their chapter has them`, withBook(async ({ fixture, page, bookId }) => {
+    await typedSinceMerge(fixture, bookId);
+    await c.undo?.(fixture, bookId);
+    await holdWrite(fixture, 'ch-one', c.skip); // skipped: the undo's own write of it
+    await page.evaluate((both) => { if (both) structuralUndo(); structuralRedo(); }, !c.undo);
+    await expect.poll(() => held(fixture), 'the chapter is not saved yet').toBe(1);
+    await page.waitForTimeout(500);
+    expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+    expect(await zuluKept(fixture, bookId)).toBe(true);
+    await unlock(fixture);
+    await release(fixture);
+    await flush(page);
+    await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
+    await expect.poll(() => zuluKept(fixture, bookId), 'and once it is, in no other').toBe(false);
+  }));
 }
