@@ -58,7 +58,7 @@ export async function composeThrough(editor: HtmlEditor, texts: readonly string[
     if (was === text) view.dispatch({ selection: { anchor: from + text.length }, userEvent: "select" });
     // the editor may have put it on the other side of a link's end
     const { head } = view.state.selection.main;
-    from = view.state.sliceDoc(head - text.length, head) === text ? head - text.length : head;
+    if (step || head !== from) from = view.state.sliceDoc(head - text.length, head) === text ? head - text.length : head;
     to = from + text.length;
     was = text;
   });
