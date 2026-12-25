@@ -6,7 +6,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
-import { editorAtCaret } from './cell-state.ts';
+import { editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { cellGuard, heldToCell } from './guard.ts';
@@ -113,6 +113,12 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
 
   const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldToCell(trs)) });
 
+  /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */
+  const formatted = (): EditorView | null => {
+    const at = editorAtCaret(view);
+    return at === view && view.state.field(placeField, false) ? null : at;
+  };
+
   /** Swapping what the editor is made of takes away a cell's own editor, and the focus with it. */
   const keepingFocus = (swap: () => void): void => {
     const focused = view.dom.contains(view.dom.ownerDocument.activeElement);
@@ -141,9 +147,15 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       readOnly = on;
       view.dispatch({ effects: locks.reconfigure(locked(on)) });
     },
-    // undo and redo are the note's, whatever has the caret
-    run: (command) => runCommand(command === "undo" || command === "redo" ? view : editorAtCaret(view), command),
-    active: () => activeCommands(editorAtCaret(view)),
+    run(command) {
+      // undo and redo are the note's, whatever has the caret
+      const at = command === "undo" || command === "redo" ? view : formatted();
+      return !!at && runCommand(at, command);
+    },
+    active() {
+      const at = formatted();
+      return at ? activeCommands(at) : new Set();
+    },
     focus: () => editorAtCaret(view).focus(),
     goTo(offset) {
       const runs = view.state.field(modelField, false)?.runs ?? [];

@@ -113,6 +113,28 @@ describe('a cell that holds blocks', () => {
     expect(inCell(editor).view.state.readOnly).toBe(false);
   });
 
+  it('has no format and no command to give: none changes the note, there or in the text above', () => {
+    // undo and redo are the note's, and have nothing to do yet
+    const names = ['bold', 'italic', 'strike', 'code', 'link', 'paragraph', 'heading1', 'heading2', 'heading3', 'bulletList', 'numberedList', 'taskList', 'quote', 'rule', 'undo', 'redo'] as const;
+    // a list, and the librarian's heading and page name
+    for (const [doc, row, col] of [[MIXED, 1, 1], [FILLED, 0, 1], [FILLED, 1, 0]] as const) {
+      for (const name of names) {
+        const editor = mount(doc.replace('Above.', '<b>Above.</b>'));
+        const before = editor.getDoc();
+        pressOn(tableCell(editor, row, col));
+        const caret = editor.view.state.selection.main.head;
+        expect([name, [...editor.active()], editor.run(name), editor.getDoc() === before, editor.view.state.selection.main.head]).toEqual([name, [], false, true, caret]);
+        editor.destroy();
+      }
+    }
+    // and in a cell that is typed into they work
+    const editor = mount(MIXED);
+    pressOn(tableCell(editor, 2, 1));
+    select(inCell(editor), 0, 4);
+    expect(editor.run('bold')).toBe(true);
+    expect([[...editor.active()], editor.getDoc()]).toEqual([['bold'], MIXED.replace('none', '<strong>none</strong>')]);
+  });
+
   it('opens its table as HTML with Enter', () => {
     const editor = mount(MIXED);
     pressOn(tableCell(editor, 1, 1));

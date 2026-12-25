@@ -144,6 +144,21 @@ describe('formats in a cell', () => {
     expect(made((e) => { all(e); paste(inCell(e), { text: 'https://tide.example/' }); })).toBe('<a href="https://tide.example/">05:10</a>');
   });
 
+  it('are undone apart from the letters typed just after them', () => {
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    select(inCell(editor), 0, 5);
+    const seen = [];
+    // nothing but edits, because a caret moved between two would part them too
+    for (const act of [() => editor.run('bold'), () => type(inCell(editor), 'cd')]) {
+      act();
+      seen.unshift(editor.getDoc());
+    }
+    expect(seen).toEqual(['<strong>cd</strong>', '<strong>05:10</strong>'].map((words) => NOTE.replace('05:10', words)));
+    const undone = seen.map((doc) => { expect(editor.getDoc()).toBe(doc); return editor.run('undo'); });
+    expect([undone, editor.getDoc()]).toEqual([[true, true], NOTE]);
+  });
+
   it('make no blocks: commands refuse, and pasted blocks come in as lines', () => {
     for (const command of ['heading1', 'bulletList', 'taskList', 'quote', 'rule', 'paragraph'] as const) {
       expect([command, made((e) => expect(e.run(command)).toBe(false))]).toEqual([command, '05:10']);
