@@ -1,6 +1,7 @@
 // Rule: the strip under a table offers what works in the caret's cell and turns off, with the
-// reason in words, what does not; whatever is pressed there, with a mouse, a finger or a key,
-// the caret is in a cell with the keyboard after it, and one press does one thing.
+// reason in words, what does not. One press does one thing, and the caret is in a cell after it.
+// A mouse or a finger leaves the keyboard in that cell, and a key leaves it on the button, so
+// that the same key again presses the same button again, or nothing where that button has gone.
 
 import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { undoDepth } from '@codemirror/commands';
@@ -27,12 +28,26 @@ const button = (editor: HtmlEditor, words: string) => {
   if (!found) throw new Error(`no button "${words}" in ${shown(editor).join(', ')}`);
   return found;
 };
+/** Presses a key on whatever has the keyboard, as a browser does: it clicks a button as Enter goes down, each time it repeats too, and as Space comes up. */
+function key(name: string, repeats = 0): void {
+  const send = (type: string, repeat = false) => {
+    const at = document.activeElement as HTMLElement;
+    const goes = at.dispatchEvent(new KeyboardEvent(type, { key: name, repeat, bubbles: true, cancelable: true }));
+    if (goes && at.tagName === 'BUTTON' && name === (type === 'keydown' ? 'Enter' : ' ')) at.click();
+  };
+  for (let i = 0; i <= repeats; i++) send('keydown', i > 0);
+  send('keyup');
+}
+const caretAt = (editor: HtmlEditor): string => {
+  const cell = cellWithCaret(editor)!;
+  return `${(cell.parentElement as HTMLTableRowElement).rowIndex},${cell.cellIndex}`;
+};
 const enter = (editor: HtmlEditor, row: number, col: number) => { pressOn(tableCell(editor, row, col)); };
 /** The caret's cell, which has the keyboard. */
 function where(editor: HtmlEditor): string {
   const cell = cellWithCaret(editor)!;
   expect(cell.contains(document.activeElement), 'the caret\'s cell has no keyboard').toBe(true);
-  return `${(cell.parentElement as HTMLTableRowElement).rowIndex},${cell.cellIndex}`;
+  return caretAt(editor);
 }
 /** Presses a button as a mouse or a finger does. */
 function click(el: HTMLElement, detail = 1): void {
@@ -114,16 +129,22 @@ describe('a press', () => {
   ];
   for (const [words, [row, col], after, at, line] of DOES) {
     it(`on ${words} from ${row},${col} does it and has the caret in a cell, by mouse and by key`, () => {
-      for (const how of ['mouse', 'key'] as const) {
+      for (const how of ['mouse', 'Enter', ' ']) {
         const editor = mount(NOTE);
         enter(editor, row, col);
         const b = button(editor, words);
-        if (how === 'key') b.focus();
-        if (how === 'key') b.click();
-        else click(b);
-        expect([how, editor.getDoc(), where(editor), said(editor)]).toEqual([how, after, at, line]);
+        if (how === 'mouse') click(b);
+        else {
+          b.focus();
+          key(how);
+          expect(document.activeElement === (b.hidden ? strip(editor) : b), `${how} takes the keyboard off its button`).toBe(true);
+        }
+        const added = how !== 'mouse' && !line ? `${words.slice(2)} added. Press Esc to type in it.` : line;
+        expect([how, editor.getDoc(), caretAt(editor), said(editor)]).toEqual([how, after, at, added]);
+        if (how !== 'mouse') key('Escape');
+        expect(where(editor)).toBe(at);
         type(inCell(editor), 'x');
-        // what was taken out is said until the writer goes on
+        // what was done is said until the writer goes on
         expect(said(editor)).toBe('');
         editor.run('undo');
         editor.run('undo');
@@ -148,27 +169,61 @@ describe('a press', () => {
     expect(line.getAttribute('role')).toBe('status');
   });
 
-  it('that is the tail of quick ones on Remove row does not take the table', () => {
+  it('that is the tail of quick ones is for no button, whatever has come in the place of the first', () => {
     const editor = mount(NOTE);
     enter(editor, 2, 0);
     click(button(editor, 'Remove row'), 1);
-    click(button(editor, 'Remove table'), 2);
-    expect(editor.getDoc()).toBe(note(HEAD, MON));
+    for (const words of ['Remove table', '+ Row', DOTS]) click(button(editor, words), 2);
+    expect([editor.getDoc(), shown(editor).includes('Edit HTML')]).toEqual([note(HEAD, MON), false]);
     click(button(editor, 'Remove table'), 1);
     expect(editor.getDoc()).toBe('<body>\n<p>Above.</p>\n<p></p>\n<p>Below.</p>\n</body>\n');
     expect(document.activeElement).toBe(editor.view.contentDOM);
   });
 
-  it('with a key that is held does one thing', () => {
-    const editor = mount(NOTE);
-    enter(editor, 2, 0);
-    const b = button(editor, '+ Row');
-    b.focus();
-    // the browser makes a click of Enter as it goes down
-    b.click();
-    for (let i = 0; i < 5; i++) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
-    expect([editor.getDoc(), where(editor)]).toEqual([note(HEAD, MON, TUE, BLANK), '3,0']);
-  });
+  for (const name of ['Enter', ' ']) {
+    const called = name === ' ' ? 'Space' : name;
+    it(`with ${called} held does one thing, and ${called} again presses the button again`, () => {
+      // from the last row, from the headings and where the new cell has another tag than the last
+      for (const [start, row, words, after] of [
+        [NOTE, 2, '+ Row', note(HEAD, MON, TUE, BLANK, BLANK)],
+        [NOTE, 0, '+ Row', note(HEAD, BLANK, BLANK, MON, TUE)],
+        [note(HEAD, MON, TUE, MON, TUE), 1, 'Remove row', note(HEAD, MON, TUE)],
+        [NOTE.replace('<td>Monday</td>', '<th>Monday</th>'), 1, 'Add a column before', NOTE.replace(/<tr><td>Monday<\/td>/, '<tr><th></th><th></th><th>Monday</th>').replace('<th>Day', '<th></th><th></th><th>Day').replace('<td>Tuesday', '<td></td><td></td><td>Tuesday')],
+      ] as const) {
+        const editor = mount(start);
+        enter(editor, row, 0);
+        if (words.startsWith('Add')) click(button(editor, DOTS));
+        const b = button(editor, words);
+        b.focus();
+        for (let i = 0; i < 2; i++) key(name, 5);
+        expect([words, editor.getDoc(), document.activeElement === b]).toEqual([words, after, true]);
+        editor.destroy();
+      }
+    });
+
+    it(`with ${called} does nothing more once its button has gone`, () => {
+      for (const [start, words, after] of [
+        [NOTE, 'Remove row', note(HEAD, TUE)],
+        [NOTE, 'Remove column', '<body>\n<p>Above.</p>\n<table>\n<tr><th>High</th></tr>\n<tr><td>05:10</td></tr>\n<tr><td>05:58</td></tr>\n</table>\n<p>Below.</p>\n</body>\n'],
+        [note(HEAD, MON), 'Remove table', '<body>\n<p>Above.</p>\n<p></p>\n<p>Below.</p>\n</body>\n'],
+        [NOTE, 'Edit HTML', NOTE],
+      ] as const) {
+        const editor = mount(start);
+        enter(editor, 1, 0);
+        if (words === 'Edit HTML') click(button(editor, DOTS));
+        button(editor, words).focus();
+        for (let i = 0; i < 4; i++) key(name);
+        expect([words, editor.getDoc()]).toEqual([words, after]);
+        // and Esc has the caret in the cell, where there is one
+        if (editor.view.dom.contains(document.querySelector('.hne-table-strip'))) {
+          expect(document.activeElement!.getAttribute('role')).toBe('toolbar');
+          key('Escape');
+          expect(where(editor)).toBe('1,0');
+        }
+        editor.destroy();
+      }
+    });
+  }
 
   it('leaves a word that is being composed in its own cell', () => {
     const editor = mount(NOTE);
@@ -194,11 +249,13 @@ describe('the strip, for a keyboard', () => {
     expect(buttons(editor).every((b) => b.tagName === 'BUTTON' && (b.getAttribute('aria-label') ?? b.textContent)!.length > 5)).toBe(true);
   });
 
-  it('gives the keyboard back to the cell when the button that had it goes', () => {
+  it('keeps the keyboard when the button that had it goes, for no other button to be pressed, and Esc gives it back', () => {
     const editor = mount(note(HEAD, MON, TUE));
     enter(editor, 1, 0);
     button(editor, 'Remove row').focus();
     editor.update(note(HEAD, MON));
-    expect([shown(editor)[2], where(editor)]).toEqual(['Remove table', '1,0']);
+    expect([shown(editor)[2], document.activeElement === strip(editor)]).toEqual(['Remove table', true]);
+    key('Escape');
+    expect(where(editor)).toBe('1,0');
   });
 });

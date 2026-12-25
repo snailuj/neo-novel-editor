@@ -12,6 +12,7 @@ import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
+import { dropRest } from './press.ts';
 import { offers, reshaped, type Act } from './shape.ts';
 import { inSource, modelField, rawChanges, reshape, trusted } from './state.ts';
 import { cellsOf, inTheWay, tableBox } from './table-widget.ts';
@@ -139,8 +140,12 @@ const inPlace = (move: (note: EditorView, place: Place) => boolean): Move => (no
 
 const GONE: Partial<Record<Act, string>> = { "remove-row": "Row removed.", "remove-column": "Column removed.", "remove-table": "Table removed." };
 
-/** Puts in or takes out a row or column by the caret's cell, or takes out the table, as one step of its own. False where that cannot be. The caret goes to a column of a new row. */
-export function alter(note: EditorView, act: Act, col = 0): boolean {
+/**
+ * Puts in or takes out a row or column by the caret's cell, or takes out the table, as one step of
+ * its own. False where that cannot be. The caret goes to a column of a new row. The keyboard goes
+ * with it, but not from a button that a key pressed: there the same key can press it again.
+ */
+export function alter(note: EditorView, act: Act, col = 0, byKey = false): boolean {
   const { state } = note;
   const place = state.field(placeField, false);
   if (!place || !offers(place.grid, place.cell, act) || inTheWay(place, act)) return false;
@@ -148,15 +153,15 @@ export function alter(note: EditorView, act: Act, col = 0): boolean {
   const { changes: edits, to, into } = reshaped(state.sliceDoc(table.from, table.to), grid, cell, act, col);
   const changes = state.changes(edits.map((c) => ({ ...c, from: table.from + c.from, to: table.from + c.to })));
   const anchor = to ? changes.mapPos(spotIn(note, table, to, "end"), -1) : changes.mapPos(table.from + into!.change.from, -1) + into!.at;
-  const said = GONE[act] ?? "";
+  const said = GONE[act] ?? (byKey ? `${act.startsWith("row") ? "Row" : "Column"} added. Press Esc to type in it.` : "");
   const tr = state.update({
     changes,
     selection: { anchor },
     // with the table goes the line under it that would say so
-    effects: [reshape.of(said), act === "remove-table" ? EditorView.announce.of(said) : enterCell.of(null)],
+    effects: [reshape.of(said), ...(act === "remove-table" ? [EditorView.announce.of(said)] : byKey ? [] : [enterCell.of(null)])],
     annotations: [trusted.of(true), isolateHistory.of("full")],
-    scrollIntoView: true,
-    userEvent: said ? "delete.table" : "input.table",
+    scrollIntoView: !byKey,
+    userEvent: act in GONE ? "delete.table" : "input.table",
   });
   // said again, the caret's place is what the history has a redo go to
   note.dispatch([tr, tr.state.update({ selection: tr.newSelection })]);
@@ -203,7 +208,7 @@ function pastEnd(note: EditorView, place: Place, col: number): boolean {
     alter(note, "remove-row");
     leave(note, note.state.field(placeField)!.table, 1);
   } else if (!alter(note, "row-below", col)) return false;
-  dropRepeats(note);
+  dropRest(note);
   return true;
 }
 
@@ -334,23 +339,12 @@ function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
   };
 }
 
-/** Keeps a key that goes on being held from doing more, until it is let go or another is pressed. */
-export function dropRepeats({ dom }: EditorView): void {
-  const held = (event: KeyboardEvent): void => {
-    if (event.type === "keydown" && event.repeat) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    } else for (const type of ["keydown", "keyup"] as const) dom.removeEventListener(type, held, true);
-  };
-  for (const type of ["keydown", "keyup"] as const) dom.addEventListener(type, held, true);
-}
-
 const eraseBeside = (way: Way): Move => (note) => {
   const spec = erasedBeside(note.state, way);
   if (!spec) return false;
   note.dispatch(spec);
   // held to clear the line, it would go on to clear the cell
-  dropRepeats(note);
+  dropRest(note);
   return true;
 };
 

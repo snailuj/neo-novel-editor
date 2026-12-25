@@ -9,13 +9,14 @@ import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import type { Elem, Range } from './model.ts';
+import { dropRest } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField } from './state.ts';
 import { showSource } from './widgets.ts';
 
 /** The cell with the caret in it, by the box of its table, and the way into its editor. */
-export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act): void }>();
+export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act, byKey: boolean): void }>();
 
 const isCell = (node: Element): node is HTMLElement => node.tagName === "TD" || node.tagName === "TH";
 
@@ -54,21 +55,26 @@ const ACTS: readonly [Act, string, string?][] = [
   ["column-before", "Add a column before"],
 ];
 
+/** A key pressed again within this many milliseconds, when its first press has taken the strip away, was meant for the button and not for the text. */
+const AGAIN = 500;
+
 /** What is in the way of an act at the caret's cell, or null. */
 export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled" | null => (filled ? "filled" : barred(grid, cell, act));
 
 /** Whether a button is out of sight, also where it waits behind the "..." for want of room (theme.ts). */
 const unseen = (el: HTMLElement): boolean => !!el.hidden || el.ownerDocument.defaultView!.getComputedStyle(el).display === "none";
 
-/** Shows the buttons with a use in the caret's cell, or none where this table does not have it, and turns off those that cannot work there. Gives the reasons. */
+/** Shows the buttons with a use in the caret's cell, or none where this table does not have it, and turns off those that cannot work there. Gives the reasons. The keyboard of one that goes stays with the strip, where Enter presses nothing. */
 export function showActs(box: HTMLElement, place: Place | null): string[] {
   const open = box.querySelector(".hne-table-more")!.getAttribute("aria-expanded") === "true";
   return [...new Set([...box.querySelectorAll<HTMLElement>(".hne-table-act")].map((el, i) => {
     const [act] = ACTS[i]!;
     const bar = place && inTheWay(place, act);
+    // a browser can take the keyboard off as it hides one
+    const held = el === el.ownerDocument.activeElement;
     el.hidden = !place || !offers(place.grid, place.cell, act) || (i > 4 && !open);
     el.setAttribute("aria-disabled", String(!!bar));
-    if (el === el.ownerDocument.activeElement && unseen(el)) el.blur();
+    if (held && unseen(el)) place ? el.parentElement!.focus() : el.blur();
     return bar && !unseen(el) ? BARRED[bar] : "";
   }))];
 }
@@ -82,7 +88,7 @@ export function openMore(box: HTMLElement, open: boolean): void {
 /** From the strip back to the caret's cell, or to the text while no cell has it. */
 export function leaveStrip(view: EditorView, box: HTMLElement): void {
   openMore(box, false);
-  view.dispatch({ effects: enterCell.of(null) });
+  view.dispatch({ effects: enterCell.of(null), scrollIntoView: true });
 }
 
 /** What the strip says of the caret's cell, read out when it changes, and again when it is news. */
@@ -121,19 +127,18 @@ export class TableWidget extends WidgetType {
     strip.className = "hne-table-strip";
     strip.setAttribute("role", "toolbar");
     strip.setAttribute("aria-label", "This table");
+    strip.tabIndex = -1;
     const more = button(document, "hne-table-more", "\u22ef");
     more.setAttribute("aria-label", "More for this table");
     more.addEventListener("click", () => {
       openMore(box, more.getAttribute("aria-expanded") !== "true");
       // what it holds goes by the caret's cell (cells.ts)
       view.dispatch({});
-      strip.scrollIntoView({ block: "nearest" });
     });
     const acts = ACTS.map(([act, words, name]) => {
       const el = button(document, "hne-table-act", words);
       if (name) el.setAttribute("aria-label", name);
-      // the last of some quick presses on the button that was in its place is not for the table
-      el.addEventListener("click", ({ detail }) => { if (act !== "remove-table" || detail < 2) seated.get(box)?.act(act); });
+      el.addEventListener("click", ({ detail }) => seated.get(box)?.act(act, detail === 0));
       return el;
     });
     const edit = button(document, "hne-block-edit", "Edit HTML");
@@ -147,6 +152,11 @@ export class TableWidget extends WidgetType {
     strip.append(...acts.slice(0, 5), more, ...acts.slice(5), edit, line);
     // the caret stays in its cell while these are pressed
     strip.addEventListener("mousedown", (event) => event.preventDefault());
+    strip.addEventListener("click", ({ detail, target }) => {
+      dropRest(view, strip.isConnected ? 0 : AGAIN);
+      // a click by a key has no count
+      if (detail === 0 || target === more) strip.scrollIntoView({ block: "nearest" });
+    });
     strip.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -186,8 +196,9 @@ export class TableWidget extends WidgetType {
     // rows can move without the frame telling, and the caret's cell with them
     const stayed = !held || place?.grid !== this.grid || cellsOf(box)[place.cell.index] === held;
     if (stayed && frameOf(this.source, this.grid) === frameOf(was.source, was.grid)) this.redraw(box, view, was, held);
-    else if (held) return this.redrawAround(box, view, held, place);
-    else box.querySelector("table")!.replaceWith(this.table(view));
+    else if (held && place?.grid !== this.grid) return false;
+    // the strip stays, and with it the button that a key has pressed
+    else if (!held || !this.redrawAround(box, view, held, place!.cell)) box.querySelector("table")!.replaceWith(this.table(view));
     this.markLocks(box);
     return true;
   }
@@ -200,10 +211,9 @@ export class TableWidget extends WidgetType {
     }
   }
 
-  /** Draws every row and cell afresh around the one being typed into, which never leaves the page. */
-  private redrawAround(box: HTMLElement, view: EditorView, held: HTMLElement, place: Place | null): boolean {
-    if (place?.grid !== this.grid) return false;
-    const fresh = cellsIn(this.table(view))[place.cell.index]!;
+  /** Draws every row and cell afresh around the one being typed into, which never leaves the page, or not where the caret's cell has another tag now. */
+  private redrawAround(box: HTMLElement, view: EditorView, held: HTMLElement, { index }: Cell): boolean {
+    const fresh = cellsIn(this.table(view))[index]!;
     if (fresh.tagName !== held.tagName) return false;
     graft(held, fresh, box.querySelector("table")!);
     return true;
