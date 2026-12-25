@@ -84,3 +84,46 @@ export function faulty(t: Cleanup, url: string, { now, remote }: { now?: () => n
   };
   return d;
 }
+
+/** The folders whose paths are found whatever their case, and the file calls as they are without that. */
+const folding = new Set<string>();
+let patched = false;
+const real = { ...fs };
+
+/** Where `file` really is, in a folder that ignores case; `last`: its own name as well as its folders'. */
+function spelt(file: unknown, last = true): unknown {
+  const root = typeof file === 'string' ? [...folding].find((r) => file.startsWith(r + path.sep)) : undefined;
+  if (root === undefined) return file;
+  const parts = (file as string).slice(root.length + 1).split(path.sep);
+  let at = root;
+  for (const [i, part] of parts.entries()) {
+    let name = part;
+    if (last || i < parts.length - 1) {
+      try { const names = real.readdirSync(at); if (!names.includes(part)) name = names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part; } catch { /* no such folder */ }
+    }
+    at = path.join(at, name);
+  }
+  return at;
+}
+
+/**
+ * Has every path under `root` found whatever its case, as Windows and a Mac find it. A listing shows the
+ * case a name was made in, and a rename leaves a file under the name given. To be called before the copy there is first used.
+ */
+export function foldCase(t: Cleanup, root: string): void {
+  if (!patched) {
+    patched = true;
+    const calls = fs as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const name of ['statSync', 'existsSync', 'readFileSync', 'writeFileSync', 'openSync', 'readdirSync', 'mkdirSync', 'rmSync', 'rmdirSync'] as const) {
+      const plain = real[name] as (...a: unknown[]) => unknown;
+      calls[name] = (file, ...rest) => plain(spelt(file), ...rest);
+    }
+    calls.renameSync = (from, to) => {
+      const [source, old, dest] = [spelt(from), spelt(to), spelt(to, false)] as string[];
+      if (source !== old && old !== dest && real.existsSync(old)) real.rmSync(old);
+      real.renameSync(source, dest);
+    };
+  }
+  folding.add(root);
+  t.after(() => { folding.delete(root); });
+}
