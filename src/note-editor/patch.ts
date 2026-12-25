@@ -41,7 +41,8 @@ const lines = (text: string): string[] => text.split(/(?<=\n)/);
 export function differences(was: string, now: string): Change[] {
   const whole = difference(was, now);
   if (!whole) return [];
-  const start = was.lastIndexOf("\n", whole.from - 1) + 1;
+  // asked to look from before the start, lastIndexOf looks at the first letter
+  const start = whole.from && was.lastIndexOf("\n", whole.from - 1) + 1;
   const tail = was.length - (was.indexOf("\n", whole.to) + 1 || was.length);
   const [a, b] = [lines(was.slice(start, was.length - tail)), lines(now.slice(start, now.length - tail))];
   if (a.length * b.length > MOST) return [whole];

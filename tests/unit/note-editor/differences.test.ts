@@ -15,15 +15,26 @@ describe('where two texts differ', () => {
   it('makes the second text of the first, whatever they are', () => {
     let seed = 7;
     const next = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-    const text = () => Array.from({ length: next(12) }, () => "abc"[next(3)]! + (next(3) ? "\n" : "")).join("");
+    // few different lines, so that they repeat, and breaks at either end, doubled and with a "\r"
+    const PIECES = ["a", "b", "c", "\n", "\n", "\n\n", "\r\n", "a\n", "b\r\n"];
+    const pieces = () => Array.from({ length: next(12) }, () => PIECES[next(PIECES.length)]!);
+    /** The same text again but for a piece or two. */
+    const edited = (was: string[]) => was.flatMap((p) => (next(5) ? [p] : [[], [p, p], [PIECES[next(PIECES.length)]!]][next(3)]!));
     let several = 0;
-    for (let i = 0; i < 2000; i++) {
-      const [was, now] = [text(), text()];
+    const seen = { "from an empty text": 0, "to an empty text": 0, "a first line break changed": 0, "a last line break changed": 0 };
+    for (let i = 0; i < 4000; i++) {
+      const first = pieces();
+      const [was, now] = [first.join(""), (i % 2 ? edited(first) : pieces()).join("")];
+      if (!was && now) seen["from an empty text"]++;
+      if (was && !now) seen["to an empty text"]++;
+      if (was.startsWith("\n") && !now.startsWith("\n")) seen["a first line break changed"]++;
+      if (was.endsWith("\n") && !now.endsWith("\n")) seen["a last line break changed"]++;
       const changes = differences(was, now);
       expect([was, now, applyChanges(was, changes)]).toEqual([was, now, now]);
       if (changes.length > 1) several++;
     }
     expect(several).toBeGreaterThan(200);
+    for (const [what, times] of Object.entries(seen)) expect([what, times > 20]).toEqual([what, true]);
   });
 
   it('takes two long texts with nothing in common as one change, and soon', () => {
