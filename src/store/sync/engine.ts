@@ -226,6 +226,8 @@ export interface SyncOptions {
 // ctime as well as mtime: an edit can keep the size and set the modified time back, but
 // changing the bytes or the times always moves the change time
 const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
+/** Whether the disk says there is no such file, or can have none of that name. Any other failure is of the moment: Windows refuses to show a file while another program has it. */
+const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL'].includes((err as NodeJS.ErrnoException).code ?? '');
 
 export function createSync({ root, log, remote: initialRemote = null, saveDelayMs = 2000, nudgeDelayMs = 1000, platform = process.platform, now = Date.now }: SyncOptions): Sync {
   const dir = path.join(root, SYNC_DIR);
@@ -434,31 +436,35 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- scanning: journal every file whose bytes the index does not know
+  /** `p` cannot be looked at or read now (locked, busy, or gone since the look): left as the index knows it, so the next scan looks again. */
+  function notNow(p: string, err: unknown): false {
+    trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
+    return false;
+  }
+  /** Journals the delete of a file that a read did not find; false when it is there, or may be. */
+  const wentAway = (p: string, err: unknown): boolean => isGone(err) && checkOne(p);
+
+  function noteDelete(p: string, known: FileState | undefined, after?: string): void {
+    if (!known || known.hash === null) return;
+    // after a crash that lost the index, the delete may be in the journal already, with what it waits for
+    if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after);
+    known.hash = null;
+    known.stamp = '';
+    trace('sync journal', `delete ${p}`);
+    dirty();
+  }
+
   /** Journals `p`, which travels, if its bytes changed; false when the file is there but could not be read. `after` goes on a delete's entry. */
   function checkOne(p: string, after?: string): boolean {
     const file = localPath(root, p);
     let st: fs.BigIntStats | undefined;
-    try { st = fs.statSync(file, { bigint: true }); } catch { /* gone */ }
+    try { st = fs.statSync(file, { bigint: true }); } catch (err) { if (!isGone(err)) return notNow(p, err); }
     const known = files[p];
-    if (!st || !st.isFile()) {
-      if (known && known.hash !== null) {
-        // after a crash that lost the index, the delete may be in the journal already, with what it waits for
-        if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after);
-        known.hash = null;
-        known.stamp = '';
-        trace('sync journal', `delete ${p}`);
-        dirty();
-      }
-      return true;
-    }
+    if (!st || !st.isFile()) { noteDelete(p, known, after); return true; }
     const stamp = stampOf(st);
     if (known && known.hash !== null && known.stamp === stamp) return true;
     let bytes: Buffer;
-    try { bytes = fs.readFileSync(file); } catch (err) {
-      // not readable now (locked, busy, or gone since the stat): left as the index knows it, so the next scan looks again
-      trace('sync scan', `could not read ${p}, looking again on the next scan: ${(err as Error).message}`);
-      return false;
-    }
+    try { bytes = fs.readFileSync(file); } catch (err) { return notNow(p, err); }
     const hash = blobId(bytes);
     if (known && known.hash === hash) { known.stamp = stamp; dirty(); return true; }
     // a chapter written again after its file went (its page was still open): someone wants it
@@ -738,8 +744,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   /** Copies the local bytes aside, under .neo-sync/clashes/<time>/<path>; the kept path, if there were bytes. */
   function keepLocal(p: string, at: string): string | undefined {
-    const file = localPath(root, p);
-    return fs.existsSync(file) ? keepBytes(p, at, fs.readFileSync(file)) : undefined;
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) { if (isGone(err)) return undefined; throw err; } // one that may be there is not written over
+    return keepBytes(p, at, bytes);
   }
   function keepBytes(p: string, at: string, bytes: Uint8Array): string {
     const place = (n: number) => path.join(dir, 'clashes', at.replace(/[:.]/g, '-') + (n ? `-${n}` : ''), ...p.split('/'));
@@ -1111,7 +1118,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
       let bytes: Buffer;
       try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) {
-        if (!fs.existsSync(localPath(root, p))) { checkOne(p); return 'again'; } // gone since its scan: journal the delete and look again
+        if (wentAway(p, err)) return 'again'; // since its scan
         // there but not readable now (locked, a sharing violation): the next push tries again
         log('sync push', `could not read ${p}, trying it again later: ${(err as Error).message}`);
         unsent.miss(p);
