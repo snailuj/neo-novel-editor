@@ -105,8 +105,8 @@ const IDS_MAX = 10_000;
 
 interface QueuedOp { id: number; key: string; channel: string; payload: unknown; local: unknown; touched: Touched[]; ahead?: (Ahead & { went?: true })[]; at: string }
 /** A librarian edit that goes up inside its page's file. */
-interface Credit { credit: string; page: string; before: string; after: string; at: number; /** its place among the ops */ n: number }
-type Line = QueuedOp | Credit | { credited: string } | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
+interface Credit { credit: string; page: string; before: string; after: string; at: number; /** its place among the ops */ n: number; /** the server knows of it; it stays here until the page is there */ told?: true }
+type Line = QueuedOp | Credit | { told: string } | { credited: string } | { done: number } | { sent: number; result: unknown; refused?: string } | { ids: Record<string, string>; at: number }
   | { putOff: number; at: number } | { went: number; path: string } | { left: number; touched: Touched[] };
 type Queued = QueuedOp & { sent?: { result: unknown; refused?: string }; putOffs?: number; firstPutOff?: number };
 
@@ -187,6 +187,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       try { line = JSON.parse(raw); } catch { log('sync ops', 'dropped an unreadable line of ops.jsonl'); continue; }
       if ('channel' in line) { queue.push(line); next = Math.max(next, line.id + 1); }
       else if ('credit' in line) { credits.push(line); next = Math.max(next, line.n + 1); }
+      else if ('told' in line) credits = credits.map((c) => (c.credit === line.told ? { ...c, told: true } : c));
       else if ('credited' in line) credits = credits.filter((c) => c.credit !== line.credited);
       else if ('done' in line) queue = queue.filter((op) => op.id !== line.done);
       else if ('sent' in line) { const op = queue.find((o) => o.id === line.sent); if (op) op.sent = { result: line.result, refused: line.refused }; }
@@ -255,8 +256,17 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       append({ left: op.id, touched: op.touched });
     }
     // in the order they were made: an op can be refused, or let go, after a later edit went into the file
-    const told = credits.filter((x) => x.page === p).sort((a, b) => a.n - b.n);
-    if (!told.length) return;
+    const made = credits.filter((x) => x.page === p).sort((a, b) => a.n - b.n);
+    if (!made.length) return;
+    const outcome = (taken: boolean) => {
+      for (const c of made) {
+        // the writer's words that the librarian replaced before they were sent are in no other copy
+        if (!taken && holdsMore(p, Buffer.from(c.before), Buffer.from(c.after))) sync.keepAside(p, 'as it was before a librarian edit', c.before);
+        append({ credited: c.credit });
+      }
+      credits = credits.filter((x) => !made.some((c) => c.credit === x.credit));
+      if (!credits.length && !load().length) compact();
+    };
     // The page goes aside here, with the edits in it. Told of them, the server would look for them in what others wrote.
     let version: string | null = null;
     try { version = (await r.get(p))?.version ?? null; unanswered.delete(p); } catch (err) {
@@ -264,16 +274,12 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       trace(`${p}: ${(err as Error).message}`);
     }
     if (!takes(version)) {
-      trace(`${p} changed on the server, so it is not told of ${told.length} librarian edit(s) made here`);
-      for (const c of told) {
-        // the writer's words that the librarian replaced before they were sent are in no other copy
-        if (holdsMore(p, Buffer.from(c.before), Buffer.from(c.after))) sync.keepAside(p, 'as it was before a librarian edit', c.before);
-        append({ credited: c.credit });
-      }
-      credits = credits.filter((c) => !told.includes(c));
+      trace(`${p} changed on the server, so it is not told of ${made.length} librarian edit(s) made here`);
+      outcome(false);
       return;
     }
-    for (const c of told) {
+    for (const c of made) {
+      if (c.told) continue;
       let why: string | null = null;
       try {
         const out = await r.op('git.credit', { page: c.page, before: c.before, after: c.after }, c.credit);
@@ -288,10 +294,10 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       }
       unanswered.delete(c.credit);
       if (why !== null) log('sync ops', `the librarian's edit of ${p} at ${new Date(c.at).toISOString()} is credited to the writer: ${why}`);
-      append({ credited: c.credit });
-      credits = credits.filter((x) => x !== c);
-      if (!credits.length && !load().length) compact();
+      append({ told: c.credit });
+      credits = credits.map((x) => (x.credit === c.credit ? { ...x, told: true } : x));
     }
+    return outcome;
   });
 
   /** Sends the op if it is not done on the server yet; false when the server does not serve it, so there is nothing to bring down. */

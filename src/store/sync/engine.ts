@@ -176,8 +176,9 @@ export interface Sync {
   /**
    * Runs before each send of a file's bytes, with its path; a SyncOffline from it leaves the file for a later send.
    * `takes`: would the server, whose copy has this version (null: none), take the file?
+   * What it answers is told whether the server took the file. It hears nothing while that is open.
    */
-  setBeforePut(fn: ((r: Remote, path: string, takes: (version: string | null) => boolean) => Promise<void>) | null): void;
+  setBeforePut(fn: ((r: Remote, path: string, takes: (version: string | null) => boolean) => Promise<((taken: boolean) => void) | void>) | null): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -1078,9 +1079,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const p = job.path;
     if (job.op === 'put') {
       // or a save sent before, its answer lost, that did land
-      await beforePut?.(r, p, (version) => [null, job.base, job.over, blobId(job.bytes)].includes(version));
+      const outcome = await beforePut?.(r, p, (version) => [null, job.base, job.over, blobId(job.bytes)].includes(version));
       const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await put(r, job);
-      if (out.ok) await saved(r, job, out);
+      if (out.ok) { await saved(r, job, out); outcome?.(true); }
       else {
         // `permanent` throws for an answer that is not final, and the save stays open
         const stale = out.code === 'stale' || out.code === 'key_reused' || !permanent(out);
@@ -1095,6 +1096,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             files[p].version = got.version; files[p].seq = got.seq; dirty();
             return true;
           }
+          if (got || !stale) outcome?.(false);
           if ((got || out.code === 'case_clash') && job.base === null && besideIt(p, got)) return false;
           if (!stale && held.has(p)) { asideAhead(p, job.bytes, { kind: 'refused', code: `${out.status} ${out.code}` }); return false; }
           if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
