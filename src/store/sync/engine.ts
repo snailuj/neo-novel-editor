@@ -6,6 +6,7 @@ import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeDarlings, mergeList, withChapters } from './lists.ts';
+import { holdsMore } from './words.ts';
 import { isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
 
@@ -49,7 +50,7 @@ interface SyncState { format: 1; epoch: string | null; seq: number; files: Recor
 }
 
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
-const STOP_AFTER = 3;
+export const STOP_AFTER = 3;
 /** A save that failed this often in a row gives way to newer text of its file. */
 const GIVE_UP_AFTER = 3;
 
@@ -75,11 +76,23 @@ export interface Clash {
   kept?: string;
 }
 
+/**
+ * A path that changed while a local op ran, and the journal entry of that change. `moved`: the
+ * server's version of it came in between the op's first send and its run here, so it may hold
+ * the op's result already. `aside`: its bytes were kept under clashes/ by a release not finished yet.
+ */
+export interface Touched { path: string; upTo: number; moved?: true; aside?: true }
+
+/** A file as fetched, and a server seq at which it was that. */
+export interface Fetched { bytes: Uint8Array; version: string; seq: number }
+
 export interface SyncStatus { pending: number; clashes: number; online: boolean | null; lastSync: string | null }
 
 export interface Sync {
   readonly root: string;
   setRemote(remote: Remote | null): void;
+  /** The server, or null while none is set. */
+  remote(): Remote | null;
   /**
    * Runs a local write, then journals what it changed under `scopes` (library paths; '' is the whole copy).
    * `copies`: the write may delete files under `folder` because `heldBy` now has their words. The
@@ -97,6 +110,39 @@ export interface Sync {
   stop(): Promise<void>;
   /** Saves the index now, without waiting for the lock: for quitting. */
   saveIndex(): void;
+  /** Pulls now, after any send or pull already running. */
+  refresh(): Promise<void>;
+  /**
+   * Runs a local write made on behalf of a queued librarian op, and holds every path it
+   * changed: a held path is not sent as a file, since the op will make it on the server.
+   * When the op changed a file that already had an unsent edit, nothing is held and those
+   * paths come back as `mixed`: the file carries both, so it goes up as a file. The copy is
+   * scanned first, so an edit made outside the store counts as one of those. One made while
+   * `fn` runs cannot be told from the op's own writes here; `release` looks for it.
+   * `sentAt`: the server versions (`versions`) when the op was first sent.
+   */
+  writeHeld<T>(fn: () => Promise<T> | T, sentAt?: ReadonlyMap<string, string | null>): Promise<{ out: T; touched: Touched[]; mixed: string[] }>;
+  /** The server version each file of the copy is based on. */
+  versions(): Map<string, string | null>;
+  /** Holds paths again, as the ops journal lists them after a restart. */
+  hold(touched: Touched[]): void;
+  /** Lets held paths go up as files after all: the server does not serve their op. */
+  unhold(touched: Touched[]): void;
+  /**
+   * Ends a hold: the server's copy of each path (null: it has none) replaces the local one,
+   * whose entries close. After an accepted op that copy is the op's own result; after a
+   * refused one (`refused` names why) the local bytes are kept aside first, with a clash record. A path written again since
+   * keeps that newer edit, which is sent as usual. So does a path the accepted op did not change
+   * on the server, and a page with words the server's copy lacks: something else changed it
+   * while the op ran here. A JSON file with such words is kept aside instead, as sending it
+   * would add the op's own entry a second time under its local id.
+   * Answers the paths still held, to call again with: those with no entry in `server` (it could
+   * not be fetched; a refused op's bytes are kept aside all the same) and those that could not be
+   * read or written here.
+   */
+  release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null): Promise<Touched[]>;
+  /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
+  setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -139,6 +185,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let state!: SyncState;
   let files!: Record<string, FileState>;
   let clashCount = 0;
+  const held = new Map<string, number>();
+  let afterPush: ((r: Remote) => Promise<void>) | null = null;
   function open(): void {
     if (journal) return;
     fs.mkdirSync(dir, { recursive: true });
@@ -341,8 +389,6 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const name of names) if (!open.has(name)) { try { fs.rmSync(path.join(dir, 'sends', name), { force: true }); } catch (err) { log('sync sends', err); } }
   }
 
-  /** A file as fetched, and a server seq at which it was that. */
-  interface Fetched { bytes: Uint8Array; version: string; seq: number }
   /** `listed`: the version and seq of the change that says to fetch it. */
   async function fetchFile(r: Remote, p: string, listed?: { version: string | null; seq: number }): Promise<Fetched | null> {
     const got = await r.get(p);
@@ -561,6 +607,43 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     record({ at, path: p, kind, version: got.version, ...(kept ? { kept } : {}) });
   }
 
+  const unreleased = waitList('sync ops', 'could not be taken from the server after its op, so it waits for the next tick');
+  /** One path of `release`; false when the server's copy of it is not known yet. */
+  function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null): boolean {
+    const { path: p, upTo, moved } = t;
+    localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
+    const latest = journal.latest(p);
+    const newer = latest !== undefined && latest.id > upTo;
+    /** Keeps the op's bytes and records why, once however often the release is tried. */
+    const setAside = (why: Pick<Clash, 'kind'> & Partial<Clash>): void => {
+      if (t.aside) return;
+      const at = new Date().toISOString();
+      const kept = keepLocal(p, at);
+      record({ at, path: p, ...why, ...(kept ? { kept } : {}) });
+      t.aside = true;
+    };
+    // kept even when a later write of the file stands: what replaces that one would take these words too
+    if (refused !== null) setAside({ kind: 'refused', code: refused });
+    if (!server.has(p)) return false;
+    const got = server.get(p) ?? null;
+    if (refused === null && !newer && latest) {
+      // the server's version is still the one this copy was based on: the op did not change it there
+      const base = files[p]?.version ?? latest.base ?? null;
+      if (!moved && (got?.version ?? null) === base) { trace('sync ops', `${p} changed while an op ran here, but not by it: it goes up as a file`); return true; }
+      if (latest.op === 'put' && holdsMore(p, fs.readFileSync(localPath(root, p)), got?.bytes ?? null, { prose: true })) {
+        if (!p.endsWith('.json')) { trace('sync ops', `${p} has words the server's copy lacks: it goes up as a file`); return true; }
+        setAside({ kind: 'stale', ...(got ? { version: got.version } : {}) });
+      }
+    }
+    if (newer) return true;
+    if (refused !== null) keepCopies(p);
+    if (got) writeServerCopy(p, got);
+    else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
+    if (latest) journal.ack(p, upTo);
+    unreleased.done(p);
+    return true;
+  }
+
   function refusedNow(p: string, upTo: number, status: number, code: string): void {
     const at = new Date().toISOString();
     const kept = keepLocal(p, at);
@@ -597,7 +680,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const pending = [...journal.pending()];
     const late = pending.filter(([p]) => unsent.fails(p) > 0).sort(([p], [q]) => unsent.fails(p) - unsent.fails(q));
     for (const [p, entry] of late.length ? [...pending.filter(([p]) => unsent.fails(p) === 0), ...late] : pending) {
-      if (tried.has(p)) continue;
+      if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
       let gaveUp: OpenSave | undefined;
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
@@ -1015,15 +1098,25 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return running;
   }
 
+  /** The ops queue's send. A fault in it is logged, and the pull still runs. */
+  async function afterPushNow(r: Remote): Promise<void> {
+    try { await afterPush?.(r); } catch (err) {
+      if (err instanceof SyncOffline) throw err;
+      log('sync ops', err);
+    }
+  }
+
   async function tickNow(): Promise<void> {
     await sync.scan();
-    await guarded(async (r) => { await pushNow(r); await pullNow(r); await pushNow(r); });
+    await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); });
   }
   const pushRun = () => sync.push();
+  const pullRun = () => sync.pull();
 
   const sync: Sync = {
     root,
     setRemote(r) { remote = r; online = null; },
+    remote: () => remote,
     async write(scopes, fn, copies) {
       const out = await lock(async () => {
         open();
@@ -1059,6 +1152,51 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       await lock(() => saveNow());
     },
     saveIndex: () => saveNow(),
+    refresh: () => run(pullRun),
+    versions: () => { open(); return new Map(Object.entries(files).map(([p, f]) => [p, f.version])); },
+    async writeHeld(fn, sentAt) {
+      const out = await lock(async () => {
+        open();
+        // an edit made outside the store since the last scan is journalled before the op, or it
+        // would count as the op's own and be replaced by the server's copy; if this fails, the op does not run
+        scanNow(['']);
+        const before = new Map([...journal.pending()].map(([p, e]) => [p, e.id]));
+        let value: Awaited<ReturnType<typeof fn>>;
+        try { value = await fn(); } finally {
+          try { scanNow(['']); } catch (err) { log('sync scan', err); }
+        }
+        const touched: Touched[] = [];
+        const mixed: string[] = [];
+        for (const [p, e] of journal.pending()) {
+          if (before.get(p) === e.id) continue;
+          // a file with an unsent edit from before the op now holds both: it goes up as a file.
+          // An entry an earlier queued op made is no such edit; one newer than that op's is.
+          const moved = sentAt !== undefined && (sentAt.get(p) ?? null) !== (files[p]?.version ?? null);
+          if ((before.get(p) ?? 0) > (held.get(p) ?? 0)) mixed.push(p); else touched.push({ path: p, upTo: e.id, ...(moved ? { moved } : {}) });
+        }
+        if (!mixed.length) for (const t of touched) held.set(t.path, t.upTo);
+        return { out: value, touched: mixed.length ? [] : touched, mixed };
+      });
+      return out;
+    },
+    hold(touched) { for (const t of touched) held.set(t.path, Math.max(held.get(t.path) ?? 0, t.upTo)); },
+    unhold(touched) { for (const t of touched) if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); },
+    release: (touched, server, refused) => lock(() => {
+      open();
+      const left: Touched[] = [];
+      for (const t of touched) {
+        try {
+          if (releaseOne(t, server, refused)) { if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); } else left.push(t);
+        } catch (err) {
+          // locked, or a full disk: this file waits and the others go on
+          left.push(t);
+          unreleased.add(t.path, err);
+        }
+      }
+      dirty();
+      return left;
+    }),
+    setAfterPush(fn) { afterPush = fn; },
     pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
