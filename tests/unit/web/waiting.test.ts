@@ -169,3 +169,17 @@ test('words from a build that kept them in another shape are put where they can 
   assert.deepEqual([await server.text(kept!), rest, page.notices.length, storage.length], ['<p>1 from before</p>', [], 1, 0]);
   assert.deepEqual(await held(server), ['<p>1</p>', '<p>2</p>', '<p>3</p>']);
 });
+
+test('words from before the clock was put back are the ones that have waited longest', async (t) => {
+  const server = await shelf(t);
+  let now = 10_000_000;
+  const page = load(server, { clock: () => now });
+  const add = (n: number) => page.unsent.add({ kind: 'chapter', path: at(n), words: `<p>${n} new</p>`, base: null }).entry;
+  add(1);
+  now += 1000;
+  add(2);
+  assert.equal(page.writes.waits().since, 10_000_000);
+  now -= 3_600_000;
+  add(3);
+  assert.equal(page.writes.waits().since, 10_000_000);
+});

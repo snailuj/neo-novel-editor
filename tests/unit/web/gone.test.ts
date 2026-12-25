@@ -345,6 +345,23 @@ test('a delete taken back out of reach of the server, by a page that then dies, 
   }
 });
 
+test('a chapter put back and saved, by a page that dies before the list names it, is not deleted without a copy', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  const page = open(server, { storage, session: 'one' });
+  await page.neo.readChapter(BOOK, 'c1');
+  const meta = (await page.neo.readBookMeta(BOOK))!;
+  await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+  page.net.before((method) => method === 'DELETE', async () => { throw new TypeError('fetch failed'); });
+  await assert.rejects(page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One.</p>', ''), true);
+  assert.equal(await server.text(CH), '<p>One.</p>');
+  await open(server, { storage, session: 'two' }).writes.resend();
+  assert.equal(await server.text(CH), null);
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One.</p>']);
+});
+
 test('a tab that has not heard of a delete does not make another forget it', async (t) => {
   quiet(t);
   const server = await shelf(t);
