@@ -22,11 +22,15 @@ if (args[0] === '--version') {
 } else {
 if (args.includes('guard-commit')) {
   // Hoard's commit check: what it was asked, and the tree the index it was given would commit.
+  const nth = existsSync(path.join(dir, 'checks.jsonl')) ? readFileSync(path.join(dir, 'checks.jsonl'), 'utf8').split('\\n').length : 1;
   const git = (...a) => execFileSync('git', a, { cwd: args[args.indexOf('--vault') + 1], encoding: 'utf8' }).trim();
   appendFileSync(path.join(dir, 'checks.jsonl'), JSON.stringify({
     tree: git('write-tree'), author: process.env.GIT_AUTHOR_EMAIL, message: readFileSync(args[args.indexOf('--message-file') + 1], 'utf8'),
+    ...(control.watch ? { seen: readFileSync(control.watch, 'utf8') } : {}),
   }) + '\\n');
-  if (control.append) appendFileSync(control.append.file, control.append.text);
+  if (control.append && nth === (control.append.at ?? 1)) appendFileSync(control.append.file, control.append.text);
+  const passes = nth < (control.from ?? 1);
+  if (passes) process.exit(0);
   for (const line of control.findings ?? []) console.log(line);
   if (control.hangCheck) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }
   else process.exit(control.exit ?? 0);
@@ -52,10 +56,11 @@ if (existsSync(path.join(dir, 'hold'))) {
 
 export interface FakeUv {
   uv: { command: string; args: string[] };
+  /** Of the checks, counted from 1 since the start: those before `from` pass, and `append` is written during the one at `at` (the first). `watch` names a file each check records as `seen`. */
   /** Next runs exit with `code`; `stdoutBytes` adds that many bytes of filler to stdout. */
-  steer(control: { findings?: string[]; append?: { file: string; text: string }; hangCheck?: boolean; exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
+  steer(control: { findings?: string[]; from?: number; watch?: string; append?: { file: string; text: string; at?: number }; hangCheck?: boolean; exit?: number; stdoutBytes?: number; hangVersion?: boolean; ignoreTerm?: boolean; grandchildMs?: number }): void;
   /** Each run of hoard's commit check so far: the tree it was shown, as whom, and the message. */
-  checks(): { tree: string; author: string; message: string }[];
+  checks(): { tree: string; author: string; message: string; seen?: string }[];
   /** Runs started after this wait until `release()`. */
   hold(): void;
   release(): void;

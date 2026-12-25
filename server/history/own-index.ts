@@ -9,8 +9,11 @@ import { GitError, type Git } from './runner.ts';
 /** How many files one git call names: Windows cuts a command line at 32,767 characters. */
 const AT_ONCE = 50;
 
-/** Runs `job` with the environment that makes git use an index of HEAD and the staged `names` (from the clone's top). */
-export async function withOwnIndex<T>(git: Git, top: string, names: readonly string[], job: (env: Record<string, string>) => Promise<T>): Promise<T> {
+/**
+ * Runs `job` with the environment that makes git use an index of HEAD and the staged `names`
+ * (from the clone's top). A name in `given` takes that blob instead of what is staged.
+ */
+export async function withOwnIndex<T>(git: Git, top: string, names: readonly string[], job: (env: Record<string, string>) => Promise<T>, given: ReadonlyMap<string, string> = new Map()): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-index-'));
   try {
     const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
@@ -27,6 +30,7 @@ export async function withOwnIndex<T>(git: Git, top: string, names: readonly str
         const [mode, id] = info.split(' ');
         return [name, `${mode},${id},${name}`] as const;
       }));
+      for (const n of some) if (given.has(n)) staged.set(n, `100644,${given.get(n)},${n}`);
       const gone = some.filter((n) => !staged.has(n));
       const args = [...staged.values()].flatMap((entry) => ['--cacheinfo', entry]);
       // Removals first: a folder's file may have become a file of the folder's name.
