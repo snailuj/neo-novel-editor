@@ -440,6 +440,96 @@ test('a chapter put in the list here with no file is blank here at once, and the
   assert.equal(await reads(b)('c2'), '<p>at last</p>');
 });
 
+// Rule: a list does not name a chapter on the server before its file is there, unless the file has failed to
+// go three times: another device would wait for a chapter that may be long in coming.
+const listThere = async ({ client }: Awaited<ReturnType<typeof pair>>) => (JSON.parse((await client.get(BOOK)).body.toString('utf8')) as { chapterOrder: string[] }).chapterOrder;
+const newChapter = async (d: Faulty) => { await d.write(BOOK, book(['c1', 'c2'])); await d.write(chapter('c2'), '<p>the second half</p>'); };
+
+test('the list of a book waits for its new chapter, and nothing else does', async (t) => {
+  const both = await pair(t, ['c1']);
+  const { a, b } = both;
+  await newChapter(a);
+  await a.write(chapter('c1'), '<p>the first half</p>');
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 2 });
+  await a.sync.tick(); // a tick pushes twice
+  await b.sync.tick();
+  assert.deepEqual([a.faults, await listThere(both), order(b), b.read(chapter('c1'))], [[], ['c1'], ['c1'], '<p>the first half</p>']);
+  await a.sync.tick(); await b.sync.tick();
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1', 'c2'], '<p>the second half</p>', []]);
+});
+
+for (const why of ['refused', 'locked here'] as const) {
+  test(`the list of a book goes without its new chapter once that has failed three times: ${why}`, async (t) => {
+    const both = await pair(t, ['c1']);
+    const { a, b } = both;
+    await newChapter(a);
+    const read = fs.readFileSync;
+    if (why === 'refused') a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 100 });
+    else {
+      t.mock.method(fs, 'readFileSync', ((file: never, ...rest: [never]) => {
+        if (String(file) === path.join(a.root, chapter('c2'))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+        return read(file, ...rest);
+      }) as typeof fs.readFileSync);
+    }
+    await a.sync.tick(); // a tick pushes twice
+    assert.deepEqual(await listThere(both), ['c1']);
+    await a.sync.tick();
+    assert.deepEqual([await listThere(both), a.sync.pending()], [['c1', 'c2'], [chapter('c2')]]);
+    a.faults.length = 0; t.mock.restoreAll();
+    await settle(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c2'))], [['c1', 'c2'], '<p>the second half</p>']);
+  });
+}
+
+test('a chapter taken out again before it was sent holds its list back no longer', async (t) => {
+  const { a, b } = await pair(t, ['c1']);
+  await newChapter(a);
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c2'), times: 1 });
+  await a.sync.tick();
+  await a.write(BOOK, book(['c1'], { title: 'A', removedChapters: ['c2'] }));
+  await a.remove(chapter('c2'));
+  await settle(a, b);
+  assert.deepEqual([order(b), b.read(chapter('c2')), a.sync.pending()], [['c1'], null, []]);
+});
+
+// Rule: a book is never on another device's shelf with chapters and no book.json: that device would rebuild
+// one from the files (fs-store.ts rebuildBookMeta), with no title, author or order, and send it first.
+const NOVEL = book(['c3', 'c1', 'c2'], { title: 'The Long Night', author: 'Ada Author' });
+/** A new book as the window makes it, and what the other device's shelf then reads of it. */
+async function newBook(t: Cleanup) {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+  const shelf = (...bookIds: string[]) => json({ shelves: [{ id: 's1', name: 'S', bookIds }] });
+  await a.write(LIB, shelf());
+  await settle(a, b);
+  const make = async () => {
+    await a.write(BOOK, NOVEL);
+    await a.write(LIB, shelf('book-a'));
+    for (const c of ['c3', 'c1', 'c2']) await a.write(chapter(c), `<p>${c}</p>`);
+  };
+  const store = createSyncedStore(harness({ dir: b.root }).store, b.sync);
+  const drawShelf = async () => { for (const id of shelves(b).s1) await store.readBookMeta(id); };
+  const whole = async () => {
+    await settle(b, a); // what b rebuilt would go first
+    for (const text of [a.read(BOOK), b.read(BOOK), (await client.get(BOOK)).body.toString('utf8')]) {
+      const { title, author, chapterOrder } = JSON.parse(text!);
+      assert.deepEqual({ title, author, chapterOrder }, { title: 'The Long Night', author: 'Ada Author', chapterOrder: ['c3', 'c1', 'c2'] });
+    }
+  };
+  return { a, b, make, drawShelf, whole };
+}
+
+test('a new book whose chapter will not go keeps its title and order on both devices', async (t) => {
+  const { a, b, make, drawShelf, whole } = await newBook(t);
+  await make();
+  a.faults.push({ kind: 'drop', call: 'put', path: chapter('c1'), times: 2 });
+  await a.sync.tick();
+  await b.sync.tick();
+  assert.deepEqual([a.faults, b.read(chapter('c1')), b.read(chapter('c2'))], [[], null, '<p>c2</p>'], 'one chapter failed, another is there');
+  await drawShelf();
+  await whole();
+});
+
 test('a chapter that is not in the list, or whose file went from here, is not waited for', async (t) => {
   const { a } = await pair(t, ['c1', 'c2']);
   assert.equal(await reads(a)('c9'), 'not_found');
