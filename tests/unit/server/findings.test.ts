@@ -2,8 +2,11 @@
 // line for each finding about a served file, in the rule's own words, and how many others there
 // are. No name or word of another file is in it, whatever form the line has.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { Discreet, toldError } from '../../../server/errors.ts';
 import { othersLine, toldOf } from '../../../server/findings.ts';
+import { GitError } from '../../../server/history/runner.ts';
 
 const serves = (name: string) => name.startsWith('lore/');
 
@@ -36,4 +39,14 @@ test('Told-Findings-Name-Served-Files-Alone: the others are counted in words, an
   assert.deepEqual(othersLine({ lines: [], others: 0 }), []);
   assert.match(othersLine({ lines: [], others: 1 })[0]!, /^1 finding about/);
   assert.match(othersLine({ lines: [], others: 2 })[0]!, /^2 findings about/);
+});
+
+test('an error of git\'s or the system\'s is told by what failed, and why where that names no file; the server\'s own is told as it is', async () => {
+  const failed = (stderr: string) => toldError(new GitError('exit', ['-c', 'core.x=1', 'pull', '--rebase'], { exitCode: 1, stderr }));
+  assert.match(failed('error: cannot lock private/secret.md'), /^git pull failed; the server's log/);
+  assert.match(failed('ssh: Could not resolve hostname\nfatal: Could not resolve host: secret.invalid'), /^git pull failed \(Could not resolve host\)/);
+  const missing = await readFile('/no/such/secret.md').then(() => null, (err: unknown) => err);
+  assert.match(toldError(missing), /^the server could not open a file \(ENOENT\)/);
+  assert.doesNotMatch([failed('private/secret.md'), toldError(missing), toldError(new Discreet('one file', 'private/secret.md'))].join(), /secret/);
+  assert.equal(toldError(new Error('the clone has no branch checked out')), 'the clone has no branch checked out');
 });
