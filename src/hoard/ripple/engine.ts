@@ -70,6 +70,8 @@ export interface RippleOptions {
    */
   steady?: Steady;
   now?: () => Date;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
   log: Log;
 }
 
@@ -184,7 +186,13 @@ export class Ripple {
     return (this.#o.now?.() ?? new Date()).toISOString();
   }
 
+  #serves(rel: string): boolean {
+    return this.#o.serves?.(rel) ?? true;
+  }
+
+  // A file the library does not serve reads as one that is not there.
   #read(rel: string): string | null {
+    if (!this.#serves(rel)) return null;
     const file = path.join(this.#lib, rel);
     return existsSync(file) ? readFileSync(file, 'utf8') : null;
   }
@@ -584,11 +592,11 @@ export class Ripple {
       packets: this.#shown(this.#dir('packets')),
       inbox: this.#shown(this.#dir('inbox')),
       brief: this.#shown(this.#dir('brief.md')),
-      jobs: [...state.jobs.values()].filter((j) => j.state === 'open' || j.state === 'packeted').map((j) => ({
+      jobs: [...state.jobs.values()].filter((j) => (j.state === 'open' || j.state === 'packeted') && this.#serves(j.source.page)).map((j) => ({
         id: j.id, title: j.source.title, hop: j.hop, origin: j.origin, state: j.state, problem: j.problem ?? null,
         packet: this.#shown(this.#packetFile(j.id)), answer: this.#shown(this.#inboxFile(j.id)),
       })),
-      proposals: proposals.filter((p) => p.status === 'proposed' || p.status === 'deferred').map((p) => ({
+      proposals: proposals.filter((p) => (p.status === 'proposed' || p.status === 'deferred') && this.#serves(p.source.page)).map((p) => ({
         id: p.id, kind: p.kind, status: p.status, hop: p.hop, reason: p.reason,
         from: p.source.title, target: p.target ?? '', anchor: p.anchor ?? null, text: p.text ?? null, line: p.line ?? null,
         quote: p.quote ?? null, delta: p.delta ?? null,

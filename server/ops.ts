@@ -167,7 +167,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
-    library: () => dir, pages, marks, writer, shown, steady, log,
+    library: () => dir, pages, marks, writer, shown, steady, log, serves,
     embed: () => loadedModel,
     ownerOf: (root, page) => ownerOf(root, page, log),
     layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release },

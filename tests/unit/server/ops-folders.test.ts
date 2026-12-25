@@ -2,7 +2,7 @@
 // names as they do in one library folder, and an op that would write outside them is refused
 // with nothing written.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -264,4 +264,65 @@ test('companion ops neither name nor quiet an unlisted page, and do both for a l
   assert.deepEqual([refusedQuiet.status, refusedQuiet.json.code], [404, 'not_found'], JSON.stringify(refusedQuiet.json));
   assert.deepEqual((await op('companion.quiet', { page: LISTED, quiet: true })).json.result, { quiet: ['lore/b.html', LISTED] });
   assert.equal(Object.hasOwn(JSON.parse(onDisk(h.repo, '.neo/companion.json')).quiet, UNLISTED), true, 'what was there is kept');
+});
+
+/** A waiting job and a waiting card of one source page, as ripple's log holds them. */
+function ruled(n: number, page: string): string {
+  const at = '2026-12-01T10:00:00Z';
+  const source = { page, title: path.basename(page, '.html') };
+  const job = `j-00000000000${n}`;
+  return [
+    { version: 1, type: 'job', id: job, at, state: 'judged', origin: 'asked', source, source_hash: 'a'.repeat(64), commit: null, hop: 0 },
+    { version: 1, type: 'job', id: `j-10000000000${n}`, at, state: 'packeted', origin: 'asked', source, source_hash: 'b'.repeat(64), commit: null, hop: 0 },
+    { version: 1, type: 'proposal', id: `r-00000000000${n}`, at, job, kind: 'topic', status: 'proposed', hop: 0, source, reason: 'Same coast.', target: 'Ref', line: '[[Tide]]' },
+  ].map((r) => `${JSON.stringify(r)}\n`).join('');
+}
+
+test('ripple ops neither take, tell of nor put in a packet an unlisted page, and do all three for a listed one', async (t) => {
+  const { h, client, op } = await served(t, (repo) => {
+    pagesAround(repo);
+    write(repo, '.neo/ripple/rulings.jsonl', ruled(1, UNLISTED) + ruled(2, LISTED));
+  });
+  const overview = async () => (await op('ripple.overview', null)).json.result;
+  const before = await overview();
+  assert.deepEqual(before.jobs.map((j: { title: string }) => j.title), ['Tide']);
+  assert.deepEqual(before.proposals.map((p: { from: string }) => p.from), ['Tide']);
+
+  const log = onDisk(h.repo, '.neo/ripple/rulings.jsonl');
+  const refused = await op('ripple.ask', { page: UNLISTED });
+  assert.notEqual(refused.status, 200, JSON.stringify(refused.json));
+  assert.equal(onDisk(h.repo, '.neo/ripple/rulings.jsonl'), log);
+
+  const asked = await op('ripple.ask', { page: 'lore/Ref.html' });
+  assert.equal(asked.json.result.made, true, JSON.stringify(asked.json));
+  const packet = (await client.get(asked.json.result.packet)).body.toString('utf8');
+  assert.equal(packet.includes('lore/Tide'), true, packet);
+  assert.equal(/Zebrawood|wiki\/Wharf/.test(packet), false, packet);
+});
+
+test('applying a card for a new page never reads an unlisted file at the path it would take', async (t) => {
+  const at = '2026-12-01T10:00:00Z';
+  const source = { page: 'sources/Notes.html', title: 'Notes' };
+  const card = [
+    { version: 1, type: 'job', id: 'j-000000000003', at, state: 'judged', origin: 'asked', source, source_hash: 'a'.repeat(64), commit: null, hop: 0 },
+    { version: 1, type: 'proposal', id: 'r-000000000003', at, job: 'j-000000000003', kind: 'mint', status: 'proposed', hop: 0, source, reason: 'New place.', target: 'Wharf', quote: 'a wharf of stone', text: 'A wharf.' },
+  ].map((r) => `${JSON.stringify(r)}\n`).join('');
+  const applied = async (lore: boolean) => {
+    const { h, op } = await served(t, (repo) => {
+      if (!lore) rmSync(path.join(repo, 'lore'), { recursive: true });
+      // a folder where the page would be: whatever reads it fails
+      write(repo, `${UNLISTED}/keep`, 'x');
+      write(repo, source.page, '<p data-block="n1">They built a wharf of stone.</p>');
+      write(repo, '.neo/ripple/rulings.jsonl', card);
+    });
+    const reply = await op('ripple.decide', { id: 'r-000000000003', decision: 'apply' });
+    assert.equal(reply.status, 200, JSON.stringify(reply.json));
+    return { h, ...reply.json.result.proposal as { status: string; delta?: string } };
+  };
+
+  const refused = await applied(false);
+  assert.deepEqual([refused.status, /does not serve/.test(refused.delta ?? '')], ['deferred', true], refused.delta);
+  const listed = await applied(true);
+  assert.equal(listed.status, 'applied', listed.delta);
+  assert.equal(existsSync(path.join(listed.h.repo, 'lore', 'Wharf.html')), true);
 });
