@@ -31,6 +31,11 @@ No request goes through a symbolic link, wherever it leads, be it to a page in t
 - While `.neo` is a link or holds one, every librarian command is refused (409 `linked`). The message names the link. Put a plain file or folder in its place and ask again.
 - The clone, or the library folder itself, may be reached by a link when the server starts. If a link takes the library folder's place later, every request is refused (503 `library_moved`) until you put the folder back or start the server again.
 
+On Windows a junction is a link too, and the rules above hold for it. Git differs there in two ways:
+
+- Git cannot keep a junction and takes it for a folder. The server leaves a junction, and all it leads to, out of commits, with a warning in the log.
+- Unless `core.symlinks` is on, git writes a link from the remote as a small file that holds the link's target. The server serves that file as it is and follows nothing.
+
 To serve pages that a link leads to, put the pages themselves in the served folder.
 
 The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page stays in its log, unlisted, until the page is served again. Import List leaves out a page bound for a tree that is not listed and says why.
@@ -73,6 +78,8 @@ The sync works the same way. When a file outside the list stops a pull, `/v1/sta
 
 - The server looks for links just before it touches a file. If you, or a program other than the server, put a link in the clone in the instant between, one request can go through it. The server's own pulls cannot do this to a device's read, save, move or delete, which wait for the pull to end. A librarian command reads pages without waiting, so there it can.
 - A hard link is not a symbolic link. The server cannot tell it from an ordinary file and serves it.
+- On Windows a pull writes through a junction. If you move a served folder elsewhere and leave a junction in its place, a change to one of its pages in another clone is written where the junction leads.
+- On Windows without `core.symlinks`, a page written over a file that git keeps as a link goes into the history as that link's target, and another clone gets a broken link. Delete the link from the history in one commit, then add the page in the next.
 - When the clone's top holds a name that differs from a listed one only by case, the refusal says so (409 `case_clash`).
 
 ## When the list changes

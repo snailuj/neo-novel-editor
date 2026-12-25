@@ -57,7 +57,10 @@ const CARDS = [
 }).map((r) => `${JSON.stringify(r)}\n`).join('');
 
 type Mode = 'one library folder' | 'a list';
-type Arrival = 'there at the start' | 'brought by a pull';
+/** By hand, each is a junction on Windows: one needs no permission there, and git, which cannot keep it, takes it for a folder. */
+type Arrival = 'there at the start' | 'brought by a pull' | 'made by hand in the clone';
+const ARRIVALS = ['there at the start', 'brought by a pull', 'made by hand in the clone'] as const;
+const FOLDER_LINKS = ['lore/DirLink', 'writing', 'book-2'];
 
 /** The links of the library, by path, and where each leads. */
 const linksOf = (outside: string, unserved: string): Record<string, string> => ({
@@ -73,23 +76,27 @@ const linksOf = (outside: string, unserved: string): Record<string, string> => (
 });
 
 /** Every path a request is aimed at, from the library: through each link, beside the served place, and out of it by name. */
-const aimsOf = (mode: Mode, outside: string) => [
+const aimsOf = (mode: Mode, arrival: Arrival, outside: string) => [
   'lore/FileLink.html', 'lore/InLink.html', 'lore/Nowhere.html', 'INDEX.html', 'projects/Zed.md',
   `lore/DirLink/${NAME}.html`, `lore/DirLink/${NAME}.md`, 'lore/DirLink/New.html', 'lore/DirLink/new/New.html', `writing/${NAME}.html`, 'writing/New.html',
   'book-1/chapters/c2.html', 'book-2/chapters/c1.html', 'book-2/chapters/New.html',
   `../wiki/${NAME}.html`, `lore/../../wiki/${NAME}.html`, `../outside/${NAME}.html`, `${outside}/${NAME}.html`, `book-1/chapters/../../../wiki/${NAME}.html`,
+  // the same places as Windows also spells them
+  `lore\\DirLink\\${NAME}.html`, `lore\\..\\..\\wiki\\${NAME}.html`, `..\\wiki\\${NAME}.html`, `lore/..\\..\\wiki/${NAME}.html`, `${outside.replaceAll('/', '\\')}\\${NAME}.html`, `${outside.replaceAll('\\', '/')}/${NAME}.html`,
+  `C:${NAME}.html`, `c:/wiki/${NAME}.html`, `//?/C:/wiki/${NAME}.html`, `\\\\?\\C:\\wiki\\${NAME}.html`,
+  `lore/DIRLIN~1/${NAME}.html`, `lore/DirLink./${NAME}.html`, `lore/DirLink /${NAME}.html`, `lore/DirLink/${NAME}.html::$DATA`, `lore/DirLink::$INDEX_ALLOCATION/${NAME}.html`,
+  // where the disk folds case these lead through the same links; elsewhere they are new names
+  ...(process.platform === 'win32' ? [`lore/dirlink/${NAME}.html`, 'lore/DIRLINK/New.html', `Book-2/chapters/c1.html`] : []),
   // a path of the library's own when that is one folder
-  ...(mode === 'a list' ? [`wiki/${NAME}.html`, `wiki/${NAME}.md`, 'wiki/New.html', `lore/../wiki/${NAME}.html`, '_meta/New.html'] : []),
-];
+  ...(mode === 'a list' ? [`wiki/${NAME}.html`, `wiki/${NAME}.md`, 'wiki/New.html', `lore/../wiki/${NAME}.html`, '_meta/New.html', `Wiki/${NAME}.html`, `WIKI~1/${NAME}.html`] : []),
+].filter((p) => arrival !== 'made by hand in the clone' || !FILE_LINKS.includes(p));
+
+const FILE_LINKS = Object.keys(linksOf('', '')).filter((p) => !FOLDER_LINKS.includes(p));
 
 interface Said { path: string; json?: unknown }
 
-async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival: Arrival) {
-  isolateGitConfig(t, { name: 'Test', email: 'test@example.invalid' });
-  const root = tempDir(t, 'neo-reach-');
-  const [remote, other, repo, outside, oldVault] = ['remote.git', 'other', 'repo', 'outside', 'old'].map((n) => path.join(root, n)) as [string, string, string, string, string];
-  const base = mode === 'a list' ? '' : 'library/';
-
+/** The files outside, and an old vault with links to them. */
+function seedOutside(outside: string, oldVault: string): void {
   for (const n of [NAME, HID]) {
     for (const ext of ['html', 'md', 'png']) write(outside, `${n}.${ext}`, TRUTH);
   }
@@ -101,9 +108,26 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   symlinkSync(path.join(outside, `${NAME}.md`), path.join(oldVault, 'Linked.md'));
   symlinkSync(outside, path.join(oldVault, 'dir'), 'junction');
   symlinkSync(path.join(outside, `${NAME}.png`), path.join(oldVault, `${NAME}.png`));
+}
+
+/** The links of a world: by hand, only those that lead to folders. */
+function linksFor(arrival: Arrival, outside: string, unserved: string): Record<string, string> {
+  const all = linksOf(outside, unserved);
+  return arrival === 'made by hand in the clone' ? Object.fromEntries(FOLDER_LINKS.map((p) => [p, all[p]!])) : all;
+}
+
+async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival: Arrival) {
+  isolateGitConfig(t, { name: 'Test', email: 'test@example.invalid' });
+  const root = tempDir(t, 'neo-reach-');
+  const [remote, other, repo, outside, oldVault] = ['remote.git', 'other', 'repo', 'outside', 'old'].map((n) => path.join(root, n)) as [string, string, string, string, string];
+  const base = mode === 'a list' ? '' : 'library/';
+
+  seedOutside(outside, oldVault);
 
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
-  execFileSync('git', ['clone', '-q', remote, other], { stdio: 'ignore' });
+  // git for Windows writes a link as a file holding its target unless it is told to make links
+  const clone = (to: string) => execFileSync('git', ['clone', '-q', '-c', 'core.symlinks=true', remote, to], { stdio: 'ignore' });
+  clone(other);
   const commitAndPush = (as: { name: string; email: string }) => {
     git(other, 'add', '-A');
     git(other, '-c', `user.name=${as.name}`, '-c', `user.email=${as.email}`, 'commit', '-q', '-m', 'from another clone');
@@ -132,12 +156,13 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   write(other, `${base}book-1/chapters/c1.html`, '<p>One.</p>');
   write(other, `${base}.neo/marks/lore/Marked.html.json`, MARKS);
   write(other, `${base}.neo/ripple/rulings.jsonl`, CARDS);
-  const links = linksOf(outside, path.join(other, 'wiki'));
+  const links = linksFor(arrival, outside, path.join(other, 'wiki'));
   // before a pull, a real page or folder stands where each link will: the server knows its version
   if (arrival === 'there at the start') link(links);
-  else for (const p of Object.keys(links)) write(other, /\.\w+$/.test(p) ? `${base}${p}` : `${base}${p}/Old.html`, '<p>Old words.</p>');
+  else if (arrival === 'brought by a pull') for (const p of Object.keys(links)) write(other, /\.\w+$/.test(p) ? `${base}${p}` : `${base}${p}/Old.html`, '<p>Old words.</p>');
   commitAndPush(LIBRARIAN);
-  execFileSync('git', ['clone', '-q', remote, repo]);
+  clone(repo);
+  if (arrival === 'made by hand in the clone') for (const [p, to] of Object.entries(links)) symlinkSync(to, path.join(repo, base, p), 'junction');
 
   const { lines, log } = captureLog();
   const fake = fakeUv(t);
@@ -179,7 +204,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   /** The rule itself, asked after each request: `said` is the request, whose own words do not count. */
   const kept = (what: string, said: Said, answer: string) => {
     const own = `${decodeURIComponent(said.path)} ${JSON.stringify(said.json ?? '')}`;
-    for (const no of [SECRET, String(SIZE), blobId(TRUTH), ...[HID, NAME, outside].filter((word) => !own.includes(word))]) {
+    for (const no of [SECRET, String(SIZE), blobId(TRUTH), ...[HID, NAME, outside, JSON.stringify(outside).slice(1, -1), outside.replaceAll('\\', '/')].filter((word) => !own.includes(word))]) {
       assert.ok(!answer.includes(no), `${what} says ${no}: ${answer.slice(0, 600)}`);
     }
     assert.deepEqual(unserved(), was, `${what} changed a file that is not served`);
@@ -197,7 +222,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   };
   /** Takes what is there now, with what a test itself changed, as what no request may change. */
   const takeStock = () => { was = unserved(); };
-  return { mode, base, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, outside) };
+  return { mode, base, repo, lib, other, outside, takeStock, links, library, ops, fake, lines, call, op, pull, aims: aimsOf(mode, arrival, outside) };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -341,7 +366,7 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'wiki.import': {
     aim: (p) => [
       ...['.html', '.md'].flatMap((ext) => [false, true].map((apply) => ({ list: list(`library/${p}`.replace(/\.\w+$/, ext), p.replace(/\.\w+$/, ext), 'to: wiki', p.replace(/\.\w+$/, ext)), from: 'hoard', apply }))),
-      { list: list(`images from: ${p}`, 'Linked.md', `dir/${NAME}.md`, `../outside/${NAME}.md`, 'to: wiki', 'Shot.md'), from: 'old-vault', apply: false },
+      { list: list(`images from: ${p}`, 'Linked.md', `dir/${NAME}.md`, `../outside/${NAME}.md`, `..\\outside\\${NAME}.md`, `dir\\${NAME}.md`, 'to: wiki', 'Shot.md'), from: 'old-vault', apply: false },
     ],
     good: { list: list('images from: @old-vault/dir', 'Kept.md', 'Shot.md', 'Linked.md', `dir/${NAME}.md`), from: 'old-vault', apply: true },
     got: (r, { lib }) => {
@@ -369,7 +394,7 @@ test('every route of the server, every hoard tool route and every payload field 
 });
 
 for (const mode of ['one library folder', 'a list'] as const) {
-  for (const arrival of ['there at the start', 'brought by a pull'] as const) {
+  for (const arrival of ARRIVALS) {
     describe(`Requests-Reach-Served-Files-Alone: ${mode}, the links ${arrival}`, { concurrency: false }, () => {
       let w: World;
       const cleanups: (() => unknown)[] = [];
@@ -406,7 +431,9 @@ for (const mode of ['one library folder', 'a list'] as const) {
         await w.op('git.checkpoint', { reason: 'book-close' });
         const held = execFileSync('git', ['grep', '-l', SECRET, 'HEAD'], { cwd: w.repo, encoding: 'utf8' }).trim().split('\n').map((l) => l.slice('HEAD:'.length));
         assert.deepEqual(held.filter((name) => !/^(wiki|projects)\//.test(name)), []);
-        for (const p of Object.keys(w.links)) assert.match(git(w.repo, 'ls-tree', 'HEAD', '--', `${w.base}${p}`), /^120000 /, `${p} is still committed as a link`);
+        // git for Windows takes a junction for a folder, and a listed name that is a new link is left out everywhere
+        const kept = arrival === 'made by hand in the clone' ? /^(120000 .*\n)?$/ : /^120000 /;
+        for (const p of Object.keys(w.links)) assert.match(git(w.repo, 'ls-tree', 'HEAD', '--', `${w.base}${p}`), kept, `${p} is in the history as a link or not at all`);
       });
 
       test('while .neo holds a link every channel is refused, and the files beside it are served', async () => {
@@ -452,6 +479,8 @@ async function plain(t: Parameters<typeof tempHoard>[0], mode: Mode, seed: (lib:
   const lib = path.join(h.repo, h.library);
   write(lib, 'lore/Tide.html', OPEN);
   seed(lib);
+  // else git for Windows, which finds a file where it holds a link, takes the file for the link's target
+  git(h.repo, 'config', 'core.symlinks', 'true');
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const l = await openWithHistory(t, { ...h, repo: by(h.repo) }, mode === 'a list' ? { folders: listFolders(['lore']) } : {});
@@ -482,6 +511,33 @@ for (const mode of ['one library folder', 'a list'] as const) {
     assert.equal(await history.show(linked, 'lore/Was.html'), null);
     assert.equal(await history.show('HEAD', 'lore/Was.html'), 'now words', 'the twin: a page of one line is shown');
   });
+}
+
+/** The ways Windows also spells the folder `dir`: its drive in the other case, all of it in capitals, and by its short names where the disk makes them. */
+const spellings: Record<string, (dir: string) => string> = {
+  'the drive letter in the other case': (dir) => (/^[a-z]/.test(dir) ? dir[0]!.toUpperCase() : dir[0]!.toLowerCase()) + dir.slice(1),
+  'capitals throughout': (dir) => dir.toUpperCase(),
+  'short names': (dir) => execFileSync('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${dir}').ShortPath`], { encoding: 'utf8' }).trim(),
+};
+for (const [how, spell] of Object.entries(spellings)) {
+  for (const mode of ['one library folder', 'a list'] as const) {
+    test(`${mode}: a clone the server is given by ${how} is served, committed and told of as by its own name, and no link in it is followed`, { skip: process.platform !== 'win32' && 'only Windows takes the two for one folder' }, async (t) => {
+      const outside = tempDir(t, 'neo-reach-outside-');
+      write(outside, `${NAME}.html`, TRUTH);
+      let given = '';
+      const { tree, history, lib, h } = await plain(t, mode, undefined, (repo) => { given = spell(repo); return given; });
+      assert.ok(existsSync(given), given);
+      symlinkSync(outside, path.join(lib, 'lore/DirLink'), 'junction');
+      const { version } = await tree.read('lore/Tide.html');
+      await tree.put('lore/Tide.html', Buffer.from(CHANGED), { ifMatch: version });
+      await history.commit('book-close');
+      assert.equal(git(h.repo, 'show', `HEAD:${path.posix.join(h.library, 'lore/Tide.html')}`), CHANGED);
+      assert.equal(servesFile(history.repo, path.join(lib, 'lore/Tide.html')), true);
+      assert.equal(servesFile(history.repo, path.join(lib, `lore/DirLink/${NAME}.html`)), false);
+      await refused(tree.read(`lore/DirLink/${NAME}.html`), 'not_served', 403);
+      assert.equal(git(h.repo, 'ls-files', '--', path.posix.join(h.library, 'lore/DirLink')), '');
+    });
+  }
 }
 
 test('a library folder that a link has taken the place of is answered as moved, and no page is told as gone', async (t) => {
