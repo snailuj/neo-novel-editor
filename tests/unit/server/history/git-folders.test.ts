@@ -120,8 +120,12 @@ test('a commit of named paths takes those of a list and no others', async (t) =>
   assert.equal((await save({ paths: ['lore/b.html'] }))?.files, 1);
   assert.deepEqual(taken(), ['A lore/b.html']);
   assert.ok(status().includes('?? inbox/'));
+  // something served is staged, so a commit that took the index as it is would show
+  run('add', 'inbox/a.html');
+  const head = run('rev-parse', 'HEAD');
   assert.equal(await save({ paths: [] }), null, 'no path named takes nothing, not everything');
-  for (const line of left) assert.ok(status().includes(line), line);
+  assert.equal(run('rev-parse', 'HEAD'), head);
+  for (const line of [...left, 'A  inbox/a.html']) assert.ok(status().includes(line), line);
 });
 
 test('during a merge of the clone a commit of a list is refused and nothing is staged', async (t) => {
