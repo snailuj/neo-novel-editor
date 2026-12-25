@@ -559,6 +559,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
       const lines = 'page' in target
         ? await blamePage(git, repo.library, target.page, blameOptions)
         : await blameChapter(git, repo.library, target, blameOptions);
+      // a pull can put a link in the page's place while git reads it
+      if (!repo.serves(file)) throw notServed(file);
       log('debug', 'history.blame', { ...target, lines: lines.length, ms: Math.round(performance.now() - start) });
       return lines;
     },

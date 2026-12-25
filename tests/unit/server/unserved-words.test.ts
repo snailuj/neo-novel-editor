@@ -8,7 +8,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
 import { createServer } from '../../../server/http.ts';
-import { openLibrary } from '../../../server/library.ts';
+import { openLibrary, type OpenLibrary } from '../../../server/library.ts';
+import { PageStore } from '../../../src/hoard/pages/store.ts';
 import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
@@ -34,9 +35,10 @@ function cloneOf(t: T, files: Record<string, string>): Hoard {
 }
 
 /** The server on `h`, serving `list` until `stop`, which a restart with another list calls first. */
-async function serving(t: T, h: Hoard, list: string[], options: Partial<OpsOptions> = {}) {
+async function serving(t: T, h: Hoard, list: string[], options: Partial<OpsOptions> = {}, opened: (library: OpenLibrary) => void = () => {}) {
   const { log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: '', folders: listFolders(list), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
+  opened(library);
   const ops = await openOps(library, { log, state: h.state, ...options });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -220,4 +222,42 @@ test('Import List takes nothing of the clone from an old vault that holds it, by
     assert.deepEqual([result.count, result.left.map((l: { path: string; why: string }) => [l.path, /does not serve/.test(l.why)])], [1, [['clone/lore/Pier.md', true]]], JSON.stringify(result));
     await s.stop();
   }
+});
+
+test('a page whose folder a pull swaps for a link while it is read or blamed is not told', async (t) => {
+  const h = cloneOf(t, { [TIDE]: note('Words.'), 'secret/Tide.html': note('Zebrawood piles stand.') });
+  const folder = path.join(h.repo, 'lore');
+  const swap = () => { renameSync(folder, `${folder}-was`); symlinkSync('secret', folder, 'junction'); };
+  let armed = '';
+  /** `ask`, with the pull landing just after it answers for the op that is armed. */
+  const then = <A extends unknown[], R>(channel: string, ask: (...a: A) => R) => function (this: unknown, ...a: A): R {
+    const said = ask.apply(this, a);
+    if (armed === channel) { armed = ''; swap(); }
+    return said;
+  };
+  // the last thing each asks before it reads
+  const inside = 'inside' as never;
+  t.mock.method(PageStore.prototype, inside, then('pages.read', PageStore.prototype[inside]));
+  const s = await serving(t, h, ['lore'], {}, ({ history: { repo } }) => { repo.serves = then('git.blame', repo.serves); });
+  for (const [channel, payload] of [['pages.read', { id: TIDE }], ['git.blame', { page: TIDE }]] as const) {
+    const asked = async () => { const { status, json } = await s.op(channel, payload); return { status, json }; };
+    assert.match(JSON.stringify(await asked()), /Words|author/, `${channel} tells of the page while it is there`);
+    armed = channel;
+    const reply = await asked();
+    assert.equal(armed, '');
+    assert.ok(reply.status === 403 || (reply.status === 200 && reply.json.result === null), `${channel} ${JSON.stringify(reply)}`);
+    rmSync(folder);
+    renameSync(`${folder}-was`, folder);
+  }
+});
+
+test('a device is told a file by its path in the library, never where the clone is on the server\'s disk', async (t) => {
+  const h = cloneOf(t, { [TIDE]: note('Words.'), [marksOf(TIDE)]: 'not marks', '.neo/companion.json': 'no' });
+  const s = await serving(t, h, ['lore']);
+  const replies = [await s.op('git.status', null), await s.op('marks.list', { page: TIDE }), await s.op('companion.state', null)];
+  assert.deepEqual(replies.map((r) => r.status), [200, 422, 422], JSON.stringify(replies.map((r) => r.json)));
+  assert.match(replies[1]!.json.message, /^\.neo\/marks\/lore\/Tide\.html\.json cannot be read/);
+  assert.match(replies[2]!.json.message, /^\.neo\/companion\.json cannot be read/);
+  assert.ok(!JSON.stringify(replies).includes(path.basename(h.repo) + path.sep));
+  assert.deepEqual(replies[0]!.json.result, { state: 'tracked' });
 });

@@ -280,7 +280,8 @@ export class PageStore {
         if (err.code === 'ENOENT' || err.code === 'EISDIR') return null;
         throw err;
       });
-      return html === null ? null : { id, tree: ref.tree, path: ref.path, title: titleOf(ref.path), html };
+      // asked again, as a pull can put a link in its place while it is read
+      return html === null || !this.serves(id) ? null : { id, tree: ref.tree, path: ref.path, title: titleOf(ref.path), html };
     });
   }
 

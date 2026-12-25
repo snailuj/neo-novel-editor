@@ -73,8 +73,14 @@ const READS: ReadonlySet<string> = new Set([
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
 
-/** A store's error as the API reports it; anything else is the caller's to log as a 500. */
-function apiErrorOf(err: unknown, channel: string): unknown {
+/** A store's error as the API reports it, naming a file by its path inside `library`; anything else is the caller's to log as a 500. */
+function apiErrorOf(err: unknown, channel: string, library: string): unknown {
+  const reported = storeErrorOf(err, channel);
+  if (reported === err || !(reported instanceof ApiError)) return reported;
+  return new ApiError(reported.code, reported.status, reported.message.replaceAll(library + path.sep, ''), reported.extra);
+}
+
+function storeErrorOf(err: unknown, channel: string): unknown {
   if (err instanceof ApiError) return err;
   if (err instanceof PageRefused) return new ApiError('refused', 409, err.message, { reason: err.code });
   if (err instanceof GateRefused) return new ApiError('gate_refused', 409, err.message, { findings: err.findings });
@@ -130,7 +136,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   };
 
   host.handle('ping', (payload) => checked('ping', validateHoardPingV1, payload));
-  host.handle('git.status', () => ({ state: 'tracked', top: history.repo.top }));
+  // where the clone is on the server's disk is not the device's to know
+  host.handle('git.status', () => ({ state: 'tracked' }));
   host.handle('git.checkpoint', async (payload) => {
     const { reason } = checked('git.checkpoint', validateHoardGitCheckpointV1, payload);
     await tree.exclusive(() => history.commit(reason));
@@ -247,7 +254,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // An op or a job that met git stopped part way may fail in words of its own (a log that holds
   // conflict markers does not parse, git refuses a commit), so it reports the tree's refusal.
   const reportedOf = (err: unknown, channel: string): unknown => {
-    const reported = apiErrorOf(err, channel);
+    const reported = apiErrorOf(err, channel, dir);
     const refusal = reported instanceof ApiError ? null : library.refusal();
     if (!refusal) return reported;
     log('warn', 'ops.failed_while_stopped', { channel, message: String(err) });
@@ -265,7 +272,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       long.check(payload);
       return long.long(payload);
     } catch (err) {
-      throw apiErrorOf(err, channel);
+      throw apiErrorOf(err, channel, dir);
     }
   }
 
