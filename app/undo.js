@@ -263,13 +263,21 @@ async function structuralUndo(fromRedo) {
 
 // What an undo owes the disk, once the page already shows it. `was`: the
 // chapter order it undid.
+const undoSaves = {}; // by book, the newest of them: it alone settles what Darlings ends with
 async function saveUndone(bookId, was) {
-  const before = { darlings, stickies }; // this book's, if the writer leaves it meanwhile
+  const mine = undoSaves[bookId] = {};
+  const list = darlings; // this book's, if the writer leaves it meanwhile
   const here = () => !!book && book.id === bookId;
   const log = (err) => {
     console.error('undo:', err);
     window.neo.logError('undo: ' + (err && err.message || err));
   };
+  // Darlings goes first, holding what this undo sent there and still holding what it took
+  // out: whichever way words move, they are in a file until the chapters are saved.
+  // (a list that can't be written now is kept in Unsaved, stays queued and is tried again)
+  const leaving = JSON.parse(sidecarBase[bookId + '/darlings'] || '[]').filter((d) => !list.some((x) => x.id === d.id));
+  const listSaved = writeSidecar(bookId, 'darlings', leaving.length ? [...list, ...leaving] : list).catch(() => {});
+  const notesSaved = writeSidecar(bookId, 'stickies', stickies).catch(() => {});
   // resurrect any chapter files the action may have deleted, all at once: one
   // refused must not keep the others waiting
   // (one not loaded here was never deleted, and has no body to write)
@@ -277,19 +285,16 @@ async function saveUndone(bookId, was) {
   const listed = book.chapterOrder.filter((c) => !chapterUnloaded(bookId, c));
   const save = (chId, after) => persistChapter(chId, chapterHTML[chId] || '<p><br></p>', after)
     .catch((err) => { refused = true; log(err); });
-  // A chapter brought back is saved first: until then the words that moved are
-  // still in the file they moved from, and a crash or a refusal loses none. The
+  // A chapter brought back is saved first, and waits for nothing: until then the words that
+  // moved are still in the file they moved from, and a crash or a refusal loses none. The
   // rest queue behind it now, so later typing still lands after them.
   const back = listed.filter((c) => !was.includes(c)).map((c) => save(c));
-  const backSaved = Promise.all(back);
-  await Promise.all([backSaved, ...listed.filter((c) => was.includes(c)).map((c) => save(c, backSaved))]);
-  // (a list that can't be written now stays queued, and is tried again)
-  const list = here() ? darlings : before.darlings;
-  // with a chapter refused, Darlings may be the only file that holds its words:
-  // what's in it on disk stays, until the list's next save
-  const held = refused ? JSON.parse(sidecarBase[bookId + '/darlings'] || '[]').filter((d) => !list.some((x) => x.id === d.id)) : [];
-  await writeSidecar(bookId, 'darlings', [...list, ...held]).catch(() => {});
-  await writeSidecar(bookId, 'stickies', here() ? stickies : before.stickies).catch(() => {});
+  const safe = Promise.all([listSaved, ...back]);
+  await Promise.all([safe, notesSaved, ...listed.filter((c) => was.includes(c)).map((c) => save(c, safe))]);
+  // Every chapter is saved, so Darlings lets go of the words that went back to one. With a
+  // chapter refused it may be the only file that holds its words: they stay, until the
+  // list's next save.
+  if (leaving.length && !refused && undoSaves[bookId] === mine) await writeSidecar(bookId, 'darlings', here() ? darlings : list).catch(() => {});
   // book.json doesn't let a chapter go in the same moment a save was refused:
   // a later save of it, or a flush, writes the list
   if (here() && !refused) await saveMeta().catch(log);

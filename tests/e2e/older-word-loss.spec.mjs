@@ -836,3 +836,92 @@ for (const c of [
     }));
   }
 }
+
+// Rule: Darlings is on disk, with every word an undo or a redo sends there and every
+// word it takes out, before any chapter is shortened and until each chapter that
+// comes back is saved. Then it is exactly the list on the page.
+
+const ZULU = 'Alpha line. Zulu words. Bravo line. Charlie line. Delta line.';
+// words typed after a merge, which its undo sends to Darlings
+const typedSinceMerge = async (fixture, bookId) => {
+  await join(fixture, bookId);
+  await typeAfter(fixture.page, 'Alpha line.', ' Zulu words.');
+  await flush(fixture.page);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
+};
+
+test('words an undo sends to Darlings are there before the chapter they leave is shortened', withBook(async ({ fixture, page, bookId }) => {
+  await typedSinceMerge(fixture, bookId);
+  await holdReplies(fixture, 'json:write', true); // carried out, and unanswered
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBe(1);
+  await page.waitForTimeout(500);
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([ZULU]);
+  expect(await readChapterWords(fixture, bookId, 'ch-one'), 'nothing is shortened yet').toBe(ZULU);
+  expect(await readChapterWords(fixture, bookId, 'ch-two'), 'a chapter coming back does not wait').toBe(WORDS_TWO);
+  await release(fixture);
+  await flush(page);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([ZULU]);
+}));
+
+test('words an undo sends to Darlings do not wait for a chapter that is slow to save', withBook(async ({ fixture, page, bookId }) => {
+  await typedSinceMerge(fixture, bookId);
+  await holdChapter(fixture, 'ch-three');
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBe(1);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+  expect(await darlingsOnDisk(fixture, bookId)).toEqual([ZULU]);
+  await release(fixture);
+}));
+
+test('words an undo sends to Darlings and Darlings refuses are in Unsaved before the chapter is shortened', withBook(async ({ fixture, page, bookId }) => {
+  await typedSinceMerge(fixture, bookId);
+  await holdRefusal(fixture);
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(await readChapterWords(fixture, bookId, 'ch-one')).toBe(ZULU);
+  await release(fixture);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-one')).toBe('Alpha line. Bravo line.');
+  expect(await unsavedWords(fixture)).toEqual(['Chapter 1 ' + ZULU]);
+}));
+
+test("a delete redone has the chapter's words in Darlings while its saves are unanswered", withBook(async ({ fixture, page, bookId }) => {
+  await remove(fixture, bookId);
+  await page.evaluate(() => structuralUndo());
+  await flush(page);
+  expect(await darlingsOnDisk(fixture, bookId), 'the undo took them out').toEqual([]);
+  await holdReplies(fixture, 'chapter:write', false);
+  await page.evaluate(() => { structuralRedo(); });
+  await expect.poll(() => darlingsOnDisk(fixture, bookId)).toEqual([WORDS_TWO]);
+  await release(fixture);
+}));
+
+test('two deletes undone at once: Darlings keeps each chapter until it is saved, then neither', withBook(async ({ fixture, page, bookId }) => {
+  await remove(fixture, bookId);
+  await page.evaluate(() => deleteChapterToDarlings('ch-three'));
+  await flush(page);
+  await holdChapter(fixture, 'ch-two');
+  await page.evaluate(() => { structuralUndo(); structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBe(1);
+  await expect.poll(() => readChapterWords(fixture, bookId, 'ch-three')).toBe('Echo line.');
+  await page.waitForTimeout(500);
+  expect(await darlingsOnDisk(fixture, bookId)).toContain(WORDS_TWO);
+  await release(fixture);
+  await expect.poll(() => darlingsOnDisk(fixture, bookId)).toEqual([]);
+}));
+
+// the notes wait for no chapter, so a book opened again straight after shows them
+test('a sticky note an undo brings back is on disk while its saves are unanswered', withBook(async ({ fixture, page, bookId }) => {
+  await addNote(page, 'Check the harbour.');
+  await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour.']);
+  await page.evaluate(() => document.activeElement.blur());
+  await remove(fixture, bookId);
+  await flush(page);
+  expect(await listOnDisk(fixture, bookId, 'stickies')).toEqual([]);
+  await holdReplies(fixture, 'chapter:write', false);
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour.']);
+  await release(fixture);
+}));
