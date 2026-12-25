@@ -272,6 +272,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     return false;
   }
 
+  /** Whether the server is there: known, or found out with one short question, since a tick that finds nobody asks more than once. */
+  const answers = async (r: Remote): Promise<boolean> => sync.status().online === true || r.state().then(() => true, () => false);
+
   const ops: OpsQueue = {
     async call(channel, payload, local) {
       if (!channels.has(channel)) return local(payload);
@@ -284,9 +287,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
       const unsent = () => sync.pending().includes(pageOf(payload) ?? '');
       let mayHaveRun = false;
       const isRename = channel === 'pages.rename';
-      // the server has to have the words written on a page before an op on it
-      if (!writers && q.length === 0 && sync.status().online && unsent()) await sync.tick();
-      if (r && q.length === 0 && !(writers && (sync.status().online === false || unsent()))) {
+      // the server has to have the words written on a page before an op on it, and a rename changes the links in other pages too
+      if (!writers && r && q.length === 0 && (isRename ? sync.pending().length > 0 : unsent()) && await answers(r)) await sync.tick();
+      if (r && q.length === 0 && !unsent() && !(writers && sync.status().online === false)) {
         sentAt = sync.versions();
         try {
           const out = await r.op(channel, mapIds(payload, ids), key);

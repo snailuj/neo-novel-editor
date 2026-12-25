@@ -1137,3 +1137,26 @@ test('words that can never be sent do not hold the ops behind their rename for g
   assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['behind']);
   assert.equal((await onServer(s.tree))[SURF], p3('one A', 'two', 'three'));
 });
+
+// Rule: an op on a page never reaches the server ahead of the words typed there, whatever this device last heard of the server.
+for (const heard of ['away', 'nothing yet'] as const) {
+  for (const op of ['a rename', 'a librarian edit'] as const) {
+    test(`words typed offline, the server back but last heard of as ${heard}: ${op} sends them first`, async (t) => {
+      const one = await noteDevice(t);
+      one.online.on = false;
+      await one.edit(p3('one A', 'two', 'three'));
+      if (heard === 'away') await one.d.sync.tick(); else await one.d.sync.stop();
+      const { d, ops, call } = heard === 'away' ? one : opsDevice(t, one.s.url, one.online, { root: one.d.root });
+      assert.equal(d.sync.status().online, heard === 'away' ? false : null);
+      one.online.on = true;
+      if (op === 'a rename') await call('pages.rename', { id: NOTE, path: SURF });
+      else assert.deepEqual(await call('pages.edit', { page: NOTE, before: p3('one A', 'two', 'three'), after: p3('one A', 'two', 'three L'), as: 'librarian' }), { ok: true });
+      assert.equal(one.s.calls.length, 1, 'the server ran it, once');
+      await d.sync.tick();
+      const want = op === 'a rename' ? { [SURF]: p3('one A', 'two', 'three') } : { [NOTE]: p3('one A', 'two', 'three L') };
+      assert.deepEqual(await onServer(one.s.tree), want);
+      assert.deepEqual(d.files(), want);
+      assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+    });
+  }
+}
