@@ -1,12 +1,13 @@
 // The hoard's own tools over the API: its project pages, read-only, and the librarian's
-// checks run as background jobs. Nothing here writes into the clone: projects are read with
-// `lstat`-style listing and hashed without `-w`, and the tools run with their environment
+// checks run as background jobs. Nothing here writes into the clone: projects are listed without
+// following a link and hashed without `-w`, and the tools run with their environment
 // and bytecode redirected out of the tree.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
+import { toldOf } from './findings.ts';
 import { createRepoGit } from './git.ts';
 import { hoardTool } from './hoard-check.ts';
 import type { Log } from './log.ts';
@@ -17,6 +18,8 @@ export interface HoardToolsOptions {
   /** The server state folder, outside the repo. */
   state: string;
   log: Log;
+  /** Whether the server serves a name from the clone's top (servesName). */
+  serves: (name: string) => boolean;
   /** `uv` itself; `args` go before `run`. */
   uv?: { command: string; args?: string[] };
   /** Bytes kept per output stream. */
@@ -44,7 +47,11 @@ type Tool = (typeof TOOLS)[number];
 
 interface Job {
   id: string; tool: Tool; state: 'running' | 'done' | 'failed';
-  exitCode: number | null; signal: string | null; stdout: string; stderr: string; truncated: boolean;
+  exitCode: number | null; signal: string | null; truncated: boolean;
+  /** A line for each finding about a served file. What the tool printed is in the server's log. */
+  stdout: string;
+  /** How many findings are left out, as about files that are not served. */
+  others: number;
   startedAt: string; endedAt: string | null; ms: number | null; reason?: string;
 }
 
@@ -63,43 +70,44 @@ function projectName(encoded: string): string {
 }
 
 export async function openHoardTools(options: HoardToolsOptions): Promise<HoardTools> {
-  const { repo, state, log, outputLimit = 2 * 1024 * 1024, keepJobs = 20, timeoutMs = 10 * 60_000, probeTimeoutMs = 10_000, graceMs = 2000 } = options;
+  const { repo, state, log, serves, outputLimit = 2 * 1024 * 1024, keepJobs = 20, timeoutMs = 10 * 60_000, probeTimeoutMs = 10_000, graceMs = 2000 } = options;
   const uv = { command: options.uv?.command ?? 'uv', args: options.uv?.args ?? [] };
   const git = createRepoGit(repo);
   const projectsDir = path.join(repo, 'projects');
 
-  /** Regular `.md` files directly in projects/, by real file name. Dirent comes from lstat, so links and folders are out. */
-  async function pages(): Promise<{ name: string; file: string }[] | null> {
+  const notServed = () => new ApiError('not_served', 403, 'the server does not serve projects/: list it with --folders, as a plain folder at the clone\'s top and not a link');
+
+  /** The served `.md` files directly in projects/, by real file name. */
+  async function pages(): Promise<{ name: string; file: string }[]> {
     let entries;
     try {
-      // A linked projects/ could point anywhere on the host, so it counts as absent.
-      if ((await lstat(projectsDir)).isSymbolicLink()) {
-        log('warn', 'hoard.projects.linked', { dir: projectsDir });
-        return null;
-      }
       entries = await readdir(projectsDir, { withFileTypes: true });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
       log('warn', 'hoard.projects.missing', { dir: projectsDir });
-      return null;
+      return [];
     }
-    return entries.filter((d) => d.isFile() && d.name.endsWith('.md'))
+    return entries.filter((d) => d.isFile() && d.name.endsWith('.md') && serves(`projects/${d.name}`))
       .map((d) => ({ name: d.name.slice(0, -'.md'.length).normalize('NFC'), file: d.name }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   async function projects(method: string, rest: string): Promise<HoardReply> {
     if (method !== 'GET') throw methodNotAllowed();
+    // any page there answers for the folder, one that is not there too
+    if (!serves('projects/page.md')) throw notServed();
     if (rest === '/projects') {
-      const found = (await pages()) ?? [];
+      const found = await pages();
       log('info', 'hoard.projects.list', { count: found.length });
       return { status: 200, json: { projects: found.map((p) => ({ name: p.name })) } };
     }
     const name = projectName(rest.slice('/projects/'.length));
     // Exact match against the listing: the host disk may fold case, the API must not.
-    const page = (await pages())?.find((p) => p.name === name);
+    const page = (await pages()).find((p) => p.name === name);
     if (!page) throw new ApiError('not_found', 404, `no project ${JSON.stringify(name)}`);
     const bytes = await readFile(path.join(projectsDir, page.file));
+    // a link that took its place meanwhile may be what was read
+    if (!serves(`projects/${page.file}`)) throw notServed();
     log('info', 'hoard.project.read', { name, bytes: bytes.length });
     return { status: 200, bytes, headers: { 'Content-Type': 'text/markdown; charset=utf-8', ETag: `"${await git.blobId(bytes)}"` } };
   }
@@ -168,7 +176,7 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
   function start(tool: Tool): Job {
     const t0 = performance.now();
     const job: Job = {
-      id: randomUUID(), tool, state: 'running', exitCode: null, signal: null, stdout: '', stderr: '', truncated: false,
+      id: randomUUID(), tool, state: 'running', exitCode: null, signal: null, truncated: false, stdout: '', others: 0,
       startedAt: new Date().toISOString(), endedAt: null, ms: null,
     };
     const { args, env: toolEnv } = hoardTool(uv, state, [tool]);
@@ -195,14 +203,17 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
       job.state = state;
       job.exitCode = exitCode;
       job.signal = signal;
-      job.stdout = Buffer.concat(out[0]).toString('utf8');
-      job.stderr = Buffer.concat(out[1]).toString('utf8');
+      const [stdout, stderr] = out.map((chunks) => Buffer.concat(chunks).toString('utf8')) as [string, string];
+      const told = toldOf(stdout.split(/\r?\n/).filter((line) => line.trim()), serves);
+      job.stdout = told.lines.map((line) => `${line}\n`).join('');
+      job.others = told.others;
       job.endedAt = new Date().toISOString();
       job.ms = Math.round(performance.now() - t0);
       running.delete(tool);
       live.delete(job.id);
       clearTimeout(timer);
       evict(job.id);
+      log('info', 'hoard.job.output', { id: job.id, tool, stdout, stderr });
       log(state === 'done' ? 'info' : 'warn', 'hoard.job.end', { id: job.id, tool, state, exitCode, signal, reason: job.reason, ms: job.ms, truncated: job.truncated });
       settle();
     };
