@@ -133,14 +133,15 @@ interface PageEdit { page: string; before: string; after: string; as: 'librarian
 const CHANNELS = new Set(['notes.add', 'notes.reply', 'pages.append', 'pages.edit', 'pages.create', 'pages.rename', 'marks.add']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void } = {}) {
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void; put?: (p: string) => void } = {}) {
   const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
   // `duringOp` runs while an op is on its way to the server
-  // `get` runs before each fetch of a file, and can refuse it
+  // `get` and `put` run before each fetch and each send of a file, and can refuse it
   const real: Remote = {
     ...plain,
     op: async (c, p, k) => { options.duringOp?.(); return plain.op(c, p, k); },
     get: async (p) => { options.get?.(p); return plain.get(p); },
+    put: async (p, ...rest) => { options.put?.(p); return plain.put(p, ...rest); },
   };
   const dead = createRemote({ url: 'http://127.0.0.1:1022', device: 'd', timeoutMs: 2000 });
   const remote = () => (online.on ? real : dead);
@@ -1751,5 +1752,46 @@ for (const n of [1, 2]) {
     const texts = kept().map(([, text]) => text);
     assert.equal(new Set(d.sync.clashes().map((c) => c.kept)).size, n + 1, 'no copy is written over another');
     for (const words of ['three mine', ...(n === 2 ? ['one ours', 'one L'] : ['three L'])]) assert.ok(texts.some((x) => x?.includes(words)), words);
+  });
+}
+
+for (const how of ['between the telling and the send', 'before a page that cannot be read'] as const) {
+  test(`another device saves the page ${how}: the writer's words that the librarian replaced offline are kept aside`, async (t) => {
+    let unread = false;
+    const { s, online, d, edit, there, kept } = await noteDevice(t, { get: (p) => { if (unread && p === NOTE && !credits(s).length) throw new SyncOffline(`GET ${p}: cut`); } });
+    online.on = false;
+    await edit(p3('one', 'two', 'three mine'));
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    const save = async () => { await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version }); };
+    if (how === 'between the telling and the send') s.control.credit = save;
+    else { await save(); unread = true; }
+    online.on = true;
+    for (let i = 0; i < 8; i += 1) await d.sync.push();
+    assert.equal(credits(s).length, 1, 'the baseline: the server was told, and then refused the page');
+    assert.deepEqual([d.read(NOTE), await there()], [p3('one', 'two B', 'three'), p3('one', 'two B', 'three')]);
+    assert.deepEqual(kept().map(([, text]) => text).sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
+  });
+}
+
+for (const restarts of [false, true]) {
+  test(`the server is told, the send is cut off${restarts ? ', the device restarts' : ''}, and another device saves before the next try: the writer's words that the librarian replaced offline are kept aside`, async (t) => {
+    let cut = false;
+    const { s, online, d, edit, there } = await noteDevice(t, { put: (p) => { if (cut && p === NOTE) throw new SyncOffline(`PUT ${p}: cut`); } });
+    online.on = false;
+    await edit(p3('one', 'two', 'three mine'));
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    cut = true;
+    online.on = true;
+    await d.sync.push();
+    assert.equal(credits(s).length, 1, 'the baseline: the server was told');
+    assert.equal(await there(), p3('one', 'two', 'three'), 'the baseline: and did not get the page');
+    await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+    cut = false;
+    const { sync } = restarts ? opsDevice(t, s.url, online, { root: d.root }).d : d;
+    for (let i = 0; i < 4; i += 1) await sync.push();
+    assert.equal(credits(s).length, 1, 'told once');
+    assert.deepEqual([d.read(NOTE), await there()], [p3('one', 'two B', 'three'), p3('one', 'two B', 'three')]);
+    const aside = sync.clashes().map((c) => fs.readFileSync(path.join(d.root, ...c.kept!.split('/')), 'utf8'));
+    assert.deepEqual(aside.sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
   });
 }
