@@ -19,9 +19,10 @@ test('an address with nothing answering is unreachable', async () => {
 
 test('a web server that is not a hoard API server is not_hoard', async (t) => {
   const { createServer } = await import('node:http');
-  const server = createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html></html>'); });
+  let body = '<html></html>';
+  const server = createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(body); });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const { port } = server.address() as { port: number };
-  assert.deepEqual(await checkServer(`http://127.0.0.1:${port}`, 'd'), { ok: false, reason: 'not_hoard' });
+  for (body of ['<html></html>', '{}', 'null', '{"epoch":"","seq":0}']) assert.deepEqual(await checkServer(`http://127.0.0.1:${port}`, 'd'), { ok: false, reason: 'not_hoard' }, body);
 });

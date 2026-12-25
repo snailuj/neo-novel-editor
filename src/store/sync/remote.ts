@@ -70,6 +70,8 @@ const ABOUT_THE_REQUEST = new Set([401, 403, 407, 408, 425, 429]);
 /** `fetch` failed before there was a connection. */
 const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
+const NOT_A_STATE = "not a library server's state";
+
 const filePath = (p: string) => `/v1/files/${p.split('/').map(encodeURIComponent).join('/')}`;
 
 export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn = fetch }: RemoteOptions): Remote {
@@ -118,7 +120,9 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const res = await call('GET', '/v1/state');
       if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
       const body = await json(res);
-      return { epoch: String(body.epoch), seq: Number(body.seq), ...('folders' in body ? { folders: body.folders } : {}) };
+      // taken for a state, it would say that the server lists nothing, and so serves everything
+      if (typeof body?.epoch !== 'string' || !Number.isInteger(body.seq)) throw new SyncOffline(`GET /v1/state: ${NOT_A_STATE}`);
+      return { epoch: body.epoch, seq: body.seq, ...('folders' in body ? { folders: body.folders } : {}) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
@@ -183,9 +187,9 @@ export async function checkServer(url: unknown, device: string, timeoutMs = 5000
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'bad_address' };
   try {
     const state = await createRemote({ url: parsed.origin, device, timeoutMs }).state();
-    if (!state.epoch || !Number.isInteger(state.seq)) return { ok: false, reason: 'not_hoard' };
+    if (!state.epoch) return { ok: false, reason: 'not_hoard' };
   } catch (err) {
-    return { ok: false, reason: err instanceof SyncOffline && /unreadable JSON|: [1-4]\d\d$/.test(err.message) ? 'not_hoard' : 'unreachable' };
+    return { ok: false, reason: err instanceof SyncOffline && (err.message.endsWith(NOT_A_STATE) || /unreadable JSON|: [1-4]\d\d$/.test(err.message)) ? 'not_hoard' : 'unreachable' };
   }
   return { ok: true, server: parsed.origin };
 }
