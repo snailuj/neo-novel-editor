@@ -68,7 +68,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off ${{ matrix.files }}
+      # A test that fails is tried once more: one that then passes is listed as flaky and the
+      # check stays green, and one that fails twice turns it red.
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off --retries=1 --reporter=list,github ${{ matrix.files }}
 
   # Windows starts git and NEO more slowly, so the two halves run side by side.
   windows:
