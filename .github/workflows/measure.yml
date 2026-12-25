@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4]
+        copy: [1, 2, 3, 4, 5, 6]
+        files: [two-windows.spec, --grep-invert two-windows.spec]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -21,11 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d9d48be1ae59f1b220c52aa09d37af8b2cdc0598
+          ref: 3100b396e5e708c87bd737f7f188c0f8661010ee
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:playwright -- --trace off ${{ matrix.files }}
