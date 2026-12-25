@@ -411,6 +411,9 @@ async function deleteChapterQuiet(chId) {
   if (book.sectionNotes) delete book.sectionNotes[chId];
   if (book.chapterNotes) delete book.chapterNotes[chId];
   if (book.chapterKinds) delete book.chapterKinds[chId];
+  // for an undo to bring back with the chapter, as they went (see stickiesNow)
+  const notes = stickies.filter((s) => s.chapterId === chId);
+  for (const snap of undoStack) snap.goneStickies = { ...snap.goneStickies, [chId]: notes };
   stickies = stickies.filter((s) => s.chapterId !== chId);
   writeSidecar(book.id, 'stickies', stickies);
   const bookId = book.id;

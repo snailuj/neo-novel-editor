@@ -1183,3 +1183,34 @@ test('words added to a sticky note between a merge and its undo stay in the note
   await expect.poll(async () => JSON.parse(await readFile(path.join(bookDir(fixture, bookId), 'stickies.json'), 'utf8')).map((s) => s.text))
     .toEqual(['Check the harbour. At dawn.']);
 }));
+
+// Rule: a sticky note that went with its chapter comes back with it, in the words it had as
+// it went, whatever was written while the delete waited. One the writer resolved stays gone.
+for (const c of [
+  { name: 'words are added to the note', act: (page) => moreNote(page, ' At dawn.'), kept: ['Check the harbour. At dawn.'] },
+  { name: 'words are typed in another chapter', act: (page) => typeAfter(page, 'Alpha line.', ' Zulu words.'), kept: ['Check the harbour.'] },
+  { name: 'nothing is written', act: stay, kept: ['Check the harbour.'] },
+  {
+    name: 'words are typed and the note is resolved', kept: [],
+    act: async (page) => { await typeAfter(page, 'Alpha line.', ' Zulu words.'); await page.locator('.sticky .s-done').click(); },
+  },
+]) {
+  test(`a chapter delete waits while ${c.name}, then is undone: its sticky note`, withBook(async ({ fixture, page, bookId }) => {
+    await addNote(page, 'Check the harbour.');
+    await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(['Check the harbour.']);
+    await holdReplies(fixture, 'json:write', true);
+    await menuDelete(page);
+    await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+    await page.waitForFunction(() => undoStack.at(-1).armed); // from here on, writing is the writer's
+    await c.act(page);
+    await release(fixture);
+    expect(await finished(page)).toBe('done');
+    expect(await listedIds(page)).toEqual(['ch-one', 'ch-three']);
+    expect(await page.evaluate(() => stickies.length), 'it went with its chapter').toBe(0);
+    await page.evaluate(() => structuralUndo());
+    expect(await listedIds(page)).toEqual(IDS);
+    await flush(page);
+    expect(await page.evaluate(() => stickies.map((s) => s.text))).toEqual(c.kept);
+    await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(c.kept);
+  }));
+}

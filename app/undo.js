@@ -193,12 +193,21 @@ function footnotesUndone(after, restored) {
     .flatMap((chId) => footnotesIn(chapterHTML[chId]).filter((note) => !there.has(note)).map((note) => footnoteDarling(note, chId)));
 }
 
+// The sticky notes as they stand, and with them those that went with a chapter this undo
+// puts back: the delete took them out, not the writer, however late it was
+function stickiesNow(snap) {
+  const back = Object.entries(snap.goneStickies || {})
+    .filter(([chId]) => chapterHTML[chId] === undefined && snap.chapterHTML[chId] !== undefined)
+    .flatMap(([, notes]) => notes);
+  return [...stickies, ...back.filter((n) => !stickies.some((s) => s.id === n.id))];
+}
+
 // The sticky notes as they were before the action, but with the words written in
 // them since: the undo puts a note back in its chapter, not back to its old words
-function stickiesTyped(after, back) {
+function stickiesTyped(after, back, current) {
   const text = (list, id) => (list.find((s) => s.id === id) || {}).text;
   return back.map((s) => {
-    const now = text(stickies, s.id);
+    const now = text(current, s.id);
     const was = text(after, s.id);
     return now !== undefined && was !== undefined && now !== was ? { ...s, text: now } : s;
   });
@@ -219,6 +228,7 @@ async function structuralUndo(fromRedo) {
   const displaced = [];
   // (a chapter deleted since counts with the words it had as it went)
   const now = { ...snap.gone, ...chapterHTML };
+  const notesNow = stickiesNow(snap);
   for (const chId of new Set([...Object.keys(chapterHTML), ...Object.keys(after.chapterHTML)])) {
     const cur = now[chId];
     const was = after.chapterHTML[chId];
@@ -264,7 +274,7 @@ async function structuralUndo(fromRedo) {
   // lists likewise: what the action changed goes back, anything added or
   // removed since stays that way (the displaced text above included)
   darlings = mergeSidecar(after.darlings, snap.darlings, darlings, true);
-  stickies = mergeSidecar(after.stickies, stickiesTyped(after.stickies, snap.stickies), stickies, false);
+  stickies = mergeSidecar(after.stickies, stickiesTyped(after.stickies, snap.stickies, notesNow), notesNow, false);
   // the whole page before any save: what's typed while one is slow or refused
   // must go into a chapter the book lists
   currentChapterId = book.chapterOrder.includes(currentChapterId) ? currentChapterId : null;
