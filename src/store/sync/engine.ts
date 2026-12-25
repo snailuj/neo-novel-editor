@@ -687,8 +687,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return null;
   }
 
-  /** A chapter new in `list` has yet to go. It goes first, or another device could have the list and wait for a file this one is slow to send. */
+  /** A chapter new in `list` has yet to go. It goes first, or another device could have the list and wait for a file this one is slow to send. A new book's list goes at once: chapters without one are rebuilt into a book with no title there (fs-store.ts rebuildBookMeta). */
   function waitsForChapter(list: string): boolean {
+    if (files[list]?.version == null) return false;
     return [...listed(list)?.ids ?? []].some((id) => {
       const p = chapterPath(list, id);
       return journal.latest(p)?.op === 'put' && files[p]?.version === null && !held.has(p) && unsent.misses(p) < LIST_WAITS;
