@@ -319,6 +319,19 @@ test('a listed file that became a folder, and a folder that became a file, stop 
   assert.deepEqual(status(), ['?? INDEX.html/new.html', '?? lore', 'A  INDEX.html/staged.html', 'D  INDEX.html']);
 });
 
+test('a file that takes the place of a folder is committed though git tracks a file in there which the history leaves out', async (t) => {
+  const { top, run, save, taken } = listed(t);
+  write(top, 'inbox/a/Exports/c', 'c');
+  run('add', '-A');
+  run('commit', '-q', '-m', 'seed');
+  rmSync(path.join(top, 'inbox/a'), { recursive: true });
+  write(top, 'inbox/a', 'a file now');
+  write(top, 'lore/b.html', 'b');
+  assert.equal((await save())?.files, 2);
+  assert.deepEqual(taken(), ['A inbox/a', 'A lore/b.html', 'D inbox/a/Exports/c'], 'git holds no file and folder of one name');
+  assert.equal(await save(), null);
+});
+
 // root reads every file, so the second kind needs a run as anyone else
 const STUCK = {
   'has a pipe in its place': { stick: (file: string) => { rmSync(file); execFileSync('mkfifo', [file]); }, untracked: [], skip: process.platform === 'win32' },
