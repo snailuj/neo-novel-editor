@@ -291,3 +291,103 @@ test('Chromium reads each page\'s manifest without complaint, under the page\'s 
   }
   expect(errors).toEqual([]);
 });
+
+/** Another device's own calls on the server. */
+const api = {
+  file: (name) => `${url}v1/files/${name.split('/').map(encodeURIComponent).join('/')}`,
+  async etag(name) { return (await fetch(this.file(name))).headers.get('etag'); },
+  async put(name, text) {
+    const res = await fetch(this.file(name), { method: 'PUT', body: text, headers: { 'If-Match': await this.etag(name) } });
+    expect(res.status).toBe(200);
+  },
+  async remove(name) { expect((await fetch(this.file(name), { method: 'DELETE', headers: { 'If-Match': await this.etag(name) } })).status).toBe(200); },
+  async move(from, to) {
+    const res = await fetch(`${url}v1/moves`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to, ifMatch: (await this.etag(from)).replaceAll('"', '') }) });
+    expect(res.status).toBe(200);
+  },
+};
+const holding = (words) => Object.entries(library()).filter(([, text]) => text.includes(words)).map(([name]) => name);
+
+for (const what of ['chapter', 'book']) {
+  test(`words typed on in a ${what} another device has deleted are kept in Unsaved, and the page says so`, async () => {
+    const { page } = await phone();
+    const id = await newBook(page);
+    await body(page).tap();
+    await page.keyboard.type(`Before the ${what} went.`);
+    await expect.poll(() => chaptersWith(`Before the ${what} went.`).length).toBe(1);
+    const [chapter] = chaptersWith(`Before the ${what} went.`);
+    // the list is saved after the chapter it names
+    await expect.poll(() => library()[`${id}/book.json`]).toContain(path.basename(chapter, '.html'));
+    if (what === 'chapter') {
+      const list = JSON.parse(library()[`${id}/book.json`]);
+      await api.put(`${id}/book.json`, JSON.stringify({ ...list, chapterOrder: [], removedChapters: list.chapterOrder }));
+      await api.remove(chapter);
+    } else {
+      const names = Object.keys(library()).filter((name) => name.startsWith(`${id}/`)).sort((a) => (a.endsWith('/book.json') ? 1 : -1));
+      for (const name of names) await api.move(name, `Deleted Books/${name}`);
+    }
+    await type(page, `After the ${what} went.`);
+    await expect(page.locator('#web-net')).toContainText('was deleted on another device or in another tab.');
+    await expect(page.locator('#web-net')).toContainText(`“Crossing”`);
+    await expect(page.locator('#web-net')).toContainText(`Unsaved/${id}-`);
+    const kept = holding(`After the ${what} went.`);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^Unsaved\//);
+    expect(Object.keys(library()).filter((name) => name.startsWith(`${id}/`) && (what === 'book' || name === chapter))).toEqual([]);
+    await shot(page, `${what}-gone`);
+  });
+}
+
+test('a page that dies while its writer types without a pause has lost no more than the last two seconds', async () => {
+  const { context, page } = await phone();
+  await newBook(page);
+  await body(page).tap();
+  await page.evaluate(() => { document.execCommand('insertText', false, 'The tide turned over the flats again. '.repeat(2800)); });
+  await expect.poll(() => chaptersWith('over the flats').length, { timeout: 15_000 }).toBe(1);
+  await page.waitForTimeout(1000);
+  const words = Array.from({ length: 40 }, (_, i) => `gull${i},`);
+  const times = [];
+  for (const word of words) {
+    await page.keyboard.type(`${word} `, { delay: 30 });
+    times.push(Date.now());
+  }
+  const died = Date.now();
+  expect(chaptersWith('gull20,'), 'the app itself had no pause to save in').toEqual([]);
+  const cdp = await context.newCDPSession(page);
+  cdp.send('Page.crash').catch(() => {}); // it never answers
+  await page.waitForEvent('crash');
+  await phone({ context });
+  const safe = words.filter((_, i) => died - times[i] > 2500);
+  expect(safe.length).toBeGreaterThan(5);
+  await expect.poll(() => chaptersWith(safe.at(-1)).length).toBe(1);
+  const text = library()[chaptersWith(safe.at(-1))[0]].toLowerCase(); // the first opens a sentence
+  expect(safe.filter((word) => !text.includes(word))).toEqual([]);
+});
+
+test('what two tabs were told is all there on the next load, until it is dismissed', async () => {
+  const one = await phone();
+  const id = await newBook(one.page);
+  await expect.poll(() => library()[`${id}/book.json`]).toBeTruthy();
+  const two = await phone({ context: one.context });
+  await shelf(two.page);
+  const line = (page) => page.locator('#web-net');
+  for (const [{ page }, name] of [[one, 'x1'], [two, 'x2']]) {
+    await page.evaluate(([book, ch]) => {
+      const entry = { v: 1, kind: 'chapter', path: `${book}/chapters/${ch}.html`, words: `<p>${ch}</p>`, base: null, at: Date.now(), by: 'gone', n: 1, sent: [] };
+      localStorage.setItem(`neo-unsent:${entry.path}#gone.1`, JSON.stringify(entry));
+      window.dispatchEvent(new Event('online'));
+    }, [id, name]);
+    await expect(line(page)).toContainText(`${id}-${name}-`);
+  }
+  await one.page.close();
+  await two.page.close();
+  const next = await phone({ context: one.context });
+  await expect(line(next.page).getByRole('button', { name: 'Dismiss' })).toHaveCount(2);
+  for (const left of [1, 0]) {
+    await line(next.page).getByRole('button', { name: 'Dismiss' }).first().tap();
+    await expect(line(next.page).getByRole('button', { name: 'Dismiss' })).toHaveCount(left);
+  }
+  await next.page.reload();
+  await shelf(next.page);
+  await expect(line(next.page)).toBeHidden();
+});

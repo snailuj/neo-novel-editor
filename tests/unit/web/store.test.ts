@@ -257,7 +257,7 @@ test('a copy that cannot be finished leaves no half book behind', async (t) => {
   const page = open(server);
   let puts = 0;
   // nor does it go when it is sent once more
-  for (const nth of [3, 4]) page.net.before((method) => method === 'PUT' && (nth === 3 ? puts += 1 : puts) === 3, async () => { throw new TypeError('gone'); });
+  for (const nth of [3, 4]) page.net.before((method) => method === 'PUT' && (nth === 3 ? (puts += 1) : puts) === 3, async () => { throw new TypeError('gone'); });
   await assert.rejects(page.neo.duplicateBook('book-tide', 'Half'), { name: 'SyncOffline' });
   assert.deepEqual(await server.paths(), before);
 });
@@ -271,7 +271,7 @@ test('a deleted book moves to Deleted Books with its list last, and a delete cut
   const files = (await server.paths()).map((p) => p.replace('book-tide/', 'Deleted Books/book-tide/'));
   const page = open(server);
   let moves = 0;
-  for (const nth of [3, 4]) page.net.before((method) => method === 'POST' && (nth === 3 ? moves += 1 : moves) === 3, async () => { throw new TypeError('gone'); });
+  for (const nth of [3, 4]) page.net.before((method) => method === 'POST' && (nth === 3 ? (moves += 1) : moves) === 3, async () => { throw new TypeError('gone'); });
   assert.equal(await page.neo.deleteBook('book-tide', 'Tide'), false);
   assert.ok((await server.paths()).includes('book-tide/book.json'), 'still on the shelf');
   assert.equal(page.notices.length, 1);

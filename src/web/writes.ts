@@ -15,7 +15,7 @@ import type { Entry, Unsent } from './unsent.ts';
  */
 export interface Notice { kind: 'kept' | 'parked' | 'chapter-gone' | 'book-gone' | 'undeleted' | 'half-deleted'; path: string; file: string; name?: string }
 /** Words the server will not take as they are. `name`: the title of their book. */
-export interface Refused { kind: Entry['kind']; path: string; name: string; status: number; code: string }
+export interface Refused { kind: Entry['kind']; path: string; name: string; status: number; code: string; stored: boolean }
 /** What the open page holds for a waiting file: `busy` while its own save is to come, `sending` the words a save of its own has set out with. */
 export type PageState = (entry: Entry) => { busy: boolean; words?: string; sending?: string } | null | undefined;
 
@@ -334,11 +334,20 @@ export function createWrites(options: WriteOptions) {
     },
     resend,
     titled: aside.titled,
-    /** Waiting words the server will not take. */
-    refusals: (): Refused[] => unsent.list().flatMap(({ kind, path, by }) => {
-      const err = refused.get(`${path}#${by}`)?.err;
-      return err ? [{ kind, path, name: aside.title(path), status: err.status, code: err.code }] : [];
-    }),
+    /** What there is to say of the words that wait: those that are to be sent, and those the server will not take. */
+    waits(): { since: number | null; unstored: boolean; refused: Refused[] } {
+      const list = unsent.list();
+      const errOf = ({ path, by }: Entry) => refused.get(`${path}#${by}`)?.err;
+      const toSend = list.filter((entry) => !errOf(entry));
+      return {
+        since: toSend[0]?.at ?? null,
+        unstored: toSend.some((entry) => !unsent.stored(entry)),
+        refused: list.flatMap((entry) => {
+          const err = errOf(entry);
+          return err ? [{ kind: entry.kind, path: entry.path, name: aside.title(entry.path), status: err.status, code: err.code, stored: unsent.stored(entry) }] : [];
+        }),
+      };
+    },
     /** Whether the words waiting for a file are safe in this browser, not only in this page. */
     holds(path: string): boolean {
       const entry = unsent.list(path).at(-1);

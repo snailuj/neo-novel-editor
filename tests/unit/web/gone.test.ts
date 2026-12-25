@@ -134,6 +134,7 @@ test('no save of any kind brings a deleted book back, and what only this page he
   await page.neo.writeJSON(BOOK, 'darlings', [{ id: 'd2' }, ...darlings]);
   meta.subtitle = 'a new one';
   await page.neo.writeBookMeta(BOOK, meta, ['c1', 'c2']);
+  await assert.rejects(page.neo.snapshotWrite(BOOK, '20260101T000000Z-d-1-2-abc', 'c1.html', '<p>One.</p>'), /\[store:not_found\]/);
   await page.neo.writeLibrary(library);
   assert.deepEqual(await under(server, `${BOOK}/`), {});
   assert.deepEqual(await under(server, BIN), bin);

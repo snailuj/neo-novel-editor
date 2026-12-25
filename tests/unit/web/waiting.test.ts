@@ -64,17 +64,18 @@ test('words the server refuses are sent again when they change or the page is op
   const save = (words: string) => page.writes.chapter(BOOK, 'c1', words, '<p>1</p>');
   const puts = () => page.net.seen.filter((line) => line.startsWith('PUT')).length;
   await assert.rejects(save(long), { name: 'Refusal', status: 413 });
-  assert.deepEqual(page.writes.refusals(), [{ kind: 'chapter', path: at(1), name: 'Tide', status: 413, code: 'too_large' }]);
+  assert.deepEqual(page.writes.waits().refused, [{ kind: 'chapter', path: at(1), name: 'Tide', status: 413, code: 'too_large', stored: true }]);
+  assert.equal(page.writes.waits().since, null, 'nothing is about to be sent');
   for (let round = 0; round < 3; round++) await page.writes.resend();
   await assert.rejects(save(long), { name: 'Refusal' });
   assert.equal(puts(), 1);
   const later = load(server, { storage, session: 'two' });
   await later.writes.resend();
   assert.equal(later.net.seen.filter((line) => line.startsWith('PUT')).length, 1);
-  assert.equal(later.writes.refusals().length, 1);
+  assert.equal(later.writes.waits().refused.length, 1);
   assert.equal(await save('<p>1 cut down</p>'), true);
   assert.equal(await server.text(at(1)), '<p>1 cut down</p>');
-  assert.deepEqual(page.writes.refusals(), []);
+  assert.deepEqual(page.writes.waits().refused, []);
 });
 
 test('a page still open is left to send its own new chapter, and one that is gone has it sent for it', async (t) => {

@@ -7,6 +7,7 @@ import { createServerFiles } from './files.ts';
 import { pageState, unsavedPages } from './page.ts';
 import { createWebStore } from './store.ts';
 import type { Say } from './status.ts';
+import { keepTyping } from './typing.ts';
 import { createStatusLine, download, untilRead } from './ui.ts';
 import { createUnsent } from './unsent.ts';
 import { createWrites } from './writes.ts';
@@ -17,6 +18,8 @@ declare const keepUnsavedWords: () => unknown;
 
 const RETRY_MS = 15_000;
 const LOOK_MS = 3_000;
+/** What another tab is given to say that it is there. */
+const ANSWER_MS = 250;
 
 const win = window as unknown as {
   neo: Record<string, unknown>;
@@ -69,12 +72,12 @@ const line = createStatusLine({
   t,
   storage,
   state: () => {
-    const waiting = unsent.list();
-    return { offline: !files.online || navigator.onLine === false, waitingSince: waiting[0]?.at ?? null, unstored: unsent.hasUnstored() };
+    const { since, unstored, refused } = writes.waits();
+    return { offline: !files.online || navigator.onLine === false, waitingSince: since, unstored, refused, unreadable: unsent.unreadable() };
   },
 });
-const writes = createWrites({ files, unsent, session, notify: line.notify, changed: line.render, here: () => t('this browser'), page: pageState(appHeld) });
-const store = createWebStore({ files, writes, t, notify: line.notify, pageBase: (bookId, name) => appHeld()?.sidecarBase[`${bookId}/${name}`] });
+const writes = createWrites({ files, unsent, session, notify: (notice) => line.notify(notice), changed: line.render, here: () => t('this browser'), page: pageState(appHeld) });
+const store = createWebStore({ files, writes, t, notify: (notice) => line.notify(notice), pageBase: (bookId, name) => appHeld()?.sidecarBase[`${bookId}/${name}`] });
 const extras = extraCalls({
   t,
   say: (message) => win.toast?.(message, 8000),
@@ -83,9 +86,18 @@ const extras = extraCalls({
   post: (path, init) => fetch(path, init),
 });
 
+window.addEventListener('storage', (event) => {
+  unsent.heard(event);
+  if (!event.key || event.key.startsWith('neo-notice:')) line.redraw();
+});
+unsent.beat();
+// so that words left by a tab that is gone are sent at once, and those of one that is there are not
+const called = unsent.rollCall(() => new Promise((resolve) => { setTimeout(resolve, ANSWER_MS); }));
+
 let started = false;
 async function readLibrary(): Promise<unknown> {
   if (started) return store.readLibrary();
+  await called;
   const library = await untilRead(t, () => store.readLibrary(), () => unsent.list().length > 0);
   started = true;
   return library;
@@ -117,12 +129,17 @@ followTheme();
 installBack(window, closeOne);
 window.addEventListener('online', send);
 window.addEventListener('offline', () => line.render());
-window.addEventListener('pagehide', leaving);
+window.addEventListener('pagehide', () => { leaving(); unsent.rest(); });
+window.addEventListener('pageshow', () => unsent.beat());
+// between two keys, where the browser can tell: a long chapter takes a slow phone about 10 ms
+const inAGap = (act: () => void) => { if (window.requestIdleCallback) window.requestIdleCallback(act, { timeout: 500 }); else act(); };
+document.addEventListener('input', keepTyping({ held: appHeld, writes, later: (act, ms) => { setTimeout(inAGap, ms, act); } }));
 document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? leaving() : send()));
 window.addEventListener('beforeunload', (event) => { if (unsent.hasUnstored()) event.preventDefault(); });
 setInterval(() => {
+  unsent.beat();
   if (unsent.list().length) send();
-  // with nothing to send, only asking tells that the server is back
-  else if (!files.online) files.refresh().catch((err) => console.debug('the server does not answer yet', err));
+  // with nothing it will take, only asking tells that the server is back
+  if (!files.online) files.refresh().catch((err) => console.debug('the server does not answer yet', err));
 }, RETRY_MS);
 setInterval(() => line.render(), LOOK_MS);

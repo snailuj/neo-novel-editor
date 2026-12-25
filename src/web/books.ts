@@ -224,6 +224,8 @@ export function bookCalls(shelf: Shelf) {
       const path = `${snapshotDir(bookId, name)}/${libName(file)}`;
       await shelf.fresh();
       if (files.version(path) !== null) return false; // written once
+      // a book deleted elsewhere while it is open here gets no folder again
+      if (files.version(`${libName(bookId)}/book.json`) === null) throw new StoreError('not_found', `${bookId} is not on the server`);
       const got = await files.write(path, new TextEncoder().encode(text), null);
       if (!got.ok && got.status !== 412) throw new Error(`${path}: the server would not keep it (${got.status} ${got.code})`);
       return got.ok;
