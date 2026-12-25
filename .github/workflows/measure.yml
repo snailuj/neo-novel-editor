@@ -1,0 +1,38 @@
+# Temporary: runs the tests on each kind of GitHub machine, to see which get a
+# machine at all and what fails where. Not for merging.
+name: Measure
+
+on:
+  push:
+    branches: [claude/project-thread-xp5kly]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure
+  cancel-in-progress: true
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Quick tests
+        run: npm test
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm run gen && npm run test:unit
+      - name: End-to-end tests
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e

@@ -35,8 +35,9 @@ for (const f of files) {
   const ok = run.status === 0;
   if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${f.padEnd(28)} ${summary || (ok ? '' : 'exit ' + run.status + (run.signal ? ' ' + run.signal : ''))}  ${((Date.now() - started) / 1000).toFixed(0)}s`);
+  for (const l of out.split('\n')) if (l.startsWith('DIAG')) console.log('     ' + l);
   if (!ok) {
-    const lines = out.split('\n').filter((l) => /^(FAIL|\s{5}\S)|Error|assert/.test(l)).slice(0, 30);
+    const lines = out.split('\n').filter((l) => /^(FAIL|\s{5}\S)|Error|assert/.test(l)).slice(0, 300);
     console.log(lines.map((l) => '     ' + l).join('\n'));
   }
 }

@@ -730,6 +730,13 @@ test('wide widens the right-hand pane while on, and the page pinned beside it mo
     assert.equal(await js(`document.getElementById('side-pane').classList.contains('wide')`), true);
     assert.ok(await width() > narrow + 100, `${await width()} against ${narrow}`);
     await js(`document.getElementById('side-pin').click()`);
+    console.log('DIAG Error ' + await js(`(() => {
+      const ed = document.getElementById('editor-view'), sc = document.getElementById('paper-scroll'), sp = document.getElementById('side-pane');
+      const at = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.width]; };
+      return JSON.stringify({ inner: [innerWidth, innerHeight], screen: [screen.width, screen.height], ed: ed.className, edAt: at(ed), side: sp.className, pinned: sp.dataset.pinned,
+        left: getComputedStyle(sc).left, scAt: at(sc), sideAt: at(sp), has: ed.matches('.side-pinned:has(#side-pane.wide)'), zoom: getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom'),
+        reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, hover: matchMedia('(hover: hover)').matches, tab: currentTab, trans: getComputedStyle(sc).transition });
+    })()`));
     assert.equal(await pinned(), true, 'the pin button pins the pane');
     const pinnedWide = await left();
     await js(`window.__probe.side.wide(false)`);
