@@ -52,14 +52,20 @@ export async function loadState(dir: string, log: Log): Promise<PersistedState |
   return null;
 }
 
+/** What a start serves: the library's name and any list as one text, and whether there is a list. */
+export interface Scope { said: string; listed: boolean }
+
+/** Whether what was kept under the scope `kept` holds for `now`. What was kept without one was one folder's. */
+export const sameScope = (kept: string | undefined, now: Scope): boolean => kept === now.said || (kept === undefined && !now.listed);
+
 /**
  * The saved state when it was built for what this start serves, else null, which starts a new
  * epoch with an empty index: carried over, whatever is no longer served would reach every
- * device as a delete. A state saved without a scope was one folder's.
+ * device as a delete.
  */
-export function builtFor(saved: PersistedState | null, scope: string, listed: boolean, log: Log): PersistedState | null {
-  if (saved === null || saved.scope === scope || (saved.scope === undefined && !listed)) return saved;
-  log('warn', 'state.folders_changed', { was: saved.scope ?? 'one folder', now: scope });
+export function builtFor(saved: PersistedState | null, scope: Scope, log: Log): PersistedState | null {
+  if (saved === null || sameScope(saved.scope, scope)) return saved;
+  log('warn', 'state.folders_changed', { was: saved.scope ?? 'one folder', now: scope.said });
   return null;
 }
 

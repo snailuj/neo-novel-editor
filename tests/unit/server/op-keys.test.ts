@@ -22,7 +22,7 @@ function setup(t: Parameters<typeof tempDir>[0], extra: Partial<OpKeysOptions> =
   const state = tempDir(t, 'neo-keys-');
   let now = 1_000_000;
   const clock = { now: () => now, advance: (ms: number) => { now += ms; } };
-  const open = (more: Partial<OpKeysOptions> = {}) => openOpKeys({ state, log: captureLog().log, now: clock.now, ...extra, ...more });
+  const open = (more: Partial<OpKeysOptions> = {}) => openOpKeys({ state, scope: { said: 'lore', listed: false }, log: captureLog().log, now: clock.now, ...extra, ...more });
   return { state, clock, open };
 }
 

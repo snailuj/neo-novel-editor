@@ -147,3 +147,42 @@ test('ripple lists, decides and reads answers for no job or card whose source or
   const run = (await s.op('ripple.run', {})).json.result;
   assert.deepEqual(run.problems.map((p: string) => p.split(':')[0]), ['Tide']);
 });
+
+test('an answer or a job kept for a retry is not told, or run again, once the server serves other folders', async (t) => {
+  const words = 'Zebrawood piles stand.';
+  const h = cloneOf(t, {
+    [WHARF]: note(words), [TIDE]: note('Words.'),
+    [RULINGS]: logOf([WHARF], []), '.neo/ripple/packets/j-000000000000.md': words, '.neo/ripple/inbox/j-000000000000.jsonl': 'no answer',
+  });
+  const mark = { kind: 'comment', body: 'Which piles?', anchor: { pIdx: 0, off: 0, exact: 'Zebrawood', prefix: '', suffix: ' piles stand.' } };
+  const asks: Record<string, [string, unknown]> = { done: ['marks.add', { page: WHARF, ...mark }], refused: ['marks.reply', { page: WHARF, markId: 'm-gone', body: 'x' }], job: ['ripple.run', {}] };
+  const seen = ({ status, json }: { status: number; json: any }) => ({ status, json });
+  const askAll = async (s: Awaited<ReturnType<typeof serving>>) => {
+    const out: Record<string, { status: number; json: any }> = {};
+    for (const [name, [channel, payload]] of Object.entries(asks)) {
+      out[name] = seen(await s.client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `key-${name}` } }));
+    }
+    out.poll = seen(await s.client.call('GET', `/v1/ops/jobs/${out.job!.json.job.id}`));
+    return out;
+  };
+  const first = await serving(t, h, ['wiki', 'lore']);
+  await askAll(first);
+  await first.stop();
+  const again = await serving(t, h, ['wiki', 'lore']);
+  const same = await askAll(again);
+  await again.stop();
+  assert.deepEqual([same.done!.status, same.done!.json.replayed, same.refused!.status, same.poll!.json.state], [200, true, 404, 'done'], JSON.stringify(same));
+  assert.match(JSON.stringify([same.done, same.refused, same.poll]), /Zebrawood.*m-gone.*Wharf/, JSON.stringify(same));
+
+  const marks = text(h, marksOf(WHARF));
+  const other = await serving(t, h, ['lore']);
+  const kept = await askAll(other);
+  assert.deepEqual([kept.done!.status, kept.done!.json.code, kept.refused!.status, kept.refused!.json.code], [409, 'outcome_unknown', 404, 'not_found'], JSON.stringify(kept));
+  assert.deepEqual([kept.job!.json.job.id, kept.job!.json.replayed, kept.poll!.json.state, kept.poll!.json.error.code], [same.job!.json.job.id, true, 'failed', 'outcome_unknown']);
+  assert.doesNotMatch(JSON.stringify(kept), /Zebrawood|wharf|wiki|m-gone/i);
+  assert.equal(text(h, marksOf(WHARF)), marks, 'no op ran twice');
+  await other.stop();
+
+  const back = await askAll(await serving(t, h, ['wiki', 'lore']));
+  assert.deepEqual([back.done!.json, back.poll!.json], [same.done!.json, same.poll!.json], 'the answers are there again with the list they were given under');
+});

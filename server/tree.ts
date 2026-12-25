@@ -13,7 +13,7 @@ import { unreadable } from './history/links.ts';
 import { createRepoGit } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, foldKey, TEMP_PREFIX } from './paths.ts';
-import { assertOutsideRepo, builtFor, loadState, saveState, type Entry } from './state.ts';
+import { assertOutsideRepo, builtFor, loadState, saveState, type Entry, type Scope } from './state.ts';
 
 export interface TreeOptions {
   repo: string; library: string; state: string; log: Log;
@@ -55,6 +55,8 @@ export interface Change { path: string; version: string | null }
 export interface Tree {
   state(): Promise<{ epoch: string; seq: number; head: string | null; library: string; serverTime: string } & Record<string, unknown>>;
   currentSeq(): number;
+  /** What this start serves; an answer kept from a start that served something else is not repeated. */
+  readonly scope: Scope;
   changes(since: number, limit: number): { epoch: string; seq: number; changes: Change[]; more: boolean };
   read(p: string): Promise<{ bytes: Buffer; version: string }>;
   put(p: string, bytes: Buffer, pre: Preconditions): Promise<{ version: string; seq: number }>;
@@ -151,7 +153,7 @@ function servedBy({ repo, folders, library, serves }: TreeOptions) {
   const libraryName = folders ? '' : checkPath(library.replace(/\/+$/, ''));
   const said = folders ? { library: '', folders: folders.names() } : { library: `${libraryName}/` };
   const libraryDir = path.join(repo, ...libraryName.split('/'));
-  return { libraryDir, said, scope: JSON.stringify(said), isListed: (p: string) => folders?.serves(p) ?? true, serves: serves ?? servedIn(libraryDir, folders) };
+  return { libraryDir, said, scope: { said: JSON.stringify(said), listed: folders !== undefined }, isListed: (p: string) => folders?.serves(p) ?? true, serves: serves ?? servedIn(libraryDir, folders) };
 }
 
 /** `\\?\D:\x` as `D:\x`, and `\\?\UNC\server\share` as `\\server\share`. Other paths are unchanged. */
@@ -195,7 +197,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     if (no !== undefined) throw notServed(no);
   };
 
-  const loaded = builtFor(await loadState(stateDir, log), scope, options.folders !== undefined, log);
+  const loaded = builtFor(await loadState(stateDir, log), scope, log);
   if (loaded === null) log('warn', 'state.fresh', { stateDir, note: 'seq restarts from 0: clients must resync when state.seq is below their own' });
   // A fresh or rebuilt index starts a new epoch: its seqs mean nothing to a client of the old one.
   const epoch = loaded?.epoch ?? randomUUID();
@@ -237,7 +239,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   }
   /** The library's files, without the marks and details of a page that is not served. */
   const files = async (said: Log, clearTemps: boolean) => (await walk(libraryDir, said, clearTemps, options.folders)).filter((p) => pageOf(p) === null || serves(p));
-  const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope }, sync);
+  const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope: scope.said }, sync);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
@@ -261,7 +263,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       log('info', 'reconcile.changed', { path: p, version: versions[i], seq });
     });
     // an index from before the scope was recorded gets it at once, so that the next start can tell a change
-    if (changed > 0 || loaded?.scope !== scope) await persist();
+    if (changed > 0 || loaded?.scope !== scope.said) await persist();
     log('info', 'reconcile.done', { files: found.length, changed, seq });
     if (changed > 0) options.onChange?.('server');
   }
@@ -468,6 +470,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     },
 
     currentSeq: () => seq,
+    scope,
 
     changes(since, limit) {
       const later = [...index].filter(([, e]) => e.seq > since)

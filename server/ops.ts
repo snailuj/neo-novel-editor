@@ -240,7 +240,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   // the same list asked again gets the running import; another list waits for it to end
   longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
-  const keys = await openOpKeys({ state: options.state, log: options.log, ...options.keys });
+  const keys = await openOpKeys({ state: options.state, scope: tree.scope, log: options.log, ...options.keys });
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
@@ -255,7 +255,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   };
 
   // Job records live in the state folder, so a poll after a restart finds them.
-  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: reportedOf, dir: path.join(options.state, 'ops-jobs') });
+  const jobs = await openJobs({ scope: tree.scope, log: options.log, seq: () => tree.currentSeq(), reported: reportedOf, dir: path.join(options.state, 'ops-jobs') });
 
   /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
   function isLong(channel: string, payload: unknown): boolean {
