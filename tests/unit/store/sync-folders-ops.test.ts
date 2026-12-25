@@ -325,3 +325,65 @@ test('a note made offline in a folder off the list, its name taken on the server
   assert.deepEqual([texts(await there.read(marksOf(A))), texts(await there.read(marksOf(second)))], [['their comment'], ['my comment']]);
   assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
 });
+
+// Random histories of ops and typing on two devices, one or the other offline, while the server
+// starts again with and without lore/, sometimes in the middle of a tick, and requests are lost. At
+// the end, with everything served, no queue holds anything, the devices and the server hold the
+// same, and every word is on the server or in a kept copy.
+// NEO_FOLDER_OPS_SEEDS=from-to runs other seeds; a failure prints its history.
+test('random histories of ops under a changing list lose no word and leave no op waiting', async (t) => {
+  const [from, to] = (process.env.NEO_FOLDER_OPS_SEEDS ?? '1-6').split('-').map(Number);
+  const seen = { ran: 0, lists: 0, offline: 0, crashes: 0 };
+  for (let seed = from; seed <= to; seed += 1) {
+    let x = seed * 7919;
+    const int = (n: number) => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 16) % n; };
+    const pick = <T>(of: readonly T[]): T => of[int(of.length)];
+    const { server, there, ran, make } = await setup(t);
+    const clock = { at: Date.now() };
+    const devices = [make('a', clock), make('b', clock)];
+    const said: string[] = [];
+    const typed: string[] = [];
+    const word = () => { typed.push(`w${typed.length}x`); return typed[typed.length - 1]; };
+    const refused = new Set<string>();
+    /** An op turned away at once wrote nothing: the window still has its words. */
+    const call = async (d: OpsDevice, channel: string, p: string, w: string, q: Request) => {
+      const out = await d.call(channel, q).catch((err: Error) => ({ ok: false, reason: err.message })) as { ok?: boolean; reason?: string };
+      if (out.ok !== false) return p;
+      refused.add(w);
+      return `${p}: ${out.reason}`;
+    };
+    const pages = (d: Faulty) => Object.keys(d.files()).filter((p) => /^(lore|inbox)\//.test(p));
+    for (const p of ['lore/a.html', 'lore/b.html', 'inbox/a.html', 'inbox/b.html']) await devices[0].write(p, `<p>${word()}</p>`);
+    await ticks(2, ...devices);
+    const act: Record<string, (d: OpsDevice) => Promise<unknown>> = {
+      type: async (d) => { const p = pick(pages(d)); await d.write(p, `${d.read(p)!}<p>${word()}</p>`); return p; },
+      edit: async (d) => { const p = pick(pages(d)); const text = d.read(p)!; const w = word(); return call(d, 'pages.edit', p, w, edit(p, text, `${text}<p>${w}</p>`)); },
+      mark: async (d) => { const p = pick(pages(d)); const w = word(); return call(d, 'marks.add', p, w, { page: p, text: `on ${w}` }); },
+      rename: async (d) => { const p = pick(pages(d)); const name = `${p.split('/')[0]}/${said.length}.html`; return call(d, 'pages.rename', `${p} to ${name}`, '', { id: p, path: name, links: [] }); },
+      list: async () => { const list = pick([ALL, NO_LORE]); seen.lists += 1; if (int(2)) { server.restartAfter(int(8), list); return `${list} soon`; } await server.restart(list); return list; },
+      line: async (d) => { d.online = !d.online; seen.offline += 1; return d.online; },
+      fault: async (d) => { const f = { kind: 'drop' as const, call: pick(['get', 'get', 'put'] as const), times: 1 + int(3) }; d.faults.push(f); return `${f.call} ${f.times}`; },
+      crash: async (d) => { d.sync.saveIndex(); d.crash(); seen.crashes += 1; },
+      sync: async (d) => { await d.sync.tick(); return ''; },
+    };
+    for (let i = 0; i < 40; i += 1) {
+      const d = pick(devices);
+      const what = pick(['type', 'edit', 'edit', 'mark', 'mark', 'rename', 'list', 'line', 'fault', 'crash', 'sync', 'sync', 'sync']);
+      said.push(`${devices.indexOf(d)} ${what} ${String(await act[what](d) ?? '')}`);
+    }
+    const told = `seed ${seed}:\n  ${said.join('\n  ')}\n`;
+    for (const d of devices) { d.online = true; d.faults.length = 0; }
+    await server.restart(ALL);
+    // each op on a page changed since is given up after twenty tries and an hour, and the ones behind it wait
+    for (let i = 0; i < 400 && (i < 5 || devices.some((d) => d.queued())); i += 1) { clock.at += 10 * 60_000; await ticks(1, ...devices); }
+    await ticks(2, ...devices);
+    for (const d of devices) assert.deepEqual([d.sync.pending(), d.queued()], [[], 0], told);
+    assert.deepEqual(devices[1].files(), devices[0].files(), told);
+    const texts = await Promise.all(Object.keys(devices[0].files()).map((p) => there.read(p)));
+    const all = [...texts, ...devices.flatMap((d) => d.clashes().map(([, , text]) => text))].join(' ');
+    assert.deepEqual(typed.filter((w) => !all.includes(w) && !refused.has(w)), [], told);
+    seen.ran += ran.length;
+  }
+  t.diagnostic(JSON.stringify(seen));
+  for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no history had any ${k}`);
+});
