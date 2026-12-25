@@ -7,8 +7,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Gate } from './gate.ts';
-import { excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { blobPath, excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';
+import { dropLines, keepsLog, stageLine, type LogEntry } from './vault-log.ts';
 
 export interface Identity {
   name: string;
@@ -67,6 +68,8 @@ export interface CommitOptions {
   exclude?: readonly string[];
   /** Trailer lines (`Neo-Device: tablet`) added under Neo-Checkpoint, in the order given. */
   trailers?: readonly string[];
+  /** What hoard's log says of a librarian commit; written where the clone keeps that log. */
+  entry?: LogEntry;
   log?: GitLog;
 }
 
@@ -173,13 +176,22 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
       throw err;
     }
   }
-  await git.run(library, [
-    '-c', 'user.useConfigOnly=true',
-    'commit', '-q', '--no-verify',
-    '-m', SUBJECTS[options.reason],
-    '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
-    ...taken,
-  ], { env: identityEnv(options.who, options) });
+  const lines: string[] = [];
+  try {
+    if (options.who === 'librarian' && options.entry && keepsLog(repo.top)) lines.push(await stageLine(git, repo.top, options.entry, names.map((n) => blobPath(repo, n))));
+    await git.run(library, [
+      '-c', 'user.useConfigOnly=true',
+      'commit', '-q', '--no-verify',
+      '-m', SUBJECTS[options.reason],
+      '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
+      ...taken, ...lines.map((rel) => `:(top,literal)${rel}`),
+    ], { env: identityEnv(options.who, options) });
+  } catch (err) {
+    await dropLines(git, repo.top, lines).catch((late: unknown) => {
+      options.log?.('error', 'git.log_line: the commit failed, and its log line could not be taken back; the next start does', { lines, message: String(late) });
+    });
+    throw err;
+  }
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
 }

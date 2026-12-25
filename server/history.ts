@@ -15,7 +15,8 @@ import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
-import { currentDevice, recordingWrites } from './device.ts';
+import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
+import { currentChannel, currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
@@ -133,6 +134,13 @@ export class RebaseInProgress extends Error {
   constructor() { super('a rebase is in progress in the clone, so the library is not committed until it is finished or aborted'); }
 }
 
+/** What hoard's log says of a librarian commit made now, for `device`. */
+function logEntry(device: string): LogEntry {
+  const channel = currentChannel() ?? '';
+  const [operation, did] = channel.startsWith('ripple.') ? ['ripple', 'applied a proposal of Ripple\'s'] : channel === 'wiki.import' ? ['import', 'imported pages'] : ['edit', 'edited a page'];
+  return { operation: operation!, text: `Neohoard's librarian ${did}, asked from ${device}.` };
+}
+
 /** The library as a folder of the clone, with the tree's temp files kept out of every commit. */
 async function locate(repo: string, library: string): Promise<LibraryRepo> {
   const top = path.resolve(await topLevel(repo));
@@ -184,6 +192,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
   if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
+  const left = await dropLeftLines(git, repo.top);
+  if (left.length) log('info', 'history.log_lines: lines of the log whose commit was never made were removed', { lines: left });
   const gate = new Gate({ library: () => repo.library, log: gitLog });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
@@ -220,6 +230,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         paths: edit?.paths,
         exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
+        entry: logEntry(names.join(', ')),
       });
       lastFailure = '';
       clearRetry();

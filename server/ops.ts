@@ -269,14 +269,14 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
       if (idem && keys.has(idem.key)) throw new ApiError('key_reused', 422, `idempotency key ${idem.key} was used for a different op or payload`);
       const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
-      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload)), longs.get(channel)!.key?.(payload), idem);
+      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload), channel), longs.get(channel)!.key?.(payload), idem);
       // a key that joined a job another key started is answered with it as a replay
       const replayed = prior !== null || (idem !== undefined && job.idems?.[0]?.key !== idem.key);
       return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(replayed ? { replayed: true as const } : {}) };
     }
     const start = performance.now();
     try {
-      const result = await asOp(device, key, async () => handler(payload));
+      const result = await asOp(device, key, async () => handler(payload), channel);
       log('debug', 'ops.run', { channel, device: device ?? null, seq: tree.currentSeq(), ms: Math.round(performance.now() - start) });
       return { result: result ?? null, seq: tree.currentSeq() };
     } catch (err) {
