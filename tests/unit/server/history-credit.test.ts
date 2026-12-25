@@ -41,7 +41,7 @@ async function served(t: T, h: Hoard, uv?: { command: string; args: string[] }) 
   const lib = await openWithHistory(t, h, uv ? { uv } : {});
   const ops = await openOps(lib, { log: () => {}, state: h.state });
   t.after(() => ops.close());
-  const run = async (channel: string, payload: unknown) => (await ops.run(channel, payload, 'tablet') as { result: any }).result;
+  const run = async (channel: string, payload: unknown, device = 'tablet') => (await ops.run(channel, payload, device) as { result: any }).result;
   const put = (text: string) => lib.tree.put(PAGE, Buffer.from(text), { ifMatch: lib.tree.version(PAGE)!, device: 'laptop' });
   /** Makes git refuse the librarian's commits, or all of them, until the function returned is called. */
   const failing = (all = false) => {
@@ -124,6 +124,21 @@ test('an edit accepted on a device while offline is the librarian\'s, among what
   assert.deepEqual(await s.who(), { ...OLD, 'Typed first.': 'author', 'The gate is open.': 'librarian', 'Typed last.': 'author' });
   assert.deepEqual(claims(h), []);
   await assert.rejects(s.run('git.credit', { page: '../x.html', before, after }), { status: 400 });
+});
+
+test('an edit whose page never arrived is taken back by the device that told of it, and what the writer then does is theirs', async (t) => {
+  const h = vault(t);
+  const s = await served(t, h);
+  const edit = { page: PAGE, before: HEAD.join(''), after: HEAD[0]! };
+  await s.run('git.credit', edit);
+  await s.run('git.credit', { ...edit, withdrawn: true }, 'laptop');
+  assert.equal(claims(h).length, 1, 'only the device that told of it takes it back');
+  await s.run('git.credit', { ...edit, withdrawn: true });
+  await s.run('git.credit', { ...edit, withdrawn: true });
+  assert.deepEqual(claims(h), []);
+  await s.put(HEAD[0]!);
+  await s.checkpoint();
+  assert.deepEqual(made(h), [['book-close', false]], 'the writer took the line out');
 });
 
 test('an edit that landed, or was refused and put back, leaves no claim on what the writer types later', async (t) => {

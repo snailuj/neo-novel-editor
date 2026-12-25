@@ -22,6 +22,8 @@ export interface Claims {
   /** Keeps a claim, and returns its id; the same edit claimed twice is one. */
   add(claim: Claim): Promise<string>;
   drop(ids: readonly string[]): Promise<void>;
+  /** Drops a claim, for the device that made it; false when it holds none. */
+  withdraw(claim: Claim): Promise<boolean>;
   /** Lets go of refused edits, keeping their files in a folder beside the claims, which is returned: the page no longer holds their words. */
   setAside(ids: readonly string[]): Promise<string>;
   /** Lets go of those that are CLAIM_DAYS old: called for claims whose words were looked for and not found. */
@@ -49,9 +51,10 @@ export async function openClaims(dir: string, log: GitLog, now: () => number = D
     }
   }
   let latest = Math.max(0, ...[...claims.values()].map((c) => c.at));
+  const idOf = (claim: Claim) => createHash('sha256').update(JSON.stringify([claim.path, claim.before, claim.after])).digest('hex').slice(0, 32);
   return {
     async add(claim) {
-      const id = createHash('sha256').update(JSON.stringify([claim.path, claim.before, claim.after])).digest('hex').slice(0, 32);
+      const id = idOf(claim);
       if (claims.has(id)) return id;
       // no two alike, as a page's edits are taken in the order they were made
       latest = Math.max(now(), latest + 1);
@@ -62,6 +65,12 @@ export async function openClaims(dir: string, log: GitLog, now: () => number = D
       return id;
     },
     async drop(ids) { for (const id of ids) await remove(id); },
+    async withdraw(claim) {
+      const id = idOf(claim);
+      if (claims.get(id)?.device !== claim.device) return false;
+      await remove(id);
+      return true;
+    },
     async setAside(ids) {
       const aside = `${dir}-refused`;
       await mkdir(aside, { recursive: true });

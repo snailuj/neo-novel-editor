@@ -9,6 +9,7 @@ import { createServer } from '../../../server/http.ts';
 import { createOpsQueue } from '../../../src/store/sync/ops.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { openTestTree, tempHoard } from '../server/support.ts';
+import type { Tree } from '../../../server/tree.ts';
 import { device } from './sync-support.ts';
 
 interface Cleanup { after(fn: () => void | Promise<void>): void }
@@ -31,8 +32,9 @@ async function opsServer(t: Cleanup) {
   const answered = new Map<string, [number, unknown]>();
   // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
   // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op, or those of `refuses`, with this;
+  // `merge`: what a page another device changed becomes, given the text sent; without it such a save is refused.
   // `credit`: runs as a git.credit arrives; `cut`: how many of those lose their connection before an answer
-  const control: { cut: number; slow: number; between: number; down: boolean; answer: [number, unknown] | null; refuses?: string; credit: (() => Promise<void>) | null } = { cut: 0, slow: 0, between: 0, down: false, answer: null, credit: null };
+  const control: { cut: number; slow: number; between: number; down: boolean; answer: [number, unknown] | null; refuses?: string; credit: (() => Promise<void>) | null; merge: ((text: string) => string) | null } = { cut: 0, slow: 0, between: 0, down: false, answer: null, credit: null, merge: null };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -42,9 +44,21 @@ async function opsServer(t: Cleanup) {
     const version = tree.changes(0, 100000).changes.find((c) => c.path === p)?.version ?? null;
     await tree.put(p, Buffer.from(JSON.stringify(data)), version === null ? { ifNoneMatch: '*' } : { ifMatch: version });
   };
+  const put = tree.put.bind(tree) as (...args: Parameters<Tree['put']>) => ReturnType<Tree['put']>;
+  tree.put = (async (p: string, bytes: Buffer, pre: Parameters<Tree['put']>[2]) => {
+    try { return await put(p, bytes, pre); } catch (err) {
+      if ((err as { code?: string }).code !== 'stale' || !control.merge) throw err;
+      return { ...await put(p, Buffer.from(control.merge(bytes.toString('utf8'))), { ifMatch: (await tree.read(p)).version }), merged: true };
+    }
+  }) as Tree['put'];
   const server = createHttp(async (req, res) => {
     const m = /^\/v1\/ops\/(.+)$/.exec(req.url ?? '');
-    if (!m) { files.emit('request', req, res); return; }
+    if (!m) {
+      // a stale save without an id is refused by every server, also by one that merges
+      if (req.method === 'PUT' && /\.html$/.test(req.url ?? '')) delete req.headers['idempotency-key'];
+      files.emit('request', req, res);
+      return;
+    }
     const channel = decodeURIComponent(m[1]);
     const payload = await body(req) as { page: string; text?: string; id?: string; withList?: boolean };
     calls.push(`${channel} ${JSON.stringify(payload)}`);
@@ -1426,7 +1440,9 @@ test('a page still open on the first name goes on with its own words: they are t
 
 // Rule: a librarian edit whose words go up inside a file is told to the server (git.credit) before that file is, whatever
 // sends the file and however long the queue waits. The words themselves never wait for that to work.
-const credits = (s: Awaited<ReturnType<typeof opsServer>>) => s.calls.filter((c) => c.startsWith('git.credit ')).map((c) => JSON.parse(c.slice('git.credit '.length)));
+const told = (s: Awaited<ReturnType<typeof opsServer>>): (PageEdit & { withdrawn?: true })[] => s.calls.filter((c) => c.startsWith('git.credit ')).map((c) => JSON.parse(c.slice('git.credit '.length)));
+const credits = (s: Awaited<ReturnType<typeof opsServer>>) => told(s).filter((c) => !c.withdrawn);
+const withdrawn = (s: Awaited<ReturnType<typeof opsServer>>) => told(s).filter((c) => c.withdrawn).map(({ withdrawn: _, ...c }) => c);
 
 for (const how of ['a tick', 'the push after a save', 'a tick after a restart'] as const) {
   test(`a librarian edit accepted on words typed offline is credited before the page goes up: ${how}`, async (t) => {
@@ -1648,20 +1664,55 @@ for (const why of ['refused', 'stale'] as const) {
 }
 
 // Rule: the server is told of an edit only for a file it will take: one it refuses leaves it looking for an edit that is not on the page.
-test('a page another device changed meanwhile goes aside, and the server is not told of the librarian\'s edit in it', async (t) => {
+// Rule: the server hears of a librarian edit before its page, whatever became of the page there, and hears that it never came if the page is refused.
+for (const later of ['at once', 'once it answers', 'after a restart'] as const) {
+  test(`a page another device changed meanwhile goes aside, and the server is told that the librarian's edit in it never came: ${later}`, async (t) => {
+    const { s, online, d, edit, there, kept } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+    online.on = true;
+    // the server goes away once it has been told
+    if (later !== 'at once') s.control.credit = async () => { s.control.credit = async () => { s.control.cut = 1; }; };
+    await d.sync.tick();
+    assert.equal(d.read(NOTE), p3('one', 'two B', 'three'));
+    assert.deepEqual(kept(), [[NOTE, p3('one A', 'two', 'three L')]]);
+    assert.equal(credits(s).length, 1, 'the baseline: it was told');
+    s.control.credit = null;
+    const { sync } = later === 'after a restart' ? opsDevice(t, s.url, online, { root: d.root }).d : d;
+    for (let i = 0; i < 3; i += 1) await sync.tick();
+    assert.deepEqual(withdrawn(s).slice(later === 'at once' ? 0 : 1), credits(s), 'once, when it answers');
+    assert.equal(await there(), p3('one', 'two B', 'three'));
+  });
+}
+
+test('a page another device changed meanwhile is merged by the server, which is told of the librarian\'s edit in it before', async (t) => {
   const { s, online, d, edit, there, kept } = await noteDevice(t);
   online.on = false;
-  await edit(p3('one A', 'two', 'three'));
-  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  await edit(p3('one', 'two', 'three mine'));
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one A', 'two', 'three L'));
   await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+  s.control.merge = (text) => { assert.equal(credits(s).length, 1, 'told before the page came'); return text.replace('two', 'two B'); };
   online.on = true;
   await d.sync.tick();
-  assert.equal(d.read(NOTE), p3('one', 'two B', 'three'));
-  assert.deepEqual(kept(), [[NOTE, p3('one A', 'two', 'three L')]]);
-  await edit(p3('one', 'two B', 'three A'));
+  assert.deepEqual([d.read(NOTE), await there()], [p3('one A', 'two B', 'three L'), p3('one A', 'two B', 'three L')]);
+  assert.deepEqual([credits(s).length, withdrawn(s), kept(), d.sync.pending()], [1, [], [], []]);
+});
+
+test('the server merges the page and the librarian\'s line is not on it: the writer\'s words that it replaced offline are kept aside', async (t) => {
+  const { s, online, d, edit, kept } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one', 'two', 'three mine'));
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one A', 'two', 'three L'));
+  await s.tree.put(NOTE, Buffer.from(p3('one', 'two', 'three B')), { ifMatch: (await s.tree.read(NOTE)).version });
+  s.control.merge = () => p3('one A', 'two', 'three B');
+  online.on = true;
   await d.sync.tick();
-  assert.equal(await there(), p3('one', 'two B', 'three A'));
-  assert.deepEqual(credits(s), []);
+  assert.equal(d.read(NOTE), p3('one A', 'two', 'three B'));
+  assert.deepEqual(kept(), [[NOTE, p3('one', 'two', 'three mine')]]);
 });
 
 test('a page deleted on the server meanwhile goes up again as a new file, and the server is told of the librarian\'s edit in it', async (t) => {
@@ -1716,24 +1767,6 @@ test('of two librarian edits of a page one is refused and the next is stale, the
   assert.equal(credits(s).length, 2, 'told once');
 });
 
-test('the server\'s copy cannot be read before a page with a librarian edit goes up: the page waits, a few ticks long', async (t) => {
-  for (const passes of [true, false]) {
-    let asked = -1;
-    const { s, online, d, edit, there } = await noteDevice(t, { get: (p) => { if (p === NOTE && asked >= 0 && (asked++ === 0 || !passes)) throw new SyncOffline(`GET ${p}: cut`); } });
-    online.on = false;
-    await edit(p3('one A', 'two', 'three'));
-    await edit(p3('one A', 'two', 'three L'), 'librarian');
-    asked = 0;
-    online.on = true;
-    await d.sync.push();
-    assert.deepEqual([credits(s), await there()], [[], p3('one', 'two', 'three')], 'it waits');
-    let ticks = 1;
-    while (d.sync.pending().length && ticks < 20) { await d.sync.push(); ticks += 1; }
-    assert.ok(ticks <= 5, `${ticks} ticks`);
-    assert.deepEqual([credits(s).length, await there()], [1, p3('one A', 'two', 'three L')]);
-  }
-});
-
 // Rule: a clash keeps every word written here aside, also the writer's own words that the librarian replaced before they were ever sent.
 for (const n of [1, 2]) {
   test(`the writer's words that ${n} librarian edit(s) replaced offline are kept aside when the page clashes`, async (t) => {
@@ -1755,23 +1788,18 @@ for (const n of [1, 2]) {
   });
 }
 
-for (const how of ['between the telling and the send', 'before a page that cannot be read'] as const) {
-  test(`another device saves the page ${how}: the writer's words that the librarian replaced offline are kept aside`, async (t) => {
-    let unread = false;
-    const { s, online, d, edit, there, kept } = await noteDevice(t, { get: (p) => { if (unread && p === NOTE && !credits(s).length) throw new SyncOffline(`GET ${p}: cut`); } });
-    online.on = false;
-    await edit(p3('one', 'two', 'three mine'));
-    await edit(p3('one', 'two', 'three L'), 'librarian');
-    const save = async () => { await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version }); };
-    if (how === 'between the telling and the send') s.control.credit = save;
-    else { await save(); unread = true; }
-    online.on = true;
-    for (let i = 0; i < 8; i += 1) await d.sync.push();
-    assert.equal(credits(s).length, 1, 'the baseline: the server was told, and then refused the page');
-    assert.deepEqual([d.read(NOTE), await there()], [p3('one', 'two B', 'three'), p3('one', 'two B', 'three')]);
-    assert.deepEqual(kept().map(([, text]) => text).sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
-  });
-}
+test('another device saves the page between the telling and the send: the writer\'s words that the librarian replaced offline are kept aside', async (t) => {
+  const { s, online, d, edit, there, kept } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one', 'two', 'three mine'));
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  s.control.credit = async () => { s.control.credit = null; await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version }); };
+  online.on = true;
+  for (let i = 0; i < 4; i += 1) await d.sync.push();
+  assert.equal(credits(s).length, 1, 'the baseline: the server was told, and then refused the page');
+  assert.deepEqual([d.read(NOTE), await there()], [p3('one', 'two B', 'three'), p3('one', 'two B', 'three')]);
+  assert.deepEqual(kept().map(([, text]) => text).sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
+});
 
 for (const restarts of [false, true]) {
   test(`the server is told, the send is cut off${restarts ? ', the device restarts' : ''}, and another device saves before the next try: the writer's words that the librarian replaced offline are kept aside`, async (t) => {

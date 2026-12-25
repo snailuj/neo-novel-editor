@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "A librarian edit a device applied while it was away from the server, version 1: the page's HTML on either side of the edit. The server credits the edit's lines to the librarian when it commits the page's file, which the device sends as it sends any other. Send it before that file. It writes nothing to the library.",
+  "description": "A librarian edit a device applied while it was away from the server, version 1: the page's HTML on either side of the edit. The server credits the edit's lines to the librarian when it commits the page's file, which the device sends as it sends any other. Send it before that file, and again with `withdrawn` if the server refused the file. It writes nothing to the library.",
   "type": "object",
   "additionalProperties": false,
   "required": ["page", "before", "after"],
@@ -11,6 +11,7 @@
       "pattern": "^(wiki|lore|projects|sources|writing|inbox)/.+$"
     },
     "before": { "type": "string" },
-    "after": { "type": "string" }
+    "after": { "type": "string" },
+    "withdrawn": { "description": "The page with the edit in it was refused: the server forgets the edit.", "const": true }
   }
 }

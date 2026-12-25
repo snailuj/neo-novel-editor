@@ -98,6 +98,8 @@ export interface History {
    * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
    */
   credit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
+  /** Takes back a claim this device made with `credit`: the words never came. */
+  uncredit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
   /** HEAD of the clone, or null before the first commit. */
   head(): Promise<string | null>;
   /** Who wrote each line of a chapter or a page, as the plugin's blame. */
@@ -516,6 +518,11 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     async credit(claim) {
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
       await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() });
+    },
+    async uncredit(claim) {
+      // held, as a commit under way may be using it
+      const held = await options.exclusive(() => claims.withdraw({ ...claim, device: deviceName(currentDevice()) }));
+      log('info', 'history.uncredit: the page with a librarian edit in it was refused, so the edit is forgotten', { page: claim.path, held });
     },
     async head() { return heads.head(); },
     async blame(target) {
