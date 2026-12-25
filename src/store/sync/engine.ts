@@ -8,7 +8,7 @@ import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
 import { besideNote, isNote, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
-import { isSynced, localPath, wirePath } from './paths.ts';
+import { foldKey, isSynced, localPath, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type PutResult, type Refused, type Remote } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
@@ -41,6 +41,8 @@ interface FileState {
   stamp: string;
   /** A server seq at which it had `version`, when newer than the last pull's; -1 when a crash lost it. */
   seq?: number;
+  /** A new note given this name because the server had its own in another case; it is given no third one for that. */
+  renamed?: true;
 }
 
 /** `journalAt`: the journal's next id when the index was saved; version lines from there on are newer. */
@@ -221,6 +223,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let state!: SyncState;
   let files!: Record<string, FileState>;
   let clashCount = 0;
+  /** Whether this disk takes two spellings that differ by case only for one file, as Windows and a Mac do. */
+  let ignoresCase = false;
   const held = new Map<string, number>();
   let afterPush: ((r: Remote) => Promise<void>) | null = null;
   let beforePut: Parameters<Sync['setBeforePut']>[0] = null;
@@ -228,6 +232,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function open(): void {
     if (journal) return;
     fs.mkdirSync(dir, { recursive: true });
+    ignoresCase = sameFile(dir, path.join(root, SYNC_DIR.toUpperCase()));
     // a library that keeps its history commits every file git is not told to leave out
     const ignore = path.join(dir, '.gitignore');
     // one that can only be read has nothing to commit, and still opens
@@ -260,6 +265,35 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       files[p] = { hash: files[p]?.hash ?? (op === 'delete' ? null : ''), stamp: files[p]?.stamp ?? '', version: base, seq: lines.find((l) => l.version === base)?.seq ?? -1 };
     }
     sweepSends();
+  }
+
+  // --- one file, two spellings
+  // On a disk that ignores case, `wiki/Page.html` and the server's `Wiki/Page.html` are one file. It goes
+  // by the name the server has for it, however the folder here is spelled: taken for a second
+  // file it would be sent as new, and removing either one would remove both.
+  function sameFile(a: string, b: string): boolean {
+    try {
+      const [x, y] = [fs.statSync(a, { bigint: true }), fs.statSync(b, { bigint: true })];
+      return x.ino === y.ino && x.dev === y.dev;
+    } catch { return false; }
+  }
+  /** The known paths by how a disk that ignores case tells them apart; empty on any other. */
+  function spellings(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    if (ignoresCase) for (const q of Object.keys(files)) if (files[q].hash !== null) out.set(foldKey(q), [...(out.get(foldKey(q)) ?? []), q]);
+    return out;
+  }
+  /** The other path the index has for the file at `p`, the server's own first. */
+  function otherName(p: string, known = spellings()): string | undefined {
+    const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && sameFile(localPath(root, p), localPath(root, q)));
+    return others.find((q) => files[q].version !== null) ?? others[0];
+  }
+  /** Takes the file of `p` away here, unless it is known by another name too: then only this name goes. */
+  function removeHere(p: string): void {
+    if (otherName(p) !== undefined) return;
+    const file = localPath(root, p);
+    fs.rmSync(file, { force: true });
+    pruneEmptyFolders(file);
   }
 
   function holds(p: string, version: string): boolean {
@@ -359,6 +393,26 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
   }
 
+  /** Each file found, by the name it goes by here. */
+  function named(found: string[]): string[] {
+    if (!ignoresCase) return found;
+    const known = spellings();
+    return found.map((p) => {
+      if (files[p]?.version != null) return p;
+      const other = otherName(p, known);
+      if (other === undefined || (files[p] && files[other].version === null)) return p;
+      if (files[p] && !held.has(p)) dropName(p); // known by both, and this one the server never had
+      return other;
+    });
+  }
+  /** Forgets a name the server never had, of a file that has another. */
+  function dropName(p: string): void {
+    const latest = journal.latest(p);
+    if (latest) journal.ack(p, latest.id);
+    delete files[p];
+    dirty();
+  }
+
   function scanNow(scopes: string[], after?: string): void {
     for (const scope of scopes) {
       const found: string[] = [];
@@ -370,8 +424,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         if (st?.isDirectory()) walk(abs, found); else if (st?.isFile()) found.push(scope);
       }
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
-      const seen = new Set(found);
-      for (const p of found) checkOne(p);
+      const seen = new Set(named(found));
+      for (const p of seen) checkOne(p);
       for (const p of Object.keys(files)) if (inScope(p) && !seen.has(p) && files[p].hash !== null) checkOne(p, after);
     }
   }
@@ -488,9 +542,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     if (journal.latest(p)) return;
     localFirst(p);
     if (journal.latest(p)) return;
-    const file = localPath(root, p);
     if (got === null) {
-      if (files[p]?.hash != null) { fs.rmSync(file, { force: true }); pruneEmptyFolders(file); trace('sync pull', `deleted ${p}`); }
+      if (files[p]?.hash != null) { removeHere(p); trace('sync pull', `deleted ${p}`); }
       delete files[p];
       dirty();
       return;
@@ -704,11 +757,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
    * `p`, a note made here, has the name of one another device made meanwhile (`got`; null when the
    * two names differ in case only). Theirs keeps the name. This one, with what belongs to it, goes on
    * under a second name as the new note it is, and the queued ops on it follow. False when it is not
-   * such a note, or has no words of its own.
+   * such a note, has no words of its own, or got its name this way and the server still refuses it.
    */
   function besideIt(p: string, got: Fetched | null): boolean {
     // before the first full read a path the server has too is an older copy, not a new note
-    if (state.epoch === null || files[p]?.version != null || !isNote(p)) return false;
+    if (state.epoch === null || files[p]?.version != null || !isNote(p) || (!got && files[p]?.renamed)) return false;
     localFirst(p);
     let bytes: Buffer;
     try { bytes = fs.readFileSync(localPath(root, p)); } catch { return false; }
@@ -733,7 +786,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         continue;
       }
       const entry = journal.append('put', dest, null);
-      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampOf(fs.statSync(file, { bigint: true })) };
+      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampOf(fs.statSync(file, { bigint: true })), ...(got ? {} : { renamed: true }) };
       moved.set(from, { path: dest, was: latest.id, now: entry.id });
       const h = held.get(from);
       if (h !== undefined) { held.delete(from); held.set(dest, h === latest.id ? entry.id : h); }
@@ -742,9 +795,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const [from, { was }] of moved) {
       if (from === p && got) writeServerCopy(p, got);
       else {
-        const file = localPath(root, from);
-        fs.rmSync(file, { force: true });
-        pruneEmptyFolders(file);
+        removeHere(from);
         delete files[from];
         retryLater(from); // the other note may have one of its own
       }
@@ -796,7 +847,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
     if (refused !== null) keepCopies(p);
     if (got) writeServerCopy(p, got);
-    else { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); delete files[p]; }
+    else { removeHere(p); delete files[p]; }
     if (latest) journal.ack(p, upTo);
     unreleased.done(p);
     return true;
@@ -985,7 +1036,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         // A chapter waits for its list, as a pulled delete does: one named there was put back
         const chapter = !newer && listedIn(p) !== null && files[p] !== undefined;
         if (chapter && retryLater(p)) saveNow();
-        if (!newer && !chapter) { const file = localPath(root, p); fs.rmSync(file, { force: true }); pruneEmptyFolders(file); }
+        if (!newer && !chapter) removeHere(p);
         journal.landed(p, null, upTo);
         if (chapter) files[p].version = null;
         else if (!newer) delete files[p];
@@ -1097,7 +1148,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             return true;
           }
           if (got || !stale) outcome?.(false);
-          if ((got || out.code === 'case_clash') && job.base === null && besideIt(p, got)) return false;
+          // refused for its folder's name, another name of its own would be refused too
+          const sameName = out.code === 'case_clash' && out.path !== undefined && path.posix.dirname(out.path) === path.posix.dirname(p);
+          if (sameName && files[p]?.version == null && otherName(p) === out.path) { dropName(p); return false; }
+          if ((got || sameName) && job.base === null && besideIt(p, got)) return false;
           if (!stale && held.has(p)) { asideAhead(p, job.bytes, { kind: 'refused', code: `${out.status} ${out.code}` }); return false; }
           if (!stale) { refusedNow(p, job.upTo, out.status, out.code); return false; }
           if (out.code === 'key_reused') { log('sync push', `${p}: the server says key_reused for this save's id; sending it under a new one`); return true; }

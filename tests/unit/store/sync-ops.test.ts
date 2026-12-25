@@ -9,7 +9,7 @@ import { createServer } from '../../../server/http.ts';
 import { createOpsQueue } from '../../../src/store/sync/ops.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { openTestTree, tempHoard } from '../server/support.ts';
-import { device } from './sync-support.ts';
+import { device, foldCase } from './sync-support.ts';
 
 interface Cleanup { after(fn: () => void | Promise<void>): void }
 
@@ -77,6 +77,10 @@ async function opsServer(t: Cleanup) {
     if (channel === 'pages.create' || channel === 'pages.rename') {
       const { id, path: to, html } = payload as unknown as { id: string; path: string; html: string };
       const old = channel === 'pages.rename' ? await tree.read(id) : null;
+      if (old && id !== to && id.toLowerCase() === to.toLowerCase()) {
+        for (const [from, dest] of [[id, to], [marksOf(id), marksOf(to)]]) { const f = await tree.read(from).catch(() => null); if (f) await tree.move(from, dest, f.version); }
+        return [200, { result: { id: to }, seq: tree.currentSeq() }];
+      }
       await tree.put(to, old ? Buffer.from(old.bytes) : Buffer.from(html), { ifNoneMatch: '*' });
       if (old) await tree.remove(id, old.version);
       const marks = old && await tree.read(marksOf(id)).catch(() => null);
@@ -133,7 +137,7 @@ interface PageEdit { page: string; before: string; after: string; as: 'librarian
 const CHANNELS = new Set(['notes.add', 'notes.reply', 'pages.append', 'pages.edit', 'pages.create', 'pages.rename', 'marks.add']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void; put?: (p: string) => void } = {}) {
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void; put?: (p: string) => void; ignoring?: boolean } = {}) {
   const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
   // `duringOp` runs while an op is on its way to the server
   // `get` and `put` run before each fetch and each send of a file, and can refuse it
@@ -149,6 +153,7 @@ function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { 
   const switching: Remote = new Proxy(real, { get: (_t, k) => (remote() as unknown as Record<string | symbol, unknown>)[k] });
   const d = device(t, null, { remote: switching, root: options.root });
   box.d = d;
+  if (options.ignoring) foldCase(t, d.root);
   const ops = createOpsQueue({ root: d.root, sync: d.sync, remote, log: (s, x) => d.logs.push(`${s}: ${String(x)}`), channels: CHANNELS, now: options.now });
   d.sync.setAfterPush((r) => ops.flush(r));
   let n = 0;
@@ -199,6 +204,7 @@ function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { 
     for (const [from, dest] of [[id, to], [marksOf(id), marksOf(to)]]) {
       const text = d.read(from);
       if (text === null) continue;
+      if (from.toLowerCase() === dest.toLowerCase()) { fs.renameSync(path.join(d.root, ...from.split('/')), path.join(d.root, ...dest.split('/'))); continue; }
       put(dest, text);
       fs.rmSync(path.join(d.root, ...from.split('/')));
     }
@@ -1439,6 +1445,29 @@ test('a new note whose name another device took in other capitals is kept beside
   assert.deepEqual(await onServer(s.tree), want);
   assert.deepEqual([d.files(), ops.pending(), d.sync.pending()], [want, 0, []]);
 });
+
+// Rule: a rename that changes only the capitals keeps one note, its words and its comments, on every kind of disk.
+for (const ignoring of [true, false]) {
+  for (const typed of ['nowhere', 'before', 'after', 'both'] as const) {
+    test(`a note renamed offline to other capitals, typed on ${typed}, on a disk that ${ignoring ? 'ignores case' : 'tells case apart'}`, async (t) => {
+      const { s, online, d, ops, call, edit } = await noteDevice(t, { ignoring });
+      const upper = NOTE.replace(/[^/]+$/, (n) => n.toUpperCase().replace('.HTML', '.html'));
+      assert.notEqual(upper, NOTE);
+      await call('marks.add', { page: NOTE, text: 'a comment' });
+      online.on = false;
+      const words = { nowhere: ['one', 'three'], before: ['one A', 'three'], after: ['one', 'three B'], both: ['one A', 'three B'] }[typed];
+      if (typed === 'before' || typed === 'both') await edit(p3('one A', 'two', 'three'));
+      await call('pages.rename', { id: NOTE, path: upper });
+      if (typed === 'after' || typed === 'both') await edit(p3(words[0], 'two', words[1]), 'author', upper);
+      online.on = true;
+      for (let i = 0; i < 4; i += 1) await d.sync.tick();
+      const want = { [upper]: p3(words[0], 'two', words[1]), [marksOf(upper)]: marked(null, 'a comment') };
+      assert.deepEqual(await onServer(s.tree), want);
+      assert.deepEqual(d.files(), want);
+      assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+    });
+  }
+}
 
 test('a librarian edit refused before the rename queued behind it makes no second note', async (t) => {
   let clock = Date.now();
