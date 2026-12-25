@@ -28,7 +28,7 @@ jobs:
           path: measure
       - uses: actions/checkout@v4
         with:
-          ref: 7b71b991
+          ref: 7b71b9919716d45e34cada7f439f63f4b2f66349
           fetch-depth: 0
           path: app
       - uses: actions/setup-node@v4
