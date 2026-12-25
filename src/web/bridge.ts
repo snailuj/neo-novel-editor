@@ -98,7 +98,7 @@ let started = false;
 async function readLibrary(): Promise<unknown> {
   if (started) return store.readLibrary();
   await called;
-  const library = await untilRead(t, () => store.readLibrary(), () => unsent.list().length > 0);
+  const library = await untilRead(t, () => store.readLibrary(), () => unsent.list().some((entry) => entry.kind !== 'gone'));
   started = true;
   return library;
 }

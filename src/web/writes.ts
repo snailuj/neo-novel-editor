@@ -1,7 +1,7 @@
 // Every write the page asks for: kept in the browser first, then sent. A save, a resend and a
 // leaving page go the same way, one at a time for each file.
 import { blobId } from '../store/sync/blob.ts';
-import { createAside, type Aside } from './aside.ts';
+import { createAside, listOf, type Aside } from './aside.ts';
 import { Refusal, SyncOffline, type ServerFiles } from './files.ts';
 import { sendJson, type JsonSent } from './send-json.ts';
 import { chapterDiverged, decode, encode, hasWords } from './text.ts';
@@ -53,6 +53,9 @@ export const MAX_TRIES = 5;
 export const HELD = 0;
 export const SERVER = 1;
 
+const GONE = '!gone';
+const versionOf = (words: string) => blobId(encode(words));
+
 const chapterPath = (bookId: string, chId: string) => `${bookId}/chapters/${chId}.html`;
 
 function createLocks() {
@@ -69,6 +72,7 @@ function createLocks() {
 /** Lists go first, so a chapter waiting to be sent is looked for in the list it was added to. */
 function rank(path: string): number {
   if (path === 'library.json') return 0;
+  if (path.endsWith(GONE)) return 5; // once its list has let go of it, and nothing waits for it
   if (path.endsWith('/book.json')) return 1;
   if (path.endsWith('.json')) return 2;
   return path.includes('/chapters/') ? 4 : 3;
@@ -126,19 +130,18 @@ export function createWrites(options: WriteOptions) {
     return got.ok;
   }
 
-  /** True when the words had nowhere to go, and are kept elsewhere. `there`: the file they are for is on the server. */
-  async function setAside(entry: Entry, there: boolean, live: boolean): Promise<boolean> {
+  /**
+   * A file just written may have come after the last of its book was moved away, or after the list
+   * let go of its chapter, where nobody would see it. Then the words are kept aside and it goes again.
+   */
+  async function strayed(entry: Entry, there: boolean, live: boolean): Promise<void> {
+    if (there && !(live && files.missed)) return;
+    if (files.missed) await files.refresh();
     const fate = await aside.fate(entry, there, live);
-    if (fate) await aside.setAside(entry, fate);
-    return fate !== null;
-  }
-
-  /** A file just made may have come after the last of its book was moved away, where nobody would see it. */
-  async function strayed(entry: Entry, live: boolean): Promise<boolean> {
-    if (!await setAside(entry, false, live)) return false;
+    if (!fate) return;
+    await aside.setAside(entry, fate);
     const got = await files.remove(entry.path, blobId(encode(entry.words)));
-    if (!got.ok) console.error('a file made in a deleted book is left there', entry.path, got.status, got.code);
-    return true;
+    if (!got.ok) console.error('a file of a deleted book or chapter is left there', entry.path, got.status, got.code);
   }
 
   /**
@@ -152,14 +155,15 @@ export function createWrites(options: WriteOptions) {
       const verdict = judge(entry, now);
       // what is held decides nothing but a write, which the server checks
       if (attempt === HELD && verdict !== 'clear') continue;
-      if (await setAside(entry, now !== null, live)) { done(entry); return true; }
+      const fate = await aside.fate(entry, now !== null, live);
+      if (fate) { await aside.setAside(entry, fate); done(entry); return true; }
       if (verdict === 'there') { done(entry); return true; }
       if (verdict === 'moved') {
         const ended = await diverged(decode(now!.bytes));
         if (ended !== undefined) return ended;
       }
       if (!await put(entry, now?.version ?? null)) continue;
-      if (now === null) await strayed(entry, live);
+      await strayed(entry, now !== null, live);
       done(entry);
       return true;
     }
@@ -221,7 +225,8 @@ export function createWrites(options: WriteOptions) {
     if (entry.adrift) {
       const now = await files.fetch(entry.path);
       if (now && decode(now.bytes) === entry.words) done(entry); else await park(entry);
-    } else if (entry.kind === 'json') await sendJson(send, entry, null);
+    } else if (entry.kind === 'gone') await finishDelete(entry);
+    else if (entry.kind === 'json') await sendJson(send, entry, null);
     else await sendText(entry, SERVER, async () => { await park(entry); return true as const; });
   }
 
@@ -259,8 +264,34 @@ export function createWrites(options: WriteOptions) {
     return lock(entry.path, () => unlessRefused(unsent.refreshed(entry), act)).finally(changed);
   }
 
+  /** The page no longer means to delete this chapter, or it is deleted. */
+  const settled = (path: string, by?: string) => { for (const entry of unsent.list(path + GONE)) if (by === undefined || entry.by === by) unsent.drop(entry); };
+  /**
+   * A chapter's list lets go of it before its file goes, so a delete cut short between the two would
+   * leave there, unseen, whatever another device had put in it. It is remembered until it is done.
+   */
+  const remember = (path: string, seen: string[]) => {
+    const before = unsent.list(path + GONE).flatMap((entry) => JSON.parse(entry.words) as string[]);
+    return unsent.add({ kind: 'gone', path: path + GONE, words: JSON.stringify([...new Set([...before, ...seen])]), base: null });
+  };
+
+  async function finishDelete(entry: Entry): Promise<void> {
+    const path = entry.path.slice(0, -GONE.length);
+    const list = await files.fetch(listOf(path));
+    if (list && aside.listing(path, list) === 'removed') await lock(path, () => discard(path, JSON.parse(entry.words)));
+    else if (list && unsent.list(listOf(path)).length) return; // the list that lets go of it is still to be sent
+    unsent.drop(entry);
+  }
+
+  function relisted(path: string, words: string, base: string | null): void {
+    const { out, named } = aside.relisted(path, words, base);
+    for (const chapter of out) { const held = known.get(chapter); remember(chapter, held === undefined ? [] : [versionOf(held)]); }
+    for (const chapter of named) settled(chapter, options.session); // another tab may not have heard of the delete
+  }
+
+  /** `seen`: the versions of the file that the page has shown, which are no loss. */
   async function discard(path: string, seen: string[]): Promise<true> {
-    const unseen = (words: string) => hasWords(words) && !seen.includes(words);
+    const unseen = (words: string) => hasWords(words) && !seen.includes(versionOf(words));
     const keep = async (kind: Notice['kind'], words: string, at: number) => {
       notify({ kind, path, file: await aside.park(path, at, words) });
     };
@@ -293,6 +324,7 @@ export function createWrites(options: WriteOptions) {
   return {
     chapter(bookId: string, chId: string, html: string, expected?: string): Promise<true | { conflict: string }> {
       const path = chapterPath(bookId, chId);
+      settled(path, options.session); // an undo has put it back
       const base = expected ?? known.get(path) ?? null;
       return queue({ kind: 'chapter', path, words: html, base }, (entry) => saveChapter(entry, expected === undefined));
     },
@@ -301,6 +333,7 @@ export function createWrites(options: WriteOptions) {
       return queue({ kind: 'aux', path, words: html, base: expected ?? known.get(path) ?? null }, saveAux);
     },
     json(path: string, words: string, base: string | null, seen?: string[]): Promise<JsonSent> {
+      if (path.endsWith('/book.json')) relisted(path, words, base);
       return queue({ kind: 'json', path, words, base }, (entry) => sendJson(send, entry, { seen }));
     },
     /**
@@ -330,13 +363,19 @@ export function createWrites(options: WriteOptions) {
     },
     discardChapter(bookId: string, chId: string, seen: string[]): Promise<true> {
       const path = chapterPath(bookId, chId);
-      return lock(path, () => discard(path, seen)).finally(changed);
+      const versions = seen.map(versionOf);
+      remember(path, versions);
+      return lock(path, () => discard(path, versions)).then((gone) => {
+        // until the list is known to have let go of it, another device may still write there
+        if (!unsent.list(listOf(path)).length) settled(path);
+        return gone;
+      }).finally(changed);
     },
     resend,
     titled: aside.titled,
     /** What there is to say of the words that wait: those that are to be sent, and those the server will not take. */
     waits(): { since: number | null; unstored: boolean; refused: Refused[] } {
-      const list = unsent.list();
+      const list = unsent.list().filter((entry) => entry.kind !== 'gone');
       const errOf = ({ path, by }: Entry) => refused.get(`${path}#${by}`)?.err;
       const toSend = list.filter((entry) => !errOf(entry));
       return {

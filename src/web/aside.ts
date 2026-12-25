@@ -21,10 +21,15 @@ const BIN = 'Deleted Books/';
 const VOLATILE = ['modified', 'lastPosition', 'wordCount', 'dailyCounts'];
 
 export const bookOf = (path: string): string => path.split('/')[0]!;
-const listOf = (path: string) => `${bookOf(path)}/book.json`;
+export const listOf = (path: string) => `${bookOf(path)}/book.json`;
 const idOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.html$/, '');
 const stemOf = (path: string) => path.replace(/\.(json|html)$/, '').replace('/chapters/', '/').replaceAll('/', '-');
 const text = (entry: Entry) => (entry.kind === 'json' ? JSON.stringify(JSON.parse(entry.words), null, 2) : entry.words);
+
+function idsIn(list: string): { listed: string[]; removed: string[] } {
+  const { chapterOrder, removedChapters } = JSON.parse(list) ?? {};
+  return { listed: Array.isArray(chapterOrder) ? chapterOrder : [], removed: Array.isArray(removedChapters) ? removedChapters : [] };
+}
 
 /** Whether `ours` holds nothing that `theirs` lacks. */
 function within(entry: Entry, theirs: string): boolean {
@@ -46,6 +51,8 @@ export function createAside({ files, session, notify }: AsideOptions) {
   /** This page's own last copy of each file with nowhere to go, and the versions it has sent for it. */
   const copies = new Map<string, { file: string; at: string; sent: string[] }>();
   const told = new Set<string>();
+  /** Chapters this page took off a list itself: one it saves again is an undo, which writes the chapter before the list. */
+  const tookOut = new Set<string>();
 
   /** Writes `words` to the first of these names that is free, or already holds them. */
   async function createNew(name: (n: number) => string, words: string): Promise<string> {
@@ -127,12 +134,11 @@ export function createAside({ files, session, notify }: AsideOptions) {
   }
 
   /** What the book's list says of a chapter: words in a file nobody lists are not seen. */
-  async function listing(path: string): Promise<'listed' | 'removed' | null> {
-    const got = await files.fetch(listOf(path));
+  function listing(path: string, got: FileData | null): 'listed' | 'removed' | null {
     try {
-      const { chapterOrder, removedChapters } = JSON.parse(got ? decode(got.bytes) : '{}');
-      if (chapterOrder?.includes(idOf(path))) return 'listed';
-      return removedChapters?.includes(idOf(path)) ? 'removed' : null;
+      const { listed, removed } = idsIn(got ? decode(got.bytes) : '{}');
+      if (listed.includes(idOf(path))) return 'listed';
+      return removed.includes(idOf(path)) ? 'removed' : null;
     } catch (err) {
       console.error('a book.json that cannot be read lists nothing', path, err);
       return null;
@@ -150,9 +156,11 @@ export function createAside({ files, session, notify }: AsideOptions) {
     async fate(entry: Entry, there: boolean, live: boolean): Promise<Fate | null> {
       if (await bookGone(entry.path, there)) return 'book';
       if (entry.kind !== 'chapter') return null;
+      if (entry.by === session && tookOut.has(entry.path)) return null;
       const vanished = !there && hasWords(entry.base ?? '');
-      if (live && !vanished) return null;
-      const said = await listing(entry.path);
+      // the list as last read costs a save nothing
+      if (live && !vanished) return listing(entry.path, await files.read(listOf(entry.path))) === 'removed' ? 'chapter' : null;
+      const said = listing(entry.path, await files.fetch(listOf(entry.path)));
       if (said === 'listed') return null;
       return vanished || said === 'removed' ? 'chapter' : 'unlisted';
     },
@@ -162,6 +170,17 @@ export function createAside({ files, session, notify }: AsideOptions) {
       if (fate !== 'unlisted' && entry.base !== null && within(entry, entry.base)) return;
       if (fate === 'book' && (await deleted(entry.path)).some((theirs) => within(entry, theirs))) return;
       await tell(entry, fate, await keepCopy(entry));
+    },
+    listing,
+    /** The page saves its book list as `words`, made from `base`: the chapter files it takes out, and those it names. */
+    relisted(path: string, words: string, base: string | null): { out: string[]; named: string[] } {
+      const [now, was] = [idsIn(words), idsIn(base ?? '{}')];
+      const file = (id: string) => `${bookOf(path)}/chapters/${id}.html`;
+      const out = now.removed.filter((id) => !was.removed.includes(id)).map(file);
+      const named = now.listed.map(file);
+      for (const chapter of out) tookOut.add(chapter);
+      for (const chapter of named) tookOut.delete(chapter);
+      return { out, named };
     },
     /** The page was given or gave this title. */
     titled: (bookId: string, title: string): void => { titles.set(bookId, title); },

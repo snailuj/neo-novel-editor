@@ -1,7 +1,8 @@
 // Random histories of three tabs on one book, two of them in one browser: typing, saving, the
-// connection dropping, answers lost after the server has acted, reloads, a full storage, and each
-// other's changes. Whatever
-// happens, every word either page was given to keep is on the server or the page said it was lost.
+// connection dropping, answers lost after the server has acted, reloads, a full storage, chapters
+// added and deleted, the book deleted, and each other's changes. Whatever happens, every word a page
+// was given to keep is on the server where the writer can see it, or the page said it was lost, or
+// the writer deleted it with the word on the screen.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebStore } from '../../../src/web/store.ts';
@@ -27,7 +28,7 @@ function random(seed: number): () => number {
 interface Chapter { text: string; known: string | undefined }
 
 /** How often each history reached the cases it is there to reach. */
-interface Reached { conflicts: number; keptOnClose: number; lostAnswers: number; lostWords: number; parked: number }
+interface Reached { conflicts: number; keptOnClose: number; lostAnswers: number; lostWords: number; parked: number; chaptersDeleted: number; booksDeleted: number; savedAfterDelete: number }
 
 const words = (text: string): string[] => text.match(/\[w\d+\]/g) ?? [];
 /** A refusal the page shows or retries: the server out of reach. Anything else fails the history. */
@@ -36,6 +37,8 @@ const offline = (err: unknown) => {
   if (name === 'SyncOffline' || (cause as Error | undefined)?.name === 'SyncOffline' || /\[store:unreadable\]/.test(message)) return;
   throw err;
 };
+/** A chapter its list still names, whose file is gone: another tab is deleting it. */
+const unreadable = (err: unknown) => { if ((err as { code?: string }).code !== 'not_found') throw err; };
 
 /** One tab: its browser's storage outlives each load of the page. */
 function browser(server: TestServer, name: string, book: string, reached: Reached, storage = memoryStorage()) {
@@ -43,10 +46,15 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   let network = net();
   let neo: ReturnType<typeof createWebStore>;
   let writes: ReturnType<typeof load>['writes'];
+  let unsent: ReturnType<typeof load>['unsent'];
   let chapters = new Map<string, Chapter>();
   const loose: Promise<unknown>[] = [];
   /** Words the page was told are not kept. */
   const lost = new Set<string>();
+  /** Words that were on this page in a chapter its writer deleted. */
+  const dropped = new Set<string>();
+  /** What went wrong in something nobody waited for. */
+  const failures: unknown[] = [];
   let twins = 0;
 
   const look = async (id: string) => {
@@ -59,23 +67,30 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     network = net();
     loads += 1;
     const page = load(server, { storage, network, session: `${name}${loads}` });
-    writes = page.writes;
+    ({ writes, unsent } = page);
+    unsent.beat();
     neo = createWebStore({ files: page.files, writes, t: (s) => s, freshFor: 0, notify: (n) => page.notices.push(n) });
     chapters = new Map();
     await neo.readLibrary();
     const meta = await neo.readBookMeta(book);
-    for (const id of meta!.chapterOrder as string[]) await look(id);
+    // a book that is gone is off the shelf: there is nothing to open. A chapter that cannot be read is not shown
+    for (const id of (meta?.chapterOrder ?? []) as string[]) await look(id).catch(unreadable);
   }
 
-  async function close(): Promise<void> {
-    network.down(); // what the old page still had in the air goes no further
-    await Promise.allSettled(loose.splice(0));
+  function keepAll(): void {
     for (const [id, c] of chapters) {
       if (c.text === c.known) continue;
       const kept = neo.keepUnsaved!(book, id, c.text) as { saved?: true; file?: string; lost?: true };
       if (kept.lost) { reached.lostWords += 1; for (const w of words(c.text)) lost.add(w); }
       if (kept.file) reached.keptOnClose += 1;
     }
+  }
+
+  async function close(): Promise<void> {
+    network.down(); // what the old page still had in the air goes no further
+    await Promise.allSettled(loose.splice(0));
+    keepAll();
+    unsent.rest();
   }
 
   async function reload(): Promise<void> {
@@ -96,6 +111,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
       answer = await neo.writeChapter(book, id, html, theirs) as true | { conflict: string };
     }
     if (answer === true) c.known = html;
+    if (answer === true && await server.text(`${book}/chapters/${id}.html`) === null) reached.savedAfterDelete += 1;
   }
 
   async function keepTheirs(after: string, theirs: string): Promise<void> {
@@ -103,9 +119,45 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     chapters.set(twin, { text: theirs, known: undefined });
     await neo.writeChapter(book, twin, theirs);
     chapters.get(twin)!.known = theirs;
-    const meta = (await neo.readBookMeta(book))!;
-    meta.chapterOrder = [...meta.chapterOrder as string[], twin];
-    await neo.writeBookMeta(book, meta, meta.chapterOrder as string[]);
+    await relist((order) => [...order, twin]);
+  }
+
+  /** As app/saving.js saveMeta: what the list lets go of is named in it. */
+  async function relist(change: (order: string[]) => string[]): Promise<void> {
+    for (let tries = 0; tries < 5; tries++) {
+      const meta = await neo.readBookMeta(book);
+      if (!meta) return; // the book is gone
+      const was = meta.chapterOrder as string[];
+      const order = change(was);
+      const removed = [...(meta.removedChapters ?? []) as string[], ...was].filter((id) => !order.includes(id));
+      Object.assign(meta, { chapterOrder: order, removedChapters: [...new Set(removed)] });
+      if (typeof await neo.writeBookMeta(book, meta, [...was, ...order]) === 'string') return;
+    }
+  }
+
+  async function add(word: string): Promise<void> {
+    const id = `new-${name}${loads}t${++twins}`;
+    const c: Chapter = { text: `<p>${word}</p>`, known: undefined };
+    chapters.set(id, c);
+    await relist((order) => [...order, id]);
+    if (chapters.has(id)) await save(id); // it may be deleted again by now
+  }
+
+  /** As app/vim.js deleteChapterQuiet: the list lets go of the chapter before its file goes. */
+  async function removeChapter(id: string): Promise<void> {
+    const c = chapters.get(id)!;
+    chapters.delete(id);
+    for (const w of words(c.text + (c.known ?? ''))) dropped.add(w);
+    reached.chaptersDeleted += 1;
+    await relist((order) => order.filter((other) => other !== id));
+    await neo.deleteChapter(book, id, [c.known]);
+  }
+
+  /** From the shelf, so the book has been left first. */
+  async function removeBook(): Promise<void> {
+    keepAll();
+    chapters = new Map();
+    if (await neo.deleteBook(book)) reached.booksDeleted += 1;
   }
 
   const dirty = () => [...chapters].filter(([, c]) => c.text !== c.known).map(([id]) => id);
@@ -113,6 +165,15 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   return {
     storage,
     lost,
+    dropped,
+    add,
+    removeChapter,
+    removeBook,
+    /** The writer, or another device, does not wait for it. */
+    aside: (going: Promise<unknown>) => {
+      loose.push(going.catch((err) => { try { offline(err); } catch (unexpected) { failures.push(unexpected); } }));
+    },
+    failures,
     open,
     reload,
     close,
@@ -120,7 +181,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     dirty,
     ids: () => [...chapters.keys()],
     type(id: string, word: string): void { const c = chapters.get(id)!; c.text += `<p>${word}</p>`; },
-    look: async (id: string) => { const c = chapters.get(id)!; if (c.text === c.known) await look(id); },
+    look: async (id: string) => { const c = chapters.get(id)!; if (c.text === c.known) await look(id).catch(unreadable); },
     down: () => network.down(),
     up: () => network.up(),
     loseNext: () => network.loseAnswer((method) => { if (method !== 'PUT') return false; reached.lostAnswers += 1; return true; }),
@@ -141,22 +202,28 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
 }
 
 type Tab = ReturnType<typeof browser>;
-interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; type(): void }
+interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; type(): void; word(): string }
 
 /** Each thing a writer or the phone can do, with its share of the turns. */
 const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
-  [0.28, (_, turn) => turn.type()],
-  [0.27, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
+  [0.27, (_, turn) => turn.type()],
+  [0.23, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
   [0.07, (one) => one.down()],
   [0.08, (one) => one.up()],
   [0.06, (one) => one.loseNext()],
-  [0.09, (one) => one.reload()],
+  [0.08, (one) => one.reload()],
   [0.04, (one) => one.resend()],
   [0.03, (one) => one.resendAside()],
   [0.02, (one) => { one.storage.full = !one.storage.full; }],
   // a tab closed for good: what it kept is for some other load of its browser to send
   [0.03, (one, { tabs }) => (tabs.length > 1 ? (tabs.splice(tabs.indexOf(one), 1), one.close()) : undefined)],
-  [0.03, (one, turn) => one.look(turn.pick(one.ids()))],
+  [0.03, (one, turn) => (one.ids().length ? one.look(turn.pick(one.ids())) : undefined)],
+  [0.02, (one, turn) => (one.ids().length ? one.add(turn.word()) : undefined)],
+  [0.01, (one, turn) => (one.ids().length ? one.aside(one.add(turn.word())) : undefined)],
+  [0.015, (one, turn) => (one.ids().length ? one.removeChapter(turn.pick(one.ids())) : undefined)],
+  [0.005, (one, turn) => (one.ids().length ? one.aside(one.removeChapter(turn.pick(one.ids()))) : undefined)],
+  [0.005, (one) => one.removeBook()],
+  [0.005, (one) => one.aside(one.removeBook())],
 ];
 
 async function act(one: Tab, roll: number, turn: Turn): Promise<void> {
@@ -165,6 +232,18 @@ async function act(one: Tab, roll: number, turn: Turn): Promise<void> {
     from += share;
     if (roll < from) { await run(one, turn); return; }
   }
+}
+
+/** The words the writer can find: in the book, in a deleted book, or kept aside. A chapter the list let go of is not looked at. */
+async function seen(server: TestServer, book: string, reached: Reached): Promise<Set<string>> {
+  const list = await server.json(`${book}/book.json`);
+  const shown = (p: string) => {
+    if (p.startsWith(`Unsaved/${book}-`) || p.startsWith(`Deleted Books/${book}/`) || p.startsWith(`Deleted Books/${book}-`)) return true;
+    return p.startsWith(`${book}/chapters/`) && list !== null && !(list.removedChapters ?? []).includes(p.slice(`${book}/chapters/`.length, -5));
+  };
+  const paths = (await server.paths()).filter(shown);
+  reached.parked += paths.filter((p) => p.startsWith('Unsaved/')).length;
+  return new Set((await Promise.all(paths.map((p) => server.text(p)))).flatMap((text) => words(text ?? '')));
 }
 
 async function history(server: TestServer, seed: number, reached: Reached): Promise<void> {
@@ -183,10 +262,10 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
   for (let step = 0; step < ACTIONS; step++) {
     const one = pick(tabs);
     try {
-      await act(one, next(), { pick, tabs, type: () => {
-        const word = `[w${seed * 1000 + step}]`;
-        one.type(pick(one.ids().filter((id) => id === 'ch-1' || id === 'ch-2')), word);
-        typed.push(word);
+      const word = () => { typed.push(`[w${seed * 1000 + step}]`); return typed.at(-1)!; };
+      await act(one, next(), { pick, tabs, word, type: () => {
+        const ids = one.ids().filter((id) => /^(ch|new)-\w+$/.test(id));
+        if (ids.length) one.type(pick(ids), word());
       } });
     } catch (err) {
       offline(err);
@@ -200,10 +279,9 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
     await gone.resend();
   }
 
-  const paths = (await server.paths()).filter((p) => p.startsWith(`${book}/chapters/`) || p.startsWith(`Unsaved/${book}-`));
-  reached.parked += paths.filter((p) => p.startsWith('Unsaved/')).length;
-  const held = new Set((await Promise.all(paths.map((p) => server.text(p)))).flatMap((text) => words(text ?? '')));
-  const missing = typed.filter((w) => !held.has(w) && !browsers.some((one) => one.lost.has(w)));
+  assert.deepEqual(browsers.flatMap((one) => one.failures), [], `seed ${seed}: a delete or a new chapter failed (NEO_HISTORY_SEED=${seed})`);
+  const held = await seen(server, book, reached);
+  const missing = typed.filter((w) => !held.has(w) && !browsers.some((one) => one.lost.has(w) || one.dropped.has(w)));
   assert.deepEqual(missing, [], `seed ${seed}: words neither on the server nor reported lost (NEO_HISTORY_SEED=${seed})`);
   const waiting = browsers.flatMap((one) => Array.from({ length: one.storage.length }, (_, i) => one.storage.key(i)!)).filter((k) => k.startsWith('neo-unsent:'));
   assert.deepEqual(waiting, [], `seed ${seed}: words still waiting after everything was sent (NEO_HISTORY_SEED=${seed})`);
@@ -211,7 +289,7 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
 
 test('however three tabs type, drop, reload and collide, no word is gone without the page saying so', { timeout: 120_000 }, async (t) => {
   for (const level of ['warn', 'error', 'debug'] as const) t.mock.method(console, level, () => {});
-  const reached: Reached = { conflicts: 0, keptOnClose: 0, lostAnswers: 0, lostWords: 0, parked: 0 };
+  const reached: Reached = { conflicts: 0, keptOnClose: 0, lostAnswers: 0, lostWords: 0, parked: 0, chaptersDeleted: 0, booksDeleted: 0, savedAfterDelete: 0 };
   const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: HISTORIES }, (_, i) => i + 1);
   const servers = await Promise.all(Array.from({ length: Math.min(SERVERS, seeds.length) }, () => testServer(t, { apart: true })));
   await Promise.all(servers.map(async (server, lane) => {

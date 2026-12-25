@@ -1,7 +1,8 @@
 // Words this page has not yet seen the server take, kept in the browser's storage. Each revision
 // has a key of its own, so one tab can take away what it has sent and never another's newer words.
 
-export type Kind = 'chapter' | 'aux' | 'json';
+/** `gone`: no words, but a chapter file still to be deleted; `words` then lists the versions of it the page had shown. */
+export type Kind = 'chapter' | 'aux' | 'json' | 'gone';
 
 export interface Entry {
   /** The shape's number. An entry with none is from before there was one. */
@@ -37,6 +38,7 @@ export interface Unsent {
   refreshed(entry: Entry): Entry;
   /** Whether this revision is in the browser's storage, and so outlives the page. */
   stored(entry: Entry): boolean;
+  /** Whether there are words that would go with the page. */
   hasUnstored(): boolean;
   /** How many entries hold something this build cannot read. */
   unreadable(): number;
@@ -197,7 +199,7 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
       return { ...entry, sent: [...new Set([...entry.sent, ...later.flatMap((e) => e.sent)])].slice(-SENT_KEPT) };
     },
     stored: (entry) => !unkept.has(keyOf(entry)),
-    hasUnstored: () => unkept.size > 0,
+    hasUnstored: () => [...unkept].some((key) => held.get(key)?.kind !== 'gone'),
     unreadable: () => keys(PREFIX).filter((key) => !read(key)).length,
     beat,
     rest: () => storage?.removeItem(ALIVE + session),

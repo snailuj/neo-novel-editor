@@ -157,6 +157,119 @@ test('a chapter made just as the last of its book is moved away does not stay wh
   assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>Only here.</p>']);
 });
 
+test('words saved into a chapter whose list has let go of it, its file still there, are put where they can be seen', async (t) => {
+  const server = await shelf(t);
+  const page = open(server);
+  await page.neo.readBookMeta(BOOK);
+  await page.neo.readChapter(BOOK, 'c1');
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One. a</p>', '<p>One.</p>'), true);
+  const looks = () => page.net.seen.filter((line) => line === 'GET /v1/changes').length;
+  const before = looks();
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One. a b</p>', '<p>One. a</p>'), true);
+  assert.equal(looks(), before, 'with nobody else at work a save asks nothing more');
+  await server.put(`${BOOK}/book.json`, list(['c2'], { removedChapters: ['c1'] }));
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One. a b c</p>', '<p>One. a b</p>'), true);
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One. a b c</p>']);
+  assert.equal(await server.text(CH), null);
+  assert.deepEqual(page.notices.map((n) => n.kind), ['chapter-gone']);
+});
+
+test('words saved into a chapter the page has seen leave the list, its file left by a delete cut short, are put where they can be seen', async (t) => {
+  const server = await shelf(t);
+  const page = open(server);
+  await page.neo.readChapter(BOOK, 'c1');
+  await server.put(`${BOOK}/book.json`, list(['c2'], { removedChapters: ['c1'] }));
+  await page.neo.readBookMeta(BOOK);
+  assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One. a</p>', '<p>One.</p>'), true);
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>One. a</p>']);
+  assert.equal(await server.text(CH), '<p>One.</p>', 'the words were never put where nobody looks');
+});
+
+test('an undo that puts back a chapter this page deleted writes its file before the list names it', async (t) => {
+  for (const cutShort of [false, true]) {
+    const server = await shelf(t);
+    const page = open(server);
+    await page.neo.readChapter(BOOK, 'c1');
+    const meta = (await page.neo.readBookMeta(BOOK))!;
+    await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+    if (!cutShort) await page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']);
+    assert.equal(await page.neo.writeChapter(BOOK, 'c1', '<p>One. a</p>', cutShort ? '<p>One.</p>' : ''), true);
+    assert.equal(await server.text(CH), '<p>One. a</p>', `cut short: ${cutShort}`);
+    assert.equal(page.notices.length, 0);
+    // once it is back, another device's delete of it counts again
+    await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c1', 'c2'] }, ['c2']);
+    await server.put(`${BOOK}/book.json`, list(['c2'], { removedChapters: ['c1'] }));
+    await page.neo.readBookMeta(BOOK);
+    await page.neo.writeChapter(BOOK, 'c1', '<p>One. a b</p>', '<p>One. a</p>');
+    assert.deepEqual(page.notices.map((n) => n.kind), ['chapter-gone']);
+  }
+});
+
+test('a chapter deleted out of reach of the server goes when it is back, and words another device put in it since are kept', async (t) => {
+  quiet(t);
+  for (const { theirs, kept } of [{ theirs: '<p>One. Theirs.</p>', kept: ['<p>One. Theirs.</p>'] }, { theirs: null, kept: [] }]) {
+    const server = await shelf(t);
+    const storage = memoryStorage();
+    const page = open(server, { storage, session: 'one' });
+    await page.neo.readChapter(BOOK, 'c1');
+    const meta = (await page.neo.readBookMeta(BOOK))!;
+    page.net.down();
+    await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+    await assert.rejects(page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+    await page.writes.resend();
+    assert.equal(page.unsent.list().some((entry) => entry.kind === 'gone'), true, 'the delete is not forgotten');
+    if (theirs) await server.put(CH, theirs);
+    // the page is closed, and another load finishes it
+    const next = open(server, { storage, session: 'two' });
+    await next.writes.resend();
+    assert.equal(await server.text(CH), null);
+    assert.deepEqual(Object.values(await under(server, 'Unsaved/')), kept);
+    assert.deepEqual(next.notices.map((n) => n.kind), kept.map(() => 'kept'));
+    assert.deepEqual(next.unsent.list(), []);
+  }
+});
+
+test('a chapter deleted before the server has its list goes again with the list, if another device has written in it', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const page = open(server);
+  await page.neo.readChapter(BOOK, 'c1');
+  const meta = (await page.neo.readBookMeta(BOOK))!;
+  // the list does not get through, and the delete does
+  page.net.before((method, path) => method === 'PUT' && path.endsWith('book.json'), async () => { throw new TypeError('fetch failed'); });
+  await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+  assert.equal(await page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), true);
+  await server.put(CH, '<p>Theirs.</p>');
+  await page.writes.resend();
+  assert.deepEqual((await server.json(`${BOOK}/book.json`)).chapterOrder, ['c2']);
+  assert.equal(await server.text(CH), null);
+  assert.deepEqual(Object.values(await under(server, 'Unsaved/')), ['<p>Theirs.</p>']);
+  assert.deepEqual(page.unsent.list(), []);
+});
+
+test('a tab that has not heard of a delete does not make another forget it', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  const [one, two] = ['one', 'two'].map((session) => open(server, { storage, session }));
+  for (const page of [one, two]) { page.unsent.beat(); await page.neo.readBookMeta(BOOK); await page.neo.readChapter(BOOK, 'c1'); }
+  one.net.down();
+  await assert.rejects(one.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+  await two.neo.writeBookMeta(BOOK, JSON.parse(list(['c1', 'c2', 'c3'])), ['c1', 'c2']);
+  await assert.doesNotReject(two.neo.writeChapter(BOOK, 'c1', '<p>One. a</p>', '<p>One.</p>'));
+  assert.deepEqual(one.unsent.list().map((entry) => entry.kind), ['gone']);
+});
+
+test('a chapter still to be deleted is not said to be words that wait', async (t) => {
+  quiet(t);
+  const page = open(await shelf(t));
+  await page.neo.readChapter(BOOK, 'c1');
+  page.net.down();
+  await assert.rejects(page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+  assert.equal(page.unsent.list().length, 1);
+  assert.deepEqual(page.writes.waits(), { since: null, unstored: false, refused: [] });
+});
+
 test('waiting words say what became of their chapter, and only what is known of it', async (t) => {
   quiet(t);
   const server = await shelf(t);

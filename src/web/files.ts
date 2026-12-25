@@ -34,6 +34,8 @@ export interface FilesOptions {
 
 export interface ServerFiles {
   readonly online: boolean;
+  /** A write was answered with a count that others have moved on: something changed since the last look. */
+  readonly missed: boolean;
   /** Whether the server answers a small request now. */
   answers(): Promise<boolean>;
   /** Brings the index up to date; callers at the same moment share one. */
@@ -136,6 +138,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
   /** The server's new index while it is read from its start; the one before it stands until then. */
   let building: Index | null = null;
   let loaded = false;
+  let missed = false;
   let refreshing: Promise<void> | null = null;
   const fetching = new Map<string, Promise<FileData | null>>();
 
@@ -149,6 +152,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
   function settle(path: string, version: string | null, seq: number, { to, top }: ReturnType<typeof sentUnder>): void {
     for (const into of building ? [index, building] : [index]) {
       if (into === to && seq >= top) {
+        if (seq > into.top + 1) missed = true;
         hold(into, path, version, seq);
         into.top = Math.max(into.top, seq);
       } else {
@@ -180,10 +184,15 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
     return got.more || into.restart;
   }
   async function readChanges(): Promise<void> {
+    const had = missed;
+    missed = false;
     try {
       while (await page());
       index = building ?? index;
       loaded = true;
+    } catch (err) {
+      missed ||= had;
+      throw err;
     } finally {
       building = null;
     }
@@ -258,6 +267,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
 
   return {
     get online() { return online; },
+    get missed() { return missed; },
     answers,
     refresh,
     async refreshIfReachable() {

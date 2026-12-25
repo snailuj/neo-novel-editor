@@ -258,7 +258,7 @@ test('a delete keeps any words the window had not seen, from the server and from
   page.net.down();
   await assert.rejects(page.writes.chapter(BOOK, 'ch-a', '<p>Waiting words.</p>', was));
   await assert.rejects(page.writes.discardChapter(BOOK, 'ch-a', [was]), { name: 'SyncOffline' });
-  assert.equal(page.unsent.list().length, 1, 'nothing is dropped while the server cannot be asked');
+  assert.equal(page.unsent.list(CH).length, 1, 'nothing is dropped while the server cannot be asked');
   page.net.up();
   await server.put(CH, '<p>Added on the desk.</p>');
   assert.equal(await page.writes.discardChapter(BOOK, 'ch-a', [was]), true);
