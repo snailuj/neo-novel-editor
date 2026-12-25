@@ -35,6 +35,8 @@ const table = {
   ".hne-table sub": looks.sub,
   ".hne-table sup": looks.sup,
   ".hne-table small": looks.small,
+  // a list's bullets stand inside its cell, as far in as the text's own
+  ".hne-table ul, .hne-table ol": { margin: "0", paddingInlineStart: "1.6em" },
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
   ".hne-table:focus-within .hne-cell-on": { outline: `2px solid ${accent}`, outlineOffset: "-2px", borderRadius: "3px" },

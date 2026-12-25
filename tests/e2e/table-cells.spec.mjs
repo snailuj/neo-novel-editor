@@ -50,10 +50,22 @@ columns: [page, stage]
 </body>
 `;
 const HUB = 'projects/Tide pieces.html';
+const LISTS = `<!doctype html>
+<meta charset="utf-8">
+<title>Bell lists</title>
+<body>
+<p>Above.</p>
+<table>
+<tr><td>Monday</td><td><ul><li>one stroke</li></ul></td><td><ol><li>two strokes</li></ol></td></tr>
+</table>
+<p>Below.</p>
+</body>
+`;
+const LIST = 'lore/Bell lists.html';
 const EDITOR = '.hoard-note-editor';
 
 async function withNote(id, run) {
-  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { [NOTE]: BELL, [HUB]: FILLED } });
+  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { [NOTE]: BELL, [HUB]: FILLED, [LIST]: LISTS } });
   const { fixture, page, library } = beside;
   try {
     await page.evaluate((note) => window.hoard.wiki.pane.open(note), id);
@@ -245,5 +257,17 @@ test('in a table the librarian fills in, a value is typed over and a page name i
     await page.keyboard.press('Control+End');
     await expect(page.locator(`${EDITOR} .hne-table`)).toHaveCount(1);
     expect(file()).toBe(FILLED.replace('baby', 'child'));
+  });
+});
+
+test('a list in a cell keeps its bullets and numbers inside that cell, and says how to change it', async () => {
+  await withNote(LIST, async ({ page }) => {
+    await cell(page, 0, 1).click();
+    await expect(page.locator('.hne-table-say')).toHaveText('This cell holds a list or paragraphs. Change it with Edit HTML.');
+    // a marker is drawn before its item, in about one letter's height of room
+    const rooms = await page.locator(`${EDITOR} .hne-table li`).evaluateAll((items) => items.map((li) =>
+      (li.getBoundingClientRect().left - li.closest('td').getBoundingClientRect().left) / parseFloat(getComputedStyle(li).fontSize)));
+    expect(rooms).toHaveLength(2);
+    for (const room of rooms) expect(room).toBeGreaterThan(1.4);
   });
 });
