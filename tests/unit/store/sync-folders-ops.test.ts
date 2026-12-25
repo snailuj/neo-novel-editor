@@ -192,9 +192,9 @@ test('an op done on the server whose page comes off before its files are here le
   a.online = false; await a.sync.tick();
   await a.call('pages.edit', edit(A, 'one', 'two')); await a.call('marks.add', { page: A, text: 'a comment' });
   a.online = true;
-  a.onOp = (c) => { if (c === 'marks.add') a.faults.push({ kind: 'drop', call: 'get', times: 9 }); };
+  a.faults.push({ kind: 'drop', call: 'get', path: A, times: 9 });
   await ticks(1, a);
-  assert.deepEqual([ran.length, a.queued() > 0], [2, true], 'both ran there, and a file is still to come');
+  assert.deepEqual([ran.length, a.queued()], [2, 1], 'both ran there, and the page is still to come');
   a.faults.length = 0;
   await server.restart(NO_LORE); await ticks(2, a);
   assert.equal(a.queued(), 0);
@@ -264,15 +264,15 @@ test('a librarian edit on a page off the list for longer than a week is still cr
   const { server, there, ran, make } = await setup(t);
   const clock = { at: Date.now() };
   const a = make('a', clock);
-  await a.write(A, 'one'); await ticks(1, a);
+  await a.write(A, 'one'); await a.write(B, 'b'); await ticks(1, a);
   await server.restart(NO_LORE); await ticks(1, a);
   await a.call('pages.edit', edit(A, 'one', 'two'));
   clock.at += 30 * 24 * 3600_000;
+  // an op that goes through rewrites the queue's file, and what is too old in it goes
   a.online = false; await a.sync.tick();
-  await a.call('marks.add', { page: B, text: 'none' }); await a.call('pages.edit', edit(B, 'x', 'y'));
-  await a.write(B, 'b'); a.online = true; await ticks(1, a);
-  await a.call('marks.add', { page: B, text: 'compacts the queue' });
-  a.online = false; await a.sync.tick(); await a.call('marks.add', { page: B, text: 'again' }); a.online = true; await ticks(2, a);
+  await a.call('marks.add', { page: B, text: 'a comment' });
+  a.online = true; await ticks(1, a);
+  assert.equal(a.queued(), 0);
   a.crash();
   // on the list, and off again right before the server is told
   await server.restart(ALL);
