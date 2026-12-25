@@ -76,7 +76,7 @@ export async function checkTop(root: string, folders: Folders, log: Log): Promis
 }
 
 /** Where `dir` is once every link is followed; for one not there yet, where making it would put it. */
-function realOf(dir: string): string {
+export function realOf(dir: string): string {
   try {
     return realpathSync.native(dir);
   } catch (e) {

@@ -19,7 +19,7 @@ import type { LibraryWriter } from '../src/hoard/writer.ts';
 import { currentDevice, recordingWrites } from './device.ts';
 import { StaleWrite } from '../src/hoard/writer.ts';
 import { ApiError, toldError } from './errors.ts';
-import type { Served } from './folders.ts';
+import { realOf, type Served } from './folders.ts';
 import { whoFor } from './history/commit.ts';
 import { linkOn } from './history/links.ts';
 import { deviceName, type History } from './history.ts';
@@ -47,14 +47,17 @@ const below = (dir: string, file: string) => path.relative(dir, file).split(path
 
 /**
  * Why no import may read `file`, a page or an images folder, or null. The library's own files
- * are in already, and of the rest only the old vault's may come in, none through a link.
+ * are in already, and of the rest only the old vault's may come in, none through a link. The
+ * old vault may hold the clone, whose files are the clone's all the same, however it is spelt.
  */
 export function unreadable(file: string, sources: ImportSources, library: string, serves: Served): string | null {
   const unserved = 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link';
   if (within(library, file)) return file === library || serves(below(library, file)) ? 'it is inside the library' : unserved;
   const { hoard, oldVault } = sources;
-  if (oldVault && within(oldVault, file)) return linkOn(oldVault, below(oldVault, file)) === null ? null : 'a link leads to it';
-  return within(hoard, file) ? unserved : 'it is in none of the server\'s checkouts';
+  if (within(hoard, file)) return unserved;
+  if (!oldVault || !within(oldVault, file)) return 'it is in none of the server\'s checkouts';
+  if (linkOn(oldVault, below(oldVault, file)) !== null) return 'a link leads to it';
+  return within(realOf(hoard), path.join(realOf(oldVault), below(oldVault, file))) ? unserved : null;
 }
 
 /** The list, with every page it names inside `root` and every images folder, that `refusal` has nothing against; the rest are left out, as is a page bound for a tree `serves` leaves out. */
@@ -124,6 +127,7 @@ export function serverImport(o: {
     },
     writer: o.writer,
     mayRead: (file) => refusal(file) === null,
+    serves: o.serves,
     log: o.log,
   }), () => o.pages.list());
 
