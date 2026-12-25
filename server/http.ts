@@ -2,6 +2,7 @@
 // parses the request, reports errors as `{ code, message, ...extra }`, and logs the request.
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError } from './errors.ts';
+import type { Gate } from './history/gate.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
 import { KEY_PATTERN } from './op-keys.ts';
@@ -9,7 +10,11 @@ import type { Ops } from './ops.ts';
 import { checkPath } from './paths.ts';
 import type { Tree } from './tree.ts';
 
-export interface HttpOptions { log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops }
+export interface HttpOptions {
+  log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops;
+  /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
+  gate?: Pick<Gate, 'saved'>;
+}
 
 interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
 
@@ -72,7 +77,7 @@ function deviceOf(req: IncomingMessage): string | undefined {
   return typeof device === 'string' && device !== '' ? device : undefined;
 }
 
-async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'ops'>, req: IncomingMessage, limit: number): Promise<Reply> {
+async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -102,7 +107,10 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
     if (typeof from !== 'string' || typeof to !== 'string' || (ifMatch !== undefined && typeof ifMatch !== 'string')) {
       throw new ApiError('bad_json', 400, 'the body must be { "from": string, "to": string, "ifMatch": string }');
     }
-    return { status: 200, json: await tree.move(from, to, etag(ifMatch), deviceOf(req)) };
+    const moved = await tree.move(from, to, etag(ifMatch), deviceOf(req));
+    gate?.saved(from);
+    gate?.saved(to);
+    return { status: 200, json: moved };
   }
   if (pathname.startsWith('/v1/ops/')) {
     if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
@@ -142,9 +150,14 @@ async function route(tree: Tree, { hoard, ops }: Pick<HttpOptions, 'hoard' | 'op
     if (method === 'PUT') {
       const pre = preconditions(req);
       const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
+      gate?.saved(p);
       return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
     }
-    if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match']), deviceOf(req)) };
+    if (method === 'DELETE') {
+      const removed = await tree.remove(p, etag(req.headers['if-match']), deviceOf(req));
+      gate?.saved(p);
+      return { status: 200, json: removed };
+    }
     throw methodNotAllowed();
   }
   throw new ApiError('not_found', 404, `no route ${method} ${pathname}`);
@@ -161,11 +174,11 @@ function send(res: ServerResponse, reply: Reply): void {
   res.end(body);
 }
 
-export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard, ops }: HttpOptions): Server {
+export function createServer(tree: Tree, { log, bodyLimit = 50 * 1024 * 1024, hoard, ops, gate }: HttpOptions): Server {
   return createHttpServer((req, res) => {
     const start = performance.now();
     const seqBefore = tree.currentSeq();
-    route(tree, { hoard, ops }, req, bodyLimit).then((reply) => reply, (e: unknown) => {
+    route(tree, { hoard, ops, gate }, req, bodyLimit).then((reply) => reply, (e: unknown) => {
       if (e instanceof ApiError) return { status: e.status, json: { code: e.code, message: e.message, ...e.extra } };
       log('error', 'request.failed', { method: req.method, url: req.url, stack: e instanceof Error ? e.stack : String(e) });
       return { status: 500, json: { code: 'internal', message: 'internal error' } };
