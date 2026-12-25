@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
-import { creditedText, undoneText } from './history/credit.ts';
+import { creditedText, lost, piecesOf, undoneText } from './history/credit.ts';
 import { checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
@@ -98,6 +98,11 @@ export interface History {
    * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
    */
   credit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
+  /**
+   * Runs a device's save of a page. An edit the device told of is on the page from then on, and what the save took off is noted:
+   * a refused edit puts back only that, never a line someone else took off. `base`: the version the save was made on.
+   */
+  saving<R>(page: string, by: { device?: string; base?: string }, save: () => Promise<R>): Promise<R>;
   /** Takes back a claim this device made with `credit`: the words never came. */
   uncredit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
   /** HEAD of the clone, or null before the first commit. */
@@ -126,6 +131,9 @@ export interface History {
 }
 
 type StandingClaim = ReturnType<Claims['all']>[number];
+
+/** Text compared without regard to how its file ends lines. */
+const plain = (text: string) => text.replaceAll('\r\n', '\n');
 
 /** Codes a read gives where no such file is, or can be. */
 const NO_FILE: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'ENAMETOOLONG', 'EINVAL']);
@@ -247,15 +255,18 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const editing = new Map<string, number>();
   /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
   const keptOut = new Set<ReadonlyMap<string, unknown>>();
-  /** What HEAD holds of a library file; null when it lacks it. */
-  async function show(commit: string, rel: string): Promise<string | null> {
+  /** A file git holds, by its version or as `commit:path`; null when it holds none. */
+  async function blob(name: string): Promise<string | null> {
     try {
-      return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+      return (await git.run(repo.library, ['cat-file', 'blob', name])).stdout;
     } catch (err) {
       if (err instanceof GitError && err.kind === 'exit') return null;
       throw err;
     }
   }
+
+  /** What a commit holds of a library file; null when it lacks it. */
+  const show = (commit: string, rel: string) => blob(`${commit}:${blobPath(repo, rel)}`);
 
   /** Whether `rel` can never be a page's file: a folder is there, or a file stands where its folder should be. */
   async function badPage(rel: string): Promise<boolean> {
@@ -293,7 +304,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function creditPage(page: string, claimed: readonly StandingClaim[], reason: Reason, devices: readonly string[]): Promise<boolean> {
     const raw = await onDisk(page);
     const head = await show('HEAD', page);
-    const lapse = () => claims.lapse(claimed.map((c) => c.id)).then(() => false);
+    // Nothing of these is in the page. One whose page has come can have been nowhere else; another may still land.
+    const absent = async (none: readonly StandingClaim[]) => {
+      await claims.drop(none.filter((c) => c.sent?.took).map((c) => c.id));
+      await claims.lapse(none.filter((c) => !c.sent?.took).map((c) => c.id));
+    };
+    const lapse = () => absent(claimed).then(() => false);
     if (raw === null || raw === head) return lapse();
     // where git ends lines its own way in the work tree, HEAD's are the ones compared
     const lines = (text: string) => (head !== null && !head.includes('\r\n') ? text.replaceAll('\r\n', '\n') : text);
@@ -330,12 +346,19 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
     // The page without the last edit, without the last two, and so on: each edit's own change is between two of them.
     let texts = [disk];
-    for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim));
+    // A line goes back once, whichever device's save took it off. One the page never had was typed on the device that sent the edit.
+    const took = edits.flatMap((c) => c.sent?.took ?? []);
+    const mayReturn = ({ sent }: StandingClaim) => sent?.took && ((piece: string) => {
+      const at = took.indexOf(plain(piece));
+      if (at !== -1) took.splice(at, 1);
+      return at !== -1 || !sent.known!.includes(plain(piece));
+    });
+    for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim, mayReturn(claim)));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
     let stands = raw;
     for (const [i, claim] of edits.entries()) {
-      if (texts[i + 1] === texts[i]) { await claims.lapse([claim.id]); continue; }
+      if (texts[i + 1] === texts[i]) { await absent([claim]); continue; }
       try {
         await commitPage(texts[i + 1]!, claim);
       } catch (err) {
@@ -372,7 +395,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const waiting = new Set<string>();
     // a merge is committed whole or not at all, so nothing can go before it
     const stopped = stoppedOperation(repo.top) !== undefined;
-    for (const [page, claimed] of Map.groupBy(claims.all(), (c) => c.path)) {
+    // an edit whose page has not come is not in the library
+    const { coming = [], here = [] } = Object.groupBy(claims.all(), (c) => (c.sent && !c.sent.took && c.sent.stood === undefined ? 'coming' : 'here'));
+    await claims.lapse(coming.map((c) => c.id));
+    for (const [page, claimed] of Map.groupBy(here, (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
       if (stopped ? await onDisk(page) !== await show('HEAD', page) : await creditPage(page, claimed, reason, devices)) waiting.add(page);
     }
@@ -531,7 +557,32 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     async credit(claim) {
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
-      await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() });
+      await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel(), sent: {} });
+    },
+    async saving(page, { device, base }, save) {
+      const coming = () => claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent && !c.sent.took);
+      if (!coming().length) return save();
+      // held, so that no other write or commit comes between the save and the note of it
+      return options.exclusive(async () => {
+        const was = plain(await onDisk(page) ?? '');
+        const edits = coming();
+        // noted first: a stop before the end leaves the edit on a page that may hold it
+        for (const c of edits) await claims.mark(c.id, { stood: c.sent!.stood ?? was });
+        let saved = false;
+        try {
+          const answer = await save();
+          saved = true;
+          return answer;
+        } finally {
+          const now = plain(await onDisk(page) ?? '');
+          const on = base === undefined ? '' : plain((/^[0-9a-f]{40,64}$/.test(base) ? await blob(base) : null) ?? was);
+          for (const c of edits) {
+            const out = lost(plain(c.before ?? ''), plain(c.after));
+            const [gone, had] = [new Set(lost(c.sent!.stood ?? was, now)), new Set(piecesOf(on))];
+            await claims.mark(c.id, saved || now !== was ? { took: out.filter((p) => gone.has(p)), known: out.filter((p) => had.has(p)) } : c.sent!);
+          }
+        }
+      });
     },
     async uncredit(claim) {
       // held, as a commit under way may be using it

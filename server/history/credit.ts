@@ -59,6 +59,16 @@ function hunksOf(a: readonly string[], b: readonly string[], at: readonly number
   return hunks;
 }
 
+/** The pieces of `a` that `b` lacks, each as often as it lacks it. */
+export function lost(a: string, b: string): string[] {
+  const left = count(piecesOf(b));
+  return piecesOf(a).filter((p) => {
+    const n = left.get(p) ?? 0;
+    if (n > 0) left.set(p, n - 1);
+    return n === 0;
+  });
+}
+
 const count = (pieces: readonly string[]) => {
   const n = new Map<string, number>();
   for (const p of pieces) n.set(p, (n.get(p) ?? 0) + 1);
@@ -115,9 +125,10 @@ export function creditedText(head: string, disk: string, claim: { before: string
  * `disk` without the librarian's change, as far as it holds that change: the words the edit
  * put there are gone, the lines it took out are back in their place, and all that anyone else
  * wrote is as it was. `disk` itself when it holds none of the edit, or only what `head`, the
- * committed page, already has.
+ * committed page, already has. `mayReturn`, for an edit known to have been on the page, says
+ * whether a line it took out goes back; it is asked once for each line that would.
  */
-export function undoneText(disk: string, head: string, claim: { before: string; after: string }): string {
+export function undoneText(disk: string, head: string, claim: { before: string; after: string }, mayReturn?: (piece: string) => boolean): string {
   const [d, b, a] = [disk, claim.before, claim.after].map(piecesOf) as [string[], string[], string[]];
   const edit = matches(b, a);
   const place = matches(a, d);
@@ -147,12 +158,13 @@ export function undoneText(disk: string, head: string, claim: { before: string; 
     });
     const landed = gone.some((at) => d[at]!.trim());
     if (!landed) for (const at of gone) taken.delete(at);
-    const missing = removed.filter((p) => of(inDisk, p) <= of(inAfter, p));
-    if (missing.length && (landed || !added.some((p) => p.trim()))) {
+    const undo = landed || !added.some((p) => p.trim());
+    const missing = undo ? removed.filter((p) => of(inDisk, p) <= of(inAfter, p) && (mayReturn?.(p) ?? true)) : [];
+    if (missing.length) {
       let near = start - 1;
       while (near >= 0 && place[near] === -1) near--;
       // a line the page and the history both lack may never have been sent: only the rest of the edit tells
-      back.push({ at: landed ? Math.min(...gone) : near < 0 ? 0 : place[near]! + 1, pieces: missing, sure: landed || missing.some((p) => of(inHead, p) > of(inDisk, p)) });
+      back.push({ at: landed ? Math.min(...gone) : near < 0 ? 0 : place[near]! + 1, pieces: missing, sure: landed || mayReturn !== undefined || missing.some((p) => of(inHead, p) > of(inDisk, p)) });
     }
     start += added.length;
   }
