@@ -228,9 +228,16 @@ function settled(state: EditorState): TransactionSpec | null {
   };
 }
 
-/** Settles a composition a moment after its end, since the browser may still be telling of its last change. */
+/** Chrome on Android, whose last changes CodeMirror reads only with the next frame. */
+const LATE = /Android\b/.test(navigator.userAgent);
+
+/**
+ * Settles a composition a moment after its end, since the browser may still be telling of its last
+ * change. Settled before that is read, the change would be lost.
+ */
 const settling = ViewPlugin.fromClass(class {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private frame = 0;
   private readonly view: EditorView;
 
   constructor(view: EditorView) {
@@ -238,23 +245,31 @@ const settling = ViewPlugin.fromClass(class {
   }
 
   now(): void {
-    clearTimeout(this.timer);
+    this.clear();
     const spec = this.view.compositionStarted ? null : settled(this.view.state);
     if (spec) this.view.dispatch(spec);
   }
 
   soon(): void {
+    this.clear();
+    // CodeMirror asks for its frame in this same event, so one asked for after that comes behind it.
+    if (LATE) queueMicrotask(() => { this.frame = requestAnimationFrame(() => this.now()); });
+    else this.timer = setTimeout(() => this.now());
+  }
+
+  private clear(): void {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.now());
+    cancelAnimationFrame(this.frame);
   }
 
   destroy(): void {
-    clearTimeout(this.timer);
+    this.clear();
   }
 });
 
 const settle = (view: EditorView): boolean => {
-  view.plugin(settling)?.now();
+  // On Android the last change is still to be read.
+  if (!LATE) view.plugin(settling)?.now();
   return false;
 };
 

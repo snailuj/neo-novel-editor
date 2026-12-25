@@ -335,8 +335,9 @@ function offsetsOf([from, to]) {
   return [start, end];
 }
 
-/** `over` is what a phone keyboard picks to compose over: from one visible character of the line to another. */
-async function composeThrough(page, texts, over) {
+/** `over` is what a phone keyboard picks to compose over: from one visible character of the line to another.
+ * `kept` is what it leaves there in the end, when that is not the last it showed. */
+async function composeThrough(page, texts, over, kept = texts.at(-1)) {
   const cdp = await page.context().newCDPSession(page);
   const picked = over && await page.evaluate(offsetsOf, over);
   for (const [step, text] of texts.entries()) {
@@ -347,7 +348,7 @@ async function composeThrough(page, texts, over) {
     const shown = await page.locator('.hoard-note-editor .cm-line').first().textContent();
     expect(shown.split(text).length - 1, `${text} in ${shown}`).toBe(1);
   }
-  await cdp.send('Input.insertText', { text: texts.at(-1) });
+  await cdp.send('Input.insertText', { text: kept });
   await page.waitForTimeout(80);
   await cdp.detach();
 }
@@ -410,17 +411,28 @@ for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${
   }
 }
 
+testComposed('what an input method leaves at the end is kept, though it is not the last it showed', async (browser) => {
+  const line = (a, b, c) => `By <a href="Harbour.html">${a}</a> or [[${b}]] and ${c} now`;
+  await withLine(line('Quay', 'Pier', 'Wall'), async ({ page, library }) => {
+    for (const [place, kept] of [[20, 'Saltier'], [11, 'Sal'], [3, 'Seven']]) {
+      await caretAt(page, place + 4);
+      await composeThrough(page, ['Se', 'Salts'], [place, place + 4], kept);
+    }
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('Seven', 'Sal', 'Saltier')));
+  }, browser);
+});
+
 testComposed('a word in a link that a phone keyboard composes over keeps its bold, and left as it was changes nothing', async (browser) => {
   const line = (last) => `By <a href="Harbour.html">old <strong>Qu<em>ay</em></strong></a> and [[Tar]]<strong>${last}</strong> now`;
   await withLine(line('red'), async ({ page, library }) => {
     await caretAt(page, 'By old Quay and Tarred'.length);
-    await composeThrough(page, ['r', 'rod'], [19, 22]);
-    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('rod')));
+    await composeThrough(page, ['z', 'zed'], [19, 22]);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('zed')));
     await caretAt(page, 'By old Quay'.length);
     await composeThrough(page, ['Quay'], [7, 11]);
     await page.keyboard.press('Control+End');
     await page.keyboard.type('!');
-    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line('rod')}!`));
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line('zed')}!`));
   }, browser);
 });
 

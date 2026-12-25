@@ -207,13 +207,14 @@ describe("what happens while text beside a link is composed, or before it is set
     expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a><strong>ni</strong> now</p>`);
   });
 
-  it("a note that is locked stays as it is", () => {
+  it("a note that is locked stays as it is", async () => {
     const note = `<p>by ${A}Quay</a> now</p>`;
     for (const readOnly of [true, false]) {
       const editor = mount(note, { readOnly });
-      void composeThrough(editor, [], [note.indexOf("Quay"), note.indexOf("</a>")]);
+      const done = composeThrough(editor, [], [note.indexOf("Quay"), note.indexOf("</a>")]);
       // an open one has made room for the text by now
       expect(editor.getDoc() === note).toBe(readOnly);
+      await done;
     }
   });
 
