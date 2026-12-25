@@ -1214,3 +1214,59 @@ for (const c of [
     await expect.poll(() => listOnDisk(fixture, bookId, 'stickies')).toEqual(c.kept);
   }));
 }
+
+// Rule: a save the book was opened again without waiting for tells the page on show nothing:
+// its words are on disk and the page's are typed over the text from before them, so the next
+// save finds two texts and keeps both. The late saves of one chapter are one another's own.
+
+// in the main process: the next write of this chapter waits for release() before it is carried out
+const holdWrite = (fixture, chId) => fixture.app.evaluate(({ ipcMain }, chId) => {
+  const original = ipcMain._invokeHandlers.get('chapter:write');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  globalThis.__release = release;
+  globalThis.__held = 0;
+  ipcMain.removeHandler('chapter:write');
+  ipcMain.handle('chapter:write', async (...args) => {
+    if (args[2] === chId && !globalThis.__held++) await gate;
+    return original(...args);
+  });
+}, chId);
+
+for (const c of [
+  { name: 'typed in before it lands, and saved after', saveFirst: false },
+  { name: 'typed in, its own save queued before it lands', saveFirst: true },
+]) {
+  test(`a chapter save later than its book's next opening, the page ${c.name}: both texts are kept`, withBook(async ({ fixture, page, bookId }) => {
+    await holdWrite(fixture, 'ch-one');
+    await typeAfter(page, 'Alpha line.', ' Zulu words.');
+    await reopen(page, bookId);
+    expect((await shown(page))['ch-one'], 'opened without waiting for it').toBe('Alpha line. Bravo line.');
+    await typeAfter(page, 'Bravo line.', ' Yankee.');
+    if (c.saveFirst) await flushNow(page);
+    await release(fixture);
+    if (!c.saveFirst) await expect.poll(() => page.evaluate(() => Object.keys(chapterChain).length), 'it landed').toBe(0);
+    await flush(page);
+    const disk = await onDisk(fixture, bookId);
+    expect(disk.order).toHaveLength(4);
+    expect(disk.files['ch-one']).toBe('Alpha line. Bravo line. Yankee.');
+    expect(disk.files[disk.order[1]]).toBe('Alpha line. Zulu words. Bravo line.');
+    expect(await listedIds(page), 'the page lists both').toEqual(disk.order);
+  }));
+}
+
+test("two chapter saves later than the book's next opening: the newest is on disk, and neither is taken for another device's", withBook(async ({ fixture, page, bookId }) => {
+  await holdWrite(fixture, 'ch-one');
+  await typeAfter(page, 'Alpha line.', ' Zulu words.');
+  await flushNow(page);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+  await reopen(page, bookId);
+  await release(fixture);
+  await flush(page);
+  const disk = await onDisk(fixture, bookId);
+  expect(disk.order).toEqual(IDS);
+  expect(disk.files['ch-one']).toBe('Alpha line. Zulu Bravo line.');
+  // and a look at the disk brings it to the page
+  await page.evaluate(() => refreshFromDisk());
+  expect((await shown(page))['ch-one']).toBe('Alpha line. Zulu Bravo line.');
+}));

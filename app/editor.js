@@ -67,7 +67,7 @@ async function openBook(bookId) {
   undoStack = []; redoStack = [];
   chapterHTML = html;
   savedHTML = { ...html };
-  for (const chId of Object.keys(html)) if (!unread.includes(chId)) knowDisk(bookId, chId, html[chId]);
+  for (const chId of Object.keys(html)) chapterOpened(bookId, chId, unread.includes(chId) ? undefined : html[chId]);
   diskStamps = {};
   savedMetaSig = metaSig(book); // what disk holds; NEO's own defaults don't count as edits
   knownChapters = new Set(book.chapterOrder);

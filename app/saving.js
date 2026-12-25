@@ -259,6 +259,25 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
+// A save can land after its book was left and opened again (openBook waits 3 s at most), on a
+// page read from the file as it was before. That page must not take the late text for its own
+// base, or its next save would write over it with no conflict seen. So the saves of a chapter
+// share an account of the disk, and one overtaken by an opening goes on with its own `base`:
+// a later save still knows an earlier one's text for this device's.
+const accounts = {};
+const accountOf = (key) => (accounts[key] = accounts[key] || { key, late: false, base: undefined });
+const baseOf = (account) => (account.late ? account.base : diskKnown[account.key]);
+function wrote(account, html) {
+  if (account.late) account.base = html;
+  else diskKnown[account.key] = html;
+}
+// the book is opened, and `html` is what the page takes the chapter's file to hold (undefined: not read)
+function chapterOpened(bookId, chId, html) {
+  const key = bookId + '/' + chId;
+  if (accounts[key]) Object.assign(accounts[key], { late: true, base: diskKnown[key] });
+  delete accounts[key];
+  if (html !== undefined) knowDisk(bookId, chId, html);
+}
 // The way a chapter's file goes: in its turn among the chapter's writes, and only
 // while its book is still the open one and does not list it. An undo may have put
 // it back, and a book closed since cannot say: a file left over is harmless, a
@@ -266,9 +285,12 @@ const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html
 // chapter counts as unsaved.
 function deleteChapterFile(bookId, chId) {
   const key = bookId + '/' + chId;
+  const account = accountOf(key);
   const run = async () => {
     if (!book || book.id !== bookId || book.chapterOrder.includes(chId)) return;
     await window.neo.deleteChapter(bookId, chId);
+    // the page is told even if it was opened since: a save against '' never goes over words
+    wrote(account, '');
     knowDisk(bookId, chId, '');
     dropCopy(key);
   };
@@ -386,21 +408,22 @@ function persistChapter(chId, html, after) {
   if (html === undefined) html = chapterHTML[chId] || '';
   const bookId = book.id;
   const key = bookId + '/' + chId;
+  const account = accountOf(key);
   savedHTML[chId] = html;
   writing[chId] = (writing[chId] || 0) + 1;
   // the disk is told what this device last knew of the chapter: if another
   // device wrote it since, the write stops and hands that text back, which
   // is kept as its own chapter before this device's words go on
   const run = async () => {
-    let r = await window.neo.writeChapter(bookId, chId, html, diskKnown[key]);
+    let r = await window.neo.writeChapter(bookId, chId, html, baseOf(account));
     for (let tries = 0; r && typeof r.conflict === 'string' && tries < 3; tries++) {
-      knowDisk(bookId, chId, r.conflict);
+      wrote(account, r.conflict);
       if (worthKeeping(bookId, chId, r.conflict, html)) await keepOtherDeviceVersion(bookId, chId, r.conflict);
       r = await window.neo.writeChapter(bookId, chId, html, r.conflict);
     }
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
-    const previous = key in diskKnown ? diskKnown[key] : null;
-    knowDisk(bookId, chId, html);
+    const previous = baseOf(account) ?? null;
+    wrote(account, html);
     dropCopy(key);
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
@@ -413,7 +436,7 @@ function persistChapter(chId, html, after) {
     // It never reached the disk. Book it as unsaved again (what the disk
     // holds), so the next flush tries once more, and so a look at the disk
     // can't take the old file for news and put it back on the page.
-    if (book && book.id === bookId && savedHTML[chId] === html) savedHTML[chId] = diskKnown[key];
+    if (book && book.id === bookId && !account.late && savedHTML[chId] === html) savedHTML[chId] = baseOf(account);
     saveRefused(bookId, chId, err);
     // (a book left meanwhile had its words kept on the way out)
     if (book && book.id === bookId && window.neo.keepUnsaved) keepOneChapter(bookId, chId, html);
