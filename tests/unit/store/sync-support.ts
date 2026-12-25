@@ -57,8 +57,7 @@ export interface Faulty extends Device {
 }
 
 /** A device whose calls fail on command, whose index is saved only when told, and whose clock the test moves. */
-export function faulty(t: Cleanup, url: string, { now, remote }: { now?: () => number; remote?: Remote } = {}): Faulty {
-  const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
+export function faulty(t: Cleanup, url: string, { now, remote, root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-')) }: { now?: () => number; remote?: Remote; root?: string } = {}): Faulty {
   const real = remote ?? createRemote({ url, device: path.basename(root), timeoutMs: 5000 });
   const faults: Fault[] = [];
   const strike = <A extends unknown[], R>(call: Fault['call'], fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
@@ -83,4 +82,56 @@ export function faulty(t: Cleanup, url: string, { now, remote }: { now?: () => n
     clashes: () => d.sync.clashes().map((c) => [c.kind, c.path, c.kept ? fs.readFileSync(path.join(root, ...c.kept.split('/')), 'utf8') : null]),
   };
   return d;
+}
+
+/** One server for some devices, that can serve only the folders it lists, as one started with --folders does. */
+export interface Lister {
+  remote(name: string): Remote;
+  /** The server starts again with another list (undefined: none): a new epoch, and an index with no deletes in it. */
+  restart(folders: unknown): Promise<void>;
+  /** The server starts again without any device having asked in between, once that many more requests have come. */
+  restartAfter(requests: number, folders: unknown): void;
+  /** Every request about one file, as `PUT lore/a.html`, and those of them it turned away. */
+  asked: string[];
+  refused: string[];
+  /** Whether the list as it is now holds a path. */
+  serves(p: string): boolean;
+}
+
+export function lister(url: string, first?: unknown): Lister {
+  const real = createRemote({ url, device: 'fixture', timeoutMs: 5000 });
+  let folders = first;
+  let starts = 0;
+  let gone = new Set<string>(); // deletes a new index does not know of
+  let due: { left: number; folders: unknown } | null = null;
+  const asked: string[] = [];
+  const serves = (p: string) => !Array.isArray(folders) || (folders as string[]).some((f) => (f.endsWith('*/') ? p.includes('/') && p.startsWith(f.slice(0, -2)) : f.endsWith('/') ? p.startsWith(f) : p === f));
+  const restart = async (next: unknown) => {
+    folders = next; starts += 1; due = null;
+    gone = new Set((await real.changes(0, 5000)).changes.filter((c) => c.version === null).map((c) => c.path));
+  };
+  const refused: string[] = [];
+  const arrive = async (method?: string, p = '') => {
+    if (due && (due.left -= 1) < 0) await restart(due.folders);
+    if (!method) return;
+    asked.push(`${method} ${p}`);
+    if (!serves(p)) refused.push(`${method} ${p}`);
+  };
+  const notServed = { ok: false as const, status: 403, code: 'not_served' };
+  return {
+    asked, refused, serves, restart,
+    restartAfter(left, next) { due = { left, folders: next }; },
+    remote: () => ({
+      url,
+      async state() { await arrive(); return { epoch: `${(await real.state()).epoch}.${starts}`, seq: (await real.state()).seq, ...(folders === undefined ? {} : { folders }) }; },
+      async changes(since, limit) {
+        await arrive();
+        const page = await real.changes(since, limit);
+        return { ...page, epoch: `${page.epoch}.${starts}`, changes: page.changes.filter((c) => serves(c.path) && !(c.version === null && gone.has(c.path))) };
+      },
+      async get(p) { await arrive('GET', p); if (!serves(p)) throw new SyncOffline(`GET ${p}: 403`); return real.get(p); },
+      async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) ? real.put(p, bytes, base, key) : notServed; },
+      async remove(p, base) { await arrive('DELETE', p); return serves(p) ? real.remove(p, base) : notServed; },
+    }),
+  };
 }

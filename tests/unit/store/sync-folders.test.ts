@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { startServer, tempHoard } from '../server/support.ts';
+import { faulty, lister, type Faulty, type Lister } from './sync-support.ts';
+
+// A server can serve only the folders it lists (its --folders), and says which. What is outside
+// the list is this device's own: never sent, never taken away. A name can come off the list and
+// return, and no words are lost on the way.
+
+interface Cleanup { after(fn: () => void | Promise<void>): void }
+const LORE = ['INDEX.html', 'book-*/', 'library.json', 'lore/'];
+const NO_LORE = ['INDEX.html', 'book-*/', 'library.json'];
+
+async function setup(t: Cleanup, folders?: unknown) {
+  const { client } = await startServer(t, tempHoard(t));
+  const server = lister(client.url, folders);
+  const [a, b] = ['a', 'b'].map((name) => faulty(t, client.url, { remote: server.remote(name) }));
+  const onServer = async (p: string) => { const got = await client.get(p); return got.status === 200 ? got.body.toString('utf8') : null; };
+  /** Another program, or a device the list does not hold back, writes on the server. */
+  const other = async (p: string, text: string | null) => {
+    const etag = (await client.get(p)).headers.etag;
+    const out = text === null ? await client.del(p, String(etag).replace(/"/g, '')) : await client.put(p, text, etag ? { 'If-Match': String(etag) } : { 'If-None-Match': '*' });
+    assert.ok(out.status < 300, String(out.status));
+  };
+  return { a, b, server, client, onServer, other };
+}
+const ticks = async (n: number, ...ds: Faulty[]) => { for (let i = 0; i < n; i += 1) for (const d of ds) await d.sync.tick(); };
+const outside = (server: Lister, name: string) => server.asked.filter((r) => r.includes(` ${name}`));
+const traced = (d: Faulty) => fs.readFileSync(path.join(d.root, '.neo-sync', 'sync.log'), 'utf8');
+const calm = (...ds: Faulty[]) => { for (const d of ds) assert.deepEqual([d.sync.pending(), d.clashes(), d.sync.status().online], [[], [], true]); };
+
+// Rule: nothing outside the list is ever sent, not even at the first connect, and it stays as it is.
+test('a first connect sends the listed files, and leaves the others here and unasked about', async (t) => {
+  const { a, b, server, onServer } = await setup(t, LORE);
+  const mine = { 'private/diary.html': 'mine', 'stray.html': 'stray' };
+  const shared = { 'INDEX.html': 'index', 'book-a/notes.html': 'n', 'lore/deep/a.html': 'a' };
+  for (const [p, text] of Object.entries({ ...mine, ...shared })) await a.write(p, text);
+  await ticks(3, a, b);
+  assert.deepEqual(a.files(), { ...mine, ...shared });
+  assert.deepEqual(b.files(), shared);
+  assert.equal(await onServer('private/diary.html'), null);
+  assert.deepEqual([outside(server, 'private'), outside(server, 'stray')], [[], []]);
+  calm(a, b);
+});
+
+test('a file outside the list is traced once, however many ticks and edits follow', async (t) => {
+  const { a, server } = await setup(t, LORE);
+  await ticks(1, a);
+  await a.write('private/diary.html', 'one');
+  for (let i = 0; i < 3; i += 1) { await a.write('private/diary.html', `edit ${i}`); await ticks(1, a); }
+  await a.remove('private/diary.html'); await ticks(1, a);
+  assert.equal(traced(a).split('\n').filter((l) => /private/.test(l)).length, 1, traced(a));
+  assert.deepEqual(outside(server, 'private'), []);
+  calm(a);
+});
+
+test('a server with no list gets everything, as before', async (t) => {
+  const { a, b } = await setup(t);
+  await a.write('private/diary.html', 'mine'); await a.write('stray.html', 's');
+  await ticks(2, a, b);
+  assert.deepEqual(b.files(), { 'private/diary.html': 'mine', 'stray.html': 's' });
+  calm(a, b);
+});
+
+// Rule: a list that cannot be read is never taken for everything: it is logged once and nothing is sent or fetched until it can be.
+test('a list this version cannot read stops the sync, with the edits waiting, until it can be read', async (t) => {
+  for (const bad of [[], 'lore/', null, ['lore/deep/']]) {
+    const { a, server, onServer, other } = await setup(t, bad);
+    await other('lore/theirs.html', 'theirs');
+    await a.write('lore/a.html', 'words');
+    await ticks(3, a);
+    assert.deepEqual(server.asked, [], JSON.stringify(bad));
+    assert.deepEqual([a.sync.pending(), a.sync.status().online], [['lore/a.html'], false]);
+    assert.equal(a.logs.filter((l) => /list of folders/.test(l)).length, 1, a.logs.join('\n'));
+    await server.restart(LORE);
+    await ticks(2, a);
+    assert.equal(await onServer('lore/a.html'), 'words');
+    assert.equal(a.read('lore/theirs.html'), 'theirs');
+    calm(a);
+  }
+});
+
+test('a list that stops being readable leaves the last one standing here', async (t) => {
+  const { a, server } = await setup(t, LORE);
+  await ticks(1, a);
+  await server.restart([]);
+  await a.write('private/diary.html', 'mine'); await a.write('lore/a.html', 'words');
+  await ticks(2, a);
+  assert.deepEqual(a.sync.pending(), ['lore/a.html']);
+  assert.deepEqual(server.asked, []);
+});
+
+// Rule: a device that starts with no server there goes by the last list it knew.
+test('an offline start keeps to the last list, also after a crash', async (t) => {
+  const { a, server, client } = await setup(t, LORE);
+  await a.write('lore/a.html', 'one'); await ticks(1, a);
+  a.crash();
+  const off = faulty(t, 'http://127.0.0.1:9', { root: a.root });
+  await off.write('private/diary.html', 'mine'); await off.write('lore/a.html', 'two');
+  await ticks(2, off);
+  assert.deepEqual([off.sync.pending(), off.sync.status().online], [['lore/a.html'], false]);
+  await off.sync.stop();
+  const again = faulty(t, client.url, { root: a.root, remote: server.remote('a') });
+  await ticks(2, again);
+  assert.deepEqual(outside(server, 'private'), []);
+  assert.deepEqual(again.files(), { 'lore/a.html': 'two', 'private/diary.html': 'mine' });
+  calm(again);
+});
+
+// Rule: a name that comes off the list takes nothing with it, here or on the server, and its waiting edits hold nothing up.
+test('a name off the list leaves its files on both sides, and its waiting edit neither goes nor holds up the rest', async (t) => {
+  for (const crash of [false, true]) {
+    const { a, b, server, onServer } = await setup(t, LORE);
+    await a.write('lore/a.html', 'one'); await a.write('lore/b.html', 'b'); await a.write('book-a/n.html', 'n');
+    await ticks(2, a, b);
+    await a.write('lore/a.html', 'one and more');
+    await server.restart(NO_LORE);
+    server.asked.length = 0;
+    for (let i = 0; i < 3; i += 1) { await a.write('book-a/n.html', `n${i}`); await ticks(1, a); if (crash) a.crash(); }
+    await ticks(2, a, b);
+    assert.deepEqual(a.files(), { 'lore/a.html': 'one and more', 'lore/b.html': 'b', 'book-a/n.html': 'n2' });
+    assert.deepEqual(b.files(), { 'lore/a.html': 'one', 'lore/b.html': 'b', 'book-a/n.html': 'n2' });
+    assert.deepEqual([await onServer('lore/a.html'), await onServer('lore/b.html')], ['one', 'b']);
+    assert.deepEqual(outside(server, 'lore'), []);
+    assert.doesNotMatch(traced(a), /delete lore/);
+    calm(a, b);
+  }
+});
+
+test('an edit that waited while its name was off the list goes up when the name returns, on the version it was made on', async (t) => {
+  for (const crash of [false, true]) {
+    const { a, b, server, onServer } = await setup(t, LORE);
+    await a.write('lore/a.html', 'one'); await a.write('lore/b.html', 'b'); await ticks(2, a, b);
+    await a.write('lore/a.html', 'one and more');
+    await server.restart(NO_LORE); await ticks(2, a, b);
+    if (crash) a.crash();
+    await a.write('lore/b.html', 'b, edited while off'); await a.write('lore/new.html', 'new while off');
+    await server.restart(LORE); await ticks(3, a, b);
+    assert.deepEqual(a.files(), { 'lore/a.html': 'one and more', 'lore/b.html': 'b, edited while off', 'lore/new.html': 'new while off' });
+    assert.deepEqual(b.files(), a.files());
+    assert.equal(await onServer('lore/a.html'), 'one and more');
+    calm(a, b);
+  }
+});
+
+test('what the server changed, added and deleted while a name was off the list meets the copy here by the usual rules', async (t) => {
+  const { a, server, onServer, other } = await setup(t, LORE);
+  for (const p of ['both', 'theirs', 'same', 'dropped']) await a.write(`lore/${p}.html`, p);
+  await ticks(2, a);
+  await server.restart(NO_LORE); await ticks(1, a);
+  await a.write('lore/both.html', 'mine'); await a.write('lore/met.html', 'met here');
+  await other('lore/both.html', 'theirs'); await other('lore/theirs.html', 'theirs, newer'); await other('lore/added.html', 'added'); await other('lore/met.html', 'met there'); await other('lore/dropped.html', null);
+  await server.restart(LORE); await ticks(3, a);
+  assert.deepEqual(a.files(), {
+    'lore/both.html': 'theirs', 'lore/theirs.html': 'theirs, newer', 'lore/same.html': 'same', 'lore/added.html': 'added', 'lore/met.html': 'met there',
+    'lore/dropped.html': 'dropped', // a new index has no deletes, so it goes up again rather than away
+  });
+  assert.equal(await onServer('lore/dropped.html'), 'dropped');
+  assert.deepEqual(a.clashes().sort(), [['stale', 'lore/both.html', 'mine'], ['stale', 'lore/met.html', 'met here']]);
+  assert.deepEqual(a.sync.pending(), []);
+});
+
+// Rule: a file taken away here while its name was off the list was taken away on this device only.
+test('a file deleted here while its name was off the list comes back from the server, which keeps it', async (t) => {
+  for (const crash of [false, true]) {
+    const { a, server, onServer } = await setup(t, LORE);
+    await a.write('lore/a.html', 'a'); await a.write('lore/b.html', 'b'); await ticks(1, a);
+    await a.write('lore/b.html', 'b, never sent');
+    await server.restart(NO_LORE); await ticks(1, a);
+    await a.remove('lore/a.html'); await a.remove('lore/b.html'); await ticks(1, a);
+    if (crash) a.crash();
+    await server.restart(LORE); await ticks(3, a);
+    assert.deepEqual(a.files(), { 'lore/a.html': 'a', 'lore/b.html': 'b' });
+    assert.deepEqual([await onServer('lore/a.html'), await onServer('lore/b.html')], ['a', 'b']);
+    calm(a);
+  }
+});
+
+test('a delete made while its name was listed waits, and goes when the name returns only if nobody wrote in the file since', async (t) => {
+  const { a, server, onServer, other } = await setup(t, LORE);
+  await a.write('lore/a.html', 'a'); await a.write('lore/b.html', 'b'); await ticks(1, a);
+  await a.remove('lore/a.html'); await a.remove('lore/b.html');
+  await server.restart(NO_LORE); await ticks(2, a);
+  calm(a);
+  assert.deepEqual([await onServer('lore/a.html'), await onServer('lore/b.html')], ['a', 'b']);
+  await other('lore/b.html', 'b, and theirs');
+  await server.restart(LORE); await ticks(3, a);
+  assert.deepEqual([await onServer('lore/a.html'), await onServer('lore/b.html')], [null, 'b, and theirs']);
+  assert.deepEqual(a.files(), { 'lore/b.html': 'b, and theirs' });
+});
+
+test('a save whose answer was lost before its name came off ends well when the name returns, whether it landed or not', async (t) => {
+  for (const kind of ['lost', 'drop'] as const) {
+    const { a, server, onServer } = await setup(t, LORE);
+    await a.write('lore/a.html', 'one'); await ticks(1, a);
+    a.faults.push({ kind, call: 'put', path: 'lore/a.html' });
+    await a.write('lore/a.html', 'two'); await a.sync.push();
+    await server.restart(NO_LORE); await ticks(2, a);
+    await a.write('lore/a.html', 'three');
+    a.sync.saveIndex(); a.crash();
+    await server.restart(LORE); await ticks(3, a);
+    assert.deepEqual([a.read('lore/a.html'), await onServer('lore/a.html')], ['three', 'three'], kind);
+    // as after any new epoch, nobody can say when the server's copy was written, so one the save goes over is kept
+    assert.deepEqual([a.sync.pending(), a.clashes()], [[], kind === 'drop' ? [['stale', 'lore/a.html', 'one']] : []]);
+  }
+});
+
+test('a fetch that was still to be tried again is not taken for a delete when its name returns', async (t) => {
+  const { a, server, other } = await setup(t, LORE);
+  await a.write('lore/a.html', 'one'); await ticks(1, a);
+  await other('lore/a.html', 'two');
+  a.faults.push({ kind: 'drop', call: 'get', path: 'lore/a.html' }); await a.sync.pull();
+  await server.restart(NO_LORE); server.asked.length = 0; await ticks(2, a);
+  assert.deepEqual(outside(server, 'lore'), []);
+  await other('lore/a.html', null);
+  await server.restart(LORE); await ticks(2, a);
+  assert.equal(a.read('lore/a.html'), 'one');
+});
+
+// Rule: the list that counts is the one of the epoch the answers come from, whenever the server starts again.
+test('a server that starts again with another list in the middle of a tick loses nothing and is sent nothing it does not list', async (t) => {
+  for (let after = 0; after < 10; after += 1) {
+    const { a, server, onServer, other } = await setup(t, NO_LORE);
+    await a.write('lore/a.html', 'mine'); await a.write('book-a/n.html', 'n'); await ticks(1, a);
+    await other('lore/theirs.html', 'theirs');
+    await a.write('book-a/n.html', 'n2');
+    server.restartAfter(after, LORE);
+    await ticks(7, a);
+    assert.deepEqual(a.files(), { 'lore/a.html': 'mine', 'lore/theirs.html': 'theirs', 'book-a/n.html': 'n2' }, `after ${after}`);
+    assert.equal(await onServer('lore/a.html'), 'mine');
+    calm(a);
+
+    for (const p of ['lore/a.html', 'lore/b.html', 'lore/c.html', 'lore/d.html', 'book-a/n.html']) await a.write(p, `${p}, edited`);
+    server.restartAfter(after, NO_LORE);
+    await ticks(7, a);
+    assert.equal(await onServer('book-a/n.html'), 'book-a/n.html, edited', `held up after ${after}`);
+    assert.equal(a.read('lore/a.html'), 'lore/a.html, edited');
+    calm(a);
+  }
+});
+
+// Rule: across the edge of the list a move is a delete on one side and a new file on the other, and the words are in one of them at least.
+test('a file moved out of the list goes from the server and stays here, and moved back it is there again', async (t) => {
+  const { a, b, server, onServer } = await setup(t, LORE);
+  const move = (from: string, to: string) => a.sync.write([''], () => { fs.mkdirSync(path.dirname(path.join(a.root, to)), { recursive: true }); fs.renameSync(path.join(a.root, from), path.join(a.root, to)); });
+  await a.write('lore/a.html', 'words'); await ticks(2, a, b);
+  await move('lore/a.html', 'private/a.html'); await ticks(2, a, b);
+  assert.deepEqual([a.files(), b.files(), await onServer('lore/a.html')], [{ 'private/a.html': 'words' }, {}, null]);
+  await move('private/a.html', 'lore/a.html'); await ticks(2, a, b);
+  assert.deepEqual([a.files(), b.files(), await onServer('lore/a.html')], [{ 'lore/a.html': 'words' }, { 'lore/a.html': 'words' }, 'words']);
+  assert.deepEqual(outside(server, 'private'), []);
+  calm(a, b);
+});
+
+test('a server that begins to list, and one that stops, take nothing away', async (t) => {
+  const { a, b, server, onServer } = await setup(t);
+  await a.write('private/x.html', 'x'); await a.write('lore/a.html', 'a'); await ticks(2, a, b);
+  await a.write('private/x.html', 'x, edited');
+  await server.restart(LORE); server.asked.length = 0; await ticks(2, a, b);
+  await a.write('lore/a.html', 'a, edited'); await a.write('private/y.html', 'y'); await ticks(2, a, b);
+  assert.deepEqual(outside(server, 'private'), []);
+  assert.deepEqual(b.files(), { 'private/x.html': 'x', 'lore/a.html': 'a, edited' });
+  assert.equal(await onServer('private/x.html'), 'x');
+  await server.restart(undefined); await ticks(3, a, b);
+  assert.deepEqual(a.files(), { 'private/x.html': 'x, edited', 'private/y.html': 'y', 'lore/a.html': 'a, edited' });
+  assert.deepEqual(b.files(), a.files());
+  calm(a, b);
+});
+
+// Rule: list work (lists.ts) is sync's own writing, so it keeps to the list too.
+test('a book folder outside the list has no chapter put in its list', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  let clock = Date.now();
+  const server = lister(client.url);
+  const a = faulty(t, client.url, { remote: server.remote('a'), now: () => clock });
+  const list = JSON.stringify({ id: 'x', chapterOrder: ['c1'] });
+  await a.write('tales/book.json', list); await a.write('tales/chapters/c1.html', '1'); await a.write('tales/chapters/c2.html', '2');
+  await ticks(1, a);
+  await server.restart(LORE);
+  for (let i = 0; i < 3; i += 1) { clock += 11 * 60_000; await ticks(1, a); }
+  assert.equal(a.read('tales/book.json'), list);
+  await server.restart(undefined);
+  for (let i = 0; i < 3; i += 1) { clock += 11 * 60_000; await ticks(1, a); }
+  assert.deepEqual(JSON.parse(a.read('tales/book.json')!).chapterOrder, ['c1', 'c2'], 'and has once it is served');
+});

@@ -31,7 +31,7 @@ async function server(t: Cleanup, options: { ids: boolean }) {
   const known = new Map<string, { base: string | null; sent: string }>();
   const puts: Put[] = [];
   const faults: Fault[] = [];
-  const control = { failGets: 0, down: false };
+  const control = { failGets: 0, down: false, asks: 0 };
   const always = new Map<string, Fault>();
   const versionOf = (p: string) => tree.changes(0, 100000).changes.find((c) => c.path === p)?.version ?? null;
   const read = async (p: string) => (await tree.read(p).catch(() => null))?.bytes.toString('utf8') ?? null;
@@ -57,7 +57,7 @@ async function server(t: Cleanup, options: { ids: boolean }) {
   const send = (res: ServerResponse, status: number, body: string) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(body); };
   const http = createHttp(async (req, res) => {
     const m = /^\/v1\/files\/(.+)$/.exec(req.url ?? '');
-    if (control.down) { if (req.method === 'PUT') puts.push({ path: m![1], key: undefined, base: null, body: '', device: undefined }); req.socket.destroy(); return; }
+    if (control.down) { control.asks += 1; req.socket.destroy(); return; }
     if (m && req.method === 'GET' && control.failGets > 0) { control.failGets -= 1; req.socket.destroy(); return; }
     if (!m || req.method !== 'PUT') { files.emit('request', req, res); return; }
     const p = m[1].split('/').map(decodeURIComponent).join('/');
@@ -309,7 +309,7 @@ test('with no server there, a push asks once and stops', async (t) => {
   for (const p of ['a.html', 'b.html', 'c.html']) await d.write(p, p);
   s.control.down = true;
   await d.sync.tick();
-  assert.equal(s.puts.length, 1);
+  assert.equal(s.control.asks, 1);
   assert.equal(d.sync.status().online, false);
   s.control.down = false;
   await d.sync.tick();
