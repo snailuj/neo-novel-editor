@@ -9,7 +9,7 @@ import { request } from 'node:http';
 import { test } from 'node:test';
 import { refusal, type GuardOptions } from '../../../server/guard.ts';
 import { tempHoard } from './hoard.ts';
-import { launch, startServer } from './support.ts';
+import { clientAt, launch, startServer } from './support.ts';
 
 type Headers = Record<string, string>;
 type Case = [note: string, expected: string | null, headers: Headers, extra?: { method?: string; toPage?: boolean } & GuardOptions];
@@ -129,6 +129,44 @@ test('the started server answers to the names it was given, and to no other of t
   const h = tempHoard(t);
   const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--allow-host', 'books.example.org']);
   assert.deepEqual([await statusAs(port, 'books.example.org'), await statusAs(port, 'other.example.org')], [200, 421]);
+});
+
+test('on the started server an op or a job is asked for only by the page itself: anything else is refused before the op runs', async (t) => {
+  const h = tempHoard(t);
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--sync-seconds', '0', '--allow-host', 'books.example.org']);
+  const client = clientAt(port);
+  const here = `127.0.0.1:${port}`;
+  const post = (channel: string, payload: unknown, headers: Headers) => client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'text/plain', ...headers } });
+  const create = (headers: Headers) => post('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' }, headers);
+  const page = path.join(h.repo, 'library', 'wiki', 'Lighthouse.html');
+  const faults: [Headers, number, string][] = [
+    [{ Origin: 'http://evil.example', 'Sec-Fetch-Site': 'cross-site' }, 403, 'foreign_origin'],
+    [{ 'Sec-Fetch-Site': 'cross-site' }, 403, 'foreign_origin'],
+    [{ 'Sec-Fetch-Site': 'same-site' }, 403, 'foreign_origin'],
+    // a public name re-pointed here: to the browser its page and this server are one origin
+    [{ Host: 'evil.example', Origin: 'http://evil.example', 'Sec-Fetch-Site': 'same-origin' }, 421, 'foreign_host'],
+  ];
+  const readJob = (id: string, headers: Headers = {}) => client.call('GET', `/v1/ops/jobs/${encodeURIComponent(id)}`, { headers });
+  /** A job still writing when the test ends would outlive the folders' removal. */
+  const ended = async (id: string) => { while ((await readJob(id)).json.state === 'running') await new Promise((resolve) => setTimeout(resolve, 10)); };
+  const job = (await post('ripple.run', {}, {})).json.job.id as string;
+  await ended(job);
+  for (const [headers, status, code] of faults) {
+    for (const r of [await create(headers), await post('ripple.run', {}, headers), await readJob(job, headers)]) {
+      assert.deepEqual([headers, r.status, r.json.code], [headers, status, code]);
+    }
+  }
+  assert.equal(existsSync(page), false);
+
+  const own = { Origin: `http://${here}`, 'Sec-Fetch-Site': 'same-origin' };
+  assert.equal((await create(own)).status, 200);
+  assert.ok(existsSync(page));
+  const again = await post('ripple.run', {}, own);
+  assert.equal(again.status, 202);
+  assert.equal((await readJob(job, own)).status, 200);
+  await ended(again.json.job.id as string);
+  const named = { Host: 'books.example.org', Origin: 'https://books.example.org', 'Sec-Fetch-Site': 'same-origin' };
+  assert.equal((await readJob(job, named)).status, 200);
 });
 
 // Rule: behind `tailscale serve`, which hands on plain http with the tailnet's name as Host and the
