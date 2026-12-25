@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import * as validators from '../../../src/generated/validators.cjs';
 import { createOpsQueue, QUEUED_CHANNELS } from '../../../src/store/sync/ops.ts';
 import { SyncOffline, type OpResult, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { faulty, lister, type Faulty } from './sync-support.ts';
+import { faulty, foldCase, lister, type Faulty } from './sync-support.ts';
 
 // The librarian's ops under a changing list of folders. An op is about a page, and while that page
 // is off the list the server takes it for one that is not there. So the op does not go: what it
@@ -22,7 +23,7 @@ const marksOf = (p: string) => `.neo/marks/${p}.json`;
 
 /** Where the ops below run: on the server or on a device's copy. */
 interface Place { read(p: string): Promise<string | null>; write(p: string, text: string): Promise<void>; remove(p: string): Promise<void>; id(): string }
-interface Request { page?: string; id?: string; path?: string; links?: string[]; before?: string; after?: string; text?: string; tree?: string; html?: string; newPath?: string; bookId?: string; chId?: string; body?: string }
+interface Request { page?: string; id?: string; path?: string; links?: string[]; openBookId?: string | null; before?: string; after?: string; text?: string; tree?: string; html?: string; newPath?: string; bookId?: string; chId?: string; body?: string }
 
 /** The app's ops in short: a page made, changed or renamed (its comments go along, and the links in the pages `links` names change), and what is noted beside a page or a chapter. */
 async function runOp(at: Place, channel: string, q: Request): Promise<unknown> {
@@ -85,7 +86,7 @@ async function setup(t: Cleanup, folders: unknown = ALL) {
     return out;
   };
 
-  const make = (name: string, clock: { at: number } = { at: Date.now() }): OpsDevice => {
+  const make = (name: string, clock: { at: number } = { at: Date.now() }, root?: string): OpsDevice => {
     const real = server.remote(name);
     const box = { online: true, onOp: null as OpsDevice['onOp'] };
     const gate = <X extends unknown[], R>(fn: (...x: X) => Promise<R>) => async (...x: X): Promise<R> => { if (!box.online) throw new SyncOffline('no server', { refused: true }); return fn(...x); };
@@ -93,7 +94,7 @@ async function setup(t: Cleanup, folders: unknown = ALL) {
       url: real.url, state: gate(real.state), changes: gate(real.changes), get: gate(real.get), put: gate(real.put), remove: gate(real.remove),
       op: gate(async (channel, payload, key) => { box.onOp?.(channel); return real.op(channel, payload, key); }),
     };
-    const base = faulty(t, client.url, { remote });
+    const base = faulty(t, client.url, { remote, root });
     const at = (p: string) => path.join(base.root, ...p.split('/'));
     const here: Place = {
       read: async (p) => base.read(p),
@@ -395,6 +396,101 @@ test('a note made offline in a folder off the list, its name taken on the server
   assert.deepEqual([await there.read(A), await there.read(second), a.read(A), a.read(second)], ['their note', 'my note', 'their note', 'my note']);
   assert.deepEqual([texts(await there.read(marksOf(A))), texts(await there.read(marksOf(second)))], [['their comment'], ['my comment']]);
   assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
+});
+
+// --- a folder at the top spelled another way here than in the list
+
+/** A copy with `Lore/Old.html` and its comments in it, on a disk that ignores case or one that does not. */
+function copyWithLore(t: Cleanup, ignoresCase: boolean): string {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
+  if (ignoresCase) foldCase(t, root);
+  fs.mkdirSync(path.join(root, 'Lore', 'Deep'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Lore', 'Old.html'), 'old');
+  fs.writeFileSync(path.join(root, 'Lore', 'Deep', 'Well.html'), 'well');
+  return root;
+}
+const spelled = (asked: string[]) => asked.filter((r) => / (Lore|index)/.test(r));
+
+// Rule: where the disk takes two spellings for one file, it goes by the one the server lists, before the list says whether it goes at all.
+test('a folder spelled in other capitals here goes under the name the server lists, from the first connect on, whatever is done in it', async (t) => {
+  for (const has of ['nothing', 'a note']) {
+    const { server, there, ran, make } = await setup(t, [...ALL, 'INDEX.html']);
+    if (has === 'a note') await there.write('lore/Deep/Theirs.html', 'theirs');
+    const [a, b] = [make('a', undefined, copyWithLore(t, true)), make('b')];
+    fs.writeFileSync(path.join(a.root, 'index.html'), 'index');
+    const texts2 = (ps: string[]) => Promise.all(ps.map((p) => there.read(p)));
+    // before it ever met the server: a comment is queued on a page the server does not have yet
+    a.online = false; await a.sync.tick();
+    await a.call('marks.add', { page: 'lore/Old.html', text: 'at first' });
+    a.online = true; await ticks(1, a);
+    assert.deepEqual(await texts2(['lore/Old.html', 'lore/Deep/Well.html', 'INDEX.html']), ['old', 'well', 'index'], has);
+    assert.deepEqual(texts(await there.read(marksOf('lore/Old.html'))), ['at first']);
+
+    for (const on of [true, false]) {
+      a.online = on; await a.sync.tick();
+      const n = on ? 'on' : 'off';
+      await a.call('pages.create', { tree: 'lore', path: `Made ${n}.html`, html: `made ${n}` });
+      await a.write(`Lore/By hand ${n}.html`, `by hand ${n}`);
+      const old = a.read('lore/Old.html')!;
+      await a.write('Lore/Old.html', `${old}, typed ${n}`);
+      await a.call('marks.add', { page: 'lore/Old.html', text: `a comment ${n}` });
+      await a.call('pages.edit', edit('lore/Deep/Well.html', a.read('lore/Deep/Well.html')!, `well, by the librarian ${n}`));
+      await a.call('pages.rename', { id: `lore/By hand ${n}.html`, newPath: `Named ${n}.html`, openBookId: null });
+      a.online = true; await ticks(3, a, b);
+      assert.deepEqual(await texts2(['lore/Old.html', `lore/Made ${n}.html`, `lore/By hand ${n}.html`, `lore/Named ${n}.html`, 'lore/Deep/Well.html']), [`${old}, typed ${n}`, `made ${n}`, null, `by hand ${n}`, `well, by the librarian ${n}`], `${has}, ${n}`);
+    }
+    assert.deepEqual(texts(await there.read(marksOf('lore/Old.html'))), ['at first', 'a comment on', 'a comment off']);
+    assert.ok(ran.includes('pages.rename lore/By hand on.html'), 'the ops go as ops');
+    assert.deepEqual(spelled(server.asked), []);
+    assert.deepEqual(new Set(Object.values(b.files())), new Set(Object.values(a.files())));
+    assert.ok(fs.readdirSync(a.root).includes('Lore'), 'the folder here keeps its name');
+    calm(a); calm(b);
+  }
+});
+
+test('a copy that knew the folder under the server\'s old spelling goes by the new one when the list has it, with the edits that waited', async (t) => {
+  const { server, there, make } = await setup(t, [...NO_LORE, 'Lore/']);
+  const a = make('a', undefined, copyWithLore(t, true));
+  await ticks(2, a);
+  assert.equal(await there.read('Lore/Old.html'), 'old');
+  await a.write('Lore/Old.html', 'old, typed');
+  // the server's folder is renamed while nobody looks
+  const pages = [['Old.html', 'old'], ['Deep/Well.html', 'well']];
+  for (const [p] of pages) await there.remove(`Lore/${p}`);
+  for (const [p, text] of pages) await there.write(`lore/${p}`, text);
+  await server.restart(ALL); server.asked.length = 0; await ticks(4, a);
+  const all = [await there.read('lore/Old.html'), ...a.clashes().map(([, , text]) => text), ...Object.values(a.files())];
+  assert.ok(all.includes('old, typed'));
+  assert.equal([await there.read('lore/Old.html'), await there.read('lore/Old (2).html')].includes('old, typed'), true, 'and is on the server');
+  assert.deepEqual([spelled(server.asked), a.sync.pending()], [[], []]);
+});
+
+// Rule: where the disk keeps the two apart they are two folders, and one is never sent as the other.
+test('a folder that differs by case from a listed one, on a disk that tells them apart, stays here with its words and is named in the log', async (t) => {
+  const { server, there, make } = await setup(t);
+  await there.write('lore/Old.html', 'theirs');
+  const a = make('a', undefined, copyWithLore(t, false));
+  await ticks(3, a);
+  assert.deepEqual([a.read('Lore/Old.html'), a.read('lore/Old.html'), await there.read('lore/Old.html'), await there.read('lore/Deep/Well.html')], ['old', 'theirs', 'theirs', null]);
+  assert.deepEqual(spelled(server.asked), []);
+  assert.deepEqual(a.logs.filter((l) => /\bLore\b/.test(l)).map((l) => /2 files/.test(l) && /\blore\b/.test(l)), [true], a.logs.join('\n'));
+  calm(a);
+});
+
+test('a page the server refuses for a folder that differs by case, and that it does not list, is not sent under that one: its words stay here, and the log says so', async (t) => {
+  for (const ignores of [true, false]) {
+    const { server, there, make } = await setup(t);
+    if (!ignores) await server.restart(undefined); // it lists nothing, and so serves all
+    await there.write(ignores ? 'Lore/Theirs.html' : 'lore/Theirs.html', 'theirs');
+    const a = make('a', undefined, copyWithLore(t, ignores));
+    await ticks(3, a);
+    const sent = ignores ? 'lore' : 'Lore';
+    assert.deepEqual([a.read('Lore/Old.html'), await there.read('lore/Old.html'), await there.read('Lore/Old.html')], ['old', null, null]);
+    assert.deepEqual(a.clashes().filter(([, p]) => p.endsWith('Old.html')), [['refused', `${sent}/Old.html`, 'old']]);
+    assert.ok(a.logs.some((l) => l.includes(`${sent}/Old.html`) && l.includes('case_clash')), a.logs.join('\n'));
+    assert.deepEqual([a.sync.pending(), a.sync.status().clashes], [[], 2]);
+    assert.equal(server.asked.filter((r) => r === `PUT ${sent}/Old.html`).length, 1, 'and it is not tried on every tick');
+  }
 });
 
 // Random histories of ops and typing on two devices, one or the other offline, while the server

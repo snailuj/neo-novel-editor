@@ -8,7 +8,7 @@ import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
 import { besideNote, isNote, noteBeside, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
-import { foldKey, isSynced, localPath, readFolders, wirePath } from './paths.ts';
+import { foldKey, inListsCase, isSynced, localPath, readFolders, wirePath } from './paths.ts';
 import { SyncOffline, type Change, type ChangesPage, type PutResult, type Refused, type Remote } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
@@ -22,7 +22,7 @@ import { SyncOffline, type Change, type ChangesPage, type PutResult, type Refuse
 //   Book lists, Darlings and comments are merged instead (lists.ts), and a new note whose name
 //   another device took meanwhile is kept beside that one under a name of its own (`besideIt`).
 // - A server may serve only the folders it lists. The list is asked for before anything is sent
-//   (`learn`). A path outside it waits as if this device were offline for it: its file, its index
+//   (`learn`), and gives a name at the top its spelling on a disk that ignores case (`asListed`). A path outside it waits as if this device were offline for it: its file, its index
 //   entry and its journal entries stay as they are until its name is on the list again.
 //
 // The index is saved a moment after it changes rather than on every write: the journal is what
@@ -304,25 +304,32 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
   /** The other path the index has for the file at `p`, the server's own first. */
   function otherName(p: string, known = spellings()): string | undefined {
-    const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && sameFile(localPath(root, p), localPath(root, q)));
+    const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && travels(q) && sameFile(localPath(root, p), localPath(root, q)));
     return others.find((q) => files[q].version !== null) ?? others[0];
   }
   /** The folders the server has files in, by how a disk that ignores case tells them apart. */
   function serverFolders(): Map<string, string> {
-    return ignoresCase ? foldersOf(Object.keys(files).filter((q) => files[q].version !== null)) : new Map();
+    return ignoresCase ? foldersOf(Object.keys(files).filter((q) => files[q].version !== null && travels(q))) : new Map();
   }
   function foldersOf(paths: string[]): Map<string, string> {
     const out = new Map<string, string>();
     for (const q of paths) for (let i = q.indexOf('/'); i > 0; i = q.indexOf('/', i + 1)) out.set(foldKey(q.slice(0, i)), q.slice(0, i));
     return out;
   }
-  /** `p` in the server's spelling of its folder, or of as much of it as the server has. */
-  function inServersFolder(p: string, folders = serverFolders()): string {
+  /** The path in the server's spelling of its folder, or of as much of it as the server has or lists. */
+  function inServersFolder(here: string, folders = serverFolders()): string {
+    const p = asListed(here);
     for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) {
       const dir = folders.get(foldKey(p.slice(0, i)));
       if (dir !== undefined) return dir + p.slice(i);
     }
     return p;
+  }
+  /** `p` in the folder the server refused it for (`case_clash`), where the disk here takes the two folders for one; `p` itself when the server does not list that one. */
+  function inRefusersFolder(p: string, out: Refused): string {
+    if (!ignoresCase || out.code !== 'case_clash' || out.path === undefined) return p;
+    const there = inServersFolder(p, foldersOf([out.path]));
+    return travels(there) ? there : p;
   }
   /** Takes the file of `p` away here, unless it is known by another name too: then only this name goes. */
   function removeHere(p: string): void {
@@ -354,6 +361,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   // --- what travels: all of the library, or the part of it the server lists
   const travels = (p: string) => isSynced(p, state.folders);
+  /** `p` with its name at the top spelled as in the server's list, where the disk here takes the two for one. */
+  const asListed = (p: string) => (ignoresCase && state.folders ? inListsCase(p, state.folders) : p);
   /** The journal's latest entries that can go out now. The delete of a file moved to a name off the list waits with that name. */
   const sendable = () => [...journal.pending()].filter(([p, e]) => travels(p) && (e.after === undefined || !journal.latest(e.after) || travels(e.after)));
   /** The epoch the list is from. */
@@ -361,7 +370,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** How many times the list has changed. */
   let lists = 0;
   let unreadable = '';
-  /** The names at the top already traced as outside the list. */
+  /** The names at the top logged as outside the list, with words here that the server does not have. */
   const told = new Set<string>();
 
   /** Asks the server what it serves. A list that cannot be read is no reason to send everything: the sync waits, and it is logged once. */
@@ -398,6 +407,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const p of Object.keys(files)) if (cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p))) delete files[p];
     saveNow();
     told.clear();
+    // what was found under a spelling the list has another of goes by that one from here on, before anything is sent
+    if (ignoresCase) scanNow(['']);
     trace('sync folders', `the server serves ${folders ? folders.join(', ') : 'everything'}; ${Object.keys(files).filter((p) => !travels(p)).length} files known here do not travel, ${journal.pending().size - sendable().length} with edits that wait for their name`);
   }
 
@@ -474,7 +485,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     dirty();
   }
 
-  function walk(abs: string, out: string[]): void {
+  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not, but for those at a name already logged. */
+  function walk(abs: string, out: string[], left: string[]): void {
     let ents: fs.Dirent[];
     try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
     for (const e of ents) {
@@ -482,16 +494,27 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       const p = wirePath(root, child);
       if (!isSynced(p) || !(e.isDirectory() || e.isFile())) continue;
       // a folder travels when what is in it does
-      if (!travels(e.isDirectory() ? `${p}/_` : p)) stays(p);
-      else if (e.isDirectory()) walk(child, out);
-      else out.push(p);
+      const goes = travels(asListed(e.isDirectory() ? `${p}/_` : p));
+      if (!goes && told.has(topOf(p))) continue;
+      if (e.isDirectory()) walk(child, out, left);
+      else (goes ? out : left).push(p);
     }
   }
-  function stays(p: string): void {
-    const [top] = (noteBeside(p) ?? p).split('/');
-    if (told.has(top)) return;
-    told.add(top);
-    trace('sync scan', `${top} is not in the server's list, so nothing in it is sent or fetched`);
+  const topOf = (p: string) => (noteBeside(p) ?? p).split('/')[0];
+  /** Whether a file outside the list holds something the server does not. */
+  function onlyHere(p: string): boolean {
+    const known = files[p];
+    return !known?.version || journal.latest(p) !== undefined || !holds(p, known.version);
+  }
+  /** Says once of each name at the top outside the list that there are words in it which stay on this device. */
+  function sayWhatStays(left: string[]): void {
+    const count = new Map<string, number>();
+    for (const p of left) if (onlyHere(p)) count.set(topOf(p), (count.get(topOf(p)) ?? 0) + 1);
+    for (const [top, n] of count) {
+      told.add(top);
+      const like = state.folders!.find((f) => foldKey(f.replace(/\/$/, '')) === foldKey(top));
+      log('sync folders', `${top} is not in the server's list${like ? `, which has ${like} in other capitals` : ''}: ${n} file${n === 1 ? '' : 's'} there with words the server does not have stay${n === 1 ? 's' : ''} on this device`);
+    }
   }
 
   /** Each file found, by the name it goes by here. */
@@ -500,7 +523,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const known = spellings();
     let folders: Map<string, string> | undefined;
     return found.map((p) => {
-      if (files[p]?.version != null) return p;
+      if (files[p]?.version != null && travels(p)) return p;
       const other = otherName(p, known);
       if (other !== undefined && (!files[p] || files[other].version !== null)) {
         if (files[p] && !held.has(p)) dropName(p, other); // known by both, and this one the server never had
@@ -548,11 +571,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** The files under `scope`, as the disk spells them. */
   function filesIn(scope: string): string[] {
     const found: string[] = [];
-    if (scope === '') { walk(root, found); return found; }
+    const left: string[] = [];
+    if (scope === '') { walk(root, found, left); sayWhatStays(left); return found; }
     const abs = localPath(root, scope);
     let st: fs.Stats | undefined;
     try { st = fs.statSync(abs); } catch { /* gone */ }
-    if (st?.isDirectory()) walk(abs, found); else if (st?.isFile()) found.push(scope);
+    if (st?.isDirectory()) walk(abs, found, left); else if (st?.isFile()) found.push(scope);
     return found;
   }
   /** A known file a scan did not come across: deleted or moved, or still there under another spelling. */
@@ -1294,7 +1318,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           }
           if (got || !stale) outcome?.('none');
           // its folder has another spelling there: on this disk the file is in that one as well
-          const there = ignoresCase && out.code === 'case_clash' && out.path !== undefined ? inServersFolder(p, foldersOf([out.path])) : p;
+          const there = inRefusersFolder(p, out);
           if (there !== p && files[p]?.version == null && !held.has(p)) { dropName(p, there); checkOne(there); return false; }
           // refused for its folder's name, another name of its own would be refused too
           const sameName = out.code === 'case_clash' && out.path !== undefined && path.posix.dirname(out.path) === path.posix.dirname(p);

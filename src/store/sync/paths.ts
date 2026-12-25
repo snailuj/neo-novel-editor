@@ -30,6 +30,17 @@ function serves(folders: readonly string[], p: string): boolean {
   return folders.some((f) => (f.endsWith('*/') ? top.startsWith(f.slice(0, -2)) : f === top));
 }
 
+/** `p` with its name at the top, or the part of it the list gives, spelled as `folders` has it, when that differs by case only. */
+export function inListsCase(p: string, folders: readonly string[]): string {
+  const top = p.split('/')[0];
+  for (const f of folders) {
+    const name = f.replace(/\*?\/$/, '');
+    const same = f.endsWith('*/') ? top.slice(0, name.length) : top;
+    if (f.endsWith('/') === p.includes('/') && foldKey(same) === foldKey(name)) return name + p.slice(same.length);
+  }
+  return p;
+}
+
 /**
  * Whether `p` travels: it is a library path, no device-only one, and in the server's list when there
  * is one. What is kept for a note goes only when the note does, since a comment quotes its page.

@@ -45,16 +45,27 @@ test('a first connect sends the listed files, and leaves the others here and una
   calm(a, b);
 });
 
-test('a file outside the list is traced once, however many ticks and edits follow', async (t) => {
+// Rule: words that stay on this device are not kept here in silence: the log names their folder, once, whether they are new or were in step before.
+test('the log names a folder outside the list once, with how many files there hold words the server does not have, and says nothing of one in step', async (t) => {
   const { a, server } = await setup(t, LORE);
-  await ticks(1, a);
-  await a.write('private/diary.html', 'one');
+  const said = () => a.logs.filter((l) => /private|lore/.test(l));
+  await a.write('lore/a.html', 'one'); await a.write('lore/b.html', 'b'); await ticks(1, a);
+  await a.write('private/diary.html', 'one'); await a.write('private/deep/more.html', 'more');
   for (let i = 0; i < 3; i += 1) { await a.write('private/diary.html', `edit ${i}`); await ticks(1, a); }
   // as the store writes: one file named, not the whole copy
   await a.sync.write(['private/diary.html'], () => fs.writeFileSync(path.join(a.root, 'private', 'diary.html'), 'by the store'));
   await a.remove('private/diary.html'); await ticks(1, a);
-  assert.equal(traced(a).split('\n').filter((l) => /private/.test(l)).length, 1, traced(a));
+  assert.equal(said().length, 1, said().join('\n'));
+  assert.match(said()[0], /private .*\b1 file /);
   assert.deepEqual(outside(server, 'private'), []);
+
+  await server.restart(NO_LORE); await ticks(2, a);
+  assert.deepEqual(said().filter((l) => /lore/.test(l)), [], 'all of lore/ is on the server');
+  await a.write('lore/a.html', 'one more word'); await a.write('.neo/marks/lore/b.html.json', '["a comment"]'); await ticks(3, a);
+  assert.deepEqual(said().filter((l) => /lore/.test(l)).map((l) => /lore .*\b1 file /.test(l)), [true], said().join('\n'));
+  // the program starts again
+  a.crash(); await ticks(2, a);
+  assert.deepEqual(said().filter((l) => /lore/.test(l)).map((l) => /\b([12]) files? /.exec(l)?.[1]), ['1', '2'], said().join('\n'));
   calm(a);
 });
 
