@@ -381,3 +381,61 @@ test('typing not yet saved goes with the page shown when the tree renames or mov
     await fixture.close();
   }
 });
+
+// Holds every answer the window waits for on these channels until let through, so that a
+// test can type at each point where a fast disk leaves no time to.
+const holdReads = (fixture, channels) => fixture.app.evaluate(({ ipcMain }, channels) => {
+  const real = ipcMain._invokeHandlers.get('plugin:invoke');
+  globalThis.__waiting = [];
+  ipcMain._invokeHandlers.set('plugin:invoke', async (e, id, channel, payload) => {
+    const out = await real(e, id, channel, payload);
+    if (channels.includes(channel)) await new Promise((resolve) => { globalThis.__waiting.push(resolve); });
+    return out;
+  });
+}, channels);
+const waiting = (fixture) => fixture.app.evaluate(() => globalThis.__waiting.length);
+const letThrough = (fixture) => fixture.app.evaluate(() => { for (const go of globalThis.__waiting.splice(0)) go(); });
+
+// Rule: letters typed in the page shown while the tree renames or moves it stay on the page,
+// in order, and are saved: no redraw of the page writes over them, and nothing takes the
+// keyboard from the writer.
+for (const c of [
+  { name: 'renames', press: 'Rename Vell', label: 'New title for “Vell”', to: 'Port', id: 'wiki/Port', told: /^Renamed “Vell”/ },
+  { name: 'moves', press: 'Move Vell', label: /^Folder in wiki to move/, to: 'Places', id: 'wiki/Places/Vell', told: /^Moved “Vell”/ },
+]) {
+  test(`letters typed at every point while the tree ${c.name} the page stay on it, and so does the caret`, async () => {
+    const { fixture, page, library } = await pageBeside(TEXT);
+    try {
+      const tree = page.locator('.hoard-wiki-pane .hoard-tree');
+      await tree.getByRole('button', { name: 'Pages' }).click();
+      await expect(tree.locator('.hoard-tree-name', { hasText: /^Vell/ }).first()).toBeVisible();
+      await page.evaluate((name) => document.querySelector(`.hoard-tree button[aria-label="${name}"]`).click(), c.press);
+      const field = tree.getByLabel(c.label);
+      await field.fill(c.to);
+      await holdReads(fixture, ['pages.list', 'pages.read']);
+      await field.press('Enter');
+      await caretAt(page, 'keeper');
+
+      let typed = 0;
+      const told = async () => c.told.test(await tree.locator('.hoard-tree-status').textContent());
+      for (let turns = 0; !(await told()); turns++) {
+        expect(turns, 'the change is done in the end').toBeLessThan(40);
+        await expect.poll(async () => (await waiting(fixture)) > 0 || told()).toBe(true);
+        if (typed < 6) await page.keyboard.type(' ahead'[typed++]);
+        await letThrough(fixture);
+      }
+      expect(typed, 'there was a letter in more than one of the reads').toBeGreaterThan(2);
+      // what is left of the words, and more, with no click in between
+      await page.keyboard.type(' ahead'.slice(typed) + ' still');
+      const words = 'Its keeper ahead still rows at dawn.';
+      await expect(page.locator(LINES).nth(1)).toHaveText(words);
+      const letting = setInterval(() => { letThrough(fixture).catch(() => {}); }, 50);
+      try {
+        await expect.poll(() => pageFile(library, `${c.id}.html`)).toBe(`<p data-block="b1">The harbour of Vell faces west.</p><p data-block="b2">${words}</p>`);
+      } finally { clearInterval(letting); }
+      await expect(page.locator(paneAlert)).toHaveText('');
+    } finally {
+      await fixture.close();
+    }
+  });
+}
