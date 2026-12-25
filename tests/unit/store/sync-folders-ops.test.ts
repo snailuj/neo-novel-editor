@@ -404,21 +404,50 @@ test('a book whose folder is off the list keeps its list and its new chapter her
 
 // Rule: a note made here while its folder is off the list is a new note when the name returns, whatever took its name.
 test('a note made offline in a folder off the list, its name taken on the server meanwhile, is kept beside that one with its comments', async (t) => {
-  const { server, there, make } = await setup(t);
-  const a = make('a');
-  await a.write('lore/x.html', 'x'); await ticks(1, a);
-  await server.restart(NO_LORE); await ticks(1, a);
-  a.online = false; await a.sync.tick();
-  await a.write(A, 'my note'); await a.call('marks.add', { page: A, text: 'my comment' });
-  await there.write(A, 'their note'); await there.write(marksOf(A), JSON.stringify([{ id: 's', text: 'their comment' }]));
-  a.online = true; await ticks(2, a);
-  assert.deepEqual([a.read(A), texts(a.read(marksOf(A)))], ['my note', ['my comment']]);
-  calm(a);
-  await server.restart(ALL); await ticks(4, a);
-  const second = 'lore/a (2).html';
-  assert.deepEqual([await there.read(A), await there.read(second), a.read(A), a.read(second)], ['their note', 'my note', 'their note', 'my note']);
-  assert.deepEqual([texts(await there.read(marksOf(A))), texts(await there.read(marksOf(second)))], [['their comment'], ['my comment']]);
-  assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
+  // a disk that ignores case is looked through as soon as the list changes, so its files go in another order
+  for (const ignores of [false, true]) {
+    const { server, there, make } = await setup(t);
+    const root = fs.mkdtempSync(path.join(tmpdir(), 'neo-copy-'));
+    if (ignores) foldCase(t, root);
+    const a = make('a', undefined, root);
+    await a.write('lore/x.html', 'x'); await ticks(1, a);
+    await server.restart(NO_LORE); await ticks(1, a);
+    a.online = false; await a.sync.tick();
+    await a.write(A, 'my note'); await a.call('marks.add', { page: A, text: 'my comment' });
+    await there.write(A, 'their note'); await there.write(marksOf(A), JSON.stringify([{ id: 's', text: 'their comment' }]));
+    a.online = true; await ticks(2, a);
+    assert.deepEqual([a.read(A), texts(a.read(marksOf(A)))], ['my note', ['my comment']]);
+    calm(a);
+    await server.restart(ALL); await ticks(4, a);
+    const second = 'lore/a (2).html';
+    assert.deepEqual([await there.read(A), await there.read(second), a.read(A), a.read(second)], ['their note', 'my note', 'their note', 'my note']);
+    assert.deepEqual([texts(await there.read(marksOf(A))), texts(await there.read(marksOf(second)))], [['their comment'], ['my comment']]);
+    assert.deepEqual([a.sync.pending(), a.queued()], [[], 0]);
+  }
+});
+
+// Rule: a new note goes before what is kept beside it, in whatever order they were found here: only its own answer says under which name both go on.
+test('comments found before their new note wait for it, and go on with it when its name was taken', async (t) => {
+  for (const taken of [false, true]) {
+    const { server, there, make } = await setup(t);
+    const a = make('a');
+    await a.write('lore/x.html', 'x'); await ticks(1, a);
+    a.online = false; await a.sync.tick();
+    await a.write(marksOf(A), JSON.stringify([{ id: 'm', text: 'my comment' }])); await a.sync.tick();
+    await a.write(A, 'my note'); await a.sync.tick();
+    assert.deepEqual(a.sync.pending(), [marksOf(A), A], 'the comments were found first');
+    if (taken) { await there.write(A, 'their note'); await there.write(marksOf(A), JSON.stringify([{ id: 's', text: 'their comment' }])); }
+    a.online = true; server.asked.length = 0;
+    // the note fails to go the first time: its comments wait for it
+    a.faults.push({ kind: 'drop', call: 'put', path: A });
+    await a.sync.push();
+    assert.deepEqual(server.asked.filter((r) => r.startsWith('PUT')), []);
+    await ticks(3, a);
+    const mine = taken ? 'lore/a (2).html' : A;
+    assert.deepEqual([await there.read(mine), texts(await there.read(marksOf(mine)))], ['my note', ['my comment']]);
+    if (taken) assert.deepEqual([await there.read(A), texts(await there.read(marksOf(A)))], ['their note', ['their comment']]);
+    assert.deepEqual([a.sync.pending(), a.clashes().map(([, p, text]) => [p, text])], [[], taken ? [[A, 'my note']] : []]);
+  }
 });
 
 // --- a folder at the top spelled another way here than in the list

@@ -1057,6 +1057,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     });
   }
 
+  /**
+   * A list waits for its chapters. What is kept beside a note waits while the note is new and not on
+   * the server: another may have its name there, and then both go on under a second one (`besideIt`).
+   */
+  function waitsForOther(p: string): boolean {
+    if (isList(p)) return !journal.openSave(p) && waitsForChapter(p);
+    const note = noteBeside(p);
+    return note !== null && files[note]?.version == null && journal.latest(note)?.op === 'put';
+  }
+
   function nextJobOnce(tried: Set<string>): Job | null | 'again' {
     // what failed last time goes last, so a few bad files at the front never keep the rest waiting
     const pending = sendable();
@@ -1065,7 +1075,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
       let gaveUp: OpenSave | undefined;
-      if (isList(p) && !journal.openSave(p) && waitsForChapter(p)) continue;
+      if (waitsForOther(p)) continue;
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
       const open = journal.openSave(p);
       if (open) {
