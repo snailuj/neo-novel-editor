@@ -389,6 +389,8 @@ test('a page that dies while its writer types without a pause has lost no more t
   await body(page).tap();
   await page.evaluate(() => { document.execCommand('insertText', false, 'The tide turned over the flats again. '.repeat(2800)); });
   await expect.poll(() => chaptersWith('over the flats').length, { timeout: 15_000 }).toBe(1);
+  // The app also saves every 20 seconds, pause or no pause. Held off here, so what survives is what the browser kept.
+  await page.evaluate(`{ const flush = flushAllSaves; flushAllSaves = (why) => (why === 'tick' ? undefined : flush(why)); }`);
   await page.waitForTimeout(1000);
   const words = Array.from({ length: 40 }, (_, i) => `gull${i},`);
   const times = [];

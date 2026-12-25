@@ -98,6 +98,16 @@ test('taking an edit off puts back the lines it replaced or removed, and leaves 
   assert.equal(undoneText(after, after, { before, after }), after, 'one that is committed');
 });
 
+test('a line an edit took out goes back beside its nearest neighbour that is still there', () => {
+  // the lines above it changed since: put back higher up, it would make git call the librarian's line moved by the writer
+  const before = p('one', 'two', 'three', 'four', 'five', 'six');
+  const after = p('one', 'two', 'three', 'four', 'six');
+  const disk = p('one', 'two', 'LIB', 'typed', 'six');
+  assert.equal(undoneText(disk, before, { before, after }), p('one', 'two', 'LIB', 'typed', 'five', 'six'));
+  // and the other way round, with the lines below it changed
+  assert.equal(undoneText(p('one', 'LIB', 'typed', 'five'), p('one', 'two', 'three', 'four', 'five'), { before: p('one', 'two', 'three', 'four', 'five'), after: p('one', 'three', 'four', 'five') }), p('one', 'two', 'LIB', 'typed', 'five'));
+});
+
 test('random histories of several edits: taken off one by one, each leaves what the others and the writer wrote, and every line they replaced is back', () => {
   let put = 0;
   let replaced = 0;

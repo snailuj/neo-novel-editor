@@ -3,6 +3,7 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError } from './errors.ts';
 import { refusal, type GuardOptions } from './guard.ts';
+import type { History } from './history.ts';
 import type { Gate } from './history/gate.ts';
 import type { HoardTools } from './hoard.ts';
 import type { Log } from './log.ts';
@@ -16,6 +17,8 @@ export interface HttpOptions {
   log: Log; bodyLimit?: number; hoard?: HoardTools; ops?: Ops; web?: Web; guard?: GuardOptions;
   /** Told of each file a device changes: a page it held is the writer's again. A held page stops the sync, so one never freed stops it for good. */
   gate?: Pick<Gate, 'saved'>;
+  /** Runs each save of a device, so it knows when an edit the device told of is on the page. */
+  history?: Pick<History, 'saving'>;
 }
 
 export interface Reply { status: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> }
@@ -91,7 +94,7 @@ function deviceOf(req: IncomingMessage): string | undefined {
   return typeof device === 'string' && device !== '' ? device : undefined;
 }
 
-async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate'>, req: IncomingMessage, limit: number): Promise<Reply> {
+async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions, 'hoard' | 'ops' | 'gate' | 'history'>, req: IncomingMessage, limit: number): Promise<Reply> {
   const url = req.url ?? '/';
   // Not `new URL(...)`: that would resolve `..` segments before the path check sees them.
   const q = url.indexOf('?');
@@ -157,7 +160,9 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
     }
     if (method === 'PUT') {
       const pre = preconditions(req);
-      const result = await tree.put(p, await readBody(req, limit), { ...pre, device: deviceOf(req) });
+      const bytes = await readBody(req, limit);
+      const save = () => tree.put(p, bytes, { ...pre, device: deviceOf(req) });
+      const result = await (history ? history.saving(p, { device: deviceOf(req), base: pre.ifMatch }, save) : save());
       gate?.saved(p);
       return { status: 200, json: result, headers: { ETag: `"${result.version}"` } };
     }
