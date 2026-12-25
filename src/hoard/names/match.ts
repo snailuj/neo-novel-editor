@@ -5,6 +5,9 @@
 // Letters are compared as search compares them (case, accents and curly quotes set aside).
 // Every name is given a level first; ranges are worked out only for the rows that are kept,
 // since a short query puts most of a library in some level.
+//
+// Every place and length here counts UTF-16 units, as a string's own do; a name is only
+// ever gone through a whole letter at a time, so no range parts one of two units.
 import { fold, foldQuery, originalSpan, type Folded } from '../search/fold.ts';
 import type { NameRow } from './types.ts';
 
@@ -31,25 +34,40 @@ const RUN = 5;
 interface Name extends Folded {
   raw: string;
   alias: string | null;
+  /** Where its words start. */
   starts: number[];
+  /** Where it begins once a leading the, a or an is passed over. */
+  main: number;
 }
 
 interface Query {
   text: string;
   /** Longest first: a short word then takes whatever word the long ones left. */
   words: string[];
-  letters: string;
+  letters: string[];
 }
 
 interface Hit { row: NameRow; name: Name; level: number }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const WORD = /[\p{L}\p{N}]/u;
-const inWord = (ch: string | undefined) => ch !== undefined && WORD.test(ch);
+const ARTICLE = /^(?:the|an?) (?=.)/;
+/** Punctuation, and the signs typed as such; an emoji is a letter to find. */
+const LEADING = /^[\p{P}\p{Sm}\p{Sc}\p{Sk}]+/u;
 
-// an apostrophe inside a word does not part it: the s of keeper's starts nothing
-const startsWord = (text: string, i: number) =>
-  inWord(text[i]) && !inWord(text[i - 1]) && !(text[i - 1] === "'" && inWord(text[i - 2]));
+/** Where each word of a folded name starts. An apostrophe inside a word does not part it: the s of keeper's starts nothing. */
+function wordStarts(text: string): number[] {
+  const starts: number[] = [];
+  let i = 0;
+  let [inWord, wasInWord, before] = [false, false, ''];
+  for (const letter of text) {
+    const now = WORD.test(letter);
+    if (now && !inWord && !(before === "'" && wasInWord)) starts.push(i);
+    [wasInWord, inWord, before] = [inWord, now, letter];
+    i += letter.length;
+  }
+  return starts;
+}
 
 // rows are asked for once and matched at many key presses
 const prepared = new WeakMap<NameRow, Name[]>();
@@ -60,82 +78,100 @@ function namesOf(row: NameRow): Name[] {
     names = [null, ...row.aliases].map((alias) => {
       const raw = alias ?? row.title;
       const { text, at } = fold(raw);
-      return { raw, alias, text, at, starts: [...text].flatMap((_, i) => (startsWord(text, i) ? [i] : [])) };
+      return { raw, alias, text, at, starts: wordStarts(text), main: ARTICLE.exec(text)?.[0].length ?? 0 };
     });
     prepared.set(row, names);
   }
   return names;
 }
 
-/** Where each query word starts a word of its own, or null when one finds none. */
+/** Where a name is taken to begin: past a leading the, a or an, unless the query begins with that word. */
+const beginning = (name: Name, q: Query) => (`${q.text} `.startsWith(name.text.slice(0, name.main)) ? 0 : name.main);
+
+/** Where each query word starts a word of its own, no letter in two of them, or null when one finds none. */
 function wordSpans(name: Name, words: readonly string[]): [number, number][] | null {
-  const taken = new Set<number>();
   const spans: [number, number][] = [];
   for (const word of words) {
-    const at = name.starts.find((i) => !taken.has(i) && name.text.startsWith(word, i));
+    const at = name.starts.find((i) => name.text.startsWith(word, i) && !spans.some(([a, b]) => i < b && i + word.length > a));
     if (at === undefined) return null;
-    taken.add(at);
     spans.push([at, at + word.length]);
   }
   return spans;
 }
 
-function inOrder(text: string, letters: string): boolean {
+function inOrder(text: string, letters: readonly string[]): boolean {
   let from = 0;
-  for (let i = 0; i < letters.length; i++) {
-    from = text.indexOf(letters[i]!, from) + 1;
-    if (!from) return false;
+  for (const letter of letters) {
+    const at = text.indexOf(letter, from);
+    if (at === -1) return false;
+    from = at + letter.length;
   }
   return true;
 }
 
 function levelOf(name: Name, q: Query): number | null {
-  if (name.text === q.text) return EXACT;
-  if (name.text.startsWith(q.text)) return STARTS;
+  const from = beginning(name, q);
+  if (name.text.startsWith(q.text, from)) return name.text.length === from + q.text.length ? EXACT : STARTS;
   if (wordSpans(name, q.words)) return WORDS;
   if (name.text.includes(q.text)) return CONTAINS;
   return inOrder(name.text, q.letters) ? IN_ORDER : null;
 }
 
+/** A name's letters, each with where it stands; the scores below go by the letter, not by the unit. */
+interface Letters { list: string[]; at: number[]; starts: boolean[] }
+
+function lettersOf(name: Name): Letters {
+  const list = Array.from(name.text);
+  const starts = new Set(name.starts);
+  let i = 0;
+  const at = list.map((letter) => (i += letter.length) - letter.length);
+  return { list, at, starts: at.map((place) => starts.has(place)) };
+}
+
 /** For one letter, the best score of ending it at each place, given the letter before; and where that came from. */
-function step(name: Name, letter: string, before: number[], starts: ReadonlySet<number>): { score: number[]; from: number[] } {
+function step(name: Letters, letter: string, before: number[]): { score: number[]; from: number[] } {
   const score = before.map(() => -Infinity);
   const from = before.map(() => -1);
   let far = -Infinity;
   let farAt = -1;
   for (let j = 1; j < before.length; j++) {
     if (j > 1 && before[j - 2]! > far) [far, farAt] = [before[j - 2]!, j - 2];
-    if (name.text[j] !== letter) continue;
+    if (name.list[j] !== letter) continue;
     const run = before[j - 1]! + RUN;
     const [best, at] = run >= far ? [run, j - 1] : [far, farAt];
     if (best === -Infinity) continue;
-    score[j] = best + (starts.has(j) ? AT_START : 0);
+    score[j] = best + (name.starts[j] ? AT_START : 0);
     from[j] = at;
   }
   return { score, from };
 }
 
 /** The letters in order, placed to sit on word starts and in runs; the earliest of equal places. */
-function scattered(name: Name, letters: string): [number, number][] {
-  const starts = new Set(name.starts);
-  let score = Array.from(name.text, (ch, j) => (ch === letters[0] ? (starts.has(j) ? AT_START : 0) : -Infinity));
+function scattered(name: Name, letters: readonly string[]): [number, number][] {
+  const held = lettersOf(name);
+  let score = held.list.map((letter, j) => (letter === letters[0] ? (held.starts[j] ? AT_START : 0) : -Infinity));
   const back: number[][] = [];
-  for (let i = 1; i < letters.length; i++) {
-    const next = step(name, letters[i]!, score, starts);
+  for (const letter of letters.slice(1)) {
+    const next = step(held, letter, score);
     score = next.score;
     back.push(next.from);
   }
-  let at = score.indexOf(Math.max(...score));
-  const spans: [number, number][] = [[at, at + 1]];
+  let last = 0;
+  score.forEach((s, j) => { if (s > score[last]!) last = j; });
+  const spanAt = (j: number): [number, number] => [held.at[j]!, held.at[j]! + held.list[j]!.length];
+  const spans = [spanAt(last)];
   for (const from of back.reverse()) {
-    at = from[at]!;
-    spans.push([at, at + 1]);
+    last = from[last]!;
+    spans.push(spanAt(last));
   }
   return spans;
 }
 
 function spansOf({ name, level }: Hit, q: Query): [number, number][] {
-  if (level <= STARTS) return [[0, q.text.length]];
+  if (level <= STARTS) {
+    const from = beginning(name, q);
+    return [[from, from + q.text.length]];
+  }
   if (level === WORDS) return wordSpans(name, q.words)!;
   if (level === IN_ORDER) return scattered(name, q.letters);
   const at = name.starts.find((i) => name.text.startsWith(q.text, i)) ?? name.text.indexOf(q.text);
@@ -149,7 +185,7 @@ function written(name: Name, spans: [number, number][]): [number, number][] {
     const { off, len } = originalSpan(name.raw, name.at, a, b);
     let to = off + len;
     // an accent written as a mark of its own stays with its letter
-    while (/^\p{M}/u.test(name.raw.slice(to))) to++;
+    to += /^\p{M}*/u.exec(name.raw.slice(to))![0].length;
     const last = out.at(-1);
     if (last && off <= last[1]) last[1] = Math.max(last[1], to);
     else out.push([off, to]);
@@ -172,19 +208,28 @@ function bestOf(row: NameRow, q: Query): Hit | null {
   return best;
 }
 
+function queryOf(typed: string): Query {
+  // half a letter of two units is in no name, but would be found inside one
+  const text = foldQuery(typed.toWellFormed());
+  const all = text.split(' ');
+  const words = all.map((word) => word.replace(LEADING, '')).filter(Boolean);
+  return { text, words: (words.length ? words : all).sort((a, b) => b.length - a.length), letters: Array.from(text.replaceAll(' ', '')) };
+}
+
 export function match(rows: readonly NameRow[], query: string, options: MatchOptions = {}): Match[] {
   const { recent = [], limit = LIMIT } = options;
-  const ranks = new Map(recent.map((id, i) => [id, i]));
-  const rank = (row: NameRow) => ranks.get(row.id) ?? ranks.size;
-  const text = foldQuery(query);
-  if (!text) {
-    return [...rows].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime || byText(a.title, b.title) || byText(a.id, b.id))
+  // reversed, so the first place of an id given twice is the one that stays
+  const ranks = new Map(recent.map((id, i): [string, number] => [id, i]).reverse());
+  const rank = (row: NameRow) => ranks.get(row.id) ?? recent.length;
+  const q = queryOf(query);
+  const alphabet = (name: Name) => name.text.slice(beginning(name, q));
+  const byRow = (a: NameRow, b: NameRow) => byText(a.title, b.title) || byText(a.id, b.id);
+  if (!q.text) {
+    return [...rows].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime || byText(alphabet(namesOf(a)[0]!), alphabet(namesOf(b)[0]!)) || byRow(a, b))
       .slice(0, limit).map((row) => ({ row, alias: null, ranges: [] }));
   }
-  const words = text.split(' ').sort((a, b) => b.length - a.length);
-  const q = { text, words, letters: text.replaceAll(' ', '') };
   const hits = rows.flatMap((row) => bestOf(row, q) ?? []);
   hits.sort((a, b) => a.level - b.level || isAlias(a.name) - isAlias(b.name) || rank(a.row) - rank(b.row)
-    || a.name.raw.length - b.name.raw.length || byText(a.name.text, b.name.text) || byText(a.row.title, b.row.title) || byText(a.row.id, b.row.id));
+    || a.name.raw.length - b.name.raw.length || byText(alphabet(a.name), alphabet(b.name)) || byRow(a.row, b.row));
   return hits.slice(0, limit).map((hit) => ({ row: hit.row, alias: hit.name.alias, ranges: written(hit.name, spansOf(hit, q)) }));
 }
