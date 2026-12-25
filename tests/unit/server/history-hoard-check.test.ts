@@ -87,9 +87,12 @@ test('an edit refused only at its commit is put back, also when git cannot unsta
   const real = lib.history.git.run;
   lib.history.git.run = (cwd, args, o) => (args.includes('reset') ? Promise.reject(new Error('index.lock is there')) : real.call(lib.history.git, cwd, args, o));
   const was = head();
+  const [seq, held] = [lib.tree.currentSeq(), lib.tree.version(PAGE)];
   assert.equal((await edit()).reason, 'refused');
   assert.equal(fake.checks().length, 2, 'the baseline: it passed before the page was written');
   assert.deepEqual([head(), page(), lib.history.gate.held()], [was, BEFORE, []]);
+  // Clients hear of the edit and of its undoing: what the tree says of the page is what the disk holds.
+  assert.deepEqual([await lib.tree.differing(), lib.tree.changes(seq, 50).changes], [[], [{ path: PAGE, version: held }]]);
 });
 
 test('a page saved by hand while the check runs is not written over', async (t) => {

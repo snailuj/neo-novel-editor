@@ -45,7 +45,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     repo: options.repo, library: options.library, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
-    version: (p) => late.tree!.version(p),
+    standing: (writes) => late.tree!.standing(writes),
     write: async (p, text, device) => {
       // it may have been changed by hand, which the tree has to hear of before its version can be named
       await late.tree!.exclusive((held) => held.rescan([p]));
