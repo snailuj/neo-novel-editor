@@ -18,9 +18,9 @@ function storeErrorCode(err) {
   const m = /\[store:([a-z_]+)\]/.exec(String(err && err.message !== undefined ? err.message : err));
   return m ? m[1] : null;
 }
-// A chapter this device has not seen yet may have no file yet (its book.json
-// arrived before the chapter did): that is an empty new chapter, and every
-// other failure is the caller's to handle, never read as empty.
+// A chapter this device has not seen yet may have no file yet: that is an
+// empty new chapter, and every other failure is the caller's to handle, never
+// read as empty (`not_here` too: its words are still to come from another device).
 async function readNewChapter(bookId, chId) {
   try { return await window.neo.readChapter(bookId, chId); } catch (err) {
     if (storeErrorCode(err) === 'not_found') return '';
@@ -34,6 +34,10 @@ async function readNewChapter(bookId, chId) {
 // works loads it (refreshFromDisk). Keyed bookId/chId.
 const unloadedChapters = new Set();
 const chapterUnloaded = (bookId, chId) => unloadedChapters.has(bookId + '/' + chId);
+// Of those, the ones whose book.json arrived before their file did: nothing
+// went wrong, and the file is on its way from the other device.
+const onItsWay = new Set();
+const chapterOnItsWay = (bookId, chId) => chapterUnloaded(bookId, chId) && onItsWay.has(bookId + '/' + chId);
 // A failed read is logged once for each chapter and reason, not at every look
 const chapterReadLogged = new Set();
 function logChapterNotRead(where, bookId, chId, err) {
@@ -45,6 +49,12 @@ function logChapterNotRead(where, bookId, chId, err) {
 }
 // Tells the writer which chapters could not be read here
 function toastChaptersNotRead(chIds) {
+  const late = book ? chIds.filter((c) => chapterOnItsWay(book.id, c)) : [];
+  if (late.length === chIds.length) {
+    toast(t('“{name}” has not arrived from your other device yet. It opens for writing once it is here.', { name: late.map((c) => chapterName(c)).join('”, “') }), 10000);
+    return;
+  }
+  chIds = chIds.filter((c) => !late.includes(c));
   toast(t('“{name}” could not be read on this device yet. It is left as it is on disk, and opens for writing once it can be read.', { name: chIds.map((c) => chapterName(c)).join('”, “') }), 10000);
 }
 // A structural action (a join, a move, a snapshot, an export) that would read,
@@ -67,7 +77,8 @@ async function loadChapter(where, bookId, chId) {
     return html;
   } catch (err) {
     unloadedChapters.add(bookId + '/' + chId);
-    logChapterNotRead(where, bookId, chId, err);
+    if (storeErrorCode(err) === 'not_here') onItsWay.add(bookId + '/' + chId);
+    else { onItsWay.delete(bookId + '/' + chId); logChapterNotRead(where, bookId, chId, err); }
     return null;
   }
 }
