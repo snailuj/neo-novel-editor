@@ -6,7 +6,7 @@
 //
 // What a finding does is the commit's business (commit.ts): a writer's commit logs it
 // and goes ahead, a librarian edit is refused.
-import { readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   validateHoardChangeV1, validateHoardMarksV1, validateHoardPageV1,
@@ -18,6 +18,7 @@ import { ManifestError, parseManifest } from '../../src/librarian/manifest.ts';
 import { type Scheme, schemeFrom } from '../../src/librarian/scheme.ts';
 import { PageRefused, parseId, titleOf, TREES, type Tree } from '../../src/hoard/pages/identity.ts';
 import { titleIndex, type Titled } from '../../src/hoard/pages/titles.ts';
+import { linkOn } from '../folders.ts';
 import { blockIds, citationsIn } from './citations.ts';
 import { LIBRARY_LAYOUT, PAGE_PATH } from './layout.ts';
 
@@ -304,7 +305,7 @@ export class Gate {
   }
 
   /**
-   * Judges the staged files (deleted ones are skipped). A librarian edit with a finding
+   * Judges the staged files (deleted ones and links are skipped). A librarian edit with a finding
    * throws GateRefused and holds its files; any other commit logs what is new and goes on.
    */
   judge(staged: readonly string[], blocking: boolean): void {
@@ -312,13 +313,13 @@ export class Gate {
     const start = performance.now();
     const files: StagedFile[] = [];
     for (const rel of staged) {
-      const text = readOrNull(path.join(library, rel));
+      const text = readOrNull(library, rel);
       if (text !== null) files.push({ path: rel, text });
     }
     const found = checkFiles(files, {
-      schemeText: () => readOrNull(path.join(library, SCHEME_FILE)),
+      schemeText: () => readOrNull(library, SCHEME_FILE),
       pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)).filter((p) => this.#o.serves?.(p.id) !== false),
-      pageHtml: (id) => readOrNull(path.join(library, ...id.split('/'))),
+      pageHtml: (id) => readOrNull(library, id),
     });
     this.#o.log('debug', 'git.gate', { files: files.length, findings: found.length, blocking, ms: Math.round(performance.now() - start) });
     if (blocking && found.length) {
@@ -362,11 +363,16 @@ function listPages(library: string, warn: (message: string, data?: unknown) => v
   return pages;
 }
 
-function readOrNull(file: string): string | null {
+/**
+ * A regular file's text; null for one that is gone, and for anything else a commit can name: git
+ * stores a link as a link, and a folder where a file was, or a file where its folder was, is that file gone.
+ */
+function readOrNull(library: string, rel: string): string | null {
+  const file = path.join(library, rel);
   try {
-    return readFileSync(file, 'utf8');
+    return linkOn(library, rel) === null && lstatSync(file).isFile() ? readFileSync(file, 'utf8') : null;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return null;
     throw err;
   }
 }

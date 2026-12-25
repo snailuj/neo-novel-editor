@@ -104,23 +104,23 @@ export function noLinks(root: string): Disk {
   };
 }
 
+/** The link that what exists of `p` under `root` goes through first, or is, relative to `root`; null for none. For a caller that cannot wait. */
+export function linkOn(root: string, p: string): string | null {
+  const segments = p.split('/');
+  for (let n = 1; n <= segments.length; n += 1) {
+    const at = segments.slice(0, n).join('/');
+    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
+    // nothing lies below a file or below nothing, and lstat would throw for the first
+    if (!found?.isDirectory()) return found?.isSymbolicLink() ? at : null;
+  }
+  return null;
+}
+
 /**
  * The list as the librarian's stores ask it, which read the disk themselves: whether `p`
- * under `root` is served and reached by no link. Synchronous, for their walks.
+ * under `root` is served and reached by no link.
  */
-export function servedOnDisk(folders: Folders, root: string): (p: string) => boolean {
-  const linked = (p: string) => {
-    let at = root;
-    for (const segment of p.split('/')) {
-      at = path.join(at, segment);
-      const found = lstatSync(at, { throwIfNoEntry: false });
-      // nothing lies below a file or below nothing, and lstat would throw for the first
-      if (!found?.isDirectory()) return found?.isSymbolicLink() ?? false;
-    }
-    return false;
-  };
-  return (p) => folders.serves(p) && !linked(p);
-}
+export const servedOnDisk = (folders: Folders, root: string) => (p: string): boolean => folders.serves(p) && linkOn(root, p) === null;
 
 /** A link in the folder `p` of `root`, at any depth, or null. Each folder's listing says what is a link, so no file is asked after. */
 async function linkBelow(root: string, p: string): Promise<string | null> {

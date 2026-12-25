@@ -4,10 +4,11 @@
 // none. The librarian's is set through the environment, which outranks any config.
 // Between staging and committing, the gate (gate.ts) judges what was staged: a librarian
 // edit with a finding is refused, and any other commit goes ahead with its findings logged.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { linkOn } from '../folders.ts';
 import type { Gate } from './gate.ts';
-import { commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, logLeftOut, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';
 
 export interface Identity {
@@ -136,6 +137,25 @@ function commitsWhole(repo: LibraryRepo, paths: readonly string[] | undefined): 
 }
 
 /**
+ * What a commit must leave out for something else having taken its place on disk: a file that
+ * is a folder now, and a folder with committed files that is a link now. `git commit` with
+ * pathspecs reads each staged name again from the disk. It takes the folder for a repository
+ * of its own and fails whole, and it reads the files through the link, wherever that leads.
+ */
+function replaced(repo: LibraryRepo, staged: readonly string[], log?: GitLog): string[] {
+  const names = staged.flatMap((rel) => {
+    const link = linkOn(repo.library, rel);
+    if (link !== null) return link === rel ? [] : [link];
+    const file = path.join(repo.library, rel);
+    // a submodule is a folder too, and git takes it; existsSync is false below a file, where lstat throws
+    return existsSync(file) && lstatSync(file).isDirectory() && !existsSync(path.join(file, '.git')) ? [rel] : [];
+  });
+  const unique = [...new Set(names)].sort();
+  logLeftOut(repo, 'git.replaced_left_out: a folder has taken the place of a committed file, or a link that of a folder, so neither is committed until one is renamed', unique, log);
+  return unique;
+}
+
+/**
  * Stages and commits every change, or those of options.paths; null when nothing changed.
  * Add, diff and commit all carry the same pathspecs, rooted at the top of the work tree
  * under the library's prefix, so a file staged outside the library by anyone else is never
@@ -154,13 +174,16 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
   const excludes = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
-  const only = await commitSpecs(git, repo, excludes, options.paths);
+  const only = await commitSpecs(git, repo, excludes, options.paths, options.log);
   if (!only.all.length) return null;
   const scope = ['--', ...only.all, ...excludes];
   for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...specs, ...excludes]);
   const taken = whole ? [] : scope;
-  const { stdout: staged } = await git.run(library, ['diff', '--cached', '--name-only', '-z', ...taken]);
-  const names = libraryNames(repo, staged.split('\0').filter(Boolean), options.log);
+  // both names of a rename, since a place left out may be either
+  const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', ...taken]);
+  const staged = libraryNames(repo, stdout.split('\0').filter(Boolean), options.log);
+  const gone = whole ? [] : replaced(repo, staged, options.log);
+  const names = staged.filter((rel) => !gone.some((place) => rel === place || rel.startsWith(`${place}/`)));
   if (!names.length) return null;
   if (gate) {
     try {
@@ -176,6 +199,8 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     '-m', SUBJECTS[options.reason],
     '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
     ...taken,
+    // with the first alone, git 2.43's commit still took what lies below a place where file and folder had changed
+    ...gone.flatMap((place) => [excludeSpec(repo, place), excludeSpec(repo, `${place}/`)]),
   ], { env: identityEnv(options.who, options) });
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };

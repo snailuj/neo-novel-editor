@@ -6,12 +6,12 @@
 // Refused-Edit-Held-Back: a refused edit's files stay out of the writer's commits until
 //   the writer saves them or a librarian commit of them passes.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { commitAll } from '../../../../server/history/commit.ts';
 import { Gate, GateRefused } from '../../../../server/history/gate.ts';
-import { isolateGitConfig, log, tempLibrary } from './git-support.ts';
+import { isolateGitConfig, log, tempDir, tempLibrary } from './git-support.ts';
 
 const librarian = { name: 'Librarian', email: 'librarian@neo-hoard.invalid' };
 const CHAPTER = 'wiki/Harbour.html';
@@ -138,4 +138,63 @@ test('Librarian-Edit-Refused: a librarian edit of a wiki page citing a block of 
   );
   write('wiki/Harbour.html', '<p data-block="h1">[[Log#^l1]]</p>');
   assert.ok(await commitAll(git, library, { who: 'librarian', reason: 'librarian-after', librarian, gate, paths: ['wiki/Harbour.html'] }));
+});
+
+test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now are committed unread, and stop no finding on another file', async (t) => {
+  const { library, git, write, gate, logged } = await setup(t);
+  write('wiki/flat/Old.html', GOOD);
+  await commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate });
+  const outside = tempDir(t, 'neo-outside-');
+  for (const name of ['Alias.html', 'c1.json']) writeFileSync(path.join(outside, name), `${BAD} Greenheart`);
+  symlinkSync(outside, path.join(library, 'wiki/link'), 'junction');
+  rmSync(path.join(library, 'wiki/flat'), { recursive: true });
+  write('wiki/flat', 'a file now');
+  write('wiki/Bad.html', BAD);
+  const expected = ['A\twiki/Bad.html', 'A\twiki/flat', 'D\twiki/flat/Old.html', 'A\twiki/link'];
+  if (process.platform !== 'win32') {
+    mkdirSync(path.join(library, '.neo/book-fox-1/chapters'), { recursive: true });
+    for (const [at, to] of [['wiki/Alias.html', 'Alias.html'], ['.neo/book-fox-1/chapters/c1.json', 'c1.json'], ['.neo/scheme.json', 'c1.json']] as const) {
+      symlinkSync(path.join(outside, to), path.join(library, at));
+      expected.push(`A\t${at}`);
+    }
+  }
+  assert.ok(await commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate }));
+  const shown = (await git.run(library, ['show', '--name-status', '--no-renames', '--format=', 'HEAD'])).stdout.split('\n').filter(Boolean);
+  assert.deepEqual(shown.sort(), expected.sort());
+  assert.deepEqual([...new Set(gate.findings().map((f) => f.path))], ['wiki/Bad.html']);
+  assert.equal(JSON.stringify([gate.findings(), logged]).includes('Greenheart'), false);
+});
+
+test('a committed folder that is a link now, or a file that is a folder now, is left out with a word said once, the rest is committed, and nothing is read through the link', async (t) => {
+  const { library, git, write, gate, logged } = await setup(t);
+  write('wiki/deep/Old.html', GOOD);
+  write('wiki/deep/er/Old.html', GOOD);
+  write('wiki/Page.html', GOOD);
+  const save = () => commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate, log: (level, message, data) => { if (level !== 'debug') logged.push(`${level}|${message}|${JSON.stringify(data)}`); } });
+  await save();
+  const outside = tempDir(t, 'neo-outside-');
+  mkdirSync(path.join(outside, 'er'));
+  for (const rel of ['Old.html', 'er/Old.html']) writeFileSync(path.join(outside, rel), 'Greenheart');
+  rmSync(path.join(library, 'wiki/deep'), { recursive: true });
+  symlinkSync(outside, path.join(library, 'wiki/deep'), 'junction');
+  rmSync(path.join(library, 'wiki/Page.html'));
+  write('wiki/Page.html/Inner.html', GOOD);
+  const shown = async (...args: string[]) => (await git.run(library, ['show', ...args])).stdout;
+  for (const text of ['<p data-block="b1">Two.</p>', '<p data-block="b1">Three.</p>']) {
+    write(CHAPTER, text);
+    assert.equal((await save())?.files, 1);
+    assert.equal(await shown('--name-status', '--no-renames', '--format=', 'HEAD'), `M\t${CHAPTER}\n`);
+  }
+  assert.equal(await shown('HEAD:wiki/deep/Old.html'), GOOD);
+  assert.deepEqual(logged.filter((l) => l.includes('left_out')).map((l) => JSON.parse(l.split('|')[2]!).names), [['wiki/Page.html', 'wiki/deep']]);
+  assert.equal(logged.join().includes('Greenheart'), false);
+
+  // the twin: once each is what it was, or stands somewhere else, the next commit takes it all
+  rmSync(path.join(library, 'wiki/deep'));
+  write('wiki/deep/Old.html', `${GOOD}<p>more</p>`);
+  write('wiki/deep/er/Old.html', GOOD);
+  rmSync(path.join(library, 'wiki/Page.html'), { recursive: true });
+  assert.ok(await save());
+  assert.equal((await git.run(library, ['status', '--porcelain'])).stdout, '');
+  assert.equal(await shown('--name-status', '--no-renames', '--format=', 'HEAD'), 'D\twiki/Page.html\nM\twiki/deep/Old.html\n');
 });

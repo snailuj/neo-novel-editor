@@ -3,7 +3,7 @@
 // repository (the plugin). Every git command that stages, commits or lists names these
 // paths, never `.`, so nothing outside the library is swept in, and every name git reports
 // is mapped back to a library-relative one.
-import type { Folders } from '../folders.ts';
+import { linkOn, type Folders } from '../folders.ts';
 import type { Git, GitLog } from './runner.ts';
 
 /**
@@ -106,6 +106,24 @@ export interface CommitSpecs {
   add: [flag: string, specs: string[]][];
 }
 
+/** The names last logged as left out, by library and reason, so the same ones are not logged at every commit. */
+const lastLeftOut = new Map<string, string>();
+
+/** Logs `names`, left out of a commit for the reason `message` gives, when they are not those of the commit before. */
+export function logLeftOut(repo: LibraryRepo, message: string, names: readonly string[], log?: GitLog): void {
+  const key = `${repo.library}\n${message}`;
+  const said = names.join('\n');
+  if (said !== '' && said !== lastLeftOut.get(key)) log?.('warn', message, { names });
+  lastLeftOut.set(key, said);
+}
+
+/** Those of the list's names, and of `held`, that are a link now. git takes no path beyond one: `git add` fails on it, and the commit with it. */
+function linkedNames(repo: LibraryRepo, held: readonly string[], log?: GitLog): Set<string> {
+  const names = [...new Set([...repo.folders!.names(), ...held])].sort().filter((name) => linkOn(repo.library, name.replace(/\/$/, '')) !== null);
+  logLeftOut(repo, 'git.linked_left_out: a served name is a link, so nothing below it is committed until it is a plain file or folder again', names, log);
+  return new Set(names);
+}
+
 /**
  * The whole library for a commit, or `paths` of it. `git add` and `git commit` fail on a
  * pathspec that matches nothing, so a list or paths are narrowed to what git has something
@@ -114,7 +132,7 @@ export interface CommitSpecs {
  * file also holds; a file that is ignored and not tracked is in none of the three. No name
  * at all means nothing to commit: excludes alone would take the whole repository.
  */
-export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[]): Promise<CommitSpecs> {
+export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonly string[], paths?: readonly string[], log?: GitLog): Promise<CommitSpecs> {
   const asked = paths?.map((p) => literalSpec(repo, p)) ?? wholeSpecs(repo);
   if (!asked.length) return { all: [], add: [] };
   if (!repo.folders && !paths) return { all: asked, add: [['-A', asked]] };
@@ -123,11 +141,13 @@ export async function commitSpecs(git: Git, repo: LibraryRepo, excludes: readonl
   const under = async (...command: string[]) => {
     const { stdout } = await git.run(repo.top, [...command, '-z', '--', ...asked, ':(top,literal).git', ...excludes]);
     // of a list, the first segment of each file: the listed folder or file it is under
-    return [...new Set(libraryNames(repo, stdout.split('\0').filter(Boolean)).map((name) => literalSpec(repo, paths ? name : name.replace(/\/.*/s, '/'))))];
+    return [...new Set(libraryNames(repo, stdout.split('\0').filter(Boolean)).map((name) => (paths ? name : name.replace(/\/.*/s, '/'))))];
   };
   const tracked = await under('ls-files', '--full-name', '--cached');
   const untracked = await under('ls-files', '--full-name', '--others', '--exclude-standard');
   const staged = await under('diff', '--cached', '--name-only', '--no-renames');
-  const add: CommitSpecs['add'] = [['-u', tracked], ['-A', untracked]];
-  return { all: [...new Set([...tracked, ...untracked, ...staged])], add: add.filter(([, specs]) => specs.length) };
+  const linked = paths ? new Set() : linkedNames(repo, [...tracked, ...untracked, ...staged], log);
+  const specs = (names: readonly string[]) => names.filter((name) => !linked.has(name)).map((name) => literalSpec(repo, name));
+  const add: CommitSpecs['add'] = [['-u', specs(tracked)], ['-A', specs(untracked)]];
+  return { all: [...new Set(specs([...tracked, ...untracked, ...staged]))], add: add.filter(([, names]) => names.length) };
 }

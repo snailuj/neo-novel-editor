@@ -3,11 +3,12 @@
 // be made whichever of the listed names exist.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../../server/folders.ts';
 import { commitAll, type CommitOptions } from '../../../../server/history/commit.ts';
+import { Gate } from '../../../../server/history/gate.ts';
 import { libraryNames, type LibraryRepo } from '../../../../server/history/pathspec.ts';
 import { createGit } from '../../../../server/history/runner.ts';
 import { keepHistory } from '../../../../server/history/start.ts';
@@ -174,4 +175,63 @@ test('a name git reports that the list does not serve is dropped and logged', (t
   const names = libraryNames(repo, ['inbox/a.html', '_meta/tool.py', 'secret.txt', 'INDEX.html', 'Lore/x.html'], (level, message, data) => logged.push([level, message, data]));
   assert.deepEqual(names, ['inbox/a.html', 'INDEX.html']);
   assert.deepEqual((logged[0] as [string, string, { names: string[] }])[2].names, ['_meta/tool.py', 'secret.txt', 'Lore/x.html']);
+});
+
+// Rule: one name that is not what the list or the commit takes it for (a link, a file where
+// a folder was, a folder where a file was) stops no commit of the rest.
+
+test('a listed name that is a link is left out of commits, the rest goes in, and each change of such names is logged once', async (t) => {
+  const { top, run, save, taken, status } = listed(t);
+  seedVault(top);
+  await save();
+  const logged: unknown[] = [];
+  const log = (_level: string, message: string, data?: unknown) => { if (message.startsWith('git.linked_left_out')) logged.push((data as { names: string[] }).names); };
+  const next = async (text: string) => { write(top, 'inbox/a.html', text); assert.equal((await save({ log }))?.files, 1); assert.deepEqual(taken(), ['M inbox/a.html']); };
+
+  await next('no link yet');
+  assert.deepEqual(logged, []);
+  renameSync(path.join(top, 'lore'), path.join(top, '_meta/lore'));
+  symlinkSync(path.join(top, '_meta/lore'), path.join(top, 'lore'), 'junction');
+  await next('two');
+  await next('three');
+  assert.deepEqual(logged, [['lore/']]);
+  symlinkSync(path.join(top, '_meta'), path.join(top, 'sources'), 'junction');
+  await next('four');
+  await next('five');
+  assert.deepEqual(logged, [['lore/'], ['lore/', 'sources/']]);
+  assert.ok(status().includes(' D lore/b.html'), 'what git held below the link is still its');
+
+  rmSync(path.join(top, 'lore'));
+  renameSync(path.join(top, '_meta/lore'), path.join(top, 'lore'));
+  await next('six');
+  assert.deepEqual(logged.at(-1), ['sources/']);
+  run('checkout', '-q', '--', 'lore');
+});
+
+test('a listed file that is a link is left out of commits too', { skip: process.platform === 'win32' }, async (t) => {
+  const { top, save, taken } = listed(t);
+  seedVault(top);
+  await save();
+  rmSync(path.join(top, 'INDEX.html'));
+  symlinkSync('secret.txt', path.join(top, 'INDEX.html'));
+  write(top, 'inbox/a.html', 'changed');
+  assert.equal((await save())?.files, 1);
+  assert.deepEqual(taken(), ['M inbox/a.html']);
+});
+
+test('a listed file that became a folder, and a folder that became a file, stop no commit, and nothing below the first is taken, staged or not', async (t) => {
+  const { top, run, save, taken, status } = listed(t);
+  seedVault(top);
+  await save();
+  const gate = new Gate({ library: () => top, log: () => {} });
+  rmSync(path.join(top, 'INDEX.html'));
+  write(top, 'INDEX.html/staged.html', 'S');
+  run('add', 'INDEX.html/staged.html');
+  write(top, 'INDEX.html/new.html', 'n');
+  rmSync(path.join(top, 'lore'), { recursive: true });
+  write(top, 'lore', 'a file now');
+  write(top, 'inbox/a.html', 'changed');
+  assert.equal((await save({ gate }))?.files, 2);
+  assert.deepEqual(taken(), ['D lore/b.html', 'M inbox/a.html']);
+  assert.deepEqual(status(), ['?? INDEX.html/new.html', '?? lore', 'A  INDEX.html/staged.html', 'D  INDEX.html']);
 });
