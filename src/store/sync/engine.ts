@@ -103,6 +103,9 @@ export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 
 export interface SyncStatus { pending: number; clashes: number; online: boolean | null; lastSync: string | null }
 
+/** What became of a file sent: `whole` is on the server with every word, `part` was merged with words left out, `none` was refused. */
+export type Sent = 'whole' | 'part' | 'none';
+
 export interface Sync {
   readonly root: string;
   setRemote(remote: Remote | null): void;
@@ -177,10 +180,9 @@ export interface Sync {
   setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
   /**
    * Runs before each send of a file's bytes, with its path; a SyncOffline from it leaves the file for a later send.
-   * `takes`: would the server, whose copy has this version (null: none), take the file?
-   * What it answers is told whether the server took the file. It hears nothing while that is open.
+   * What it answers is told once what became of the file. It hears nothing while that is open.
    */
-  setBeforePut(fn: ((r: Remote, path: string, takes: (version: string | null) => boolean) => Promise<((taken: boolean) => void) | void>) | null): void;
+  setBeforePut(fn: ((r: Remote, path: string) => Promise<((sent: Sent) => void) | void>) | null): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -1025,13 +1027,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   /** The save landed. What this device writes next is based on the bytes it sent, whatever the server's file is by now. */
-  async function saved(r: Remote, job: Job & { op: 'put' }, out: PutResult & { ok: true }): Promise<void> {
+  async function saved(r: Remote, job: Job & { op: 'put' }, out: PutResult & { ok: true }, outcome?: ((sent: Sent) => void) | void): Promise<void> {
     const p = job.path;
     const sent = blobId(job.bytes);
     // The save stays open until the merged file is here: closed first, a stop in between would
     // leave nothing to fetch it until it next changed.
     const got = out.merged && out.version !== null ? await fetchFile(r, p) : null;
     await lock(() => {
+      outcome?.(out.merged && holdsMore(p, job.bytes, got?.bytes ?? null) ? 'part' : 'whole');
       if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
       const later = journal.latest(p);
       // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
@@ -1138,10 +1141,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
-      // or a save sent before, its answer lost, that did land
-      const outcome = await beforePut?.(r, p, (version) => [null, job.base, job.over, blobId(job.bytes)].includes(version));
+      const outcome = await beforePut?.(r, p);
       const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await put(r, job);
-      if (out.ok) { await saved(r, job, out); outcome?.(true); }
+      if (out.ok) await saved(r, job, out, outcome);
       else {
         // `permanent` throws for an answer that is not final, and the save stays open
         const stale = out.code === 'stale' || out.code === 'key_reused' || !permanent(out);
@@ -1156,7 +1158,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
             files[p].version = got.version; files[p].seq = got.seq; dirty();
             return true;
           }
-          if (got || !stale) outcome?.(false);
+          if (got || !stale) outcome?.('none');
           // refused for its folder's name, another name of its own would be refused too
           const sameName = out.code === 'case_clash' && out.path !== undefined && path.posix.dirname(out.path) === path.posix.dirname(p);
           if (sameName && files[p]?.version == null && otherName(p) === out.path) { dropName(p); return false; }
