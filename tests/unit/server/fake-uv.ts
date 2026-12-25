@@ -44,6 +44,7 @@ process.stdout.write(JSON.stringify({
   argv: args, cwd: realpathSync(process.cwd()),
   env: { UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT, PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE },
 }) + '\\n');
+for (const line of control.findings ?? []) console.log(line);
 if (control.stdoutBytes) process.stdout.write('x'.repeat(control.stdoutBytes));
 process.stderr.write('fake stderr\\n');
 process.exitCode = control.exit ?? 0;
