@@ -45,7 +45,7 @@ export interface Send {
   aside: Aside;
   look(path: string, attempt: number): Promise<{ bytes: Uint8Array; version: string } | null>;
   /** The server holds the words, wherever it was that they could go. */
-  done(entry: Entry): void;
+  done(entry: Entry, there?: boolean): void;
   notify(notice: Notice): void;
   clock(): number;
 }
@@ -95,10 +95,15 @@ export function createWrites(options: WriteOptions) {
   /** The text the page was last given or gave, and the text the server was last seen to hold. */
   const known = new Map<string, string>();
   const confirmed = new Map<string, string>();
+  /** Files whose confirmed text is not in them but in Unsaved. */
+  const elsewhere = new Set<string>();
+  /** Chapters this page is putting back and has saved or kept words for since. */
+  const restored = new Set<string>();
   const changed = () => options.changed?.();
 
-  function done(entry: Entry): void {
+  function done(entry: Entry, there = true): void {
     confirmed.set(entry.path, entry.words);
+    if (there) elsewhere.delete(entry.path); else elsewhere.add(entry.path);
     // another load's count says nothing about this one's revisions
     unsent.confirm(entry.path, entry.by === options.session ? entry.n : 0, entry.words);
     unsent.drop(entry);
@@ -141,14 +146,15 @@ export function createWrites(options: WriteOptions) {
    * A file just written may have come after the last of its book was moved away, or after the list
    * let go of its chapter, where nobody would see it. Then the words are kept aside and it goes again.
    */
-  async function strayed(entry: Entry, there: boolean, live: boolean): Promise<void> {
-    if (there && !(live && files.missed)) return;
+  async function strayed(entry: Entry, there: boolean, live: boolean): Promise<boolean> {
+    if (there && !(live && files.missed)) return false;
     if (files.missed) await files.refresh();
     const fate = await aside.fate(entry, there, live);
-    if (!fate) return;
+    if (!fate) return false;
     await aside.setAside(entry, fate);
     const got = await files.remove(entry.path, blobId(encode(entry.words)));
     if (!got.ok) console.error('a file of a deleted book or chapter is left there', entry.path, got.status, got.code);
+    return true;
   }
 
   /**
@@ -166,7 +172,7 @@ export function createWrites(options: WriteOptions) {
       if (fate) {
         // a file still there was missed by the delete, so what was saved in it before is in no deleted book
         await aside.setAside(now && fate === 'book' ? { ...entry, base: null } : entry, fate);
-        done(entry);
+        done(entry, false);
         return true;
       }
       if (verdict === 'there') { done(entry); return true; }
@@ -175,8 +181,7 @@ export function createWrites(options: WriteOptions) {
         if (ended !== undefined) return ended;
       }
       if (!await put(entry, now?.version ?? null)) continue;
-      await strayed(entry, now !== null, live);
-      done(entry);
+      done(entry, !await strayed(entry, now !== null, live));
       return true;
     }
     throw new Error(`${entry.path}: keeps changing on the server`);
@@ -259,7 +264,9 @@ export function createWrites(options: WriteOptions) {
     if (sent.done !== 'saved' || !entry.path.endsWith('/book.json')) return sent;
     for (const chapter of aside.landed(entry.path, entry.words)) {
       await lock(chapter, async () => {
-        const words = confirmed.get(chapter); // with none, its own save is still to come
+        restored.delete(chapter);
+        if (elsewhere.has(chapter) || own(chapter)) return; // its own save is still to come
+        const words = confirmed.get(chapter);
         if (words !== undefined) await makeAgain(chapter, words);
       });
     }
@@ -408,13 +415,27 @@ export function createWrites(options: WriteOptions) {
     return unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null }).entry;
   }
 
+  /**
+   * The page puts back a chapter it had let go of, by an undo or a restored snapshot. Until the list
+   * names it a delete is still to be finished if this page dies, and then these words are not ones that
+   * may go with the file. Words that waited before that are not what the chapter now goes on from.
+   */
+  function putBack(path: string, html: string): void {
+    const back = aside.putsBack(path, !known.has(path) || Boolean(options.putBack?.(path))) || aside.returning(path); // the list may have gone first
+    if (!back) { restored.delete(path); return; }
+    const deleted = unsent.list(path + GONE).flatMap((entry) => JSON.parse(entry.words) as string[]);
+    unsee(path);
+    if (restored.has(path)) return;
+    restored.add(path);
+    const mine = own(path);
+    if (mine && mine.words !== html && !deleted.includes(versionOf(mine.words))) unsent.leave(mine);
+  }
+
   return {
     chapter(bookId: string, chId: string, html: string, expected?: string): Promise<true | { conflict: string }> {
       const path = chapterPath(bookId, chId);
       answered.delete(path);
-      // an undo or a restored snapshot. Until the list names it a delete is still to be finished if this
-      // page dies, and then these words are not ones that may go with the file
-      if (aside.putsBack(path, !known.has(path) || Boolean(options.putBack?.(path)))) unsee(path);
+      putBack(path, html);
       const base = expected ?? known.get(path) ?? null;
       const before = own(path);
       const saved = queue({ kind: 'chapter', path, words: html, base }, (entry) => saveChapter(entry, expected === undefined));
@@ -447,6 +468,7 @@ export function createWrites(options: WriteOptions) {
     /** What a chapter shows while the writer types on: kept here, and sent only by a save or a later load. */
     snapshot(bookId: string, chId: string, html: string): void {
       const path = chapterPath(bookId, chId);
+      putBack(path, html);
       // other words that wait would come back in place of these, though the server has these
       if (confirmed.get(path) !== html || own(path)) hold(path, html);
     },
@@ -463,6 +485,7 @@ export function createWrites(options: WriteOptions) {
       const path = chapterPath(bookId, chId);
       const versions = seen.map(versionOf);
       aside.leaves(path);
+      restored.delete(path);
       remember(path, versions);
       return lock(path, () => {
         known.delete(path); // made again by an undo, it starts from nothing

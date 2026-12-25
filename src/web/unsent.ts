@@ -22,7 +22,7 @@ export interface Entry {
   n: number;
   /** Versions sent for this path since it was last confirmed: one of them there is this page's own. */
   sent: string[];
-  /** From a build that kept words in another shape: what they were built on is not known. */
+  /** To go in a file of their own: another text took their place, or an older build kept them and what they were built on is not known. */
   adrift?: true;
 }
 
@@ -38,6 +38,8 @@ export interface Unsent {
   confirm(path: string, upto: number, words: string): void;
   /** This revision is dealt with, and the older ones from the same page load with it. */
   drop(entry: Entry): void;
+  /** This revision is no longer this page load's to replace, nor what its file goes on from: it waits as one adrift does. */
+  leave(entry: Entry): void;
   /** The entry with every version sent for it since it was made. */
   refreshed(entry: Entry): Entry;
   /** Whether this revision is in the browser's storage, and so outlives the page. */
@@ -218,6 +220,13 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
       for (const [, same] of all()) if (same.path === path && same.words === words) drop(same);
     },
     drop,
+    leave(entry) {
+      const left: Entry = { ...entry, by: `${entry.by}~${entry.n}`, adrift: true };
+      const key = keyOf(left);
+      const kept = put(key, left);
+      drop(entry);
+      if (!kept && !put(key, left)) unkept.add(key); // now that there is the room of the one it was
+    },
     // `note` reaches the stored copies, not an object a waiting save already holds
     refreshed(entry) {
       const later = [...all().values()].filter((e) => sameRun(e, entry) && e.n >= entry.n);

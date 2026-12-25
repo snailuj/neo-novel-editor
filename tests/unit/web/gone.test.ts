@@ -388,3 +388,38 @@ test('waiting words say what became of their chapter, and only what is known of 
   ]);
   assert.deepEqual(later.unsent.list(), []);
 });
+
+test('a deleted chapter put back from an old snapshot does not take the place of words that were waiting for it', async (t) => {
+  quiet(t);
+  const old = '<p>One.</p>';
+  const waiting = `${old}<p>Typed as the book was closed.</p>`;
+  for (const [listFirst, sentBefore] of [[false, false], [false, true], [true, false], [true, true]] as const) {
+    const which = `list first: ${listFirst}, waiting words sent before: ${sentBefore}`;
+    const server = await shelf(t);
+    const page = open(server, { putBack: () => true });
+    await page.neo.readChapter(BOOK, 'c1');
+    await deleteChapter(server);
+    const theirs = (await page.neo.readBookMeta(BOOK))!;
+    page.net.down();
+    page.neo.keepUnsaved!(BOOK, 'c1', waiting);
+    if (sentBefore) {
+      page.net.up();
+      await page.writes.resend();
+      page.net.down();
+    }
+    const relist = () => page.neo.writeBookMeta(BOOK, { ...theirs, chapterOrder: ['c1', 'c2'], removedChapters: [] }, ['c2']);
+    if (listFirst) await relist();
+    // saved twice before the line is back: only what waited before it was put back is not this chapter's own
+    for (const [text, was] of [[old, ''], [`${old}<p>b</p>`, old]] as const) {
+      await assert.rejects(page.neo.writeChapter(BOOK, 'c1', text, was) as Promise<unknown>, { name: 'SyncOffline' });
+    }
+    if (!listFirst) await relist();
+    page.net.up();
+    await page.writes.resend();
+    await page.writes.resend();
+    assert.equal(await server.text(CH), `${old}<p>b</p>`, which);
+    assert.deepEqual(Object.values(await under(server, 'Unsaved/')), [waiting], which);
+    assert.deepEqual(page.unsent.list(), [], which);
+    assert.equal(page.notices.length, 1, which);
+  }
+});

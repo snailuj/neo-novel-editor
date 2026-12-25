@@ -100,19 +100,22 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     for (const id of (meta?.chapterOrder ?? []) as string[]) await look(id).catch(unreadable);
   }
 
-  function keepAll(): void {
+  /** As flushAllSaves and keepUnsavedWords: the list goes too, if it names a chapter it did not. */
+  async function leave(): Promise<void> {
     for (const [id, c] of chapters) {
       if (c.text === c.known) continue;
       const kept = neo.keepUnsaved!(book, id, c.text) as { saved?: true; file?: string; lost?: true };
       if (kept.lost) { reached.lostWords += 1; for (const w of words(c.text)) lost.add(w); }
       if (kept.file) reached.keptOnClose += 1;
     }
+    if (restoring.size) await relist((order) => [...order, ...restoring]).catch(offline);
+    restoring.clear();
   }
 
   async function close(): Promise<void> {
     network.down(); // what the old page still had in the air goes no further
     await Promise.allSettled(loose.splice(0));
-    keepAll();
+    await leave();
     unsent.rest();
   }
 
@@ -142,7 +145,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   async function saveAndName(id: string): Promise<void> {
     await save(id);
     if (!restoring.has(id)) return;
-    await relist((order) => (order.includes(id) ? order : [...order, id]));
+    await relist((order) => [...order, id]);
     restoring.delete(id);
   }
 
@@ -160,7 +163,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
       const meta = await neo.readBookMeta(book);
       if (!meta) return; // the book is gone
       const was = meta.chapterOrder as string[];
-      const order = change(was);
+      const order = [...new Set(change(was))]; // the list read again may be this page's own, waiting, with the change in it
       const removed = [...(meta.removedChapters ?? []) as string[], ...was].filter((id) => !order.includes(id));
       Object.assign(meta, { chapterOrder: order, removedChapters: [...new Set(removed)] });
       if (typeof await neo.writeBookMeta(book, meta, [...was, ...order]) === 'string') return;
@@ -219,7 +222,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
 
   /** From the shelf, so the book has been left first. */
   async function removeBook(): Promise<void> {
-    keepAll();
+    await leave();
     chapters = new Map();
     if (await neo.deleteBook(book)) reached.booksDeleted += 1;
   }
