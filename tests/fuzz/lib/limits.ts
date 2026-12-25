@@ -8,6 +8,9 @@
 // A split taken back is a merge of the chapter it made. A twin, the other device's version kept as
 // a chapter of its own, is a copy of what the other device goes on writing after. Two devices that
 // run one chapter into the one above, neither having heard of the other, have its words in both.
+// A clash is a limit narrower than those: it speaks only where none of them does, for the words of
+// the one chapter that both devices had, each of which may stand once too many and no more, and
+// only when no save of either act was refused by a disk.
 import { chapterIn } from './books.ts';
 import type { Gone } from './gone.ts';
 import { hadHeard, type Knew } from './heard.ts';
@@ -23,12 +26,15 @@ const LIMITS = [
   'Twin-Chapter-Doubles-What-Is-Written-On',
   // both devices ran one chapter into the one above, neither having heard of the other, and one of them may have taken that back
   'Both-Act-On-One-Chapter-Doubles',
+  // a clash: one device took a split back, and the other, neither having heard of the other, ran the chapter it had made into the one above
+  'Undone-Split-Against-A-Merge',
 ] as const;
 export type LimitName = (typeof LIMITS)[number];
 /** The limits taken back: a doubling under one named here fails its history again. */
 const TAKEN_BACK: ReadonlySet<LimitName> = new Set<LimitName>([]);
 const TWIN = 'Twin-Chapter-Doubles-What-Is-Written-On';
 const BOTH = 'Both-Act-On-One-Chapter-Doubles';
+const [UNDONE, MERGE] = ['Undone-Split-Of-A-Changed-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles'] as const;
 /** What a split or a merge is called when the write that doubles it came later. */
 const LATE = { 'Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Split-Chapter-Doubles', 'Merge-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-A-Merged-Chapter-Doubles', 'Undone-Split-Of-A-Changed-Chapter-Doubles': 'Late-Write-In-An-Undone-Split-Doubles', 'Twin-Chapter-Doubles-What-Is-Written-On': 'Twin-Chapter-Doubles-What-Is-Written-On' } as const;
 const byName = <T>(of: (name: LimitName) => T) => Object.fromEntries(LIMITS.map((name) => [name, of(name)])) as Record<LimitName, T>;
@@ -39,6 +45,8 @@ export interface Limited { name: LimitName; words: string[]; was: Map<string, Li
 export interface Limits {
   /** The words covered since the last settle, each by the last action on it. */
   marks: Map<string, Limited>;
+  /** The words of each clash since the last settle, and the chapter it was over. */
+  clashes: Map<string, { action: Limited; p: string }>;
   /** Each split or merge that was not taken back. */
   acts: Act[];
   /** The words found doubled under a limit, by which action, and how many times too many they stood then. */
@@ -65,10 +73,12 @@ export interface Act {
   met?: true;
   /** The chapter came back into the window's own list, which doubles it whoever wrote in it. */
   relisted?: true;
+  /** The disk refused a save of it, so it was done by half: no clash is over that. */
+  stopped?: true;
 }
 
 export const newLimits = (): Limits => ({
-  marks: new Map(), acts: [], held: new Map(),
+  marks: new Map(), clashes: new Map(), acts: [], held: new Map(),
   found: byName(() => new Set<string>()),
 });
 
@@ -103,11 +113,33 @@ export function acted(limits: Limits, act: Act, changed: boolean): Act {
 
 /** Of the merges of this chapter that stand, is one another device's that the holder had not heard of? */
 export const mergedByOther = ({ acts }: Limits, { p, knew }: Held, who: string): boolean =>
-  acts.some((act) => act.name === 'Merge-Of-A-Changed-Chapter-Doubles' && act.p === p && act.by !== who && !hadHeard(knew, act.by, act.writes + 1));
+  acts.some((act) => act.name === MERGE && act.p === p && act.by !== who && !hadHeard(knew, act.by, act.writes + 1));
 
 /** Two devices each ran the chapter into the one above, and this is the second, which had not heard of the first. It holds if either takes its own back: that undoes one of two. */
 export function bothActed(limits: Limits, page: string): void {
   cover(limits, BOTH, page);
+}
+
+/** The words of a chapter that a clash has stand once too many, from now to the next settle. */
+function clash(limits: Limits, name: LimitName, p: string, words: string[]): void {
+  const action: Limited = { name, words, was: new Map() };
+  for (const w of words) limits.clashes.set(w, { action, p });
+}
+
+/**
+ * `who` runs the chapter into the one above, or takes back the split that made it, and another device has done the
+ * other of the two unheard. `knew` is what the device has heard by now, its window or not. The words that both had in it stand in both places.
+ */
+export function clashesOver(limits: Limits, name: Act['name'], { p, knew }: Held, { who, page }: { who: string; page: string }): void {
+  const other = name === UNDONE ? MERGE : name === MERGE ? UNDONE : null;
+  const act = limits.acts.find((a) => a.name === other && a.p === p && a.by !== who && !a.stopped && !hadHeard(knew, a.by, a.writes + 1));
+  if (act) clash(limits, 'Undone-Split-Against-A-Merge', p, wordsIn(act.page).filter((x) => wordsIn(page).includes(x)));
+}
+
+/** The disk refused a save by which `who` took the chapter out: what is doubled over it is that refusal's doing. */
+export function stopped(limits: Limits, p: string, who: string): void {
+  for (const act of limits.acts) if (act.p === p && act.by === who) act.stopped = true;
+  for (const [word, over] of limits.clashes) if (over.p === p) limits.clashes.delete(word);
 }
 
 /** Someone about to write in a chapter: the book as they have it before them, and what they had heard of the chapter as they last read it. `inWindow`: that is a window, which a settle need not have made look. */
@@ -160,7 +192,7 @@ function uncover(limits: Limits, action: Limited): void {
 
 /** Whether a limit accounts for a word standing `excess` times too many. One it accounted for before may not stand more often since. */
 export function accounts(limits: Limits, word: string, excess: number): boolean {
-  const action = limits.marks.get(word);
+  const action = limits.marks.get(word) ?? (excess <= 1 ? limits.clashes.get(word)?.action : undefined);
   if (!action || TAKEN_BACK.has(action.name)) return excess <= (limits.held.get(word)?.excess ?? 0);
   limits.held.set(word, { action, excess });
   limits.found[action.name].add(word);
@@ -177,6 +209,7 @@ export function writtenAfter({ acts }: Limits, gone: Gone, word: string): string
 /** A settle is over: every copy has met, so what no window writes from an older page is doubled by none of the actions before it. `doubled` are the words that still stand twice. */
 export function settled(limits: Limits, doubled: ReadonlySet<string>): void {
   limits.marks.clear();
+  limits.clashes.clear();
   for (const act of limits.acts) { act.met = true; act.covered = false; }
   for (const word of limits.held.keys()) if (!doubled.has(word)) limits.held.delete(word);
 }

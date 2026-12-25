@@ -12,7 +12,7 @@ import { isInjected, unreadable } from './device-disk.ts';
 import { missesNotes } from './footnotes.ts';
 import { wrote, type Wrote } from './gone.ts';
 import { knows, landed, type Knew } from './heard.ts';
-import { acted, bar, bothActed, changedByOther, mergedByOther, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
+import { acted, bar, bothActed, changedByOther, clashesOver, mergedByOther, stopped, takenBack, writtenIn, type Act, type Copy } from './limits.ts';
 import { copyWords, moveWords, note, wordsIn } from './oracle.ts';
 import { detail, withNote, type Run } from './run.ts';
 import { putBackIn } from './thrown.ts';
@@ -493,6 +493,7 @@ function noteAct(w: Win, id: string, { name, shows, went }: Pick<Act, 'name' | '
   const held = { p, knew: w.knew.get(id) ?? knowsNow(w, id) };
   const changed = others.some((other) => changedByOther(run.gone, held, other.name));
   if (name === 'Merge-Of-A-Changed-Chapter-Doubles' && mergedByOther(run.limits, held, d.name)) bothActed(run.limits, page);
+  clashesOver(run.limits, name, { p, knew: knowsNow(w, id) }, { who: d.name, page });
   // the save that follows keeps a file the window has not read as a chapter of its own, unseen words and all
   const twin = changed && diskText(d, p) !== w.disk.get(id) ? diskText(d, p) ?? '' : '';
   return acted(run.limits, { name, p, page: page + twin, step: run.steps.length, by: d.name, writes: run.gone.writes, others: others.map((other) => other.name), shows, went, covers: [] }, changed);
@@ -643,6 +644,7 @@ type Taking = Exclude<Wrote, 'edit'>;
 function leftBehind(w: Win, id: string, by: Taking): void {
   wrote(w.run.gone, pathOf(w, id), w.d.name, by);
   w.run.gone.left.add(pathOf(w, id));
+  stopped(w.run.limits, pathOf(w, id), w.d.name);
 }
 async function letFileGo(w: Win, id: string, by: Taking): Promise<void> {
   if (await attempt(w, `the delete of ${id}`, () => deleteFile(w, id))) landed(w.run.gone.heard, pathOf(w, id), w.d.name);
