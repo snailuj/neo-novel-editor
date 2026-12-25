@@ -3,10 +3,11 @@
 // the bytes it read gets their version as the precondition, so a device's write that lands
 // between the store's read and its write is refused as StaleWrite rather than overwritten.
 // A write with no base (the stores' own bookkeeping) takes the version the tree holds.
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { StaleWrite, type LibraryWriter } from '../src/hoard/writer.ts';
 import { ApiError } from './errors.ts';
-import { claimWrite, currentDevice, noteWrite } from './device.ts';
+import { beforePage, currentDevice, noteWrite } from './device.ts';
 import type { Tree } from './tree.ts';
 
 export { asDevice } from './device.ts';
@@ -19,18 +20,24 @@ export function treeWriter(library: string, tree: Tree): LibraryWriter {
     return r.split(path.sep).join('/');
   };
   const who = currentDevice;
+  /** Whether the file still holds `base`: the tree knows its own writes, and not one made by another program. */
+  const stands = async (file: string, base: string | Uint8Array | null) => {
+    const now = await readFile(file).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') return null; throw err; });
+    return now === null || base === null ? now === base : now.equals(Buffer.from(base));
+  };
   return {
     async write(file, bytes, base) {
       const p = rel(file);
       const expected = base === undefined ? tree.version(p) : base === null ? null : await tree.hash(Buffer.from(base));
       const pre = expected === null ? { ifNoneMatch: '*', device: who() } : { ifMatch: expected, device: who() };
-      // before the write, so a stop right after it still leaves the claim
-      const unclaim = base === undefined ? undefined : await claimWrite(p, base, bytes);
+      const undo = await beforePage(p, base, bytes);
       try {
+        // the question can take seconds, and someone may have saved the file meanwhile
+        if (undo && base !== undefined && !await stands(file, base)) throw new StaleWrite(file);
         const { version } = await tree.put(p, Buffer.from(bytes), pre);
         noteWrite(p, version);
       } catch (err) {
-        await unclaim?.();
+        await undo?.();
         if (err instanceof ApiError && err.code === 'stale') throw new StaleWrite(file);
         throw err;
       }

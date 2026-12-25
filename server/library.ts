@@ -46,6 +46,10 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
+    write: async (p, text, device) => {
+      const version = late.tree!.version(p);
+      await late.tree!.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device } : { ifMatch: version, device });
+    },
     check: hoard.check,
   });
   // A stopped operation may have put conflict markers in the library, and ending it puts

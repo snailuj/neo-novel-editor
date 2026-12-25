@@ -22,6 +22,10 @@ export interface Claims {
   /** Keeps a claim, and returns its id; the same edit claimed twice is one. */
   add(claim: Claim): Promise<string>;
   drop(ids: readonly string[]): Promise<void>;
+  /** Lets go of refused edits, keeping their files in a folder beside the claims, which is returned: the page no longer holds their words. */
+  setAside(ids: readonly string[]): Promise<string>;
+  /** Lets go of those that are CLAIM_DAYS old: called for claims whose words were looked for and not found. */
+  lapse(ids: readonly string[]): Promise<void>;
   /** Those standing, oldest first. */
   all(): (Claim & { id: string; at: number })[];
 }
@@ -44,25 +48,37 @@ export async function openClaims(dir: string, log: GitLog, now: () => number = D
       await remove(id);
     }
   }
-  const expire = async () => {
-    for (const [id, { at, path: page }] of [...claims]) {
-      if (now() - at < CLAIM_DAYS * 86_400_000) continue;
-      log('info', 'git.claims: the words of a librarian edit were never found uncommitted, so its claim is let go', { page });
-      await remove(id);
-    }
-  };
-  await expire();
+  let latest = Math.max(0, ...[...claims.values()].map((c) => c.at));
   return {
     async add(claim) {
-      await expire();
       const id = createHash('sha256').update(JSON.stringify([claim.path, claim.before, claim.after])).digest('hex').slice(0, 32);
-      const kept = { ...claim, at: now() };
+      if (claims.has(id)) return id;
+      // no two alike, as a page's edits are taken in the order they were made
+      latest = Math.max(now(), latest + 1);
+      const kept = { ...claim, at: latest };
       await writeFile(`${file(id)}.part`, JSON.stringify(kept));
       await rename(`${file(id)}.part`, file(id));
       claims.set(id, kept);
       return id;
     },
     async drop(ids) { for (const id of ids) await remove(id); },
+    async setAside(ids) {
+      const aside = `${dir}-refused`;
+      await mkdir(aside, { recursive: true });
+      for (const id of ids) {
+        await rename(file(id), path.join(aside, `${id}.json`));
+        claims.delete(id);
+      }
+      return aside;
+    },
+    async lapse(ids) {
+      for (const id of ids) {
+        const claim = claims.get(id);
+        if (!claim || now() - claim.at < CLAIM_DAYS * 86_400_000) continue;
+        log('info', 'git.claims: the words of a librarian edit were never found uncommitted, so its claim is let go', { page: claim.path });
+        await remove(id);
+      }
+    },
     all: () => [...claims].map(([id, claim]) => ({ ...claim, id })).sort((a, b) => a.at - b.at),
   };
 }

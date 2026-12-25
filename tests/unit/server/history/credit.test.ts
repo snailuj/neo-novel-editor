@@ -3,7 +3,7 @@
 // writer typed is.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { creditedText, piecesOf } from '../../../../server/history/credit.ts';
+import { creditedText, piecesOf, undoneText } from '../../../../server/history/credit.ts';
 
 const p = (...lines: string[]) => lines.map((l) => `<p>${l}</p>\n`).join('');
 /** Who a two-commit history would say wrote each line of `disk`: librarian, author, or neither (it was in head). */
@@ -87,4 +87,61 @@ test('random histories: every line goes to whoever wrote it last', () => {
     }
   }
   assert.ok(credited > 1000, `the histories reached the case: ${credited}`);
+});
+
+test('taking an edit off puts back the lines it replaced or removed, and leaves all that was typed', () => {
+  const before = p('one', 'two', 'three');
+  const after = p('one', 'TWO', 'added');
+  const disk = p('typed', 'one', 'TWO', 'typed too', 'added');
+  assert.equal(undoneText(disk, before, { before, after }), p('typed', 'one', 'two', 'three', 'typed too'));
+  assert.equal(undoneText(before, before, { before, after }), before, 'an edit that is not on the page');
+  assert.equal(undoneText(after, after, { before, after }), after, 'one that is committed');
+});
+
+test('random histories of several edits: taken off one by one, each leaves what the others and the writer wrote, and every line they replaced is back', () => {
+  let put = 0;
+  let replaced = 0;
+  for (let seed = 1; seed <= 3000; seed++) {
+    const r = random(seed);
+    let n = 0;
+    const edit = (lines: string[], who: string, times: number) => {
+      const out = [...lines];
+      for (let i = 0; i < times; i++) {
+        const at = r(out.length + 1);
+        const kind = r(3);
+        if (kind === 0 || at === out.length) out.splice(at, 0, `${who} ${n++}`);
+        else if (kind === 1) out[at] = `${who} ${n++}`;
+        else out.splice(at, 1);
+      }
+      return out;
+    };
+    const head = Array.from({ length: r(6) }, (_, i) => `head ${i}`);
+    let now = edit(head, 'author', r(3));
+    const claims: { before: string[]; after: string[] }[] = [];
+    for (let k = 0; k < 1 + r(3); k++) {
+      const after = edit(now, `librarian${k}`, 1 + r(2));
+      claims.push({ before: now, after });
+      now = edit(after, 'author', r(3));
+    }
+    const lines = (text: string) => piecesOf(text).map((l) => /<p>(.*)<\/p>/.exec(l)![1]!);
+    let page = p(...now);
+    claims.toReversed().forEach(({ before, after }, i) => {
+      const k = claims.length - 1 - i;
+      const was = lines(page);
+      page = undoneText(page, p(...head), { before: p(...before), after: p(...after) });
+      const is = lines(page);
+      const say = `seed ${seed}, edit ${k}: ${JSON.stringify({ head, before, after, was, is })}`;
+      assert.deepEqual(is.filter((l) => l.startsWith(`librarian${k}`)), [], say);
+      for (const l of was) if (!l.startsWith(`librarian${k}`)) assert.ok(is.includes(l), `${l} is gone; ${say}`);
+      assert.equal(new Set(is).size, is.length, `a line is doubled; ${say}`);
+      // a line the edit took the place of, where its own words were still there
+      for (const [at, l] of before.entries()) {
+        const own = after[at];
+        if (before.length !== after.length || !own?.startsWith(`librarian${k}`) || after.includes(l)) continue;
+        if (was.includes(own)) { replaced++; assert.ok(is.includes(l), `${l} is not back; ${say}`); }
+      }
+      put += was.length - is.length !== 0 ? 1 : 0;
+    });
+  }
+  assert.ok(put > 1000 && replaced > 500, `the histories reached the case: ${put}, ${replaced}`);
 });

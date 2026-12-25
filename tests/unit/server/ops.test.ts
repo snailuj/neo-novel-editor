@@ -506,10 +506,9 @@ test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their
     move: () => client.move(OURS, 'wiki/Moved.html', version()),
   };
   for (const [way, change] of Object.entries(ways)) {
-    await assert.rejects(library.history.around([OURS, THEIRS], async () => {
-      await writer.write(path.join(lib, OURS), BAD);
-      await writer.write(path.join(lib, THEIRS), BAD);
-    }), /gate refused/);
+    // as an edit refused at its commit leaves them, before whoever asked has put them back
+    for (const page of [OURS, THEIRS]) await writer.write(path.join(lib, page), BAD);
+    assert.throws(() => gate.refuse([OURS, THEIRS], []), /gate refused/);
     assert.deepEqual(gate.held(), [THEIRS, OURS].sort(), `${way}: both pages are held`);
     assert.equal((await client.put(OURS, AFTER, { 'If-Match': '"stale"' })).status, 412);
     assert.ok(gate.held().includes(OURS), `${way}: a refused save frees nothing`);

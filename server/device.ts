@@ -36,22 +36,25 @@ export function opId(prefix: string): string | undefined {
   return `${prefix}-k${createHash('sha256').update(`${now.key}\0${prefix}\0${n}`).digest('hex').slice(0, 24)}`;
 }
 
-/** Claims a page's change for the librarian before it is written; what it returns lets the claim go. */
-export type ClaimWrite = (p: string, before: string | null, after: string) => Promise<() => Promise<void>>;
+/**
+ * Asked of each page an edit is about to write; it throws where the text may not be written.
+ * What it returns is run if the write then fails. `was` is undefined where the writer did not say.
+ */
+export type BeforePage = (p: string, was: string | null | undefined, text: string) => Promise<() => Promise<void>>;
 
-const edit = new AsyncLocalStorage<{ writes: Map<string, string | null>; claim?: ClaimWrite }>();
+const edit = new AsyncLocalStorage<{ writes: Map<string, string | null>; before?: BeforePage }>();
 
-/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). A librarian's edit also claims its pages. */
-export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>, claim?: ClaimWrite): Promise<T> {
-  return edit.run({ writes, claim }, job);
+/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). `before` is asked of each page first. */
+export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>, before?: BeforePage): Promise<T> {
+  return edit.run({ writes, before }, job);
 }
 
-/** Called by the tree writer before it writes a page: claims the change when it is the librarian's. */
-export async function claimWrite(p: string, before: string | Uint8Array | null, after: string | Uint8Array): Promise<(() => Promise<void>) | undefined> {
-  const claim = edit.getStore()?.claim;
-  if (!claim || !p.endsWith('.html')) return undefined;
+/** Called by the tree writer before it writes a page's text. Undefined when nobody asked for it, as outside an edit. */
+export async function beforePage(p: string, was: string | Uint8Array | null | undefined, after: string | Uint8Array): Promise<(() => Promise<void>) | undefined> {
+  const before = edit.getStore()?.before;
+  if (!before || !p.endsWith('.html')) return undefined;
   const text = (bytes: string | Uint8Array) => (typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
-  return claim(p, before === null ? null : text(before), text(after));
+  return before(p, was === null || was === undefined ? was : text(was), text(after));
 }
 
 /** Called by the tree writer after each change; outside an edit it does nothing. */

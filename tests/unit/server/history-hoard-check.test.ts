@@ -1,7 +1,9 @@
 // Rules: in a clone that holds hoard's tools, a librarian commit is made only if hoard's own
 // commit check passes it, and it holds just what the check was shown; one the check refuses, or
 // cannot judge, is not made, and the page is put back as it was with nothing left held; and
-// the author's commits, or a clone without the tools, never wait on the check.
+// the author's commits, or a clone without the tools, never wait on the check. The check is asked
+// before the page is written too, so a refused text is never on it: not while the check runs, nor
+// after git fails or the server stops at any point.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -41,9 +43,9 @@ test('a librarian commit holds just what the check was shown, whatever else is s
   const { h, put, fake, edit } = await vault(t);
   put('lore/Tide.html', '<p>Staged by hand.</p>\n');
   git(h.repo, 'add', 'lore/Tide.html');
-  fake.steer({ append: { file: path.join(h.repo, 'library', PAGE), text: '<p>By hand.</p>' } });
+  fake.steer({ append: { file: path.join(h.repo, 'library', PAGE), text: '<p>By hand.</p>', at: 2 } });
   assert.deepEqual(await edit(), { ok: true });
-  const [check, ...more] = fake.checks();
+  const [, check, ...more] = fake.checks();
   assert.equal(more.length, 0);
   assert.equal(git(h.repo, 'rev-parse', 'HEAD^{tree}').trim(), check!.tree);
   assert.equal(git(h.repo, 'log', '-1', '--format=%ae%n%B').trim(), `${check!.author}\n${check!.message.trim()}`);
@@ -64,7 +66,7 @@ for (const [why, { steer, says, ...o }] of Object.entries(REFUSALS)) {
   test(`when hoard's check ${why}, the librarian's edit is refused and the page put back`, async (t) => {
     const { h, fake, lib, edit, head, page } = await vault(t, { ...('checkTimeoutMs' in o ? { checkTimeoutMs: o.checkTimeoutMs } : {}) });
     if ('missing' in o) rmSync(fake.uv.args[0]!);
-    fake.steer(steer);
+    fake.steer({ ...steer, watch: path.join(h.repo, 'library', PAGE) });
     const was = head();
     const done = await edit();
     assert.deepEqual([done.ok, done.reason, done.findings?.map((f) => f.path)], [false, 'refused', [PAGE]]);
@@ -72,9 +74,29 @@ for (const [why, { steer, says, ...o }] of Object.entries(REFUSALS)) {
     assert.equal(head(), was);
     assert.equal(page(), BEFORE);
     assert.deepEqual(lib.history.gate.held(), []);
+    assert.deepEqual(fake.checks().map((c) => c.seen), 'missing' in o ? [] : [BEFORE], 'it was asked once, with the page still as it was');
     assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', 'no page, log line or staged file is left');
   });
 }
+
+test('an edit refused only at its commit is put back, also when git cannot unstage it', async (t) => {
+  const { fake, lib, edit, head, page } = await vault(t);
+  fake.steer({ exit: 1, findings: [`library/${PAGE}: GC2 human span changed`], from: 2 });
+  const real = lib.history.git.run;
+  lib.history.git.run = (cwd, args, o) => (args.includes('reset') ? Promise.reject(new Error('index.lock is there')) : real.call(lib.history.git, cwd, args, o));
+  const was = head();
+  assert.equal((await edit()).reason, 'refused');
+  assert.equal(fake.checks().length, 2, 'the baseline: it passed before the page was written');
+  assert.deepEqual([head(), page(), lib.history.gate.held()], [was, BEFORE, []]);
+});
+
+test('a page saved by hand while the check runs is not written over', async (t) => {
+  const { h, fake, edit, head, page } = await vault(t);
+  fake.steer({ append: { file: path.join(h.repo, 'library', PAGE), text: '<p>By hand.</p>' } });
+  const was = head();
+  assert.deepEqual(await edit(), { ok: false, reason: 'stale' });
+  assert.deepEqual([head(), page()], [was, `${BEFORE}<p>By hand.</p>`]);
+});
 
 test('the author\'s commit never asks the check', async (t) => {
   const { h, fake, ops } = await vault(t);

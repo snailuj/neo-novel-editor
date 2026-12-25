@@ -32,6 +32,7 @@ import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
 import { openOpKeys } from './op-keys.ts';
+import { checkPath } from './paths.ts';
 import { treeWriter } from './writer.ts';
 
 /** A long op's answer: the job to ask after (202). */
@@ -135,6 +136,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   host.handle('git.credit', async (payload) => {
     const { page, before, after } = checked('git.credit', validateHoardGitCreditV1, payload);
     parseId(page);
+    checkPath(page);
     await history.credit({ path: page, before, after });
     return null;
   });
