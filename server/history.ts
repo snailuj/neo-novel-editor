@@ -4,13 +4,13 @@
 // holds in a `Neo-Device` trailer. Commits run inside the tree's exclusive hold, so no
 // write lands between staging and committing and the trailers are exact.
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
 import { openClaims, type Claim, type Claims } from './history/claims.ts';
-import { creditedText, undoneText } from './history/credit.ts';
+import { creditedText, lost, piecesOf, undoneText } from './history/credit.ts';
 import { checkText, commitAll, commitText, stoppedOperation, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
@@ -24,6 +24,7 @@ import { ApiError } from './errors.ts';
 import type { HoardCheck } from './hoard-check.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
+import { createRecovery, type Recovery } from './recovery.ts';
 
 export interface HistoryOptions {
   /** The hoard clone, as the tree was given it. */
@@ -53,8 +54,10 @@ export interface HistoryOptions {
 
 export interface History {
   readonly repo: LibraryRepo;
-  /** The sync writes this file just before `pull --rebase` and removes it once the pull ends. */
+  /** The file that is there while the sync moves the clone to what the remote brought. */
   readonly pullMarker: string;
+  /** Writes that file, and undoes what it says was begun. */
+  readonly recovery: Recovery;
   readonly git: Git;
   readonly author: Identity | null;
   /** The tree accepted a change from `device`: restarts the idle timer. */
@@ -98,6 +101,13 @@ export interface History {
    * the librarian's: the next commit of the page credits them to it. An `around` claims its own.
    */
   credit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
+  /**
+   * Runs a device's save of a page, and notes what it takes off the page of the lines that edits the device told of took out:
+   * a refused edit puts back only those, never a line someone else took off. `base`: the version the save was made on.
+   */
+  saving<R>(page: string, by: { device?: string; base?: string }, save: () => Promise<R>): Promise<R>;
+  /** Takes back a claim this device made with `credit`: the words never came. */
+  uncredit(claim: Omit<Claim, 'device' | 'channel'>): Promise<void>;
   /** HEAD of the clone, or null before the first commit. */
   head(): Promise<string | null>;
   /** Who wrote each line of a chapter or a page, as the plugin's blame. */
@@ -125,15 +135,17 @@ export interface History {
 
 type StandingClaim = ReturnType<Claims['all']>[number];
 
+/** Text compared without regard to how its file ends lines. */
+const plain = (text: string) => text.replaceAll('\r\n', '\n');
+
 /** Codes a read gives where no such file is, or can be. */
 const NO_FILE: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'ENAMETOOLONG', 'EINVAL']);
 
 const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
 
 /**
- * In the state folder while the server's own `pull --rebase` runs. A rebase found at open
- * with it is one the server started and may abort; without it, the rebase is somebody's
- * hand work and is left alone.
+ * In the state folder while the sync writes what the remote brought into the clone
+ * (recovery.ts). Found at open, that step stopped part way and is undone.
  */
 export const PULL_MARKER = 'pull-in-progress';
 
@@ -155,9 +167,9 @@ export async function rebaseInProgress(git: Git, top: string): Promise<boolean> 
   return false;
 }
 
-/** A commit refused because a rebase is in progress; it is retried like any failed commit. */
-export class RebaseInProgress extends Error {
-  constructor() { super('a rebase is in progress in the clone, so the library is not committed until it is finished or aborted'); }
+/** A commit refused because the library may be half way through a rebase or a sync; it is retried like any failed commit. */
+export class RebaseInProgress extends ApiError {
+  constructor(what = 'a rebase is in progress in the clone', until = 'it is finished or aborted') { super('rebase_in_progress', 503, `${what}, so the library is not committed until ${until}`); }
 }
 
 /** What hoard's log says of a librarian commit made now, for `device`. */
@@ -199,20 +211,11 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const git = createGit({ hooksPath: hooks, log: gitLog });
   const repo = await locate(options.repo, options.library);
   const pullMarker = path.join(options.state, PULL_MARKER);
-  // A crash mid-pull leaves the rebase stopped with markers in the library; the tree must
-  // never read them, so the rebase is undone before it opens. Only the server's own: a
-  // rebase begun by hand holds work that an abort would throw away.
-  const ours = existsSync(pullMarker);
-  if (await rebaseInProgress(git, repo.top)) {
-    if (!ours) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
-    try {
-      await git.run(repo.top, ['rebase', '--abort']);
-    } catch (err) {
-      throw new Error(`a rebase is in progress in ${repo.top} and \`git rebase --abort\` failed (${err instanceof Error ? err.message : String(err)}); finish or abort it by hand, then start the server again`);
-    }
-    log('warn', 'history.rebase_aborted: a rebase left in progress was aborted, so the library is as it was before it', { top: repo.top });
-  }
-  if (ours) await rm(pullMarker, { force: true });
+  const recovery = createRecovery({ git, repo, marker: pullMarker, log });
+  // The server begins no rebase, so one found here is somebody's hand work, which an abort would throw away.
+  if (await rebaseInProgress(git, repo.top)) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
+  // A crash while the sync wrote the library leaves files half changed, which the tree must never read.
+  if (await recovery.recover(false)) await recovery.finish();
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
@@ -245,15 +248,18 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const editing = new Map<string, number>();
   /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
   const keptOut = new Set<ReadonlyMap<string, unknown>>();
-  /** What HEAD holds of a library file; null when it lacks it. */
-  async function show(commit: string, rel: string): Promise<string | null> {
+  /** A file git holds, by its version or as `commit:path`; null when it holds none. */
+  async function blob(name: string): Promise<string | null> {
     try {
-      return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+      return (await git.run(repo.library, ['cat-file', 'blob', name])).stdout;
     } catch (err) {
       if (err instanceof GitError && err.kind === 'exit') return null;
       throw err;
     }
   }
+
+  /** What a commit holds of a library file; null when it lacks it. */
+  const show = (commit: string, rel: string) => blob(`${commit}:${blobPath(repo, rel)}`);
 
   /** Whether `rel` can never be a page's file: a folder is there, or a file stands where its folder should be. */
   async function badPage(rel: string): Promise<boolean> {
@@ -291,7 +297,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   async function creditPage(page: string, claimed: readonly StandingClaim[], reason: Reason, devices: readonly string[]): Promise<boolean> {
     const raw = await onDisk(page);
     const head = await show('HEAD', page);
-    const lapse = () => claims.lapse(claimed.map((c) => c.id)).then(() => false);
+    // Nothing of these is in the page. One that a save has taken lines off for has been there; another may still come.
+    const absent = async (none: readonly StandingClaim[]) => {
+      await claims.drop(none.filter((c) => c.sent?.took?.length).map((c) => c.id));
+      await claims.lapse(none.filter((c) => !c.sent?.took?.length).map((c) => c.id));
+    };
+    const lapse = () => absent(claimed).then(() => false);
     if (raw === null || raw === head) return lapse();
     // where git ends lines its own way in the work tree, HEAD's are the ones compared
     const lines = (text: string) => (head !== null && !head.includes('\r\n') ? text.replaceAll('\r\n', '\n') : text);
@@ -328,12 +339,22 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
     // The page without the last edit, without the last two, and so on: each edit's own change is between two of them.
     let texts = [disk];
-    for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim));
+    // A line goes back once, whichever device's save took it off. One the server never had was typed on the device that sent the edit.
+    const took = edits.flatMap((c) => c.sent?.took ?? []);
+    const mayReturn = ({ sent }: StandingClaim) => {
+      if (!sent || sent.stood !== undefined) return undefined;
+      return (piece: string) => {
+        const at = took.indexOf(plain(piece));
+        if (at !== -1) took.splice(at, 1);
+        return at !== -1 || !sent.known?.includes(plain(piece));
+      };
+    };
+    for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim, mayReturn(claim)));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
     let stands = raw;
     for (const [i, claim] of edits.entries()) {
-      if (texts[i + 1] === texts[i]) { await claims.lapse([claim.id]); continue; }
+      if (texts[i + 1] === texts[i]) { await absent([claim]); continue; }
       try {
         await commitPage(texts[i + 1]!, claim);
       } catch (err) {
@@ -370,16 +391,25 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const waiting = new Set<string>();
     // a merge is committed whole or not at all, so nothing can go before it
     const stopped = stoppedOperation(repo.top) !== undefined;
-    for (const [page, claimed] of Map.groupBy(claims.all(), (c) => c.path)) {
+    // an edit whose device has saved nothing since is not in the library
+    const { coming = [], here = [] } = Object.groupBy(claims.all(), (c) => (c.sent && Object.keys(c.sent).length === 0 ? 'coming' : 'here'));
+    await claims.lapse(coming.map((c) => c.id));
+    for (const [page, claimed] of Map.groupBy(here, (c) => c.path)) {
       if (leave.has(page)) { if (gate.waiting().has(page)) waiting.add(page); continue; }
       if (stopped ? await onDisk(page) !== await show('HEAD', page) : await creditPage(page, claimed, reason, devices)) waiting.add(page);
     }
     gate.setWaiting(waiting);
   }
 
+  /** Refuses a commit of a library that a rebase or a sync may have left half way. */
+  async function assertWhole(): Promise<void> {
+    if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
+    if (recovery.pending()) throw new RebaseInProgress('a sync stopped part way in the clone', 'it is undone');
+  }
+
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
-    if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
+    await assertWhole();
     // An edit's commit holds only its paths, so the writers' pending devices wait for the next one.
     const devices = edit ? new Set([edit.device]) : pending;
     if (!edit) pending = new Set();
@@ -518,7 +548,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   }
 
   return {
-    repo, git, author: options.author, pullMarker, gate, around,
+    repo, git, author: options.author, pullMarker, recovery, gate, around,
     keepOut(writes) {
       keptOut.add(writes);
       return () => {
@@ -529,7 +559,39 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     async credit(claim) {
       if (await badPage(claim.path)) throw new ApiError('bad_path', 400, `no page can be at ${JSON.stringify(claim.path)}`);
-      await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel() });
+      await claims.add({ ...claim, device: deviceName(currentDevice()), channel: currentChannel(), sent: {} });
+    },
+    async saving(page, { device, base }, save) {
+      const told = () => claims.all().filter((c) => c.path === page && c.device === deviceName(device) && c.sent);
+      if (!told().length) return save();
+      // held, so that no other write or commit comes between the save and the note of it
+      return options.exclusive(async () => {
+        const was = plain(await onDisk(page) ?? '');
+        const edits = told();
+        // noted first: a stop before the end leaves the edit on a page that may hold it
+        for (const c of edits) await claims.mark(c.id, { stood: was, ...c.sent });
+        let saved = false;
+        try {
+          const answer = await save();
+          saved = true;
+          return answer;
+        } finally {
+          const now = plain(await onDisk(page) ?? '');
+          const on = base === undefined ? '' : plain((/^[0-9a-f]{40,64}$/.test(base) ? await blob(base) : null) ?? was);
+          const had = new Set([on, was, now].flatMap(piecesOf));
+          for (const { id, before, after, sent } of edits) {
+            const { took = [], known = [], stood = was } = sent!;
+            const out = lost(plain(before ?? ''), plain(after));
+            const gone = new Set(lost(stood, now));
+            await claims.mark(id, saved || now !== was ? { took: [...took, ...out.filter((p) => gone.has(p))], known: [...new Set([...known, ...out.filter((p) => had.has(p))])] } : sent!);
+          }
+        }
+      });
+    },
+    async uncredit(claim) {
+      // held, as a commit under way may be using it
+      const held = await options.exclusive(() => claims.withdraw({ ...claim, device: deviceName(currentDevice()) }));
+      log('info', 'history.uncredit: the page with a librarian edit in it was refused, so the edit is forgotten', { page: claim.path, held });
     },
     async head() { return heads.head(); },
     async blame(target) {
@@ -562,7 +624,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     show,
     async changed(from, to, under) {
-      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
+      // The second -c names the files a merge changed from all its parents: an edit that followed
+      // the other side's rename is in no other commit. A merge names nothing without it.
+      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '-c', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
       // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
       const files = new Map<string, boolean>();
       let byAuthor = false;

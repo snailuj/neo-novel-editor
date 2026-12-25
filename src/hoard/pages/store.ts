@@ -97,9 +97,10 @@ const SET_ASIDE = '.neo/pages/.rename-set-aside.json';
 const RECORD = '.neo/pages/renames.json';
 const RECORD_LENGTH = 50;
 const CHAPTER = /^(book-[^/]+)\/chapters\/([^/]+)\.html$/;
-// Folders at the library's root whose notes keep the links they have: NEO's own copies, and
-// a vault's superseded pages, which stay as they were.
-const LEFT_AS_THEY_ARE = new Set(['Backups', 'Exports', '_deprecated', 'node_modules']);
+// Folders at the library's root whose notes keep the links they have: NEO's own copies, the
+// other versions the server saved of notes that clashed (server/settle.ts), and a vault's
+// superseded pages, which stay as they were.
+const LEFT_AS_THEY_ARE = new Set(['Backups', 'Conflicts', 'Exports', '_deprecated', 'node_modules']);
 const sidecarOf = (id: string) => `.neo/pages/${id}.json`;
 // A write's base must be the bytes: text decoded from a file that is not UTF-8 does not give them back.
 const bytesNow = (file: string): Buffer | null => {
@@ -136,6 +137,8 @@ const cannotFinish = (err: unknown): err is PageRefused => err instanceof PageRe
 export class PageStore {
   protected readonly o: PageStoreOptions;
   #tail: Promise<unknown> = Promise.resolve();
+  // changes asked for and not done yet
+  #waiting = 0;
   // Built on first use and kept by create and rename; list() builds it again, since pages
   // also arrive through sync. Null until then, or after a rename failed part way.
   #titles: Titles<PageEntry> | null = null;
@@ -363,13 +366,25 @@ export class PageStore {
 
   // Writes, creates and renames run one at a time: each reads the library the last one
   // left, so a write cannot land between a rename's read of a file and its rewrite.
+  /** Whether a change is on its way to disk. */
+  get busy(): boolean {
+    return this.#waiting > 0;
+  }
+
+  /** Resolves once every change asked for so far has landed or failed. */
+  async settled(): Promise<void> {
+    await this.#tail;
+  }
+
   #serial<T>(run: () => Promise<T>): Promise<T> {
+    this.#waiting++;
     const next = this.#tail.then(async () => {
       this.#changes++;
       try {
         return await run();
       } finally {
         this.#changes++;
+        this.#waiting--;
       }
     });
     this.#tail = next.catch(() => {});

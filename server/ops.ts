@@ -135,10 +135,10 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     return null;
   });
   host.handle('git.credit', async (payload) => {
-    const { page, before, after } = checked('git.credit', validateHoardGitCreditV1, payload);
+    const { page, before, after, withdrawn } = checked('git.credit', validateHoardGitCreditV1, payload);
     parseId(page);
     checkPath(page);
-    await history.credit({ path: page, before, after });
+    await (withdrawn ? history.uncredit : history.credit)({ path: page, before, after });
     return null;
   });
   host.handle('git.blame', (payload) => history.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));
