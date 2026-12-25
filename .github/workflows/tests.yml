@@ -2,7 +2,7 @@
 # tests (npm test), the fork's own unit tests (npm run test:unit), and then
 # every end-to-end test (npm run test:e2e), each opening a real NEO on a
 # throwaway library and typing into it. The Playwright tests (npm run
-# test:playwright) run on Linux only. A pull request shows the result as a
+# test:playwright), the type check and the lint run on Linux only. A pull request shows the result as a
 # green check or a red cross before it's merged. Free for a public repository.
 #
 # Upstream runs these on a Mac. GitHub hands a Mac over for few of our checks,
@@ -33,8 +33,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # one kind of test failing does not hide the next
+      # one kind of check failing does not hide the next
+      - name: Type check
+        run: npm run gen && npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint:fork
       - name: Quick tests
+        if: ${{ !cancelled() }}
         run: npm test
       - name: Unit tests
         if: ${{ !cancelled() }}
