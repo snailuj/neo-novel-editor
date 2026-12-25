@@ -48,8 +48,8 @@ test('the names list every note with its folder, old names, words and time, and 
   ]);
   assert.deepEqual(readSince(), ['sources/Log.html', 'wiki/Ports/Tide Tables.html']);
   assert.equal((await index.names()).revision, revision);
-  assert.deepEqual(readSince(), [], 'a second ask answers from memory');
-  assert.equal(logged('pages.names.build').length, 1);
+  assert.deepEqual(readSince(), []);
+  assert.deepEqual([logged('pages.names.build').length, logged('pages.names.refresh').length], [1, 0], 'a second ask walks nothing');
 });
 
 test('a write, a create and a rename through the store show in the next answer, rewritten pages too', async (t) => {
@@ -58,6 +58,8 @@ test('a write, a create and a rename through the store show in the next answer, 
   put('wiki/Quay.html', '<p>Wait for [[Tide]].</p>');
   put('wiki/Gull.html', '<p>unmoved</p>');
   let was = (await index.names()).revision;
+  // asked before any change, so what was worked out then must not be answered after one
+  assert.deepEqual(await leads(index, 'wiki/Quay.html'), [['Tide', 'wiki/Tide.html']]);
   readSince();
   const answers = async () => {
     const now = await index.names();
@@ -148,13 +150,13 @@ test('backlinks give each linking note with its sentences, topics marked and wit
   const { index, put } = indexed(t);
   put('wiki/Bell.html', note('<p>I am [[Bell]].</p>'));
   put('wiki/Watch.html', note('<p>Ring the [[Bell]] at noon. Then <a href="Bell.html">it</a> rests.</p>'));
-  put('lore/Cast.html', note('<p>Bronze.</p>', topicOf('../wiki/Bell.html')));
+  put('lore/Yard.html', note('<p>Bronze.</p>', topicOf('../wiki/Bell.html')));
   put('lore/Alloy.html', note('<p>Melt [[Bell]] down.</p>', '<meta name="topics" content="[[Bell]]">\n'));
   put('wiki/Gull.html', note('<p>[[Watch]]</p>'));
   assert.deepEqual(await index.backlinks('wiki/Bell.html'), [
     { id: 'lore/Alloy.html', title: 'Alloy', folder: 'lore', topic: true, sentences: [{ text: 'Melt Bell down.', at: [5, 9] }] },
-    { id: 'lore/Cast.html', title: 'Cast', folder: 'lore', topic: true, sentences: [] },
     { id: 'wiki/Watch.html', title: 'Watch', folder: 'wiki', topic: false, sentences: [{ text: 'Ring the Bell at noon.', at: [9, 13] }, { text: 'Then it rests.', at: [5, 7] }] },
+    { id: 'lore/Yard.html', title: 'Yard', folder: 'lore', topic: true, sentences: [] },
   ]);
   assert.deepEqual(await index.backlinks('wiki/Gull.html'), []);
   assert.deepEqual(await index.backlinks('wiki/Nobody.html'), []);
