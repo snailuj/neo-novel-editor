@@ -5,9 +5,9 @@ import { load, memoryStorage, testServer, type TestServer } from './store-suppor
 
 const say = (text: string) => text;
 /** One load of the page with the store on it, looking at the server afresh at every call. */
-function open(server: TestServer, options: Parameters<typeof load>[1] = {}) {
+function open(server: TestServer, options: Parameters<typeof load>[1] = {}, freshFor = 0) {
   const page = load(server, options);
-  const neo = createWebStore({ files: page.files, writes: page.writes, t: say, freshFor: 0, notify: (n) => page.notices.push(n) });
+  const neo = createWebStore({ files: page.files, writes: page.writes, t: say, freshFor, notify: (n) => page.notices.push(n) });
   return { ...page, neo };
 }
 const quiet = (t: { mock: { method(o: object, m: string, f: () => void): unknown } }) => {
@@ -41,6 +41,14 @@ test('a library that cannot be reached or read is an error, never an empty one',
   const offline = open(server);
   offline.net.down();
   await assert.rejects(offline.neo.readLibrary(), { name: 'SyncOffline' });
+  // nor the copy waiting in this browser, over an index that would show every book as gone
+  const storage = memoryStorage();
+  const writer = open(server, { storage });
+  writer.net.down();
+  await writer.neo.writeLibrary({ shelves: [] });
+  const reopened = open(server, { storage, session: 'two' });
+  reopened.net.down();
+  await assert.rejects(reopened.neo.readLibrary(), { name: 'SyncOffline' });
   await server.put('library.json', '{"shelves": [');
   await assert.rejects(open(server).neo.readLibrary(), /\[store:unreadable\]/);
 });
@@ -103,7 +111,7 @@ test('a chapter is never read as empty: missing says so, and out of reach says s
 test('a chapter another device made a moment ago is found, not taken for missing', async (t) => {
   const server = await testServer(t);
   await book(server, 'book-tide');
-  const { neo } = open(server);
+  const { neo } = open(server, {}, 60_000); // the last look still counts as fresh
   await neo.readBookMeta('book-tide');
   await server.put('book-tide/chapters/ch-desk.html', '<p>Just made.</p>');
   assert.equal(await neo.readChapter('book-tide', 'ch-desk'), '<p>Just made.</p>');
@@ -257,6 +265,8 @@ test('a deleted book moves to Deleted Books with its list last, and a delete cut
   quiet(t);
   const server = await testServer(t);
   await book(server, 'book-tide');
+  // changed since the list was, so the server names them after it and only the rule moves it last
+  for (const p of ['chapters/ch-1.html', 'chapters/ch-2.html', 'notes.html']) await server.put(`book-tide/${p}`, `<p>Later ${p}.</p>`);
   const files = (await server.paths()).map((p) => p.replace('book-tide/', 'Deleted Books/book-tide/'));
   const page = open(server);
   let moves = 0;
