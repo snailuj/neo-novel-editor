@@ -214,7 +214,7 @@ test('a copy\'s name is always one a disk takes: long names are cut between char
   assert.equal(name('notes/Tides.html'), 'Conflicts/notes/Tides (from GitHub 1a2b3c4).html', 'a name that fits is left whole');
   const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
   const long = [
-    `notes/${'\u0434'.repeat(120)}.html`, `notes/${family.repeat(12)}.html`, `notes/${'word. '.repeat(40)}end.html`, `${'deep folder/'.repeat(25)}Tides.html`,
+    `notes/${'\u0434'.repeat(120)}.html`, `notes/Ten bytes ${family.repeat(12)}.html`, `notes/${'word. '.repeat(40)}end.html`, `${'deep folder/'.repeat(25)}Tides.html`,
     `${'\u6e2f'.repeat(80)}/Tides.json`, `notes/A. ${'title without a type '.repeat(10)}`.trimEnd(), `.${'dots'.repeat(60)}`,
   ];
   for (const rel of long) {
@@ -226,7 +226,7 @@ test('a copy\'s name is always one a disk takes: long names are cut between char
     assert.equal(copy, Buffer.from(copy).toString(), 'no character is cut in two');
   }
   assert.match(name(long[0]), /^Conflicts\/\u0434{20,} /, 'it starts as the note does');
-  assert.match(name(long[1]), new RegExp(`^Conflicts/(${family})+ [0-9a-f]{8} `, 'u'), 'a character made of several is kept whole');
+  assert.match(name(long[1]), new RegExp(`^Conflicts/Ten bytes (${family})+ [0-9a-f]{8} `, 'u'), 'a character made of several is kept whole');
   const deep = `/${'x'.repeat(170)}`;
   assert.ok(`${deep}/${name(`notes/${'a'.repeat(60)}.html`, deep)}`.length <= 250, 'the folder the library is in counts');
   assert.throws(() => name('notes/a.html', `/${'x'.repeat(240)}`), /no name a disk would take/);
