@@ -41,10 +41,13 @@ function within(dir: string, file: string): boolean {
 
 /**
  * The list, with every page it names inside `root` and outside `library`, and every images
- * folder inside one of `checkouts` and outside `library`; the rest are left out.
+ * folder inside one of `checkouts` and outside `library`; the rest are left out, as is a
+ * page bound for a tree `serves` leaves out.
  */
-export function confine(list: ImportList, root: string, library: string, where: string, log: Log, checkouts: readonly string[] = [root]): ImportList {
+export function confine(list: ImportList, root: string, library: string, where: string, log: Log, checkouts: readonly string[] = [root], serves?: (path: string) => boolean): ImportList {
   const why = (file: string) => (!within(root, file) ? `it is outside ${where}` : within(library, file) ? 'it is inside the library' : null);
+  // a whole tree is served or not, so any page name in it answers for it
+  const unserved = (to: string) => (serves?.(`${to}/page.html`) === false ? `the server does not serve ${to}/` : null);
   const folderWhy = (folder: string) => (!checkouts.some((c) => within(c, folder)) ? 'it is in none of the server\'s checkouts' : within(library, folder) ? 'it is inside the library' : null);
   const left = [...list.left];
   const entries: ListEntry[] = [];
@@ -54,7 +57,7 @@ export function confine(list: ImportList, root: string, library: string, where: 
     return !no;
   });
   for (const entry of list.entries) {
-    const no = why(entry.path);
+    const no = why(entry.path) ?? unserved(entry.to);
     // the list's own words, so the writer can find the line
     if (no) left.push({ line: entry.line, path: path.relative(root, entry.path).split(path.sep).join('/'), why: no });
     else entries.push({ ...entry, lookIn: folders(entry.lookIn) });
@@ -81,6 +84,8 @@ export function serverImport(o: {
   /** Why no library file may be read or written now, or null (library.ts). */
   refusal: () => ApiError | null;
   log: Log;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
 }): ServerImport {
   // The files the running import wrote, with the version each write left, so its commits
   // hold those alone, and only while the tree still holds that version: a device's write that
@@ -125,7 +130,7 @@ export function serverImport(o: {
       const checkouts = [o.sources.hoard, ...(o.sources.oldVault ? [o.sources.oldVault] : [])];
       let list: ImportList;
       try {
-        list = confine(readImportList(path.join(root, name), text), root, o.library, WHERE[from], o.log, checkouts);
+        list = confine(readImportList(path.join(root, name), text), root, o.library, WHERE[from], o.log, checkouts, o.serves);
       } catch (err) {
         if (err instanceof ListError) throw new ApiError('bad_list', 400, `${given.name}, ${err.message}.`);
         throw err;

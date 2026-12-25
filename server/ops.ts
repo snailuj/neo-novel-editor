@@ -224,7 +224,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
 
   const importer = serverImport({
     sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
-    library: dir, writer, history, tree, pages, marks, ripple, refusal: library.refusal, log,
+    library: dir, writer, history, tree, pages, marks, ripple, refusal: library.refusal, log, serves,
   });
   host.handle('wiki.import', (payload) => importer.run(payload));
   // the same list asked again gets the running import; another list waits for it to end

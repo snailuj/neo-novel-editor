@@ -11,6 +11,7 @@ import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
+import { tempDir } from './history/git-support.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
@@ -337,4 +338,21 @@ test('the library check resolves no citation to an unlisted page, and reads a li
     '[[Wharf#^w1]] names no page',
     "[[Tide#^gone]] names no block 'gone' in lore/Tide.html",
   ]);
+});
+
+test('Import List leaves out, with why, a page bound for an unlisted tree, and brings in one bound for a listed tree', async (t) => {
+  const oldVault = tempDir(t, 'neo-old-vault-');
+  write(oldVault, 'Kept.md', '# Kept\n');
+  write(oldVault, 'Wharf.md', '# Wharf\n');
+  const { h, op } = await served(t, pagesAround, oldVault);
+  const list = { name: 'part.txt', text: ['Kept.md', 'to: wiki', 'Wharf.md'].join('\n') };
+  const preview = await op('wiki.import', { list, from: 'old-vault' });
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.deepEqual([preview.json.result.count, preview.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why])],
+    [1, [['Wharf.md', 'the server does not serve wiki/']]]);
+  const done = await op('wiki.import', { list, from: 'old-vault', apply: true });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.equal(existsSync(path.join(h.repo, 'sources', 'Kept.html')), true);
+  assert.equal(onDisk(h.repo, UNLISTED), WHARF);
+  assert.equal(existsSync(path.join(h.repo, '.neo', 'pages', 'wiki')), false);
 });
