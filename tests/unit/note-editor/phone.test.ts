@@ -7,7 +7,7 @@ import { describe, expect, it } from './kit.ts';
 const userAgent = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 // CodeMirror and the editor look at the browser once, as they load
 Object.defineProperty(globalThis, "navigator", { value: { userAgent, vendor: "Google Inc.", platform: "Linux armv8l", maxTouchPoints: 5 }, configurable: true });
-const { mount, select } = await import('./mount.ts');
+const { composeThrough, mount, select } = await import('./mount.ts');
 
 const A = '<a href="k.html">';
 const NOTE = `<p>by ${A}Quay</a>s and [[Tar]], <strong>[[Sea|old Pier]]</strong>${A}<em>Oak</em></a> on</p>`;
@@ -34,6 +34,23 @@ describe("on a phone, text goes just where the keyboard puts it", () => {
       }
     });
   }
+
+  it("over a link's last letter and what follows, from inside the link or from its inner edge", () => {
+    for (const letters of [0, 1]) {
+      const editor = mount(`<p>by ${A}Quay</a>s now</p>`);
+      const end = editor.getDoc().indexOf("</a>");
+      editor.view.dispatch({ changes: { from: end - letters, to: end + "</a>s".length, insert: "zed" }, userEvent: "input.type.compose" });
+      expect(editor.getDoc()).toBe(`<p>by ${A}${"Quay".slice(0, 4 - letters)}zed</a> now</p>`);
+    }
+  });
+
+  // Android browsers other than Chrome do tell of it
+  it("where the page is told of a composition too", async () => {
+    const editor = mount(`<p>by ${A}Quay</a> now</p>`);
+    const from = editor.getDoc().indexOf("Quay");
+    await composeThrough(editor, ["Quays", "Quayside"], [from, from + "Quay".length]);
+    expect(editor.getDoc()).toBe(`<p>by ${A}Quayside</a> now</p>`);
+  });
 
   it("Enter in a [[name]] cuts it at the caret", () => {
     const editor = mount("<p>by [[Quay]] now</p>");
