@@ -31,9 +31,12 @@ function pick(editor: HtmlEditor, [from, to]: readonly [number, number]): void {
 
 /**
  * What the browser does as an input method rewrites its text: each time, only what differs
- * changes. The text goes over the selection, or over the word at `over`.
+ * changes. The text goes over the selection, or over the word at `over`. `meanwhile` is what
+ * else happens after a step. What comes before the promise is kept is before the text is settled.
  */
-export async function composeThrough(editor: HtmlEditor, texts: readonly string[], over?: readonly [number, number]): Promise<void> {
+export async function composeThrough(
+  editor: HtmlEditor, texts: readonly string[], over?: readonly [number, number], meanwhile?: (step: number) => void,
+): Promise<void> {
   const { view } = editor;
   const start = view.state;
   if (over) pick(editor, over);
@@ -56,6 +59,7 @@ export async function composeThrough(editor: HtmlEditor, texts: readonly string[
       });
     }
     if (was === text) view.dispatch({ selection: { anchor: from + text.length }, userEvent: "select" });
+    meanwhile?.(step);
     // the editor may have put it on the other side of a link's end
     const { head } = view.state.selection.main;
     if (step || head !== from) from = view.state.sliceDoc(head - text.length, head) === text ? head - text.length : head;

@@ -410,6 +410,20 @@ for (const [kind, link] of [['an address', (words) => `<a href="Harbour.html">${
   }
 }
 
+testComposed('a word in a link that a phone keyboard composes over keeps its bold, and left as it was changes nothing', async (browser) => {
+  const line = (last) => `By <a href="Harbour.html">old <strong>Qu<em>ay</em></strong></a> and [[Tar]]<strong>${last}</strong> now`;
+  await withLine(line('red'), async ({ page, library }) => {
+    await caretAt(page, 'By old Quay and Tarred'.length);
+    await composeThrough(page, ['r', 'rod'], [19, 22]);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('rod')));
+    await caretAt(page, 'By old Quay'.length);
+    await composeThrough(page, ['Quay'], [7, 11]);
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('!');
+    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(`${line('rod')}!`));
+  }, browser);
+});
+
 testComposed('signs composed after a Backspace at a typed link\'s end are not taken for its brackets', async (browser) => {
   await withLine('By [[Quay]] now', async ({ page, library }) => {
     await caretAt(page, 'By Quay'.length);

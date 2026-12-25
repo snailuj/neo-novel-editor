@@ -86,6 +86,7 @@ describe("a word a phone keyboard composes over", () => {
     ["a bold word that starts a link, put right", `by ${A}<strong>‹Quay›</strong> wall</a> now`, ["Quai"], `by ${A}<strong>Quai</strong> wall</a> now`],
     ["a link's word that is bold in part, left as it was", `by ${A}‹Qu<em id="x">ay›</em></a> now`, ["Q", "Quay"], `by ${A}Qu<em id="x">ay</em></a> now`],
     ["a link's word that is bold in part, put right", `by ${A}‹Qu<em>ay›</em></a> now`, ["Quais"], `by ${A}Qu<em>ais</em></a> now`],
+    ["a link's word that is bold in part, that part made another", `by ${A}‹Qu<em>ay›</em></a> now`, ["Quod"], `by ${A}Qu<em>od</em></a> now`],
     ["a bold word just before a link, put right", `by <strong>‹Quay›</strong>[[Tar]] now`, ["Quai"], "by <strong>Quai</strong>[[Tar]] now"],
     ["a bold word just after a link, made another", `by [[Tar]]<strong>‹Quay›</strong> now`, ["z", "zed"], "by [[Tar]]<strong>zed</strong> now"],
     ["a word half in a link, left as it was", `by ‹old${A}Quay› wall</a> now`, ["oldQuay"], `by old${A}Quay wall</a> now`],
@@ -125,6 +126,109 @@ describe("text composed at a link's end after a Backspace", () => {
       expect(editor.getDoc()).toBe(`<p>${gives}</p>`);
       expect(shown(editor)).toBe(`by Qua${texts.at(-1)} now`);
       expect(drawn.filter((words) => /\[\[|&amp;/.test(words))).toEqual([]);
+    });
+  }
+});
+
+describe("what happens while text beside a link is composed, or before it is settled", () => {
+  /** A line with the words picked in ‹ › composed over; what comes next is before it is settled. */
+  const start = (line: string, texts: string[], meanwhile?: (editor: Editor, step: number) => void) => {
+    const marked = `<p>${line}</p>`;
+    const editor = mount(marked.replace(/[‹›]/g, ""));
+    const done = composeThrough(editor, texts, [marked.indexOf("‹"), marked.indexOf("›") - 1], (step) => meanwhile?.(editor, step));
+    return { editor, done };
+  };
+  const PART = `${A}‹Qu<em>ay›</em></a>`;
+  const LONGER = [`by ${A}‹Quay›</a> now`, ["Quay", "Quays"]] as const;
+
+  it("the caret is after letters that came to stand behind the link, and typing goes on there", async () => {
+    const { editor, done } = start(LONGER[0], [...LONGER[1]]);
+    await done;
+    type(editor, "ide");
+    expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a>side now</p>`);
+  });
+
+  it("a next word begun at once leaves the first settled as it would have been", async () => {
+    const { editor, done } = start(LONGER[0], [...LONGER[1]]);
+    await Promise.all([done, composeThrough(editor, [" ", " on"])]);
+    expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a>s on now</p>`);
+  });
+
+  it("a key at once finds it settled", async () => {
+    const { editor, done } = start(`by ${PART} now`, ["Quai"]);
+    press(editor, "Backspace");
+    await done;
+    expect(editor.getDoc()).toBe(`<p>by ${A}Qu<em>a</em></a> now</p>`);
+  });
+
+  it("a bold word is drawn bold all along", async () => {
+    const bold: (string | null | undefined)[] = [];
+    const { done } = start(`by ${A}old <strong>‹Quay›</strong></a> now`, ["z", "zed"], ({ view }) => {
+      bold.push(view.contentDOM.querySelector(".hne-strong")?.textContent);
+    });
+    await done;
+    expect(bold).toEqual(["z", "zed"]);
+  });
+
+  it("a press at once finds it settled, and lets the caret go", async () => {
+    const editor = mount(`<p>by ${A}Quay</a> now</p>`);
+    select(editor, `<p>by ${A}Quay`.length);
+    press(editor, "Backspace");
+    const done = composeThrough(editor, ["n"]);
+    editor.view.contentDOM.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    // where the caret stood, which cannot be told from a press with no layout
+    select(editor, `<p>by ${A}Quan`.length);
+    await done;
+    type(editor, "x");
+    expect(editor.getDoc()).toBe(`<p>by ${A}Quan</a>x now</p>`);
+  });
+
+  for (const [where, was, becomes] of [["before", "First", "The first"], ["after", "last", "the last one"]] as const) {
+    it(`a change made elsewhere ${where} it is taken in, and it is still settled`, async () => {
+      const { editor, done } = start(`First by ${PART} now, last`, ["Q", "Quai"], (now, step) => {
+        if (!step) now.update(now.getDoc().replace(was, becomes));
+      });
+      await done;
+      expect(editor.getDoc()).toBe(`<p>First by ${A}Qu<em>ai</em></a> now, last</p>`.replace(was, becomes));
+    });
+  }
+
+  it("a change made elsewhere that takes the word out has the last word", async () => {
+    const { editor, done } = start(`by ${PART} now`, ["Quai"], (now) => now.update("<p>by now</p>"));
+    await done;
+    expect(editor.getDoc()).toBe("<p>by now</p>");
+  });
+
+  it("formats switched on for the next text are put round what is composed", async () => {
+    const editor = mount(`<p>by ${A}Quay</a> now</p>`);
+    select(editor, `<p>by ${A}Quay</a>`.length);
+    editor.run("bold");
+    await composeThrough(editor, ["n", "ni"]);
+    expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a><strong>ni</strong> now</p>`);
+  });
+
+  it("a note that is locked stays as it is", () => {
+    const note = `<p>by ${A}Quay</a> now</p>`;
+    for (const readOnly of [true, false]) {
+      const editor = mount(note, { readOnly });
+      void composeThrough(editor, [], [note.indexOf("Quay"), note.indexOf("</a>")]);
+      // an open one has made room for the text by now
+      expect(editor.getDoc() === note).toBe(readOnly);
+    }
+  });
+
+  // the browser may tell of its first letter on either side of a tag that is not seen
+  for (const [side, at] of [["outside", `<p>by ${A}Quay</a>`.length], ["inside", `<p>by ${A}Quay`.length]] as const) {
+    it(`a first sign told of ${side} the link's end goes on as plain text where it belongs`, async () => {
+      const editor = mount(`<p>by ${A}Quay</a> now</p>`);
+      const { view } = editor;
+      select(editor, `<p>by ${A}Quay</a>`.length);
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      view.dispatch({ changes: { from: at, insert: "&" }, selection: { anchor: at }, userEvent: "input.type.compose.start" });
+      expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a>& now</p>`);
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "&" }));
+      await new Promise((resolve) => { setTimeout(resolve, 1); });
+      expect(editor.getDoc()).toBe(`<p>by ${A}Quay</a>&amp; now</p>`);
     });
   }
 });
@@ -204,15 +308,18 @@ function keepsFormats(after: Seen[], { i, j, steps, now }: Try): boolean {
 }
 
 async function perform(editor: Editor, before: Seen[], { i, j, steps, chosen, erased, now }: Try): Promise<void> {
+  // whole at every step, and nothing round it moved
+  const whole = (step: number) => expect(shown(editor), `${steps} at ${i} to ${j}, step ${step}`)
+    .toBe(text(now.slice(0, i)) + steps[step] + text(now.slice(j)));
   if (i === j) {
     const at = erased ? i + 1 : i;
     select(editor, at ? before[at - 1]!.to : before[0]!.from);
     if (erased) press(editor, "Backspace");
-    return composeThrough(editor, steps);
+    return composeThrough(editor, steps, undefined, whole);
   }
   const over = [now[i]!.from, now[j - 1]!.to] as const;
   if (chosen) select(editor, ...over);
-  return composeThrough(editor, steps, chosen ? undefined : over);
+  return composeThrough(editor, steps, chosen ? undefined : over, whole);
 }
 
 /** Which kinds of try this was. */
