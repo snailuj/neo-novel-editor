@@ -23,10 +23,10 @@ function page(url = 'http://127.0.0.1:9') {
 
 test('a text export is downloaded under the book\'s name with the format as its ending', async () => {
   const { calls, saved } = page();
-  assert.equal(await calls.exportSave({ format: 'md', defaultName: 'Tide', content: '# Tide — é' }), 'Tide.md');
+  assert.equal(await calls.exportSave({ format: 'md', defaultName: 'Tide', content: '# Tide ü é' }), 'Tide.md');
   assert.equal(await calls.exportSave({ format: 'jpg', defaultName: 'Tide-cover', content: Buffer.from([255, 216, 7, 0, 9]).toString('base64'), base64: true }), 'Tide-cover.jpg');
   assert.deepEqual(saved.map((f) => f.name), ['Tide.md', 'Tide-cover.jpg']);
-  assert.equal(await saved[0].blob.text(), '# Tide — é');
+  assert.equal(await saved[0].blob.text(), '# Tide ü é');
   assert.deepEqual([...new Uint8Array(await saved[1].blob.arrayBuffer())], [255, 216, 7, 0, 9]);
 });
 
