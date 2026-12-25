@@ -622,7 +622,8 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     editing.shown();
     notes.shown();
     typed.shown();
-    stopComposing();
+    // the same page drawn again leaves what the writer is typing about it in its box
+    if (!samePage) stopComposing();
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
       alert.textContent = '';

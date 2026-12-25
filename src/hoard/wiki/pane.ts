@@ -323,8 +323,9 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     // a page opened from the tree leaves the focus on its row, and a writer gone back to the
     // book while the page was read stays there; a link drawn over falls to the body
     const here = document.activeElement;
-    // and one typing in a note's editor, which the page shown again leaves open, stays there
-    if (!here || here === document.body || (root.contains(here) && !tree.element.contains(here) && !here.closest('.hoard-note-editor'))) title.focus();
+    // and one typing in a note's editor or in a comment's box, which the page shown again
+    // leaves open, stays there
+    if (!here || here === document.body || (root.contains(here) && !tree.element.contains(here) && !here.closest('.hoard-note-editor, textarea'))) title.focus();
   };
 
   // Shows the trail's current page, once it has read; a later request wins.
