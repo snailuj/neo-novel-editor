@@ -22,31 +22,50 @@ export function type(editor: HtmlEditor, text: string): void {
   }
 }
 
-/** What the browser does as an input method rewrites its text: each time, only what differs changes. */
-export function composeThrough(editor: HtmlEditor, texts: readonly string[]): void {
+/** What the browser is told to compose over by a phone keyboard: its own selection, not the editor's. */
+function pick(editor: HtmlEditor, [from, to]: readonly [number, number]): void {
+  const a = editor.view.domAtPos(from);
+  const b = editor.view.domAtPos(to);
+  document.getSelection()!.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+}
+
+/**
+ * What the browser does as an input method rewrites its text: each time, only what differs
+ * changes. The text goes over the selection, or over the word at `over`.
+ */
+export async function composeThrough(editor: HtmlEditor, texts: readonly string[], over?: readonly [number, number]): Promise<void> {
   const { view } = editor;
+  const start = view.state;
+  if (over) pick(editor, over);
   view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
-  let { from, to } = view.state.selection.main;
-  let was = "";
+  const moved = !view.state.doc.eq(start.doc) || !view.state.selection.eq(start.selection);
+  let [from, to] = over && !moved ? over : [view.state.selection.main.from, view.state.selection.main.to];
+  let was = view.state.sliceDoc(from, to);
   texts.forEach((text, step) => {
     const most = Math.min(was.length, text.length);
     let same = 0;
     while (same < most && was[same] === text[same]) same++;
     let tail = 0;
     while (tail < most - same && was.at(-1 - tail) === text.at(-1 - tail)) tail++;
-    view.dispatch({
-      changes: { from: from + same, to: to - tail, insert: text.slice(same, text.length - tail) },
-      // Chrome leaves the caret before the first text it puts in
-      selection: { anchor: step ? from + text.length : from },
-      userEvent: `input.type.compose${step ? "" : ".start"}`,
-    });
+    if (was !== text) {
+      view.dispatch({
+        changes: { from: from + same, to: to - tail, insert: text.slice(same, text.length - tail) },
+        // Chrome leaves the caret before the first text it puts in
+        selection: { anchor: step ? from + text.length : from },
+        userEvent: `input.type.compose${step ? "" : ".start"}`,
+      });
+    }
+    if (was === text) view.dispatch({ selection: { anchor: from + text.length }, userEvent: "select" });
     // the editor may have put it on the other side of a link's end
     const { head } = view.state.selection.main;
     from = view.state.sliceDoc(head - text.length, head) === text ? head - text.length : head;
     to = from + text.length;
     was = text;
   });
+  if (view.state.selection.main.head !== to) view.dispatch({ selection: { anchor: to }, userEvent: "select" });
   view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: was }));
+  // what it means for a link is settled a moment later
+  await new Promise((resolve) => { setTimeout(resolve, 1); });
 }
 
 export const select = (editor: HtmlEditor, anchor: number, head = anchor): void => editor.view.dispatch({ selection: { anchor, head } });

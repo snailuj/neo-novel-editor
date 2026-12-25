@@ -5,14 +5,14 @@
 import { EditorSelection, EditorState, Prec, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
-import { composition } from './compose.ts';
+import { composition, unsettled } from './compose.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
-import { composed, composing, goesOn, held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
+import { held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
 import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
-import { modelField, pending, revealed, trusted } from './state.ts';
+import { composed, composing, goesOn, modelField, pending, revealed, trusted } from './state.ts';
 import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
 /** True when a range removes only markup, so the eye would see nothing go. */
@@ -39,7 +39,18 @@ function typedText(model: Model, from: number, to: number, text: string, tr: Tra
   return insertText(model, from, to, text, wrap);
 }
 
+/** A change to text being composed beside a link, made just where it stands. */
+function letBe(model: Model, from: number, to: number, text: string, tr: Transaction): Edit | null {
+  const was = tr.startState.field(composed);
+  if (!was?.settles || !composing(tr) || text.includes("\n")) return null;
+  if (goesOn(was, tr, from, to)) return unsettled(from, to, text);
+  // The browser may tell of its first letter on the other side of a hidden tag.
+  return from === to && sameSpot(model, from, was.to) ? unsettled(was.to, was.to, text) : null;
+}
+
 function route(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null = null): Edit {
+  const kept = letBe(model, from, to, text, tr);
+  if (kept) return kept;
   if (text === "") {
     // A delete that would only eat hidden markup means what Backspace means.
     if (onlyMarkup(model, from, to)) return tr.isUserEvent("delete.forward") ? deleteForward(model, from) : backspace(model, to);
@@ -150,8 +161,8 @@ function keepOutside(tr: Transaction): TransactionSpec | readonly TransactionSpe
 export const editFilter: Extension = [
   held,
   composed,
-  holdEvents,
   composition,
+  holdEvents,
   EditorState.transactionFilter.of(filter),
   // Filters run from the last to the first, so this one sees the edit the one above made.
   Prec.highest(EditorState.transactionFilter.of(keepOutside)),

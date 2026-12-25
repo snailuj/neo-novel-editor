@@ -78,7 +78,7 @@ function allowed(before: Seen[], i: number, j: number, text: string, typed: bool
 /** Texts on the way to `text`, none of them all letters. */
 const towards = (text: string): string[] => ["'", "' ", `" ${text}`, `"${text}`, text];
 
-const WAYS: [string, boolean, (editor: Editor, text: string) => void][] = [
+const WAYS: [string, boolean, (editor: Editor, text: string) => void | Promise<void>][] = [
   ["typed", true, type],
   ["pasted", false, (editor, text) => paste(editor, { text })],
   ["composed", false, (editor, text) => composeThrough(editor, towards(text))],
@@ -86,7 +86,7 @@ const WAYS: [string, boolean, (editor: Editor, text: string) => void][] = [
 
 describe("text put over a selection lands whole on one side of each link it only touches", () => {
   for (const [way, typed, put] of WAYS) {
-    it(way, () => {
+    it(way, async () => {
       const rng = random(way.length);
       const before = seen(START);
       const met = { after: 0, before: 0, words: 0, within: 0 };
@@ -100,7 +100,7 @@ describe("text put over a selection lands whole on one side of each link it only
         const b = rng.pick([before[j - 1]!.to, before[j]?.from ?? before[j - 1]!.to]);
         const text = rng.pick(RUNS);
         select(editor, ...(rng.int(2) ? [a, b] : [b, a]) as [number, number]);
-        put(editor, text);
+        await put(editor, text);
         const at = `${START.slice(0, a)}<<${START.slice(a, b)}>>${START.slice(b)} + ${text}`;
         const found = written(seen(editor.getDoc()));
         expect(allowed(before, i, j, text, typed), `${at}\ngave ${editor.getDoc()}`).toContain(found);

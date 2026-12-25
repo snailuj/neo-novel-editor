@@ -337,28 +337,28 @@ describe("composed text is never split, and lands whole on the side it started o
   for (const [kind, open, close] of kinds) {
     for (const texts of INTERIM) {
       const text = texts.at(-1)!;
-      const at = (words: string, ready?: (editor: ReturnType<typeof mount>) => void) => {
+      const at = async (words: string, ready?: (editor: ReturnType<typeof mount>) => void) => {
         const editor = mount(note(`by ${open}road${close} home`));
         select(editor, `<p>by ${open}${words}`.length);
         ready?.(editor);
-        composeThrough(editor, texts);
-        return editor;
+        await composeThrough(editor, texts);
+        return editor.getDoc();
       };
-      it(`${JSON.stringify(text)} at ${kind}`, () => {
-        expect(at("road").getDoc()).toBe(note(`by ${open}road${close}${text} home`));
-        expect(at("").getDoc()).toBe(note(`by ${text}${open}road${close} home`));
-        expect(at("ro").getDoc()).toBe(note(`by ${open}ro${text}ad${close} home`));
-        expect(at("road", (e) => press(e, "Backspace")).getDoc()).toBe(note(`by ${open}roa${text}${close} home`));
-        expect(at("roa", (e) => press(e, "Delete")).getDoc()).toBe(note(`by ${open}roa${text}${close} home`));
+      it(`${JSON.stringify(text)} at ${kind}`, async () => {
+        expect(await at("road")).toBe(note(`by ${open}road${close}${text} home`));
+        expect(await at("")).toBe(note(`by ${text}${open}road${close} home`));
+        expect(await at("ro")).toBe(note(`by ${open}ro${text}ad${close} home`));
+        expect(await at("road", (e) => press(e, "Backspace"))).toBe(note(`by ${open}roa${text}${close} home`));
+        expect(await at("roa", (e) => press(e, "Delete"))).toBe(note(`by ${open}roa${text}${close} home`));
       });
     }
   }
 
-  it("and what is typed next follows the rule for typing", () => {
+  it("and what is typed next follows the rule for typing", async () => {
     const editor = mount(ROAD);
     caretAfter(editor, `by ${LINK}road`);
     press(editor, "Backspace");
-    composeThrough(editor, ["\u00b4", "\u00e9"]);
+    await composeThrough(editor, ["\u00b4", "\u00e9"]);
     for (const key of "s x") {
       press(editor, key);
       type(editor, key);
@@ -370,12 +370,12 @@ describe("composed text is never split, and lands whole on the side it started o
     const editor = mount(ROAD);
     caretAfter(editor, `by ${LINK}road`);
     press(editor, "Backspace");
-    composeThrough(editor, ["\u00b4", "\u00e9"]);
+    await composeThrough(editor, ["\u00b4", "\u00e9"]);
     // CodeMirror takes jsdom for Safari, where it passes over a key this soon after
     await new Promise((resolve) => { setTimeout(resolve, 150); });
     press(editor, "ArrowLeft");
     press(editor, "ArrowRight");
-    composeThrough(editor, ["n", "ni", "\u4f60"]);
+    await composeThrough(editor, ["n", "ni", "\u4f60"]);
     expect(editor.getDoc()).toBe(note(`by ${LINK}roa\u00e9</a>\u4f60 home`));
   });
 });
