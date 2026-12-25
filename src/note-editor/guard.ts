@@ -39,7 +39,7 @@ interface TakenOut {
  */
 type Typed = ReadonlyMap<number, number | TakenOut>;
 
-/** Names the cell of an edit in the history, which knows it only by a place that moves with the text. */
+/** Names the cell of an edit in the history, which knows it only by a place that moves with the text. Between which of its cells a row or column goes is a name below zero (standsOn). */
 const cellNamed = StateEffect.define<number>();
 /** Names the cells an edit took out. Undoing that one edit brings them back, and nothing else does, however like them another row may be. */
 const tookOut = StateEffect.define<readonly number[]>();
@@ -81,7 +81,7 @@ const typedCells = StateField.define<Typed>({
     if (!tr.docChanged) return typed;
     const next = new Map(moveOn(typed, tr));
     const named = namesOf(next);
-    for (const start of new Set(leaves(tr))) if (!named.has(start)) next.set(names++, start);
+    for (const start of new Set(leaves(tr))) if (start >= 0 && !named.has(start)) next.set(names++, start);
     return next;
   },
 });
@@ -89,11 +89,14 @@ const typedCells = StateField.define<Typed>({
 /** The name of each cell that has one, by where it starts. */
 const namesOf = (typed: Typed): Map<number | TakenOut, number> => new Map([...typed].map(([name, at]) => [at, name]));
 
-/** Where the cells start that a row or column written in some stretches of a note stands on, or a whole table's. */
+/** Where the cells start that a row or column written in some stretches of a note stands on, and behind how many of them each stretch is, as a number below zero. */
 function standsOn(model: Model, parts: readonly Range[]): number[] {
   const table = model.blocks.find((b) => b.tag === "table" && b.from <= parts[0]!.from && parts.at(-1)!.to <= b.to);
   const grid = table && readGrid(model.source.slice(table.from, table.to));
-  return grid ? footing(grid, parts.map(({ from, to }) => ({ from: from - table.from, to: to - table.from }))).map((c) => table.from + c.from) : [];
+  if (!grid) return [];
+  const own = parts.map(({ from, to }) => ({ from: from - table.from, to: to - table.from }));
+  const cells = footing(grid, own);
+  return [...cells.map((c) => table.from + c.from), ...new Set(own.map((part) => ~cells.filter((c) => c.start < part.from).length))];
 }
 
 /** Where the cells start, in the note an edit leaves, that undoing it would stand on. */
@@ -112,7 +115,7 @@ function leaves(tr: Transaction): number[] {
 function known(tr: Transaction, starts: readonly number[]): boolean {
   if (!goesBack(tr)) return true;
   const typed = tr.startState.field(typedCells, false);
-  const places = [...new Set(effectsOf(tr, cellNamed).map((name) => typed?.get(name)))];
+  const places = [...new Set(effectsOf(tr, cellNamed).map((name) => (name < 0 ? name : typed?.get(name))))];
   return places.length === starts.length && places.every((at, i) => at === starts[i]);
 }
 
@@ -155,7 +158,7 @@ function toUndo(tr: Transaction): StateEffect<unknown>[] {
 
 function stoodOn(tr: Transaction, named: ReturnType<typeof namesOf>): StateEffect<unknown>[] {
   const starts = leaves(tr);
-  if (effectsOf(tr, reshape).length) return [reshape.of(""), ...starts.map((at) => cellNamed.of(named.get(at)!))];
+  if (effectsOf(tr, reshape).length) return [reshape.of(""), ...starts.map((at) => cellNamed.of(named.get(at) ?? at))];
   const [start] = starts;
   if (start === undefined) return [];
   const found = cellBefore(tr, start);

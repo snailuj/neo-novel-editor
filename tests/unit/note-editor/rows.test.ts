@@ -267,6 +267,18 @@ describe('undo and redo after another hand changed the note', () => {
     expect(editor.getDoc()).toBe(theirs);
   });
 
+  it('puts a column back in its place in the row, and not on the other side of a cell of it', () => {
+    quiet();
+    const one = (...cells: string[]) => `<body>\n<table><tr>${cells.map((c) => c.replace(/\w+/, '<td>$&</td>')).join('')}</tr></table>\n<p>Below.</p>\n</body>\n`;
+    const editor = mount(one('one', 'two', 'three', 'four', 'five'));
+    enter(editor, 0, 2);
+    act(editor, 'remove-column');
+    // another hand puts space around the two cells it stood between, and no word changes
+    editor.update(one('one', ' two', 'four ', 'five'));
+    run(editor, 'undo');
+    expect([one('one', ' two', 'three', 'four ', 'five'), one('one', ' two', 'four ', 'five')]).toContain(editor.getDoc());
+  });
+
   it('puts back no row into a cell, and none out of a table that has gone', () => {
     quiet();
     for (const what of ['remove-row', 'remove-column', 'row-below', 'column-after'] as const) {

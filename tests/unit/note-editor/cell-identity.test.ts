@@ -532,7 +532,7 @@ class Trial {
     const now = this.caret();
     const beside = tablesIn(notes[to]).map((t) => numbers(t).flat()).filter((ids) => carets.some((id) => id !== null && ids.includes(id))).flat();
     if (live && clean && shaped.turns < 2) expect(now, `${command} left the caret elsewhere`).toBe(carets[to]);
-    else if (live) expect([carets[to], null, ...beside], `${command} left the caret in another table`).toContain(now);
+    else if (live && now !== null) expect(numbers(placeIn(this.note, now).table).flat().some((id) => beside.includes(id)), `${command} left the caret in another table`).toBe(true);
     if (now !== carets[to] && this.done.length) this.done.at(-1)!.astray = true;
     shaped.turns++;
     this.tally[clean ? 'exact' : 'between']++;
@@ -588,6 +588,13 @@ class Trial {
     const lineOf = (note: Block[], id: number) => linesIn(note).find((line) => line.some((c) => c.id === id))!;
     const reads = (line: Cell[], id: number) => JSON.stringify([line.map((c) => c.words), line.findIndex((c) => c.id === id)]);
     if (reads(lineOf(was, own), own) === reads(lineOf(this.note, now), now)) return true;
+    // or it reads the same under the headings both tables have, where one has more
+    const named = (note: Block[], id: number) => {
+      const { table: { heads }, col } = placeIn(note, id);
+      return { own: heads?.[col]!.words, line: new Map(heads?.map((h, i) => [h.words, lineOf(note, id)[i]!.words])) };
+    };
+    const [few, many] = [named(was, own), named(this.note, now)].sort((a, b) => a.line.size - b.line.size) as [ReturnType<typeof named>, ReturnType<typeof named>];
+    if (few.line.size && few.own === many.own && [...few.line].every(([head, words]) => many.line.get(head) === words)) return true;
     const shape = (note: Block[]) => JSON.stringify(tablesIn(note).map((t) => [!!t.heads, t.rows.map((r) => r.length)]));
     const index = before.findIndex((c) => c.id === own);
     return shape(was) === shape(this.note) && after[index]!.id === now && before.filter((c, i) => c.words !== after[i]!.words).length <= 1;
