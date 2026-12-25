@@ -1,12 +1,14 @@
 // Rule: a sync cycle never leaves the library in a state a client could misread. What it
 // pulls is raised through the tree like any change, its own commits reach the remote, a
-// conflict is aborted before it can put markers on disk, and every outcome is reported
+// conflict never puts markers on disk, and every outcome is reported
 // once and on /v1/state. What follows a conflict the server can settle is in settle.test.ts.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { GitError } from '../../../server/history/runner.ts';
 import { createServer } from '../../../server/http.ts';
 import { commits, git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
@@ -15,6 +17,18 @@ import { clientFor } from './support.ts';
 const lib = (h: { repo: string }, rel: string) => path.join(h.repo, 'library', rel);
 const remoteFiles = (h: { remote: string }) => git(h.remote, 'log', 'main', '--format=', '--name-only').split('\n').filter(Boolean).sort();
 const SYNC = { syncSeconds: 300 };
+/** The sync's next move writes one file, stops, and cannot be undone, until the returned function is called. */
+function stick(h: { repo: string }, l: Awaited<ReturnType<typeof openWithHistory>>, atMove = () => {}): () => void {
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => {
+    if (args[0] === 'checkout-index') return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'the file is locked' }));
+    if (args[0] !== 'merge') return run(cwd, args, options);
+    atMove();
+    writeFileSync(lib(h, 'wiki/shared.html'), 'shared, ot');
+    return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'unable to create file' }));
+  };
+  return () => { l.history.git.run = run; };
+}
 /** The other clone puts a folder where the server is editing a file: a clash the server cannot settle (settle.test.ts has those it can). */
 const FOLDER_IN_THE_WAY = { 'library/wiki/shared.html': null, 'library/wiki/shared.html/inside.html': 'inside' };
 
@@ -53,7 +67,7 @@ test('a path another clone deleted is raised as a delete', async (t) => {
   assert.deepEqual(l.tree.changes(seq, 500).changes, [{ path: 'wiki/shared.html', version: null }]);
 });
 
-test('a conflict that cannot be settled aborts the rebase, leaves no markers on disk, keeps the server\'s own commit, and is logged once however many cycles it repeats', async (t) => {
+test('a conflict that cannot be settled begins no rebase, writes nothing, keeps the server\'s own commit, and is logged once however many cycles it repeats', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   const shared = await l.tree.read('wiki/shared.html');
@@ -251,53 +265,51 @@ test('a rename another clone pushed is raised as the old path gone and the new o
   assert.deepEqual(l.tree.changes(seq, 500).changes, [{ path: 'wiki/shared.html', version: null }, { path: 'places/shared.html', version }]);
 });
 
-test('the pull marker is in the state folder exactly while the server\'s own pull runs, whether the pull succeeds or its rebase is aborted', async (t) => {
+test('the marker is in the state folder exactly while the sync writes the library, whether it moves to the remote\'s commit or to a merge', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
   const marker = l.history.pullMarker;
   assert.equal(path.dirname(marker), path.resolve(h.state));
-  const seen: boolean[] = [];
+  const seen: string[] = [];
   const run = l.history.git.run.bind(l.history.git);
   l.history.git.run = (cwd, args, options) => {
-    if (args[0] === 'pull') seen.push(existsSync(marker));
+    if (['fetch', 'merge', 'push'].includes(args[0])) seen.push(`${args[0]} ${existsSync(marker)}`);
     return run(cwd, args, options);
   };
   pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
   assert.equal((await l.sync.runOnce()).state, 'ok');
-  assert.equal(existsSync(marker), false, 'removed after a clean pull');
+  assert.equal(existsSync(marker), false, 'removed after a fast-forward');
 
   const shared = await l.tree.read('wiki/shared.html');
   await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
   assert.equal((await l.sync.runOnce()).state, 'ok');
-  assert.equal(existsSync(marker), false, 'removed after an aborted rebase');
-  assert.deepEqual(seen, [true, true], 'present while each pull ran');
+  assert.equal(existsSync(marker), false, 'removed after a merge');
+  const cycle = ['fetch false', 'merge true', 'push false'];
+  assert.deepEqual(seen, [...cycle, ...cycle], 'present only while files are written');
 });
 
-test('a rebase whose abort fails holds every library read with 503 rebase_in_progress, keeps the marker, and lets go once a cycle finds it gone', async (t) => {
+test('a move that stops part way and cannot be undone holds every library read with 503 rebase_in_progress, keeps the marker, and lets go once a cycle undoes it', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
-  const shared = await l.tree.read('wiki/shared.html');
-  await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
+  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
-  const run = l.history.git.run.bind(l.history.git);
-  l.history.git.run = (cwd, args, options) => (args[0] === 'rebase' && args[1] === '--abort' ? Promise.reject(new Error('index.lock exists')) : run(cwd, args, options));
+  const free = stick(h, l);
 
   const stuck = await l.sync.runOnce();
   assert.equal(stuck.state, 'rebase_in_progress');
-  assert.match(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), /^<<<<<<< /m, 'the baseline: markers are on disk');
-  assert.ok(l.lines.some((x) => x.level === 'error' && /rebase/.test(x.msg) && /abort/.test(x.msg)), 'an error names the stuck rebase');
-  assert.ok(existsSync(l.history.pullMarker), 'the marker stays, so a restart aborts the rebase');
+  assert.equal(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), 'shared, ot', 'the baseline: a half-written file is on disk');
+  assert.ok(l.lines.some((x) => x.level === 'error' && x.msg.startsWith('sync.stuck')), 'an error says so');
+  assert.ok(existsSync(l.history.pullMarker), 'the marker stays, so a restart undoes it too');
   await refused(l.tree.read('wiki/shared.html'), 'rebase_in_progress', 503);
   await refused(l.tree.read('wiki/other.html'), 'rebase_in_progress', 503);
   assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'a cycle that still finds it keeps the hold');
   await refused(l.tree.read('wiki/shared.html'), 'rebase_in_progress', 503);
 
-  l.history.git.run = run;
-  git(h.repo, 'rebase', '--abort');
-  assert.equal((await l.sync.runOnce()).state, 'ok', 'the next cycle pulls again, and this time aborts and settles');
+  free();
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the next cycle undoes it, and this time merges');
   assert.equal(existsSync(l.history.pullMarker), false);
-  assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), 'shared, server edit');
+  assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), 'shared, other edit');
 });
 
 test('a tracked library file the history ignores stops the pull with its own error that says to untrack it, and the sync goes on once it is', async (t) => {
@@ -322,30 +334,24 @@ test('a tracked library file the history ignores stops the pull with its own err
   assert.equal(readFileSync(lib(h, 'wiki/old.bak'), 'utf8'), 'v2', 'the file itself is left alone');
 });
 
-test('while a stuck rebase holds the library, put, delete and move answer 503 rebase_in_progress, even one queued behind the cycle, and change neither disk nor index; once it is gone they are accepted', async (t) => {
+test('while a sync that could not be undone holds the library, put, delete and move answer 503 rebase_in_progress, even one queued behind the cycle, and change neither disk nor index; once it is undone they are accepted', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
-  const shared = await l.tree.read('wiki/shared.html');
-  const { version } = await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
+  const { version } = await l.tree.read('wiki/shared.html');
   pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
-  const run = l.history.git.run.bind(l.history.git);
-  // A write that arrives while the cycle holds the tree waits in the queue, then meets the stuck rebase.
+  // A write that arrives while the cycle holds the tree waits in the queue, then meets the hold.
   // It is started in the test's own context, as a device's request would be: one started from inside
   // the hold is the holder's own write and runs at once.
   const outside = AsyncLocalStorage.snapshot();
   let queued: Promise<unknown> | null = null;
-  l.history.git.run = (cwd, args, options) => {
-    if (args[0] === 'pull') queued = outside(() => l.tree.put('wiki/queued.html', Buffer.from('queued'), NEW));
-    if (args[0] === 'rebase' && args[1] === '--abort') return Promise.reject(new Error('index.lock exists'));
-    return run(cwd, args, options);
-  };
+  const free = stick(h, l, () => { queued = outside(() => l.tree.put('wiki/queued.html', Buffer.from('queued'), NEW)); });
   const seq = (await l.tree.state()).seq;
 
   const stuck = await l.sync.runOnce();
   assert.equal(stuck.state, 'rebase_in_progress');
   assert.match(stuck.message, /library reads and writes are refused/, 'the message names both holds');
   const onDisk = readFileSync(lib(h, 'wiki/shared.html'), 'utf8');
-  assert.match(onDisk, /^<<<<<<< /m, 'the baseline: markers are on disk');
+  assert.equal(onDisk, 'shared, ot', 'the baseline: a half-written file is on disk');
   assert.ok(queued, 'the baseline: a put was queued while the cycle held the tree');
   await refused(queued!, 'rebase_in_progress', 503);
   await refused(l.tree.put('wiki/new.html', Buffer.from('new'), NEW), 'rebase_in_progress', 503);
@@ -368,10 +374,9 @@ test('while a stuck rebase holds the library, put, delete and move answer 503 re
   assert.equal((await l.tree.state()).seq, seq);
   assert.deepEqual(l.tree.changes(seq, 500).changes, [], 'the index is unchanged');
 
-  l.history.git.run = run;
-  git(h.repo, 'rebase', '--abort');
+  free();
   assert.equal((await l.sync.runOnce()).state, 'ok');
-  const moved = await l.tree.move('wiki/shared.html', 'wiki/moved.html', version);
+  const moved = await l.tree.move('wiki/shared.html', 'wiki/moved.html', l.tree.version('wiki/shared.html')!);
   await l.tree.remove('wiki/moved.html', moved.version);
   const put = await client.put('wiki/new.html', 'new', { 'If-None-Match': '*' });
   assert.equal(put.status, 200, JSON.stringify(put.json));
@@ -416,15 +421,12 @@ test('a pull blocked by changed tracked files names each in its own bucket: an i
   assert.equal(git(h.repo, 'status', '--porcelain'), status, 'nothing was staged, committed or reverted');
 });
 
-test('while a stuck rebase holds the library, a rebase check that fails keeps the hold and is logged, and only a check that finds no rebase lifts it', async (t) => {
+test('while a person\'s stopped rebase holds the library, a rebase check that fails keeps the hold and is logged, and only a check that finds no rebase lifts it', async (t) => {
   const h = syncHoard(t);
   const l = await openWithHistory(t, h, SYNC);
-  const shared = await l.tree.read('wiki/shared.html');
-  await l.tree.put('wiki/shared.html', Buffer.from('shared, server edit'), { ifMatch: shared.version, device: 'tablet' });
-  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
+  mkdirSync(path.join(h.repo, '.git', 'rebase-merge'));
+  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'the baseline: a person\'s rebase is stopped');
   const run = l.history.git.run.bind(l.history.git);
-  l.history.git.run = (cwd, args, options) => (args[0] === 'rebase' && args[1] === '--abort' ? Promise.reject(new Error('index.lock exists')) : run(cwd, args, options));
-  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'the baseline: the rebase is stuck');
 
   l.history.git.run = (cwd, args, options) => (args[0] === 'rev-parse' && args[1] === '--git-path' ? Promise.reject(new Error('rev-parse timed out')) : run(cwd, args, options));
   assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'a failed check keeps the hold');
@@ -433,8 +435,81 @@ test('while a stuck rebase holds the library, a rebase check that fails keeps th
   assert.equal(existsSync(lib(h, 'wiki/new.html')), false);
 
   l.history.git.run = run;
-  git(h.repo, 'rebase', '--abort');
+  rmSync(path.join(h.repo, '.git', 'rebase-merge'), { recursive: true });
   assert.equal((await l.sync.runOnce()).state, 'ok', 'a clean check lifts the hold');
   await l.tree.put('wiki/new.html', Buffer.from('new'), NEW);
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
+
+/** Puts a `git` on the PATH that gives another version and is this machine's git for the rest. */
+function gitSays(t: TestContext, root: string, version: string): void {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = path.join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = version ] && echo "git version ${version}" && exit; done\nexec "${real}" "$@"\n`);
+  chmodSync(path.join(bin, 'git'), 0o755);
+  const was = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${was}`;
+  t.after(() => { process.env.PATH = was; });
+}
+
+for (const [version, enough] of [['2.42.9', false], ['1.99.0', false], ['of my own', false], ['2.43.0.windows.1', true], ['3.0.1', true]] as const) {
+  test(`git ${version} is ${enough ? 'new enough: the sync runs' : 'too old for the sync: the state is error, naming it and the one needed, and the library still serves and commits'}`, async (t) => {
+    const h = syncHoard(t);
+    gitSays(t, h.root, version);
+    const l = await openWithHistory(t, h, SYNC);
+    pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
+    const status = await l.sync.runOnce();
+    assert.equal(existsSync(lib(h, 'wiki/theirs.html')), enough);
+    assert.equal(status.state, enough ? 'ok' : 'error');
+    if (enough) return;
+    assert.ok(status.message.includes(version) && status.message.includes('2.43'), status.message);
+    assert.equal(l.lines.filter((x) => x.msg === 'sync.git_too_old').length, 1);
+    await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+    await l.time.advance(300_000);
+    await l.history.drained();
+    assert.equal((await l.tree.read('wiki/mine.html')).bytes.toString(), 'mine');
+    assert.deepEqual(commits(h.repo)[0].files, ['library/wiki/mine.html']);
+    assert.equal(git(h.remote, 'log', '-1', '--format=%s', 'main').trim(), 'from another clone', 'nothing is pushed');
+  });
+}
+
+test('a remote with no such branch yet has nothing to bring in, and the push creates it', async (t) => {
+  const h = syncHoard(t);
+  git(h.repo, 'checkout', '-q', '-b', 'tablet');
+  const l = await openWithHistory(t, h, SYNC);
+  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+  assert.throws(() => git(h.remote, 'rev-parse', '--verify', '-q', 'tablet'), 'the baseline: no such branch');
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'ok', status.message);
+  assert.equal(git(h.remote, 'rev-parse', 'tablet'), git(h.repo, 'rev-parse', 'HEAD'));
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+});
+
+// A force-push that takes back a commit the server already has. The server cannot tell it from
+// one it is ahead of, so what it holds goes out again: no words are lost, and none are withdrawn.
+for (const [how, state] of [['withdrawn', 'ok'], ['withdrawn and written on', 'ok'], ['begun afresh', 'conflict']] as const) {
+  test(`a remote whose last commit was ${how} by a force-push gives the state ${state}, and the server keeps every page it had`, async (t) => {
+    const h = syncHoard(t);
+    const l = await openWithHistory(t, h, SYNC);
+    pushFrom(h.other, { 'library/wiki/withdrawn.html': 'withdrawn' });
+    assert.equal((await l.sync.runOnce()).state, 'ok');
+    await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
+    if (how === 'begun afresh') git(h.other, 'checkout', '-q', '--orphan', 'afresh');
+    else git(h.other, 'reset', '-q', '--hard', 'HEAD~1');
+    if (how !== 'withdrawn') {
+      writeFileSync(path.join(h.other, 'library/wiki/theirs.html'), 'theirs');
+      git(h.other, 'add', '-A');
+      git(h.other, 'commit', '-q', '-m', 'instead');
+    }
+    git(h.other, 'push', '-q', '--force', 'origin', 'HEAD:main');
+    const theirs = git(h.remote, 'rev-parse', 'main');
+
+    const status = await l.sync.runOnce();
+    assert.equal(status.state, state, status.message);
+    for (const [page, text] of [['withdrawn', 'withdrawn'], ['mine', 'mine']]) assert.equal((await l.tree.read(`wiki/${page}.html`)).bytes.toString(), text);
+    assert.equal(existsSync(lib(h, 'wiki/theirs.html')), how === 'withdrawn and written on');
+    assert.equal(git(h.remote, 'rev-parse', 'main'), state === 'ok' ? git(h.repo, 'rev-parse', 'HEAD') : theirs);
+    assert.equal(git(h.repo, 'status', '--porcelain'), '');
+  });
+}

@@ -1,7 +1,5 @@
-// Settles a pull whose rebase conflicted, with a merge made in git's object store, so no
-// conflict marker is ever on disk. The work tree is only touched by the last step, a
-// fast-forward to a commit that is already whole. That step can stop part way like any
-// checkout; the caller makes it, and undoes it if it does (recovery.ts).
+// Merges the remote's commit with the server's in git's object store, so no file is touched
+// and no conflict marker is ever on disk. The caller moves the clone to the merge (sync.ts).
 //
 // In the clashing lines the server's version wins, as it does between two devices, and the
 // rest of what the other machine changed is taken. Its whole version of each clashing file
@@ -9,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { Identity } from './history/commit.ts';
+import { identityEnv, type Identity } from './history/commit.ts';
 import { blobPath, libraryNames, type LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import { checkPath } from './paths.ts';
@@ -22,13 +20,12 @@ export interface SettleOptions {
   /** The server's state folder, for the scratch index the merged tree is put together in. */
   state: string;
   timeoutMs: number;
-  /** Moves HEAD, index and work tree to a commit whose first parent is HEAD, or throws. */
-  forward(commit: string): Promise<void>;
+  /** The two commits to merge; neither holds the other. */
+  server: string; remote: string;
 }
 
 export interface Settled {
-  /** HEAD before, the remote's commit, and the merge of the two (or HEAD again when it held the remote's already). */
-  server: string; remote: string; commit: string;
+  commit: string;
   /** Library paths that clashed, and the copies of the remote's versions. */
   paths: string[]; copies: string[];
 }
@@ -105,7 +102,7 @@ export function copyPath(library: string, rel: string, remote: string): string {
   const type = ext.length <= 10 ? ext : '';
   const short = (start: string) => `Conflicts/${start}${start && ' '}${hash} ${from}${type}`;
   const cut = short(startThatFits(name, (start) => usable(library, short(start))));
-  if (!usable(library, cut)) throw new Error(`${rel} gives no name a disk would take`);
+  if (!usable(library, cut)) throw new Unsettled(`${rel} gives no name a disk would take`, [rel]);
   return cut;
 }
 
@@ -125,20 +122,16 @@ function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
 
 const bothChanged = (clash: Clash): clash is Required<Clash> => clash.ours !== undefined && clash.theirs !== undefined;
 
-/** Merges the commit the last fetch brought into HEAD, and moves HEAD, index and work tree to the result. Call it inside the tree's hold. */
-export async function settle({ git, repo, author, state, timeoutMs, forward }: SettleOptions): Promise<Settled> {
+/** Makes the commit that merges `remote` into `server`, which must be HEAD, and moves nothing. */
+export async function settle({ git, repo, author, state, timeoutMs, server, remote }: SettleOptions): Promise<Settled> {
   const run = async (args: string[], env: Record<string, string> = {}) => (await git.run(repo.top, args, { timeoutMs, env })).stdout;
-  const [server, remote] = (await run(['rev-parse', 'HEAD^{commit}', 'FETCH_HEAD^{commit}'])).trim().split('\n');
-  // A merge finished by hand holds the remote's commits already, so it only has to be pushed.
-  if ((await run(['rev-list', '-n1', remote, `^${server}`])).trim() === '') return { server, remote, commit: server, paths: [], copies: [] };
-
   const merge = async (options: string[]): Promise<Merge> => {
     try {
       // Git would ask whether a note added to a folder the other side renamed should move too; it stays where it was made.
       return parseMerge(await run(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', ...options, server, remote]));
     } catch (err) {
       if (!(err instanceof GitError && err.kind === 'exit')) throw err;
-      // 1 is a merge with clashes. Anything else is no merge: git before 2.38 has no --write-tree, and before 2.43 no -X.
+      // 1 is a merge with clashes. Anything else is no merge: the two histories share no commit, for one.
       if (err.exitCode !== 1) throw new Unsettled(err.message);
       return parseMerge(err.stdout);
     }
@@ -155,23 +148,15 @@ export async function settle({ git, repo, author, state, timeoutMs, forward }: S
     const marked = new Set(merged.clashes.filter(bothChanged).map((c) => c.path));
     const files = clashes.filter((c) => marked.has(c.path) || /\.json$/i.test(c.path)).map((c) => ({ ...c.ours, at: c.path }));
     for (const c of clashes) {
-      try {
-        copies.push(copyPath(repo.library, inLibrary(repo, c.path)!, remote));
-      } catch (err) {
-        throw new Unsettled(`its copy has no usable name: ${err instanceof Error ? err.message : String(err)}`, clashes.map((x) => x.path));
-      }
+      copies.push(copyPath(repo.library, inLibrary(repo, c.path)!, remote));
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
     tree = await withFiles(run, merged.tree, files, path.resolve(state, 'settle-index'));
   }
   const paths = plain.clashes.map((c) => inLibrary(repo, c.path)!);
   const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
-  const by: Record<string, string> = author ? {
-    GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email,
-  } : {};
-  const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], by)).trim();
-  await forward(commit);
-  return { server, remote, commit, paths, copies };
+  const commit = (await run(['-c', 'user.useConfigOnly=true', 'commit-tree', tree, '-p', server, '-p', remote, '-m', subject], identityEnv(author))).trim();
+  return { commit, paths, copies };
 }
 
 /** `tree` with `files` put into it, through an index of its own: the clone's index is never touched. */

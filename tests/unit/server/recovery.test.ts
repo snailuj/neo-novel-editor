@@ -1,4 +1,4 @@
-// Rule: whatever stops a pull or a settling part way (an error from git, a killed process, a
+// Rule: whatever stops the one step that writes the library's files part way (an error from git, a killed process, a
 // locked file), the library ends either wholly as it was before or wholly merged, before any
 // client reads it and before anything is committed.
 import assert from 'node:assert/strict';
@@ -52,18 +52,17 @@ function halfWritten(h: SyncHoard, eol = '\n'): void {
   writeFileSync(path.join(h.repo, 'README.md'), 'readme laptop');
 }
 
-const isStep = (args: readonly string[], step: string) => args[0] === step && args[1] !== '--abort';
-/** Has the pull or the merge write half of the tree and fail, as `failure` says, until the returned function is called. */
-function stopPartWay(h: SyncHoard, l: Lib, step: string, failure: (args: readonly string[]) => Error): () => void {
+const isMove = (args: readonly string[]) => args[0] === 'merge';
+/** Has the move to the new commit write half of the tree and fail until the returned function is called. */
+function stopPartWay(h: SyncHoard, l: Lib): () => void {
   const run = l.history.git.run.bind(l.history.git);
   l.history.git.run = (cwd, args, options) => {
-    if (!isStep(args, step)) return run(cwd, args, options);
+    if (!isMove(args)) return run(cwd, args, options);
     halfWritten(h);
-    return Promise.reject(failure(args));
+    return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'error: unable to create file' }));
   };
   return () => { l.history.git.run = run; };
 }
-const exitFailure = (args: readonly string[]) => new GitError('exit', args, { exitCode: 1, stderr: 'error: unable to create file' });
 
 /** Every file, the index and HEAD are the commit's, and nothing the step made is left. */
 function assertAsBefore(h: SyncHoard, from: string): void {
@@ -87,10 +86,10 @@ function assertMerged(h: SyncHoard, clash: boolean): void {
   assert.equal(lengths, null, 'no commit holds an empty file');
 }
 
-for (const [step, clash] of [['pull', false], ['merge', true]] as const) {
-  test(`a ${step} that fails with half the files written leaves the library as it was, at the end of the same cycle, and the next cycle brings it all`, async (t) => {
+for (const [to, clash] of [["the remote's commit", false], ['a merge of both sides', true]] as const) {
+  test(`a move to ${to} that fails with half the files written leaves the library as it was, at the end of the same cycle, and the next cycle brings it all`, async (t) => {
     const { h, l, from } = await behind(t, clash);
-    const repair = stopPartWay(h, l, step, exitFailure);
+    const repair = stopPartWay(h, l);
     const { seq } = await l.tree.state();
     const status = await l.sync.runOnce();
     assert.equal(status.state, 'error', status.message);
@@ -104,14 +103,14 @@ for (const [step, clash] of [['pull', false], ['merge', true]] as const) {
     assertMerged(h, clash);
   });
 
-  test(`a server killed while its ${step} writes the files puts them back at the next start, before the tree reads them`, async (t) => {
+  test(`a server killed while its move to ${to} writes the files puts them back at the next start, before the tree reads them`, async (t) => {
     const { h, l, from } = await behind(t, clash);
     // The kill: the marker stays as the step wrote it, and nothing after the step runs.
     const run = l.history.git.run.bind(l.history.git);
     let left = '';
     l.history.git.run = (cwd, args, options) => {
-      if (isStep(args, step)) left = readFileSync(marker(h), 'utf8');
-      return isStep(args, step) ? Promise.reject(new Error('killed')) : run(cwd, args, options);
+      if (isMove(args)) left = readFileSync(marker(h), 'utf8');
+      return isMove(args) ? Promise.reject(new Error('killed')) : run(cwd, args, options);
     };
     await l.sync.runOnce();
     await l.close();
@@ -136,7 +135,7 @@ for (const [step, clash] of [['pull', false], ['merge', true]] as const) {
 function longAgo(h: SyncHoard, ...locks: string[]): void {
   const then = Date.now() / 1000 - 3600;
   utimesSync(marker(h), then, then);
-  for (const f of [...locks, path.join(h.repo, '.git', 'index'), path.join(h.repo, '.git', 'HEAD'), ...git(h.repo, 'ls-files', '-z', '-o', '-c').split('\0').filter(Boolean).map((p) => path.join(h.repo, p))]) if (existsSync(f)) utimesSync(f, then + 1, then + 1);
+  for (const f of [...locks, path.join(h.repo, '.git', 'index'), path.join(h.repo, '.git', 'HEAD'), path.join(h.repo, '.git', 'refs', 'heads', 'main'), ...git(h.repo, 'ls-files', '-z', '-o', '-c').split('\0').filter(Boolean).map((p) => path.join(h.repo, p))]) if (existsSync(f)) utimesSync(f, then + 1, then + 1);
   utimesSync(path.join(h.repo, '.git'), then + 1, then + 1);
 }
 
@@ -147,7 +146,7 @@ async function killed(t: TestContext, config: string[] = [], eol = '\n'): Promis
   git(h.repo, 'fetch', '-q', 'origin', 'main');
   const to = git(h.repo, 'rev-parse', 'FETCH_HEAD').trim();
   halfWritten(h, eol);
-  writeFileSync(marker(h), JSON.stringify({ branch: 'main', from, to }));
+  writeFileSync(marker(h), JSON.stringify({ from, to }));
   longAgo(h);
   return { h, from, to };
 }
@@ -172,62 +171,6 @@ test('where git writes other line endings than it stores, half-written files are
   assert.equal(l.lines.some((x) => x.msg.startsWith('recovery.left')), false);
 });
 
-test('a rebase killed after it left the branch and before it noted that it began goes back to the branch', async (t) => {
-  const { h, from, to } = await killed(t);
-  git(h.repo, 'checkout', '-q', '-f', '--detach', to);
-  longAgo(h);
-  await openWithHistory(t, h, SYNC);
-  assertAsBefore(h, from);
-});
-
-test('a rebase killed while git was writing or removing its own notes does not stop the server starting', async (t) => {
-  const { h, from } = await killed(t);
-  const notes = path.join(h.repo, '.git', 'rebase-merge');
-  mkdirSync(notes);
-  writeFileSync(path.join(notes, 'onto'), `${from}\n`);
-  assert.throws(() => git(h.repo, 'rebase', '--abort'), 'the baseline: git cannot abort it');
-  longAgo(h);
-  utimesSync(notes, 1, 1);
-  await openWithHistory(t, h, SYNC);
-  assertAsBefore(h, from);
-  assert.equal(existsSync(notes), false);
-});
-
-for (const [who, text, aborts] of [['git', LINES, true], ['git, cut off', LINES.slice(0, 20), true], ['a person', 'typed by hand', false]] as const) {
-  test(`an abort stopped after it wrote back a file the laptop had deleted (now written by ${who}) ${aborts ? 'is done again' : 'holds the start, with the file as it is'}`, async (t) => {
-    const { h, l, from } = await behind(t, true);
-    await l.close();
-    git(h.repo, 'fetch', '-q', 'origin', 'main');
-    const to = git(h.repo, 'rev-parse', 'FETCH_HEAD').trim();
-    assert.throws(() => git(h.repo, 'pull', '-q', '--rebase', 'origin', 'main'), 'the baseline: the rebase stops at a clash');
-    writeFileSync(file(h, 'gone.html'), text);
-    assert.throws(() => git(h.repo, 'rebase', '--abort'), 'the baseline: git will not write over the file');
-    writeFileSync(marker(h), JSON.stringify({ branch: 'main', from, to }));
-    longAgo(h);
-    utimesSync(path.join(h.repo, '.git', 'rebase-merge'), 1, 1);
-    const opening = openWithHistory(t, h, SYNC);
-    if (aborts) {
-      await opening;
-      assertAsBefore(h, from);
-      assert.equal(readFileSync(file(h, 'gone.html'), 'utf8'), LINES);
-    } else {
-      await assert.rejects(opening, /gone\.html/);
-      assert.equal(readFileSync(file(h, 'gone.html'), 'utf8'), text);
-    }
-  });
-}
-
-test('a rebase git cannot abort that holds stashed work is kept, and the server says so', async (t) => {
-  const { h } = await killed(t);
-  const notes = path.join(h.repo, '.git', 'rebase-merge');
-  mkdirSync(notes);
-  writeFileSync(path.join(notes, 'autostash'), 'a stash');
-  longAgo(h);
-  utimesSync(notes, 1, 1);
-  await assert.rejects(openWithHistory(t, h, SYNC), /git rebase --abort` failed/);
-  assert.equal(existsSync(path.join(notes, 'autostash')), true);
-});
-
 test('a step that was whole when the server died is kept: only the marker goes', async (t) => {
   const { h, to } = await killed(t);
   git(h.repo, 'reset', '-q', '--hard', to);
@@ -239,13 +182,65 @@ test('a step that was whole when the server died is kept: only the marker goes',
   assert.equal(l.lines.some((x) => x.msg.startsWith('recovery.')), false);
 });
 
+test('a move that git says failed after HEAD had moved counts as made: its changes reach the clients in the same cycle', async (t) => {
+  const { h, l } = await behind(t, true);
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = async (cwd, args, options) => {
+    const out = await run(cwd, args, options);
+    if (isMove(args)) throw new GitError('exit', args, { exitCode: 1, stderr: 'too late to matter' });
+    return out;
+  };
+  const { seq } = await l.tree.state();
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'ok', status.message);
+  assert.match(status.message, /1 file clashed/);
+  assert.ok(l.tree.changes(seq, 500).changes.some((c) => c.path === 'a.html'));
+  assert.equal(existsSync(marker(h)), false);
+  assertMerged(h, true);
+});
+
+test('a clone with no commit yet takes the remote\'s, and goes back to nothing when that stops part way', async (t) => {
+  const h = syncHoard(t);
+  const repo = path.join(h.root, 'fresh');
+  git(h.root, 'init', '-q', '-b', 'main', repo);
+  git(repo, 'remote', 'add', 'origin', h.remote);
+  mkdirSync(path.join(repo, 'library'));
+  h.repo = repo;
+  const l = await openWithHistory(t, h, SYNC);
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => {
+    if (!isMove(args)) return run(cwd, args, options);
+    git(repo, 'read-tree', '-u', '-m', 'FETCH_HEAD');
+    writeFileSync(file(h, 'wiki/shared.html'), 'sha');
+    return Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'error: unable to create file' }));
+  };
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+  assert.equal(existsSync(file(h, 'wiki/shared.html')), false);
+  l.history.git.run = run;
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'ok', status.message);
+  assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), 'shared v1');
+});
+
+test('an untracked file in the way of the move is named and left as it is, and nothing is written', async (t) => {
+  const { h, l, from } = await behind(t, false);
+  git(h.repo, 'config', 'status.showUntrackedFiles', 'no');
+  writeFileSync(path.join(h.repo, 'in-the-way.md'), 'mine');
+  pushFrom(h.other, { 'in-the-way.md': 'theirs' });
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'error', status.message);
+  assert.equal(readFileSync(path.join(h.repo, 'in-the-way.md'), 'utf8'), 'mine');
+  assertAsBefore(h, from);
+});
+
 test('a lock is left alone while the clone still changes, and one older than the step is never the server\'s to remove', async (t) => {
   const { h } = await killed(t);
   const lock = path.join(h.repo, '.git', 'index.lock');
   writeFileSync(lock, '');
   const early = Date.now() / 1000 - 7200;
   utimesSync(lock, early, early);
-  // The files are put back without the index, which was never moved, so the start goes on.
+  // The files are put back without the index, which never moved; the recovered commit then fails on the lock, or finds nothing.
   await openWithHistory(t, h, SYNC).catch(() => {});
   assert.ok(existsSync(lock), 'an older lock stays');
   rmSync(lock);
@@ -266,16 +261,18 @@ test('a lock is left alone while the clone still changes, and one older than the
 
 test('files that cannot be put back hold every read, write and commit until a cycle puts them back', async (t) => {
   const { h, l, from } = await behind(t, false);
-  const repair = stopPartWay(h, l, 'pull', exitFailure);
+  const repair = stopPartWay(h, l);
   const half = l.history.git.run;
   l.history.git.run = (cwd, args, options) => (args[0] === 'checkout-index' ? Promise.reject(new GitError('exit', args, { exitCode: 1, stderr: 'the file is locked' })) : half(cwd, args, options));
   const status = await l.sync.runOnce();
   assert.equal(status.state, 'rebase_in_progress');
   assert.match(status.message, /the file is locked/);
+  assert.match(status.message, /library reads and writes are refused/);
   assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), '', 'the baseline: the library is half written');
   await refused(l.tree.read('a.html'), 'rebase_in_progress', 503);
   await refused(l.tree.put('a.html', Buffer.from('x'), { ifMatch: l.tree.version('a.html')! }), 'rebase_in_progress', 503);
   await assert.rejects(l.tree.exclusive(() => l.history.commit('idle')), /not committed until it is undone/);
+  longAgo(h); // or each cycle would first wait to see that no git is left
   assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'and still does at the next cycle');
   assert.equal(git(h.repo, 'rev-parse', 'HEAD').trim(), from);
   repair();

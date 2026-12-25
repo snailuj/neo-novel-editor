@@ -89,8 +89,8 @@ export function booksWithOwnRepo(library: string): string[] {
     .sort();
 }
 
-function identityEnv(who: Who, options: CommitOptions): Record<string, string> {
-  const id = who === 'librarian' ? options.librarian : options.author;
+/** Makes git commit as `id`; null leaves it to the clone's config. */
+export function identityEnv(id?: Identity | null): Record<string, string> {
   if (!id) return {};
   return {
     GIT_AUTHOR_NAME: id.name,
@@ -179,7 +179,7 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     '-m', SUBJECTS[options.reason],
     '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
     ...taken,
-  ], { env: identityEnv(options.who, options) });
+  ], { env: identityEnv(options.who === 'librarian' ? options.librarian : options.author) });
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
 }

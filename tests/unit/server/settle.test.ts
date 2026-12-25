@@ -97,7 +97,7 @@ test('every kind of clash the server settles leaves the server\'s lines live, ta
   const seen = watch(l);
 
   const status = await l.sync.runOnce();
-  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted and was aborted');
+  assert.ok(seen.some((a) => a.includes('merge-tree')), 'the baseline: both sides had moved, so they were merged');
   assert.equal(status.state, 'ok', status.message);
   assertWhole(h);
 
@@ -157,7 +157,8 @@ test('what a settled clash changed reaches the clients, copies included, and a s
   assert.equal(line.level, 'warn');
   assert.deepEqual(line.paths, ['notes/a.html', 'notes/b.html']);
   assert.deepEqual(line.copies, [`Conflicts/notes/a (from GitHub ${remote}).html`, `Conflicts/notes/b (from GitHub ${remote}).html`]);
-  assert.deepEqual([line.server, line.remote], [head(h.repo, 'HEAD^1'), head(h.repo, 'HEAD^2')]);
+  assert.equal(line.commit, head(h.repo), 'the merge, whose parents are the two sides');
+  assert.equal(head(h.repo, 'HEAD^2').slice(0, 7), remote);
   assert.equal(git(h.repo, 'log', '-1', '--format=%an <%ae> %cn <%ce>').trim(), 'Test <test@example.invalid> Test <test@example.invalid>');
   assert.match(git(h.repo, 'log', '-1', '--format=%s'), /2 files/);
 });
@@ -264,7 +265,7 @@ test('a page renamed on the server and deleted on the laptop stays under its new
   pushFrom(h.other, { 'library/notes/a.html': null });
   const seen = watch(l);
   assert.equal((await l.sync.runOnce()).state, 'ok');
-  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assert.ok(seen.some((a) => a.includes('merge-tree')), 'the baseline: both sides had moved, so they were merged');
   assertWhole(h);
   assert.deepEqual([existsSync(lib(h, 'notes/a.html')), onDisk(h, 'notes/b.html'), copies(h)], [false, LINES, []]);
 });
@@ -323,7 +324,7 @@ test('a folder renamed on the laptop while the server adds a note to it settles:
   const seen = watch(l);
 
   const status = await l.sync.runOnce();
-  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assert.ok(seen.some((a) => a.includes('merge-tree')), 'the baseline: both sides had moved, so they were merged');
   assert.equal(status.state, 'ok', status.message);
   assertWhole(h);
   assert.deepEqual(git(h.repo, 'ls-files', 'library/old', 'library/fresh').trim().split('\n'), ['library/fresh/a.html', 'library/fresh/b.html', 'library/fresh/c.html', 'library/old/new.html']);
@@ -341,7 +342,7 @@ test('a folder renamed on the server while the laptop adds a note to it settles 
   pushFrom(h.other, { 'library/old/new.html': 'a new note', 'library/old/a.html': FOLDER.a.replace('a line 3\n', 'a line 3, laptop\n') });
   const seen = watch(l);
   const status = await l.sync.runOnce();
-  assert.ok(seen.includes('rebase --abort'), 'the baseline: the rebase conflicted');
+  assert.ok(seen.some((a) => a.includes('merge-tree')), 'the baseline: both sides had moved, so they were merged');
   assert.deepEqual([status.state, status.message], ['ok', 'in sync with the remote']);
   assertWhole(h);
   assert.equal(onDisk(h, 'old/new.html'), 'a new note');
@@ -426,32 +427,44 @@ for (const [kind, { server, laptop, inFolder }] of Object.entries(UNSETTLED)) {
   });
 }
 
-for (const [age, tooOld] of Object.entries({
-  'with no --write-tree': (args: readonly string[]) => args.includes('merge-tree'),
-  'whose merge-tree takes no -X': (args: readonly string[]) => args.includes('merge-tree') && args.includes('-X'),
-})) {
-  test(`a git ${age} settles nothing: the state is conflict, as before`, async (t) => {
-    const h = syncHoard(t);
-    seed(h, { 'library/notes/a.html': LINES });
-    const l = await openWithHistory(t, h, SYNC);
-    await clash(h, l, 'notes/a.html', 'x');
-    const run = l.history.git.run.bind(l.history.git);
-    let asked = 0;
-    l.history.git.run = (cwd, args, options) => {
-      if (!tooOld(args)) return run(cwd, args, options);
-      asked += 1;
-      return Promise.reject(new GitError('exit', args, { exitCode: 129, stderr: 'usage: git merge-tree [--write-tree]' }));
-    };
-    const status = await l.sync.runOnce();
-    assert.equal(asked, 1, 'the baseline: the old git was asked');
-    assert.equal(status.state, 'conflict');
-    assert.match(status.message, /notes\/a\.html/);
-    assert.deepEqual(copies(h), []);
-    assert.match(JSON.stringify(l.lines.find((x) => x.msg === 'sync.conflict')), /usage: git merge-tree/, 'the log says why');
-    l.history.git.run = run;
-    assert.equal((await l.sync.runOnce()).state, 'ok', 'the negative twin: this git settles it');
-  });
-}
+test('two sides that git cannot merge at all leave the state conflict, with git\'s reason in the log and nothing written', async (t) => {
+  const h = syncHoard(t);
+  seed(h, { 'library/notes/a.html': LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  await clash(h, l, 'notes/a.html', 'x');
+  const run = l.history.git.run.bind(l.history.git);
+  let asked = 0;
+  l.history.git.run = (cwd, args, options) => {
+    if (!args.includes('merge-tree')) return run(cwd, args, options);
+    asked += 1;
+    return Promise.reject(new GitError('exit', args, { exitCode: 128, stderr: 'fatal: no merge today' }));
+  };
+  const status = await l.sync.runOnce();
+  assert.equal(asked, 1, 'the baseline: git was asked');
+  assert.equal(status.state, 'conflict');
+  assert.match(status.message, /could not be merged/);
+  assert.deepEqual(copies(h), []);
+  assert.equal(git(h.repo, 'status', '--porcelain'), '');
+  assert.match(JSON.stringify(l.lines.find((x) => x.msg === 'sync.conflict')), /no merge today/, 'the log says why');
+  l.history.git.run = run;
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the negative twin: this git settles it');
+});
+
+test('two sides that changed different files, or different lines of one, merge with a plain subject, no copies and no word of a clash', async (t) => {
+  const h = syncHoard(t);
+  seed(h, { 'library/notes/a.html': LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  await save(l, 'notes/a.html', LINES.replace('two', 'two, server'));
+  await save(l, 'notes/mine.html', 'mine');
+  pushFrom(h.other, { 'library/notes/a.html': LINES.replace('eight', 'eight, laptop'), 'library/notes/theirs.html': 'theirs' });
+  const status = await l.sync.runOnce();
+  assert.deepEqual([status.state, status.message], ['ok', 'in sync with the remote']);
+  assertWhole(h);
+  assert.equal(git(h.repo, 'log', '-1', '--format=%s %an').trim(), 'Merge with the remote Test');
+  assert.equal(onDisk(h, 'notes/a.html'), LINES.replace('two', 'two, server').replace('eight', 'eight, laptop'));
+  assert.deepEqual([onDisk(h, 'notes/mine.html'), onDisk(h, 'notes/theirs.html')], ['mine', 'theirs']);
+  assert.deepEqual([copies(h), settledLines(l)], [[], []]);
+});
 
 /** Makes every push fail while the returned function has not been called. */
 function noPush(l: Lib): () => void {
@@ -495,7 +508,7 @@ test('a clash settled but not pushed is kept whatever the remote does next: move
       const seen = watch(l);
       assert.equal((await l.sync.runOnce()).state, 'ok');
       assert.equal(head(h.repo), after, 'the next cycle is an ordinary one that finds nothing to do');
-      assert.ok(seen.some((a) => a.startsWith('pull --rebase')) && !seen.some((a) => a.includes('merge-tree')));
+      assert.ok(seen.some((a) => a.startsWith('fetch')) && !seen.some((a) => /^merge |merge-tree|commit-tree/.test(a)));
     });
   }
 });
@@ -587,7 +600,8 @@ test('a library that is its own clone settles a clash anywhere in it, a file at 
   const repo = toRepo(h.repo);
   assert.equal(repo.prefix, '', 'the baseline: the library is the whole clone');
 
-  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000, forward: async (commit) => { git(h.repo, 'merge', '-q', '--ff-only', commit); } });
+  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000, server: head(h.repo), remote: head(h.repo, 'FETCH_HEAD') });
+  git(h.repo, 'merge', '-q', '--ff-only', settled.commit);
   const tag = `(from GitHub ${short(h)})`;
   assert.deepEqual(settled.paths, ['notes/a.html', 'top.html', 'top.json']);
   assert.deepEqual(settled.copies, [`Conflicts/notes/a ${tag}.html`, `Conflicts/top ${tag}.html`, `Conflicts/top ${tag}.json`]);
