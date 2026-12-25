@@ -20,6 +20,8 @@ interface Seen {
   link: number;
   /** Whether that link is written [[ ]]. */
   typed: boolean;
+  /** The bold and italic it is in. */
+  formats: string;
   from: number;
   to: number;
 }
@@ -32,6 +34,7 @@ function seen(source: string): Seen[] {
   let link = 0;
   let last = 0;
   let typed = false;
+  let formats = "";
   for (const m of source.matchAll(/<a [^>]*>|\[\[(?=[^\]|[]+(?:\|[^\][]+)?\]\])(?:[^\]|]*\|)?|<\/a>|\]\]|<[^>]*>|&\w+;|[^]/gu)) {
     const [text] = m;
     if (/^(?:<a |\[\[)/.test(text)) {
@@ -39,7 +42,9 @@ function seen(source: string): Seen[] {
       typed = text !== A;
     }
     else if (text === "</a>" || (text === "]]" && link)) link = 0;
-    else if (!/^<./.test(text)) for (const char of CHARS[text] ?? text) out.push({ char, link, typed: link > 0 && typed, from: m.index, to: m.index + text.length });
+    else if (/^<(?:strong|em)>/.test(text)) formats += text;
+    else if (/^<\/(?:strong|em)>/.test(text)) formats = formats.replace(text.replace("/", ""), "");
+    else if (!/^<./.test(text)) for (const char of CHARS[text] ?? text) out.push({ char, link, typed: link > 0 && typed, formats, from: m.index, to: m.index + text.length });
   }
   return out;
 }
@@ -73,6 +78,19 @@ describe("a word a phone keyboard composes over", () => {
     ["the word after a link", `by ${A}Quay</a>‹old› now`, ["o", "zed", "zed "], `by ${A}Quay</a>zed  now`],
     ["the word after a link in bold", `by <strong>${A}Quay</a></strong>‹old› now`, ["o", "zed", "zed "], `by <strong>${A}Quay</a></strong>zed  now`],
     ["a link's words, left as they were, reference and all", `by ${A}‹caf&eacute;›</a> now`, ["caf\u00e9"], `by ${A}caf&eacute;</a> now`],
+    ["a bold word in a link, left as it was", `by ${A}old <strong>‹Quay›</strong></a> now`, ["Quay"], `by ${A}old <strong>Quay</strong></a> now`],
+    ["a bold word in a link, put right", `by ${A}old <strong>‹Quay›</strong></a> now`, ["Quai"], `by ${A}old <strong>Quai</strong></a> now`],
+    ["a bold word in a link, made another", `by ${A}old <strong>‹Quay›</strong></a> now`, ["T", "Tar"], `by ${A}old <strong>Tar</strong></a> now`],
+    ["a bold word in a link, made longer", `by ${A}old <strong>‹Quay›</strong></a> now`, ["Quay", "Quays"], `by ${A}old <strong>Quay</strong></a>s now`],
+    ["all of a link in bold and italic, made another", `by ${A}<strong><em>‹Quay›</em></strong></a> now`, ["Tar"], `by ${A}<strong><em>Tar</em></strong></a> now`],
+    ["a bold word that starts a link, put right", `by ${A}<strong>‹Quay›</strong> wall</a> now`, ["Quai"], `by ${A}<strong>Quai</strong> wall</a> now`],
+    ["a link's word that is bold in part, left as it was", `by ${A}‹Qu<em id="x">ay›</em></a> now`, ["Q", "Quay"], `by ${A}Qu<em id="x">ay</em></a> now`],
+    ["a link's word that is bold in part, put right", `by ${A}‹Qu<em>ay›</em></a> now`, ["Quais"], `by ${A}Qu<em>ais</em></a> now`],
+    ["a bold word just before a link, put right", `by <strong>‹Quay›</strong>[[Tar]] now`, ["Quai"], "by <strong>Quai</strong>[[Tar]] now"],
+    ["a bold word just after a link, made another", `by [[Tar]]<strong>‹Quay›</strong> now`, ["z", "zed"], "by [[Tar]]<strong>zed</strong> now"],
+    ["a word half in a link, left as it was", `by ‹old${A}Quay› wall</a> now`, ["oldQuay"], `by old${A}Quay wall</a> now`],
+    ["a word through two links, left as it was", `by ‹[[Quay]]${A}Tar›</a> now`, ["z", "QuayTar"], `by [[Quay]]${A}Tar</a> now`],
+    ["a link's bold word, taken out", `by ${A}old <strong>‹Quay›</strong></a> now`, ["Q", ""], `by ${A}old </a> now`],
     ["a link's words after a reference, made longer", "by [[Salt &amp; ‹Road›]] now", ["Road", "Roads"], "by [[Salt &amp; Road]]s now"],
   ];
   for (const [name, line, texts, gives] of CASES) {
@@ -118,7 +136,7 @@ function random(seed: number) {
 }
 
 const START =
-  `<p>by [[Keeper]][[Quay|the wall]]s or old${A}road</a>way and ${A}<em>to</em> sea</a>, <strong>x[[Tar]]</strong> ` +
+  `<p>by [[Keeper]][[Quay|the wall]]s or old${A}road</a>way and ${A}<em>to</em> sea</a>, <strong>x[[Tar]]</strong>, ${A}ol<strong>d pi</strong>er</a><em>ha</em> ` +
   `${A}q</a> caf\u00e9 [[Salt &amp; Road]]. ${A}caf&eacute;</a></p>`;
 const STEPS = ["n", "ni h", "\u4f60\u597d", "\u00b4", "\u00e9", "zed ", "'", "R&", "R&B", "q-2", "]x", "|", "x"];
 
@@ -166,12 +184,23 @@ function belongs({ i, j, steps, chosen, erased, now }: Try): string | null {
   const put = (link: number, count = last.length) =>
     written([...now.slice(0, i), ...[...last].map((char, n) => ({ char, link: n < count ? link : 0 })), ...now.slice(j)]);
   const link = linkAt(now, erased ? i - 1 : i);
+  if (i < j && text(now.slice(i, j)) === last) return written(now);
   // brackets and bars cannot stand in every typed link
   if (/[\]|]/.test(last) && now[erased ? i - 1 : i]?.typed) return null;
   if (i === j) return put(erased || linkAt(now, i - 1) === link ? link : 0);
   if (!link || chosen || linkAt(now, j) === link) return put(link);
   const words = text(now.slice(i, j).filter((s) => s.link === link));
   return put(link, last.startsWith(words) ? words.length : last.length);
+}
+
+/** Whether what stands round the text is in the formats it was in, and the text starts in those the words did. */
+function keepsFormats(after: Seen[], { i, j, steps, now }: Try): boolean {
+  const { length } = [...steps.at(-1)!];
+  const beside = (list: Seen[], end: number) => [...list.slice(0, i), ...list.slice(end)].map((s) => s.formats).join();
+  const first = after[i];
+  // a sign that was among the words keeps its own
+  const had = now.slice(i, j).filter((s, n) => !n || s.char === first?.char).map((s) => s.formats);
+  return beside(after, i + length) === beside(now, j) && (i === j || !length || had.includes(first!.formats));
 }
 
 async function perform(editor: Editor, before: Seen[], { i, j, steps, chosen, erased, now }: Try): Promise<void> {
@@ -186,10 +215,24 @@ async function perform(editor: Editor, before: Seen[], { i, j, steps, chosen, er
   return composeThrough(editor, steps, chosen ? undefined : over);
 }
 
+/** Which kinds of try this was. */
+function kindsOf(one: Try, beyond: boolean): Record<string, boolean> {
+  const { i, j, steps, chosen, erased, now } = one;
+  const last = steps.at(-1)!;
+  const [old, link] = [text(now.slice(i, j)), linkAt(now, i)];
+  const over = i < j;
+  return {
+    fresh: !over && !erased, erased, over, across: over && link !== linkAt(now, j - 1),
+    longer: over && link > 0 && linkAt(now, j) !== link && last === `${old}s`,
+    gone: last === "", chosen, same: over && last === old,
+    format: !beyond && over && now[i]!.formats !== "" && last !== "",
+  };
+}
+
 it("over random places, words and steps, the line reads as plain text would, and undo gives back its bytes", async () => {
   const rng = random(11);
   const before = seen(START);
-  const met = { fresh: 0, erased: 0, over: 0, across: 0, longer: 0, gone: 0, chosen: 0 };
+  const met: Record<string, number> = {};
   for (let round = 0; round < 900; round++) {
     const one = attempt(rng, before);
     if (leftOut(one)) continue;
@@ -203,16 +246,15 @@ it("over random places, words and steps, the line reads as plain text would, and
     const told = `${text(now.slice(0, i))}<<${old}>>${text(now.slice(j))} + ${JSON.stringify({ steps, chosen: one.chosen, erased: one.erased })}\ngave ${editor.getDoc()}`;
     expect(shown(editor), told).toBe(text(now.slice(0, i)) + last + text(now.slice(j)));
     expect([null, written(seen(editor.getDoc()))], told).toContain(belongs(one));
+    const after = seen(editor.getDoc());
+    // text its brackets do not let in the link is not in the formats there either
+    const beyond = belongs(one) === null || (linkAt(now, i) > 0 && !linkAt(after, i));
+    if (!beyond) expect(keepsFormats(after, one), told).toBe(true);
+    if (i < j && last === old) expect(editor.getDoc(), told).toBe(START);
     for (let n = 0; n < 6 && editor.getDoc() !== START; n++) undo(editor.view);
     expect(editor.getDoc(), told).toBe(START);
     expect(shown(editor), told).toBe(text(before));
-    met.fresh += Number(i === j && !one.erased);
-    met.erased += Number(one.erased);
-    met.over += Number(i < j);
-    met.across += Number(i < j && linkAt(now, i) !== linkAt(now, j - 1));
-    met.longer += Number(i < j && linkAt(now, i) > 0 && linkAt(now, j) !== linkAt(now, i) && last === `${old}s`);
-    met.gone += Number(last === "");
-    met.chosen += Number(one.chosen);
+    for (const [kind, is] of Object.entries(kindsOf(one, beyond))) met[kind] = (met[kind] ?? 0) + Number(is);
     editor.destroy();
   }
   for (const [name, count] of Object.entries(met)) expect(count, name).toBeGreaterThan(20);

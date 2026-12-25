@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, standardKeymap } from '@codemirr
 import { html } from '@codemirror/lang-html';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { Compartment, EditorSelection, EditorState, Prec, Transaction, type ChangeSpec, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { clipboard } from './clipboard.ts';
 import { activeCommands, runCommand } from './commands.ts';
@@ -14,6 +14,7 @@ import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { liveKeys } from './keymap.ts';
 import { links, linkState } from './links.ts';
 import { shortcuts } from './shortcuts.ts';
+import { difference } from './patch.ts';
 import { modelField, pending, revealed, trusted } from './state.ts';
 import { theme } from './theme.ts';
 
@@ -93,17 +94,6 @@ const locked = (on: boolean): Extension => [EditorState.readOnly.of(on), EditorV
 /** Where a note opens: at the start of its first text. */
 function firstText(state: EditorState): number {
   return state.field(modelField, false)?.runs[0]?.from ?? 0;
-}
-
-/** The one span where two texts differ. */
-function difference(was: string, now: string): ChangeSpec | null {
-  if (was === now) return null;
-  const most = Math.min(was.length, now.length);
-  let from = 0;
-  while (from < most && was[from] === now[from]) from++;
-  let tail = 0;
-  while (tail < most - from && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-  return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
 }
 
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {

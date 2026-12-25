@@ -18,6 +18,9 @@ export function chain(model: Model, first: Edit, second: Edit): Edit {
   return { changes: changeList(both), cursor: second.cursor };
 }
 
+/** Where a position ends up, and on which side of what is put just there. */
+export const moved = ({ source }: Model, { changes }: Edit, pos: number, side: -1 | 1): number => ChangeSet.of(changes, source.length, "\n").mapPos(pos, side);
+
 /** From the first place some changes touch to the last, before them and after. */
 export function extent(changes: ChangeDesc): { before: Range; after: Range } {
   const before = { from: Infinity, to: 0 };

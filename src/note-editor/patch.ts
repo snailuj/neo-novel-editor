@@ -19,6 +19,17 @@ export function applyChanges(source: string, changes: readonly Change[]): string
   return out + source.slice(done);
 }
 
+/** The one span where two texts differ. */
+export function difference(was: string, now: string): Change | null {
+  if (was === now) return null;
+  const most = Math.min(was.length, now.length);
+  let from = 0;
+  while (from < most && was[from] === now[from]) from++;
+  let tail = 0;
+  while (tail < most - from && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
+}
+
 export class Patch {
   private readonly cuts: Range[] = [];
   private readonly adds: { at: number; text: string }[] = [];

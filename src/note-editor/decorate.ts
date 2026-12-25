@@ -224,7 +224,7 @@ function redraw(value: Picture, tr: Transaction, run: Run): Picture {
 
 /** True when a change is to text being composed beside a link, and holds no markup. */
 function composes(tr: Transaction): boolean {
-  if (!composing(tr) || !tr.startState.field(composed, false)?.settles || !tr.state.field(composed)) return false;
+  if (!composing(tr) || !tr.startState.field(composed, false)?.stood || !tr.state.field(composed)) return false;
   let plain = true;
   tr.changes.iterChanges((from, to, _a, _b, insert) => { plain &&= !/[<\n]|&lt;/.test(tr.startState.sliceDoc(from, to) + insert.toString()); });
   return plain;

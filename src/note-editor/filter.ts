@@ -42,7 +42,7 @@ function typedText(model: Model, from: number, to: number, text: string, tr: Tra
 /** A change to text being composed beside a link, made just where it stands. */
 function letBe(model: Model, from: number, to: number, text: string, tr: Transaction): Edit | null {
   const was = tr.startState.field(composed);
-  if (!was?.settles || !composing(tr) || text.includes("\n")) return null;
+  if (!was?.stood || !composing(tr) || text.includes("\n")) return null;
   if (goesOn(was, tr, from, to)) return unsettled(from, to, text);
   // The browser may tell of its first letter on the other side of a hidden tag.
   return from === to && sameSpot(model, from, was.to) ? unsettled(was.to, was.to, text) : null;
