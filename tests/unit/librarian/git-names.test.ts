@@ -49,7 +49,9 @@ function vault(t: TestContext) {
 }
 
 for (const [name, neighbour] of PAIRS) {
-  test(`filing "${name}" stages only its own files, though "${neighbour}" sits beside it`, (t) => {
+  // NTFS refuses ? and * in a file name, so Windows cannot hold such a note
+  const skip = process.platform === 'win32' && /[?*]/.test(name) && 'Windows refuses ? and * in a file name';
+  test(`filing "${name}" stages only its own files, though "${neighbour}" sits beside it`, { skip }, (t) => {
     const v = vault(t);
     v.write(`inbox/${neighbour}.html`, prose('Other'));
     v.write(`inbox/${name}.html`, prose('Mine'));
@@ -60,7 +62,7 @@ for (const [name, neighbour] of PAIRS) {
       ['A  _meta/MANIFEST.jsonl', `A  writing/tide/${name}.html`, `D  inbox/${name}.html`]);
   });
 
-  test(`filing "${name}" takes neither a refusal nor a day from "${neighbour}"`, (t) => {
+  test(`filing "${name}" takes neither a refusal nor a day from "${neighbour}"`, { skip }, (t) => {
     const v = vault(t);
     v.write(`inbox/${name}.html`, prose('Mine'));
     v.commit('2024-05-06T00:00:00Z');
@@ -73,7 +75,7 @@ for (const [name, neighbour] of PAIRS) {
     assert.equal((JSON.parse(got.err.slice(got.err.indexOf('\n{') + 1)) as { created: string }).created, '2024-05-06', 'the day is its own commit\'s');
   });
 
-  test(`the facts of "${name}" name no author of "${neighbour}"`, (t) => {
+  test(`the facts of "${name}" name no author of "${neighbour}"`, { skip }, (t) => {
     const v = vault(t);
     v.write(`inbox/${neighbour}.html`, prose('Other'));
     v.commit(undefined, 'Bo');
@@ -83,7 +85,7 @@ for (const [name, neighbour] of PAIRS) {
     assert.deepEqual((JSON.parse(got.out) as Record<string, { commit_authors: string[] }>)[`inbox/${name}.html`]!.commit_authors, ['Ann']);
   });
 
-  test(`verify finds no bytes for "${name}" in the history of "${neighbour}"`, (t) => {
+  test(`verify finds no bytes for "${name}" in the history of "${neighbour}"`, { skip }, (t) => {
     const v = vault(t);
     const theirs = prose('Other');
     v.write(`writing/${neighbour}.html`, theirs);
