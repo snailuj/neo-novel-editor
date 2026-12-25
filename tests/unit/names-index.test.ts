@@ -297,11 +297,11 @@ test('a question is answered while a look at the disk runs, and the store\'s own
   const asked = lib.index.facts('wiki/N4.html');
   lib.held.page = undefined;
   slow.open();
-  assert.equal((await asked)!.words, 2);
-  // the look gave way at its next note, and one whole walk did for both
-  assert.equal(lib.seen.length, 61 + 50);
   await look;
-  assert.equal((await lib.index.facts('wiki/N3.html'))!.words, 3, 'the look settles once what it was asked to see is seen');
+  // the look gave way at its next note, and settles once one whole walk has done for both
+  assert.equal(lib.seen.length, 61 + 50);
+  assert.equal((await asked)!.words, 2);
+  assert.equal((await lib.index.facts('wiki/N3.html'))!.words, 3);
   assert.equal(lib.seen.length, 61 + 50);
 });
 
@@ -349,6 +349,17 @@ test('a change made while a walk reads is in the answer to the next question', a
   slow.open();
   assert.deepEqual(await first, [['wiki/Tide.html', 1]]);
   assert.deepEqual(await second, [['wiki/Tide.html', 2]]);
+
+  // and so when the question comes only once the walk has ended
+  const again = gate();
+  lib.held.read = () => again.shut;
+  lib.outside('wiki/Tide.html', '<p>c d</p>');
+  const look = lib.index.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  lib.save('wiki/Tide.html', '<p>c, e f</p>');
+  again.open();
+  await look;
+  assert.deepEqual(await wordsOf(lib.index), [['wiki/Tide.html', 3]]);
 });
 
 test('a rename that stops part way shows in the next answer as far as it got', async (t) => {
@@ -406,23 +417,24 @@ test('the names come without rows to a caller who has them', async () => {
   assert.equal(next.rows![0]!.words, 2);
 });
 
-test('after an edit the links of the other notes are not worked out again', async () => {
-  // names whose folding is the greater part of the work
-  const pages = Object.fromEntries(Array.from({ length: 1000 }, (_, i) =>
-    [`wiki/N${i}.html`, `<p>${Array.from({ length: 100 }, (_, k) => `[[Cafe\u0301 e\u0301tale\u0301 ${i} ${k}]]`).join(' ')}</p>`]));
-  const lib = inMemory(pages);
+test('after an edit no link name of another note is looked up again', async (t) => {
+  const lib = inMemory(Object.fromEntries(Array.from({ length: 50 }, (_, i) =>
+    [`wiki/N${i}.html`, `<p>${Array.from({ length: 20 }, (_, k) => `[[Reef ${i} ${k}]]`).join(' ')} [[N1]]</p>`])));
   await lib.index.names();
-  const timed = async () => {
-    const start = performance.now();
-    await lib.index.backlinks('wiki/N1.html');
-    return performance.now() - start;
+  // a name is folded each time it is looked up
+  const folds = t.mock.method(String.prototype, 'normalize').mock;
+  const lookups = async () => {
+    const before = folds.callCount();
+    const links = (await lib.index.backlinks('wiki/N1.html')).length;
+    return [folds.callCount() - before, links];
   };
-  const first = await timed();
-  const later: number[] = [];
-  for (let i = 0; i < 5; i++) {
-    lib.save('wiki/N2.html', `<p>${i}</p>`);
-    await lib.index.names();
-    later.push(await timed());
-  }
-  assert.ok(Math.min(...later) < first / 3, `${first} ms at first, then ${later} ms`);
+  const [first, links] = await lookups();
+  assert.ok(first! >= 1000 && links === 49, `${first} lookups, ${links} notes`);
+  lib.save('wiki/N2.html', '<p>[[Shoal]] [[Reef 3 4]]</p>');
+  assert.deepEqual(await lookups(), [1, 48]);
+  assert.deepEqual(await lookups(), [0, 48]);
+  // a note that comes can answer any name
+  lib.save('wiki/Shoal.html', '<p>[[N1]]</p>');
+  const [anew, more] = await lookups();
+  assert.ok(anew! >= 950 && more === 49, `${anew} lookups, ${more} notes`);
 });
