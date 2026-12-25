@@ -22,9 +22,17 @@ const chapter = entry('chapter', 'book-tide/chapters/ch-a.html');
 const state = (held: AppHeld | null, of: Entry) => pageState(() => held)(of);
 
 test('the open book\'s chapter is the page\'s own: busy while its save is to come, else what it shows', () => {
-  assert.deepEqual(state(app(), chapter), { busy: false, words: '<p>Shown.</p>' });
+  assert.deepEqual(state(app(), chapter), { busy: false, words: '<p>Shown.</p>', sending: undefined });
   assert.equal(state(app({ writing: { 'ch-a': 1 } }), chapter)?.busy, true);
   assert.equal(state(app({ savedHTML: { 'ch-a': '<p>Older.</p>' } }), chapter)?.busy, true);
+});
+
+test('a chapter save on its way is named by the words it carries, and typing since is not part of it', () => {
+  assert.equal(state(app(), chapter)?.sending, undefined);
+  assert.equal(state(app({ savedHTML: { 'ch-a': '<p>Older.</p>' } }), chapter)?.sending, undefined, 'not yet taken for saving');
+  assert.equal(state(app({ writing: { 'ch-a': 1 } }), chapter)?.sending, '<p>Shown.</p>');
+  assert.equal(state(app({ writing: { 'ch-a': 1 }, chapterHTML: { 'ch-a': '<p>Shown. More.</p>' } }), chapter)?.sending, '<p>Shown.</p>');
+  assert.equal(state(app({ writing: { 'ch-b': 1 } }), chapter)?.sending, undefined);
 });
 
 test('what the page does not have is not spoken for, least of all a chapter it could not read', () => {

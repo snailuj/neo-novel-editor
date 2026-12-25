@@ -25,7 +25,9 @@ function chapterState(app: AppHeld, bookId: string, chId: string) {
   if (book?.id !== bookId || !book.chapterOrder.includes(chId) || app.chapterUnloaded(bookId, chId)) return null;
   const words = app.chapterHTML[chId];
   if (words === undefined) return null;
-  return { busy: (app.writing[chId] ?? 0) > 0 || words !== app.savedHTML[chId], words };
+  const onItsWay = (app.writing[chId] ?? 0) > 0;
+  // savedHTML is set as a save is asked for, before it is sent: it names the words that save holds
+  return { busy: onItsWay || words !== app.savedHTML[chId], words, sending: onItsWay ? app.savedHTML[chId] : undefined };
 }
 
 export function pageState(held: () => AppHeld | null): PageState {

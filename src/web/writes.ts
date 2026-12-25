@@ -8,8 +8,8 @@ import type { Entry, Unsent } from './unsent.ts';
 
 /** `parked`: words of this browser are in `file`. `kept`: the server's words were, before ours went over them. `undeleted`: the book named `file` is still on the shelf. */
 export interface Notice { kind: 'kept' | 'parked' | 'undeleted'; path: string; file: string }
-/** What the open page holds for a waiting file: `busy` while its own save is to come. */
-export type PageState = (entry: Entry) => { busy: boolean; words?: string } | null | undefined;
+/** What the open page holds for a waiting file: `busy` while its own save is to come, `sending` the words a save of its own has set out with. */
+export type PageState = (entry: Entry) => { busy: boolean; words?: string; sending?: string } | null | undefined;
 
 export interface WriteOptions {
   files: ServerFiles;
@@ -267,15 +267,22 @@ export function createWrites(options: WriteOptions) {
     json(path: string, words: string, base: string | null, seen?: string[]): Promise<JsonSent> {
       return queue({ kind: 'json', path, words, base }, (entry) => sendJson(send, entry, { seen }));
     },
-    /** For a page that is closing: whether the server has these words, and if not, keeps them here. */
+    /**
+     * For a page that is closing or a book being left: keeps the words here unless the server has
+     * them. `saved` also while the page's own save of them is on its way to a server that answers,
+     * so nobody is told of a save that is only slow.
+     */
     keep(bookId: string, chId: string, html: string): Kept {
       const path = chapterPath(bookId, chId);
       const mine = unsent.list(path).filter((entry) => entry.by === options.session).at(-1);
       if (!mine && confirmed.get(path) === html) return { saved: true };
-      if (mine?.words === html) return unsent.stored(mine) ? { file: here() } : { lost: true };
-      const { durable } = unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null });
-      changed();
-      return durable ? { file: here() } : { lost: true };
+      let entry = mine;
+      if (entry?.words !== html) {
+        entry = unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null }).entry;
+        changed();
+      }
+      if (!unsent.stored(entry)) return { lost: true };
+      return files.online && options.page?.(entry)?.sending === html ? { saved: true } : { file: here() };
     },
     discardChapter(bookId: string, chId: string, seen: string[]): Promise<true> {
       const path = chapterPath(bookId, chId);

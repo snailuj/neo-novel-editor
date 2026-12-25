@@ -174,6 +174,35 @@ test('leaving says saved only when the server holds these very words and nothing
   assert.deepEqual(page.writes.keep(BOOK, 'ch-a', '<p>No room for this.</p>'), { lost: true });
 });
 
+test('leaving says saved while a send of these very words is to come from a window whose server answers, and never otherwise', async (t) => {
+  quiet(t);
+  const server = await shelf(t);
+  const storage = memoryStorage();
+  // what the window has asked to save and not yet heard about
+  let sending: string | undefined;
+  const page = load(server, { storage, page: () => ({ busy: true, sending }) });
+  const was = (await read(page))!;
+  page.writes.saw(CH, was);
+  const leave = (words: string) => page.writes.keep(BOOK, 'ch-a', words);
+  sending = '<p>Typed just now.</p>';
+  assert.deepEqual(leave('<p>Typed just now.</p>'), { saved: true });
+  assert.deepEqual(page.unsent.list().map((e) => e.words), ['<p>Typed just now.</p>'], 'and the browser keeps them until the server has them');
+  assert.deepEqual(leave('<p>Typed just now.</p>'), { saved: true }, 'asked again of the same words');
+  assert.deepEqual(leave('<p>Typed since.</p>'), { file: 'this browser' }, 'the send to come holds older words');
+  sending = undefined;
+  assert.deepEqual(leave('<p>No send to come.</p>'), { file: 'this browser' });
+  page.net.down();
+  await assert.rejects(page.writes.chapter(BOOK, 'ch-a', '<p>Into the tunnel.</p>', was));
+  sending = '<p>Into the tunnel.</p>';
+  assert.deepEqual(leave('<p>Into the tunnel.</p>'), { file: 'this browser' }, 'the server did not answer');
+  page.net.up();
+  await page.files.refresh();
+  assert.deepEqual(leave('<p>Into the tunnel.</p>'), { saved: true }, 'it answers again');
+  storage.full = true;
+  sending = '<p>No room for this.</p>';
+  assert.deepEqual(leave('<p>No room for this.</p>'), { lost: true });
+});
+
 test('going back to the saved words is not undone by an older save still waiting', async (t) => {
   quiet(t);
   const server = await shelf(t);
