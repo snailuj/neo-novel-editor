@@ -15,6 +15,7 @@ import { test } from 'node:test';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
 import { openOps } from '../../../server/ops.ts';
+import { treeWriter } from '../../../server/writer.ts';
 import { fakeClock } from './clock.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
@@ -60,7 +61,7 @@ async function started(t: Parameters<typeof tempHoard>[0], again?: ReturnType<ty
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state });
-  const server = createServer(library.tree, { log, ops });
+  const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   let stopped = false;
   const stop = async () => {
@@ -492,3 +493,30 @@ for (const [what, newPath, step] of [['in its folder', 'Tide 2.html', 'move'], [
     });
   }
 }
+
+test('Held-Until-The-Writer-Saves: a held page is the writer\'s again once their device changes its file, however it does, and not when the change is refused', async (t) => {
+  const { h, lib, library, client } = await started(t);
+  const writer = treeWriter(lib, library.tree);
+  const { gate } = library.history;
+  const BAD = '<p data-block="not citable">Refused words.</p>';
+  const version = () => library.tree.version(OURS)!;
+  const ways: Record<string, () => Promise<{ status: number }>> = {
+    save: () => client.put(OURS, AFTER, { 'If-Match': `"${version()}"` }),
+    remove: () => client.del(OURS, version()),
+    move: () => client.move(OURS, 'wiki/Moved.html', version()),
+  };
+  for (const [way, change] of Object.entries(ways)) {
+    await assert.rejects(library.history.around([OURS, THEIRS], async () => {
+      await writer.write(path.join(lib, OURS), BAD);
+      await writer.write(path.join(lib, THEIRS), BAD);
+    }), /gate refused/);
+    assert.deepEqual(gate.held(), [THEIRS, OURS].sort(), `${way}: both pages are held`);
+    assert.equal((await client.put(OURS, AFTER, { 'If-Match': '"stale"' })).status, 412);
+    assert.ok(gate.held().includes(OURS), `${way}: a refused save frees nothing`);
+    assert.equal((await change()).status, 200, way);
+    assert.deepEqual(gate.held(), [THEIRS], `${way}: only the page the writer changed is theirs again`);
+    assert.equal((await client.put(THEIRS, BEFORE, { 'If-Match': `"${library.tree.version(THEIRS)}"` })).status, 200);
+    await library.tree.exclusive(() => library.history.commit('idle'));
+    assert.equal(git(h.repo, 'status', '--porcelain').trim(), '', `${way}: nothing is left for the sync to wait on`);
+  }
+});
