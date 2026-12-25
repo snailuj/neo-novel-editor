@@ -48,8 +48,8 @@ const table = {
   "&.hne-cell .cm-line": { padding: "0" },
   ".hne-cell-read .cm-cursorLayer": { display: "none" },
   "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
-  // one line of room is kept for it, and on a phone the rest of it lies over the text below, so nothing moves
-  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0", containerType: "inline-size" },
+  // one line of room is kept for it, and what the dots open lies over the text below, so nothing moves
+  ".hne-table-strip": { position: "absolute", top: "calc(100% - 44px)", insetInline: "0", zIndex: "1", display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: "44px", fontSize: "0.8em", lineHeight: "1.3", color: muted, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", overflow: "clip", opacity: "0", containerType: "inline-size", readingFlow: "flex-visual" },
   // where it takes more than that line, a rule parts it from the text it lies over
   ".hne-table-strip::after": { content: "''", position: "absolute", top: "calc(max(46px, 100%) - 1px)", insetInline: "0", borderBlockStart: `1px solid ${border}` },
   ".hne-table:focus-within .hne-table-strip": { opacity: "1" },
@@ -65,6 +65,14 @@ const table = {
   ".hne-table-say:not(:empty)": { flex: "1 1 12em", padding: "4px 6px" },
   // its words stand under the text's first letters
   ".hne-table-strip > :first-child": { paddingInlineStart: "6px", textAlign: "start" },
+  // too narrow for them all: those that take out wait behind the dots, which stay where they are,
+  // and what there is to say has the rest of the line, cut short until the dots are pressed
+  "@container (max-width: 29em)": {
+    ".hne-table-act:nth-child(n+3), .hne-block-edit, .hne-table-say": { order: "1" },
+    ".hne-table-act:nth-child(2)": { marginInlineEnd: "0", paddingInlineEnd: "clamp(5px, 5cqi - 14px, 8px)", background: "none" },
+    ".hne-table-act:has(~ .hne-table-more[aria-expanded=false])": { "&:nth-child(n+3)": { display: "none" } },
+    ".hne-table-more[aria-expanded=false] ~ .hne-table-say:not(:empty)": { flex: "1 1 0", minWidth: "0", padding: "0 6px", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: "2", overflow: "hidden" },
+  },
   // a finger needs more room than a pointer
   "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },
 };

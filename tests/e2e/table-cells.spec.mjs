@@ -554,6 +554,96 @@ test('a word being composed stays in its cell when a button is pressed, and the 
   });
 });
 
+/** Makes the pane as wide as a phone's screen: one that isn't pinned shuts when the window changes, and it is never this narrow in the app yet. */
+async function narrow(page, width) {
+  const screen = await page.context().newCDPSession(page);
+  await screen.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  await page.evaluate((width) => {
+    const pane = document.getElementById('side-pane');
+    pane.classList.add('open');
+    pane.style.width = `${width}px`;
+  }, width);
+  await paneSettled(page);
+}
+
+// Rule: until the dots are pressed, the strip of a narrow table is one line in the room kept for
+// it, whatever it has to say, and no text is under it.
+const atRest = (page) => page.evaluate(() => {
+  const table = document.querySelector('.hoard-note-editor .hne-table:focus-within');
+  const strip = table.querySelector('.hne-table-strip');
+  const { bottom, right } = strip.getBoundingClientRect();
+  const under = table.querySelector('.hne-table-frame').getBoundingClientRect().bottom;
+  const text = [...document.querySelectorAll('.hoard-note-editor .cm-line')].map((line) => line.getBoundingClientRect().top).filter((top) => top >= under);
+  const buttons = [...strip.querySelectorAll('button')].filter((b) => b.checkVisibility()).map((b) => [b.textContent, b.getBoundingClientRect()]);
+  const say = strip.querySelector('.hne-table-say').getBoundingClientRect();
+  return {
+    names: buttons.map(([name]) => name),
+    lines: new Set(buttons.map(([, r]) => Math.round(r.top))).size,
+    small: buttons.filter(([, r]) => r.width < 44 || r.height < 44 || r.right > right + 0.5).map(([name]) => name),
+    covers: !text.length || bottom > Math.min(...text) + 0.5 || say.bottom > bottom + 0.5 || say.right > right + 0.5,
+  };
+});
+
+for (const width of [320, 360, 390]) {
+  test(`in a pane ${width} pixels wide the buttons stay on one line and over no text, and the dots hold those that take out`, async () => {
+    const REST = { names: ['+ Row', '+ Column', '\u22ef'], lines: 1, small: [], covers: false };
+    await withNote(NOTE, async ({ page, file }) => {
+      const says = page.locator('.hne-table:focus-within .hne-table-say');
+      await narrow(page, width);
+      await cell(page, 0, 0).click();
+      expect(await atRest(page)).toEqual(REST);
+      // the reason comes with the button it is for
+      await expect(says).toHaveText('');
+      await act(page, 'More for this table').click();
+      await expect(says).toHaveText('The heading row stays while the table does.');
+      await act(page, 'More for this table').click();
+      await expect(says).toHaveText('');
+
+      await cell(page, 2, 0).click();
+      expect(await atRest(page)).toEqual(REST);
+      const dots = () => act(page, 'More for this table').boundingBox();
+      const before = await dots();
+      await act(page, 'More for this table').click();
+      expect(await dots()).toEqual(before);
+      // a keyboard goes through them in the order they are seen
+      await page.keyboard.press('Alt+F10');
+      for (const name of ['Add a column after', 'More for this table', 'Remove row', 'Remove column', 'Add a row above', 'Add a column before', 'Edit HTML']) {
+        await page.keyboard.press('Tab');
+        await expect(act(page, name)).toBeFocused();
+      }
+      await act(page, 'Remove row').click();
+      await expect.poll(file).toBe(BELL.replace(/<tr><td>Tuesday.*\n/, ''));
+      // the dots stay open for the next one, and closed again leave the line to say it
+      await expect(act(page, 'Remove row')).toBeVisible();
+      await act(page, 'More for this table').click();
+      await expect(says).toHaveText('Row removed.');
+      expect(await atRest(page)).toEqual(REST);
+      expect((await where(page)).slice(0, 2)).toEqual([2, 0]);
+    });
+    // the longest it has to say
+    await withNote(HUB, async ({ page }) => {
+      await narrow(page, width);
+      await cell(page, 1, 0).click({ position: { x: 3, y: 3 } });
+      await expect(page.locator('.hne-table-say')).toContainText('This name comes from another note.');
+      expect(await atRest(page)).toEqual(REST);
+    });
+  });
+}
+
+test('the buttons that take out go behind the dots before there is no room for them, however wide the pane', async () => {
+  await withNote(NOTE, async ({ page }) => {
+    const seen = new Set();
+    for (let width = 400; width <= 460; width += 5) {
+      await narrow(page, width);
+      await cell(page, 2, 0).click();
+      const { names, ...rest } = await atRest(page);
+      expect([width, rest]).toEqual([width, { lines: 1, small: [], covers: false }]);
+      seen.add(names.length);
+    }
+    expect([...seen]).toEqual([3, 5]);
+  });
+});
+
 test('on a narrow screen a finger finds every button, 44 pixels or more, inside the page and with the cell keeping the keyboard', async () => {
   await withNote(NOTE, async ({ page, file }) => {
     const touch = await page.context().newCDPSession(page);

@@ -43,7 +43,7 @@ const button = (document: Document, className: string, text: string): HTMLButton
   return el;
 };
 
-/** The strip's buttons for rows and columns, and what one is called where its words are short. Remove table stands where the one it is there for would. The last two wait behind the "...". */
+/** The strip's buttons for rows and columns, and what one is called where its words are short. Remove table stands where the one it is there for would. The last two wait behind the "...", and in a narrow table those that take out too (theme.ts). */
 const ACTS: readonly [Act, string, string?][] = [
   ["row-below", "+ Row", "Add a row below"],
   ["column-after", "+ Column", "Add a column after"],
@@ -57,6 +57,9 @@ const ACTS: readonly [Act, string, string?][] = [
 /** What is in the way of an act at the caret's cell, or null. */
 export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled" | null => (filled ? "filled" : barred(grid, cell, act));
 
+/** Whether a button is out of sight, also where it waits behind the "..." for want of room (theme.ts). */
+const unseen = (el: HTMLElement): boolean => !!el.hidden || el.ownerDocument.defaultView!.getComputedStyle(el).display === "none";
+
 /** Shows the buttons with a use in the caret's cell, or none where this table does not have it, and turns off those that cannot work there. Gives the reasons. */
 export function showActs(box: HTMLElement, place: Place | null): string[] {
   const open = box.querySelector(".hne-table-more")!.getAttribute("aria-expanded") === "true";
@@ -65,8 +68,8 @@ export function showActs(box: HTMLElement, place: Place | null): string[] {
     const bar = place && inTheWay(place, act);
     el.hidden = !place || !offers(place.grid, place.cell, act) || (i > 4 && !open);
     el.setAttribute("aria-disabled", String(!!bar));
-    if (el.hidden) el.blur();
-    return bar && !el.hidden ? BARRED[bar] : "";
+    if (el === el.ownerDocument.activeElement && unseen(el)) el.blur();
+    return bar && !unseen(el) ? BARRED[bar] : "";
   }))];
 }
 
