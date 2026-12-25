@@ -1,6 +1,6 @@
 // Random histories of three tabs on one book, two of them in one browser: typing, saving, the
 // connection dropping, answers lost after the server has acted, reloads, a full storage, chapters
-// added and deleted, the book deleted, and each other's changes. Whatever happens, every word a page
+// added, deleted and restored from a snapshot, the book deleted, and each other's changes. Whatever happens, every word a page
 // was given to keep is on the server where the writer can see it, or the page said it was lost, or
 // the writer deleted it with the word on the screen.
 import assert from 'node:assert/strict';
@@ -10,7 +10,9 @@ import { load, memoryStorage, net, testServer, type TestServer } from './store-s
 
 /** `NEO_HISTORY_SEED=<n>` plays that one history again. */
 const ONLY = process.env.NEO_HISTORY_SEED;
-const HISTORIES = 200;
+/** `NEO_HISTORY_FROM=<n>` plays the ones from there on, for a longer search. */
+const FROM = Number(process.env.NEO_HISTORY_FROM ?? 1);
+const HISTORIES = Number(process.env.NEO_HISTORY_COUNT ?? 200);
 const ACTIONS = 22;
 const SERVERS = 8;
 
@@ -28,7 +30,7 @@ function random(seed: number): () => number {
 interface Chapter { text: string; known: string | undefined }
 
 /** How often each history reached the cases it is there to reach. */
-interface Reached { conflicts: number; keptOnClose: number; lostAnswers: number; lostWords: number; parked: number; chaptersDeleted: number; booksDeleted: number; savedAfterDelete: number }
+interface Reached { conflicts: number; keptOnClose: number; lostAnswers: number; lostWords: number; parked: number; chaptersDeleted: number; booksDeleted: number; savedAfterDelete: number; restored: number }
 
 const words = (text: string): string[] => text.match(/\[w\d+\]/g) ?? [];
 /** A refusal the page shows or retries: the server out of reach. Anything else fails the history. */
@@ -67,22 +69,31 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   const dropped = new Set<string>();
   /** What went wrong in something nobody waited for. */
   const failures: unknown[] = [];
+  /** The last text this browser's pages showed of each chapter, as its snapshots have it. */
+  const snapshots = new Map<string, string>();
+  /** Chapters the page had let go of and has again, until its list is saved (src/web/page.ts puttingBack). */
+  const restoring = new Set<string>();
   let twins = 0;
+  let removing = 0;
+  /** Deletes of a chapter's file, by chapter. */
+  const goingFiles = new Map<string, Promise<unknown>>();
 
   const look = async (id: string) => {
     const text = await neo.readChapter(book, id);
     chapters.set(id, { text, known: text });
+    snapshots.set(id, text);
   };
 
   /** A reload only works with the server there, which is where the page comes from. */
   async function open(): Promise<void> {
     network = net();
     loads += 1;
-    const page = load(server, { storage, network, session: `${name}${loads}` });
+    const page = load(server, { storage, network, session: `${name}${loads}`, putBack: (path) => restoring.has(path.slice(`${book}/chapters/`.length, -5)) });
     ({ writes, unsent } = page);
     unsent.beat();
     neo = createWebStore({ files: page.files, writes, t: (s) => s, freshFor: 0, notify: (n) => page.notices.push(n) });
     chapters = new Map();
+    restoring.clear();
     await neo.readLibrary();
     const meta = await neo.readBookMeta(book);
     // a book that is gone is off the shelf: there is nothing to open. A chapter that cannot be read is not shown
@@ -112,6 +123,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
 
   /** As app/saving.js persistChapter: another device's words get a chapter of their own first. */
   async function save(id: string): Promise<void> {
+    await goingFiles.get(id);
     const c = chapters.get(id)!;
     const html = c.text;
     let answer = await neo.writeChapter(book, id, html, c.known) as true | { conflict: string };
@@ -122,8 +134,16 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
       if (words(theirs).some((w) => !html.includes(w))) await keepTheirs(id, theirs);
       answer = await neo.writeChapter(book, id, html, theirs) as true | { conflict: string };
     }
-    if (answer === true) c.known = html;
+    if (answer === true) { c.known = html; snapshots.set(id, html); }
     if (answer === true && await server.text(`${book}/chapters/${id}.html`) === null) reached.savedAfterDelete += 1;
+  }
+
+  /** A restored chapter joins the list once its own save has landed. */
+  async function saveAndName(id: string): Promise<void> {
+    await save(id);
+    if (!restoring.has(id)) return;
+    await relist((order) => (order.includes(id) ? order : [...order, id]));
+    restoring.delete(id);
   }
 
   async function keepTheirs(after: string, theirs: string): Promise<void> {
@@ -161,10 +181,40 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
   async function removeChapter(id: string): Promise<void> {
     const c = chapters.get(id)!;
     chapters.delete(id);
+    snapshots.set(id, c.text);
+    restoring.delete(id);
     for (const w of words(c.text + (c.known ?? ''))) dropped.add(w);
     reached.chaptersDeleted += 1;
-    await relist((order) => order.filter((other) => other !== id));
-    await neo.deleteChapter(book, id, [c.known]);
+    removing += 1;
+    try {
+      await relist((order) => order.filter((other) => other !== id));
+      // as deleteChapterFile: one that is in the book again by now keeps its file, and its next save waits for this
+      if (chapters.has(id)) return;
+      const going = neo.deleteChapter(book, id, [c.known]);
+      goingFiles.set(id, going.catch(() => {}));
+      await going;
+    } finally {
+      removing -= 1;
+    }
+  }
+
+  /**
+   * As app/saving.js restoreSnapshot, of a chapter somebody has deleted: its file is written before the
+   * list names it. A page that shows it with words unsaved never let go of it. Answers with its words.
+   */
+  async function restore(pick: <T>(list: T[]) => T): Promise<string[]> {
+    const meta = await neo.readBookMeta(book);
+    if (!meta) return [];
+    const [order, removed] = [meta.chapterOrder, meta.removedChapters ?? []] as string[][];
+    const could = removed!.filter((id) => !order!.includes(id) && snapshots.has(id) && chapters.get(id)?.text === chapters.get(id)?.known);
+    if (!could.length) return [];
+    const id = pick(could);
+    const text = snapshots.get(id)!;
+    restoring.add(id);
+    chapters.set(id, { text, known: chapters.get(id)?.known });
+    await saveAndName(id);
+    reached.restored += 1;
+    return words(text);
   }
 
   /** From the shelf, so the book has been left first. */
@@ -183,6 +233,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     add,
     removeChapter,
     removeBook,
+    restore,
     /** The writer, or another device, does not wait for it. */
     aside: (going: Promise<unknown>) => {
       loose.push(going.catch((err) => { try { offline(err); } catch (unexpected) { failures.push(unexpected); } }));
@@ -191,7 +242,9 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
     open,
     reload,
     close,
-    save,
+    save: saveAndName,
+    /** A delete made here has not reached the server, or not all of it. */
+    deleting: () => removing > 0 || Object.keys(storage.dump()).some((key) => /(!gone|book\.json)#/.test(key)),
     dirty,
     ids: () => [...chapters.keys()],
     type(id: string, word: string): void { const c = chapters.get(id)!; c.text += `<p>${word}</p>`; },
@@ -207,7 +260,7 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
       storage.full = false;
       await Promise.allSettled(loose.splice(0));
       // a lost answer still armed takes one round
-      for (let round = 0; round < 3; round++) for (const id of dirty()) await save(id).catch(offline);
+      for (let round = 0; round < 3; round++) for (const id of dirty()) await saveAndName(id).catch(offline);
       await writes.resend();
       await reload();
       await writes.resend();
@@ -216,11 +269,11 @@ function browser(server: TestServer, name: string, book: string, reached: Reache
 }
 
 type Tab = ReturnType<typeof browser>;
-interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; type(): void; word(): string }
+interface Turn { pick<T>(list: T[]): T; tabs: Tab[]; all: Tab[]; type(): void; word(): string }
 
 /** Each thing a writer or the phone can do, with its share of the turns. */
 const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
-  [0.27, (_, turn) => turn.type()],
+  [0.24, (_, turn) => turn.type()],
   [0.22, (one, turn) => (one.dirty().length ? one.save(turn.pick(one.dirty())) : undefined)],
   [0.07, (one) => one.down()],
   [0.08, (one) => one.up()],
@@ -241,6 +294,16 @@ const ACTS: [share: number, act: (one: Tab, turn: Turn) => unknown][] = [
   [0.015, (one, turn) => {
     one.aside(one.removeBook());
     for (const other of turn.tabs) if (other !== one && other.ids().length) other.aside(other.add(turn.word(), true));
+  }],
+  // often of a chapter that has only just been deleted, here or in another tab, its delete done or still going on
+  [0.03, async (one, { all, tabs, pick }) => {
+    const deleter = pick(tabs);
+    const going = deleter.ids().length ? deleter.removeChapter(pick(deleter.ids())) : Promise.resolve();
+    if (pick([true, false])) await going; else deleter.aside(going);
+    const settled = !all.some((other) => other.deleting());
+    const back = await one.restore(pick);
+    // with no other delete on its way when it was put back, its words are the book's again
+    if (settled) for (const other of all) for (const w of back) other.dropped.delete(w);
   }],
 ];
 
@@ -281,7 +344,7 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
     const one = pick(tabs);
     try {
       const word = () => { typed.push(`[w${seed * 100_000 + typed.length}]`); return typed.at(-1)!; };
-      await act(one, next(), { pick, tabs, word, type: () => {
+      await act(one, next(), { pick, tabs, all: browsers, word, type: () => {
         const ids = one.ids().filter((id) => /^(ch|new)-\w+$/.test(id));
         if (ids.length) one.type(pick(ids), word());
       } });
@@ -307,8 +370,8 @@ async function history(server: TestServer, seed: number, reached: Reached): Prom
 
 test('however three tabs type, drop, reload and collide, no word is gone without the page saying so', { timeout: 120_000 }, async (t) => {
   for (const level of ['warn', 'error', 'debug'] as const) t.mock.method(console, level, () => {});
-  const reached: Reached = { conflicts: 0, keptOnClose: 0, lostAnswers: 0, lostWords: 0, parked: 0, chaptersDeleted: 0, booksDeleted: 0, savedAfterDelete: 0 };
-  const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: HISTORIES }, (_, i) => i + 1);
+  const reached: Reached = { conflicts: 0, keptOnClose: 0, lostAnswers: 0, lostWords: 0, parked: 0, chaptersDeleted: 0, booksDeleted: 0, savedAfterDelete: 0, restored: 0 };
+  const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: HISTORIES }, (_, i) => FROM + i);
   const servers = await Promise.all(Array.from({ length: Math.min(SERVERS, seeds.length) }, () => testServer(t, { apart: true })));
   await Promise.all(servers.map(async (server, lane) => {
     for (let i = lane; i < seeds.length; i += servers.length) {
@@ -319,6 +382,7 @@ test('however three tabs type, drop, reload and collide, no word is gone without
       }
     }
   }));
+  if (process.env.NEO_HISTORY_COUNT) console.info(JSON.stringify(reached));
   if (ONLY) return;
   // the histories are only worth their time if they reach the hard cases
   for (const [what, count] of Object.entries(reached)) assert.ok(count > 0, `no history reached: ${what}`);

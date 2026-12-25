@@ -324,6 +324,27 @@ test('a chapter put back here is not taken again by a delete that an earlier loa
   assert.equal(await server.text(CH), '<p>One.</p>');
 });
 
+test('a delete taken back out of reach of the server, by a page that then dies, leaves no file where nobody looks', async (t) => {
+  quiet(t);
+  for (const theirs of ['<p>One.</p>', '<p>One. Theirs.</p>']) {
+    const server = await shelf(t);
+    const storage = memoryStorage();
+    const page = open(server, { storage, session: 'one' });
+    await page.neo.readChapter(BOOK, 'c1');
+    const meta = (await page.neo.readBookMeta(BOOK))!;
+    page.net.down();
+    await page.neo.writeBookMeta(BOOK, { ...meta, chapterOrder: ['c2'], removedChapters: ['c1'] }, ['c1', 'c2']);
+    await assert.rejects(page.neo.deleteChapter(BOOK, 'c1', ['<p>One.</p>']), { name: 'SyncOffline' });
+    await assert.rejects(page.neo.writeChapter(BOOK, 'c1', '<p>One.</p>', '') as Promise<unknown>, { name: 'SyncOffline' });
+    // dead before its list could name the chapter again
+    if (theirs !== '<p>One.</p>') await server.put(CH, theirs);
+    await open(server, { storage, session: 'two' }).writes.resend();
+    assert.deepEqual((await server.json(`${BOOK}/book.json`)).chapterOrder, ['c2']);
+    assert.equal(await server.text(CH), null);
+    assert.deepEqual([...new Set(Object.values(await under(server, 'Unsaved/')))].sort(), [...new Set(['<p>One.</p>', theirs])].sort());
+  }
+});
+
 test('a tab that has not heard of a delete does not make another forget it', async (t) => {
   quiet(t);
   const server = await shelf(t);

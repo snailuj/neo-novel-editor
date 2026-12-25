@@ -325,6 +325,14 @@ export function createWrites(options: WriteOptions) {
     return unsent.add({ kind: 'gone', path: path + GONE, words: JSON.stringify([...versions]), base: held ?? before.find((entry) => entry.base !== null)?.base ?? null });
   };
 
+  /** No version of this chapter's file is any longer one that a delete may take without a copy. */
+  const unsee = (path: string) => {
+    for (const entry of unsent.list(path + GONE)) {
+      if (entry.words !== '[]') unsent.add({ kind: 'gone', path: entry.path, words: '[]', base: entry.base });
+      if (entry.by !== options.session) unsent.drop(entry);
+    }
+  };
+
   /** Moves what is left of a deleted book after the rest of it (books.ts). */
   let sweep: (bookId: string, folder: string) => Promise<void> = async () => { throw new Error('nothing here moves books'); };
   /** Books this page is deleting now. */
@@ -340,6 +348,7 @@ export function createWrites(options: WriteOptions) {
   async function finishDelete(entry: Entry): Promise<void> {
     const path = entry.path.slice(0, -GONE.length);
     if (path.endsWith('/book.json')) return finishBook(entry, path.split('/')[0]!);
+    if (aside.returning(path)) return; // what is left of it goes when the list names the chapter again
     const list = await files.fetch(listOf(path));
     const said = list && aside.listing(path, list);
     if (said === 'removed') await lock(path, () => discard(path, JSON.parse(entry.words)));
@@ -402,11 +411,10 @@ export function createWrites(options: WriteOptions) {
   return {
     chapter(bookId: string, chId: string, html: string, expected?: string): Promise<true | { conflict: string }> {
       const path = chapterPath(bookId, chId);
-      // a page that never had the chapter, or let go of it, can only be putting it back
-      const back = aside.letGo(path) && (!known.has(path) || Boolean(options.putBack?.(path)));
-      if (back) aside.puttingBack(path);
       answered.delete(path);
-      settled(path, back ? undefined : options.session); // an undo or a snapshot has put it back, whoever deleted it
+      // an undo or a restored snapshot. Until the list names it a delete is still to be finished if this
+      // page dies, and then these words are not ones that may go with the file
+      if (aside.putsBack(path, !known.has(path) || Boolean(options.putBack?.(path)))) unsee(path);
       const base = expected ?? known.get(path) ?? null;
       const before = own(path);
       const saved = queue({ kind: 'chapter', path, words: html, base }, (entry) => saveChapter(entry, expected === undefined));
@@ -454,6 +462,7 @@ export function createWrites(options: WriteOptions) {
     discardChapter(bookId: string, chId: string, seen: string[]): Promise<true> {
       const path = chapterPath(bookId, chId);
       const versions = seen.map(versionOf);
+      aside.leaves(path);
       remember(path, versions);
       return lock(path, () => {
         known.delete(path); // made again by an undo, it starts from nothing

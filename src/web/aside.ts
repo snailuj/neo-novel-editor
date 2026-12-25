@@ -59,6 +59,10 @@ export function createAside({ files, session, notify }: AsideOptions) {
    * back is written before the list that names it, so until the server has that list its own word on it is old.
    */
   const mine = new Set<string>();
+  /** Those of them that are being put back. */
+  const returning = new Set<string>();
+
+  const settle = (path: string): void => { for (const set of [mine, returning]) set.delete(path); };
 
   /** Writes `words` to the first of these names that is free, or already holds them. */
   async function createNew(name: (n: number) => string, words: string): Promise<string> {
@@ -190,18 +194,25 @@ export function createAside({ files, session, notify }: AsideOptions) {
     showedList(path: string, words: string, held: boolean): void {
       const ids = idsIn(words);
       shown.set(bookOf(path), ids);
-      if (held) for (const id of ids.listed) mine.delete(fileOf(path, id));
+      if (held) for (const id of ids.listed) settle(fileOf(path, id));
     },
-    /** Whether the list the page was last given or gave had let go of this chapter. */
-    letGo(path: string): boolean {
+    /**
+     * The page saves this chapter: whether it puts back one that its list, as it was last given or gave
+     * it, had let go of. `own`: the page itself has let go of the chapter, or never had it.
+     */
+    putsBack(path: string, own: boolean): boolean {
       const { listed, removed } = shown.get(bookOf(path)) ?? { listed: [], removed: [] };
-      return !listed.includes(idOf(path)) && removed.includes(idOf(path));
+      const back = !listed.includes(idOf(path)) && removed.includes(idOf(path)) && (own || mine.has(path));
+      if (back) for (const set of [mine, returning]) set.add(path);
+      return back;
     },
-    puttingBack: (path: string): void => { mine.add(path); },
+    returning: (path: string): boolean => returning.has(path),
+    /** The page deletes this chapter, put back before or not. */
+    leaves: (path: string): void => { returning.delete(path); },
     /** The server has this list: the chapters it names that this page was putting back. */
     landed(path: string, words: string): string[] {
       const back = idsIn(words).listed.map((id) => fileOf(path, id)).filter((chapter) => mine.has(chapter));
-      for (const chapter of back) mine.delete(chapter);
+      back.forEach(settle);
       return back;
     },
     /** The page saves its book list as `words`, made from `base`: the chapter files it takes out, those it names, and those of them it puts back. */
@@ -210,7 +221,8 @@ export function createAside({ files, session, notify }: AsideOptions) {
       const files = (ids: string[]) => ids.map((id) => fileOf(path, id));
       const out = files(now.removed.filter((id) => !was.removed.includes(id)));
       const back = files(now.listed.filter((id) => was.removed.includes(id) && !was.listed.includes(id)));
-      for (const chapter of [...out, ...back]) mine.add(chapter);
+      for (const chapter of out) { mine.add(chapter); returning.delete(chapter); }
+      for (const chapter of back) for (const set of [mine, returning]) set.add(chapter);
       return { out, named: files(now.listed), back };
     },
     /** The page was given or gave this title. */
