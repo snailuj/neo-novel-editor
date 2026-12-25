@@ -259,6 +259,14 @@ test('a save or a move that waits for another program to let go of the file is r
   assert.equal(hold.tries, 1, 'the lock was met, and the change stopped the save before a second try');
   assert.deepEqual([onDisk(h, 'wiki/a.html'), readdirSync(at(h, 'wiki'))], ['by hand', ['a.html']]);
 
+  // The program saves only as it refuses the second try, so a look before that try alone would miss it.
+  let refusals = 0;
+  hold.during = () => { if ((refusals += 1) === 2) writeFileSync(at(h, 'wiki/a.html'), 'by hand, later'); };
+  hold.busy = 3;
+  hold.tries = 0;
+  assert.equal((await refused(tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: tree.version('wiki/a.html')! }), 'stale', 412)).extra.version, blob(h.repo, 'by hand, later'));
+  assert.deepEqual([refusals, hold.tries, onDisk(h, 'wiki/a.html')], [2, 2, 'by hand, later']);
+
   const hand = tree.version('wiki/a.html')!;
   hold.during = () => writeFileSync(at(h, 'wiki/a.html'), 'by hand again');
   hold.busy = 1;
