@@ -10,7 +10,7 @@ import type { Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
-import { modelField, pending, revealed, trusted } from './state.ts';
+import { modelField, pending, rawChanges, revealed, trusted, type Raw } from './state.ts';
 import { nextUnit } from './units.ts';
 
 /** True when a range removes only markup, so the eye would see nothing go. */
@@ -39,18 +39,6 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
   }
   if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);
   return insertText(model, from, to, text, pendingWrap(model, from, tr.startState.field(pending)));
-}
-
-interface Raw {
-  from: number;
-  to: number;
-  text: string;
-}
-
-function rawChanges(tr: Transaction): Raw[] {
-  const out: Raw[] = [];
-  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, text: insert.sliceString(0, insert.length, "\n") }));
-  return out;
 }
 
 /** Several changes at once (a drag that moves text) are redone last first. */

@@ -7,13 +7,22 @@ import { parseModel, type Model, type Range } from './model.ts';
 /** Marks a change the editor built itself, which the filter lets through. */
 export const trusted = Annotation.define<boolean>();
 
+/** One stretch a transaction replaced, and what with. */
+export interface Raw extends Range {
+  text: string;
+}
+
+export function rawChanges(tr: Transaction): Raw[] {
+  const out: Raw[] = [];
+  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, text: insert.sliceString(0, insert.length, "\n") }));
+  return out;
+}
+
 /** The next model: moved along for plain typing, otherwise read again. */
 function follow(model: Model, tr: Transaction): Model {
   const source = tr.state.sliceDoc();
-  const changes: [number, number, string][] = [];
-  tr.changes.iterChanges((from, to, _a, _b, insert) => changes.push([from, to, insert.sliceString(0, insert.length, "\n")]));
-  const [only] = changes;
-  return (changes.length === 1 && only && typedInPlace(model, source, ...only)) || parseModel(source);
+  const [only, ...more] = rawChanges(tr);
+  return (only && !more.length && typedInPlace(model, source, only.from, only.to, only.text)) || parseModel(source);
 }
 
 export const modelField = StateField.define<Model>({

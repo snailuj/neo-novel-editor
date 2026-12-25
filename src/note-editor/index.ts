@@ -10,6 +10,7 @@ import { clipboard } from './clipboard.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { decorations } from './decorate.ts';
 import { editFilter } from './filter.ts';
+import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { liveKeys } from './keymap.ts';
 import { links, linkState } from './links.ts';
@@ -60,6 +61,7 @@ const live: Extension = [
   pending,
   decorations,
   editFilter,
+  cellGuard,
   shortcuts,
   links,
   clipboard,
@@ -133,7 +135,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     return state.update({ selection: EditorSelection.cursor(firstText(state)) }).state;
   };
 
-  const view = new EditorView({ state: newState(options.doc), parent });
+  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldToCell(trs)) });
 
   return {
     view,
