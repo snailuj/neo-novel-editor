@@ -199,8 +199,8 @@ test('Import-Never-Writes-Over-A-Device: a page a device writes mid-import keeps
 });
 
 // Rule Import-Commits-Only-What-Stands: the librarian's commit takes an imported file only
-// while the tree still holds what the import wrote; a device's later write waits for the
-// author's next commit.
+// while the disk still holds what the import wrote; a later write by a device, or by a program
+// outside the server, waits for the author's next commit.
 test('Import-Commits-Only-What-Stands: a page a device writes after the import wrote it stays out of the librarian\'s commit', async (t) => {
   const seen: string[] = [];
   const s = await importerFor(t, async (change, s) => {
@@ -216,6 +216,21 @@ test('Import-Commits-Only-What-Stands: a page a device writes after the import w
   assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
   assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the device\'s page is not committed as the librarian\'s');
   assert.match(git(s.h.repo, 'status', '--porcelain'), /wiki\/Field Notes\.html/, 'it waits for the next commit');
+});
+
+test('Import-Commits-Only-What-Stands: a page changed outside the server after the import wrote it stays out of the librarian\'s commit', async (t) => {
+  const seen: string[] = [];
+  const s = await importerFor(t, async (change, s) => {
+    seen.push(change.page);
+    if (seen.length === 2) writeFileSync(path.join(s.lib, 'wiki', 'Field Notes.html'), '<p>Typed outside.</p>');
+  });
+  await s.run(BOTH);
+  assert.equal(seen.length, 2, 'the page changed mid-import');
+  assert.equal(git(s.h.repo, 'log', '-1', '--format=%an').trim(), LIBRARIAN.name);
+  const files = git(s.h.repo, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+  assert.ok(files.includes('library/wiki/Harbour.html'), `the baseline: the commit holds the import's other page: ${files.join(', ')}`);
+  assert.ok(!files.includes('library/wiki/Field Notes.html'), 'the changed page is not committed as the librarian\'s');
+  assert.equal(readFileSync(path.join(s.lib, 'wiki', 'Field Notes.html'), 'utf8'), '<p>Typed outside.</p>');
 });
 
 // Rule Idle-Commits-Leave-An-Import-Out: while an import runs, a commit of the devices'
@@ -238,11 +253,19 @@ test('Idle-Commits-Leave-An-Import-Out: an idle commit mid-import takes the devi
   assert.deepEqual(files.filter((f) => f.startsWith('library/wiki/') || f.startsWith('library/.neo/')), [], 'and none of the import\'s files');
 });
 
+// Taken out after parsing, as JSON writes each backslash of a Windows path twice.
+const record = (line: string, repo: string) => JSON.parse(line, (_key, v) => (typeof v === 'string' ? v.split(repo).join('<repo>') : v)) as Record<string, unknown>;
+
+test('a record loses the clone\'s folder from its paths, a Windows one too, and nothing else', () => {
+  const line = JSON.stringify({ src: 'D:\\neo-temp\\repo\\lore\\Harbour.md', dest: 'wiki/Harbour.html', hop: 2 });
+  assert.deepEqual(record(line, 'D:\\neo-temp\\repo'), { src: '<repo>\\lore\\Harbour.md', dest: 'wiki/Harbour.html', hop: 2 });
+});
+
 // What a library holds after an import, less what differs between any two clean runs
 // (times, the clone's folder, block ids and the hashes and ids made from them), so two compare.
 function footprint(lib: string, repo: string) {
   const read = (rel: string) => readFileSync(path.join(lib, rel), 'utf8');
-  const lines = (rel: string) => read(rel).split('\n').filter(Boolean).map((l) => JSON.parse(l.split(repo).join('<repo>')) as Record<string, unknown>);
+  const lines = (rel: string) => read(rel).split('\n').filter(Boolean).map((l) => record(l, repo));
   const keep = (r: Record<string, unknown>, ...k: string[]) => JSON.stringify(Object.fromEntries(k.map((x) => [x, r[x]])));
   return {
     files: filesUnder(lib).sort(),
@@ -308,11 +331,16 @@ async function survivesEveryStop(t: Parameters<typeof tempHoard>[0], prepare: (s
   assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
 }
 
-test('Import-Survives-A-Stuck-Rebase: a first import refused part way finishes on a second run, with nothing doubled', async (t) => {
+// Each of these runs the import twice for every write it makes, so its time goes on starting git,
+// which Windows does slowly: the first runs past the run's usual 120 s there. Reusing one readied
+// library would not help it, as readying is about an eighth of its time.
+const EVERY_STOP = { timeout: 300_000 };
+
+test('Import-Survives-A-Stuck-Rebase: a first import refused part way finishes on a second run, with nothing doubled', EVERY_STOP, async (t) => {
   await survivesEveryStop(t, async () => {}, 7);
 });
 
-test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a second run, with nothing doubled', async (t) => {
+test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a second run, with nothing doubled', EVERY_STOP, async (t) => {
   await survivesEveryStop(t, async (s) => {
     assert.equal((await importAll(s)).status, 200);
     assert.equal((await s.op('ripple.run', {})).status, 200);

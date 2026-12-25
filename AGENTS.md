@@ -246,7 +246,7 @@ npm run package:mac        # macOS build; npm run package calls this
 npm run package:linux      # AppImage via electron-builder; also package, package:mac, package:win, package:all
 ```
 
-Tests use `node:test` and load the window's code (`appSource()`) or `spell-worker.js` inside `vm`. Every push to main and every pull request runs `npm test` and `npm run test:e2e` (every `scripts/*.e2e.js`, each a real NEO on a throwaway library) on a Mac (`.github/workflows/tests.yml`); a new e2e file joins by being named `*.e2e.js`. On `v*` tags a Windows smoke test checks the packaged exe boots and creates a library (`.github/workflows/build.yml`). Pocket builds from `.github/workflows/pocket.yml`.
+Tests use `node:test` and load the window's code (`appSource()`) or `spell-worker.js` inside `vm`. Every push to main and every pull request runs `npm test`, `npm run test:unit` and `npm run test:e2e` (every `scripts/*.e2e.js`, each a real NEO on a throwaway library) on Linux and on Windows (`.github/workflows/tests.yml`). The same runs once a week on a Mac (`.github/workflows/tests-mac.yml`). A new e2e file joins by being named `*.e2e.js`. On `v*` tags a Windows smoke test checks the packaged exe boots and creates a library (`.github/workflows/build.yml`). Pocket builds from `.github/workflows/pocket.yml`.
 
 `node scripts/check-romanian-package.js <Resources dir>` compares a packaged app's dictionaries to the source tree. `node scripts/benchmark-spellcheck.js` times the checker. Neither is an npm script.
 

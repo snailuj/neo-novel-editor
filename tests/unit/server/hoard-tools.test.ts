@@ -240,7 +240,9 @@ test('a uv path under a regular file is unavailable, not a startup failure', asy
   writeFileSync(file, 'x');
   // spawn throws ENOTDIR synchronously for this path instead of emitting an error event.
   const { client, lines } = await startServer(t, h, { hoardTools: { uv: { command: path.join(file, 'uv') } } });
-  assert.ok(lines.some((l) => l.msg === 'hoard.uv.probe' && l.available === false && /could not be started/.test(String(l.reason))));
+  // Windows answers ENOENT for a path under a file, which reads as uv not being there.
+  const why = process.platform === 'win32' ? /was not found on the host/ : /could not be started/;
+  assert.ok(lines.some((l) => l.msg === 'hoard.uv.probe' && l.available === false && why.test(String(l.reason))));
   const r = await post(client, 'lint');
   assert.deepEqual([r.status, r.json.code], [503, 'tool_unavailable']);
 });

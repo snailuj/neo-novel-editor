@@ -49,8 +49,11 @@ function vault(t: TestContext, notes: Record<string, string> = {}) {
 type Vault = ReturnType<typeof vault>;
 const states = (v: Vault, ...args: string[]) => Object.fromEntries((JSON.parse(v.run('inbox', 'status', '--json', ...args).out) as { path: string; state: string }[]).map((r) => [r.path, r.state]));
 
+// Windows refuses " in a file name; an apostrophe is still a name that a command line can misread
+const ODD = `inbox/old ${process.platform === 'win32' ? "'quoted'" : '"quoted"'} né.html`;
+
 test('status takes each note\'s clock from its last commit', (t) => {
-  const v = vault(t, { 'inbox/old "quoted" né.html': html('<p>a</p>'), 'inbox/edited.md': 'b\n', 'inbox/sub/deep.md': 'c\n', 'inbox/.debris': 'x', 'lore/x.md': 'x\n' });
+  const v = vault(t, { [ODD]: html('<p>a</p>'), 'inbox/edited.md': 'b\n', 'inbox/sub/deep.md': 'c\n', 'inbox/.debris': 'x', 'lore/x.md': 'x\n' });
   v.write('inbox/fresh.md', 'd\n');
   v.write('inbox/edited.md', 'b, appended\n');
   v.commit(new Date(Date.now() - DAY / 6));
@@ -58,13 +61,13 @@ test('status takes each note\'s clock from its last commit', (t) => {
   v.write('inbox/untracked.html', html('<p>e</p>'));
   v.write('inbox/photo.jpg', Buffer.from([0xff, 0xd8]));
   assert.deepEqual(states(v), {
-    'inbox/edited.md': 'settling', 'inbox/fresh.md': 'settling', 'inbox/old "quoted" né.html': 'ready', 'inbox/photo.jpg': 'settling',
+    'inbox/edited.md': 'settling', 'inbox/fresh.md': 'settling', [ODD]: 'ready', 'inbox/photo.jpg': 'settling',
     'inbox/sub/deep.md': 'settling', 'inbox/untracked.html': 'settling',
   });
   assert.equal(states(v, '--quiet-hours', '1')['inbox/edited.md'], 'ready');
   const got = v.run('inbox', 'status');
   assert.equal(got.code, 0);
-  assert.match(got.out, /^ready {9}inbox\/old "quoted" né\.html {2}\(quiet for 240\.0h\)$/m);
+  assert.match(got.out, new RegExp(`^ready {9}${ODD.replaceAll('.', '\\.')} {2}\\(quiet for 240\\.0h\\)$`, 'm'));
   assert.equal(v.run('inbox', 'status', '--quiet-hours', 'soon').code, 2);
 });
 
