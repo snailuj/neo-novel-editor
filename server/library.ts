@@ -2,6 +2,7 @@
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
 import { ApiError } from './errors.ts';
+import { noLinks, serveOnly, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { openHistory, type History } from './history.ts';
@@ -11,6 +12,8 @@ import { openTree, type Tree } from './tree.ts';
 
 export interface LibraryOptions {
   repo: string; library: string; state: string; log: Log;
+  /** The names at the clone's top to serve, in place of one library folder (library is then ''). */
+  folders?: Folders;
   author: Identity | null;
   librarian: Identity;
   idleSeconds: number;
@@ -30,11 +33,11 @@ export interface OpenLibrary {
 }
 
 export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary> {
-  const { log } = options;
+  const { log, folders } = options;
   // The history needs the tree's exclusive and the tree needs the history's wrote; each reaches the other late.
   const late: { tree?: Tree; sync?: Sync } = {};
   const history = await openHistory({
-    repo: options.repo, library: options.library, state: options.state, author: options.author, librarian: options.librarian,
+    repo: options.repo, library: options.library, folders, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
@@ -49,12 +52,16 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     const operation = stoppedOperation(history.repo.top);
     return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
   };
-  const tree = await openTree({
+  const opened = await openTree({
     repo: options.repo, library: options.library, state: options.state, log,
+    // a path that goes through a link is not the file its name says
+    ...(folders ? { folders, disk: noLinks(options.repo) } : {}),
     onChange: (device) => history.wrote(device),
     hold: refusal,
     stateExtra: () => ({ history: { lastCommit: history.lastCommit(), sync: late.sync?.status() } }),
   });
+  // every reader and writer of the library gets the wrapped tree, so none can leave the list
+  const tree = folders ? serveOnly(opened, folders, options.repo) : opened;
   late.tree = tree;
   await history.start();
   const sync = await openSync({ history, tree, intervalMs: options.syncSeconds * 1000, log, clock: options.clock });

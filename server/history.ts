@@ -16,6 +16,8 @@ import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { currentDevice, recordingWrites } from './device.ts';
+import { ApiError } from './errors.ts';
+import type { Folders } from './folders.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
@@ -25,6 +27,8 @@ export interface HistoryOptions {
   repo: string;
   /** The library's folder name in the clone. */
   library: string;
+  /** The names at the clone's top to serve, in place of one library folder. */
+  folders?: Folders;
   /** The state folder; an empty hooks folder is made inside it. */
   state: string;
   /** The commit author; null takes the clone's git config, and a missing identity fails the start. */
@@ -133,13 +137,16 @@ export class RebaseInProgress extends Error {
   constructor() { super('a rebase is in progress in the clone, so the library is not committed until it is finished or aborted'); }
 }
 
-/** The library as a folder of the clone, with the tree's temp files kept out of every commit. */
-async function locate(repo: string, library: string): Promise<LibraryRepo> {
+/** The library as a folder of the clone or a list of names at its top, with the tree's temp files kept out of every commit. */
+async function locate(repo: string, library: string, folders?: Folders): Promise<LibraryRepo> {
   const top = path.resolve(await topLevel(repo));
-  const libraryDir = path.join(await realpath(repo), ...checkPath(library.replace(/\/+$/, '')).split('/'));
+  const inner = folders ? [] : checkPath(library.replace(/\/+$/, '')).split('/');
+  const libraryDir = path.join(await realpath(repo), ...inner);
   const rel = path.relative(top, libraryDir).split(path.sep).join('/');
   if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) throw new Error(`the library ${libraryDir} is not inside the work tree ${top}`);
-  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`] };
+  // the list's names are the top's own, and git's names are all from there
+  if (folders && rel !== '') throw new Error(`--folders needs --repo to be the top of its clone, ${top}`);
+  return { top, prefix: rel === '' ? '' : `${rel}/`, library: libraryDir, ignore: [`${TEMP_PREFIX}*`], ...(folders ? { folders } : {}) };
 }
 
 /** The author git would commit as, or an error that names the way to give one. */
@@ -164,7 +171,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const asData = (data: unknown): Record<string, unknown> | undefined => (data !== null && typeof data === 'object' ? data as Record<string, unknown> : data === undefined ? undefined : { data });
   const gitLog = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => log(level, message, asData(data));
   const git = createGit({ hooksPath: hooks, log: gitLog });
-  const repo = await locate(options.repo, options.library);
+  const repo = await locate(options.repo, options.library, options.folders);
+  const unserved = (file: string) => repo.folders !== undefined && !repo.folders.serves(file);
   const pullMarker = path.join(options.state, PULL_MARKER);
   // A crash mid-pull leaves the rebase stopped with markers in the library; the tree must
   // never read them, so the rebase is undone before it opens. Only the server's own: a
@@ -327,6 +335,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();
+      const file = String('page' in target ? target.page : `${target.bookId}/chapters/${target.chId}.html`);
+      if (unserved(file)) throw new ApiError('not_served', 403, `not served: ${file}`, { path: file });
       const lines = 'page' in target
         ? await blamePage(git, repo.library, target.page, blameOptions)
         : await blameChapter(git, repo.library, target, blameOptions);
@@ -336,6 +346,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     held: (paths) => { const held = new Set(gate.held()); return paths.filter((p) => held.has(p)); },
     release: (paths) => gate.release(paths),
     async show(commit, rel) {
+      if (unserved(rel)) return null;
       try {
         return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
       } catch (err) {

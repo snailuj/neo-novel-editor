@@ -1,0 +1,110 @@
+// Rule: a library opened on a list of names never takes an unserved file into a commit, a
+// feed entry or an answer of its history, while git itself still keeps the whole clone.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { listFolders } from '../../../server/folders.ts';
+import { createServer } from '../../../server/http.ts';
+import { commits, git, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
+import { refused, type Hoard } from './hoard.ts';
+import { clientFor } from './support.ts';
+import { LIST, UNSERVED, vault, write } from './vault.ts';
+
+type T = Parameters<typeof openWithHistory>[0];
+
+const folders = () => listFolders(LIST);
+const seedAll = (top: string) => { git(top, 'add', '-A'); git(top, 'commit', '-q', '-m', 'seed'); };
+const status = (top: string) => git(top, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).sort();
+
+async function http(t: { after(fn: () => unknown): void }, tree: Parameters<typeof createServer>[0]) {
+  const server = createServer(tree, { log: () => {} });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
+  return clientFor(server);
+}
+
+/** A vault cloned from a bare remote, with a second clone for another writer. */
+function syncVault(t: T): Hoard & { remote: string; other: string } {
+  const h = syncHoard(t);
+  pushFrom(h.other, { ...UNSERVED, 'inbox/a.html': '<p>a</p>', 'inbox/old.bak': 'v1', 'lore/b.html': '<p>b</p>' }, 'a vault');
+  git(h.repo, 'pull', '-q', 'origin', 'main');
+  return { ...h, library: '' };
+}
+
+test('the idle commit of a served vault takes a note captured into a folder the clone did not have yet, and leaves unserved changes as they were', async (t) => {
+  const h = vault(t);
+  rmSync(path.join(h.repo, 'inbox'), { recursive: true });
+  seedAll(h.repo);
+  write(h.repo, '_meta/tool.py', 'print(2)\n');
+  write(h.repo, '.claude/new', 'untracked');
+  write(h.repo, 'secret.txt', 'changed');
+  const unserved = [' M _meta/tool.py', ' M secret.txt', '?? .claude/new'];
+  const l = await openWithHistory(t, h, { folders: folders() });
+  assert.deepEqual([commits(h.repo).length, status(h.repo), existsSync(path.join(h.repo, 'inbox'))], [1, unserved, false], 'the baseline');
+  const client = await http(t, l.tree);
+
+  const put = await client.put('inbox/Milk.html', '<p>milk</p>', { 'If-None-Match': '*' });
+  assert.equal(put.status, 200, JSON.stringify(put.json));
+  await l.time.advance(60_000);
+  await l.history.drained();
+
+  const made = commits(h.repo);
+  assert.deepEqual([made.length, made[0].checkpoint, made[0].files], [2, 'idle', ['inbox/Milk.html']]);
+  assert.deepEqual(status(h.repo), unserved);
+});
+
+test('a pull that changes served and unserved files updates both on disk through git, and the feed names only the served one', async (t) => {
+  const h = syncVault(t);
+  const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });
+  const { seq } = await l.tree.state();
+  pushFrom(h.other, { '_meta/tool.py': 'print(2)\n', '_deprecated/new.html': '<p>gone</p>', 'inbox/a.html': '<p>a, again</p>' });
+
+  const synced = await l.sync.runOnce();
+  assert.equal(synced.state, 'ok', synced.message);
+  assert.deepEqual(l.tree.changes(seq, 500).changes.map((c) => c.path), ['inbox/a.html']);
+  assert.equal(readFileSync(path.join(h.repo, '_meta', 'tool.py'), 'utf8'), 'print(2)\n');
+  assert.equal(readFileSync(path.join(h.repo, '_deprecated', 'new.html'), 'utf8'), '<p>gone</p>');
+});
+
+test('a blocked pull of a served vault says which changed files are unserved, ignored and held back, each with its own cure', async (t) => {
+  const h = syncVault(t);
+  const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  write(h.repo, 'secret.txt', 'changed');
+  write(h.repo, 'inbox/old.bak', 'v2');
+  write(h.repo, 'lore/b.html', '<p>a librarian edit the gate refused</p>');
+  l.history.commit = async () => null;
+
+  const blocked = await l.sync.runOnce();
+  assert.equal(blocked.state, 'error');
+  const parts = blocked.message.split('; ');
+  assert.equal(parts.length, 3, blocked.message);
+  const named = { 'secret.txt': /files the server does not commit/, 'inbox/old.bak': /git rm --cached inbox\/old\.bak/, 'lore/b.html': /held back from history/ };
+  for (const [file, bucket] of Object.entries(named)) {
+    assert.deepEqual(parts.filter((part) => part.includes(file)).map((part) => bucket.test(part)), [true], `${file} in ${blocked.message}`);
+  }
+});
+
+test('the history of a served vault blames a served page, and neither blames nor shows a file the list does not serve', async (t) => {
+  const h = vault(t);
+  write(h.repo, 'wiki/x.html', '<p>unlisted</p>\n');
+  seedAll(h.repo);
+  const l = await openWithHistory(t, h, { folders: folders() });
+  const head = (await l.history.head())!;
+
+  assert.deepEqual((await l.history.blame({ page: 'lore/b.html' })).map((line) => line.who), ['author']);
+  assert.equal(await l.history.show(head, 'lore/b.html'), '<p>b</p>');
+  await refused(l.history.blame({ page: 'wiki/x.html' }), 'not_served', 403);
+  assert.equal(await l.history.show(head, 'wiki/x.html'), null);
+  assert.equal(await l.history.show(head, 'secret.txt'), null);
+});
+
+test('a list is refused over a repo folder that is not the top of its clone, since the names are the top\'s', async (t) => {
+  const h = vault(t);
+  seedAll(h.repo);
+  const below = { ...h, repo: path.join(h.repo, 'lore') };
+  await assert.rejects(openWithHistory(t, below, { folders: folders() }), /--folders needs --repo to be the top of its clone/);
+  assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: h.repo, encoding: 'utf8' }), '');
+});

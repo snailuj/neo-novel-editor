@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -11,15 +11,16 @@ import { git, LIBRARIAN } from './history-support.ts';
 import { tempHoard, type Hoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
 import { clientAt } from './support.ts';
+import { LIST, vault } from './vault.ts';
 
 const SERVER = path.resolve(import.meta.dirname, '../../../server');
 
 /** Starts main.ts with `preload` loaded before it, and gives its port once it listens; the test's end stops it. */
-async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, preload: string): Promise<number> {
+async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, preload: string, extra: string[] = [], said: string[] = []): Promise<number> {
   const child = spawn(process.execPath, [
     '--import', pathToFileURL(preload).href, path.join(SERVER, 'main.ts'),
     '--repo', h.repo, '--state', h.state, '--port', '0', '--idle-seconds', '3600', '--sync-seconds', '0',
-    '--librarian', `${LIBRARIAN.name} <${LIBRARIAN.email}>`,
+    '--librarian', `${LIBRARIAN.name} <${LIBRARIAN.email}>`, ...extra,
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   const ended = once(child, 'exit');
   t.after(async () => { child.kill(); await ended; });
@@ -28,7 +29,7 @@ async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, pr
     const read = (chunk: Buffer) => {
       out += chunk.toString();
       const port = /"msg":"listening".*?"port":(\d+)/.exec(out)?.[1];
-      if (port) resolve(Number(port));
+      if (port) { said.push(out); resolve(Number(port)); }
     };
     child.stdout.on('data', read);
     child.stderr.on('data', read);
@@ -93,4 +94,21 @@ test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s s
   assert.equal(git(h.repo, 'show', `HEAD:library/${saved}`), TYPED);
   assert.equal(readFileSync(path.join(lib, saved), 'utf8'), TYPED);
   assert.notEqual(git(h.repo, 'log', '-1', '--format=%an', '--', `library/${saved}`).trim(), LIBRARIAN.name, 'the words typed are the writer\'s');
+});
+
+test('the server as it is started with --folders serves the listed names of the clone, and says the list as it starts to listen', async (t) => {
+  const h = vault(t);
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'seed');
+  const preload = path.join(h.root, 'preload.mjs');
+  writeFileSync(preload, '');
+  const said: string[] = [];
+  const client = clientAt(await running(t, h, preload, ['--folders', LIST.join(',')], said));
+
+  assert.equal((await client.get('inbox/a.html')).body.toString(), '<p>a</p>');
+  assert.equal((await client.get('secret.txt')).json.code, 'not_served');
+  assert.equal((await opDone(client, 'pages.create', { tree: 'lore', path: 'Tide.html', html: '<p>Tide.</p>' })).status, 200);
+  assert.equal(existsSync(path.join(h.repo, 'lore', 'Tide.html')), true);
+  const listening = said.join('').split('\n').find((line) => line.includes('"msg":"listening"'))!;
+  assert.deepEqual(JSON.parse(listening).folders, ['.neo/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
 });

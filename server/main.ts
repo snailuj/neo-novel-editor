@@ -12,7 +12,7 @@ const log = createLogger();
 async function main(): Promise<void> {
   const config = await parseConfig(process.argv.slice(2), process.env);
   const library = await openLibrary({
-    repo: config.repo, library: config.library, state: config.state, log,
+    repo: config.repo, library: config.library, folders: config.folders, state: config.state, log,
     author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds,
   });
   const { tree } = library;
@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     server.listen(config.port, config.host, resolve);
   });
   const address = server.address();
-  log('info', 'listening', { address, repo: config.repo, library: config.library, state: config.state, seq: tree.currentSeq(), idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds });
+  log('info', 'listening', { address, repo: config.repo, library: config.library, folders: config.folders?.names(), state: config.state, seq: tree.currentSeq(), idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds });
 
   let closing = false;
   const close = (signal: string) => {
