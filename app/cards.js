@@ -1137,29 +1137,54 @@ async function darlingFirst(entry, refusedText) {
   return true;
 }
 
+// A card's lines as Darlings holds them
+function linesHtml(ps) {
+  const holder = document.createElement('div');
+  for (const p of ps) holder.appendChild(p.cloneNode(true));
+  for (const p of holder.querySelectorAll('[data-sec-id]')) p.removeAttribute('data-sec-id');
+  return captureBody(holder);
+}
+// Sends a card's lines to Darlings, then answers the card as the page has it now, for the
+// caller to take out: the page may have been drawn again meanwhile, or written on. null once
+// the delete is off (see darlingFirst), or when no card holds exactly the lines that were
+// sent: it stays then, and the copy in Darlings does no harm. `cards` lists the page's
+// cards, the likeliest first, and `linesOf` a card's lines.
+async function cardToDarlings(card, { cards, linesOf, chId, label, refused }) {
+  const lines = linesOf(card);
+  const html = linesHtml(lines);
+  const entry = {
+    id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    html,
+    text: lines.map((p) => p.textContent).join('\n').trim().slice(0, 2000),
+    chapterId: chId,
+    chapterLabel: label,
+    date: new Date().toISOString()
+  };
+  if (!(await darlingFirst(entry, refused))) return null;
+  // an undo already sealed, by typing meanwhile, takes that typing for all that has changed:
+  // it does not put these lines back, so it must not take them out of Darlings either
+  for (const { after } of undoStack) if (after) after.darlings = after.darlings.filter((d) => d.id !== entry.id);
+  return cards().find((c) => c && linesHtml(linesOf(c)) === html) || null;
+}
+
 // A section card's Delete: its writing leaves the manuscript for Darlings
 // (saved there before the chapter is), its note goes, and ⌘Z puts it back
 async function deleteSectionToDarlings(chId, segIdx, quiet = false) {
   if (refuseNotLoaded([chId])) return;
-  const body = chapterBodyEl(chId);
-  const seg = chapterSegments(chId)[segIdx];
-  if (!body || !seg) return;
+  let seg = chapterSegments(chId)[segIdx];
+  if (!seg) return;
   if (!quiet) snapshotStructure('section delete');
-  const prose = seg.ps.filter((p) => !p.classList.contains('ghost'));
   if (seg.words) {
-    const holder = document.createElement('div');
-    for (const p of prose) holder.appendChild(p.cloneNode(true));
-    for (const p of holder.querySelectorAll('[data-sec-id]')) p.removeAttribute('data-sec-id');
-    const entry = {
-      id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      html: captureBody(holder),
-      text: prose.map((p) => p.textContent).join('\n').slice(0, 2000),
-      chapterId: chId,
-      chapterLabel: chapterName(chId),
-      date: new Date().toISOString()
-    };
-    if (!(await darlingFirst(entry, t('NEO couldn’t save to Darlings, so the section stays where it was')))) return;
+    seg = await cardToDarlings(seg, {
+      cards: () => { const segs = chapterSegments(chId); return [segs[segIdx], ...segs]; },
+      linesOf: (s) => s.ps.filter((p) => !p.classList.contains('ghost')),
+      chId,
+      label: chapterName(chId),
+      refused: t('NEO couldn’t save to Darlings, so the section stays where it was')
+    });
+    if (!seg) return;
   }
+  const body = chapterBodyEl(chId); // the one on the page now
   liftSegment(body, seg);
   if (seg.id) book.sectionNotes[chId] = (book.sectionNotes[chId] || []).filter((s) => s.id !== seg.id);
   orderSectionNotes(chId);

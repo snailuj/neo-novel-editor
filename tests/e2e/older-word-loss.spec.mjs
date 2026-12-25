@@ -1000,3 +1000,57 @@ test('words typed in a chapter after another action, while its delete waits, com
   await flush(page);
   expect((await onDisk(fixture, bookId)).files['ch-two']).toBe(WORDS_TWO + ' Zulu words.');
 }));
+
+// Rule: a section or a scene waiting on Darlings leaves the page as it then stands: only
+// if it is there with exactly the words that were sent, and with no other word lost.
+const cardDelete = {
+  section: (page) => page.evaluate(() => {
+    window.__delete = deleteSectionToDarlings('ch-one', 1).then(() => 'done', (err) => String(err));
+  }),
+  scene: (page) => page.evaluate(() => {
+    const cell = selectableCells().filter((x) => x.dataset.kind === 'scene')[1];
+    switchTab('manuscript');
+    window.__delete = deleteSceneToDarlings(cell).then(() => 'done', (err) => String(err));
+  }),
+};
+const redraw = (page) => page.evaluate(() => renderChapters());
+for (const c of [
+  { name: 'the page is drawn again and words are typed above it', redraw: true, type: 'above', gone: true },
+  { name: 'words are typed above it', type: 'above', gone: true },
+  { name: 'the page is drawn again and words are typed in it', redraw: true, type: 'in' },
+  { name: 'words are typed in it', type: 'in' },
+  { name: 'another one is put above it', redraw: true, above: true, gone: true },
+]) {
+  for (const kind of ['section', 'scene']) {
+    test(`a ${kind} delete waits while ${c.name}`, withBook(async ({ fixture, page, bookId }) => {
+      const of = kind === 'section'
+        ? { id: bookId, ch: 'ch-one', html: SPLIT_ONE, above: 'Alpha line.', in: 'Bravo line.', words: ['Alpha line.', '*** Bravo line.', ' *** Golf line.'], extra: '<p>New one.</p><p class="scene-break">***</p>' }
+        : { ch: 'ch-script', above: 'Juliet line.', in: 'Kilo line.', words: ['INT. ROOM - DAY Juliet line.', 'EXT. YARD - DAY Kilo line.', ''], extra: '<p class="sp-heading">INT. HALL - DAY</p><p>New one.</p>' };
+      if (kind === 'section') await setChapter(page, of.ch, of.html);
+      else { of.id = await toScript(page); await showCards(page); }
+      await listen(page);
+      await holdReplies(fixture, 'json:write', true);
+      await cardDelete[kind](page);
+      await expect.poll(() => held(fixture), 'the delete waits').toBe(1);
+      if (c.above) await page.evaluate(({ ch, extra }) => { chapterHTML[ch] = extra + chapterHTML[ch]; }, of);
+      if (c.redraw) await redraw(page);
+      if (c.type) await typeAfter(page, of[c.type], ' Zulu words.');
+      await release(fixture);
+      expect(await finished(page)).toBe('done');
+      await page.waitForTimeout(300);
+      await flush(page);
+      const typed = (at) => (c.type === at ? ' Zulu words.' : '');
+      const [above, it, below] = of.words;
+      const left = (c.above ? words(of.extra) + ' ' : '') + above + typed('above') + (c.gone ? '' : ' ' + it + typed('in')) + below;
+      expect(await readChapterWords(fixture, of.id, of.ch)).toBe(left);
+      expect(words(await page.locator(`.chapter[data-id="${of.ch}"] .chapter-body`).innerHTML()), 'and the page').toBe(left);
+      expect(await darlingsOnDisk(fixture, of.id)).toEqual([it.replace('*** ', '')]);
+      expect(await toldRemoved(page)).toBe(c.gone ? 1 : 0);
+      // and no undo of it loses a word, whatever was typed before the lines went
+      await page.evaluate(() => structuralUndo());
+      await flush(page);
+      const everywhere = [await readChapterWords(fixture, of.id, of.ch), ...(await darlingsOnDisk(fixture, of.id))].join(' ');
+      for (const line of [of.above, of.in, ...(c.type ? ['Zulu words.'] : [])]) expect(everywhere).toContain(line);
+    }));
+  }
+}
