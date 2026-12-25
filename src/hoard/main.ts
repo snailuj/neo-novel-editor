@@ -8,7 +8,7 @@
 // through the wiki for a judge outside NEO, on the writer's word (ripple/). The library's
 // repository is looked at after activate returns, so NEO's start never waits on git.
 // Every commit runs the pre-commit gate (git/gate.ts) over what it stages.
-import { app, BrowserWindow, dialog, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, shell, utilityProcess } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardPingV1 } from '../generated/ipc/hoard-ping-v1.js';
@@ -17,6 +17,7 @@ import {
 } from '../generated/validators.cjs';
 import { checked } from './checked.ts';
 import { startCompanion } from './companion/main.ts';
+import { openWebLink } from './link-open.ts';
 import { textconvCommand } from '../../server/history/blame.ts';
 import { startGate } from '../../server/history/gate-main.ts';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
@@ -128,6 +129,7 @@ async function keepHistory(host: NeoMainHost, layer: GitLayer) {
 
 export function activate(host: NeoMainHost): void {
   host.handle('ping', ping);
+  host.handle('link.open', (payload) => openWebLink(payload, (url) => shell.openExternal(url)));
   const layer = startHistory(host);
   const gate = startGate(host, layer);
   const pairs = new LibrarianPairs({ layer, library: () => host.paths.library(), log: host.log.bind(host) });

@@ -315,3 +315,35 @@ test('a typed [[link]] shows only its words, opens on a click, and says when the
     expect(pageFile(library, QUAY)).toBe(quay(line));
   });
 });
+
+test('a web or email link opens outside NEO, from the page and from the editor, and nothing else does', async () => {
+  const web = '<a href="https://example.org/tides">the tables</a>';
+  const mail = '<a href="mailto:keeper@example.org">the keeper</a>';
+  const disk = '<a href="file:///etc/hosts">the file</a>';
+  await withNote(async ({ fixture, page }) => {
+    // nothing really opens: what would have is written down
+    await fixture.app.evaluate(({ shell }) => {
+      globalThis.opened = [];
+      shell.openExternal = async (url) => { globalThis.opened.push(url); };
+    });
+    const opened = () => fixture.app.evaluate(() => globalThis.opened);
+    const WHY = 'This one goes to file:///etc/hosts';
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
+    const chip = (name) => page.locator(`${PAGE} .hoard-wiki-chip-link`, { hasText: name });
+    await chip('the tables').click();
+    await expect.poll(opened).toEqual(['https://example.org/tides']);
+    await chip('the keeper').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(opened).toEqual(['https://example.org/tides', 'mailto:keeper@example.org']);
+    await chip('the file').click();
+    await expect(page.locator('.hoard-wiki-status')).toContainText(WHY);
+
+    await edit(page);
+    const link = (name) => page.locator('.hoard-note-editor .hne-link', { hasText: name });
+    await link('the tables').click();
+    await expect.poll(opened).toEqual(['https://example.org/tides', 'mailto:keeper@example.org', 'https://example.org/tides']);
+    await link('the file').click();
+    await expect(page.locator('.hoard-status:not(.hoard-wiki-status)', { hasText: WHY })).toBeVisible();
+    expect(await opened()).toHaveLength(3);
+  }, { extra: { [QUAY]: quay(`See ${web}, ${mail} and ${disk}.`) } });
+});

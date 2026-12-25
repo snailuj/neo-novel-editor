@@ -116,6 +116,8 @@
   padding-inline: 0.2em; cursor: default; user-select: all;
 }
 .hoard-wiki-chip-link { text-decoration: underline dotted; }
+.hoard-wiki-chip-link[role='link'] { cursor: pointer; }
+.hoard-wiki-chip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hoard-wiki-chip-image::before { content: 'Image: ' attr(data-alt); color: var(--muted); font-style: italic; }
 .hoard-wiki-chip-image[data-alt='']::before { content: 'Image'; }
 .hoard-wiki-page[contenteditable='true']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

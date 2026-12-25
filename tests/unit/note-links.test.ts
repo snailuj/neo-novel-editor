@@ -17,14 +17,16 @@ const NONE = 'There is no note at that link yet.';
 
 function setUp(pages = PAGES) {
   const seen = { opened: [] as string[], told: [] as string[] };
+  const outside: string[] = [];
   let list: readonly Listed[] = pages;
   const links = noteLinks({
     from: () => 'wiki/Quay.html',
     pages: () => list,
     open: (id) => seen.opened.push(id),
     tell: (text) => seen.told.push(text),
+    outside: (href) => outside.push(href),
   });
-  return { links, seen, read: (next: readonly Listed[]) => { list = next; } };
+  return { links, seen, outside, read: (next: readonly Listed[]) => { list = next; } };
 }
 
 test('a typed name goes where the reading view takes it', () => {
@@ -64,4 +66,15 @@ test('a link written as an address still opens the page at that address, from th
   links.openLink('People/Keeper.html#early', false);
   links.openLink('People/Nobody.html', false);
   assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html'], told: [NONE] });
+});
+
+test('from a note, only a link that is not to a note goes outside NEO', () => {
+  const { links, seen, outside } = setUp();
+  const away = ['https://example.org/tide', 'mailto:keeper@example.org', 'file:///etc/hosts', '#early', 'chart.pdf'];
+  for (const href of away) links.openLink(href, false);
+  links.openLink('People/Keeper.html', false);
+  links.openLink('People/Nobody.html', false);
+  links.openName('Keeper', false);
+  assert.deepEqual(outside, away);
+  assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html', 'wiki/People/Keeper.html'], told: [NONE] });
 });
