@@ -142,6 +142,19 @@ test('with a library folder, a clash outside it is settled the same way', async 
   assert.ok(!JSON.stringify([l.tree.changes(seq, 500), l.sync.status()]).includes('README'));
 });
 
+test('the copy of a program that clashed is no program, and the file in its place still is one', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  git(h.other, 'update-index', '--chmod=+x', '_meta/tool.py');
+  git(h.other, 'commit', '-q', '-m', 'a program');
+  git(h.other, 'push', '-q', 'origin', 'main');
+  git(h.other, 'checkout', '-f', '-q', 'main');
+  git(h.repo, 'pull', '-q', 'origin', 'main');
+  const l = await open();
+  clash(h, '_meta/tool.py');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual(git(h.repo, 'ls-tree', '-r', 'HEAD', '_meta/tool.py', ASIDE).trim().split('\n').map((line) => line.split(' ')[0]).sort(), ['100644', '100755']);
+});
+
 test('an unserved file that clashes again and again keeps every version there was', async (t) => {
   const { h, open } = clone(t, 'a list');
   const l = await open();
@@ -241,7 +254,10 @@ function movedAway(h: Clone, words: string): void {
 
 test('a page typed into on a device, and moved out of the served folders with the same line changed elsewhere, stays on the devices in Conflicts/ as they had it', async (t) => {
   const { h, open } = clone(t, 'a list');
+  // a page that stays where it is, and comes to hold the same words
+  pushFrom(h.other, { 'inbox/same.html': by('phone') });
   const l = await open();
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
   const { seq } = await l.tree.state();
   await l.tree.put('lore/a.html', Buffer.from(by('phone')), { ifMatch: l.tree.version('lore/a.html')!, device: 'phone' });
   movedAway(h, by(SECRET));
