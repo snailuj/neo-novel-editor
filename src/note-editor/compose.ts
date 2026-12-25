@@ -108,7 +108,19 @@ function startOver(view: EditorView, model: Model, picked: Range): void {
   });
 }
 
+/** Chrome on Android, whose last changes CodeMirror reads only with the next frame. */
+const LATE = /Android\b/.test(navigator.userAgent);
+
+/** Begins a composition once a change still to be read, such as a Backspace just before it, is in the note. */
 function onStart(view: EditorView): void {
+  if (!LATE) return begin(view);
+  // An empty update has CodeMirror read it, and take it in before the task queued after that. Both
+  // are over before the browser puts in the first text.
+  view.dispatch({});
+  queueMicrotask(() => begin(view));
+}
+
+function begin(view: EditorView): void {
   const { state } = view;
   if (state.readOnly || inSource(state)) return;
   const was = state.field(composed);
@@ -228,9 +240,6 @@ function settled(state: EditorState): TransactionSpec | null {
   };
 }
 
-/** Chrome on Android, whose last changes CodeMirror reads only with the next frame. */
-const LATE = /Android\b/.test(navigator.userAgent);
-
 /**
  * Settles a composition a moment after its end, since the browser may still be telling of its last
  * change. Settled before that is read, the change would be lost.
@@ -252,9 +261,10 @@ const settling = ViewPlugin.fromClass(class {
 
   soon(): void {
     this.clear();
-    // CodeMirror asks for its frame in this same event, so one asked for after that comes behind it.
-    if (LATE) queueMicrotask(() => { this.frame = requestAnimationFrame(() => this.now()); });
-    else this.timer = setTimeout(() => this.now());
+    const wait = () => { this.timer = setTimeout(() => this.now()); };
+    // After all that CodeMirror has put off to the frame, a key held back included.
+    if (LATE) this.frame = requestAnimationFrame(wait);
+    else wait();
   }
 
   private clear(): void {

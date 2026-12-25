@@ -302,7 +302,7 @@ testComposed('what is typed or composed at the end of a link stays outside it, b
     await holds(`By ${ALONG} now`);
 
     await caretAt(page, BY_THE_WALL);
-    await erase(page);
+    await page.keyboard.press('Backspace');
     await compose(page, 'ls');
     await holds('By <a href="Harbour.html">the walls</a> now');
     await page.keyboard.type(' end');
@@ -353,17 +353,12 @@ async function composeThrough(page, texts, over, kept = texts.at(-1)) {
   await cdp.detach();
 }
 
-/** A Backspace, and the frame after it: on Android the editor takes a Backspace in with the next frame. */
-const erase = async (page) => {
-  await page.keyboard.press('Backspace');
-  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
-};
 const selectBack = async (page, count) => {
   for (let i = 0; i < count; i++) await page.keyboard.press('Shift+ArrowLeft');
 };
 // `at` is how far the caret goes past the link's first letter; `gives` the link and what is round it.
 const COMPOSED = [
-  { where: 'after a Backspace at a link\'s end', at: 4, ready: erase, gives: (link, text) => ` ${link(`caf${text}`)} ` },
+  { where: 'after a Backspace at a link\'s end', at: 4, ready: (page) => page.keyboard.press('Backspace'), gives: (link, text) => ` ${link(`caf${text}`)} ` },
   { where: 'at a link\'s end', at: 4, gives: (link, text) => ` ${link('cafe')}${text} ` },
   { where: 'at a link\'s start', at: 0, gives: (link, text) => ` ${text}${link('cafe')} ` },
   { where: 'over the space after a link', at: 5, ready: (page) => selectBack(page, 1), gives: (link, text) => ` ${link('cafe')}${text}` },
@@ -439,7 +434,7 @@ testComposed('a word in a link that a phone keyboard composes over keeps its bol
 testComposed('signs composed after a Backspace at a typed link\'s end are not taken for its brackets', async (browser) => {
   await withLine('By [[Quay]] now', async ({ page, library }) => {
     await caretAt(page, 'By Quay'.length);
-    await erase(page);
+    await page.keyboard.press('Backspace');
     await composeThrough(page, [']', ']x']);
     await expect.poll(() => pageFile(library, QUAY)).toBe(quay('By [[Qua]]]x now'));
     await expect(page.locator('.hoard-note-editor .cm-line').first()).toHaveText('By Qua]x now');
