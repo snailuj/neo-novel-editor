@@ -111,7 +111,8 @@ async function startServer(hoard: Hoard, log: Log, gate: OpGate): Promise<Omit<H
   const time = fakeClock();
   const library = await openLibrary({
     repo: hoard.repo, library: hoard.library, state: hoard.state, log, clock: time.clock,
-    author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, idleSeconds: IDLE_SECONDS, syncSeconds: SYNC_SECONDS,
+    author: { name: 'Fuzz', email: 'fuzz@example.invalid' }, librarian: { name: 'Librarian', email: 'librarian@example.invalid' },
+    idleSeconds: IDLE_SECONDS, syncSeconds: SYNC_SECONDS,
   });
   // The ops get the server's own history but for head(), which waits on the gate when one is
   // armed. The tree takes its version at write time, so a send that lands during the wait is
