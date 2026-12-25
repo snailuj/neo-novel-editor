@@ -1715,6 +1715,24 @@ test('of two librarian edits of a page one is refused and the next is stale, the
   assert.equal(credits(s).length, 2, 'told once');
 });
 
+test('the server\'s copy cannot be read before a page with a librarian edit goes up: the page waits, a few ticks long', async (t) => {
+  for (const passes of [true, false]) {
+    let asked = -1;
+    const { s, online, d, edit, there } = await noteDevice(t, { get: (p) => { if (p === NOTE && asked >= 0 && (asked++ === 0 || !passes)) throw new SyncOffline(`GET ${p}: cut`); } });
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    asked = 0;
+    online.on = true;
+    await d.sync.push();
+    assert.deepEqual([credits(s), await there()], [[], p3('one', 'two', 'three')], 'it waits');
+    let ticks = 1;
+    while (d.sync.pending().length && ticks < 20) { await d.sync.push(); ticks += 1; }
+    assert.ok(ticks <= 5, `${ticks} ticks`);
+    assert.deepEqual([credits(s).length, await there()], [1, p3('one A', 'two', 'three L')]);
+  }
+});
+
 // Rule: a clash keeps every word written here aside, also the writer's own words that the librarian replaced before they were ever sent.
 for (const n of [1, 2]) {
   test(`the writer's words that ${n} librarian edit(s) replaced offline are kept aside when the page clashes`, async (t) => {

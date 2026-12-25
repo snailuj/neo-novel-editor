@@ -235,8 +235,17 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     compact();
   }
 
-  /** How often each credit got no answer, or one that may pass, from a server that answered other requests. */
+  /** How often each credit, or the read of its page, got no answer, or one that may pass, from a server that answered other requests. */
   const unanswered = new Map<string, number>();
+  /** Throws `err` while the file is to wait for this; returns when it has waited long enough. */
+  async function waitsFor(r: Remote, what: string, err: unknown): Promise<void> {
+    // no answer from the server at all: the file would fare no better
+    if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false))) throw err;
+    // A line cut once, or a fault that passes, only puts the file off to a later tick; one that stays does not hold it for good.
+    const tries = (unanswered.get(what) ?? 0) + 1;
+    unanswered.set(what, tries);
+    if ((err.status === undefined || err.status >= 500) && tries < CREDIT_TRIES) throw err;
+  }
   sync.setBeforePut(async (r, p, takes) => {
     // Refused, and the server's copy not here yet: a later op of the page was let go, so the file goes first, with this edit in it.
     for (const op of load()) {
@@ -250,9 +259,9 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     if (!told.length) return;
     // The page goes aside here, with the edits in it. Told of them, the server would look for them in what others wrote.
     let version: string | null = null;
-    try { version = (await r.get(p))?.version ?? null; } catch (err) {
-      if (!(err instanceof SyncOffline) || err.whole) throw err;
-      trace(`${p}: ${err.message}`); // only this read is refused: the file may still go
+    try { version = (await r.get(p))?.version ?? null; unanswered.delete(p); } catch (err) {
+      await waitsFor(r, p, err);
+      trace(`${p}: ${(err as Error).message}`);
     }
     if (!takes(version)) {
       trace(`${p} changed on the server, so it is not told of ${told.length} librarian edit(s) made here`);
@@ -274,13 +283,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
           why = `${out.status} ${out.code}`;
         }
       } catch (err) {
-        // no answer from the server at all: the file would fare no better
-        if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false))) throw err;
-        // A line cut once, or a fault that passes, only puts the file off to a later tick; one that stays does not hold it for good.
-        const tries = (unanswered.get(c.credit) ?? 0) + 1;
-        unanswered.set(c.credit, tries);
-        if ((err.status === undefined || err.status >= 500) && tries < CREDIT_TRIES) throw err;
-        why = err.message;
+        await waitsFor(r, c.credit, err);
+        why = (err as Error).message;
       }
       unanswered.delete(c.credit);
       if (why !== null) log('sync ops', `the librarian's edit of ${p} at ${new Date(c.at).toISOString()} is credited to the writer: ${why}`);
