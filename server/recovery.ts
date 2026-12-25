@@ -123,10 +123,12 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
   async function undo(step: Step, ended: boolean): Promise<boolean> {
     const paths = split(await run(['diff', '--no-renames', '--name-only', '-z', step.from, step.to]));
     await outlast(paths, ended);
-    // Git moves HEAD last, so once it has moved every file is written.
-    if (await at() !== step.from) return true;
+    // Git moves HEAD last, so once it holds the new commit every file is written. A HEAD that a
+    // person moved elsewhere since says nothing of the files: they go back to what it holds.
+    const head = await at();
+    if (head !== step.from && !await run(['rev-list', '-n1', step.to, `^${head}`])) return true;
     await rm(scratch, { recursive: true, force: true });
-    await putBack(step, paths);
+    await putBack({ from: head, to: step.to }, paths);
     await rm(scratch, { recursive: true, force: true });
     return false;
   }

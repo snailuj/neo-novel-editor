@@ -162,6 +162,23 @@ test('a file edited by hand between the crash and the start is left as it is and
   assert.deepEqual(git(h.repo, 'diff', '--name-only', from, 'HEAD').trim().split('\n'), ['library/later.html', 'library/new/one.html']);
 });
 
+test('half-written files are put back too when a person moved HEAD by hand after the crash, and none is raised or committed as theirs', async (t) => {
+  const { h } = await killed(t);
+  writeFileSync(file(h, 'by-hand.html'), 'by hand');
+  git(h.repo, 'add', 'library/by-hand.html');
+  git(h.repo, 'commit', '-q', '-m', 'by hand');
+  const head = git(h.repo, 'rev-parse', 'HEAD').trim();
+  longAgo(h);
+  const l = await openWithHistory(t, h, SYNC);
+  assertAsBefore(h, head);
+  const pages = l.tree.changes(0, 500).changes;
+  assert.ok(NAMES.every((n) => pages.some((c) => c.path === n && c.version !== null)));
+  assert.equal((await l.tree.read('empty.html')).bytes.toString(), LINES);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assertMerged(h, false);
+  assert.equal(git(h.remote, 'show', 'main:library/by-hand.html'), 'by hand');
+});
+
 test('where git writes other line endings than it stores, half-written files are still known for git\'s own', async (t) => {
   const { h, from } = await killed(t, ['core.autocrlf', 'true'], '\r\n');
   assert.match(readFileSync(file(h, 'a.html'), 'utf8'), /\r\n/, 'the baseline: the disk holds other bytes than the blob');
