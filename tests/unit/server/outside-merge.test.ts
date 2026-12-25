@@ -103,6 +103,24 @@ test('a program that holds the page and saves it as the merged page is put in pl
   assert.deepEqual([hold.busy, /Three, on/.test(onDisk(h, CH))], [0, true]);
 });
 
+test('a page changed by another program after the card was written, and before the merged page is put in place, is not written over', async (t) => {
+  const armed = { on: false };
+  const theirs = base.replace('One', 'One, elsewhere');
+  const { h, tree, v0 } = await chapter(t, {
+    rename: async (from, to) => {
+      renameSync(from, to);
+      if (armed.on && to.endsWith('c1.json')) { armed.on = false; writeFileSync(at(h, CH), theirs.replace('Two', 'Two, by hand')); }
+    },
+  });
+  await tree.put(CH, Buffer.from(theirs), { ifMatch: v0 });
+  armed.on = true;
+  const save = () => tree.put(CH, Buffer.from(clashing.replace('Four', 'Four, on the device')), { ifMatch: v0, saveId: 'a', device: 'one' });
+  await refused(save(), 'busy', 503);
+  assert.deepEqual([armed.on, cards(h).length, onDisk(h, CH)], [false, 1, theirs.replace('Two', 'Two, by hand')]);
+  await save();
+  assert.deepEqual([cards(h).length, onDisk(h, CH)], [1, theirs.replace('Two', 'Two, by hand').replace('Four', 'Four, on the device')]);
+});
+
 test('cards another program added to the marks file are still there when a clash adds its own', async (t) => {
   const { h, tree, v0 } = await chapter(t);
   await tree.put(CH, Buffer.from(outside), { ifMatch: v0 });

@@ -265,6 +265,29 @@ test('a read of a path the tree holds none for looks at the disk before it answe
   await tree.close();
 });
 
+test('a save or a move is refused when another program changes the file after the server looked at it and before it is replaced', async (t) => {
+  const acts = {
+    save: (tree: Awaited<ReturnType<typeof openTree>>, v: string) => tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: v }),
+    move: (tree: Awaited<ReturnType<typeof openTree>>, v: string) => tree.move('wiki/a.html', 'wiki/b.html', v),
+  };
+  for (const [name, act] of Object.entries(acts)) {
+    const h = tempHoard(t);
+    const armed = { on: false };
+    const readFile = async (file: string) => {
+      const bytes = readFileSync(file);
+      if (armed.on && file.endsWith('a.html')) { armed.on = false; edited(h); }
+      return bytes;
+    };
+    const { tree } = await openTestTree(h, captureLog(), { readFile });
+    const { version: v1 } = await tree.put('wiki/a.html', Buffer.from('v1'), NEW);
+    armed.on = true;
+    const err = await refused(act(tree, v1), 'stale', 412);
+    assert.deepEqual([armed.on, err.extra.version], [false, blob(h.repo, 'by hand')], name);
+    assert.deepEqual([readdirSync(at(h, 'wiki')), onDisk(h, 'wiki/a.html')], [['a.html'], 'by hand'], name);
+    await tree.close();
+  }
+});
+
 /** A tree whose renames onto the library fail with EBUSY while `hold.busy` lasts, as Windows does for a file another program has open. */
 async function lockable(t: Parameters<typeof tempHoard>[0]) {
   const h = tempHoard(t);

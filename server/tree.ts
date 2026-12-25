@@ -406,12 +406,12 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     await rescanNow(changed);
   }
 
-  /** What a write does before it tries again to replace a file another program held: refuses if that program changed what the write was judged against. */
-  const judgedAgain = (paths: readonly string[], refusal: Refusal): RenameOptions & { again: () => Promise<void> } => {
+  /** What a write does right before it replaces a file, and before each new try at one another program holds: refuses if that program changed what the write was judged against. */
+  const judgedAgain = (paths: readonly string[], refusal: Refusal): RenameOptions & { lookAgain: () => Promise<void> } => {
     const judged = paths.map((p) => index.get(p)?.version ?? null);
     return {
       rename: options.rename,
-      again: async () => {
+      lookAgain: async () => {
         await catchUp(paths, 1);
         paths.forEach((p, i) => { const now = index.get(p)?.version ?? null; if (now !== judged[i]) throw refusal(p, now); });
       },
@@ -487,7 +487,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     const kind = mergeKind(p);
     if (kind === null) throw refuse('not a file type that merges');
     // The marks and the report are read and written here too, so what changed them outside the tree is raised as well.
-    const { again: unchanged } = judgedAgain([p], changedMeanwhile);
+    const { lookAgain } = judgedAgain([p], changedMeanwhile);
     await catchUp(besides(p));
     const base = baseVersion === null ? Buffer.from(NO_MARKS) : await git.readBlob(baseVersion);
     if (base === null) throw refuse('base not in the object store');
@@ -530,7 +530,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     }
     if (kept.length > 0 && !hasRoom(REPORT_PATH)) throw refuse('there is no room for the sync report');
     // Working it out takes longer than a plain write does, so an edit made outside the tree meanwhile is looked for.
-    await unchanged();
+    await lookAgain();
     if (marks !== null) await writeLocked(marks.path, marks.bytes, await git.hashBytes(marks.bytes), 'merge.marks', by.device, changedMeanwhile);
     if (kept.length > 0) await report({ at, path: p, ...by, kept });
     const version = await git.hashBytes(bytes);
