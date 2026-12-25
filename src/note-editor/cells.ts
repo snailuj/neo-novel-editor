@@ -20,14 +20,14 @@ import { cellMoves, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
-import { cellGuard, throughCell } from './guard.ts';
+import { cellGuard } from './guard.ts';
 import { noteHost } from './host.ts';
 import { keepPlace } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
-import { modelField, rawChanges, trusted } from './state.ts';
+import { modelField, rawChanges, throughCell, trusted } from './state.ts';
 import { cellsOf, fillCell, leaveStrip, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
 

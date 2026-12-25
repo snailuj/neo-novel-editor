@@ -3,7 +3,7 @@
 // ends that are missing; a table it did that to has no grid, and is changed as HTML.
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import { isBlockTag, type Range } from './model.ts';
+import { isBlockTag, type Elem, type Model, type Range } from './model.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -150,4 +150,23 @@ export function sameTable(before: string, after: string, cell: Range & { index: 
   const now = readGrid(after);
   const same = now?.cells[cell.index];
   return !!was && !!now && layout(was) === layout(now) && same?.from === cell.from && same.to === end;
+}
+
+/** One cell of a table in a note. */
+export interface CellInNote {
+  table: Elem;
+  cell: Cell;
+}
+
+/** The cell whose content starts at a place in the note. */
+export function cellStarting({ source, blocks }: Model, start: number): CellInNote | null {
+  const table = blocks.find((b) => b.tag === "table" && b.from < start && start < b.to);
+  const cell = table && readGrid(source.slice(table.from, table.to))?.cells.find((c) => table.from + c.from === start);
+  return cell ? { table, cell } : null;
+}
+
+/** Whether the changes that made `after` of a note all keep to the words of one cell. */
+export function keepsToCell(before: string, after: string, changes: readonly Range[], { table, cell }: CellInNote): boolean {
+  const inside = changes.every((c) => c.from >= table.from + cell.from && c.to <= table.from + cell.to);
+  return inside && sameTable(before.slice(table.from, table.to), after.slice(table.from, table.to + after.length - before.length), cell);
 }

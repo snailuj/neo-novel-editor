@@ -6,44 +6,37 @@
 import { invertedEffects } from '@codemirror/commands';
 import { EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
 import { defects } from './balance.ts';
-import { readGrid, sameTable, type Cell } from './grid.ts';
-import { parseModel } from './model.ts';
-import { modelField, rawChanges, trusted } from './state.ts';
-
-/** Marks an edit as made through one cell, by where that cell's content starts. */
-export const throughCell = StateEffect.define<number>({ map: (start, changes) => changes.mapPos(start, -1) });
+import { cellStarting, keepsToCell, type CellInNote } from './grid.ts';
+import { parseModel, type Range } from './model.ts';
+import { modelField, rawChanges, throughCell, trusted } from './state.ts';
 
 /** How many faults a cell's tags had before an edit, which undoing the edit may bring back. */
 const faultsBefore = StateEffect.define<number>();
 
-/** The cell whose content starts at a place in the note, and the table it is in. */
-function cellStarting(state: EditorState, start: number): { table: { from: number; to: number }; cell: Cell } | null {
-  // HTML view keeps no model, and its undo reaches the same edits
-  const { source, blocks } = state.field(modelField, false) ?? parseModel(state.sliceDoc());
-  const table = blocks.find((b) => b.tag === "table" && b.from < start && start < b.to);
-  const cell = table && readGrid(source.slice(table.from, table.to))?.cells.find((c) => table.from + c.from === start);
-  return cell ? { table, cell } : null;
-}
+// HTML view keeps no model, and its undo reaches the same edits
+const cellBefore = ({ startState: state }: Transaction, start: number): CellInNote | null =>
+  cellStarting(state.field(modelField, false) ?? parseModel(state.sliceDoc()), start);
+
+const contentOf = ({ table, cell }: CellInNote): Range => ({ from: table.from + cell.from, to: table.from + cell.to });
 
 /** Whether a change keeps to the cell it says it was made through. */
 function keepsTo(tr: Transaction, start: number): boolean {
-  const found = cellStarting(tr.startState, start);
-  if (!found) return false;
-  const { table, cell } = found;
-  const [from, to] = [table.from + cell.from, table.from + cell.to];
-  const grown = tr.newDoc.length - tr.startState.doc.length;
-  if (!rawChanges(tr).every((c) => c.from >= from && c.to <= to)) return false;
-  if (!sameTable(tr.startState.sliceDoc(table.from, table.to), tr.newDoc.sliceString(table.from, table.to + grown, "\n"), cell)) return false;
-  const allowed = Math.max(defects(tr.startState.sliceDoc(from, to)), ...tr.effects.filter((e) => e.is(faultsBefore)).map((e) => e.value as number));
-  return defects(tr.newDoc.sliceString(from, to + grown, "\n")) <= allowed;
+  const found = cellBefore(tr, start);
+  const [before, after] = [tr.startState.sliceDoc(), tr.newDoc.sliceString(0, tr.newDoc.length, "\n")];
+  if (!found || !keepsToCell(before, after, rawChanges(tr), found)) return false;
+  const { from, to } = contentOf(found);
+  const allowed = Math.max(defects(before.slice(from, to)), ...tr.effects.filter((e) => e.is(faultsBefore)).map((e) => e.value as number));
+  return defects(after.slice(from, to + after.length - before.length)) <= allowed;
 }
 
 /** What the history keeps with an edit, so an undo can be held to the same cell. */
 function toUndo(tr: Transaction): StateEffect<number>[] {
   const through = tr.effects.filter((e) => e.is(throughCell));
   const faults = through.map((e) => {
-    const found = cellStarting(tr.startState, e.value);
-    return found ? defects(tr.startState.sliceDoc(found.table.from + found.cell.from, found.table.from + found.cell.to)) : 0;
+    const found = cellBefore(tr, e.value);
+    if (!found) return 0;
+    const { from, to } = contentOf(found);
+    return defects(tr.startState.sliceDoc(from, to));
   });
   return faults.some(Boolean) ? [...through, faultsBefore.of(Math.max(...faults))] : through;
 }

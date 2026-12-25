@@ -7,10 +7,9 @@
 import { ChangeSet, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { gridOf, placeField, type Place } from './cell-state.ts';
 import type { Grid } from './grid.ts';
-import { throughCell } from './guard.ts';
 import type { Model } from './model.ts';
 import { difference } from './patch.ts';
-import { modelField } from './state.ts';
+import { modelField, throughCell } from './state.ts';
 import { runAfter, runBefore } from './units.ts';
 
 /** Where the i-th of some names went, or null where that cannot be told. */

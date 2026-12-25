@@ -7,7 +7,7 @@ import { keymap, type EditorView, type KeyBinding } from '@codemirror/view';
 import { filledIn, lockOf, type Lock } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
 import type { Elem, Model, Range } from './model.ts';
-import { modelField, revealed } from './state.ts';
+import { modelField, showsSource } from './state.ts';
 
 export interface Place {
   table: Elem;
@@ -28,10 +28,7 @@ export const tableAround = (model: Model, from: number, to = from): Elem | null 
   model.blocks.find((b) => b.tag === "table" && b.from < from && to < b.to) ?? null;
 
 /** Whether tables show as tables here, and not as their source or in a note that cannot change. */
-export function typedInto(state: EditorState, table: Range): boolean {
-  const open = state.field(revealed);
-  return !state.readOnly && !(open && open.from < table.to && open.to > table.from);
-}
+export const typedInto = (state: EditorState, table: Range): boolean => !state.readOnly && !showsSource(state, table);
 
 function placeAt(state: EditorState): Place | null {
   const model = state.field(modelField);

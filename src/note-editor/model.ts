@@ -64,6 +64,8 @@ export interface Model {
   comments: Range[];
   /** Set when this model was moved on from the last one: the only run that changed. */
   edited?: Run;
+  /** The same for a table: the only one that changed. */
+  editedTable?: Elem;
   /** Reads a changed source the way this one was read: as a note, or as one table cell. */
   read(source: string): Model;
 }
@@ -295,7 +297,7 @@ function headFacts(source: string, doc: P5Node): { title: string | null; meta: [
   return { title, meta };
 }
 
-function commentsIn(source: string, body: Range): Range[] {
+export function commentsIn(source: string, body: Range): Range[] {
   const found: Range[] = [];
   const pattern = /<!--[\s\S]*?-->/g;
   pattern.lastIndex = body.from;

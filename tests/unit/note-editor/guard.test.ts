@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Transaction } from '@codemirror/state';
 import { readGrid } from '../../../src/note-editor/grid.ts';
-import { throughCell } from '../../../src/note-editor/guard.ts';
-import { trusted } from '../../../src/note-editor/state.ts';
+import { throughCell, trusted } from '../../../src/note-editor/state.ts';
 import { mount, select, type } from './mount.ts';
 
 const TABLE = "<table>\n<tr><td>Bell</td><td>three</td></tr>\n<tr><td>Chain</td><td></td></tr>\n</table>";
