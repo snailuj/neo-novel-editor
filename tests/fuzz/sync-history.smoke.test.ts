@@ -7,8 +7,8 @@ import { EVENT_KINDS, runHistory, type Result } from './sync-history.ts';
 
 const results: Result[] = [];
 
-test('seeds 4 to 8 run to their final settle, and between them reach clashes and crashes', async () => {
-  for (let seed = 4; seed <= 8; seed += 1) results.push(await runHistory(seed));
+test('seeds 9 to 13 run to their final settle, and between them reach clashes and crashes', async () => {
+  for (let seed = 9; seed <= 13; seed += 1) results.push(await runHistory(seed));
   for (const r of results) {
     const settles = r.steps.filter((s) => / settle$/.test(s)).length;
     // the last composite step writes several lines, so a history may end past the 80 it aims under
