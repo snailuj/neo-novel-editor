@@ -501,6 +501,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
   });
   window.addEventListener('blur', () => { if (timer) flush(); });
+  window.addEventListener('beforeunload', () => { if (timer) flush(); });
 
   directButton.addEventListener('click', () => {
     const page = o.page();
