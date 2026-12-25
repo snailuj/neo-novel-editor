@@ -353,6 +353,15 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
     const started = await call('POST', '/v1/ops/ripple.run', { json: {} });
     assert.equal((await call('GET', `/v1/ops/jobs/${started.json.job.id}`)).status, 200);
   },
+  // The page's own errors, written in the server's log: a path in one is words, and names no file.
+  async '/v1/log'({ call, aims, lines }) {
+    for (const message of [...aims, 'the page broke']) {
+      const { status, json } = await call('POST', '/v1/log', { json: { message } });
+      assert.deepEqual([status, json], [200, {}]);
+      assert.equal(lines.findLast((l) => l.msg === 'page.error')?.message, message, 'the twin: it was taken');
+    }
+    assert.equal((await call('POST', '/v1/log', { json: { path: aims[0] } })).status, 400);
+  },
   async '/v1/hoard/'({ call }) {
     assert.equal((await call('GET', '/v1/hoard/no-such')).status, 404);
   },
@@ -396,6 +405,7 @@ const TAKES: Record<string, [url: string, ...methods: string[]]> = {
   '/v1/files/': [filePath('lore/Tide.html'), 'GET', 'PUT', 'DELETE'],
   '/v1/ops/': ['/v1/ops/ping', 'POST'],
   '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
+  '/v1/log': ['/v1/log', 'POST'],
   '/v1/hoard/': ['/v1/hoard/no-such'],
   '/projects': ['/v1/hoard/projects', 'GET'],
   '/projects/': ['/v1/hoard/projects/Plan', 'GET'],
@@ -479,7 +489,8 @@ test('every route of the server, every hoard tool route and every payload field 
     ...[...code(source('http.ts')).matchAll(/\\?\/v1(\\?\/[\w-]*)*/g)].map((m) => m[0].replaceAll('\\', '')),
     ...[...code(HOARD).matchAll(/(["'`])(\/[a-z][^"'`]*|jobs\/)\1/g)].map((m) => m[2]!),
   ];
-  assert.deepEqual([...new Set(literals)].filter((l) => l !== '/v1/hoard').sort(), Object.keys(ROUTES).sort());
+  // these three only tell which of the server's parts a path is for
+  assert.deepEqual([...new Set(literals)].filter((l) => !['/v1', '/v1/', '/v1/hoard'].includes(l)).sort(), Object.keys(ROUTES).sort());
   assert.deepEqual(Object.keys(TAKES), Object.keys(ROUTES));
   for (const [channel, { aim }] of Object.entries(CHANNELS)) {
     const schema = new URL(`../../../schemas/ipc/hoard-${channel === 'wiki.import' ? 'wiki-import-list' : channel.replace('.', '-')}-v1.json`, import.meta.url);

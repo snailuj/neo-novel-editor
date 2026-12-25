@@ -485,6 +485,23 @@ for (const leave of ['quit', 'shelf']) {
   }
 }
 
+// Rule: a refused save is always logged, and it is toasted unless the window's bridge says for
+// itself where unsent words are (the phone page's line does; the desktop has only the toast).
+for (const tellsUnsent of [false, true]) {
+  test(`a refused save is logged, and ${tellsUnsent ? 'left to the line that says what is unsent' : 'toasted'}`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>' });
+    const { w, errors } = await leaving()(h, book);
+    if (tellsUnsent) (w.neo as Anything).tellsUnsent = true;
+    w.neo.writeChapter = refusing;
+    w.run('chapterHTML.a = "<p>one, refused</p>"');
+    await assert.rejects(w.run('persistChapter("a")'));
+    assert.equal(errors.filter((m) => m.startsWith('save: refused')).length, 1);
+    assert.equal(w.logged.filter((m) => m.startsWith('save refused: ')).length, 1);
+    assert.equal(w.toasts.filter((m) => m.includes('could not be saved')).length, tellsUnsent ? 0 : 1);
+  });
+}
+
 for (const before of ['never refused', 'refused, then landed']) {
   test(`a chapter whose last save landed is not handed to keepUnsaved when the writer leaves (${before})`, async () => {
     const h = library();

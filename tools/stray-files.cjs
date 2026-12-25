@@ -65,6 +65,7 @@ const inPlugins = (file) => file.startsWith('plugins/');
 // Tracked, but there to build or test NEO, never to run it.
 const DEV_ONLY = [
   [/^docs\//, 'docs/ (plans and specs)'],
+  [/^web\//, 'web/ (the page the server serves)'],
   [/(?:^|\/)tsconfig[^/]*\.json$/, 'tsconfig (TypeScript settings)'],
   [/(?:^|\/)playwright\.config\.[^/]+$/, 'playwright config'],
   [/(?:^|\/)\.oxlintrc\.json$/, '.oxlintrc.json (oxlint settings)'],

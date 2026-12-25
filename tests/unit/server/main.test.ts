@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { git, LIBRARIAN } from './history-support.ts';
 import { tempHoard, type Hoard } from './hoard.ts';
 import { opDone } from './ops-support.ts';
-import { clientAt } from './support.ts';
+import { clientAt, launch } from './support.ts';
 import { LIST, vault } from './vault.ts';
 
 const SERVER = path.resolve(import.meta.dirname, '../../../server');
@@ -110,4 +110,39 @@ test('the server as it is started with --folders serves the listed names of the 
   assert.equal(existsSync(path.join(h.repo, 'lore', 'Tide.html')), true);
   const listening = said.join('').split('\n').find((line) => line.includes('"msg":"listening"'))!;
   assert.deepEqual(JSON.parse(listening).folders, ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/', 'projects/', 'sources/', 'writing/']);
+});
+
+// The server credits an edit told of by a device only once it has heard of a save by that device, which
+// it does through the `history` main.ts passes on. Left out, nothing else fails: the words become the writer's.
+test('on the server as it is started, a page saved with words of the librarian and of two devices credits each line to who wrote it', async (t) => {
+  const h = tempHoard(t);
+  const page = 'wiki/Harbour.html';
+  const file = path.join(h.repo, 'library', page);
+  const line = (id: string, words: string) => `<p data-block="${id}">${words}</p>\n`;
+  const [quay, bell] = [line('a', 'The quay is old.'), line('c', 'The bell rings.')];
+  const seed = quay + line('b', 'The gate is shut.') + bell;
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, seed);
+  git(h.repo, 'add', '-A');
+  git(h.repo, 'commit', '-q', '-m', 'seed');
+  const port = await launch(t, ['--repo', h.repo, '--state', h.state, '--idle-seconds', '3600', '--sync-seconds', '0']);
+  const [tablet, laptop] = [clientAt(port, 'tablet'), clientAt(port, 'laptop')];
+  const save = async (device: typeof tablet, words: string) => {
+    const { headers } = await device.get(page);
+    assert.equal((await device.put(page, words, { 'If-Match': String(headers.etag) })).status, 200);
+  };
+
+  const gate = line('b', 'The gate is open.');
+  await save(laptop, seed + line('d', 'Typed on the laptop.'));
+  assert.equal((await opDone(tablet, 'git.credit', { page, before: seed, after: quay + gate + bell })).status, 200);
+  const merged = quay + gate + bell + line('d', 'Typed on the laptop.') + line('e', 'Typed on the tablet.');
+  await save(tablet, merged);
+  assert.equal((await opDone(tablet, 'git.checkpoint', { reason: 'book-close' })).status, 200);
+
+  assert.equal(git(h.repo, 'show', `HEAD:library/${page}`), merged);
+  const blame = (await opDone(tablet, 'git.blame', { page })).json.result as { html: string; who: string }[];
+  assert.deepEqual(blame.map(({ html, who }) => [/>([^<]+)</.exec(html)?.[1], who]), [
+    ['The quay is old.', 'author'], ['The gate is open.', 'librarian'], ['The bell rings.', 'author'],
+    ['Typed on the laptop.', 'author'], ['Typed on the tablet.', 'author'],
+  ]);
 });
