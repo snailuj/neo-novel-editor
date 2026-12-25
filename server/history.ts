@@ -584,7 +584,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
             const { took = [], known = [], stood = was } = sent!;
             const out = lost(plain(before ?? ''), plain(after));
             const gone = new Set(lost(stood, now));
-            await claims.mark(id, saved || now !== was ? { took: [...took, ...out.filter((p) => gone.has(p))], known: [...known, ...out.filter((p) => had.has(p))] } : sent!);
+            await claims.mark(id, saved || now !== was ? { took: [...took, ...out.filter((p) => gone.has(p))], known: [...new Set([...known, ...out.filter((p) => had.has(p))])] } : sent!);
           }
         }
       });
