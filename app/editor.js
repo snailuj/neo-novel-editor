@@ -21,6 +21,13 @@ function openedList(bookId, name, read) {
   writeSidecar(bookId, name, list).catch(() => {}); // logged, and tried again
   return list;
 }
+// The book's chapters this window is still saving: its files are the old ones until those
+// saves land. Not waited on for long, as a save may never answer.
+async function savesLanded(bookId) {
+  const saves = Object.keys(chapterChain).filter((key) => key.startsWith(bookId + '/')).map((key) => chapterChain[key]);
+  if (!saves.length) return;
+  await Promise.race([Promise.allSettled(saves), new Promise((resolve) => setTimeout(resolve, 3000))]);
+}
 async function openBook(bookId) {
   // a book being exported from the shelf finishes first (it borrows the
   // open book's place for the moment it takes)
@@ -29,6 +36,7 @@ async function openBook(bookId) {
   // second book opened while this one loads (a double click, a slow cloud
   // read) never ends up with a mix of the two.
   const gen = ++openGeneration;
+  await savesLanded(bookId);
   const meta = await window.neo.readBookMeta(bookId);
   if (!meta || gen !== openGeneration) return;
   const html = {};

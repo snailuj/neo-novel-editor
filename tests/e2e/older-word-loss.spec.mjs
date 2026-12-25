@@ -1087,3 +1087,40 @@ for (const c of [
     }));
   }
 }
+
+// Rule: a book opened again while this window is still saving its chapters shows what is
+// being saved, not the files from before. A save that never answers holds it 3 s at most.
+const shown = (page) => page.evaluate(() => (book ? book.chapterOrder.map((c) => [c, chapterHTML[c]]) : null))
+  .then((all) => all && Object.fromEntries(all.map(([id, html]) => [id, words(html)])));
+
+test('a book opened again before an undo has saved its chapters shows the undone text', withBook(async ({ fixture, page, bookId }) => {
+  await typedSinceMerge(fixture, bookId);
+  await holdReplies(fixture, 'chapter:write', false);
+  await page.evaluate(() => { structuralUndo(); });
+  await expect.poll(() => held(fixture)).toBeGreaterThan(0);
+  await toShelf(page);
+  await page.evaluate((id) => { window.__open = openBook(id); }, bookId);
+  await page.waitForTimeout(1000);
+  expect(await shown(page), 'it waits for them').toBe(null);
+  await release(fixture);
+  await page.evaluate(() => window.__open);
+  const undone = { 'ch-one': 'Alpha line. Bravo line.', 'ch-two': WORDS_TWO, 'ch-three': 'Echo line.' };
+  expect(await shown(page)).toEqual(undone);
+  await flush(page);
+  expect((await onDisk(fixture, bookId)).files).toEqual(undone);
+}));
+
+test('a book opens though a chapter save of it never answers, and another book without waiting', withBook(async ({ fixture, page, bookId }) => {
+  const other = await otherBook(page);
+  await holdReplies(fixture, 'chapter:write', false);
+  await typeAfter(page, 'Delta line.', ' Zulu words.');
+  await toShelf(page);
+  const took = (id) => page.evaluate(async (id) => { const t0 = performance.now(); await openBook(id); return performance.now() - t0; }, id);
+  expect(await took(other)).toBeLessThan(1500);
+  await toShelf(page);
+  const ms = await took(bookId);
+  expect(ms).toBeGreaterThan(2500);
+  expect(ms).toBeLessThan(4500);
+  expect((await shown(page))['ch-two']).toBe(WORDS_TWO + ' Zulu words.');
+  await release(fixture);
+}));
