@@ -226,6 +226,10 @@ export interface SyncOptions {
 // ctime as well as mtime: an edit can keep the size and set the modified time back, but
 // changing the bytes or the times always moves the change time
 const stampOf = (st: fs.BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
+/** The stamp of a file just written; an empty one, which has the next scan read it, when the disk will not show it now. */
+function stampAt(file: string): string {
+  try { return stampOf(fs.statSync(file, { bigint: true })); } catch { return ''; }
+}
 /** Whether the disk says there is no such file, or can have none of that name. Any other failure is of the moment: Windows refuses to show a file while another program has it. */
 const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL'].includes((err as NodeJS.ErrnoException).code ?? '');
 
@@ -725,7 +729,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     // the line first: a crash between the file and the index still leaves the version behind
     journal.seen(p, got.version, 'pull', got.seq);
     writeFileDurable(file, Buffer.from(got.bytes), platform);
-    files[p] = { version: got.version, hash: got.version, stamp: stampOf(fs.statSync(file, { bigint: true })), seq: got.seq };
+    files[p] = { version: got.version, hash: got.version, stamp: stampAt(file), seq: got.seq };
     trace('sync pull', `wrote ${p}`);
     dirty();
   }
@@ -800,7 +804,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     keepBase(p, got.version, got.bytes);
     journal.append('put', p, got.version);
     journal.seen(p, got.version, 'send', got.seq);
-    files[p] = { version: got.version, hash: blobId(merged.bytes), stamp: stampOf(fs.statSync(file, { bigint: true })), seq: got.seq };
+    files[p] = { version: got.version, hash: blobId(merged.bytes), stamp: stampAt(file), seq: got.seq };
     dirty();
     trace('sync push', `${p}: merged with the server's copy, and sending the result`);
     return true;
@@ -950,7 +954,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         continue;
       }
       const entry = journal.append('put', dest, null);
-      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampOf(fs.statSync(file, { bigint: true })), ...(got ? {} : { renamed: true }) };
+      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampAt(file), ...(got ? {} : { renamed: true }) };
       moved.set(from, { path: dest, was: latest.id, now: entry.id });
       const h = held.get(from);
       if (h !== undefined) { held.delete(from); held.set(dest, h === latest.id ? entry.id : h); }

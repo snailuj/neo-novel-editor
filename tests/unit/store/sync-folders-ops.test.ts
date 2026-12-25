@@ -464,14 +464,16 @@ function busyOnce(file: string, call: 'statSync' | 'readFileSync' | 'existsSync'
 }
 
 // Rule: only the disk's word that a file is not there makes it a deleted one. A file that cannot be looked at for a moment still has its words, and they are sent or kept.
-test('a new note and its comments lose no word to a moment in which the disk will not show one of them', async (t) => {
+test('a note, new here or known, and its comments lose no word to a moment in which the disk will not show one of them', async (t) => {
   let hits = 0;
-  const looks = [A, marksOf(A)].flatMap((p) => (['statSync', 'readFileSync', 'existsSync'] as const).map((call) => ({ p, call })));
-  for (const { p, call } of looks) {
+  const looks = [false, true].flatMap((known) => [A, marksOf(A)].flatMap((p) => (['statSync', 'readFileSync', 'existsSync'] as const).map((call) => ({ known, p, call }))));
+  for (const { known, p, call } of looks) {
     for (let nth = 1, more = true; more; nth += 1) {
       const { server, there, make } = await setup(t);
       const a = make('a');
-      await a.write('lore/x.html', 'x'); await ticks(1, a);
+      await a.write('lore/x.html', 'x');
+      if (known) { await a.write(A, 'old'); await a.write(marksOf(A), '[]'); }
+      await ticks(1, a);
       await server.restart(NO_LORE); await ticks(1, a);
       await a.write(A, 'my note'); await a.write(marksOf(A), JSON.stringify([{ id: 'm', text: 'my comment' }]));
       await there.write(A, 'their note'); await there.write(marksOf(A), JSON.stringify([{ id: 's', text: 'their comment' }]));
@@ -484,11 +486,11 @@ test('a new note and its comments lose no word to a moment in which the disk wil
       const second = 'lore/a (2).html';
       const sent = [await there.read(A), await there.read(second), await there.read(marksOf(A)), await there.read(marksOf(second))];
       const all = [...sent, ...a.clashes().map(([, , text]) => text)].join('\n');
-      for (const words of ['my note', 'my comment', 'their note', 'their comment']) assert.ok(all.includes(words), `${words} is gone after ${call} ${nth} of ${p} failed\n${all}`);
-      assert.deepEqual(a.sync.pending(), [], `${call} ${nth} of ${p}`);
+      for (const words of ['my note', 'my comment', 'their note', 'their comment']) assert.ok(all.includes(words), `${words} is gone after ${call} ${nth} of ${known ? 'known' : 'new'} ${p} failed\n${all}`);
+      assert.deepEqual(a.sync.pending(), [], `${call} ${nth} of ${known ? 'known' : 'new'} ${p}`);
     }
   }
-  assert.ok(hits >= 12, `only ${hits} looks were made to fail`);
+  assert.ok(hits >= 24, `only ${hits} looks were made to fail`);
 });
 
 // --- a folder at the top spelled another way here than in the list
