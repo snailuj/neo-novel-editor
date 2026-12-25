@@ -61,8 +61,10 @@ type Columns = (a: Table, b: Table) => [number, number][] | null;
 const sameColumns: Columns = (a, b) =>
   a.heads.length === b.heads.length && a.heads.every((h, i) => h === b.heads[i]) ? a.heads.map((_, i) => [i, i]) : null;
 
-/** The columns two tables share where one has been given more, or others in between, or null where that cannot be. */
+/** The columns two tables share, also where one has been given more, or others in between, or null where that cannot be told. */
 const sharedColumns: Columns = (a, b) => {
+  const same = sameColumns(a, b);
+  if (same) return same;
   const [few, many] = a.heads.length <= b.heads.length ? [a, b] : [b, a];
   const once = (table: Table, head: string | null) => head !== null && table.heads.filter((h) => h === head).length === 1;
   if (!few.heads.every((h) => once(few, h) && once(many, h))) return null;
