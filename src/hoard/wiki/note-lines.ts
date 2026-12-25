@@ -96,3 +96,15 @@ export function changes(was: readonly string[], now: readonly string[], [a, b, c
   if (!held.length) return [[a, b, c, d]];
   return between([a, b, c, d], held).flatMap((stretch) => changes(was, now, stretch));
 }
+
+/** Where a place in a text is after a change: in its own line, wherever that now stands; null when that line was changed, is gone, or cannot be told. */
+export function followed(offset: number, was: string, now: string): number | null {
+  const [before, after] = [lines(was), lines(now)];
+  let i = 0;
+  let from = 0;
+  while (i < before.length - 1 && from + before[i]!.length <= offset) from += before[i++]!.length;
+  const k = places(before, after)[i];
+  if (k === undefined || before[i]!.trimEnd() !== after[k]!.trimEnd()) return null;
+  const start = after.slice(0, k).join('').length;
+  return start + Math.min(offset - from, after[k]!.length);
+}

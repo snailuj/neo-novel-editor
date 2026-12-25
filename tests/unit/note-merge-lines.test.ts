@@ -3,6 +3,7 @@
 // is asked. Never in another, however alike the two read.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { followed } from '../../src/hoard/wiki/note-lines.ts';
 import { merge, pickUp } from '../../src/hoard/wiki/note-merge.ts';
 
 type Row = [string, string];
@@ -96,6 +97,22 @@ test('words in one paragraph are not put beside others like them', () => {
   const p = (words: string) => `<p>${words}</p>\n`;
   assert.equal(merge(p('open open open'), p('open open TYPED open'), p('open open open open')), null);
   assert.equal(merge(p('The wall is old and the boats are new'), p('The wall is old and the boats are new TYPED'), p('The long wall is old and the boats are new')), p('The long wall is old and the boats are new TYPED'));
+});
+
+// Rule (Caret-Keeps-Its-Line): after a change from elsewhere the caret is between the same two
+// letters of the same line, wherever that was moved to; else its place is not known.
+test('a place in a line is found again wherever the line was moved, or is not known', () => {
+  for (const [kind, note] of Object.entries(KINDS)) {
+    const was = note(OPEN);
+    const at = was.indexOf('Wren') + 2;
+    for (const now of [note([OPEN[2]!, OPEN[0]!, OPEN[1]!, OPEN[3]!]), note([OPEN[0]!, OPEN[1]!, OPEN[3]!, OPEN[2]!]), note([['Skua', 'NEW'], ...OPEN])]) {
+      assert.equal(followed(at, was, now), now.indexOf('Wren') + 2, kind);
+    }
+    assert.equal(followed(at, was, note(OPEN.toSpliced(2, 1))), null, `${kind}: gone`);
+    assert.equal(followed(at, was, note(OPEN.with(2, ['Wren', 'shut']))), null, `${kind}: changed`);
+  }
+  assert.equal(followed(0, '', '<p>One.</p>'), null);
+  assert.equal(followed(11, '<p>One.</p>', '<p>Two.</p>\n<p>One.</p>'), 23, 'at the very end');
 });
 
 // ---- any note, any change elsewhere ------------------------------------------------------
