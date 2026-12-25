@@ -169,13 +169,17 @@ test('a file deleted here while its name was off the list comes back from the se
   for (const crash of [false, true]) {
     const { a, server, onServer } = await setup(t, LORE);
     await a.write('lore/a.html', 'a'); await a.write('lore/b.html', 'b'); await ticks(1, a);
+    a.faults.push({ kind: 'drop', call: 'put', path: 'lore/c.html' });
+    await a.write('lore/c.html', 'c, sent once'); await a.sync.push();
     await a.write('lore/b.html', 'b, never sent');
     await server.restart(NO_LORE); await ticks(1, a);
-    await a.remove('lore/a.html'); await a.remove('lore/b.html'); await ticks(1, a);
+    for (const p of ['a', 'b', 'c']) await a.remove(`lore/${p}.html`);
+    await ticks(1, a);
     if (crash) a.crash();
     await server.restart(LORE); await ticks(3, a);
-    assert.deepEqual(a.files(), { 'lore/a.html': 'a', 'lore/b.html': 'b' });
-    assert.deepEqual([await onServer('lore/a.html'), await onServer('lore/b.html')], ['a', 'b']);
+    // of the edits that waited, one that was on its way already is sent again as it was
+    assert.deepEqual(a.files(), { 'lore/a.html': 'a', 'lore/b.html': 'b', 'lore/c.html': 'c, sent once' });
+    for (const [p, text] of Object.entries(a.files())) assert.equal(await onServer(p), text);
     calm(a);
   }
 });

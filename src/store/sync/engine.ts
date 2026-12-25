@@ -240,11 +240,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     // a new list is a new epoch, so the next pull reads everything and fetches these too; a retry
     // could take a file the server's new index has lost for one deleted there
     state.retry = state.retry?.filter((p) => travels(p) && !cameBack(p));
-    const back = Object.keys(files).filter((p) => cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p)));
-    for (const p of back) delete files[p];
-    // the index first: once an entry is closed, an older index would have the next scan delete the file on the server
+    for (const p of Object.keys(files)) if (cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p))) delete files[p];
     saveNow();
-    for (const p of back) journal.ack(p, journal.latest(p)?.id ?? 0);
     told.clear();
     trace('sync folders', `the server serves ${folders ? folders.join(', ') : 'everything'}; ${Object.keys(files).filter((p) => !travels(p)).length} files known here do not travel, ${journal.pending().size - sendable().length} with edits that wait for their name`);
   }
