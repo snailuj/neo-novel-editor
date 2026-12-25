@@ -81,6 +81,8 @@ export interface PageEditorOptions {
   store: Pick<PageStore, 'write'>;
   layer: Pick<GitLayer, 'around' | 'release' | 'held'>;
   log: Log;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
 }
 
 export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edited> {
@@ -97,7 +99,7 @@ export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edi
     return { ok: true };
   }
   const owned = async (): Promise<boolean> => {
-    if (await ownerOf(o.library(), page, o.log) === 'librarian') return true;
+    if (await ownerOf(o.library(), page, o.log, o.serves) === 'librarian') return true;
     o.log('warn', 'pages.edit: the librarian writes only its own pages, so the page is as it was', { page });
     return false;
   };
@@ -120,11 +122,11 @@ export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edi
 const CHUNK = 64;
 
 /** Those of `pages` that are the librarian's. */
-export async function librarianAmong(library: string, pages: readonly string[], log: Log): Promise<string[]> {
+export async function librarianAmong(library: string, pages: readonly string[], log: Log, serves?: (path: string) => boolean): Promise<string[]> {
   const found: string[] = [];
   for (let i = 0; i < pages.length; i += CHUNK) {
     const chunk = pages.slice(i, i + CHUNK);
-    const owners = await Promise.all(chunk.map((p) => ownerOf(library, p, log)));
+    const owners = await Promise.all(chunk.map((p) => ownerOf(library, p, log, serves)));
     chunk.forEach((p, n) => { if (owners[n] === 'librarian') found.push(p); });
   }
   return found;
@@ -152,7 +154,7 @@ async function* filesEnding(dir: string, rel: string, suffix: '.html' | '.html.j
  * author's, so the sidecars are the whole answer; a notes vault's pages say whose they are
  * themselves, so each is read. One whose page is gone, or that does not read, is left out.
  */
-export async function librarianInTree(library: string, tree: Tree, log: Log): Promise<string[]> {
+export async function librarianInTree(library: string, tree: Tree, log: Log, serves?: (path: string) => boolean): Promise<string[]> {
   if (AUTHOR_TREES.has(tree)) return [];
   const inPages = VAULT_TREES.has(tree);
   const dir = inPages ? path.join(library, tree) : path.join(library, '.neo', 'pages', tree);
@@ -167,5 +169,5 @@ export async function librarianInTree(library: string, tree: Tree, log: Log): Pr
     }
     if (existsSync(path.join(library, tree, ...rel.split('/')))) ids.push(id);
   }
-  return librarianAmong(library, ids, log);
+  return librarianAmong(library, ids, log, serves);
 }

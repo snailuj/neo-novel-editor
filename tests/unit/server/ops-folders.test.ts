@@ -228,3 +228,20 @@ test('marks ops neither show nor change the marks of an unlisted page, and do bo
     assert.equal(reply.status, 200, `${channel}: ${JSON.stringify(reply.json)}`);
   }
 });
+
+test('review ops never take an unlisted page for the librarian\'s or edit it, and do a listed one', async (t) => {
+  const { h, op } = await served(t, (repo) => {
+    pagesAround(repo);
+    write(repo, `.neo/pages/${UNLISTED}.json`, '{}');
+  });
+  assert.deepEqual((await op('review.owners', { pages: [UNLISTED, LISTED] })).json.result, { librarian: [LISTED] });
+  assert.deepEqual((await op('review.owners', { tree: 'wiki' })).json.result, { librarian: [] });
+  assert.deepEqual((await op('review.owners', { tree: 'lore' })).json.result, { librarian: ['lore/Ref.html', LISTED] });
+
+  const edit = (page: string, before: string, as: string) => op('pages.edit', { page, before, after: before.replace('<p', '<p class="x"'), as });
+  assert.deepEqual((await edit(UNLISTED, WHARF, 'librarian')).json.result, { ok: false, reason: 'owned' });
+  assert.deepEqual((await edit(UNLISTED, WHARF, 'author')).json.result, { ok: false, reason: 'missing' });
+  assert.equal(onDisk(h.repo, UNLISTED), WHARF);
+  assert.deepEqual((await edit(LISTED, TIDE, 'librarian')).json.result, { ok: true });
+  assert.notEqual(onDisk(h.repo, LISTED), TIDE);
+});
