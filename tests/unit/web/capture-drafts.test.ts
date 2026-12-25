@@ -117,6 +117,30 @@ test('words saved just after a reload do not come back when the old tab is found
   assert.deepEqual([tab.drafts.others(''), at.kept()], [0, []]);
 });
 
+test('nor do they when the tab was reloaded several times, too fast to find out who was open', async () => {
+  for (const visited of [true, false]) {
+    const at = phone();
+    let tab = await at.tab();
+    tab.drafts.keep(SHOP, 'half an item', false);
+    for (let i = 0; i < 3; i++) {
+      tab = await at.reload(tab);
+      tab.drafts.take(SHOP);
+    }
+    tab = await at.reload(tab);
+    if (visited) {
+      assert.equal(tab.drafts.take(SHOP)!.text, 'half an item');
+      tab.drafts.keep(SHOP, '', false);
+    }
+    await tab.drafts.look();
+    if (!visited) {
+      assert.equal(tab.drafts.take(SHOP)!.text, 'half an item');
+      tab.drafts.keep(SHOP, '', false);
+    }
+    assert.equal(tab.drafts.take(SHOP), null);
+    assert.deepEqual([tab.drafts.others(SHOP), at.kept(SHOP)], [0, []]);
+  }
+});
+
 test('words typed for a list that waited are there once it has its own name', async () => {
   const at = phone();
   const { drafts } = await at.tab();

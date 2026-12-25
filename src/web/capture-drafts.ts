@@ -3,8 +3,8 @@
 // that come after it: taken up where there is nothing else, offered where there is.
 import { newId, type Store } from './capture-store.ts';
 
-/** `place`: '' for the box, or the list an item is for. `list`: how the box's switch stood. */
-export interface Draft { place: string; text: string; list: boolean; at: number }
+/** `place`: '' for the box, or the list an item is for. `list`: how the box's switch stood. `from`: the drafts this is a copy of, by name, and their words, while they may still be there. */
+export interface Draft { place: string; text: string; list: boolean; at: number; from?: [string, string][] }
 
 export interface Drafts {
   keep(place: string, text: string, list: boolean): void;
@@ -64,7 +64,7 @@ export function createDrafts({ store, tab, before, home, here, now }: DraftsOpti
 
   function keep(place: string, text: string, list: boolean): void {
     const name = nameOf(tab, home(place));
-    const draft: Draft = { place: home(place), text, list, at: now() };
+    const draft: Draft = { place: home(place), text, list, at: now(), ...(taken.size > 0 ? { from: [...taken] } : {}) };
     const old = mine(place);
     if (old && old.name !== name) remove(old.name);
     if (text === '') {
@@ -87,13 +87,22 @@ export function createDrafts({ store, tab, before, home, here, now }: DraftsOpti
     return draft;
   }
 
+  /** A tab reloaded before it knew who was open leaves both its copy and what it copied. */
+  function copied({ name, draft }: Kept): void {
+    for (const [source, text] of [...draft.from ?? [], [name, draft.text] as const]) taken.set(source, text);
+  }
+
   /** The old tab's drafts are this one's; a copied tab keeps its own. */
   function inherit(there: Set<string>): void {
-    for (const { name, tab: from, draft } of all()) {
-      if (from !== was || there.has(from)) continue;
-      if (taken.has(name) ? taken.get(name) === draft.text : !mine(draft.place) && store.set(nameOf(tab, draft.place), draft)) remove(name);
+    const free = all().filter((k) => k.tab !== tab && !there.has(k.tab));
+    for (const k of free) {
+      if (k.tab !== was || taken.has(k.name) || mine(k.draft.place)) continue;
+      const { from: _, ...draft } = k.draft;
+      if (store.set(nameOf(tab, draft.place), draft)) copied(k);
     }
+    for (const { name, draft } of free) if (taken.get(name) === draft.text) remove(name);
     was = null;
+    taken.clear();
   }
 
   return {
@@ -103,7 +112,7 @@ export function createDrafts({ store, tab, before, home, here, now }: DraftsOpti
       if (own?.text) return own;
       const old = at(place).find((k) => k.tab === was && !taken.has(k.name));
       if (old) {
-        taken.set(old.name, old.draft.text);
+        copied(old);
         keep(place, old.draft.text, old.draft.list);
         return old.draft;
       }
@@ -127,7 +136,7 @@ export function createDrafts({ store, tab, before, home, here, now }: DraftsOpti
       return takeUp(next, place);
     },
     async look() {
-      if (all().every((k) => k.tab === tab)) { was = null; return; }
+      if (all().every((k) => k.tab === tab)) { inherit(new Set()); return; }
       const there = await here();
       inherit(there);
       gone = new Set(all().map((k) => k.tab).filter((id) => id !== tab && !there.has(id)));
