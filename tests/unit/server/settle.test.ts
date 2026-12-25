@@ -162,6 +162,51 @@ test('what a settled clash changed reaches the clients, copies included, and a s
   assert.match(git(h.repo, 'log', '-1', '--format=%s'), /2 files/);
 });
 
+test('after a settled clash, a device\'s save based on a version the merge took away gets 412 with what stands there now, nothing for a page renamed or deleted, and no delete or move from it changes anything', async (t) => {
+  const h = syncHoard(t);
+  const page = (name: string) => Array.from({ length: 20 }, (_, i) => `${name} line ${i}`).join('\n');
+  const pages = ['clash', 'renamed', 'renamed-edited', 'deleted', 'deleted-edited', 'back'];
+  seed(h, Object.fromEntries(pages.map((name) => [`library/notes/${name}.html`, page(name)])));
+  const l = await openWithHistory(t, h, SYNC);
+  const at = (name: string) => `notes/${name}.html`;
+  const edit = (name: string, who: string) => page(name).replace('line 3\n', `line 3, ${who}\n`);
+  /** What an offline device read before the server's own edits, and what one read just before the merge. */
+  const early = Object.fromEntries(pages.map((name) => [name, l.tree.version(at(name))!]));
+  for (const name of ['clash', 'renamed-edited', 'deleted-edited']) await save(l, at(name), edit(name, 'server'));
+  await save(l, at('back'), null);
+  const late = Object.fromEntries(pages.map((name) => [name, l.tree.version(at(name)) ?? early[name]]));
+  pushFrom(h.other, {
+    'library/notes/clash.html': edit('clash', 'laptop').replace('line 15\n', 'line 15, laptop\n'), 'library/notes/back.html': edit('back', 'laptop'),
+    'library/notes/renamed.html': null, 'library/notes/renamed to.html': page('renamed'),
+    'library/notes/renamed-edited.html': null, 'library/notes/renamed-edited to.html': edit('renamed-edited', 'laptop'),
+    'library/notes/deleted.html': null, 'library/notes/deleted-edited.html': null,
+  });
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(copies(h).length, 2, 'the baseline: the clash and the page renamed and edited each left a copy');
+
+  const now = { clash: l.tree.version(at('clash')), renamed: null, 'renamed-edited': null, deleted: null, 'deleted-edited': late['deleted-edited'], back: l.tree.version(at('back')) };
+  assert.ok(now.clash && now.back, 'the baseline: both are live');
+  const seq = (await l.tree.state()).seq;
+  for (const [name, standing] of Object.entries(now)) {
+    for (const base of new Set([early[name], late[name]])) {
+      if (base === standing) continue;
+      const save412 = await refused(l.tree.put(at(name), Buffer.from('offline words'), { ifMatch: base, device: 'phone' }), 'stale', 412);
+      assert.deepEqual(save412.extra, { version: standing }, name);
+      const [remove, move] = [() => l.tree.remove(at(name), base, 'phone'), () => l.tree.move(at(name), 'notes/elsewhere.html', base, 'phone')];
+      if (standing) {
+        await refused(remove(), 'stale', 412);
+        await refused(move(), 'stale', 412);
+      } else {
+        await remove(); // already gone, which is what the device asked for
+        await refused(move(), 'not_found', 404);
+      }
+    }
+  }
+  assert.equal((await l.tree.state()).seq, seq, 'nothing was written');
+  // The page deleted on one side was kept as the server had it, so a device that saw that version is not behind.
+  await l.tree.put(at('deleted-edited'), Buffer.from('in time'), { ifMatch: late['deleted-edited'], device: 'phone' });
+});
+
 test('the message of a settled clash stays through cycles that bring nothing new and through a failed one, and a later clash replaces it', async (t) => {
   const h = syncHoard(t);
   seed(h, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
