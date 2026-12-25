@@ -19,7 +19,9 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 // src/store/ holds the strings main.js shows for the library (the catalog, a new book, the first shelf)
 const STORE_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'store')).filter((f) => f.endsWith('.ts')).map((f) => 'src/store/' + f);
-const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...STORE_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
+// src/web/ holds what the phone browser's page adds to Pocket's: its status line, notices and start-up screen
+const WEB_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'web')).filter((f) => f.endsWith('.ts')).map((f) => 'src/web/' + f);
+const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...STORE_FILES, ...WEB_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
 const HTML_FILES = ['index.html', 'pocket/www/index.html'];
 const LOCALES = path.join(ROOT, 'locales');
 

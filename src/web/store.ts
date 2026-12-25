@@ -25,7 +25,8 @@ const firstRun = () => ({
 });
 
 export function createWebStore(options: WebStoreOptions) {
-  const { files, writes, clock = Date.now, freshFor = 1000 } = options;
+  // `t` by itself, not `options.t(…)`: the translation scan looks for the bare call
+  const { files, writes, t, clock = Date.now, freshFor = 1000 } = options;
   let asked = -Infinity;
   /** The text each list was last given to the page or taken from it, by object and by file. */
   const bases = new WeakMap<object, string>();
@@ -126,7 +127,7 @@ export function createWebStore(options: WebStoreOptions) {
       return (await readList('library.json'))?.value ?? firstRun();
     },
     writeLibrary: (data: Json) => writeList('library.json', data),
-    libraryPath: async () => options.t('the library on the server'),
+    libraryPath: async () => t('the library on the server'),
 
     async readBookMeta(bookId: string): Promise<BookMeta | null> {
       const id = libName(bookId);

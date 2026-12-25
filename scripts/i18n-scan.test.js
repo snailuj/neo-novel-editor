@@ -25,3 +25,21 @@ test('the scan finds every string the store module shows, and the template holds
     assert.ok(k in template, `the template misses ${k}`);
   }
 });
+
+// Rule: the phone page's own strings are all found too, however the t function is reached.
+test('the scan finds every string the browser page shows, and the template holds them', () => {
+  const dir = path.join(ROOT, 'src', 'web');
+  // any t('…'), so a call the scan's stricter pattern skips (options.t) shows up here as missed
+  const anyCall = /\bt\(\s*'((?:[^'\\\n]|\\.)*)'/g;
+  const wanted = new Set();
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.ts'))) {
+    for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(anyCall)) wanted.add(m[1]);
+  }
+  assert.ok(wanted.size >= 15, 'the page shows strings (its status line, its start-up screen)');
+  const keys = collect();
+  const template = JSON.parse(fs.readFileSync(path.join(ROOT, 'locales', '_template.json'), 'utf8'));
+  for (const k of wanted) {
+    assert.ok(keys.has(k), `the scan misses ${k}`);
+    assert.ok(k in template, `the template misses ${k}`);
+  }
+});
