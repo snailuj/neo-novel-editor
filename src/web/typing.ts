@@ -13,7 +13,7 @@ export interface TypingOptions {
 
 /** The answer is to be called at every change to a chapter; it costs nothing until the time is up. */
 export function keepTyping({ held, writes, later = setTimeout }: TypingOptions): () => void {
-  /** Chapters kept since their last save, by the book they are in. */
+  /** Chapters kept since their last save was done, in the book `keptOf`. */
   let kept = new Set<string>();
   let keptOf: string | undefined;
   let waiting = false;
@@ -34,10 +34,11 @@ export function keepTyping({ held, writes, later = setTimeout }: TypingOptions):
     for (const chId of book.chapterOrder) {
       const words = app.chapterHTML[chId];
       if (words === undefined || app.chapterUnloaded(book.id, chId)) continue;
-      if (words !== app.savedHTML[chId]) {
+      // `savedHTML` names what a save was asked for: behind one that hangs, only the page has the words
+      if (words !== app.savedHTML[chId] || (app.writing[chId] ?? 0) > 0) {
         writes.snapshot(book.id, chId, words);
         kept.add(chId);
-      } else if (kept.delete(chId) && !app.writing[chId]) writes.unsnap(book.id, chId, words);
+      } else if (kept.delete(chId)) writes.unsnap(book.id, chId, words);
     }
     if (kept.size) wait(); // until a save or an undo settles them
   }

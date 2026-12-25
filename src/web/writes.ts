@@ -389,9 +389,12 @@ export function createWrites(options: WriteOptions) {
     throw new Error(`${path}: keeps changing on the server`);
   }
 
+  /** This page's own words that wait for a file. */
+  const own = (path: string) => unsent.list(path).find((entry) => entry.by === options.session);
+
   /** Keeps what a chapter shows in the browser without sending it; the entry it is under. */
   function hold(path: string, html: string): Entry {
-    const mine = unsent.list(path).filter((entry) => entry.by === options.session).at(-1);
+    const mine = own(path);
     if (mine?.words === html) return mine;
     return unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null }).entry;
   }
@@ -405,7 +408,12 @@ export function createWrites(options: WriteOptions) {
       answered.delete(path);
       settled(path, back ? undefined : options.session); // an undo or a snapshot has put it back, whoever deleted it
       const base = expected ?? known.get(path) ?? null;
-      return queue({ kind: 'chapter', path, words: html, base }, (entry) => saveChapter(entry, expected === undefined));
+      const before = own(path);
+      const saved = queue({ kind: 'chapter', path, words: html, base }, (entry) => saveChapter(entry, expected === undefined));
+      // a save that waited its turn has just taken the place of what was kept since it was asked for
+      const shown = before && options.page?.(before)?.words;
+      if (shown !== undefined && shown !== html) hold(path, shown);
+      return saved;
     },
     aux(bookId: string, name: string, html: string, expected?: string): Promise<true | { kept: string }> {
       const path = `${bookId}/${name}.html`;
@@ -422,7 +430,7 @@ export function createWrites(options: WriteOptions) {
      */
     keep(bookId: string, chId: string, html: string): Kept {
       const path = chapterPath(bookId, chId);
-      if (confirmed.get(path) === html && !unsent.list(path).some((entry) => entry.by === options.session)) return { saved: true };
+      if (confirmed.get(path) === html && !own(path)) return { saved: true };
       const entry = hold(path, html);
       changed();
       if (!unsent.stored(entry)) return { lost: true };
@@ -431,14 +439,17 @@ export function createWrites(options: WriteOptions) {
     /** What a chapter shows while the writer types on: kept here, and sent only by a save or a later load. */
     snapshot(bookId: string, chId: string, html: string): void {
       const path = chapterPath(bookId, chId);
-      if (confirmed.get(path) !== html) hold(path, html);
+      // other words that wait would come back in place of these, though the server has these
+      if (confirmed.get(path) !== html || own(path)) hold(path, html);
     },
-    /** The chapter shows its saved words again, with no save to come: what was kept since goes. */
+    /** The chapter shows its saved words again, with no save to come: what was kept since is not to come back. */
     unsnap(bookId: string, chId: string, html: string): void {
       const path = chapterPath(bookId, chId);
-      if (confirmed.get(path) !== html) return;
-      // one that was sent may be on the server, so it is for `resend` to put right
-      for (const entry of unsent.list(path)) if (entry.by === options.session && !entry.sent.length) unsent.drop(entry);
+      const mine = own(path);
+      if (!mine) return;
+      // where the server may have the undone words, or lacks the ones shown, those wait in their place for `resend`
+      if (confirmed.get(path) === html && !mine.sent.includes(versionOf(mine.words))) unsent.drop(mine);
+      else hold(path, html);
     },
     discardChapter(bookId: string, chId: string, seen: string[]): Promise<true> {
       const path = chapterPath(bookId, chId);
