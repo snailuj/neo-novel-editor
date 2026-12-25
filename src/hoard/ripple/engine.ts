@@ -303,7 +303,8 @@ export class Ripple {
 
   // A packet for each open job; a job whose page is gone is set aside.
   async #packets(state: RippleState, library: PageLibrary): Promise<{ state: RippleState; n: number }> {
-    const open = [...state.jobs.values()].filter((j) => j.state === 'open');
+    // a job of a page the library does not serve waits, since the page may be listed again
+    const open = [...state.jobs.values()].filter((j) => j.state === 'open' && this.#serves(j.source.page));
     if (!open.length) return { state, n: 0 };
     const { corpus, byPath } = pagesCorpus(library, this.#o.log);
     const embed = this.#o.embed?.();

@@ -356,3 +356,18 @@ test('Import List leaves out, with why, a page bound for an unlisted tree, and b
   assert.equal(onDisk(h.repo, UNLISTED), WHARF);
   assert.equal(existsSync(path.join(h.repo, '.neo', 'pages', 'wiki')), false);
 });
+
+test('a ripple run leaves a waiting job of an unlisted page as it is, and packets a listed one\'s', async (t) => {
+  const open = (n: number, page: string) => `${JSON.stringify({
+    version: 1, type: 'job', id: `j-20000000000${n}`, at: '2026-12-01T10:00:00Z', state: 'open', origin: 'asked',
+    source: { page, title: path.basename(page, '.html') }, source_hash: 'c'.repeat(64), commit: null, hop: 0,
+  })}\n`;
+  const { h, op } = await served(t, (repo) => {
+    pagesAround(repo);
+    write(repo, '.neo/ripple/rulings.jsonl', open(1, UNLISTED) + open(2, LISTED));
+  });
+  const run = await op('ripple.run', {});
+  assert.equal(run.status, 200, JSON.stringify(run.json));
+  const states = new Map(onDisk(h.repo, '.neo/ripple/rulings.jsonl').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'job').map((r) => [r.source.page, r.state]));
+  assert.deepEqual([states.get(UNLISTED), states.get(LISTED)], ['open', 'packeted']);
+});
