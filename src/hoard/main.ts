@@ -2,8 +2,8 @@
 // window half's health check (ping), and keeps the library's history in git: every
 // landed write feeds the checkpoints, the window asks for one on a chapter switch or a
 // book closing, and quitting makes one last commit. It keeps the writer's marks in
-// sidecars under .neo/, which the history commits with the chapters, brings hoard's
-// Markdown pages into the wiki book, searches the library's files, and reads each
+// sidecars under .neo/, which the history commits with the chapters, imports hoard's
+// Markdown pages as page files, searches the library's files, and reads each
 // chapter the writer leaves for wiki pages it names (companion/), and carries changes
 // through the wiki for a judge outside NEO, on the writer's word (ripple/). The library's
 // repository is looked at after activate returns, so NEO's start never waits on git.
@@ -13,21 +13,22 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardPingV1 } from '../generated/ipc/hoard-ping-v1.js';
 import {
-  validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardMarksAddV1, validateHoardMarksListV1,
-  validateHoardMarksReplyV1, validateHoardMarksStateV1, validateHoardPingV1, validateHoardSearchQueryV1,
+  validateHoardGitBlameV1, validateHoardGitCheckpointV1, validateHoardPingV1, validateHoardSearchQueryV1,
 } from '../generated/validators.cjs';
 import { checked } from './checked.ts';
 import { startCompanion } from './companion/main.ts';
-import { textconvCommand } from './git/blame.ts';
-import { startGate } from './git/gate-main.ts';
-import { GitLayer, resolveSettings } from './git/layer.ts';
-import { startLibrarianPairs } from './git/librarian-main.ts';
-import { createGit } from './git/runner.ts';
-import { ATTRIBUTES } from './git/start.ts';
-import { MarkStore, targeted } from './marks/store.ts';
+import { textconvCommand } from '../../server/history/blame.ts';
+import { startGate } from '../../server/history/gate-main.ts';
+import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
+import { LibrarianPairs } from '../../server/history/pair.ts';
+import { createGit } from '../../server/history/runner.ts';
+import { ATTRIBUTES } from '../../server/history/start.ts';
+import { startMarks } from './marks/main.ts';
+import { targeted } from './marks/store.ts';
 import { startPages } from './pages/main.ts';
+import { signalPageChanges } from './pages/signals.ts';
+import type { PageStore } from './pages/store.ts';
 import { startReview } from './review/main.ts';
-import { authorSaved } from './review/saved.ts';
 import { startRipple } from './ripple/main.ts';
 import { SearchClient, type WorkerProcess } from './search/client.ts';
 import { startWiki } from './wiki/start.ts';
@@ -92,25 +93,6 @@ function startHistory(host: NeoMainHost): GitLayer {
   return layer;
 }
 
-// Marks the writer makes in the window. The window sends ids and words; the store adds
-// the time, the commit and who made it, which from this channel is always the author.
-function startMarks(host: NeoMainHost, layer: GitLayer): MarkStore {
-  const store = new MarkStore({
-    library: () => host.paths.library(),
-    head: () => layer.head(),
-    wrote: (name) => layer.wrote(name),
-    log: host.log.bind(host),
-  });
-  host.handle('marks.list', (payload) => {
-    const { page, bookId } = checked('marks.list', validateHoardMarksListV1, payload);
-    return page !== undefined ? store.list(page) : store.listBook(bookId as string);
-  });
-  host.handle('marks.add', (payload) => store.add(targeted(checked('marks.add', validateHoardMarksAddV1, payload)), 'author'));
-  host.handle('marks.reply', (payload) => store.reply(targeted(checked('marks.reply', validateHoardMarksReplyV1, payload)), 'author'));
-  host.handle('marks.state', (payload) => store.setState(targeted(checked('marks.state', validateHoardMarksStateV1, payload)), 'author'));
-  return store;
-}
-
 // Search: the library's files are read in a worker process, started on the first
 // search; the window searches the open book itself and asks here for the rest.
 function startSearch(host: NeoMainHost): void {
@@ -148,19 +130,18 @@ export function activate(host: NeoMainHost): void {
   host.handle('ping', ping);
   const layer = startHistory(host);
   const gate = startGate(host, layer);
-  const pairs = startLibrarianPairs(host, layer);
-  // The one place the author's save of a page or a chapter is heard: a held file is theirs again, and a
-  // librarian pair waiting for the save is woken.
-  const authorSavedPage = authorSaved(gate, pairs);
+  const pairs = new LibrarianPairs({ layer, library: () => host.paths.library(), log: host.log.bind(host) });
   const marks = startMarks(host, layer);
   // The page store starts after git opens; an import that writes pages before then has no index to refresh.
-  const pageHolder: { store?: { list(): Promise<unknown> } } = {};
-  const wiki = startWiki(host, layer, marks, { pagesWrote: async () => pageHolder.store?.list().catch((err: unknown) => host.log('warn', 'pages: the trees did not list after an import', String(err))) });
+  const pageHolder: { store?: { list(): Promise<unknown>; announce: PageStore['announce'] } } = {};
+  startWiki(host, layer, { pageMarks: marks, pageImported: (change) => pageHolder.store?.announce(change), pagesWrote: async () => pageHolder.store?.list().catch((err: unknown) => host.log('warn', 'pages: the trees did not list after an import', String(err))) });
   startSearch(host);
   const opened = layer.open().catch((err: unknown) => host.log('error', 'git.open failed', String(err)));
-  const { store: pages } = startPages(host, layer, opened, authorSavedPage);
+  const { store: pages } = startPages(host, layer, opened);
   pageHolder.store = pages;
-  startReview(host, marks, { layer, wiki, pages, authorSavedPage });
-  startCompanion(host, layer, marks, wiki, pages);
+  // Every stored-page save, whoever makes it, is announced here and nowhere else.
+  signalPageChanges(pages, gate, pairs, host.log.bind(host));
+  startReview(host, marks, { layer, pages });
+  startCompanion(host, layer, marks, pages);
   startRipple(host, layer, pages, marks);
 }

@@ -1,12 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+const app = require('./app-files.js').appSource();
 
 // Rule: a chapter's words reach the disk once, however many saves ask for
 // them. A book in memory, saved through persistChapter to a disk that notes
@@ -60,6 +58,7 @@ function bookInMemory(chapters) {
     twinChapterTitle: (title) => (title || '') + ' from other device',
     captureCaret: () => null,
     saveMeta: async () => {},
+    chapterUnloaded: () => false, // core.js: every chapter here was read
     writeSidecar: async () => {},
     maybeDailySnapshot: none, // snapshotStructure's day snapshot (SNAPSHOTS) is not saving's
     restoreCaret: none, renderChapters: none, renderStickies: none, updateCounters: none, rejoinAtCaret: none, resetNativeUndo: none,

@@ -4,8 +4,9 @@
 // on a page lands once the author's save of that page is written.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LibrarianPairs } from '../../src/hoard/git/pair.ts';
+import { LibrarianPairs } from '../../server/history/pair.ts';
 import { startPages } from '../../src/hoard/pages/main.ts';
+import { signalPageChanges } from '../../src/hoard/pages/signals.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
 import { pagesLibrary } from './pages-support.ts';
 
@@ -21,13 +22,13 @@ function host(library: string) {
   return { fake: fake as unknown as NeoMainHost, call, handlers, logs };
 }
 
-test('the five channels list, read, write, create and rename pages', async (t) => {
+test('the channels list, read, write, create and rename pages, and list the notes with typed suggestions', async (t) => {
   const { library, put, get } = pagesLibrary(t);
   put('wiki/Tide.html', '<p>one</p>');
   put('sources/Notes.html', '<p>[[Tide]]</p>');
   const h = host(library);
   startPages(h.fake, undefined);
-  assert.deepEqual([...h.handlers.keys()].sort(), ['pages.create', 'pages.list', 'pages.read', 'pages.rename', 'pages.write']);
+  assert.deepEqual([...h.handlers.keys()].sort(), ['pages.create', 'pages.list', 'pages.read', 'pages.rename', 'pages.typed', 'pages.write']);
 
   const listed = (await h.call('pages.list')) as { id: string }[];
   assert.deepEqual(listed.map((p) => p.id), ['sources/Notes.html', 'wiki/Tide.html']);
@@ -40,6 +41,9 @@ test('the five channels list, read, write, create and rename pages', async (t) =
   assert.equal(renamed.id, 'wiki/Surf.html');
   assert.equal(renamed.rewrittenFiles, 1);
   assert.equal(get('sources/Notes.html'), '<p>[[Surf]]</p>');
+  assert.deepEqual(await h.call('pages.typed'), []);
+  put('lore/Quay.html', '<!doctype html>\n<p>{++a++}</p>\n');
+  assert.deepEqual(await h.call('pages.typed'), [{ id: 'lore/Quay.html', title: 'Quay', count: 1 }]);
 });
 
 test('a malformed request is rejected before the store sees it', async (t) => {
@@ -94,7 +98,8 @@ test('a librarian pair begun on a page lands once the author\'s save of that pag
   const layer = { status: () => ({ state: 'tracked' }), around: async (_files: string[], fn: () => Promise<void>) => { await fn(); return { before: null, after: null }; } };
   // a time limit far longer than the save, so only a landed write can end the wait in time
   const pairs = new LibrarianPairs({ layer: layer as never, library: () => library, log: () => {}, settleMs: 30_000 });
-  startPages(h.fake, undefined, undefined, (page) => pairs.landed({ page }));
+  const started = startPages(h.fake, undefined);
+  signalPageChanges(started.store, { saved: () => {} }, pairs, () => {});
 
   const asked = performance.now();
   const typed = '<p>two</p>';
@@ -113,7 +118,8 @@ test('a refused save of a page does not say a write landed', async (t) => {
   put('wiki/Tide.html', '<p>one</p>');
   const h = host(library);
   const landed: string[] = [];
-  startPages(h.fake, undefined, undefined, (page) => landed.push(page));
+  const started = startPages(h.fake, undefined);
+  signalPageChanges(started.store, { saved: () => {} }, { landed: ({ page }) => { landed.push(page); } }, () => {});
   assert.deepEqual(await h.call('pages.write', { id: 'wiki/Tide.html', before: '<p>stale</p>', after: '<p>x</p>' }), { ok: false, reason: 'stale' });
   assert.deepEqual(await h.call('pages.write', { id: 'wiki/Gone.html', before: 'a', after: 'b' }), { ok: false, reason: 'missing' });
   assert.deepEqual(landed, []);

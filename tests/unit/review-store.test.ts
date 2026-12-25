@@ -12,7 +12,7 @@ import {
   validateHoardMarksAddV1, validateHoardMarksStateV1, validateHoardMarksV1, validateHoardReviewOwnersV1, validateHoardReviewVerdictV1,
 } from '../../src/generated/validators.cjs';
 import { MarkStore, sidecarPath } from '../../src/hoard/marks/store.ts';
-import { tempDir } from './git-support.ts';
+import { tempDir } from './server/history/git-support.ts';
 
 const ids = { bookId: 'book-wiki-1', chId: 'ch-vell' };
 const anchor = { exact: 'west', prefix: 'The harbour of Vell faces ', suffix: '.', pIdx: 0, off: 26 };
@@ -52,7 +52,9 @@ test('the request schemas take the three suggestion kinds, and nothing looser', 
   assert.ok(validateHoardReviewVerdictV1({ ...ids, markId: 'm-x', state: 'accepted' }));
   assert.ok(!validateHoardReviewVerdictV1({ ...ids, markId: 'm-x', state: 'flagged' }), 'a flag says why');
   assert.ok(!validateHoardReviewVerdictV1({ ...ids, markId: 'm-x', state: 'rejected' }), 'the librarian flags, it does not reject');
-  assert.ok(validateHoardReviewOwnersV1({ bookId: 'book-wiki-1' }));
+  assert.ok(validateHoardReviewOwnersV1({ tree: 'wiki' }));
+  assert.ok(validateHoardReviewOwnersV1({ pages: ['wiki/Harbour.html'] }));
+  assert.ok(!validateHoardReviewOwnersV1({ bookId: 'book-fox-1' }), 'owners are asked for pages, not for a book');
   assert.ok(!validateHoardReviewOwnersV1({}));
 });
 

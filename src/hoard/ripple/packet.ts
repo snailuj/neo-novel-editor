@@ -1,6 +1,6 @@
 // A ripple packet: what the judge reads for one job. It names the brief and never holds
 // it, so the preflight's echo proves the brief was read; it holds the source, the output
-// contract, and a shortlist of candidate pages from both trees in place of hoard's whole roster.
+// contract, and a shortlist of candidate pages from every tree in place of hoard's whole roster.
 //
 // The shortlist (ruling Shortlist-Fused-From-Merged-Chunks, 24 Oct, scored on 173 ticks):
 // the roster's first 30 (pages the source names, then pages near it in the link graph),
@@ -47,7 +47,7 @@ Read the brief first, then the source, then any candidate you need in full (each
 
 The first line is the preflight:
 
-    {"kind": "preflight", "brief_sha256": "<the SHA-256 of the brief file's bytes, in hex>", "echo": "<at least 40 characters copied from the brief>"}
+    {"kind": "preflight", "model": "<your model ID, such as the one your system gives you>", "brief_sha256": "<the SHA-256 of the brief file's bytes, in hex>", "echo": "<at least 40 characters copied from the brief>"}
 
 Then one line for each page you rule on:
 
@@ -56,7 +56,7 @@ Then one line for each page you rule on:
     {"kind": "topic", "target": "<page title>", "line": "<a line to add to the page, usually naming the source as a [[link]]>", "reason": "<why>", "quote": "<the source's words>"}
     {"kind": "mint", "title": "<a new page's title>", "text": "<its first passage; a blank line parts paragraphs>", "reason": "<why>", "quote": "<the source's words>"}
 
-- A target is a page title as an entry gives it, or a page you found in either tree. Where two pages share a title, the wiki's page has it; name the other by its file.
+- A target is a page title as an entry gives it, or a page you found in any tree. Where two pages share a title, the wiki's page has it, then lore's, then projects'; name the other by its file.
 - A quote is the source's own words, 12 characters or more. [Brackets] may hold your own words and ... may mark a gap.
 - An anchor and its text stay inside one paragraph, with no line break.
 - Say nothing of a page you leave alone. A "nothing" line is for a page you looked at and decided against, so the decision is kept.
@@ -94,7 +94,7 @@ export async function buildPacket(input: PacketInput): Promise<Packet> {
   const text = [
     `# Ripple packet ${job.id}`,
     '',
-    `One change came into the library: the page below. Decide what it means for the library's other pages, in the wiki and in the sources: which need a change, which should name it, and whether a page is missing.`,
+    `One change came into the library: the page below. Decide what it means for the library's other pages, in every folder it keeps them in: which need a change, which should name it, and whether a page is missing.`,
     '',
     `- Source: [[${job.source.title}]], hop ${job.hop}${at}`,
     `- Brief: ${input.briefFile}. Read it before anything else; it is not in this packet.`,

@@ -1,4 +1,5 @@
-// The librarian's watcher in the window. It keeps, for each chapter the writer saves, the
+// The librarian's watcher in the window. A stored page the writer changed in the wiki pane
+// is handed over once its save lands (pageSaved), as it was before and after that save. It keeps, for each chapter the writer saves, the
 // chapter as it was at its first save here (`previous`) and as last saved, and hands both
 // to the main half at every save (snailuj, 16 October: comments at each save, with Show
 // or Hide Comments to keep them off the page). While the writer is still in the chapter
@@ -11,9 +12,11 @@
 // caret, or the one picked in the Comments section, and name the page it links to by its
 // page id (`wiki/People/Name.html`). The comment's link opens its page through the marks
 // section's follow, not here.
+import { byPreference } from '../pages/identity.ts';
 import type { Mark } from '../../generated/hoard-marks-v1.js';
 import { reported } from './finding.ts';
 import type { WikiPage } from './mentions.ts';
+import type { Listed } from '../wiki/tree.ts';
 
 const STATUS_MS = 4_000;
 
@@ -34,10 +37,8 @@ interface MarksView {
 
 export function startCompanion(neo: NeoApiV4, o: {
   marks: MarksView;
-  /** The Wiki book's id while it exists; its chapters are pages already and are not handed over. */
-  wikiBook: () => string | null;
-  /** Every page of both trees, as the page store lists them. */
-  pages: () => Promise<{ id: string; tree: string; title: string }[]>;
+  /** Every page of every tree, as the page store lists them. */
+  pages: () => Promise<Pick<Listed, 'id' | 'tree' | 'title'>[]>;
 }) {
   const pending = new Map<string, Pending>();
   let here: string | null = null;
@@ -80,7 +81,6 @@ export function startCompanion(neo: NeoApiV4, o: {
   };
 
   neo.on('chapter-saved', ({ bookId, chId, html, previous }) => {
-    if (bookId === o.wikiBook()) return;
     const k = `${bookId}/${chId}`;
     const known = pending.get(k);
     if (known) known.after = html;
@@ -104,13 +104,13 @@ export function startCompanion(neo: NeoApiV4, o: {
   });
 
   // The librarian's finding at the caret, or picked in the Comments section, and its page.
-  // A title in both trees is the wiki page, as a link resolves it.
+  // A title in two trees is the page a link reaches.
   const finding = async (): Promise<{ bookId: string; chId: string; mark: Mark; page: { id: string; title: string } } | null> => {
     const { bookId, marks, active, here: at } = o.marks.state();
     const mark = active && at ? marks[at.chId]?.find((m) => m.id === active) : undefined;
     if (!bookId || !at || !mark) return null;
     const listed = await o.pages();
-    const pages: WikiPage[] = [...listed.filter((p) => p.tree === 'wiki'), ...listed.filter((p) => p.tree !== 'wiki')]
+    const pages: WikiPage[] = [...listed].sort(byPreference)
       .map((p) => ({ id: p.id, title: p.title, aliases: [], pantsing: false }));
     const [id] = reported([mark], pages);
     const page = pages.find((p) => p.id === id);
@@ -143,10 +143,27 @@ export function startCompanion(neo: NeoApiV4, o: {
   neo.addCommand('stop-flagging', () => quiet(true));
   neo.addCommand('flag-again', () => quiet(false));
 
+  // A page the writer's own typing changed in the wiki pane, read once, as it was and is;
+  // told is called when the librarian added comments, so the pane lists them.
+  // each page handed over, and whether the main half took the read or refused it
+  const handed: { page: string; read: 'taken' | 'refused' | 'out' }[] = [];
+  const pageSaved = (change: { page: string; before: string; after: string }, told?: () => void) => {
+    const entry = { page: change.page, read: 'out' as 'taken' | 'refused' | 'out' };
+    handed.push(entry);
+    const run = (neo.invoke('companion.read', change) as Promise<{ added: number }>)
+      .then(({ added }) => { entry.read = 'taken'; if (added > 0) told?.(); })
+      .catch((err: unknown) => { entry.read = 'refused'; console.warn('hoard: companion.read for a page', change.page, err); })
+      .finally(() => { reading.delete(run); });
+    reading.add(run);
+  };
+
   return {
+    pageSaved,
     /** For tests: resolves once every read handed over so far has answered. */
     settled: async () => { while (reading.size) await Promise.all([...reading]); },
     /** For tests and the console: the chapters waiting to be read. */
     pending: () => [...pending.keys()],
+    /** For tests and the console: the pages handed over from the wiki pane, in order, and how each read went. */
+    pagesHanded: () => handed.map((h) => ({ ...h })),
   };
 }

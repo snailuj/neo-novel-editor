@@ -5,29 +5,31 @@
 // Packets and answers are scratch and stay out of the history (.neo/ripple/.gitignore);
 // the brief, the rulings and every change ripple makes are kept.
 //
-// Ripple reads the page store (pages/store.ts) and so both trees, wiki/ and sources/.
+// Ripple reads the page store (pages/store.ts) and so every tree.
 // Nothing a judge proposes changes the library until the author applies it, one proposal
 // at a time. A change to a librarian-owned wiki page, and a new wiki page, run as a
 // librarian edit (GitLayer.around) over the page's own file, so blame credits it, and
 // open the next hop's job for the page they changed. Every change to an author-owned
-// page, in either tree, is a suggestion or comment mark that waits on the author: ripple
+// page, in any tree, is a suggestion or comment mark that waits on the author: ripple
 // never writes such a page's bytes. Calls run one at a time, so two runs never write one
 // packet twice.
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { validateHoardPageV1 } from '../../generated/validators.cjs';
 import type { HoardPageV1 } from '../../generated/hoard-page-v1.js';
-import { oneName, writeWhole } from '../files.ts';
-import type { BlameLine } from '../git/blame.ts';
-import type { Paired } from '../git/layer.ts';
+import { oneName } from '../files.ts';
+import type { BlameLine } from '../../../server/history/blame.ts';
+import type { Paired } from '../../../server/history/layer.ts';
 import { PageRefused, titleOf } from '../pages/identity.ts';
 import { asLibrarian } from '../review/edit.ts';
 import type { PageStore } from '../pages/store.ts';
+import { newNote } from '../../librarian/html-note.ts';
+import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { inline } from '../wiki/inline.ts';
-import { plan, type Plan } from './apply.ts';
-import { AnswerError, readAnswer, type Proposed } from './contract.ts';
-import { corpusPath, findPage, pagesCorpus, pageText, readLibrary, readSidecar, sidecarRel, type PageLibrary, type RipplePage } from './library.ts';
+import { noteInline, plan, type Plan } from './apply.ts';
+import { type Answer, AnswerError, readAnswer, type Proposed } from './contract.ts';
+import { corpusPath, findPage, pageOrigin, pagesCorpus, pageText, readLibrary, sidecarRel, type PageLibrary, type RipplePage } from './library.ts';
 import { buildPacket } from './packet.ts';
 import type { OwnerOf, RippleMarks } from './ports.ts';
 import { newJob, reconcile, superseded } from './reconcile.ts';
@@ -57,12 +59,25 @@ export interface RippleOptions {
   wrote?: (name: string) => void;
   /** The meaning model, once it is set up; without it packets leave its ten out. */
   embed?: () => Embed | undefined;
+  /** How every library file ripple writes is written; the disk unless the server's tree is given. */
+  writer?: LibraryWriter;
+  /** How a library file is named to the reader of a summary, an overview or a packet; its absolute path by default. */
+  shown?: (file: string) => string;
+  /**
+   * Runs a read of the library's files, which Ripple takes straight from disk, and answers
+   * with it only where no conflict marker can be in it; on a server whose clone's git is
+   * stopped it throws. By default the read is taken as it comes.
+   */
+  steady?: Steady;
   now?: () => Date;
   log: Log;
 }
 
+export type Steady = <T>(read: () => Promise<T>) => Promise<T>;
+export const asRead: Steady = (read) => read();
+
 export interface RunSummary {
-  /** false while the library has no page in either tree: there is nothing to ripple through. */
+  /** false while the library has no page in any tree: there is nothing to ripple through. */
   wiki: boolean;
   /** The first run: the cursor is set and no job is made. */
   baseline: boolean;
@@ -130,11 +145,23 @@ export class Ripple {
 
   constructor(options: RippleOptions) {
     this.#o = options;
-    this.#rulings = new Rulings(options.library);
+    this.#rulings = new Rulings(options.library, options.writer);
   }
 
   get #lib(): string {
     return this.#o.library();
+  }
+
+  get #writer(): LibraryWriter {
+    return this.#o.writer ?? diskWriter;
+  }
+
+  get #steady(): Steady {
+    return this.#o.steady ?? asRead;
+  }
+
+  #shown(file: string): string {
+    return this.#o.shown?.(file) ?? file;
   }
 
   #dir(...parts: string[]): string {
@@ -169,12 +196,13 @@ export class Ripple {
   }
 
   // The folders, the brief and the .gitignore, made the first time they are needed.
-  #setUp(): void {
+  // Empty folders are no library files, so making them goes around the writer.
+  async #setUp(): Promise<void> {
     mkdirSync(this.#dir('packets'), { recursive: true });
     mkdirSync(this.#dir('inbox'), { recursive: true });
     let wrote = false;
-    if (!existsSync(this.#dir('.gitignore'))) { writeWhole(this.#dir('.gitignore'), GITIGNORE); wrote = true; }
-    if (!existsSync(this.#dir('brief.md'))) { writeWhole(this.#dir('brief.md'), DEFAULT_BRIEF); wrote = true; }
+    if (!existsSync(this.#dir('.gitignore'))) { await this.#writer.write(this.#dir('.gitignore'), GITIGNORE); wrote = true; }
+    if (!existsSync(this.#dir('brief.md'))) { await this.#writer.write(this.#dir('brief.md'), DEFAULT_BRIEF); wrote = true; }
     if (wrote) this.#o.wrote?.('.neo');
   }
 
@@ -198,11 +226,11 @@ export class Ripple {
   }
 
   #library(): Promise<PageLibrary> {
-    return readLibrary({ root: this.#lib, store: this.#o.pages, ownerOf: this.#o.ownerOf, log: this.#o.log });
+    return this.#steady(() => readLibrary({ root: this.#lib, store: this.#o.pages, ownerOf: this.#o.ownerOf, log: this.#o.log }));
   }
 
   async #html(page: string): Promise<string | null> {
-    return (await this.#o.pages.read(page))?.html ?? null;
+    return this.#steady(async () => (await this.#o.pages.read(page))?.html ?? null);
   }
 
   async #append(records: Parameters<Rulings['append']>[0]): Promise<RippleState> {
@@ -211,17 +239,37 @@ export class Ripple {
     return state;
   }
 
+  /**
+   * Starts watching the library where it stands, unless Ripple watches it already: the
+   * cursor a first run sets, with no job. An import calls it before it writes, so the pages
+   * it brings become jobs at the next run. True when it set the cursor.
+   */
+  watch(): Promise<boolean> {
+    return this.#queued(async () => {
+      const state = this.#rulings.read();
+      if (state.cursor) return false;
+      await this.#setUp();
+      const rec = await reconcile({
+        state, pages: [], head: await this.#o.layer.head(), changes: this.#changes(0),
+        changed: async () => [], show: async () => null, read: async () => null, at: this.#now(), log: this.#o.log,
+      });
+      await this.#append(rec.records);
+      this.#o.log('info', 'ripple.watch', { baseline: rec.baseline });
+      return rec.baseline;
+    });
+  }
+
   /** Finds new jobs, writes their packets and reads the judge's answers. */
   run(): Promise<RunSummary> {
     return this.#queued(() => this.#run());
   }
 
   async #run(): Promise<RunSummary> {
-    const summary: RunSummary = { wiki: false, baseline: false, made: 0, packeted: 0, read: 0, proposals: 0, repeats: 0, problems: [], packets: this.#dir('packets') };
+    const summary: RunSummary = { wiki: false, baseline: false, made: 0, packeted: 0, read: 0, proposals: 0, repeats: 0, problems: [], packets: this.#shown(this.#dir('packets')) };
     const library = await this.#library();
     if (!library.pages.length) return summary;
     summary.wiki = true;
-    this.#setUp();
+    await this.#setUp();
     let state = this.#rulings.read();
     const rec = await reconcile({
       state, pages: library.pages, head: await this.#o.layer.head(), changes: this.#changes(state.cursor?.changes ?? 0),
@@ -260,8 +308,8 @@ export class Ripple {
         records.push({ ...rest, at: this.#now(), state: 'skipped', problem: 'The page is no longer in the library.' });
         continue;
       }
-      const packet = await packetOf({ library: this.#lib, job, html, corpus, byPath, embed });
-      writeWhole(this.#packetFile(job.id), packet.text);
+      const packet = await packetOf({ library: this.#lib, job, html, corpus, byPath, embed, shown: this.#o.shown });
+      await this.#writer.write(this.#packetFile(job.id), packet.text);
       records.push({ ...rest, at: this.#now(), state: 'packeted' });
       n++;
     }
@@ -287,9 +335,9 @@ export class Ripple {
         continue;
       }
       brief ??= this.#brief();
-      let proposed: Proposed[];
+      let answer: Answer;
       try {
-        proposed = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8')).proposals;
+        answer = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8'));
       } catch (err) {
         if (!(err instanceof AnswerError)) throw err;
         out.problems.push(`${job.source.title}: ${err.message}`);
@@ -297,7 +345,7 @@ export class Ripple {
         continue;
       }
       const at = this.#now();
-      const made = proposed.map((p) => proposalOf(job, p, at)).filter((p) => !state.proposals.has(p.id));
+      const made = answer.proposals.map((p) => proposalOf(job, p, at, answer.model)).filter((p) => !state.proposals.has(p.id));
       const fresh = made.filter((p, i) => made.findIndex((q) => q.id === p.id) === i).filter((p) => {
         const was = repeatOf(state, p, held, resolve);
         if (was) {
@@ -317,11 +365,11 @@ export class Ripple {
     return out;
   }
 
-  /** A job for a page of either tree, Ripple This Page; then its packet. */
+  /** A job for a page of any tree, Ripple This Page; then its packet. */
   ask(source: { page: string }): Promise<{ job: string; made: boolean; packet: string | null }> {
     return this.#queued(async () => {
       const library = await this.#library();
-      this.#setUp();
+      await this.#setUp();
       const html = await this.#html(source.page);
       if (html === null) throw new Error('The page is not in the library.');
       let state = this.#rulings.read();
@@ -330,12 +378,12 @@ export class Ripple {
       if (!job) {
         const known = [...state.jobs.values()].reverse().find((j) => j.source.page === source.page && j.hop === 0);
         const id = known?.id ?? '';
-        return { job: id, made: false, packet: id && existsSync(this.#packetFile(id)) ? this.#packetFile(id) : null };
+        return { job: id, made: false, packet: id && existsSync(this.#packetFile(id)) ? this.#shown(this.#packetFile(id)) : null };
       }
       state = await this.#append([...superseded(state, [job], at), job]);
       this.#o.log('info', 'ripple.job', { id: job.id, page: source.page, origin: job.origin, hop: job.hop });
       await this.#packets(state, library);
-      return { job: job.id, made: true, packet: this.#packetFile(job.id) };
+      return { job: job.id, made: true, packet: this.#shown(this.#packetFile(job.id)) };
     });
   }
 
@@ -370,13 +418,13 @@ export class Ripple {
       html: (page) => this.#html(page.id),
       blame: async (page) => (await this.#o.blame?.(page.id)) ?? [],
       marks: (page) => this.#o.marks.list(page.id),
-      origin: (page) => readSidecar(this.#lib, page.id, this.#o.log)?.source.path ?? null,
+      origin: (page) => pageOrigin(this.#lib, page.id, this.#read(page.id), this.#o.log),
     });
-    return this.#carryOut(made, p, ruled);
+    return made.type === 'mint' ? this.#mint(made, p, library, ruled) : this.#carryOut(made, p, ruled);
   }
 
   async #carryOut(
-    made: Plan, p: RippleProposal,
+    made: Exclude<Plan, { type: 'mint' }>, p: RippleProposal,
     ruled: (fields: Partial<RippleProposal>, said: string, page?: Decided['page']) => Promise<Decided>,
   ): Promise<Decided> {
     const at = this.#now();
@@ -397,53 +445,69 @@ export class Ripple {
         : `A comment on ${made.page.title} holds the line for you to add or not.`;
       return ruled({ status: 'applied', outcome: made.outcome, ...(made.delta ? { delta: made.delta } : {}) }, made.delta ? `${said} ${made.delta}` : said, made.page.id);
     }
-    // A change the librarian makes: the edit, the ruling and the next hop's job land in
-    // one librarian commit.
-    const next = (state: RippleState, page: { page: string; title: string }, html: string, commit: string | null) =>
-      (p.hop + 1 > LAST_HOP ? null : newJob(state, [], { source: page, html, commit, origin: 'ripple', hop: p.hop + 1, parent: p.id, at }));
-    if (made.type === 'write') {
-      const page = made.page;
-      const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'written', ...(made.delta ? { delta: made.delta } : {}) };
-      await this.#asLibrarian('ripple.apply', { page: page.id, proposal: p.id }, [page.id, this.#rulingsRel], async () => {
-        // the plan read the owner some time ago; the writer may have taken the page over since
-        if (await this.#o.ownerOf(this.#lib, page.id) !== 'librarian') {
-          this.#o.log('warn', 'ripple.owner.changed', { page: page.id, proposal: p.id });
-          return new Error(`${page.title} is no longer the librarian's, so nothing was written. Apply again to have it suggested instead.`);
-        }
-        const written = await this.#o.pages.write(page.id, made.before, made.html);
-        if (!written.ok) return new Error(`${page.title} changed while ripple was working on it (${written.reason}). Apply again to read it afresh.`);
-        const state = this.#rulings.read();
-        const job = next(state, { page: page.id, title: page.title }, made.html, await this.#o.layer.head());
-        await this.#rulings.append([proposal, ...(job ? [job] : [])]);
-        if (job) this.#o.log('info', 'ripple.job', { id: job.id, page: page.id, origin: job.origin, hop: job.hop });
-        return null;
-      });
-      this.#o.log('info', 'ripple.write', { page: page.id, proposal: p.id });
-      return { proposal, said: `${page.title} is changed. Undo it from the page's history, or by hand.`, page: page.id };
-    }
+    // the edit, the ruling and the next hop's job land in one librarian commit
+    const page = made.page;
+    const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'written', ...(made.delta ? { delta: made.delta } : {}) };
+    await this.#asLibrarian('ripple.apply', { page: page.id, proposal: p.id }, [page.id, this.#rulingsRel], async (wrote) => {
+      // the plan read the owner some time ago; the writer may have taken the page over since
+      if (await this.#o.ownerOf(this.#lib, page.id) !== 'librarian') {
+        this.#o.log('warn', 'ripple.owner.changed', { page: page.id, proposal: p.id });
+        return new Error(`${page.title} is no longer the librarian's, so nothing was written. Apply again to have it suggested instead.`);
+      }
+      const written = await this.#o.pages.write(page.id, made.before, made.html, 'librarian');
+      if (!written.ok) return new Error(`${page.title} changed while ripple was working on it (${written.reason}). Apply again to read it afresh.`);
+      wrote(page.id, made.html);
+      await this.#ruleAndGoOn(p, proposal, { page: page.id, title: page.title }, made.html, at);
+      wrote(this.#rulingsRel, this.#rulings.written);
+      return null;
+    });
+    this.#o.log('info', 'ripple.write', { page: page.id, proposal: p.id });
+    return { proposal, said: `${page.title} is changed. Undo it from the page's history, or by hand.`, page: page.id };
+  }
+
+  // The ruling on a change the librarian made to a page, with the job for the next hop.
+  async #ruleAndGoOn(p: RippleProposal, proposal: RippleProposal, source: { page: string; title: string }, html: string, at: string): Promise<void> {
+    const commit = await this.#o.layer.head();
+    const job = p.hop + 1 > LAST_HOP ? null : newJob(this.#rulings.read(), [], { source, html, commit, origin: 'ripple', hop: p.hop + 1, parent: p.id, at });
+    await this.#rulings.append([proposal, ...(job ? [job] : [])]);
+    if (job) this.#o.log('info', 'ripple.job', { id: job.id, page: source.page, origin: job.origin, hop: job.hop });
+  }
+
+  // A new page of the librarian's: an ordinary HTML note in lore/ where the library keeps
+  // one (a notes vault), with its properties in it; else a page of NEO's own in the wiki,
+  // with a sidecar.
+  async #mint(
+    made: Extract<Plan, { type: 'mint' }>, p: RippleProposal, library: PageLibrary,
+    ruled: (fields: Partial<RippleProposal>, said: string) => Promise<Decided>,
+  ): Promise<Decided> {
+    const at = this.#now();
+    const tree = library.pages.some((page) => page.tree === 'lore') ? 'lore' : 'wiki';
+    const id = `${tree}/${made.title}.html`;
     const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'minted' };
-    const id = `wiki/${made.title}.html`;
+    const html = tree === 'lore' ? newNote(made.title, [
+      // a proposal read before answers named their model has none; the page still says an agent wrote it
+      ['type', 'lore'], ['tags', 'needs-gathering'], ['provenance.origin', made.origin], ['provenance.generator', p.model ?? 'unrecorded'],
+      ['created', at.slice(0, 10)],
+    ], [
+      '<blockquote data-callout="librarian">', '<p class="callout-title">An agent has contributed to this file.</p>', '</blockquote>',
+      ...made.paragraphs.map((t) => `<p>${noteInline(id, t, library)}</p>`),
+    ]) : made.paragraphs.map((t) => `<p data-block="${randomBytes(3).toString('hex')}">${inline(t).html || '<br>'}</p>`).join('');
+    const paths = tree === 'lore' ? [id, this.#rulingsRel] : [id, sidecarRel(id), this.#rulingsRel];
     let created = false;
     try {
-      await this.#asLibrarian('ripple.apply', { page: id, proposal: p.id }, [id, sidecarRel(id), this.#rulingsRel], async () => {
-        const html = made.paragraphs.map((t) => `<p data-block="${randomBytes(3).toString('hex')}">${inline(t).html || '<br>'}</p>`).join('');
+      await this.#asLibrarian('ripple.apply', { page: id, proposal: p.id }, paths, async (wrote) => {
         try {
-          await this.#o.pages.create('wiki', `${made.title}.html`, html);
+          await this.#o.pages.create(tree, `${made.title}.html`, html, 'librarian');
         } catch (err) {
           if (err instanceof PageRefused) return err; // a page by that name came meanwhile: nothing of ours was written
           throw err;
         }
         created = true;
+        wrote(id, html);
         // a page with no sidecar is the author's, so the sidecar follows the page and a stop between leaves it safe
-        const sidecar: HoardPageV1 = {
-          version: 1, source: { path: made.origin, name: made.title, sha256: sha256(html) },
-          frontmatter: { type: 'lore', tags: ['needs-gathering'], ripple: { from: p.source.title, proposal: p.id } }, imported: at,
-        };
-        if (!validateHoardPageV1(sidecar)) throw new TypeError(`ripple: refusing to write a page sidecar: ${JSON.stringify(validateHoardPageV1.errors)}`);
-        writeWhole(path.join(this.#lib, ...sidecarRel(id).split('/')), `${JSON.stringify(sidecar, null, 2)}\n`);
-        const job = next(this.#rulings.read(), { page: id, title: made.title }, html, await this.#o.layer.head());
-        await this.#rulings.append([proposal, ...(job ? [job] : [])]);
-        if (job) this.#o.log('info', 'ripple.job', { id: job.id, page: id, origin: job.origin, hop: job.hop });
+        if (tree === 'wiki') wrote(sidecarRel(id), await this.#writeSidecar(id, made, p, html, at));
+        await this.#ruleAndGoOn(p, proposal, { page: id, title: made.title }, html, at);
+        wrote(this.#rulingsRel, this.#rulings.written);
         return null;
       });
     } catch (err) {
@@ -451,29 +515,45 @@ export class Ripple {
       throw err;
     }
     this.#o.log('info', 'ripple.mint', { page: id, proposal: p.id });
-    return { proposal, said: `${made.title} is a new page in the wiki.`, page: id };
+    return { proposal, said: `${made.title} is a new page in ${tree === 'lore' ? 'lore' : 'the wiki'}.`, page: id };
+  }
+
+  async #writeSidecar(id: string, made: { title: string; origin: string }, p: RippleProposal, html: string, at: string): Promise<string> {
+    const sidecar: HoardPageV1 = {
+      version: 1, source: { path: made.origin, name: made.title, sha256: sha256(html) },
+      frontmatter: { type: 'lore', tags: ['needs-gathering'], ripple: { from: p.source.title, proposal: p.id } }, imported: at,
+    };
+    if (!validateHoardPageV1(sidecar)) throw new TypeError(`ripple: refusing to write a page sidecar: ${JSON.stringify(validateHoardPageV1.errors)}`);
+    // a new page has no sidecar, so one that came meanwhile is not written over
+    const text = `${JSON.stringify(sidecar, null, 2)}\n`;
+    await this.#writer.write(path.join(this.#lib, ...sidecarRel(id).split('/')), text, null);
+    return text;
   }
 
   // A librarian edit of `paths` (one commit, GitLayer.around). When the pre-commit gate
   // refuses it, every path is put back as it was (a file the edit made is removed), so the
   // library is as it was and the refusal goes to the caller.
-  async #asLibrarian(label: string, subject: Record<string, unknown>, paths: readonly string[], apply: () => Promise<Error | null>): Promise<void> {
+  async #asLibrarian(label: string, subject: Record<string, unknown>, paths: readonly string[], apply: (wrote: (rel: string, text: string | null) => void) => Promise<Error | null>): Promise<void> {
     const before = paths.map((rel) => [rel, this.#read(rel)] as const);
-    // What the apply left on disk. A file the writer changed after that is theirs: it is not
-    // put back, and (the restore throwing) it and its fellows stay held until it is mended.
-    let written: ReadonlyMap<string, string | null> = new Map();
+    // What the apply wrote, as it says itself: what is on disk may already be someone else's.
+    // A file changed since is theirs: it is not put back, and (the restore throwing) it and its
+    // fellows stay held until it is mended.
+    const written = new Map(before);
     // every file is tried; one that will not go back throws, so the gate keeps its paths held
-    const restore = () => {
+    const restore = async () => {
       const failed: string[] = [];
       const changed: string[] = [];
       for (const [rel, text] of before) {
         const file = path.join(this.#lib, ...rel.split('/'));
         try {
-          if (this.#read(rel) !== written.get(rel)) {
+          const ours = written.get(rel) ?? null;
+          if (this.#read(rel) === text) continue; // as it was already
+          // each names its base, so words typed after the check here are never lost
+          if (this.#read(rel) !== ours) {
             changed.push(rel);
             this.#o.log('warn', 'ripple.restore.conflict', { page: subject.page ?? null, path: rel });
-          } else if (text === null) rmSync(file, { force: true });
-          else writeWhole(file, text);
+          } else if (text !== null) await this.#writer.write(file, text, ours);
+          else if (ours !== null) await this.#writer.remove(file, ours);
         } catch (err) {
           failed.push(rel);
           this.#o.log('error', 'ripple: a refused change could not be put back', { path: rel, why: String(err) });
@@ -487,8 +567,7 @@ export class Ripple {
     // whatever the writer put there meanwhile. Returned, the layer makes no commit.
     let unwritten: Error | null = null;
     const done = await asLibrarian({ layer: this.#o.layer, log: this.#o.log }, label, subject, paths, async () => {
-      unwritten = await apply();
-      written = new Map(paths.map((rel) => [rel, this.#read(rel)] as const));
+      unwritten = await apply((rel, text) => { written.set(rel, text); });
       return unwritten ? 'stale' : null;
     }, restore);
     if (unwritten) throw unwritten;
@@ -504,12 +583,12 @@ export class Ripple {
     const state = this.#rulings.read();
     const proposals = [...state.proposals.values()];
     return {
-      packets: this.#dir('packets'),
-      inbox: this.#dir('inbox'),
-      brief: this.#dir('brief.md'),
+      packets: this.#shown(this.#dir('packets')),
+      inbox: this.#shown(this.#dir('inbox')),
+      brief: this.#shown(this.#dir('brief.md')),
       jobs: [...state.jobs.values()].filter((j) => j.state === 'open' || j.state === 'packeted').map((j) => ({
         id: j.id, title: j.source.title, hop: j.hop, origin: j.origin, state: j.state, problem: j.problem ?? null,
-        packet: this.#packetFile(j.id), answer: this.#inboxFile(j.id),
+        packet: this.#shown(this.#packetFile(j.id)), answer: this.#shown(this.#inboxFile(j.id)),
       })),
       proposals: proposals.filter((p) => p.status === 'proposed' || p.status === 'deferred').map((p) => ({
         id: p.id, kind: p.kind, status: p.status, hop: p.hop, reason: p.reason,
@@ -530,17 +609,18 @@ export const rippleFiles = (library: string, job: string) => ({
 });
 
 /** A job's packet, for its source's HTML as it is now. */
-export function packetOf(o: { library: string; job: RippleJob; html: string; corpus: Corpus; byPath: Map<string, RipplePage>; embed?: Embed }) {
+export function packetOf(o: { library: string; job: RippleJob; html: string; corpus: Corpus; byPath: Map<string, RipplePage>; embed?: Embed; shown?: (file: string) => string }) {
   const files = rippleFiles(o.library, o.job.id);
+  const shown = o.shown ?? ((file: string) => file);
   return buildPacket({
     job: o.job, sourceText: pageText(o.html), sourcePath: corpusPath(o.job.source.page),
     corpus: o.corpus, byPath: o.byPath,
-    briefFile: files.brief, inboxFile: files.answer, library: o.library, embed: o.embed,
+    briefFile: shown(files.brief), inboxFile: shown(files.answer), library: shown(o.library), embed: o.embed,
   });
 }
 
 /** A line of the judge's answer as a proposal of the job. */
-export function proposalOf(job: RippleJob, p: Proposed, at: string): RippleProposal {
+export function proposalOf(job: RippleJob, p: Proposed, at: string, model: string): RippleProposal {
   const target = p.kind === 'mint' ? p.title : p.target;
   const quote = 'quote' in p ? p.quote : '';
   const where = p.kind === 'claim' ? p.anchor : p.kind === 'topic' ? p.line : '';
@@ -551,7 +631,7 @@ export function proposalOf(job: RippleJob, p: Proposed, at: string): RipplePropo
     hop: job.hop, source: job.source, target, reason: p.reason,
     ...(quote ? { quote } : {}),
     ...(p.kind === 'claim' ? { anchor: p.anchor, text: p.text } : {}),
-    ...(p.kind === 'mint' ? { text: p.text } : {}),
+    ...(p.kind === 'mint' ? { text: p.text, model } : {}),
     ...(p.kind === 'topic' ? { line: p.line } : {}),
   };
 }

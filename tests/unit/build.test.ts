@@ -21,16 +21,20 @@ const sandboxes: string[] = [];
 function sandbox(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'hoard-build-'));
   sandboxes.push(dir);
-  // tools/git holds the chapter textconv, which the build bundles for blame.
-  for (const name of ['schemas', 'src', path.join('tools', 'git')]) {
+  // tools/git holds the chapter textconv, which the build bundles for blame; server/history
+  // holds the git layer the plugin still imports.
+  for (const name of ['schemas', 'src', path.join('server', 'history'), path.join('tools', 'git')]) {
     cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
   }
   copyFileSync(path.join(root, 'tsconfig.json'), path.join(dir, 'tsconfig.json'));
-  // The generated validators load Ajv's runtime helpers, and the wiki's import reads
-  // frontmatter with yaml; nothing above a temporary root holds a node_modules. A link
-  // to the repository's would reach back into it.
-  for (const name of [path.join('node_modules', 'ajv', 'dist', 'runtime'), path.join('node_modules', 'yaml')]) {
-    cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
+  // The generated validators load Ajv's runtime helpers, the wiki's import reads
+  // frontmatter with yaml, and the note editor is made of the rest; nothing above a
+  // temporary root holds a node_modules. A link to the repository's would reach back into it.
+  for (const name of [
+    path.join('ajv', 'dist', 'runtime'), 'yaml', 'parse5', 'entities',
+    '@codemirror', '@lezer', '@marijn', 'crelt', 'style-mod', 'w3c-keyname',
+  ]) {
+    cpSync(path.join(root, 'node_modules', name), path.join(dir, 'node_modules', name), { recursive: true });
   }
   return dir;
 }
@@ -63,7 +67,7 @@ function repositoryOutputs(): string[] {
 
 test('start builds first', () => {
   assert.equal(pkg.scripts.start, 'node tools/build.mjs && electron .');
-  assert.equal(pkg.scripts['test:e2e'], 'npm run build && playwright test');
+  assert.equal(pkg.scripts['test:playwright'], 'npm run build && playwright test');
 });
 
 test('packaging builds first', () => {

@@ -9,12 +9,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { GitLayer, resolveSettings } from '../../src/hoard/git/layer.ts';
+import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { MarkStore } from '../../src/hoard/marks/store.ts';
 import { PageRefused } from '../../src/hoard/pages/identity.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
 import { validateHoardPageV1 } from '../../src/generated/validators.cjs';
-import { isolateGitConfig, log, tempDir, tempLibrary } from './git-support.ts';
+import { isolateGitConfig, log, tempDir, tempLibrary } from './server/history/git-support.ts';
 import { pagesLibrary } from './pages-support.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -366,7 +366,7 @@ test('a rename repeated after it succeeded is a logged no-op, not a missing page
   await store.rename(FROM, 'Places/Port.html', null);
   const after = get('wiki/Index.html');
   const again = await store.rename(FROM, 'Places/Port.html', null);
-  assert.deepEqual(again, { id: 'wiki/Places/Port.html', from: FROM, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, deferred: [] });
+  assert.deepEqual(again, { id: 'wiki/Places/Port.html', from: FROM, rewrittenFiles: 0, rewrittenLinks: 0, skipped: 0, headingLeft: false, deferred: [] });
   assert.equal(get('wiki/Index.html'), after);
   assert.equal(logged('pages.rename.done-already').length, 1);
   assert.equal(logged('pages.refused').length, 0);
@@ -580,4 +580,87 @@ test('a mark added to a page while it is renamed is refused, and never recreates
   assert.equal(has('wiki/Places/Port.html'), true, 'the rename finished');
   assert.equal(has('.neo/marks/wiki/People/Harbour.html.json'), false, 'no marks file is left at the old id');
   assert.equal(get('.neo/marks/wiki/Places/Port.html.json'), moved, 'the marks at the new id are those the page had');
+});
+
+// Rule: Cut-Short-Rename-Blocks-Nothing: a rename that can no longer be finished, because its
+// page was deleted or moved elsewhere or its new place was taken meanwhile, is set aside and
+// logged. It changes no page and no link, and every later rename works, whether it was cut
+// short in this run, found by the next rename, or found at the start.
+const PORT = 'wiki/Places/Port.html';
+const ASIDE = '.neo/pages/.rename-set-aside.json';
+type Lib = ReturnType<typeof fixture>;
+const CUTS: Record<string, { code: PageRefused['code']; cut(lib: Pick<Lib, 'library' | 'put'>): void }> = {
+  'deleted': { code: 'missing', cut: ({ library }) => rmSync(path.join(library, FROM)) },
+  'moved elsewhere': { code: 'missing', cut: ({ library }) => renameSync(path.join(library, FROM), path.join(library, 'wiki/People/Quay.html')) },
+  'beaten to its new place': { code: 'taken', cut: ({ put }) => put(PORT, '<p>from another device</p>') },
+};
+const LEFTOVER = JSON.stringify({ version: 1, from: FROM, to: PORT, files: ['wiki/Index.html', 'sources/Notes.html'], at: '2026-12-23T22:00:00.000Z' });
+const pagesOf = (library: string) => Object.fromEntries(Object.entries(snapshot(library)).filter(([rel]) => !rel.startsWith('.neo/pages/.rename') && rel !== '.neo/pages/renames.json'));
+
+async function nextRenameWorks(lib: Lib, store: PageStore, was: Record<string, string>) {
+  assert.deepEqual(pagesOf(lib.library), was, 'no page, sidecar or link changed');
+  assert.equal(lib.has('.neo/pages/.rename.json'), false, 'nothing is left to finish');
+  assert.deepEqual([JSON.parse(lib.get(ASIDE)).from, JSON.parse(lib.get(ASIDE)).to], [FROM, PORT], 'the note is kept to look at');
+  assert.equal(lib.logged('pages.rename.set-aside').length, 1);
+  assert.ok(!JSON.stringify(lib.logged('pages.rename.set-aside')).includes(lib.library), 'its reason, which a client may be shown, names no folder of this machine');
+  assert.equal((await store.rename('wiki/Lantern.html', 'Lamp.html', null)).id, 'wiki/Lamp.html');
+  assert.equal(lib.logged('pages.rename.set-aside').length, 1, 'it is set aside once');
+}
+
+for (const [what, { code, cut }] of Object.entries(CUTS)) {
+  test(`Cut-Short-Rename-Blocks-Nothing: a page ${what} while it is renamed`, async (t) => {
+    let was: Record<string, string> = {};
+    const lib: Lib = fixture(t, { onStep: (step: string) => {
+      if (step !== 'move' || Object.keys(was).length) return;
+      cut(lib);
+      was = pagesOf(lib.library);
+    } });
+    await assert.rejects(lib.store.rename(FROM, 'Places/Port.html', null), (e: PageRefused) => e instanceof PageRefused && e.code === code);
+    await nextRenameWorks(lib, lib.store, was);
+  });
+
+  test(`Cut-Short-Rename-Blocks-Nothing: a page ${what} after its rename was cut short, met by the next rename`, async (t) => {
+    const lib = fixture(t);
+    lib.put('.neo/pages/.rename.json', LEFTOVER);
+    cut(lib);
+    const was = pagesOf(lib.library);
+    await assert.rejects(lib.store.rename(FROM, 'Places/Port.html', null), (e: PageRefused) => e instanceof PageRefused && e.code === code, 'the same rename asked for again');
+    await nextRenameWorks(lib, lib.store, was);
+  });
+
+  test(`Cut-Short-Rename-Blocks-Nothing: a page ${what} after its rename was cut short, met at the start`, async (t) => {
+    const lib = fixture(t);
+    lib.put('.neo/pages/.rename.json', LEFTOVER);
+    cut(lib);
+    const was = pagesOf(lib.library);
+    assert.equal(await lib.store.recover(null), null);
+    await nextRenameWorks(lib, lib.store, was);
+  });
+}
+
+test('Cut-Short-Rename-Blocks-Nothing: with history kept, the next rename is committed and the library is clean', async (t) => {
+  let cut = false;
+  const { lib, store, commits } = await tracked(t, { onStep: (step: string) => {
+    if (step !== 'move' || cut) return;
+    cut = true;
+    rmSync(path.join(lib.library, FROM));
+  } });
+  await assert.rejects(store.rename(FROM, 'Places/Port.html', null), (e: PageRefused) => e.code === 'missing');
+  assert.equal((await store.rename('wiki/Lantern.html', 'Lamp.html', null)).id, 'wiki/Lamp.html');
+  assert.equal((await commits())[0], 'Ada|page-rename');
+  assert.equal((await lib.git.run(lib.library, ['status', '--porcelain'])).stdout.trim(), '');
+});
+
+test('a rename cut short before the marks moved, with a mark made at the new id since, still finishes its links and keeps both marks files', async (t) => {
+  const lib = fixture(t);
+  lib.put('.neo/pages/.rename.json', LEFTOVER);
+  mkdirSync(path.join(lib.library, 'wiki/Places'));
+  renameSync(path.join(lib.library, FROM), path.join(lib.library, PORT));
+  lib.put('.neo/marks/wiki/Places/Port.html.json', '{"version":1,"marks":[],"new":true}');
+  assert.equal((await lib.store.recover(null))?.id, PORT);
+  assert.equal(lib.get('wiki/Index.html'), INDEX_AFTER);
+  assert.equal(lib.get('.neo/marks/wiki/People/Harbour.html.json'), MARKS);
+  assert.equal(lib.get('.neo/marks/wiki/Places/Port.html.json'), '{"version":1,"marks":[],"new":true}');
+  assert.equal(lib.logged('pages.rename.left-behind').length, 1);
+  assert.equal((await lib.store.rename('wiki/Lantern.html', 'Lamp.html', null)).id, 'wiki/Lamp.html');
 });

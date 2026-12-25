@@ -25,17 +25,35 @@ export const LINK_SRC = String.raw`\[\[\s*(${TARGET})\s*(?:${ANCHOR})?(?:${DISPL
 export const LINK = new RegExp(LINK_SRC, 'gu');
 const TOPIC_ITEM = /^(\s*-\s*)(.*)$/u;
 
+/** A file name without a note's extension: Markdown's, or an HTML note's. */
+export function withoutExtension(name: string): string {
+  return name.replace(/\.(?:md|html)$/, '');
+}
+
+/** The name a page goes by: its file name, folders and extension dropped. */
+export function pageName(relpath: string): string {
+  return withoutExtension(relpath.slice(relpath.lastIndexOf('/') + 1));
+}
+
 /**
- * The resolution key of a link target or page name: NFC, path and `.md` stripped, lower
+ * The resolution key of a link target or page name: NFC, path and extension stripped, lower
  * case. Diacritics are never folded. U+0130 is replaced first, because lowering it is
  * the one case mapping that lengthens a string, and a two-character key could never
  * match the one character a writer types.
  */
 export function key(name: string): string {
+  return withoutExtension(foldedName(name)).toLowerCase();
+}
+
+/** The key of a file that is no note: its whole name, extension included. */
+export function fileKey(name: string): string {
+  return foldedName(name).toLowerCase();
+}
+
+function foldedName(name: string): string {
   const flat = pyStrip(name.normalize('NFC').replaceAll('İ', 'i'));
   const trimmed = pyStrip(flat, '/');
-  const base = trimmed.slice(trimmed.lastIndexOf('/') + 1);
-  return (base.endsWith('.md') ? base.slice(0, -3) : base).toLowerCase();
+  return trimmed.slice(trimmed.lastIndexOf('/') + 1);
 }
 
 // A fence opens and closes on a line of three or more backticks or tildes, indented or

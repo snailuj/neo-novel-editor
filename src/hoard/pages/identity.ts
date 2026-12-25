@@ -1,9 +1,23 @@
 // What names a page: its tree (a folder at the library's root) and its path inside that
-// folder, with forward slashes on every system. Pure. A path is checked here once, so
+// folder, with forward slashes on every system. wiki/ and sources/ are NEO's own; lore/,
+// projects/, writing/ and inbox/ are a notes vault's, kept as ordinary HTML notes
+// (librarian/html-note.ts). Pure. A path is checked here once, so
 // the store never joins one that could leave its tree or land in a hidden folder.
 
-export type Tree = 'wiki' | 'sources';
-export const TREES: readonly Tree[] = ['wiki', 'sources'];
+export type Tree = 'wiki' | 'lore' | 'projects' | 'sources' | 'writing' | 'inbox';
+/** The trees an import puts pages in. */
+export type ImportTree = 'wiki' | 'sources';
+/** Every tree, in the order a [[link]] looks for its page: the pages about things, then the writer's own text. */
+export const TREES: readonly Tree[] = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox'];
+/** Trees that hold only the writer's words: the librarian suggests on their pages and never writes one. */
+export const AUTHOR_TREES: ReadonlySet<Tree> = new Set<Tree>(['sources', 'writing', 'inbox']);
+/** A notes vault's own folders, whose pages are ordinary HTML notes. */
+export const VAULT_TREES: ReadonlySet<Tree> = new Set<Tree>(['lore', 'projects', 'writing', 'inbox']);
+
+/** Pages in the order a link prefers them: by tree, then by id. */
+export function byPreference(a: { id: string; tree: Tree }, b: { id: string; tree: Tree }): number {
+  return TREES.indexOf(a.tree) - TREES.indexOf(b.tree) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
 
 export interface PageRef {
   tree: Tree;
@@ -56,6 +70,19 @@ export function parseId(id: unknown): PageRef {
     throw new PageRefused('unsafe', `${JSON.stringify(id)} does not start with a tree and a slash`);
   }
   return { tree: tree as Tree, path: checkPath(id.slice(slash + 1)) };
+}
+
+// A title becomes the target of a [[link]], which the grammar ends at ] | # or ^; a
+// backtick starts inline code, where no link is read (librarian/links.ts maskCodeSpans).
+const UNLINKABLE = /[[\]|#^`\p{Cc}]/u;
+
+/** The path's title, or a PageRefused('title') when no link could name it. */
+export function checkTitle(p: string): string {
+  const title = titleOf(p);
+  if (title.trim() === '' || title !== title.trim() || UNLINKABLE.test(title)) {
+    throw new PageRefused('title', `${JSON.stringify(title)} cannot be a page title: it is empty, has spaces at an end, or holds one of [ ] | # ^ \``);
+  }
+  return title;
 }
 
 /** The file name without .html. */

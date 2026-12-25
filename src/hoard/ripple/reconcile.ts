@@ -1,6 +1,6 @@
 // Reconcile: which changes ripple has not yet taken a job for. It reads two things since
 // its cursor: the change log's new page-imported and page-updated lines, and the pages
-// under wiki/ and sources/ that the author's commits changed in git. Each becomes a hop-0
+// the author's commits changed in git, in every tree but inbox/. Each becomes a hop-0
 // job for the page as it stands, unless its words are the same as a job's already in the
 // log (formatting aside), so running it twice makes nothing new. A newer job for a page
 // sets the page's older waiting ones aside. The librarian's own commits are not changes
@@ -11,14 +11,14 @@
 // The first run only sets the cursor, so a library that has pages already does not wake
 // to a job for every page. Pure, but for what it is handed.
 import { key } from '../../librarian/links.ts';
-import { titleOf } from '../pages/identity.ts';
-import { paragraphTexts } from '../html.ts';
+import { titleOf, TREES } from '../pages/identity.ts';
+import { linkedTexts } from '../html.ts';
 import { plainText } from './contract.ts';
 import { jobId, LAST_HOP, sha256, type RippleCursor, type RippleJob, type RippleState } from './rulings.ts';
 
 export interface ReconcileInput {
   state: RippleState;
-  /** The pages of both trees as they are now. */
+  /** The pages of every tree as they are now. */
   pages: readonly { id: string; title: string }[];
   /** The library's last commit; null with no history. */
   head: string | null;
@@ -53,7 +53,7 @@ export function wordsOf(html: string, retitled: ReadonlyMap<string, string> = ne
     const k = key(target);
     return `\u27e6${retitled.get(k) ?? k}${anchor}${shown ? `|${shown}` : ''}\u27e7`;
   };
-  return paragraphTexts(html).map((p) => plainText(p.replace(LINK, link))).filter(Boolean).join('\n');
+  return linkedTexts(html).map((p) => plainText(p.replace(LINK, link))).filter(Boolean).join('\n');
 }
 
 /** The hash a job keeps of its source's words. */
@@ -129,7 +129,8 @@ async function renamesIn(input: ReconcileInput, from: string, head: string): Pro
 }
 
 const PAGE_EVENTS = new Set(['page-imported', 'page-updated']);
-const TREES = ['wiki/', 'sources/'];
+// inbox/ is where a thought is put down before it is filed, so a change there is not one yet.
+const WATCHED = TREES.filter((tree) => tree !== 'inbox').map((tree) => `${tree}/`);
 
 /** The page a change-log line says came in or was updated; null for any other line. */
 export function pageEvent(line: unknown): string | null {
@@ -167,7 +168,7 @@ export async function reconcile(input: ReconcileInput): Promise<Reconciled> {
     const from = state.cursor.commit;
     try {
       const files: { rel: string; byAuthor: boolean }[] = [];
-      for (const under of TREES) files.push(...await input.changed(from, head, under));
+      for (const under of WATCHED) files.push(...await input.changed(from, head, under));
       const retitled = await renamesIn(input, from, head);
       for (const { rel, byAuthor } of files) {
         if (!byAuthor || !pages.some((p) => p.id === rel)) continue;
