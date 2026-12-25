@@ -267,12 +267,30 @@ describe("a new line over a selection", () => {
     );
   });
 
+  it("goes on from the text left when one end of the selection is in it", () => {
+    expect(over("<hr>\n|<h2>b</h2>\n<p>c|d</p>")).toBe("<hr>\n<p></p>\n<p>|d</p>");
+    expect(over("<p>a|b</p>\n<h2>c</h2>|\n<hr>")).toBe("<p>a</p>\n<p>|</p>\n<hr>");
+  });
+
   it("is an item where the list keeps others", () => {
     expect(over("<ul>\n<li>a</li>\n|<li>b</li>|\n<li>c</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>c</li>\n</ul>");
   });
 
+  it("is an item when only the first one goes, or only the last and what follows the list", () => {
+    expect(over("<ul>\n|<li>a</li>|\n<li>b</li>\n</ul>")).toBe("<ul>\n<li>|</li>\n<li>b</li>\n</ul>");
+    expect(over("<ul>\n<li>a</li>\n|<li>b</li>\n</ul>\n<h2>c</h2>|\n<hr>")).toBe("<ul>\n<li>a</li>\n<li>|</li></ul>\n<hr>");
+  });
+
+  it("keeps a format picked for the next letter", () => {
+    const wrap = { before: "<strong>", after: "</strong>" };
+    expect(run("<p>a</p>\n|<h2>b</h2>|\n<hr>", (m, from, to) => insertText(m, from, to, "x", wrap))).toBe(
+      "<p>a</p>\n<p><strong>x|</strong></p>\n<hr>",
+    );
+  });
+
   it("is a paragraph where the whole of a list went, and does not join the lists beside it", () => {
     expect(over("<p>a</p>\n<ul>\n|<li>b</li>|\n</ul>\n<p>c</p>")).toBe("<p>a</p>\n<p>|</p>\n<p>c</p>");
+    expect(over("<p>a</p>\n<ul>\n|<li>b</li>|\n</ul>\n<p>c</p>", inserted("x"))).toBe("<p>a</p>\n<p>x|</p>\n<p>c</p>");
     expect(over("<ol>\n<li>a</li>\n</ol>\n<ul>\n|<li>b</li>|\n</ul>\n<ol>\n<li>c</li>\n</ol>")).toBe(
       "<ol>\n<li>a</li>\n</ol>\n<p>|</p>\n<ol>\n<li>c</li>\n</ol>",
     );
@@ -284,5 +302,6 @@ describe("a new line over a selection", () => {
 
   it("changes nothing for Enter with nothing selected", () => {
     expect(over("<ul>\n<li>a|</li>\n</ul>\n<hr>\n<h2>b</h2>\n<hr>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n</ul>\n<hr>\n<h2>b</h2>\n<hr>");
+    expect(over("<ul>\n<li>a</li>|\n<li>b</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>b</li>\n</ul>");
   });
 });
