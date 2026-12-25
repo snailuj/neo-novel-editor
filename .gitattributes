@@ -1,3 +1,7 @@
+# Git for Windows turns line ends into CRLF unless told otherwise, and tests that read a file here then fail.
+* text=auto eol=lf
+*.bat -text
+fonts/LICENSE-ibm-plex-mono.txt -text
 src/generated/** text eol=lf
 schemas/** text eol=lf
 tests/fixtures/** text eol=lf

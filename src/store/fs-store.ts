@@ -135,6 +135,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       chapterOrder: order,
       tabNames: { notes: 'Notes', outline: 'Outline' },
     };
+    meta.rebuilt = { ...meta };
     log('recovered', `${bookId}/book.json was lost; rebuilt from ${order.length} chapter files`);
     try { writeJSON(path.join(dir, 'book.json'), meta); } catch (err) { log('recover write', err); }
     return meta;
@@ -401,6 +402,11 @@ export function createFsStore(options: FsStoreOptions): FsStore {
     // other device's new chapter from the book, its words left in a file no list named. So
     // when disk lists a chapter the window has not seen, nothing is written and the window
     // is told, and takes the chapter in first.
+    async peekBookMeta(bookId) {
+      const meta = readJSON(path.join(bookDir(bookId), 'book.json'), null);
+      return meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as BookMeta) : null;
+    },
+
     async writeBookMeta(bookId, meta, known) {
       const file = path.join(bookDir(bookId), 'book.json');
       if (Array.isArray(known)) {

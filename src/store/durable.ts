@@ -27,18 +27,38 @@ function renameIntoPlace(from: string, to: string, platform: string): void {
   }
 }
 
+/** Every byte of `buf`: a write can take less than it was given. */
+function writeAll(fd: number, buf: Buffer, file: string): void {
+  for (let off = 0; off < buf.length;) {
+    const n = fs.writeSync(fd, buf, off, buf.length - off);
+    if (!(n > 0)) throw Object.assign(new Error('Short write: ' + file), { code: 'EIO', path: file });
+    off += n;
+  }
+}
+
+/**
+ * Appends one line and pushes it to the disk. A full disk or a crash can leave part of a line
+ * behind; the next one then starts on a line of its own, so only the torn one is lost.
+ */
+export function appendLineDurable(file: string, line: string): void {
+  const fd = fs.openSync(file, 'a+');
+  try {
+    const { size } = fs.fstatSync(fd);
+    const last = Buffer.alloc(1);
+    const torn = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+    writeAll(fd, Buffer.from(`${torn ? '\n' : ''}${line}\n`), file);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function writeFileDurable(file: string, data: string | Buffer, platform: string = process.platform): void {
   const tmp = file + '.tmp';
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const fd = fs.openSync(tmp, 'w');
   try {
-    // a write can take less than it was given; keep going until every byte is down, and
-    // never swap in a file that is only partly written
-    for (let off = 0; off < buf.length;) {
-      const n = fs.writeSync(fd, buf, off, buf.length - off);
-      if (!(n > 0)) throw Object.assign(new Error('Short write: ' + tmp), { code: 'EIO', path: tmp });
-      off += n;
-    }
+    writeAll(fd, buf, tmp); // a file only partly written is never swapped in
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
