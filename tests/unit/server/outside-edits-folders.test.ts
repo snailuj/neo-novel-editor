@@ -25,6 +25,26 @@ async function served(t: T, h: Hoard, disk: Disk = noLinks(h.repo)) {
   return { tree, lines, since: () => tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null ? 'gone' : 'held']) };
 }
 
+test('on a disk that folds case, a listed name never leads to an unlisted folder spelt otherwise: nothing in it is raised, and no page is made over or into it', async (t) => {
+  const h = vault(t);
+  rmSync(path.join(h.repo, 'lore'), { recursive: true });
+  const { tree, since } = await served(t, h, foldingDisk());
+  // as a pull brings it, after the start has looked at the top
+  write(h.repo, 'Lore/a.html', 'not served');
+  await refused(tree.read('lore/a.html'), 'not_found', 404);
+  const version = tree.version('inbox/a.html')!;
+  for (const p of ['lore/a.html', 'lore/new.html']) {
+    const err = await refused(tree.put(p, Buffer.from('mine'), NEW), 'case_clash', 409);
+    assert.deepEqual([err.extra?.path, /Lore/.test(err.message)], [undefined, false], 'the unlisted name is not told');
+    await refused(tree.move('inbox/a.html', p, version), 'case_clash', 409);
+  }
+  assert.deepEqual([since(), read(h, 'Lore/a.html'), readdirSync(h.repo).includes('lore')], [[], 'not served', false]);
+  // the twin: a listed page spelt otherwise is raised and clashes by name
+  write(h.repo, 'inbox/hand.html', 'by hand');
+  assert.equal((await refused(tree.put('inbox/HAND.html', Buffer.from('mine'), NEW), 'case_clash', 409)).extra?.path, 'inbox/hand.html');
+  assert.deepEqual(since(), [['inbox/hand.html', 'held']]);
+});
+
 test('of an edit\'s writes, one the list does not serve or a link now leads to does not stand, and only the second is told, as gone', { skip: process.platform === 'win32' }, async (t) => {
   const h = vault(t);
   write(h.repo, '_meta/a.html', '<p>a</p>');

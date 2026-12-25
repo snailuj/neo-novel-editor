@@ -328,6 +328,23 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     };
   }
 
+  const isServed = (p: string) => options.folders?.serves(p) ?? true;
+
+  /**
+   * Refuses to make `p` where it cannot stand beside what is there (conflict). With a list,
+   * also where the clone's top holds its first name in another spelling, which the list does
+   * not serve: on a disk that folds case the page would land in there. The start looks for
+   * such a name (checkTop), and a pull can bring one after it.
+   */
+  async function refuseClash(p: string, ignore?: string): Promise<void> {
+    const clash = conflict(p, ignore);
+    if (clash) throw clash;
+    if (!options.folders) return;
+    const top = p.split('/', 1)[0]!;
+    const real = await speller()(top);
+    if (real !== null && !isServed(real + p.slice(top.length))) throw new ApiError('case_clash', 409, `${p} is not written: the clone's top holds a name the server does not serve that differs from ${top} only by case`);
+  }
+
   /** Re-hashes library files changed from outside the tree. Runs only inside the queue. */
   async function rescanNow(paths: readonly string[]): Promise<number> {
     const start = performance.now();
@@ -385,8 +402,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
     const changed: string[] = [];
     for (const p of paths) {
       const real = await spelt(p);
-      // A file under another spelling is raised under its own name, so a write to `p` clashes with it.
-      for (const q of new Set([p, real ?? p])) {
+      // A file under another spelling is raised under its own name, so a write to `p` clashes with it; one the list does not serve is not (refuseClash).
+      for (const q of new Set([p, real !== null && isServed(real) ? real : p])) {
         const bytes = q === real ? await whileLocked(() => bytesAt(q), attempts) : null;
         if ((bytes && await git.blobId(bytes)) !== (index.get(q)?.version ?? null)) changed.push(q);
       }
@@ -501,8 +518,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         } else {
           if (ifMatch !== undefined) throw stale(null);
           if (ifNoneMatch !== '*') throw needsPrecondition();
-          const clash = conflict(p);
-          if (clash) throw clash;
+          await refuseClash(p);
         }
         const file = onDisk(p);
         await mkdirDurable(path.dirname(file));
@@ -561,8 +577,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
         if (ifMatch === undefined) throw needsPrecondition();
         if (ifMatch !== version) throw stale(version);
         if (target !== null) throw new ApiError('exists', 409, `${to} already exists`, { version: target });
-        const clash = conflict(to, from);
-        if (clash) throw clash;
+        await refuseClash(to, from);
         const caseOnly = foldKey(from) === foldKey(to);
         if (!caseOnly && await access(onDisk(to)).then(() => true, () => false)) {
           log('warn', 'move.untracked_target', { from, to });
