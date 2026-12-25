@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { LATEST } from './lib/actions.ts';
 import { chapterPath } from './lib/books.ts';
+import { lockFile } from './lib/device-disk.ts';
 import { functionSource } from './lib/model-guard.ts';
 import { clean, played, type Script } from './lib/play.ts';
 import { detail, fileOf, mintFor, readText, writeText, type Run } from './lib/run.ts';
@@ -258,6 +259,27 @@ test('Stuck-Not-Here: a chapter with no file to come stays closed after ten minu
   const never = (planted: boolean) => async (run: Run) => { const { w, id } = await ghost(run); if (planted) saysLate(w, id); };
   assert.deepEqual(await classesOf(never(true)), ['Missing-Chapter', 'Stuck-Not-Here']);
   assert.deepEqual(await classesOf(never(false)), ['Missing-Chapter']);
+});
+
+/** B takes back the split whose new chapter is late in A's window. B's disk refuses the list once, so the file stays, and comes to A with a list that no longer names it. A fault may put it back in the window's list. */
+const outOfTheList = (named: boolean) => async (run: Run) => {
+  const { A, B } = run.world.devices;
+  const { w, theirs, made, p } = await late(run, 'look');
+  const lock = lockFile(fileOf(B, `${BOOK}/book.json`), 'EBUSY');
+  await takesBack(theirs);
+  lock.release();
+  await savePlace(theirs);
+  assert.ok(lock.stopped() > 0 && readText(fileOf(B, p)) !== null, 'the file stayed');
+  A.link.wall = null;
+  await rest(run);
+  await look(w);
+  assert.ok(readText(fileOf(A, p)) !== null && !w.meta.chapterOrder.includes(made), 'A has its file, and no list names it');
+  assert.ok(w.unloaded.has(made) && w.late.has(made), 'the window still has it down as late');
+  if (named) { w.meta.chapterOrder.push(made); saysLate(w, made); }
+};
+test('Stuck-Not-Here is for the chapters the window lists: one out of its list is shown nowhere; twin: in the list it is told of', limit, async () => {
+  assert.deepEqual(await classesOf(outOfTheList(false)), []);
+  assert.ok((await classesOf(outOfTheList(true))).includes('Stuck-Not-Here'));
 });
 
 // was Hidden-Words: a chapter shown blank before its file came was typed in or taken out

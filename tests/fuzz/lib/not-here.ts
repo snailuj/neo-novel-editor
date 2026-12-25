@@ -14,7 +14,8 @@ export function awaited(run: Run, books: readonly string[]): Set<string> {
     (parseBook(readText(fileOf(d, `${book}/book.json`)))?.chapterOrder ?? []).map((id) => chapterPath(book, id)).filter((p) => !has(d, p)).map((p) => `${d.name} ${p}`))));
 }
 
-const lateIn = (w: Win): string[] => [...w.late].filter((id) => isLate(w, id));
+/** One that has left the window's list since is shown nowhere, so it is not closed to anybody: its file and its words are for the checks of lists. */
+const lateIn = (w: Win): string[] => [...w.late].filter((id) => isLate(w, id) && w.meta.chapterOrder.includes(id));
 
 const windowsOf = (run: Run, of: readonly Device[]): Win[] => [...run.windows.values()].filter(({ d }) => of.includes(d));
 
