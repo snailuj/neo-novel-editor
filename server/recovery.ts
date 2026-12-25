@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { makeSyncDir, writeFileDurable } from './durable.ts';
+import { stoppedOperation } from './history/commit.ts';
 import type { LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import type { Log } from './log.ts';
@@ -121,6 +122,9 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
   }
 
   async function undo(step: Step, ended: boolean): Promise<boolean> {
+    // What it left may be conflict markers, and a reset of the index would lose that it is stopped.
+    const operation = stoppedOperation(top);
+    if (operation) throw new Error(`a ${operation} is in progress; finish or abort it`);
     const paths = split(await run(['diff', '--no-renames', '--name-only', '-z', step.from, step.to]));
     await outlast(paths, ended);
     // Git moves HEAD last, so once it holds the new commit every file is written. A HEAD that a

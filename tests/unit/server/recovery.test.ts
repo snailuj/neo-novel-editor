@@ -179,6 +179,35 @@ test('half-written files are put back too when a person moved HEAD by hand after
   assert.equal(git(h.remote, 'show', 'main:library/by-hand.html'), 'by hand');
 });
 
+test('a merge a person began in a half-written clone stops the start, and what it left is neither raised nor committed; once they end it the rest is put back', async (t) => {
+  const { h, from } = await killed(t);
+  // On another file than the ones half written, or git would not begin it.
+  const own = path.join(h.root, 'own');
+  git(h.root, 'clone', '-q', h.repo, own);
+  for (const [cwd, text] of [[own, 'side'], [h.repo, 'main']] as const) {
+    writeFileSync(path.join(cwd, 'library/clash.html'), LINES.replace('two', `two ${text}`));
+    git(cwd, 'add', 'library/clash.html');
+    git(cwd, 'commit', '-q', '-m', text);
+  }
+  git(h.repo, 'fetch', '-q', own, 'main');
+  assert.throws(() => git(h.repo, 'merge', '-q', 'FETCH_HEAD'));
+  assert.match(readFileSync(file(h, 'clash.html'), 'utf8'), /<<<<<<</, 'the baseline: the merge stopped with markers on disk');
+  longAgo(h);
+  const head = git(h.repo, 'rev-parse', 'HEAD').trim();
+  assert.notEqual(head, from);
+  await assert.rejects(openWithHistory(t, h, SYNC), /a merge is in progress/);
+  assert.equal(git(h.repo, 'rev-parse', 'HEAD').trim(), head);
+  assert.ok(existsSync(marker(h)) && existsSync(path.join(h.repo, '.git', 'MERGE_HEAD')), 'both are as they were');
+  writeFileSync(file(h, 'clash.html'), LINES.replace('two', 'two both'));
+  git(h.repo, 'add', 'library/clash.html');
+  git(h.repo, 'commit', '-q', '-m', 'merged');
+  longAgo(h);
+  await openWithHistory(t, h, SYNC);
+  assertAsBefore(h, git(h.repo, 'rev-parse', 'HEAD').trim());
+  assert.equal(readFileSync(file(h, 'clash.html'), 'utf8'), LINES.replace('two', 'two both'));
+  assert.equal(readFileSync(file(h, 'empty.html'), 'utf8'), LINES);
+});
+
 test('where git writes other line endings than it stores, half-written files are still known for git\'s own', async (t) => {
   const { h, from } = await killed(t, ['core.autocrlf', 'true'], '\r\n');
   assert.match(readFileSync(file(h, 'a.html'), 'utf8'), /\r\n/, 'the baseline: the disk holds other bytes than the blob');
