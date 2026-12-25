@@ -184,8 +184,7 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
       return false;
     };
     const rest = os.filter((o) => offline[o].frame || unlike((a, b) => keyOf(a) === keyOf(b))(o)).filter((o) => offline[o].frame || unlike((a, b) => textIn(a) !== '' && textIn(a) === textIn(b))(o));
-    // Of a list the server has whole, what opens and closes it goes with its items.
-    const more = rest.length < os.length && rest.every((o) => offline[o].frame) ? [] : rest;
+    const more = rest.length < os.length ? unframed(rest, offline, new Set(vs.map((v) => keyOf(server[v])))) : rest;
     const first = mine?.goesOn === true && theirs?.goesOn !== true && clean;
     if (first) putOffline(more);
     putServer(vs);
@@ -256,6 +255,24 @@ function mergeBlocks(base: readonly Block[], server: readonly Block[], offline: 
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const sameTexts = (a: readonly Block[], b: readonly Block[]) => sameList(a.map(textIn), b.map(textIn));
+
+/**
+ * What is left of the blocks the device put in once those the server put in too are out. Of a
+ * list the server has whole, what opens and closes it goes with its items; no card could show a
+ * frame of the device's own round them.
+ */
+function unframed(rest: readonly number[], offline: readonly Block[], theirs: ReadonlySet<string>): number[] {
+  const out: number[] = [];
+  const gone: number[] = [];
+  for (const o of rest) {
+    const [before, now] = [out.at(-1), offline[o]];
+    if (before !== undefined && now.frame && offline[before].frame && opens(now.html) < 0 && opens(offline[before].html) === -opens(now.html)) gone.push(out.pop()!, o);
+    else out.push(o);
+  }
+  if (out.every((o) => offline[o].frame)) gone.push(...out.splice(0));
+  if (gone.some((o) => !theirs.has(keyOf(offline[o])))) throw new Unkeepable();
+  return out;
+}
 
 /** Without the empty paragraphs at either end. */
 function trim(list: readonly Block[]): readonly Block[] {

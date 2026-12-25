@@ -35,14 +35,17 @@ function oneToOne(base: readonly Block[], side: readonly Block[]): boolean {
 const wroteOn = (base: readonly Block[], side: readonly Block[]) => side.length >= base.length
   && base.every((b, i) => b.plain && side[i].plain && textIn(side[i]).startsWith(textIn(b)));
 
+/** What makes a block the same one elsewhere: its text, or for one with none, such as a comment or a rule, all of it. */
+const sameAs = (b: Block) => textIn(b) || keyOf(b);
+
 /** Pairs [base index, side index] of blocks taken out in one change and put in by another, with the same text. */
 function moves(base: readonly Block[], changes: readonly Hunk<Block>[]): Map<number, number> {
   const putIn = new Map<string, Array<{ h: Hunk<Block>; at: number }>>();
-  for (const h of changes) h.items.forEach((b, k) => { if (isEmpty(b) || b.frame) return; const list = putIn.get(textIn(b)); if (list) list.push({ h, at: h.at + k }); else putIn.set(textIn(b), [{ h, at: h.at + k }]); });
+  for (const h of changes) h.items.forEach((b, k) => { if (isEmpty(b) || b.frame) return; const list = putIn.get(sameAs(b)); if (list) list.push({ h, at: h.at + k }); else putIn.set(sameAs(b), [{ h, at: h.at + k }]); });
   const out = new Map<number, number>();
   for (const h of changes) {
     for (let i = h.start; i < h.end; i += 1) {
-      const list = isEmpty(base[i]) || base[i].frame ? [] : putIn.get(textIn(base[i])) ?? [];
+      const list = isEmpty(base[i]) || base[i].frame ? [] : putIn.get(sameAs(base[i])) ?? [];
       const k = list.findIndex((x) => x.h !== h);
       if (k !== -1) out.set(i, list.splice(k, 1)[0].at);
     }

@@ -132,13 +132,38 @@ test('lists put in on both sides at one place are both there, and the same one o
   assert.deepEqual(merge(at(), at(list('A', 'B')), at(list('A'))), [at(list('A', 'B'))]);
 });
 
+// Rule: what one side adds that is no paragraph -- a comment, a rule, a callout, a script -- is on the page once, or the merge is refused.
+test('a line with no words that the device puts in beside a paragraph both sides put in is on the page once', () => {
+  const at = (...added: string[]) => note(['<p>One.</p>', ...added, '<p>Two.</p>'].join('\n'));
+  const list = '<ul>\n<li>A</li>\n</ul>';
+  for (const line of ['<!-- remember the ferry -->', '<!-- two\nlines -->', '<hr>', '<img src="a.png">', '<script src="a.js"></script>', '<div><video src="a.mp4"></video></div>']) {
+    for (const same of ['<p>New.</p>', list]) {
+      for (const mine of [[same, line], [line, same]]) assert.deepEqual(merge(at(), at(same), at(...mine)), [at(same, line)], mine.join('\n'));
+      assert.deepEqual(merge(at(), at(same, line), at(same, line)), [at(same, line)], 'both put in both');
+      assert.deepEqual(merge(at(), at(same, line), at(same)), [at(same, line)], 'the server\'s own');
+    }
+    assert.deepEqual(merge(at(), at(line, '<p>S.</p>'), at(line, '<p>D.</p>')), [at(line, '<p>S.</p>', '<p>D.</p>')], 'one line before two paragraphs');
+    // the line is no other line of its kind that went from somewhere else
+    assert.deepEqual(merge(at('<hr class="old">', '<p>Mid.</p>'), at('<hr class="old">', '<p>Mid.</p>'), at('<p>Mid.</p>', line)), [at('<p>Mid.</p>', line)], line);
+  }
+  assert.equal(run(at(), at('<p>New.</p>'), at('<blockquote data-callout="warning">\n<p>New.</p>\n</blockquote>')), null, 'the callout is on no card');
+  assert.equal(run(note('<p>One.</p>', '<!doctype html>\n'), note('<p>One.</p>', '<!doctype html>\n<title>S</title>\n'), note('<p>One.</p>', '<!doctype html>\n<title>D</title>\n')), null, 'a note has one title');
+});
+
+test('a comment that both sides changed refuses the merge', () => {
+  const at = (c: string) => note(`<p>One.</p>\n<!-- ${c} -->\n<p>Two.</p>`);
+  assert.equal(run(at('a'), at('b'), at('c')), null);
+  assert.deepEqual(merge(at('a'), at('b'), at('a').replace('Two', 'Too')), [at('b').replace('Two', 'Too')]);
+});
+
 // ---- random notes ------------------------------------------------------------------------
 
-type Part = { k: 'p' | 'h2'; t: string } | { k: 'ul' | 'ol' | 'quote' | 'table'; items: string[] };
+type Part = { k: 'p' | 'h2' | 'comment'; t: string } | { k: 'ul' | 'ol' | 'quote' | 'table'; items: string[] };
 const row = (t: string) => { const [a, ...b] = t.split(' '); return `<tr><td>${a}</td><td>${b.join(' ')}</td></tr>`; };
 /** Some have white space inside their tags, which no reader of a note counts. */
 const spaced = (t: string) => (t.length % 7 === 0 ? `  ${t}\n` : t);
 const htmlOf = (x: Part): string => {
+  if (x.k === 'comment') return `<!-- ${x.t} -->`;
   if ('t' in x) return `<${x.k}>${spaced(x.t)}</${x.k}>`;
   if (x.k === 'quote') return `<blockquote>\n${x.items.map((t) => `<p>${spaced(t)}</p>\n`).join('')}</blockquote>`;
   if (x.k === 'table') return `<table>\n${x.items.map((t) => `${row(t)}\n`).join('')}</table>`;
@@ -148,7 +173,8 @@ const render = (parts: readonly Part[]) => note(['<h1>Tide</h1>', ...parts.map(h
 const words = (r: () => number) => paragraph(r).replaceAll('"', '');
 const part = (r: () => number): Part => {
   const x = r();
-  if (x < 0.5) return { k: 'p', t: words(r) };
+  if (x < 0.46) return { k: 'p', t: words(r) };
+  if (x < 0.5) return { k: 'comment', t: words(r) };
   if (x < 0.6) return { k: 'h2', t: words(r) };
   return { k: x < 0.8 ? 'ul' : x < 0.85 ? 'ol' : x < 0.95 ? 'quote' : 'table', items: Array.from({ length: 1 + Math.floor(r() * 4) }, () => words(r)) };
 };
@@ -182,8 +208,8 @@ function assertNested(html: string, why: string): void {
   assert.deepEqual(stack, ['body'], why);
 }
 const count = (list: readonly string[]) => { const m = new Map<string, number>(); for (const x of list) m.set(x, (m.get(x) ?? 0) + 1); return (x: string) => m.get(x) ?? 0; };
-/** What the merge moves as one: a paragraph, an item, a heading or a row. */
-const texts = (html: string) => [...html.matchAll(/<(h1|h2|p|li|tr)>([\s\S]*?)<\/\1>/g)].map((m) => letters(m[2].trim()));
+/** What the merge moves as one: a paragraph, an item, a heading, a row or a comment. */
+const texts = (html: string) => [...html.matchAll(/<(h1|h2|p|li|tr)>([\s\S]*?)<\/\1>|<!--.*?-->/g)].map((m) => (m[1] ? letters(m[2].trim()) : m[0]));
 const NOTES = Number(process.env.MERGE_PAGES ?? 20000);
 
 for (const edits of [1, 4]) {

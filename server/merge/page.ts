@@ -105,13 +105,19 @@ const ONE = /^\s*<(p)(?:\s[^>]*)?>([\s\S]*?)<\/p>\s*$/i;
 const ONE_IN_NOTE = /^\s*<(p|li|h[1-6])(?:\s[^>]*)?>([\s\S]*)<\/\1\s*>\s*$/i;
 const holdsBlock = (inner: string) => [...markup(inner)].some((x) => x.block);
 
+/** Whether all the markup of this piece of a note opens or closes a list, a table or the like: a comment, a rule or a script is something of its own. */
+function frames(html: string): boolean {
+  const all = [...markup(html)];
+  return all.length > 0 && all.every((m) => m.block && !m.silent && m.tag !== '' && m.tag !== 'hr');
+}
+
 export function read(html: string, note = false): Block {
   const m = (note ? ONE_IN_NOTE : ONE).exec(html);
   const inner = m === null || (note ? holdsBlock(m[2]) : /<\/?p[\s>]/i.test(m[2])) ? null : utf8(m[2]);
   const tag = inner === null ? '' : m![1].toLowerCase();
   const words = wordsOf(textOf((inner ?? utf8(html)).replace(/<br\b[^>]*>/gi, ' ')));
   const bare = inner !== null && !/<(?!\/?(?:p|br|span)\b)/i.test(inner);
-  if (words.length === 0 && !bare) return { html, words: [utf8(html).trim()], plain: false, tag: '', note, frame: note && !/<(?:img|hr|meta|link|input)\b/i.test(html) && holdsBlock(html), hidden: '' };
+  if (words.length === 0 && !bare) return { html, words: [utf8(html).trim()], plain: false, tag: '', note, frame: note && frames(html), hidden: '' };
   return { html, words, plain: inner !== null, tag, note, frame: false, hidden: inner === null ? '' : hiddenIn(inner) };
 }
 
@@ -173,16 +179,20 @@ function places(html: string): Set<string> {
   return out;
 }
 
-/** Each property's name with how often the head gives it. */
+/** Each property's name with how often the head gives it, and the title. */
 function properties(html: string): Map<string, number> {
   const out = new Map<string, number>();
   for (const { name, sub } of propertyTags(html)) out.set(`${name}.${sub}`, (out.get(`${name}.${sub}`) ?? 0) + 1);
+  for (const { tag, closes } of markup(html)) {
+    if (tag === 'body') break;
+    if (tag === 'title' && !closes) out.set('<title>', (out.get('<title>') ?? 0) + 1);
+  }
   return out;
 }
 
 /**
  * Whether a merged note has a line in a list, a quotation or a table where neither side has it
- * in one, or gives a property twice that each side gives once: lines of two sides can each be
+ * in one, or gives a property or the title twice that each side gives once: lines of two sides can each be
  * right and not fit together.
  */
 export function misfits(merged: string, server: string, offline: string): boolean {
