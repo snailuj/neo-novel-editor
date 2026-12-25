@@ -312,6 +312,8 @@ function saveRefused(bookId, chId, err) {
   if (refusedTold[key]) return;
   refusedTold[key] = true;
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
+  // the phone page's status line says where unsent words are; the toast would name folders it has not got
+  if (window.neo.tellsUnsent) return;
   toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
 }
 // The copies this window has had made in Unsaved, by book and chapter: each one's

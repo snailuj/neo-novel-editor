@@ -37,3 +37,6 @@ docs/sessions/
 
 # generated from schemas/ by tools/gen.mjs; `npm install` and `npm run check` regenerate it
 /src/generated/
+
+# the phone browser's page, built by `npm run web`
+/web/www/

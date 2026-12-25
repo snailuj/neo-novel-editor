@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node tools/build.mjs && electron .",
     "build": "node tools/build.mjs",
+    "web": "node tools/web-www.mjs",
     "gen": "node tools/gen.mjs",
     "gen:check": "node tools/gen.mjs --check",
     "postinstall": "node tools/gen.mjs",
@@ -175,6 +176,7 @@
       "src/package.json",
       "src/store/**",
       "!tools/**",
+      "!web/**",
       "!tests/**",
       "!docs/**",
       "!.superpowers/**",
