@@ -18,6 +18,8 @@ export interface Ledger {
   removed: Set<string>;
   /** How many more times than once a word was made to stand, by copying it. */
   copies: Map<string, number>;
+  /** Of those, the ones that went again and may not come back. They count in `copies` still, by which a word is known to be taken out. */
+  spent: Map<string, number>;
   /** Words the remote's writer copied: one may stand in the remote alone, as long as the server has not merged it. */
   copiedInOrigin: Set<string>;
   /** How many instances of a word were taken out of a copy, over all writes. */
@@ -28,7 +30,7 @@ export interface Ledger {
   removedFrom: Map<string, Set<string>>;
 }
 
-export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), copiedInOrigin: new Set(), removals: new Map(), moved: new Set(), removedFrom: new Map() });
+export const newLedger = (): Ledger => ({ written: new Map(), removed: new Set(), copies: new Map(), spent: new Map(), copiedInOrigin: new Set(), removals: new Map(), moved: new Set(), removedFrom: new Map() });
 
 function counted(text: string | null): Map<string, number> {
   const out = new Map<string, number>();
@@ -101,13 +103,20 @@ export function copyWords(ledger: Ledger, words: Iterable<string>): void {
   for (const word of words) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + 1);
 }
 
+/** `n` of the copies made of a word are gone. */
+export function spendCopy(ledger: Ledger, word: string, n: number): void {
+  ledger.spent.set(word, (ledger.spent.get(word) ?? 0) + n);
+}
+/** How often a word may stand. */
+const mostOf = ({ copies, spent }: Ledger, word: string): number => 1 + (copies.get(word) ?? 0) - (spent.get(word) ?? 0);
+
 /** A writer puts a chapter back with `text`, whose words may stand in the book's other chapters too, `elsewhere`: the one more this makes of each is the writer's doing, and nothing beyond that. */
 export function putBackBeside(ledger: Ledger, text: string, elsewhere: string): void {
   const others = counted(elsewhere);
   for (const [word, n] of counted(text)) {
-    const [there, copies] = [others.get(word) ?? 0, ledger.copies.get(word) ?? 0];
-    const beyond = there ? Math.min(n, there + n - 1 - copies) : 0;
-    if (beyond > 0) ledger.copies.set(word, copies + beyond);
+    const there = others.get(word) ?? 0;
+    const beyond = there ? Math.min(n, there + n - mostOf(ledger, word)) : 0;
+    if (beyond > 0) ledger.copies.set(word, (ledger.copies.get(word) ?? 0) + beyond);
   }
 }
 
@@ -190,7 +199,12 @@ function inListedChapters(pages: Map<string, Map<string, number>>, server: Files
 const tooMany = (token: string, path: string, here: number, excess: number): Owed[] =>
   excess > 0 ? [{ token, path, ...(here > 0 ? {} : { over: true as const }), ...(excess > 1 ? { excess } : {}) }] : [];
 
-export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map()): Verdict {
+/** A word owed on a page stands in Darlings no more often than devices made it stand: an undo the disk refused leaves one entry there. */
+const overInDarlings = (pages: Map<string, Map<string, number>>, word: string, most: number): Owed[] =>
+  [...pages].filter(([p]) => p.endsWith('/darlings.json')).flatMap(([p, here]) => tooMany(word, p, 1, (here.get(word) ?? 0) - most));
+
+/** `alone`: words one device by itself sent to Darlings with their chapter, so they stand there and on no page. */
+export function classify(ledger: Ledger, server: Files, kept: Files[], origin: Files = new Map(), alone: ReadonlySet<string> = new Set()): Verdict {
   const pages = tallyWords(server);
   // the text before and after a mark's quote only places it: no author would find a word there
   const anywhere = serverWords(server, ['prefix', 'suffix']);
@@ -201,7 +215,7 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   const inOrigin = (word: string) => onRemote.has(word) && (isOthers(word) || ledger.copiedInOrigin.has(word));
   const inBooks = ledger.moved.size ? inListedChapters(pages, server) : new Map<string, number>();
   // a word that changed chapters may have been left behind in the one it came from
-  const standing = (word: string, times: number) => (ledger.moved.has(word) ? Math.max(times, inBooks.get(word) ?? 0) : times);
+  const standing = (word: string, times: number) => (alone.has(word) ? times + (inBooks.get(word) ?? 0) : ledger.moved.has(word) ? Math.max(times, inBooks.get(word) ?? 0) : times);
   const counts: Counts = { written: ledger.written.size, removed: ledger.removed.size, onPage: 0, keptOnServer: 0, keptOnDeviceOnly: 0, lost: 0, keptInOrigin: 0, anchorOnly: 0, duplicatedOnPage: 0 };
   const lost: Owed[] = [];
   const duplicated: Owed[] = [];
@@ -209,8 +223,9 @@ export function classify(ledger: Ledger, server: Files, kept: Files[], origin: F
   for (const [word, p] of ledger.written) {
     const times = pages.get(p)?.get(word) ?? 0;
     // a removed word may come back, as a merge can bring it, but never more often than devices made it stand
-    const most = 1 + (ledger.copies.get(word) ?? 0);
-    duplicated.push(...tooMany(word, p, times - most, standing(word, times) - most));
+    const most = mostOf(ledger, word);
+    const over = tooMany(word, p, times - most, standing(word, times) - most);
+    duplicated.push(...(over.length ? over : overInDarlings(pages, word, most)));
     if (ledger.removed.has(word)) continue;
     if (times > 0) {
       counts.onPage += 1;

@@ -1,6 +1,7 @@
 // One history under way: its world, its ledger and its step list, and the moves the steps are
 // made of. Each step writes itself into the list, then acts, so the list names what failed.
 import path from 'node:path';
+import type { Aside } from './aside.ts';
 import { BOOKS, chapterIn, isBookJson, parseBook, readText, rebuiltBook, writesFor } from './books.ts';
 import { noSplit, type KeptSplit } from './clashes.ts';
 import { edit, type Edit, type Mint } from './content.ts';
@@ -66,8 +67,10 @@ export interface Run {
   unseen: Map<string, string>;
   /** For each word a twin chapter was made with, which one: a hint for whoever traces a word doubled. */
   twins: Map<string, string>;
-  /** The devices that put each word in Darlings. */
-  aside: Map<string, Set<string>>;
+  /** The entries the devices put in Darlings. */
+  aside: Aside;
+  /** For each word that went to Darlings with its whole chapter: which one, and who sent it. */
+  sent: Map<string, { p: string; by: string }>;
   /** The entries thrown away from Darlings. */
   thrown: Thrown;
   /** What each free stretch so far did, and the one to be played with other things in it. */
@@ -85,7 +88,7 @@ export async function newRun(seed: number, options?: WorldOptions): Promise<Run>
   const run: Run = {
     rng: rng(seed), world, ledger: newLedger(), steps: [], words: 0,
     events: newTallies(), drawn: {},
-    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), thrown: newThrown(), stretches: [], replay: null,
+    marks: newMarkLedger(), removed: new Map(), chapters: 0, gone: newGone(), windows: new Map(), limits: newLimits(), unseen: new Map(), twins: new Map(), aside: new Map(), sent: new Map(), thrown: newThrown(), stretches: [], replay: null,
     found: { violations: [], lost: new Set(), duplicated: new Set(), lists: new Set(), hidden: new Set(), stuck: new Set(), counts: null, kept: noSplit() },
   };
   run.gone.onEdit = (p, who) => { const d = world.all.find((one) => one.name === who); if (d) writtenIn(run.limits, p, who, copyOn(d, chapterIn(p)!.book)); };

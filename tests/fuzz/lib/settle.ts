@@ -49,6 +49,10 @@ export async function rest(run: Run): Promise<boolean> {
   return false;
 }
 
+/** The words that are in Darlings for a chapter nobody else has touched, by who sent it: they are on no page. */
+const sentAlone = ({ sent, ledger, gone }: Run): Set<string> =>
+  new Set([...sent].filter(([word, { p, by }]) => gone.deleted.get(p) === by && ledger.written.get(word)?.endsWith('/darlings.json')).map(([word]) => word));
+
 async function check(run: Run): Promise<void> {
   const { all } = run.world;
   const { found } = run;
@@ -57,7 +61,7 @@ async function check(run: Run): Promise<void> {
   const server = await run.world.serverFiles();
   for (const p of run.world.unservable) found.violations.push(`Diverged step ${step}: the server lists ${p} and cannot serve it`);
   for (const difference of divergences(server, Object.fromEntries(all.map((d) => [d.name, copyOf(d)])))) found.violations.push(`Diverged step ${step}: ${difference}`);
-  const verdict = classify(run.ledger, server, aside, run.world.origin.files());
+  const verdict = classify(run.ledger, server, aside, run.world.origin.files(), sentAlone(run));
   settleLedger(run.ledger, server);
   Object.assign(found, { why: run.unseen, limits: run.limits, hint: (word: string) => writtenAfter(run.limits, run.gone, word) ?? run.twins.get(word) ?? null });
   wordViolations(found, step, verdict, proposedDeletions(server));

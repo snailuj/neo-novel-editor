@@ -3,9 +3,10 @@
 // which writes it again (app/cards.js writeSidecar, and flushSidecars, called from
 // app/saving.js flushAllSaves, on a blur and every twenty seconds).
 import path from 'node:path';
+import { outOfDarlings, putAside } from './aside.ts';
 import { readText } from './books.ts';
 import { isInjected } from './device-disk.ts';
-import { copyWords, note, wordsIn } from './oracle.ts';
+import { note, wordsIn } from './oracle.ts';
 import { detail } from './run.ts';
 import { listWritten, type Item } from './thrown.ts';
 import { afresh, introduce, type Win } from './window.ts';
@@ -53,6 +54,12 @@ export function mergeSidecar(base: Entry[], local: Entry[], remote: Entry[], new
   return newestFirst ? [...added, ...out] : [...out, ...added];
 }
 
+/** What the ledger hears once Darlings are on the disk: the entries this window took out of them, or changed. */
+function darlingsWritten(w: Win, before: Item[], after: Item[]): void {
+  listWritten(w.run.thrown, sidePath(w.book, 'darlings'), w.d.name, before, after);
+  const stay = new Set(after.map(({ key }) => key));
+  for (const { key } of before) if (!stay.has(key)) outOfDarlings(w.run.ledger, w.run.aside, key);
+}
 /** The list goes to the disk. A write the disk refuses is logged and stays owed; false then. */
 export async function writeSide(w: Win, name: SideName): Promise<boolean> {
   const side = w.sides[name];
@@ -65,7 +72,7 @@ export async function writeSide(w: Win, name: SideName): Promise<boolean> {
     return false;
   }
   side.pending = false;
-  if (name === 'darlings') listWritten(w.run.thrown, sidePath(w.book, name), w.d.name, itemsIn(side.base), itemsIn(json));
+  if (name === 'darlings') darlingsWritten(w, itemsIn(side.base), itemsIn(json));
   side.base = json;
   for (const word of wordsIn(json)) w.fresh.delete(word);
   return true;
@@ -100,25 +107,18 @@ export async function takeInSides(w: Win, found: Partial<Lists>): Promise<void> 
   }
 }
 
-/** These words go to Darlings from this window; returns the ones that stand there twice by it, as they are in its list or the other device put them there too. */
-export function setAside(w: Win, words: string[]): string[] {
-  const there = new Set(wordsIn(JSON.stringify(w.sides.darlings.now)));
-  return words.filter((x) => {
-    const by = w.run.aside.get(x) ?? new Set();
-    w.run.aside.set(x, by);
-    const twice = there.has(x) || [...by].some((who) => who !== w.d.name);
-    by.add(w.d.name);
-    return twice;
-  });
+/** This entry goes in Darlings by what this window does, beside the ones that hold `there`. */
+export function setAside(w: Win, entry: Entry, there: Entry[]): void {
+  putAside(w.run.ledger, w.run.aside, w.d.name, { key: keyOfEntry(entry), html: JSON.stringify(entry) }, new Set(wordsIn(JSON.stringify(there))));
 }
 
 /** Entries that hold these pages go on top of Darlings, unwritten. A word there already now stands there once more. */
 export function toDarlings(w: Win, pages: string[]): void {
-  copyWords(w.run.ledger, setAside(w, pages.flatMap(wordsIn)));
   const entries = pages.map((html) => {
     w.run.chapters += 1;
     return { id: `d-${w.run.chapters}`, html };
   });
+  for (const e of entries) setAside(w, e, w.sides.darlings.now);
   w.sides.darlings.now.unshift(...entries);
 }
 
@@ -150,9 +150,7 @@ export function undoNotes(w: Win, after: Lists, was: Lists, taken: Set<string>):
   for (const x of before) if (!has.includes(x)) say(x, 'stickies');
   const stays = new Set(wordsIn(JSON.stringify(w.sides.darlings.now.filter((e) => !taken.has(keyOfEntry(e))))));
   for (const x of w.sides.darlings.now.filter((e) => taken.has(keyOfEntry(e))).flatMap((e) => wordsIn(JSON.stringify(e)))) {
-    if (stays.has(x)) continue;
-    w.run.aside.get(x)?.delete(w.d.name);
-    say(x, 'darlings');
+    if (!stays.has(x)) say(x, 'darlings');
   }
   return back;
 }

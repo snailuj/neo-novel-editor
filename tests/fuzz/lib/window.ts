@@ -652,10 +652,11 @@ export async function deleteToDarlings(w: Win, id: string): Promise<boolean> {
   snapshot(w, 'delete');
   const text = w.pages.get(id)!;
   if (wordsIn(text).length) {
-    copyWords(w.run.ledger, setAside(w, wordsIn(text)));
-    w.sides.darlings.now.push({ id: `d-${w.run.chapters += 1}`, html: text });
+    const entry = asDarling(w, text);
+    setAside(w, entry, w.sides.darlings.now);
+    w.sides.darlings.now.push(entry);
     if (!await writeSide(w, 'darlings')) { copyWords(w.run.ledger, wordsIn(text)); return false; }
-    moveWords(w.run.ledger, wordsIn(text), sidePath(w.book, 'darlings'));
+    sentAlone(w, id, wordsIn(text));
   }
   w.run.removed.delete(pathOf(w, id));
   await takeOut(w, id);
@@ -694,6 +695,11 @@ function accountForUndo(w: Win, { order, by }: { order: string[]; by: Taking }, 
   for (const id of w.meta.chapterOrder) if (!order.includes(id)) onPage(w, id, by);
 }
 
+/** A chapter is out of the book, and these words of it are in Darlings instead. */
+function sentAlone(w: Win, id: string, words: string[]): void {
+  moveWords(w.run.ledger, words, sidePath(w.book, 'darlings'));
+  for (const x of words) w.run.sent.set(x, { p: pathOf(w, id), by: w.d.name });
+}
 /** A redo takes chapters out again: their words are in Darlings by it, or go as they went before. A word written in one since is not the action's to take. */
 function accountForRedo(w: Win, before: { order: string[]; pages: Pages }, { put, lists }: Snap): void {
   const { ledger } = w.run;
@@ -705,7 +711,7 @@ function accountForRedo(w: Win, before: { order: string[]; pages: Pages }, { put
   if (off.length) note(ledger, sidePath(w.book, 'stickies'), off.join(' '), null, w.d.name);
   for (const id of chapters.filter((c) => before.order.includes(c) && !w.meta.chapterOrder.includes(c))) {
     const gone = wordsIn(before.pages.get(id) ?? '').filter((x) => !stands.has(x));
-    moveWords(ledger, gone.filter((x) => aside.has(x)), sidePath(w.book, 'darlings'));
+    sentAlone(w, id, gone.filter((x) => aside.has(x)));
     const away = gone.filter((x) => !aside.has(x));
     if (away.length) note(ledger, pathOf(w, id), away.join(' '), null, w.d.name);
   }
@@ -737,14 +743,15 @@ async function putInDarlings(w: Win, entries: Entry[]): Promise<boolean> {
   side.pending = waiting;
   return false;
 }
-/** The same, with `words` newly in Darlings by it: only once the disk has them do they count as put there. */
-async function setsAside(w: Win, words: string[], entries: Entry[]): Promise<boolean> {
-  const { aside, ledger } = w.run;
-  const before = new Set(words.filter((x) => aside.get(x)?.has(w.d.name)));
-  const twice = setAside(w, words);
-  if (await putInDarlings(w, entries)) { copyWords(ledger, twice); return true; }
-  for (const x of words) if (!before.has(x)) aside.get(x)?.delete(w.d.name);
-  return false;
+/** The same, for entries `made` now and ones that come `back`: only once the disk has them do they count as put there. */
+async function setsAside(w: Win, made: Entry[], back: Entry[] = []): Promise<boolean> {
+  const was = [...w.sides.darlings.now];
+  if (!await putInDarlings(w, [...made, ...back])) return false;
+  for (const e of made) setAside(w, e, was);
+  // one put back may stand beside a newer one that holds its words too
+  for (const e of back) setAside(w, e, w.sides.darlings.now.filter((one) => one !== e));
+  putBackIn(w.run.thrown, sidePath(w.book, 'darlings'), w.d.name, back.map(keyOfEntry));
+  return true;
 }
 const asDarling = (w: Win, html: string): Entry => ({ id: `d-${w.run.chapters += 1}`, html });
 
@@ -766,7 +773,7 @@ async function takeFileAway(w: Win, id: string, by: Taking, { mine, known }: { m
   if (w.late.delete(id) || unreadable.has(path.join(w.d.root, ...pathOf(w, id).split('/')))) { w.unloaded.delete(id); leftBehind(w, id, by); return; }
   if (disk !== null && disk !== known && disk !== mine && wordsBeyond(disk, mine ?? '')) {
     const stand = new Set([...w.pages.values()].flatMap(wordsIn));
-    if (!await setsAside(w, wordsIn(disk), [asDarling(w, disk)])) { leftBehind(w, id, by); return; }
+    if (!await setsAside(w, [asDarling(w, disk)])) { leftBehind(w, id, by); return; }
     moveWords(w.run.ledger, wordsIn(disk).filter((x) => !stand.has(x)), sidePath(w.book, 'darlings'));
     w.disk.set(id, disk);
     w.run.events.undoesOverLateWords += 1;
@@ -807,15 +814,11 @@ async function looksFirst(w: Win, again: boolean): Promise<boolean> {
 async function fillDarlings(w: Win, displaced: string[], back: Entry[]): Promise<Entry[] | null> {
   const made = displaced.map((html) => asDarling(w, html));
   if (!back.length && !made.length) return made;
-  if (!await setsAside(w, displaced.flatMap(wordsIn), [...made, ...back])) {
+  if (!await setsAside(w, made, back)) {
     detail(w.run, 'nothing, for Darlings are refused');
     w.run.events.undoesDarlingsRefused += 1;
     return null;
   }
-  putBackIn(w.run.thrown, sidePath(w.book, 'darlings'), w.d.name, back.map(keyOfEntry));
-  // an entry put back beside a newer one that holds its words too
-  const there = wordsIn(JSON.stringify(w.sides.darlings.now));
-  copyWords(w.run.ledger, back.flatMap((e) => wordsIn(JSON.stringify(e))).filter((x) => there.filter((y) => y === x).length > 1));
   return made;
 }
 
