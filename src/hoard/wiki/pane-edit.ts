@@ -76,8 +76,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
-const clip = (text: string, n = 300) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-
 /** A line's words, NEO's inline formatting and its locked chips as the page stores them; anything else flattens to its words. */
 function innerHtml(node: Node): string {
   let out = '';
@@ -328,7 +326,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     });
     if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
     const putBack = async (why: string, words: string[]) => {
-      o.warn(`${why} What you typed there: ${words.map((w) => `“${clip(w)}”`).join(' ')}`);
+      // in full: once the page is shown again, nothing else holds them
+      o.warn(`${why} What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`);
       await ending(() => o.reload());
     };
     const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '');
