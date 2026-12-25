@@ -29,11 +29,12 @@ npm run web
 ## Start the server
 
 ```
-npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server"
+npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --librarian "Librarian <librarian@example.invalid>"
 ```
 
 - `--repo` is the git repository that holds your library.
 - `--state` is a folder for the server's own records. It must be outside the repository.
+- `--librarian` is the name that the librarian's own commits carry in the repository, and its email address must differ from your own git email.
 - `--library` names the library folder inside the repository. Leave it out if the folder is called `library`.
 - Leave `--host` and `--port` out. The server then listens on `127.0.0.1`, port `8417`, where only this computer can reach it.
 
@@ -62,7 +63,7 @@ Certificates are recorded in a public log, so the computer's name and your tailn
 If the page answers `foreign_host`, stop the server and start it again with the name from your address added:
 
 ```
-npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --allow-host <machine>.<tailnet>.ts.net
+npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoard-server" --librarian "Librarian <librarian@example.invalid>" --allow-host <machine>.<tailnet>.ts.net
 ```
 
 Never use `tailscale funnel` for this. Funnel puts the server on the public internet.
