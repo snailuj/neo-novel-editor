@@ -9,11 +9,12 @@
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { makeSyncDir, writeFileDurable } from './durable.ts';
+import { makeSyncDir, whileLocked, writeFileDurable } from './durable.ts';
 import { stoppedOperation } from './history/commit.ts';
 import type { LibraryRepo } from './history/pathspec.ts';
 import { GitError, type Git } from './history/runner.ts';
 import type { Log } from './log.ts';
+import { foldKey } from './paths.ts';
 
 export type Recovery = ReturnType<typeof createRecovery>;
 export interface RecoveryOptions { git: Git; repo: LibraryRepo; marker: string; log: Log }
@@ -155,14 +156,40 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
   }
 
   const clear = () => rm(marker, { force: true });
+
+  /**
+   * Ends a step whose commit HEAD holds. Git only warns of a deleted file it could not remove, as
+   * on Windows while a program holds it open, and the next commit would bring it back: such a file
+   * goes now, unless a person has written in it. Answers those still held, which keep the marker.
+   */
+  async function finish(): Promise<string[]> {
+    const { from, to } = (await begun())!;
+    const paths = split(await run(['diff', '--no-renames', '--diff-filter=D', '--name-only', '-z', from, to]));
+    const dates = new Map(await Promise.all(paths.map(async (p) => [p, await changedAt(onDisk(p))] as const)));
+    const held: string[] = [];
+    if ([...dates.values()].some(Boolean)) {
+      await mkdir(scratch, { recursive: true });
+      const old = await compare(from);
+      // On a disk that folds case the old name of a renamed file finds the new one.
+      const kept = new Set(split(await run(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).map(foldKey));
+      for (const p of paths.filter((name) => dates.get(name) && !old.differs.has(name) && !kept.has(foldKey(name)))) {
+        await whileLocked(async () => { if (await changedAt(onDisk(p)) === dates.get(p)) await removeFile(p); }).catch(() => held.push(p));
+      }
+      await rm(scratch, { recursive: true, force: true });
+    }
+    if (held.length) log('warn', 'recovery.held: files deleted by the sync cannot be removed yet', { paths: held });
+    else await clear();
+    return held;
+  }
+
   return {
-    /** Writes the marker. Call it before git touches a file, and `clear` once the step is whole. */
+    /** Writes the marker. Call it before git touches a file, and `finish` once it has written them all. */
     mark: async (to: string) => writeFileDurable(marker, JSON.stringify({ from: await at(), to } satisfies Step), syncDir),
-    clear,
+    finish,
     /** A step was begun and is not known to be whole. */
     pending: () => existsSync(marker),
     /**
-     * Puts the files and the index back and answers false, or true when HEAD already moved. `ended`:
+     * Puts the files and the index back and answers false, or true when HEAD already moved and `finish` is due. `ended`:
      * git gave its exit code, so no process of the step is left. A throw leaves the marker, and
      * the library may be half way: nothing may read or commit it.
      */
@@ -174,7 +201,7 @@ export function createRecovery({ git, repo, marker, log }: RecoveryOptions) {
         if (operation) throw new Error(`a ${operation} is in progress; finish or abort it`);
         const step = await begun();
         const whole = step !== null && await undo(step, ended);
-        await clear();
+        if (!whole) await clear();
         return whole;
       } catch (err) {
         throw new Error(`a sync stopped part way in ${top} and could not be undone (${err instanceof Error ? err.message : String(err)}); the next cycle or start tries again`, { cause: err });

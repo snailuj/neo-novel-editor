@@ -181,13 +181,17 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     }
   }
 
+  /** The next commit would bring back a file that was deleted on the other side and is still on disk. */
+  function assertGone(left: string[]): void {
+    if (left.length) throw new Error(`files deleted on the other side are held open by a program on the server, so nothing is committed or synced until it closes them: ${left.join(', ')}`);
+  }
+
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
   async function move({ server, remote, commit, paths, copies }: Settled): Promise<void> {
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {
       await run(['merge', '--ff-only', '-q', commit]);
-      await recovery.clear();
     } catch (err) {
       // A git that ran out of time may have a process still at work.
       if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
@@ -218,12 +222,14 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       if (why) throw new Error(why);
       const next = await target(branch);
       if (next) await move(next);
+      const left = next ? await recovery.finish() : [];
       const head = await history.head();
       let changed = 0;
       if (head) {
         if (head !== before) changed = await held.rescan(await changedPaths(before, head));
         history.setLastCommit(head);
       }
+      assertGone(left);
       return { committed, before, head, outside, changed };
     });
     await run(['push', 'origin', `HEAD:${branch}`]);
@@ -257,7 +263,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
         once('rebase', () => log('warn', 'sync.skipped: a rebase is in progress in the clone, so no cycle runs until it is finished or aborted'));
         return set('rebase_in_progress', 'a rebase is in progress in the clone');
       }
-      if (recovery.pending()) await tree.exclusive(() => undo(false).then(() => log('info', 'sync.undone: the sync that stopped part way is undone')));
+      if (recovery.pending()) await tree.exclusive(async () => (await undo(false) ? assertGone(await recovery.finish()) : log('info', 'sync.undone: the sync that stopped part way is undone')));
       await cycle();
       if (lastKey !== '' && lastKey !== 'ok') log('info', 'sync.recovered: the cycle ran clean', { after: lastKey.split(':')[0] });
       lastKey = 'ok';

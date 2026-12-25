@@ -3,6 +3,8 @@
 // client reads it and before anything is committed.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { PULL_MARKER } from '../../../server/history.ts';
@@ -273,6 +275,124 @@ test('a library folder that is not there stops the undoing: no part of it is mad
   renameSync(away, file(h, ''));
   longAgo(h);
   await openWithHistory(t, h, SYNC);
+  assertAsBefore(h, from);
+});
+
+/** Has the disk refuse to remove these library files, as Windows does while a program holds one open. Git then only warns, and leaves the file. */
+function heldOpen(t: TestContext, h: SyncHoard, l: Lib, rels: string[]): () => void {
+  let held = rels;
+  const bytes = new Map(rels.map((rel) => [rel, readFileSync(file(h, rel))]));
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = async (cwd, args, options) => {
+    const result = await run(cwd, args, options);
+    if (isMove(args)) for (const rel of held) { mkdirSync(path.dirname(file(h, rel)), { recursive: true }); writeFileSync(file(h, rel), bytes.get(rel)!); }
+    return result;
+  };
+  const { unlink } = fsPromises;
+  t.mock.method(fsPromises, 'unlink', async (target: string) => {
+    if (held.some((rel) => file(h, rel) === target)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return unlink(target);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return () => { held = []; };
+}
+
+test('a page the laptop deleted or renamed does not come back while a program holds the old file open: the cycle says which, everything else has arrived, and a later cycle or start removes it', async (t) => {
+  for (const how of ['cycle', 'start'] as const) {
+    const h = syncHoard(t);
+    pushFrom(h.other, { 'library/old/open.html': LINES, 'library/gone.html': `${LINES}gone`, 'library/typed.html': `${LINES}typed` }, 'seed');
+    git(h.repo, 'pull', '-q', 'origin', 'main');
+    let l = await openWithHistory(t, h, SYNC);
+    pushFrom(h.other, { 'library/old/open.html': null, 'library/renamed.html': LINES, 'library/gone.html': null, 'library/typed.html': null, 'library/new.html': 'new' });
+    const close = heldOpen(t, h, l, ['old/open.html', 'gone.html', 'typed.html']);
+    const before = l.tree.currentSeq();
+    const run = l.history.git.run.bind(l.history.git);
+    // The program saves one of them just after the move: those words are the person's.
+    l.history.git.run = async (cwd, args, options) => { const r = await run(cwd, args, options); if (isMove(args)) writeFileSync(file(h, 'typed.html'), 'typed in the program'); return r; };
+    const status = await l.sync.runOnce();
+    assert.equal(status.state, 'error');
+    assert.match(status.message, /library\/gone\.html, library\/old\/open\.html/);
+    assert.doesNotMatch(status.message, /typed/);
+    assert.deepEqual(l.tree.changes(before, 500).changes.map((c) => c.path).sort(), ['new.html', 'renamed.html', 'typed.html'], 'what arrived is raised');
+    assert.equal((await l.tree.read('new.html')).bytes.toString(), 'new', 'the library is not held');
+    assert.ok(existsSync(marker(h)));
+    await assert.rejects(l.tree.exclusive(() => l.history.commit('idle')), /not committed/);
+    assert.equal((await l.sync.runOnce()).state, 'error', 'and again while it is open');
+    if (how === 'start') {
+      await l.close();
+      l = await openWithHistory(t, h, SYNC);
+      assert.ok(existsSync(file(h, 'gone.html')) && existsSync(marker(h)), 'a start with the file still open goes ahead, and commits nothing');
+      await l.close();
+    }
+    close();
+    if (how === 'start') l = await openWithHistory(t, h, SYNC);
+    assert.equal((await l.sync.runOnce()).state, 'ok');
+    assert.deepEqual([existsSync(file(h, 'gone.html')), existsSync(file(h, 'old')), existsSync(marker(h))], [false, false, false]);
+    assert.deepEqual(git(h.remote, 'ls-tree', '-r', '--name-only', 'main', 'library').trim().split('\n').map((p) => p.slice('library/'.length)), ['new.html', 'renamed.html', 'typed.html', 'wiki/shared.html']);
+    assert.equal(git(h.remote, 'show', 'main:library/typed.html'), 'typed in the program');
+    assert.ok(['old/open.html', 'gone.html'].every((p) => l.tree.version(p) === null));
+    assert.equal(git(h.repo, 'log', '--format=', '--diff-filter=A', '--name-only', '--', 'library/gone.html').trim(), 'library/gone.html', 'it was only ever added once');
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('a deleted page a program lets go of within moments is gone in the same cycle, and the clients hear of it', async (t) => {
+  const { h, l } = await behind(t, false);
+  const close = heldOpen(t, h, l, ['gone.html']);
+  const before = l.tree.currentSeq();
+  const run = l.history.git.run.bind(l.history.git);
+  let there = false;
+  l.history.git.run = async (cwd, args, options) => { const r = await run(cwd, args, options); if (isMove(args)) { there = existsSync(file(h, 'gone.html')); setTimeout(close, 100); } return r; };
+  const status = await l.sync.runOnce();
+  assert.ok(there, 'the baseline: git left the file');
+  assert.equal(status.state, 'ok', status.message);
+  assertMerged(h, false);
+  assert.ok(l.tree.changes(before, 500).changes.some((c) => c.path === 'gone.html' && c.version === null));
+});
+
+test('a page renamed only by case is never taken for a deleted one that stayed: a disk that folds case finds it under its old name too', async (t) => {
+  const { h, l } = await behind(t, false);
+  pushFrom(h.other, { 'library/later.html': null, 'library/Later.html': LAPTOP });
+  const run = l.history.git.run.bind(l.history.git);
+  // What such a disk shows: the old name is there, with the page's text as it was.
+  l.history.git.run = async (cwd, args, options) => { const r = await run(cwd, args, options); if (isMove(args)) writeFileSync(file(h, 'later.html'), LINES); return r; };
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(readFileSync(file(h, 'later.html'), 'utf8'), LINES);
+  assert.equal(existsSync(marker(h)), false);
+});
+
+test('a server that is only behind moves to the remote\'s commit and makes none of its own', async (t) => {
+  const { h, l } = await behind(t, false);
+  const theirs = git(h.remote, 'rev-parse', 'main');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.deepEqual([git(h.repo, 'rev-parse', 'HEAD'), git(h.remote, 'rev-parse', 'main')], [theirs, theirs]);
+  assertMerged(h, false);
+});
+
+test('after a move that ran out of time nothing is put back while its git may still be writing', async (t) => {
+  const { h, l, from } = await behind(t, false);
+  const run = l.history.git.run.bind(l.history.git);
+  let writing: NodeJS.Timeout | undefined;
+  let last = 0;
+  l.history.git.run = (cwd, args, options) => {
+    if (!isMove(args)) return run(cwd, args, options);
+    halfWritten(h);
+    // The git that is left writes for two seconds more.
+    const start = Date.now();
+    writing = setInterval(() => {
+      assert.equal(existsSync(file(h, 'missing.html')), false, 'put back beside a live git');
+      last = Date.now();
+      writeFileSync(file(h, 'a.html'), LAPTOP);
+      if (last - start > 2000) clearInterval(writing);
+    }, 100);
+    return Promise.reject(new GitError('timeout', args, {}));
+  };
+  t.after(() => clearInterval(writing));
+  const status = await l.sync.runOnce();
+  assert.equal(status.state, 'error', status.message);
+  assert.ok(last > 0 && Date.now() - last > 5000, 'it waited until the clone had been quiet');
   assertAsBefore(h, from);
 });
 

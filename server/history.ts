@@ -197,7 +197,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   // The server begins no rebase, so one found here is somebody's hand work, which an abort would throw away.
   if (await rebaseInProgress(git, repo.top)) throw new Error(`a rebase is in progress in ${options.repo} that the server did not start; finish or abort the rebase, then start the server again`);
   // A crash while the sync wrote the library leaves files half changed, which the tree must never read.
-  await recovery.recover(false);
+  if (await recovery.recover(false)) await recovery.finish();
   // A missing identity must stop the server here, not at the first commit an hour later.
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
