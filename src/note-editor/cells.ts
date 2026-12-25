@@ -9,7 +9,7 @@
 //   composing  as typing, and nothing redraws the cell until the word is done
 //   read-only  the same moves, no text; the strip says why (filled.ts)
 //   cut short  the caret had to leave its cell in the middle of a word: the note's box has the
-//              keyboard and the rest of the word goes nowhere (away)
+//              keyboard for a second or so and the rest of the word goes nowhere (away)
 //   as HTML    the whole table as source, until the caret leaves it
 //
 // An undo or a change from outside moves the caret with the note's selection
@@ -107,36 +107,76 @@ const historyOf = (note: EditorView): Extension => [
   }),
 ];
 
-/** A pause this long, in milliseconds, and the next letter begins a word of its own. */
+/** A pause this long, in milliseconds, and the next key is no longer of the word before it. */
 const PAUSE = 1000;
+
+/** Keeps a key that goes on being held from doing in the note what its first press did not. */
+function dropRepeats({ dom }: EditorView): void {
+  const held = (event: KeyboardEvent): void => {
+    if (event.type === "keydown" && event.repeat) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else for (const type of ["keydown", "keyup"] as const) dom.removeEventListener(type, held, true);
+  };
+  for (const type of ["keydown", "keyup"] as const) dom.addEventListener(type, held, true);
+}
+
+const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
+
+/** Whether a key can be of the word that was being composed. */
+const ofWord = (event: KeyboardEvent): boolean =>
+  event.isComposing || /^(Process|Dead)$/.test(event.key) || (printed(event) && /[\p{L}\p{M}\p{N}]/u.test(event.key));
+
+/** Whether a key ends the word, or was meant to mend it. */
+const endsWord = (event: KeyboardEvent): boolean => printed(event) || /^(Backspace|Delete|Enter)$/.test(event.key);
 
 /**
  * Takes the keyboard to the note's own box, which holds no text: that ends a word being
  * composed where it is. The input method would otherwise put the whole word, or go on with the
- * rest of it, in the text the caret has gone to. The word is over with the space or sign behind
- * it, at any other key, at a pause, or where the writer presses, and then the note types on.
+ * rest of it, in the text the caret has gone to. The note has the keyboard back after a pause,
+ * so that whatever is pressed then begins there, and at any key that is not of the word. The
+ * space or sign behind the word goes with it, and so does a key that was meant to mend it.
  */
 function away(note: EditorView): void {
   const { dom } = note;
-  let last = performance.now();
+  const { ownerDocument: document } = dom;
+  let timer: ReturnType<typeof setTimeout>;
+  let last: number;
+  const wait = (): void => {
+    last = performance.now();
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (document.activeElement === dom) note.focus(); }, PAUSE);
+  };
   const key = (event: KeyboardEvent): void => {
     if (event.target !== dom || /^(Shift|Control|Alt|Meta|AltGraph|CapsLock)$/.test(event.key)) return;
+    // the clock is asked too: in a busy page the key can come before the timer that is due
     const going = performance.now() - last < PAUSE;
-    last = performance.now();
-    const printed = going && !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
-    const ofWord = event.isComposing || event.key === "Process" || event.key === "Dead" || (printed && /[\p{L}\p{M}\p{N}]/u.test(event.key));
-    if (!ofWord) note.focus();
-    if (ofWord || printed || runScopeHandlers(note, event, "editor")) event.preventDefault();
+    if (going && ofWord(event)) {
+      event.preventDefault();
+      return wait();
+    }
+    note.focus();
+    const lost = going && endsWord(event);
+    if (lost) dropRepeats(note);
+    if (lost || runScopeHandlers(note, event, "editor")) event.preventDefault();
+  };
+  const blur = ({ relatedTarget }: FocusEvent): void => {
+    // the window has gone to the back, and the box is still where its keyboard returns to
+    if (document.activeElement === dom) return;
+    clearTimeout(timer);
+    dom.removeEventListener("keydown", key);
+    dom.removeEventListener("blur", blur);
+    dom.removeAttribute("tabindex");
+    // the focus was taken off and given to nothing, as on a mouse button let go (see Keeper.hold)
+    if (!relatedTarget) setTimeout(() => { if (dom.isConnected && document.activeElement === document.body) note.focus(); });
   };
   dom.tabIndex = -1;
   dom.addEventListener("keydown", key);
-  dom.addEventListener("blur", () => {
-    dom.removeEventListener("keydown", key);
-    dom.removeAttribute("tabindex");
-  }, { once: true });
+  dom.addEventListener("blur", blur);
   // with the cell drawn away the browser leaves its selection in the text, and composes there
-  dom.ownerDocument.getSelection()?.removeAllRanges();
+  document.getSelection()?.removeAllRanges();
   dom.focus({ preventScroll: true });
+  wait();
 }
 
 class Keeper implements PluginValue {

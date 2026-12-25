@@ -489,3 +489,75 @@ describe('the caret, the note and its history', () => {
     expect(where(editor)).toBe('1,1');
   });
 });
+
+// Rule: after a word was cut short, a key goes nowhere only within a second of the one before it and
+// while it can be of that word, or end or mend it. No blur leaves the keyboard on the page body.
+describe('a word cut short', () => {
+  /** The time, which stands still but for what a test adds. */
+  let clock = 0;
+  const later = (ms: number): void => { clock += ms; };
+
+  /** A note whose cell went while a word was composed in it. */
+  function cut(): HtmlEditor {
+    mock.method(performance, 'now', () => clock);
+    const editor = mount(NOTE);
+    enter(editor, 1, 1);
+    inCell(editor).view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    type(inCell(editor), 'a');
+    const theirs = editor.getDoc().replace('Monday', 'Moonday').replace('Above.', 'Over it.');
+    expect(theirs).not.toBe(editor.getDoc());
+    editor.update(theirs);
+    expect([cellWithCaret(editor), document.activeElement]).toEqual([null, editor.view.dom]);
+    return editor;
+  }
+  /** Presses a key where the focus is, and says whether the browser may still do something with it. */
+  const strike = (key: string, init: KeyboardEventInit = {}): boolean =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+  const WORD = [['d'], ['\u00ea'], ['7'], ['Dead'], ['Process'], ['Unidentified', { isComposing: true }]] as const;
+
+  for (const [key, init] of WORD) {
+    it(`takes in ${key} up to a second after the key before, and gives it to the note after that, timer or not`, () => {
+      const editor = cut();
+      const doc = editor.getDoc();
+      for (const ms of [900, 900, 900]) {
+        later(ms);
+        expect([ms, strike(key, init), document.activeElement === editor.view.dom]).toEqual([ms, false, true]);
+      }
+      later(1000);
+      expect([strike(key, init), document.activeElement === editor.view.contentDOM]).toEqual([true, true]);
+      expect(editor.getDoc()).toBe(doc);
+    });
+  }
+
+  it('ends at a key that mends or ends it, which does nothing in the note however long it is held', () => {
+    for (const [key, init] of [['Backspace'], ['Delete'], ['Enter'], [' '], ['.'], ['Backspace', { ctrlKey: true }]] as const) {
+      const editor = cut();
+      const doc = editor.getDoc();
+      expect([key, strike(key, init), document.activeElement === editor.view.contentDOM]).toEqual([key, false, true]);
+      expect([key, strike(key, { ...init, repeat: true }), editor.getDoc()]).toEqual([key, false, doc]);
+      // the next press is one like any other
+      const at = editor.view.state.selection.main.head;
+      select(editor, at + 1);
+      strike('Backspace');
+      expect([key, editor.getDoc()]).toEqual([key, doc.slice(0, at) + doc.slice(at + 1)]);
+      editor.destroy();
+    }
+  });
+
+  it('has the keyboard go back to the note when the focus is taken off, and lets it go where the writer takes it', async () => {
+    const tick = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+    const editor = cut();
+    editor.view.dom.blur();
+    await tick();
+    expect(document.activeElement).toBe(editor.view.contentDOM);
+    const other = document.body.appendChild(document.createElement('input'));
+    cut();
+    other.focus();
+    await tick();
+    expect(document.activeElement).toBe(other);
+    // the window goes to the back: the focus stays in the page, and the box still answers
+    const third = cut();
+    third.view.dom.dispatchEvent(new FocusEvent('blur'));
+    expect([strike('d'), document.activeElement === third.view.dom]).toEqual([false, true]);
+  });
+});

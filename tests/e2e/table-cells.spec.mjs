@@ -289,6 +289,90 @@ for (const [what, row, change] of [
   });
 }
 
+// Rule: after a word was cut short, a key goes nowhere only while it can still be of that word, or
+// is meant to mend it. After a second without one the note has the keyboard again, and no key,
+// and no going to another window and back, leaves it with neither.
+const CUT_SHORT = BELL.replace('Monday', 'Moonday').replace('Above.', 'Over it.');
+
+/** The window goes to the back for a while and returns: Playwright keeps every page in front, so what Chrome does to the page is done here. */
+async function toAnotherWindow({ page }, ms) {
+  const say = (type) => page.evaluate((type) => {
+    document.activeElement.dispatchEvent(new FocusEvent(type));
+    window.dispatchEvent(new FocusEvent(type));
+  }, type);
+  await say('blur');
+  await page.waitForTimeout(ms);
+  await say('focus');
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+}
+
+/** Holds a key down until it repeats. */
+async function hold({ page }, name) {
+  await page.keyboard.down(name);
+  await page.keyboard.down(name);
+  await page.keyboard.up(name);
+  expect(await where(page)).toBe('the text');
+}
+
+const comesBack = ({ page }) => expect.poll(() => where(page)).toBe('the text');
+
+for (const [what, then, words = 'Now '] of [
+  ['Backspace, held', (on) => hold(on, 'Backspace')],
+  ['Delete, held', (on) => hold(on, 'Delete')],
+  ['Enter, held', (on) => hold(on, 'Enter')],
+  ['a pause after more letters', async (on) => {
+    for (let i = 0; i < 4; i++) {
+      await on.page.keyboard.type('d');
+      await on.page.waitForTimeout(400);
+    }
+    expect(await where(on.page)).toBe('elsewhere');
+    await comesBack(on);
+  }],
+  ['a pause of three seconds and a dead key', async ({ page, ime }) => {
+    await page.waitForTimeout(3000);
+    // as the system sends it: the accent makes no letter until the next key
+    for (const [key, code, text] of [['Dead', 'BracketLeft'], ['\u00ea', 'KeyE', '\u00ea']]) {
+      await ime.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, ...(text && { text }) });
+      await ime.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code });
+    }
+  }, '\u00eatre encore '],
+  ['a moment in another window', async (on) => { await toAnotherWindow(on, 100); await comesBack(on); }],
+  ['a longer time in another window', async (on) => { await toAnotherWindow(on, 1500); await comesBack(on); }],
+]) {
+  test(`after a word cut short the note has the keyboard again and types on whole: ${what}`, async () => {
+    await withNote(NOTE, async ({ page, file, elsewhere }) => {
+      await cell(page, 1, 1).click();
+      await page.keyboard.press('End');
+      const ime = await page.context().newCDPSession(page);
+      for (const text of ['a', 'ab', 'abc']) await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      await elsewhere(CUT_SHORT);
+      await expect(cell(page, 1, 0)).toHaveText('Moonday');
+      expect(await where(page)).toBe('elsewhere');
+      await then({ page, ime });
+      await page.keyboard.type(words.replace('\u00ea', ''));
+      await expect.poll(file).toBe(CUT_SHORT.replace('05:10', '05:10abc').replace('Below.', `${words}Below.`));
+    });
+  });
+}
+
+test('Backspace beside a table goes into it from an empty line, and so do the arrows, and the file keeps the table', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    const lines = page.locator(`${EDITOR} .cm-line`, { hasText: 'Below.' });
+    for (const key of ['ArrowUp', 'ArrowLeft', 'Backspace']) {
+      await lines.click();
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowLeft');
+      expect(await where(page)).toBe('the text');
+      await page.keyboard.press(key);
+      expect((await where(page))[0], key).toBe(3);
+      if (key !== 'Backspace') await page.keyboard.press('Control+z');
+    }
+    await page.keyboard.type('!');
+    await expect.poll(file).toBe(BELL.replace('12:58', '12:58!'));
+  });
+});
+
 test('in a table the librarian fills in, a value is typed over and a page name is not', async () => {
   await withNote(HUB, async ({ page, file }) => {
     const says = page.locator('.hne-table-say');
