@@ -285,7 +285,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
    * Commits what waits in one page with claims on it: first the page as the writer has it, as
    * theirs, then each librarian edit, as the librarian's. An edit a check refuses is put back,
    * with any later one made on its words, so a line of the author's that it replaced is on the
-   * page again. True when the check could not run: the page must wait for the rest.
+   * page again. True when the check could not run, or
+   * the page was changed while it did: the page must wait for the rest.
    */
   async function creditPage(page: string, claimed: readonly StandingClaim[], reason: Reason, devices: readonly string[]): Promise<boolean> {
     const raw = await onDisk(page);
@@ -330,6 +331,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     for (const claim of edits.toReversed()) texts.unshift(undoneText(texts[0]!, base, claim));
     if (texts[0] === disk) return lapse();
     if (texts[0] !== base) await commitPage(texts[0]!);
+    let stands: string | null = raw;
     for (const [i, claim] of edits.entries()) {
       if (texts[i + 1] === texts[i]) { await claims.lapse([claim.id]); continue; }
       try {
@@ -345,9 +347,15 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         texts = without;
         // The page first: a stop before the claim is dropped finds nothing of the edit left, and one before the page is written tries again.
         if (text !== was) {
+          // the checks take seconds, and the tree's hold stops no other program: words typed meanwhile are not written over
+          if (await onDisk(page) !== stands) {
+            log('info', 'history.credit: the page was changed while a check ran, so it waits for the next commit', { page });
+            return true;
+          }
           const bytes = disk === raw ? text : text.replaceAll('\n', '\r\n');
           await options.write(page, bytes, claim.device);
           if (await onDisk(page) !== bytes) throw new Error(`${page} does not hold what was put back in it, so it is not committed`);
+          stands = bytes;
         }
         const kept = await claims.setAside([claim, ...off].map((c) => c.id));
         log('warn', 'history.credit: a check refused a librarian edit accepted away from the server, so it was taken off the page, the lines it replaced were put back, and it is kept in the state folder', { page, edits: 1 + off.length, kept, findings: err.findings });

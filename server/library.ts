@@ -47,6 +47,8 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
     write: async (p, text, device) => {
+      // it may have been changed by hand, which the tree has to hear of before its version can be named
+      await late.tree!.exclusive((held) => held.rescan([p]));
       const version = late.tree!.version(p);
       await late.tree!.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device } : { ifMatch: version, device });
     },

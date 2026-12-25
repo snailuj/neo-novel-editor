@@ -128,6 +128,23 @@ for (const [how, commit] of Object.entries(EDITS)) {
   });
 }
 
+test('a page changed by hand again while the check is asked what to take off it: the new words stay, and the next try commits them', async (t) => {
+  const { h, fake, lib, ops, edit, page } = await vault(t);
+  const file = path.join(h.repo, 'library', PAGE);
+  fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file, text: BY_HAND, at: 2 } });
+  await assert.rejects(edit(), /could not put/);
+  fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file, text: '<p>And again.</p>', at: 3 } });
+  const checkpoint = () => ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet');
+  await checkpoint();
+  assert.equal(fake.checks().length, 3, 'the baseline: the check was asked once more');
+  assert.match(page(), /And again/);
+  await checkpoint();
+  assert.equal(page(), `${BEFORE}${BY_HAND}<p>And again.</p>`);
+  assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), page());
+  assert.deepEqual([lib.history.gate.held(), git(h.repo, 'status', '--porcelain').trim()], [[], '']);
+  assert.equal(await lib.tree.rescan([PAGE]), 0, 'the devices have heard of all of it');
+});
+
 test('the refused line itself changed by hand is the writer\'s, and is in the history', async (t) => {
   const { h, fake, ops, edit, page } = await vault(t);
   fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file: path.join(h.repo, 'library', PAGE), text: BY_HAND, at: 2 } });
