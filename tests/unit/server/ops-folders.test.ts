@@ -252,7 +252,7 @@ test('companion ops neither name nor quiet an unlisted page, and do both for a l
   const { h, op } = await served(t, (repo) => {
     pagesAround(repo);
     // quietened while the list still named wiki, or by NEO on the whole library
-    write(repo, '.neo/companion.json', JSON.stringify(quiet(UNLISTED, 'lore/b.html')));
+    write(repo, '.neo/companion.json', JSON.stringify(quiet('wiki/Old.html', 'lore/b.html')));
   });
   assert.deepEqual((await op('companion.state', null)).json.result, { quiet: ['lore/b.html'] });
 
@@ -264,7 +264,7 @@ test('companion ops neither name nor quiet an unlisted page, and do both for a l
   const refusedQuiet = await op('companion.quiet', { page: UNLISTED, quiet: true });
   assert.deepEqual([refusedQuiet.status, refusedQuiet.json.code], [404, 'not_found'], JSON.stringify(refusedQuiet.json));
   assert.deepEqual((await op('companion.quiet', { page: LISTED, quiet: true })).json.result, { quiet: ['lore/b.html', LISTED] });
-  assert.equal(Object.hasOwn(JSON.parse(onDisk(h.repo, '.neo/companion.json')).quiet, UNLISTED), true, 'what was there is kept');
+  assert.equal(Object.hasOwn(JSON.parse(onDisk(h.repo, '.neo/companion.json')).quiet, 'wiki/Old.html'), true, 'what was there is kept');
 });
 
 /** A waiting job and a waiting card of one source page, as ripple's log holds them. */
