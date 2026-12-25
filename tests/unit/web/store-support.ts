@@ -126,16 +126,20 @@ export interface MemoryStorage {
   readonly length: number;
   /** Every set is refused from now on, as a full or blocked storage does. */
   full: boolean;
+  /** How many characters fit, keys and all. */
+  room: number;
   dump(): Record<string, string>;
 }
 
 export function memoryStorage(): MemoryStorage {
   const map = new Map<string, string>();
+  const used = (but: string) => [...map].reduce((n, [key, value]) => n + (key === but ? 0 : key.length + value.length), 0);
   return {
     full: false,
+    room: Infinity,
     getItem: (key) => map.get(key) ?? null,
     setItem(key, value) {
-      if (this.full) throw new Error('QuotaExceededError');
+      if (this.full || used(key) + key.length + value.length > this.room) throw new Error('QuotaExceededError');
       map.set(key, value);
     },
     removeItem: (key) => { map.delete(key); },

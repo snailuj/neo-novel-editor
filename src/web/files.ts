@@ -101,7 +101,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
       setOnline(res.status < 500 && res.status !== 429);
       return res;
     } catch (err) {
-      if (sizeOf(init) > SMALL) void answers();
+      if (sizeOf(init) > SMALL) answers(); // it logs its own failure
       else setOnline(false);
       throw err;
     }
