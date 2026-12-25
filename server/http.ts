@@ -41,6 +41,9 @@ function etag(value: string | string[] | undefined): string | undefined {
   return value.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
 }
 
+/** The header that names a file's version; none for a file that is gone. */
+const versionHeader = (version: string | null): Record<string, string> => (version === null ? {} : { ETag: `"${version}"` });
+
 function preconditions(req: IncomingMessage): Preconditions {
   const none = req.headers['if-none-match'];
   if (none !== undefined && none !== '*') throw new ApiError('bad_header', 400, 'If-None-Match accepts only *');
@@ -112,12 +115,12 @@ async function route(tree: Tree, hoard: HoardTools | undefined, req: IncomingMes
     const p = decodePath(pathname.slice('/v1/files/'.length));
     if (method === 'GET') {
       const { bytes, version } = await tree.read(p);
-      return { status: 200, bytes, headers: { ETag: `"${version}"` } };
+      return { status: 200, bytes, headers: versionHeader(version) };
     }
     if (method === 'PUT') {
       const pre = preconditions(req);
       const result = await tree.put(p, await readBody(req, limit), pre);
-      return { status: 200, json: result, headers: result.version === null ? {} : { ETag: `"${result.version}"` } };
+      return { status: 200, json: result, headers: versionHeader(result.version) };
     }
     if (method === 'DELETE') return { status: 200, json: await tree.remove(p, etag(req.headers['if-match'])) };
     throw methodNotAllowed();

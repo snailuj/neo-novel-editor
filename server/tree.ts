@@ -99,13 +99,12 @@ async function walk(root: string, log: Log): Promise<string[]> {
 }
 
 export async function openTree(options: TreeOptions): Promise<Tree> {
-  const { repo, state: stateDir, log } = options;
+  const { repo, state: stateDir, log, syncDir: sync = makeSyncDir(options.log) } = options;
+  const { writeFile: writeBytes = (file: string, bytes: Buffer | string) => writeFileDurable(file, bytes, sync) } = options;
   const libraryName = checkPath(options.library.replace(/\/+$/, ''));
   const libraryDir = path.join(repo, ...libraryName.split('/'));
   const git = createRepoGit(repo);
-  const sync = options.syncDir ?? makeSyncDir(log);
   const readBytes = options.readFile ?? ((file: string) => readFile(file));
-  const writeBytes: WriteDurable = options.writeFile ?? ((file, bytes) => writeFileDurable(file, bytes, sync));
   const onDisk = (p: string) => path.join(libraryDir, ...p.split('/'));
 
   await assertOutsideRepo(stateDir, repo);
