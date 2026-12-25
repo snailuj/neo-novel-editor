@@ -37,6 +37,8 @@ npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoar
 - `--library` names the library folder inside the repository. Leave it out if the folder is called `library`.
 - Leave `--host` and `--port` out. The server then listens on `127.0.0.1`, port `8417`, where only this computer can reach it.
 
+The server hands out that one library folder and nothing else in the repository. Quick note saves into the `inbox` folder inside it, not into an `inbox` beside it.
+
 The other flags are listed in `server/config.ts`.
 
 Leave the window open. The server stops when you close it, and it does not start again by itself after the computer restarts.

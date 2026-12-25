@@ -35,6 +35,7 @@ const HOME_SCREEN = `<title>Neohoard</title>
   <meta name="apple-mobile-web-app-title" content="Neohoard" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />`;
 index = edit(index, '<title>NEO Pocket</title>', HOME_SCREEN);
+index = edit(index, '<h1>NEO</h1>', '<h1>Neohoard</h1>');
 index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />');
 index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="web-shell.js"></script>\n  <script src="pocket-bridge.js"></script>\n  <script src="web-bridge.js"></script>');
 await writeFile(path.join(out, 'index.html'), index);

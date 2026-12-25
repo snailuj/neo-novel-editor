@@ -4,6 +4,9 @@
 :root { --net: 0px; }
 #bookshelf-view, #paper-scroll, #nav-pane, #side-pane { top: var(--net); }
 
+/* a longer name than Pocket's, and no status bar to clear, on screens as narrow as 360px */
+#shelf-header h1 { letter-spacing: 2px; margin-inline-start: 0; }
+
 #web-net, #web-down {
   color: #d6d2c6;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;

@@ -28,6 +28,7 @@ test('the built pages name only files the build made', () => {
     assert.doesNotMatch(html, /<title>[^<]*NEO Pocket/);
   }
   const index = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+  assert.match(index, /<h1>Neohoard<\/h1>/, 'the shelf is headed with the name the app goes by');
   const at = (file: string) => index.indexOf(`src="${file}"`);
   assert.ok(at('web-shell.js') > 0 && at('web-shell.js') < at('pocket-bridge.js'), 'the shell comes before the Pocket bridge');
   assert.ok(at('pocket-bridge.js') < at('web-bridge.js') && at('web-bridge.js') < at('app/core.js'), 'the web bridge comes after it, before the app');
