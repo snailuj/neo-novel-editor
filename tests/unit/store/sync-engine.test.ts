@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
-import type { Remote } from '../../../src/store/sync/remote.ts';
+import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
-import { device, faulty } from './sync-support.ts';
+import { device, faulty, foldCase, ignoresCase, type Device } from './sync-support.ts';
 
 /** What the server holds: every live path and its text. */
 async function serverFiles(client: Awaited<ReturnType<typeof startServer>>['client']): Promise<Record<string, string>> {
@@ -137,17 +137,169 @@ test('a delete here against an edit there brings the edited file back, as a clas
 // Rule: a write the server will never take is recorded once, kept here, and not retried forever.
 test('a refused path is recorded, kept locally and not journalled again', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
-  const a = device(t, client.url);
-  const b = device(t, client.url);
-  await a.write('Wiki/Page.html', 'a');
-  await a.sync.tick();
+  const real = createRemote({ url: client.url, device: 'b' });
+  const b = device(t, client.url, { remote: { ...real, put: async (p, ...rest) => (p === 'wiki/other.html' ? { ok: false, status: 400, code: 'bad_path' } : real.put(p, ...rest)) } });
   await b.write('wiki/other.html', 'b');
   await b.sync.tick();
   assert.equal(b.read('wiki/other.html'), 'b');
-  assert.deepEqual(b.sync.clashes().map((c) => [c.kind, c.path, c.code]), [['refused', 'wiki/other.html', '409 case_clash']]);
+  assert.deepEqual(b.sync.clashes().map((c) => [c.kind, c.path, c.code]), [['refused', 'wiki/other.html', '400 bad_path']]);
   await b.sync.tick();
   assert.equal(b.sync.clashes().length, 1);
   assert.deepEqual(b.sync.pending(), []);
+});
+
+// Rule: a note keeps its name when it is its folder the server refuses: another name for the note would not change the folder's.
+test('a note in a folder the server has in another case is refused once, under its own name, on a disk that tells case apart', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [device(t, client.url), device(t, client.url)];
+  if (ignoresCase(b.root)) { t.skip('this disk ignores case'); return; }
+  await b.sync.tick();
+  await a.write('Wiki/Page.html', '<p>a</p>'); await a.sync.tick();
+  await b.write('wiki/other.html', '<p>b</p>');
+  for (let i = 0; i < 3; i += 1) await b.sync.tick();
+  assert.deepEqual(b.sync.clashes().map((c) => [c.kind, c.path]), [['refused', 'wiki/other.html']]);
+  assert.deepEqual(b.files(), { 'Wiki/Page.html': '<p>a</p>', 'wiki/other.html': '<p>b</p>' });
+});
+
+// Rule: where the disk takes two spellings for one file, they are one file, and it goes by the name the server has for it.
+for (const synced of [true, false]) {
+  test(`another device's note survives in a folder this one spells in another case, on a disk that ignores case, ${synced ? 'after' : 'at'} the first sync`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [device(t, client.url), device(t, client.url)];
+    foldCase(t, b.root);
+    if (synced) await b.sync.tick();
+    const both = async () => { for (let i = 0; i < 3; i += 1) { await b.sync.tick(); await a.sync.tick(); } };
+    await a.write('Wiki/Page.html', '<p>a</p>'); await a.sync.tick();
+    await b.write('wiki/other.html', '<p>b</p>');
+    await both();
+    assert.deepEqual(b.files(), { 'wiki/Page.html': '<p>a</p>', 'wiki/other.html': '<p>b</p>' }, 'one folder on this disk');
+    assert.deepEqual(await serverFiles(client), { 'Wiki/Page.html': '<p>a</p>', 'Wiki/other.html': '<p>b</p>' });
+    assert.deepEqual(a.files(), await serverFiles(client));
+    // it is a file like any other: edits travel both ways, and so does a delete
+    await b.write('wiki/Page.html', '<p>a</p><p>from b</p>');
+    await both();
+    assert.equal(a.read('Wiki/Page.html'), '<p>a</p><p>from b</p>');
+    await a.write('Wiki/Page.html', '<p>a again</p>');
+    await both();
+    assert.equal(b.read('wiki/Page.html'), '<p>a again</p>');
+    await b.remove('wiki/Page.html');
+    await both();
+    assert.deepEqual([await serverFiles(client), a.files(), b.files()], [{ 'Wiki/other.html': '<p>b</p>' }, { 'Wiki/other.html': '<p>b</p>' }, { 'wiki/other.html': '<p>b</p>' }]);
+    // and a new one goes into the folder as the server spells it
+    await b.write('wiki/deeper/new.html', '<p>new</p>');
+    await both();
+    assert.equal(a.read('Wiki/deeper/new.html'), '<p>new</p>');
+    assert.deepEqual([b.sync.clashes(), b.sync.pending()], [[], []]);
+  });
+}
+
+test('two notes whose names differ by case only are both kept on a disk that ignores case', async (t) => {
+  for (const synced of [true, false]) {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [device(t, client.url), device(t, client.url)];
+    foldCase(t, b.root);
+    if (synced) await b.sync.tick();
+    await a.write('lore/New.html', '<p>from a</p>'); await a.sync.tick();
+    await b.write('lore/new.html', '<p>from b</p>');
+    for (let i = 0; i < 4; i += 1) { await b.sync.tick(); await a.sync.tick(); }
+    const there = await serverFiles(client);
+    assert.equal(there['lore/New.html'], '<p>from a</p>');
+    assert.deepEqual(Object.values(there).sort(), ['<p>from a</p>', '<p>from b</p>']);
+    assert.deepEqual(a.files(), there);
+    assert.deepEqual(Object.values(b.files()).sort(), ['<p>from a</p>', '<p>from b</p>']);
+    assert.deepEqual(b.sync.pending(), []);
+  }
+});
+
+test('a note renamed elsewhere by case only stays, on a disk that ignores case, with words typed here meanwhile', async (t) => {
+  for (const typed of [false, true]) {
+    const { client } = await startServer(t, tempHoard(t));
+    const [a, b] = [device(t, client.url), device(t, client.url)];
+    foldCase(t, b.root);
+    await a.write('lore/new.html', '<p>one</p>'); await a.sync.tick(); await b.sync.tick();
+    await a.remove('lore/new.html'); await a.sync.tick();
+    await a.write('lore/New.html', '<p>one</p>'); await a.sync.tick();
+    if (typed) await b.write('lore/new.html', '<p>one</p><p>typed</p>');
+    for (let i = 0; i < 4; i += 1) { await b.sync.tick(); await a.sync.tick(); }
+    const there = await serverFiles(client);
+    assert.equal(there['lore/New.html'], '<p>one</p>');
+    assert.deepEqual(Object.values(there).sort(), typed ? ['<p>one</p>', '<p>one</p><p>typed</p>'] : ['<p>one</p>']);
+    assert.deepEqual(a.files(), there);
+    assert.deepEqual(Object.values(b.files()).sort(), Object.values(there).sort());
+    assert.deepEqual(b.sync.pending(), []);
+  }
+});
+
+// Rule: a note the server keeps refusing gets one new name at most.
+test('a note the server refuses under its second name too is left there', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const real = createRemote({ url: client.url, device: 'a' });
+  const refusing: Remote = { ...real, put: async (p) => ({ ok: false, status: 409, code: 'case_clash', path: p.replace('new', 'NEW') }) };
+  const a = device(t, client.url, { remote: refusing });
+  await a.sync.tick();
+  await a.write('lore/new.html', '<p>words</p>');
+  for (let i = 0; i < 3; i += 1) await a.sync.tick();
+  assert.deepEqual(a.files(), { 'lore/new (2).html': '<p>words</p>' });
+  assert.deepEqual(a.sync.clashes().map((c) => [c.kind, c.path]), [['stale', 'lore/new.html'], ['refused', 'lore/new (2).html']]);
+  assert.deepEqual(a.sync.pending(), []);
+});
+
+// Rule: a file moved here stays on the server under its old name until the server has it under the new one.
+const moveOnDisk = (d: Device, from: string, to: string) => {
+  fs.mkdirSync(path.dirname(path.join(d.root, to)), { recursive: true });
+  fs.renameSync(path.join(d.root, from), path.join(d.root, to));
+};
+for (const why of ['refused for good', 'taken by another device\'s', 'not answered'] as const) {
+  for (const steps of ['moved once', 'moved twice', 'moved and typed on', 'moved, then a crash'] as const) {
+    test(`a note moved by another program to a name that is ${why} stays on the server: ${steps}`, async (t) => {
+      const { client } = await startServer(t, tempHoard(t));
+      const real = createRemote({ url: client.url, device: 'a' });
+      let cut = why === 'not answered';
+      const remote: Remote = { ...real, put: async (p, ...rest) => {
+        if (why !== 'taken by another device\'s' && p === 'lore/there/Y.html' && (cut || why === 'refused for good')) {
+          if (cut) throw new SyncOffline('put: no answer');
+          return { ok: false, status: 400, code: 'bad_path' };
+        }
+        return real.put(p, ...rest);
+      } };
+      const [a, b] = [faulty(t, client.url, { remote }), device(t, client.url)];
+      await a.write('lore/X.html', '<p>words</p>'); await a.sync.tick(); await b.sync.tick(); a.sync.saveIndex();
+      if (why === 'taken by another device\'s') { await b.write('lore/there/Y.html', '<p>theirs</p>'); await b.sync.tick(); }
+      if (steps === 'moved twice') { moveOnDisk(a, 'lore/X.html', 'lore/between.html'); await a.sync.scan(); moveOnDisk(a, 'lore/between.html', 'lore/there/Y.html'); } else moveOnDisk(a, 'lore/X.html', 'lore/there/Y.html');
+      if (steps === 'moved and typed on') fs.writeFileSync(path.join(a.root, 'lore/there/Y.html'), '<p>words</p><p>more</p>');
+      await a.sync.scan();
+      if (steps === 'moved, then a crash') a.crash();
+      for (let i = 0; i < 3; i += 1) {
+        await a.sync.tick(); await b.sync.tick();
+        const there = Object.values(await serverFiles(client));
+        assert.ok(there.some((w) => w.includes('words')), `the words are on the server after ${i + 1} ticks`);
+        assert.ok(Object.values(b.files()).some((w) => w.includes('words')), 'and on the other device');
+      }
+      assert.ok(Object.values(a.files()).some((w) => w.includes('words')), 'and here');
+      if (why === 'not answered') {
+        cut = false;
+        for (let i = 0; i < 2; i += 1) { await a.sync.tick(); await b.sync.tick(); }
+        assert.deepEqual(Object.keys(await serverFiles(client)), ['lore/there/Y.html'], 'the move goes through in the end');
+        assert.deepEqual([a.files(), a.sync.pending()], [b.files(), []]);
+      }
+    });
+  }
+}
+
+test('a note moved after its folder was renamed by case is moved everywhere, on a disk that ignores case', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [device(t, client.url), device(t, client.url)];
+  foldCase(t, a.root);
+  await a.write('lore/places/One.html', '<p>one</p>'); await a.write('lore/places/Two.html', '<p>two</p>'); await a.write('lore/Three.html', '<p>three</p>');
+  await a.sync.tick(); await b.sync.tick();
+  moveOnDisk(a, 'lore/places', 'lore/Places');
+  await a.sync.tick();
+  moveOnDisk(a, 'lore/Places/One.html', 'lore/Places/Uno.html');
+  moveOnDisk(a, 'lore/Three.html', 'lore/Places/Three.html');
+  for (let i = 0; i < 2; i += 1) { await a.sync.tick(); await b.sync.tick(); }
+  const want = { 'lore/places/Uno.html': '<p>one</p>', 'lore/places/Two.html': '<p>two</p>', 'lore/places/Three.html': '<p>three</p>' };
+  assert.deepEqual([await serverFiles(client), b.files()], [want, want]);
+  assert.deepEqual([a.sync.clashes(), a.sync.pending()], [[], []]);
 });
 
 // Rule: files written into the copy behind the store's back still travel.
@@ -160,6 +312,51 @@ test('a file written outside the store is found by the next tick and sent', asyn
   fs.writeFileSync(path.join(a.root, 'Backups', 'x.zip'), 'zip');
   await a.sync.tick();
   assert.deepEqual(await serverFiles(client), { '.neo/marks/m.json': '{}' });
+});
+
+// Rule: an edit is sent even if the disk's clock did not move on since the sync last looked at the file.
+test('an edit of the same length, saved in place in the same tick of the disk\'s clock, is still sent', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const a = device(t, client.url);
+  const file = path.join(a.root, 'c.html');
+  await a.write('c.html', '<p>three L</p>');
+  await a.sync.tick();
+  const stat = fs.statSync;
+  const at = BigInt(Date.now()) * 1_000_000n;
+  t.mock.method(fs, 'statSync', (p: fs.PathLike, o?: fs.StatSyncOptions) => {
+    const st = stat(p, o);
+    return p === file && st ? Object.assign(st, { mtimeNs: at, ctimeNs: at }) : st;
+  });
+  const look = () => { const { size, ino, mtimeNs, ctimeNs } = fs.statSync(file, { bigint: true }); return [size, ino, mtimeNs, ctimeNs]; };
+  await a.sync.tick();
+  const before = look();
+  fs.writeFileSync(file, '<p>three M</p>');
+  assert.deepEqual(look(), before);
+  await a.sync.tick();
+  assert.deepEqual(await serverFiles(client), { 'c.html': '<p>three M</p>' });
+});
+
+// Rule: a file whose times did not change is not taken for an edit because it cannot be read for a moment.
+test('a file just written here, then locked for a moment, is not taken for an edit when the server has a newer one', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const [a, b] = [device(t, client.url), device(t, client.url)];
+  await a.write('c.html', 'one');
+  await a.sync.tick();
+  await b.sync.tick();
+  await b.write('c.html', 'two');
+  await b.sync.tick();
+  const file = path.join(a.root, 'c.html');
+  const read = fs.readFileSync;
+  let locked = 0;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === file) { locked += 1; throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); }
+    return read(...args);
+  });
+  await a.sync.tick();
+  t.mock.restoreAll();
+  assert.ok(locked > 0);
+  assert.equal(a.read('c.html'), 'two');
+  assert.deepEqual([a.sync.pending(), a.sync.clashes()], [[], []]);
 });
 
 // Rule: losing the index (a crash before it was saved) costs nothing: no clash, same files.
@@ -355,10 +552,7 @@ test('a 4xx that is not a permanent refusal keeps the edit pending and its words
 
 test('a permanent refusal keeps a copy of the local bytes in the clash folder', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
-  const a = device(t, client.url);
-  const b = device(t, client.url);
-  await a.write('Wiki/Page.html', 'a');
-  await a.sync.tick();
+  const b = device(t, client.url, { remote: { ...createRemote({ url: client.url, device: 'b' }), put: async () => ({ ok: false, status: 400, code: 'bad_path' }) } });
   await b.write('wiki/other.html', 'words of b');
   await b.sync.tick();
   const [clash] = b.sync.clashes();
@@ -759,7 +953,8 @@ test('words of another device survive a server copy that could not be put here, 
     await a.write(p, '<p>one mine</p>'); a.sync.saveIndex();
     const rename = fs.renameSync;
     let hit = false;
-    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => { if (to === path.join(a.root, p) && !hit) { hit = true; throw Object.assign(new Error('EPERM: in use'), { code: 'EPERM' }); } return rename(from, to); });
+    // in use for the whole push: on Windows the swap is tried again
+    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => { if (to === path.join(a.root, p)) { hit = true; throw Object.assign(new Error('EPERM: in use'), { code: 'EPERM' }); } return rename(from, to); });
     await a.sync.push();
     t.mock.restoreAll();
     assert.ok(hit, 'the server copy was refused by the disk');

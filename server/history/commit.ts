@@ -98,7 +98,8 @@ export function booksWithOwnRepo(library: string): string[] {
     .sort();
 }
 
-function identityEnv(who: Who, options: CommitOptions): Record<string, string> {
+/** Makes git commit as `id`; null leaves it to the clone's config. */
+export function identityEnv(who: Who, options: Partial<Pick<CommitOptions, 'author' | 'librarian'>>): Record<string, string> {
   const id = who === 'librarian' ? options.librarian : options.author;
   if (!id) return {};
   return {
