@@ -1,10 +1,11 @@
 // The list mode (--folders): the server serves the clone's top, but only the names listed.
 // Everything else there (_meta/, .github/, a stray file) is never read, written or committed.
-import { lstatSync } from 'node:fs';
+import { lstatSync, type Dirent } from 'node:fs';
 import { lstat, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { checkPath } from './paths.ts';
+import type { Log } from './log.ts';
+import { checkPath, foldKey } from './paths.ts';
 import type { Disk, Tree } from './tree.ts';
 
 export interface Folders {
@@ -12,6 +13,8 @@ export interface Folders {
   serves(p: string): boolean;
   /** What is served, as /v1/state says it: sorted, folders ending in `/`. */
   names(): string[];
+  /** Of `names`, those the list was given, without the app's own. */
+  listed(): string[];
 }
 
 // The app's own names are served whatever the list says: in code, so no list can lose a book.
@@ -24,6 +27,7 @@ export function listFolders(entries: readonly string[]): Folders {
   const files = new Set([...entries.filter((e) => e.includes('.')), ...OWN_FILES]);
   const folders = new Set([...entries.filter((e) => !e.includes('.')), ...OWN_FOLDERS]);
   const names = [...files, ...[...folders].map((f) => `${f}/`), `${BOOK}*/`].sort();
+  const given = entries.map((e) => (e.includes('.') ? e : `${e}/`)).sort();
   return {
     serves(p) {
       const slash = p.indexOf('/');
@@ -32,7 +36,42 @@ export function listFolders(entries: readonly string[]): Folders {
       return (folders.has(top) || top.startsWith(BOOK)) && p.length > slash + 1;
     },
     names: () => [...names],
+    listed: () => [...given],
   };
+}
+
+const bare = (name: string) => name.replace(/\/$/, '');
+
+/** The served name (one of `names`) that a disk which folds case takes `entry` for, though it is spelt differently. */
+function mistakenFor(entry: Dirent, names: readonly string[]): string | undefined {
+  const key = foldKey(entry.name);
+  return names.map(bare).find((name) => (name === `${BOOK}*`
+    // a file is never taken for a book, which is a folder
+    ? key.startsWith(BOOK) && !entry.name.startsWith(BOOK) && !entry.isFile()
+    : key === foldKey(name) && entry.name !== name));
+}
+
+/**
+ * Compares the list with the clone's top, before anything is read or written through it.
+ * Throws when an entry differs from a served name only as some disks do not see: there, the
+ * tree does not know the entry, so a device's write of a new file would replace it. On every
+ * platform, since a clone moves between them. A listed name that is missing or is of the
+ * other kind is only logged: a folder can come later.
+ */
+export async function checkTop(root: string, folders: Folders, log: Log): Promise<void> {
+  const top = await readdir(root, { withFileTypes: true });
+  const clashes = top.flatMap((entry) => {
+    const name = mistakenFor(entry, folders.names());
+    if (name === undefined) return [];
+    const how = entry.name.normalize('NFC') === name ? 'the same letters stored as other characters' : 'the same but for case';
+    return [`the clone's top holds ${JSON.stringify(entry.name)} and the server serves ${JSON.stringify(name)}, ${how}`];
+  });
+  if (clashes.length) throw new Error(`${clashes.join('; ')}. On some disks a device's write would replace what the clone holds. Rename it in the clone, or give --folders the name exactly as the clone spells it, then start the server again`);
+  for (const name of folders.listed()) {
+    const entry = top.find((e) => e.name === bare(name));
+    if (!entry) log('warn', 'folders.missing', { name: bare(name) });
+    else if (name.endsWith('/') ? entry.isFile() : entry.isDirectory()) log('warn', 'folders.wrong_kind', { name: bare(name), listedAs: name.endsWith('/') ? 'folder' : 'file' });
+  }
 }
 
 /**

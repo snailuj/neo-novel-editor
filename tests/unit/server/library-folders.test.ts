@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
 import { createServer } from '../../../server/http.ts';
 import { commits, git, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
-import { refused, type Hoard } from './hoard.ts';
+import { refused, tempHoard, type Hoard } from './hoard.ts';
 import { clientFor } from './support.ts';
 import { LIST, UNSERVED, vault, write } from './vault.ts';
 
@@ -107,4 +107,47 @@ test('a list is refused over a repo folder that is not the top of its clone, sin
   const below = { ...h, repo: path.join(h.repo, 'lore') };
   await assert.rejects(openWithHistory(t, below, { folders: folders() }), /--folders needs --repo to be the top of its clone/);
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: h.repo, encoding: 'utf8' }), '');
+});
+
+test('a list does not open over a clone whose top holds a served name in another spelling, whichever name it is, and says both', async (t) => {
+  // [what the clone holds, the served name it would be taken for, the list]
+  const cases: [string, string, string[]?][] = [
+    ['lore/b.html', 'Lore', ['Lore', 'inbox']], ['index.html', 'INDEX.html'], ['LORE/x.html', 'lore'],
+    ['unsaved/mine.html', 'Unsaved'], ['conflicts/x.html', 'Conflicts'], ['Library.json', 'library.json'], ['.NEO/x.json', '.neo'],
+    ['Book-1/book.json', 'book-*'], ['cafe\u0301/x.html', 'caf\u00e9', ['caf\u00e9']],
+  ];
+  for (const [held, served, list] of cases) {
+    const h = tempHoard(t, '');
+    write(h.repo, held, 'mine');
+    seedAll(h.repo);
+    const error = await openWithHistory(t, h, { folders: listFolders(list ?? LIST) }).then(() => null, (e: Error) => e);
+    const top = held.split('/')[0]!;
+    assert.ok(error, held);
+    assert.ok(error.message.includes(JSON.stringify(top)) && error.message.includes(JSON.stringify(served)), `${held}: ${error.message}`);
+    assert.match(error.message, /rename it/i, held);
+    assert.equal(readFileSync(path.join(h.repo, held), 'utf8'), 'mine');
+  }
+});
+
+test('a list opens when the clone spells every served name as it is served, with near names and a file no book could be beside them', async (t) => {
+  const h = vault(t);
+  for (const near of ['Lores/x.html', 'book.html', 'Book-list.md', 'Unsaved/note.html']) write(h.repo, near, 'near');
+  seedAll(h.repo);
+  const { tree } = await openWithHistory(t, h, { folders: folders() });
+  assert.ok(tree.version('Unsaved/note.html'));
+  assert.ok(tree.version('book-1/book.json'));
+});
+
+test('a list opens with a warning for each name it was given that is missing or is of the other kind, and for no name of the app\'s own', async (t) => {
+  const h = tempHoard(t, '');
+  write(h.repo, 'inbox/a.html', 'a');
+  write(h.repo, 'INDEX.html', 'i');
+  write(h.repo, 'NOTES.html/inner.html', 'a folder');
+  write(h.repo, 'sources', 'a file');
+  seedAll(h.repo);
+  const { lines } = await openWithHistory(t, h, { folders: listFolders(['inbox', 'INDEX.html', 'NOTES.html', 'sources', 'typo', 'typo.html']) });
+  const warned = lines.filter((l) => l.level === 'warn' && l.msg.startsWith('folders.'));
+  assert.deepEqual(warned.map((l) => [l.msg, l.name]), [
+    ['folders.wrong_kind', 'NOTES.html'], ['folders.wrong_kind', 'sources'], ['folders.missing', 'typo.html'], ['folders.missing', 'typo'],
+  ]);
 });

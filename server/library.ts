@@ -2,7 +2,7 @@
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
 import { ApiError } from './errors.ts';
-import { noLinks, serveOnly, type Folders } from './folders.ts';
+import { checkTop, noLinks, serveOnly, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { openHistory, type History } from './history.ts';
@@ -42,6 +42,8 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
   });
+  // after the history opens, since that puts back what a pull cut short had changed
+  if (folders) await checkTop(options.repo, folders, log);
   // A stopped operation may have put conflict markers in the library, and ending it puts
   // files back over any write. The clone's own state is looked at each time, since the sync
   // sees a rebase only at its next cycle; the sync's status holds on after the rebase, until
