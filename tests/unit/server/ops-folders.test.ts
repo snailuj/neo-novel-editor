@@ -9,7 +9,7 @@ import { listFolders } from '../../../server/folders.ts';
 import { openHoardTools } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
-import { openOps } from '../../../server/ops.ts';
+import { openOps, type OpsOptions } from '../../../server/ops.ts';
 import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { commits, git, LIBRARIAN } from './history-support.ts';
@@ -19,7 +19,7 @@ import { clientFor } from './support.ts';
 import { LIST, vault, write } from './vault.ts';
 
 /** `extra` is run on the clone before it is committed and the server opens it. */
-async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) => void = () => {}, oldVault?: string) {
+async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) => void = () => {}, options: Partial<OpsOptions> = {}) {
   const h = vault(t);
   write(h.repo, 'writing/Field Notes.md', '# Field Notes\n');
   write(h.repo, '_deprecated/Gone.md', '# Gone\n');
@@ -35,7 +35,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const { log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
-  const ops = await openOps(library, { log, state: h.state, oldVault });
+  const ops = await openOps(library, { log, state: h.state, ...options });
   const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, uv: { command: process.execPath } });
   const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -344,7 +344,7 @@ test('Import List leaves out, with why, a page bound for an unlisted tree, and b
   const oldVault = tempDir(t, 'neo-old-vault-');
   write(oldVault, 'Kept.md', '# Kept\n');
   write(oldVault, 'Wharf.md', '# Wharf\n');
-  const { h, op } = await served(t, pagesAround, oldVault);
+  const { h, op } = await served(t, pagesAround, { oldVault });
   const list = { name: 'part.txt', text: ['Kept.md', 'to: wiki', 'Wharf.md'].join('\n') };
   const preview = await op('wiki.import', { list, from: 'old-vault' });
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
@@ -370,4 +370,18 @@ test('a ripple run leaves a waiting job of an unlisted page as it is, and packet
   assert.equal(run.status, 200, JSON.stringify(run.json));
   const states = new Map(onDisk(h.repo, '.neo/ripple/rulings.jsonl').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'job').map((r) => [r.source.page, r.state]));
   assert.deepEqual([states.get(UNLISTED), states.get(LISTED)], ['open', 'packeted']);
+});
+
+test('ripple.embed gives the meaning model no unlisted page, and the listed ones', async (t) => {
+  const seen: string[] = [];
+  const load = async () => async (texts: string[]) => { seen.push(...texts); return texts.map((text) => [text.length, 1]); };
+  const { client, op } = await served(t, pagesAround, { embed: { device: 'cpu', cache: '', load } });
+  const asked = await op('ripple.ask', { page: 'lore/Ref.html' });
+  assert.equal(asked.status, 200, JSON.stringify(asked.json));
+  const embedded = await op('ripple.embed', {});
+  assert.equal(embedded.status, 200, JSON.stringify(embedded.json));
+  assert.equal(seen.some((text) => text.includes('tide is slow')), true, String(seen));
+  assert.equal(seen.some((text) => text.includes('Zebrawood')), false, String(seen));
+  const packet = (await client.get(asked.json.result.packet)).body.toString('utf8');
+  assert.equal(/Zebrawood|wiki\/Wharf/.test(packet), false, packet);
 });

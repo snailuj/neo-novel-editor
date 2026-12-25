@@ -208,7 +208,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     }
     loadedModel = embed;
     const loadMs = Math.round(performance.now() - t0);
-    const done = await topUp(dir, embed, say, { writer, shown, steady });
+    const done = await topUp(dir, embed, say, { writer, shown, steady, serves });
     const ms = Math.round(performance.now() - t0);
     const timing = { device: embedding.device, waiting: done.waiting, written: done.written, loadMs, ms, msPerPacket: done.waiting ? Math.round((ms - loadMs) / done.waiting) : null };
     log('info', 'ripple.embed.timing', timing);
