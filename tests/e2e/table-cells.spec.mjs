@@ -1,0 +1,223 @@
+import { test, expect } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { LINES, pageBeside, pageFile, paneSettled } from '../support/pane-page.mjs';
+
+// Typing in the cells of a table in an HTML note (src/note-editor/cells.ts), with a real
+// pointer, real keys and a real input method. Rules: only the words of the cell typed into
+// change in the file; the caret goes where the pointer or the key says; one undo history
+// runs through the cells and the text; a word being composed is never disturbed; a table
+// the librarian fills in keeps its page names and its markers.
+
+const NOTE = 'lore/Bell signals.html';
+const BELL = `<!doctype html>
+<meta charset="utf-8">
+<title>Bell signals</title>
+<body>
+<p>Above.</p>
+<table>
+<thead>
+<tr><th>Day</th><th>High</th><th>Low</th></tr>
+</thead>
+<tbody>
+<tr><td>Monday</td><td>05:10</td>  <td class=x >11:20</td></tr>
+<tr><td>Tuesday</td><td>05:58, and the <b>bell</b> rings from the north wall when the chain is up for the night, three strokes and then one</td><td></td></tr>
+<tr><td>Wednesday</td><td>06:47<td>12:58
+</table>
+<p>Below.</p>
+</body>
+`;
+const FILLED = `<!doctype html>
+<meta charset="utf-8">
+<title>Tide pieces</title>
+<body>
+<p>Above.</p>
+<!-- hoard-table
+where:
+  project: tide
+columns: [page, stage]
+-->
+<table>
+<thead>
+<tr><th>Page</th><th>Stage</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="../lore/Bell%20signals.html">Bell signals</a></td><td>baby</td></tr>
+</tbody>
+</table>
+<!-- /hoard-table 0123abcd -->
+<p>Below.</p>
+</body>
+`;
+const HUB = 'projects/Tide pieces.html';
+const EDITOR = '.hoard-note-editor';
+
+async function withNote(id, run) {
+  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { [NOTE]: BELL, [HUB]: FILLED } });
+  const { fixture, page, library } = beside;
+  try {
+    await page.evaluate((note) => window.hoard.wiki.pane.open(note), id);
+    await expect(page.locator(LINES).first()).toHaveText('Above.');
+    await page.getByRole('button', { name: 'Edit this note' }).click();
+    await expect(page.locator(`${EDITOR} .cm-content`).first()).toBeFocused();
+    await run({ page, file: () => pageFile(library, id), elsewhere: (text) => writeFile(path.join(library, ...id.split('/')), text) });
+  } finally {
+    await fixture.close();
+  }
+}
+
+const cell = (page, row, col) => page.locator(`${EDITOR} .hne-table tr`).nth(row).locator('th, td').nth(col);
+/** The cell with the keyboard, as [row, column], and the letters before the caret there. */
+const where = (page) => page.evaluate(() => {
+  const td = document.activeElement.closest('td, th');
+  if (!td) return document.activeElement.className.includes('cm-content') ? 'the text' : 'elsewhere';
+  const at = getSelection();
+  const before = document.createRange();
+  before.setStart(td, 0);
+  if (td.contains(at.focusNode)) before.setEnd(at.focusNode, at.focusOffset);
+  return [td.parentElement.rowIndex, td.cellIndex, before.toString()];
+});
+/** Clicks just before the first letter of some words, wherever the line wraps. */
+async function clickBefore(page, words) {
+  await paneSettled(page);
+  await page.locator(`${EDITOR} td`, { hasText: words }).scrollIntoViewIfNeeded();
+  const at = await page.evaluate((words) => {
+    const walker = document.createTreeWalker(document.querySelector('.hoard-note-editor'), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const i = node.textContent.indexOf(words);
+      if (i < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const box = range.getBoundingClientRect();
+      return { x: box.left + 1, y: box.top + box.height / 2 };
+    }
+    return null;
+  }, words);
+  await page.mouse.click(at.x, at.y);
+}
+
+test('a click and the keys put the caret where they say, and only the words typed change', async () => {
+  await withNote(NOTE, async ({ page, file }) => {
+    await expect(page.locator(`${EDITOR} .hne-table`)).toHaveCount(1);
+    await clickBefore(page, 'chain is up');
+    const before = '05:58, and the bell rings from the north wall when the ';
+    expect(await where(page)).toEqual([2, 1, before]);
+    // up and down stay in the cell until its first and last lines on screen
+    const lines = await page.evaluate(() => {
+      const box = document.activeElement.getBoundingClientRect();
+      return Math.round(box.height / parseFloat(getComputedStyle(document.activeElement).lineHeight));
+    });
+    expect(lines).toBeGreaterThan(1);
+    const seen = [];
+    for (let i = 0; i < lines && (await where(page))[0] === 2; i++) {
+      seen.push((await where(page))[2].length);
+      await page.keyboard.press('ArrowUp');
+    }
+    expect(seen.length).toBeGreaterThan(1);
+    expect((await where(page)).slice(0, 2)).toEqual([1, 1]);
+    await page.keyboard.press('ArrowDown');
+    expect((await where(page)).slice(0, 2)).toEqual([2, 1]);
+
+    await cell(page, 1, 2).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' & <late>');
+    await page.keyboard.press('Tab');
+    expect((await where(page)).slice(0, 2)).toEqual([2, 0]);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    expect((await where(page)).slice(0, 2)).toEqual([2, 2]);
+    await page.keyboard.type('noon');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('or so');
+    const after = BELL.replace('11:20', '11:20 &amp; &lt;late>').replace('<td></td>', '<td>noon<br>or so</td>');
+    await expect.poll(file).toBe(after);
+
+    // out by Esc, back in by the arrows, and one history through all of it
+    await page.keyboard.press('Escape');
+    expect(await where(page)).toBe('the text');
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Far ');
+    await expect.poll(file).toBe(after.replace('Below.', 'Far Below.'));
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowUp');
+    expect((await where(page))[0]).toBe(3);
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Control+z');
+    await expect.poll(file).toBe(BELL);
+    expect((await where(page)).slice(0, 2)).toEqual([1, 2]);
+    await page.keyboard.press('Control+y');
+    expect((await where(page))).toEqual([1, 2, '11:20 & <late>']);
+    await page.keyboard.press('Control+z');
+
+    // Esc once for the cell and once for the note
+    await expect.poll(file).toBe(BELL);
+    await page.keyboard.press('Escape');
+    expect(await where(page)).toBe('the text');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeFocused();
+    expect(file()).toBe(BELL);
+  });
+});
+
+test('a word being composed in a cell is left alone, also while the file changes round it', async () => {
+  await withNote(NOTE, async ({ page, file, elsewhere }) => {
+    await cell(page, 1, 1).click();
+    await page.keyboard.press('End');
+    const line = await page.evaluateHandle(() => document.activeElement.querySelector('.cm-line'));
+    const ime = await page.context().newCDPSession(page);
+    const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    for (const text of ['し', 'しお', '潮']) await compose(text);
+    expect(await where(page)).toEqual([1, 1, '05:10潮']);
+    // another hand puts a row in above
+    const theirs = BELL.replace('<tr><td>Monday', '<tr><td>Sunday</td><td>04:20</td><td>10:31</td></tr>\n<tr><td>Monday');
+    await elsewhere(theirs);
+    await expect(cell(page, 1, 0)).toHaveText('Sunday');
+    expect(await where(page)).toEqual([2, 1, '05:10潮']);
+    expect(await line.evaluate((el) => el.isConnected && el.contains(getSelection().focusNode))).toBe(true);
+    await compose('潮が');
+    await ime.send('Input.insertText', { text: '潮が' });
+    await page.keyboard.type('.');
+    await expect.poll(file).toBe(theirs.replace('05:10', '05:10潮が.'));
+    expect(await where(page)).toEqual([2, 1, '05:10潮が.']);
+    // the word is undone as one, and what the other hand did stays
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(file).toBe(theirs);
+    expect(await where(page)).toEqual([2, 1, '05:10']);
+    // a composition given up leaves nothing
+    await page.keyboard.press('Tab');
+    await compose('x');
+    expect(await where(page)).toEqual([2, 2, '11:20x']);
+    await compose('');
+    expect(await where(page)).toEqual([2, 2, '11:20']);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('!');
+    await expect.poll(file).toBe(theirs.replace('Tuesday', 'Tuesday!'));
+  });
+});
+
+test('in a table the librarian fills in, a value is typed over and a page name is not', async () => {
+  await withNote(HUB, async ({ page, file }) => {
+    const says = page.locator('.hne-table-say');
+    await cell(page, 1, 1).dblclick();
+    await page.keyboard.type('child');
+    await expect.poll(file).toBe(FILLED.replace('baby', 'child'));
+    await page.keyboard.press('Shift+Tab');
+    expect((await where(page)).slice(0, 2)).toEqual([1, 0]);
+    await expect(says).toHaveText('This name comes from another note. Rename that note to change it.');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Tab');
+    await expect(says).toHaveText('');
+    await expect(cell(page, 1, 0)).toHaveText('Bell signals');
+    expect(file()).toBe(FILLED.replace('baby', 'child'));
+
+    // the whole table as HTML, from the dots under it, and back
+    await page.getByRole('button', { name: 'More for this table' }).click();
+    await page.getByRole('button', { name: 'Edit HTML' }).click();
+    await expect(page.locator(`${EDITOR} .hne-source-block`).first()).toHaveText('<table>');
+    await page.keyboard.press('Control+End');
+    await expect(page.locator(`${EDITOR} .hne-table`)).toHaveCount(1);
+    expect(file()).toBe(FILLED.replace('baby', 'child'));
+  });
+});

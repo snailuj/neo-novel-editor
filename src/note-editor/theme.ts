@@ -10,6 +10,14 @@ const codeBg = "var(--hne-code-bg, #f6f8fa)";
 const border = "var(--hne-border, #d0d7de)";
 const mono = "var(--hne-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
 
+/** How code and small letters look, in the text and in a cell at rest alike. */
+const looks = {
+  code: { fontFamily: mono, fontSize: "0.9em", backgroundColor: codeBg, borderRadius: "3px", padding: "0.1em 0.25em" },
+  sub: { verticalAlign: "sub", fontSize: "0.8em" },
+  sup: { verticalAlign: "super", fontSize: "0.8em" },
+  small: { fontSize: "0.85em" },
+};
+
 /** A table and the cell being typed in: rules between the rows, a ring around the cell, and room under it for its buttons. */
 const table = {
   // the text around it breaks long words anywhere, which would squeeze a column to a letter
@@ -23,13 +31,18 @@ const table = {
   ".hne-table td": { borderBlockStart: `1px solid ${border}` },
   ".hne-table th": { fontWeight: "inherit" },
   ".hne-table thead th": { fontSize: "0.85em", fontWeight: "400", color: muted, padding: "6px 10px" },
+  ".hne-table code, .hne-table kbd, .hne-table samp": looks.code,
+  ".hne-table sub": looks.sub,
+  ".hne-table sup": looks.sup,
+  ".hne-table small": looks.small,
   ".hne-table caption": { color: muted, fontSize: "0.9em" },
   ".hne-table .hne-cell-locked": { cursor: "default" },
   ".hne-table:focus-within .hne-cell-on": { boxShadow: `inset 0 0 0 2px ${accent}`, borderRadius: "3px" },
   // only read: a thinner, broken line, and no caret
   ".hne-table:focus-within .hne-cell-read": { outline: `1px dashed ${muted}`, outlineOffset: "-2px" },
   "&.hne-cell .cm-scroller": { overflow: "visible", lineHeight: "inherit" },
-  "&.hne-cell .cm-content": { padding: "0", overflowWrap: "break-word", wordBreak: "normal" },
+  // `pre-wrap` breaks lines where the resting cell does, so words stay put when it is clicked
+  "&.hne-cell .cm-content": { padding: "0", whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: "normal" },
   "&.hne-cell .cm-line": { padding: "0" },
   ".hne-cell-read .cm-cursorLayer": { display: "none" },
   "&.hne-in-cell > .cm-scroller > .cm-selectionLayer": { display: "none" },
@@ -90,10 +103,10 @@ export const theme = EditorView.baseTheme({
   ".hne-em": { fontStyle: "italic" },
   ".hne-strike": { textDecoration: "line-through" },
   ".hne-underline": { textDecoration: "underline" },
-  ".hne-code": { fontFamily: mono, fontSize: "0.9em", backgroundColor: codeBg, borderRadius: "3px", padding: "0.1em 0.25em" },
-  ".hne-sub": { verticalAlign: "sub", fontSize: "0.8em" },
-  ".hne-sup": { verticalAlign: "super", fontSize: "0.8em" },
-  ".hne-small": { fontSize: "0.85em" },
+  ".hne-code": looks.code,
+  ".hne-sub": looks.sub,
+  ".hne-sup": looks.sup,
+  ".hne-small": looks.small,
   ".hne-link": { color: accent, textDecoration: "underline", cursor: "pointer" },
   ".hne-link-missing": { opacity: "0.6", textDecorationStyle: "dashed" },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },
