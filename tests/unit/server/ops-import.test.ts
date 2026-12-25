@@ -316,11 +316,16 @@ async function survivesEveryStop(t: Parameters<typeof tempHoard>[0], prepare: (s
   assert.deepEqual(wrong, [], 'every stopping point leaves the library as one clean import does');
 }
 
-test('Import-Survives-A-Stuck-Rebase: a first import refused part way finishes on a second run, with nothing doubled', async (t) => {
+// Each of these runs the import twice for every write it makes, so its time goes on starting git,
+// which Windows does slowly: the first runs past the run's usual 120 s there. Reusing one readied
+// library would not help it, as readying is about an eighth of its time.
+const EVERY_STOP = { timeout: 300_000 };
+
+test('Import-Survives-A-Stuck-Rebase: a first import refused part way finishes on a second run, with nothing doubled', EVERY_STOP, async (t) => {
   await survivesEveryStop(t, async () => {}, 7);
 });
 
-test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a second run, with nothing doubled', async (t) => {
+test('Import-Survives-A-Stuck-Rebase: an update refused part way finishes on a second run, with nothing doubled', EVERY_STOP, async (t) => {
   await survivesEveryStop(t, async (s) => {
     assert.equal((await importAll(s)).status, 200);
     assert.equal((await s.op('ripple.run', {})).status, 200);
