@@ -144,7 +144,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     fs.mkdirSync(dir, { recursive: true });
     // a library that keeps its history commits every file git is not told to leave out
     const ignore = path.join(dir, '.gitignore');
-    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+    // one that can only be read has nothing to commit, and still opens
+    try { if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n'); } catch (err) { log('sync folder', `could not write ${ignore}: ${(err as Error).message}`); }
     state = { format: 1, epoch: null, seq: 0, files: {} };
     try {
       const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as SyncState;
