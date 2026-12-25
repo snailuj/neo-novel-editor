@@ -22,7 +22,7 @@ import { linkOn } from './links.ts';
 import { blockIds, citationsIn } from './citations.ts';
 import { LIBRARY_LAYOUT, PAGE_PATH } from './layout.ts';
 
-export type GateRule = 'Sidecar-Fits-Its-Schema' | 'Frontmatter-Fits-The-Scheme' | 'Block-Ids-Citable' | 'Citations-Resolve';
+export type GateRule = 'Sidecar-Fits-Its-Schema' | 'Frontmatter-Fits-The-Scheme' | 'Block-Ids-Citable' | 'Citations-Resolve' | 'Hoard-Check-Passes';
 
 export interface Finding {
   /** The file, relative to the library, with forward slashes. */
@@ -252,10 +252,13 @@ export function describeFindings(findings: readonly Finding[], held: readonly st
 export class GateRefused extends Error {
   override name = 'GateRefused';
   readonly findings: Finding[];
+  /** Nothing was found: hoard's check could not run, so the same edit may pass later. */
+  readonly unrun: boolean;
 
-  constructor(findings: Finding[]) {
+  constructor(findings: Finding[], unrun = false) {
     super(`the gate refused the librarian's edit: ${findings.map((f) => `${f.path}: ${f.message}`).join('; ')}`);
     this.findings = findings;
+    this.unrun = unrun;
   }
 }
 
@@ -278,14 +281,31 @@ export class Gate {
   readonly #o: GateOptions;
   readonly #findings = new Map<string, Finding[]>();
   readonly #held = new Set<string>();
+  #waiting: ReadonlySet<string> = new Set();
 
   constructor(options: GateOptions) {
     this.#o = options;
   }
 
-  /** Files a refused librarian edit left, which the writer's commits leave out. */
+  /** Files a refused librarian edit left, and those that wait for the check; the writer's commits leave them out. */
   held(): string[] {
-    return [...this.#held].sort();
+    return [...new Set([...this.#held, ...this.#waiting])].sort();
+  }
+
+  /** Those of a refused edit alone. */
+  refused(): string[] {
+    return [...this.#held];
+  }
+
+  /** Pages with words of the librarian's that hoard's check has yet to judge. Only the next try frees one, never a save: the words are still in it. */
+  waiting(): ReadonlySet<string> {
+    return this.#waiting;
+  }
+
+  setWaiting(pages: ReadonlySet<string>): void {
+    const fresh = [...pages].filter((p) => !this.#waiting.has(p));
+    if (fresh.length) this.#o.log('warn', 'git.gate: words of the librarian\'s wait for hoard\'s check, so their pages wait too', { pages: fresh });
+    this.#waiting = pages;
   }
 
   /** Every finding still standing, by file. */
@@ -304,29 +324,39 @@ export class Gate {
     if (freed.length) this.#o.log('info', 'git.gate: a refused edit was put back, so its files are no longer held', { paths: freed });
   }
 
-  /**
-   * Judges the staged files (deleted ones and links are skipped). A librarian edit with a finding
-   * throws GateRefused and holds its files; any other commit logs what is new and goes on.
-   */
-  judge(staged: readonly string[], blocking: boolean): void {
+  /** What the gate finds in `files`, whose text may be other than the library's. */
+  check(files: readonly StagedFile[], blocking = true): Finding[] {
     const library = this.#o.library();
     const start = performance.now();
-    const files: StagedFile[] = [];
-    for (const rel of staged) {
-      const text = readOrNull(library, rel);
-      if (text !== null) files.push({ path: rel, text });
-    }
     const found = checkFiles(files, {
       schemeText: () => readOrNull(library, SCHEME_FILE),
       pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)).filter((p) => this.#o.serves?.(p.id) !== false),
       pageHtml: (id) => readOrNull(library, id),
     });
     this.#o.log('debug', 'git.gate', { files: files.length, findings: found.length, blocking, ms: Math.round(performance.now() - start) });
-    if (blocking && found.length) {
-      for (const rel of staged) this.#held.add(rel);
-      this.#o.log('warn', 'git.gate: a librarian edit was refused; its words stay on disk, out of history until fixed', { findings: found });
-      throw new GateRefused(found);
+    return found;
+  }
+
+  /** Refuses a librarian commit: its files are held, and GateRefused is thrown. */
+  refuse(staged: readonly string[], found: Finding[], unrun = false): never {
+    for (const rel of staged) this.#held.add(rel);
+    this.#o.log('warn', 'git.gate: a librarian edit was refused; its words stay on disk, out of history until fixed', { findings: found });
+    throw new GateRefused(found, unrun);
+  }
+
+  /**
+   * Judges the staged files (deleted ones and links are skipped). A librarian edit with a finding
+   * throws GateRefused and holds its files; any other commit logs what is new and goes on.
+   */
+  judge(staged: readonly string[], blocking: boolean): void {
+    const library = this.#o.library();
+    const files: StagedFile[] = [];
+    for (const rel of staged) {
+      const text = readOrNull(library, rel);
+      if (text !== null) files.push({ path: rel, text });
     }
+    const found = this.check(files, blocking);
+    if (blocking && found.length) this.refuse(staged, found);
     for (const rel of staged) this.#held.delete(rel);
     const byFile = Map.groupBy(found, (f) => f.path);
     for (const rel of staged) {

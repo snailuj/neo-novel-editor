@@ -34,7 +34,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...options });
   const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, uv: { command: process.execPath } });
   const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });

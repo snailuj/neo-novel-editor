@@ -78,7 +78,7 @@ test('a commit goes through when a listed folder is empty, holds only ignored fi
   write(top, 'book-own/book.json', '{}');
   execFileSync('git', ['init', '-q', path.join(top, 'book-own')]);
   write(top, 'inbox/a.html', 'a');
-  const gate = { held: () => ['writing/held.html'], judge: () => {} };
+  const gate = { held: () => ['writing/held.html'], judge: () => {}, refuse: () => assert.fail('refused') };
   const made = await save({ gate });
   assert.deepEqual(made?.leftOut, ['book-own']);
   assert.deepEqual(taken(), ['A inbox/a.html']);
@@ -216,7 +216,7 @@ test('a new file is committed when its folder is all there is to add, whatever i
   write(top, 'lore/x', 'held');
   write(top, 'writing/new.html', 'n');
   write(top, 'writing/new.tmp', 'n');
-  const gate = { held: () => ['lore/x'], judge: () => {} };
+  const gate = { held: () => ['lore/x'], judge: () => {}, refuse: () => assert.fail('refused') };
   assert.equal((await save({ gate }))?.files, 1);
   assert.deepEqual(taken(), ['A writing/new.html']);
 });

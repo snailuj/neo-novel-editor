@@ -1,11 +1,14 @@
 // Opens the library the way the server runs it: the tree, the history that commits it, and
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
+import path from 'node:path';
 import { ApiError } from './errors.ts';
 import { checkTop, noLinks, serveOnly, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { openHistory, type History } from './history.ts';
+import { openHoardCheck, type Uv } from './hoard-check.ts';
+import { topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { openSync, type Sync } from './sync.ts';
 import { openTree, type Tree } from './tree.ts';
@@ -18,6 +21,10 @@ export interface LibraryOptions {
   librarian: Identity;
   idleSeconds: number;
   syncSeconds: number;
+  /** What runs hoard's commit check, where the clone holds hoard's tools. */
+  uv: Uv;
+  /** How long that check may take. Default a minute. */
+  checkTimeoutMs?: number;
   /** Timers for the idle commit and the sync; a test passes a fake. */
   clock?: Clock;
 }
@@ -36,11 +43,17 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   const { log, folders } = options;
   // The history needs the tree's exclusive and the tree needs the history's wrote; each reaches the other late.
   const late: { tree?: Tree; sync?: Sync } = {};
+  const hoard = openHoardCheck({ top: path.resolve(await topLevel(options.repo)), state: options.state, uv: options.uv, log, timeoutMs: options.checkTimeoutMs });
   const history = await openHistory({
     repo: options.repo, library: options.library, folders, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     version: (p) => late.tree!.version(p),
+    write: async (p, text, device) => {
+      const version = late.tree!.version(p);
+      await late.tree!.put(p, Buffer.from(text), version === null ? { ifNoneMatch: '*', device } : { ifMatch: version, device });
+    },
+    check: hoard.check,
   });
   // after the history opens, since that puts back what a pull cut short had changed
   if (folders) await checkTop(options.repo, folders, log);
@@ -65,6 +78,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
   // every reader and writer of the library gets the wrapped tree, so none can leave the list
   const tree = folders ? serveOnly(opened, folders, options.repo) : opened;
   late.tree = tree;
+  const warmed = hoard.warm();
   await history.start();
   const sync = await openSync({ history, tree, intervalMs: options.syncSeconds * 1000, log, clock: options.clock });
   late.sync = sync;
@@ -76,6 +90,8 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
       await sync.settled();
       await tree.close();
       await history.close();
+      hoard.close();
+      await warmed;
     },
   };
 }

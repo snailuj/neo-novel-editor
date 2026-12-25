@@ -37,25 +37,22 @@ async function running(t: { after(fn: () => Promise<void>): void }, h: Hoard, pr
   });
 }
 
-// A page stays held when it changes on disk between the check's refusal and the librarian's
-// putting it back. Loaded before main.ts, this makes that happen at every refusal.
+// A page stays held when it changes on disk between the refusal of the librarian's commit and
+// the librarian's putting it back. Loaded before main.ts, this makes that happen at every such commit.
 const HAND_EDIT_AS_THE_CHECK_REFUSES = (library: string) => `
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { Gate } from ${JSON.stringify(pathToFileURL(path.join(SERVER, 'history', 'gate.ts')).href)};
 const judge = Gate.prototype.judge;
 Gate.prototype.judge = function (staged, blocking) {
-  try {
-    return judge.call(this, staged, blocking);
-  } catch (err) {
-    for (const rel of staged) appendFileSync(path.join(${JSON.stringify(library)}, rel), '<p>By hand.</p>');
-    throw err;
-  }
+  if (!blocking) return judge.call(this, staged, blocking);
+  for (const rel of staged) appendFileSync(path.join(${JSON.stringify(library)}, rel), '<p>By hand.</p>');
+  this.refuse(staged, []);
 };
 `;
 
 const BEFORE = '<p data-block="b1">The quay is old.</p>';
-const REFUSED = '<p data-block="not citable">The quay is old.</p>';
+const REFUSED = '<p data-block="b1">The quay is new.</p>';
 const TYPED = '<p data-block="b1">Typed on the tablet.</p>';
 
 test('Held-Until-The-Writer-Saves: on the server as it is started, a device\'s save, delete or move of a held page frees it for the next commit', async (t) => {

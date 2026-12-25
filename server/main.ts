@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const config = await parseConfig(process.argv.slice(2), process.env);
   const library = await openLibrary({
     repo: config.repo, library: config.library, folders: config.folders, state: config.state, log,
-    author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds,
+    author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds, uv: { command: config.uv },
   });
   const { tree } = library;
   const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });

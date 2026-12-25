@@ -52,7 +52,7 @@ async function setup(t: { after(fn: () => void): void }) {
   await layer.commitNow('import');
   const judged = async (lines: object[]) => {
     const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n'));
+    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n'));
     await ripple.run();
     await layer.commitNow('import-author'); // ripple's own files, so what is left uncommitted afterwards is the apply's
     return ripple.overview().proposals[0]!;
@@ -111,7 +111,7 @@ test('a restore that cannot put a file back throws, and the paths stay held', as
   };
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer: faulty, log });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -157,7 +157,7 @@ async function racing(t: { after(fn: () => void): void }, race: (lib: { library:
   const librarianCommits = async () => (await s.lib.git.run(s.lib.library, ['log', '--format=%an'])).stdout.split('\n').filter((a) => a === 'Librarian').length;
   const judge = async (lines: object[]) => {
     const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n'));
+    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO }, ...lines].map((l) => JSON.stringify(l)).join('\n'));
     await ripple.run();
     await s.layer.commitNow('import-author');
     return ripple.overview().proposals[0]!;
@@ -209,7 +209,7 @@ test('a refused change is not put back over words the author typed after Ripple 
   }) as typeof layer;
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer: racy, log });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -240,7 +240,7 @@ test('a page the author took over between the plan and the write is not written'
   }) as typeof layer;
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer: racy, log });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Quay', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -274,7 +274,7 @@ test('a restore whose page changes at the moment of writing leaves the newer wor
   };
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'claim', target: 'Harbour', anchor: 'made of timber', text: 'rebuilt in stone', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -303,7 +303,7 @@ test('a mint whose sidecar appears at the moment of writing keeps that sidecar',
   };
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'mint', title: 'Stone Wall', text: 'The wall.', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -331,7 +331,7 @@ test('a refused mint whose page changes at the moment of removal leaves the newe
   };
   const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
   const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+  writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
     { kind: 'mint', title: 'Stone Wall', text: 'See [[Harbour#^nothere]].', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
   await ripple.run();
   await layer.commitNow('import-author');
@@ -361,7 +361,7 @@ for (const when of ['before the sidecar', 'before the ruling']) {
     };
     const ripple = new Ripple({ library: () => lib.library, pages: store, marks, ownerOf: (root, id) => ownerOf(root, id), layer, log, writer });
     const asked = await ripple.ask({ page: 'wiki/Storm.html' });
-    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
+    writeFileSync(ripple.overview().jobs.find((j) => j.id === asked.job)!.answer, [{ kind: 'preflight', model: 'a-model-1', brief_sha256: sha256(DEFAULT_BRIEF), echo: ECHO },
       { kind: 'mint', title: 'Stone Wall', text: 'See [[Harbour#^nothere]].', reason: 'r', quote: 'The wall was rebuilt in stone' }].map((l) => JSON.stringify(l)).join('\n'));
     await ripple.run();
     await layer.commitNow('import-author');

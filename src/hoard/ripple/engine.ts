@@ -28,7 +28,7 @@ import { newNote } from '../../librarian/html-note.ts';
 import { diskWriter, type LibraryWriter } from '../writer.ts';
 import { inline } from '../wiki/inline.ts';
 import { noteInline, plan, type Plan } from './apply.ts';
-import { AnswerError, readAnswer, type Proposed } from './contract.ts';
+import { type Answer, AnswerError, readAnswer, type Proposed } from './contract.ts';
 import { corpusPath, findPage, pageOrigin, pagesCorpus, pageText, readLibrary, sidecarRel, type PageLibrary, type RipplePage } from './library.ts';
 import { buildPacket } from './packet.ts';
 import type { OwnerOf, RippleMarks } from './ports.ts';
@@ -344,9 +344,9 @@ export class Ripple {
         continue;
       }
       brief ??= this.#brief();
-      let proposed: Proposed[];
+      let answer: Answer;
       try {
-        proposed = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8')).proposals;
+        answer = readAnswer(readFileSync(this.#inboxFile(job.id), 'utf8'), brief, readFileSync(packetFile, 'utf8'));
       } catch (err) {
         if (!(err instanceof AnswerError)) throw err;
         out.problems.push(`${job.source.title}: ${err.message}`);
@@ -354,7 +354,7 @@ export class Ripple {
         continue;
       }
       const at = this.#now();
-      const made = proposed.map((p) => proposalOf(job, p, at)).filter((p) => !state.proposals.has(p.id));
+      const made = answer.proposals.map((p) => proposalOf(job, p, at, answer.model)).filter((p) => !state.proposals.has(p.id));
       const fresh = made.filter((p, i) => made.findIndex((q) => q.id === p.id) === i).filter((p) => {
         const was = repeatOf(state, p, held, resolve);
         if (was) {
@@ -494,9 +494,11 @@ export class Ripple {
     const id = `${tree}/${made.title}.html`;
     const proposal: RippleProposal = { ...p, at, status: 'applied', outcome: 'minted' };
     const html = tree === 'lore' ? newNote(made.title, [
-      ['type', 'lore'], ['tags', 'needs-gathering'], ['provenance.origin', made.origin],
+      // a proposal read before answers named their model has none; the page still says an agent wrote it
+      ['type', 'lore'], ['tags', 'needs-gathering'], ['provenance.origin', made.origin], ['provenance.generator', p.model ?? 'unrecorded'],
+      ['created', at.slice(0, 10)],
     ], [
-      '<blockquote data-callout="librarian">An agent has contributed to this file.</blockquote>',
+      '<blockquote data-callout="librarian">', '<p class="callout-title">An agent has contributed to this file.</p>', '</blockquote>',
       ...made.paragraphs.map((t) => `<p>${noteInline(id, t, library)}</p>`),
     ]) : made.paragraphs.map((t) => `<p data-block="${randomBytes(3).toString('hex')}">${inline(t).html || '<br>'}</p>`).join('');
     const paths = tree === 'lore' ? [id, this.#rulingsRel] : [id, sidecarRel(id), this.#rulingsRel];
@@ -627,7 +629,7 @@ export function packetOf(o: { library: string; job: RippleJob; html: string; cor
 }
 
 /** A line of the judge's answer as a proposal of the job. */
-export function proposalOf(job: RippleJob, p: Proposed, at: string): RippleProposal {
+export function proposalOf(job: RippleJob, p: Proposed, at: string, model: string): RippleProposal {
   const target = p.kind === 'mint' ? p.title : p.target;
   const quote = 'quote' in p ? p.quote : '';
   const where = p.kind === 'claim' ? p.anchor : p.kind === 'topic' ? p.line : '';
@@ -638,7 +640,7 @@ export function proposalOf(job: RippleJob, p: Proposed, at: string): RipplePropo
     hop: job.hop, source: job.source, target, reason: p.reason,
     ...(quote ? { quote } : {}),
     ...(p.kind === 'claim' ? { anchor: p.anchor, text: p.text } : {}),
-    ...(p.kind === 'mint' ? { text: p.text } : {}),
+    ...(p.kind === 'mint' ? { text: p.text, model } : {}),
     ...(p.kind === 'topic' ? { line: p.line } : {}),
   };
 }
