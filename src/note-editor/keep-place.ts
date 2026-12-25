@@ -7,8 +7,8 @@
 // noticed. Undo holds the cells it remembers to the same (guard.ts).
 
 import { ChangeSet, EditorSelection, EditorState, Transaction, type Extension, type SelectionRange } from '@codemirror/state';
-import { gridOf, placeField, tableAround, type Place } from './cell-state.ts';
-import type { Cell, Grid } from './grid.ts';
+import { placeField, tableAround, type Place } from './cell-state.ts';
+import { readGrid, type Cell, type Grid } from './grid.ts';
 import type { Model, Range } from './model.ts';
 import { difference } from './patch.ts';
 import { modelField, throughCell } from './state.ts';
@@ -34,11 +34,20 @@ interface Spot {
   cell: Cell;
 }
 
-const tablesOf = ({ blocks }: Model) => blocks.filter((b) => b.tag === "table");
+/** What is looked at of a note here, which can be kept without the rest of its model. */
+export interface Tables {
+  source: string;
+  blocks: readonly (Range & { tag: string })[];
+}
 
-function read(model: Model): Table[] {
+export const tablesIn = ({ source, blocks }: Model): Tables =>
+  ({ source, blocks: blocks.filter((b) => b.tag === "table").map(({ tag, from, to }) => ({ tag, from, to })) });
+
+const tablesOf = ({ blocks }: Tables) => blocks.filter((b) => b.tag === "table");
+
+function read(model: Tables): Table[] {
   return tablesOf(model).flatMap((b) => {
-    const grid = gridOf(model, b);
+    const grid = readGrid(model.source.slice(b.from, b.to));
     if (!grid) return [];
     const held = grid.cells.map((c) => model.source.slice(b.from + c.from, b.from + c.to).replace(/\s+/g, " ").trim());
     const heads = Array.from({ length: Math.max(...grid.at.map((line) => line.length)) }, (_, col) => {
@@ -78,14 +87,14 @@ const spots = (tables: readonly Table[]): Spot[] => tables.flatMap((table) => ta
 const heldBy = ({ table, cell }: Spot): string => table.held[cell.index]!;
 
 /** What a note holds between its tables, and before and after them. */
-function around(model: Model): string[] {
+function around(model: Tables): string[] {
   const { source } = model;
   const tables = tablesOf(model);
   return [0, ...tables.map((b) => b.to)].map((from, i) => source.slice(from, tables[i]?.from));
 }
 
 /** The cells before and after in pairs, where no more than the words of one or the text in one place changed, and which cell that was. */
-function oneChanged(old: Model, model: Model, before: readonly Table[], after: readonly Table[]): { now: Spot[]; changed: number } | null {
+function oneChanged(old: Tables, model: Tables, before: readonly Table[], after: readonly Table[]): { now: Spot[]; changed: number } | null {
   const [was, now] = [spots(before), spots(after)];
   const texts = around(model);
   const moved = around(old).filter((text, i) => text !== texts[i]).length;
@@ -100,8 +109,8 @@ function oneChanged(old: Model, model: Model, before: readonly Table[], after: r
  * whatever became of the text: every table is as it was, to the letter and in order, and its
  * own source is there once. Of two alike either may have been moved past text that also changed.
  */
-function standing(old: Model, model: Model): (from: number) => boolean {
-  const sources = (m: Model) => tablesOf(m).map((b) => m.source.slice(b.from, b.to));
+function standing(old: Tables, model: Tables): (from: number) => boolean {
+  const sources = (m: Tables) => tablesOf(m).map((b) => m.source.slice(b.from, b.to));
   const [was, now] = [sources(old), sources(model)];
   if (was.length !== now.length || was.some((source, i) => source !== now[i])) return () => false;
   return (from) => {
@@ -126,7 +135,7 @@ function byWords(before: readonly Table[], after: readonly Table[], { table, cel
 }
 
 /** Finds the cells of one note in a later version of it: where the cell whose words start at a place is now, if that is certain. */
-export function follow(was: Model, now: Model): (start: number) => Range | null {
+export function follow(was: Tables, now: Tables): (start: number) => Range | null {
   const [before, after] = [read(was), read(now)];
   const one = oneChanged(was, now, before, after);
   const stands = standing(was, now);

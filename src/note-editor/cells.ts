@@ -265,7 +265,8 @@ class Keeper implements PluginValue {
     const grid = table && typedInto(state, table) ? gridOf(model, table) : null;
     if (!table || !grid) return false;
     const cell = grid.cells.findLast((c) => table.from + c.from <= head) ?? grid.cells[0]!;
-    this.note.dispatch({ selection: { anchor: Math.min(Math.max(head, table.from + cell.from), table.from + cell.to) } });
+    const anchor = Math.min(Math.max(head, table.from + cell.from), table.from + cell.to);
+    this.note.dispatch({ selection: { anchor }, effects: this.focused ? enterCell.of(null) : [] });
     return true;
   }
 

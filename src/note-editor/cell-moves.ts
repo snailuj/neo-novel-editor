@@ -1,7 +1,8 @@
-// Moving between cells, into a table and out of it. Every move only sets the note's own
-// selection; the cell's editor follows it (cells.ts).
+// Moving between cells, into a table and out of it, and the rows and columns that go in or
+// come out on the way. Every move only sets the note's own selection; the cell's editor
+// follows it (cells.ts).
 
-import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp } from '@codemirror/commands';
+import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory } from '@codemirror/commands';
 import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding, type Rect } from '@codemirror/view';
 import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
@@ -12,7 +13,8 @@ import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
-import { inSource, modelField, rawChanges, trusted } from './state.ts';
+import { barred, offers, reshaped, type Act, type Bar } from './shape.ts';
+import { inSource, modelField, rawChanges, reshape, trusted } from './state.ts';
 import { cellsOf, tableBox } from './table-widget.ts';
 import { nextUnit, prevUnit, runAfter, runAt, runBefore } from './units.ts';
 import { showSource } from './widgets.ts';
@@ -135,6 +137,35 @@ const inPlace = (move: (note: EditorView, place: Place) => boolean): Move => (no
   const place = note.state.field(placeField, false);
   return !!place && move(note, place);
 };
+
+/** What is in the way of an act at the caret's cell, or null. */
+export const inTheWay = ({ grid, cell, filled }: Place, act: Act): Bar | "filled" | null => (filled ? "filled" : barred(grid, cell, act));
+
+const GONE: Partial<Record<Act, string>> = { "remove-row": "Row removed.", "remove-column": "Column removed.", "remove-table": "Table removed." };
+
+/** Puts in or takes out a row or column by the caret's cell, or takes out the table, as one step of its own. False where that cannot be. The caret goes to a column of a new row. */
+export function alter(note: EditorView, act: Act, col = 0): boolean {
+  const { state } = note;
+  const place = state.field(placeField, false);
+  if (!place || !offers(place.grid, place.cell, act) || inTheWay(place, act)) return false;
+  const { table, grid, cell } = place;
+  const { changes: edits, to, into } = reshaped(state.sliceDoc(table.from, table.to), grid, cell, act, col);
+  const changes = state.changes(edits.map((c) => ({ ...c, from: table.from + c.from, to: table.from + c.to })));
+  const anchor = to ? changes.mapPos(spotIn(note, table, to, "end"), -1) : changes.mapPos(table.from + into!.change.from, -1) + into!.at;
+  const said = GONE[act] ?? "";
+  const tr = state.update({
+    changes,
+    selection: { anchor },
+    // with the table goes the line under it that would say so
+    effects: [reshape.of(said), act === "remove-table" ? EditorView.announce.of(said) : enterCell.of(null)],
+    annotations: [trusted.of(true), isolateHistory.of("full")],
+    scrollIntoView: true,
+    userEvent: said ? "delete.table" : "input.table",
+  });
+  // said again, the caret's place is what the history has a redo go to
+  note.dispatch([tr, tr.state.update({ selection: tr.newSelection })]);
+  return tr.docChanged;
+}
 
 /** Along the row to the next cell and on to the next row, out of the table past the last one. */
 const step = (way: Way, end: "start" | "end") => (note: EditorView, { table, grid, cell }: Place): boolean => {

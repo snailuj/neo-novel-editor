@@ -12,6 +12,9 @@ export type Act = "row-below" | "row-above" | "column-after" | "column-before" |
 /** What is in the way of one: the headings stay first, a joined cell lies across, or the source leaves out a tag it needs. */
 export type Bar = "heading" | "joined" | "odd";
 
+/** The empty line a table leaves in its place. */
+export const LINE = "<p></p>";
+
 const columns = (grid: Grid): number => grid.cells.reduce((most, c) => Math.max(most, c.col + 1), 0);
 /** The first row under the headings, or one past the last where there is none. */
 const firstOfBody = (grid: Grid): number => grid.cells.find((c) => !c.heading)?.row ?? grid.rows.length;
@@ -156,6 +159,10 @@ const inside = (text: string): number[] => [...text.matchAll(/<\/t[dh]>/gi)].map
 
 /** What an act does at a cell of a table, where nothing bars it. The caret goes to a column of a new row. */
 export function reshaped(source: string, grid: Grid, cell: Cell, act: Act, col = 0): Reshaped {
+  if (act === "remove-table") {
+    const change = { from: 0, to: source.length, insert: LINE };
+    return { changes: [change], into: { change, at: LINE.indexOf("</") } };
+  }
   if (act === "remove-row") return { changes: [without(source, wholeRow(grid, cell.row)!, grid.cells.findLast((c) => c.row < cell.row)?.end ?? 0)], to: nearest(grid, cell, act) };
   if (act === "remove-column") return { changes: oldColumn(source, grid, cell.col), to: nearest(grid, cell, act) };
   if (act === "row-below" || act === "row-above") {
@@ -166,6 +173,19 @@ export function reshaped(source: string, grid: Grid, cell: Cell, act: Act, col =
   const cells = grid.rows.map((_, row) => newCell(source, grid, row, line, beside));
   const change = cells[cell.row]!;
   return { changes: cells.filter((c) => c !== null), into: { change, at: inside(change.insert)[0]! } };
+}
+
+/** The cells an edit to a table's rows or columns stands on: all of each row it writes in or has beside it. The stretches are in order. */
+export function footing({ cells }: Grid, parts: readonly Range[]): Cell[] {
+  const rows = new Set<number | undefined>();
+  let i = 0;
+  for (const { from, to } of parts) {
+    while (i < cells.length && cells[i]!.start < from) i++;
+    rows.add(cells[i - 1]?.row);
+    for (; i < cells.length && cells[i]!.start < to; i++) rows.add(cells[i]!.row);
+    rows.add(cells[i]?.row);
+  }
+  return cells.filter((c) => rows.has(c.row));
 }
 
 /** A cell as it is written and where it stands, the row or column at `gone` left out of the count. */
