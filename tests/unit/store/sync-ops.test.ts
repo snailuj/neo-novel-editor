@@ -1586,6 +1586,59 @@ for (const how of ['a tick', 'the push after a save', 'a tick after a restart'] 
   });
 }
 
+// Rule: a librarian edit in a new note is credited to the librarian under the name the server takes the note by.
+for (const [why, page, theirs, to, ignoring] of [
+  ['its folder is spelt otherwise on the server', 'lore/Places/Pier.html', 'lore/places/Quay.html', 'lore/places/Pier.html', true],
+  ['another device took its name', 'lore/New.html', 'lore/New.html', 'lore/New (2).html', false],
+  ['another device took its name in other capitals', 'lore/New.html', 'lore/new.html', 'lore/New (2).html', false],
+] as const) {
+  for (const stop of ['none', 'before it is sent', 'once the server was told'] as const) {
+    test(`a librarian edit in a new note is credited under the name it ends with, as ${why}, stop: ${stop}`, async (t) => {
+      const one = await noteDevice(t, { ignoring });
+      const { s, online } = one;
+      online.on = false;
+      await one.call('pages.create', { tree: 'lore', path: page.slice('lore/'.length), html: '<p>mine</p>' });
+      await one.edit('<p>mine</p><p>L</p>', 'librarian', page);
+      await one.edit('<p>mine</p><p>L</p><p>typed</p>', 'author', page);
+      await s.tree.put(theirs, Buffer.from('<p>theirs</p>'), { ifNoneMatch: '*' });
+      online.on = true;
+      if (stop === 'once the server was told') {
+        s.control.credit = async () => { online.on = false; };
+        await one.d.sync.tick();
+        s.control.credit = null;
+        online.on = true;
+        assert.deepEqual(credits(s).map((c) => c.page), [page], 'told of it under the first name');
+      }
+      if (stop !== 'none') await one.d.sync.stop();
+      const { d, ops } = stop === 'none' ? one : opsDevice(t, s.url, online, { root: one.d.root, ignoring });
+      const seen: [string, boolean][] = [];
+      s.control.credit = async () => { seen.push([told(s).at(-1)!.page, to in await onServer(s.tree)]); };
+      for (let i = 0; i < 4; i += 1) await d.sync.tick();
+      const files = await onServer(s.tree);
+      assert.deepEqual([files[theirs], files[to]], ['<p>theirs</p>', '<p>mine</p><p>L</p><p>typed</p>']);
+      const last = credits(s).at(-1)!;
+      assert.deepEqual(last, { page: to, before: '<p>mine</p>', after: '<p>mine</p><p>L</p>' });
+      assert.equal(credits(s).filter((c) => c.page === to).length, 1, 'told once');
+      assert.equal(seen.find(([p]) => p === to)![1], false, 'told before the note goes up');
+      assert.deepEqual(withdrawn(s).map((c) => c.page), [...new Set(credits(s).map((c) => c.page))].filter((p) => p !== to), 'what the server was told under the first name is taken back');
+      assert.deepEqual([ops.pending(), d.sync.pending()], [0, []]);
+    });
+  }
+}
+
+test('a librarian edit made under a name another program changed the capitals of is told to the server in its spelling', async (t) => {
+  const { s, online, d, edit } = await noteDevice(t, { ignoring: true });
+  const upper = NOTE.replace(/[^/]+$/, (n) => n.toUpperCase().replace('.HTML', '.html'));
+  online.on = false;
+  await d.sync.write([''], () => fs.renameSync(path.join(d.root, NOTE), path.join(d.root, upper)));
+  await edit(p3('one A', 'two', 'three'), 'author', upper);
+  await edit(p3('one A', 'two', 'three L'), 'librarian', upper);
+  online.on = true;
+  for (let i = 0; i < 3; i += 1) await d.sync.tick();
+  assert.deepEqual(credits(s), [{ page: NOTE, before: p3('one A', 'two', 'three'), after: p3('one A', 'two', 'three L') }]);
+  assert.deepEqual(await onServer(s.tree), { [NOTE]: p3('one A', 'two', 'three L') });
+});
+
 test('a librarian op given up for the writer\'s words is credited before they go up', async (t) => {
   const { s, online, d, ops, edit, there } = await noteDevice(t);
   online.on = false;

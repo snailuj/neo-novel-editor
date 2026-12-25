@@ -230,12 +230,20 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     credits.push(line);
   }
 
-  /** The page is sent under another name from here on. */
-  function creditsMoved(from: string, to: string): void {
-    // what the server is still to hear of is about the page it was told of
-    const moves = (c: Credit) => c.page === from && !c.refused;
-    if (!credits.some(moves)) return;
-    credits = credits.map((c) => (moves(c) ? { ...c, page: to } : c));
+  /**
+   * The page is sent under another name from here on. `refused`: the server took no page under the old
+   * one, so what it was told of there it is to forget, and to hear again under the new name.
+   */
+  function creditsMoved(from: string, to: string, refused = false): void {
+    if (!credits.some((c) => c.page === from && (refused || !c.refused))) return;
+    credits = credits.flatMap((c) => {
+      if (c.page !== from) return [c];
+      if (!refused || !c.told) return [c.refused ? c : { ...c, page: to }];
+      const { credit: _, told: __, refused: ___, ...edit } = c;
+      // a stop part way can leave the new one already made
+      const made = credits.some((x) => x.page === to && x.n === c.n);
+      return [{ ...c, refused: true as const }, ...(made ? [] : [{ ...edit, credit: randomUUID(), page: to }])];
+    });
     compact();
   }
 
@@ -418,7 +426,7 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
   sync.setOnMoved((moved, from, to) => {
     secondNames.set(from, to);
     const q = load();
-    creditsMoved(from, to);
+    creditsMoved(from, to, true);
     if (!q.length) return;
     const name = new Map([[from, { to }]]);
     for (const op of q) {

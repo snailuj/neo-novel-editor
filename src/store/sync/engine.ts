@@ -149,7 +149,7 @@ export interface Sync {
    * (another device's words are in it), gives the server the bytes the op left here, so it can merge what was written on them.
    */
   lend(r: Remote, touched: Touched, version: string): Promise<void>;
-  /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. */
+  /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. None are listed when only the name the file goes by changes. */
   setOnMoved(fn: ((moved: Moved, from: string, to: string) => void) | null): void;
   /** The server's spelling of `p`, where the disk here takes another one for the same file; `p` itself when it has none. */
   serversName(p: string): string;
@@ -437,6 +437,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** Forgets a name the server never had, of a file that goes by `to`. */
   function dropName(p: string, to: string): void {
     follow(p, to);
+    onMoved?.(new Map(), p, to); // first, so a stop here finds the old name and does this again
     const latest = journal.latest(p);
     if (latest) journal.ack(p, latest.id);
     delete files[p];
