@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { blobId } from '../../../src/store/sync/blob.ts';
-import { isSynced, localPath, readFolders } from '../../../src/store/sync/paths.ts';
+import { inListsCase, isSynced, localPath, readFolders } from '../../../src/store/sync/paths.ts';
 
 // Rule: the version the device computes for some bytes is the one git (and so the server) gives them.
 test('blobId equals git hash-object for empty, text and binary bytes', () => {
@@ -41,6 +41,13 @@ test('isSynced follows the server\'s list as the server does: names at the top, 
   for (const p of ['.neo/marks/lore/a.html.json', '.neo/pages/lore/deep/a.html.json', '.neo/pages/renames.json', '.neo/book-a/chapters/c1.json']) assert.ok(isSynced(p, list), p);
   for (const p of ['.neo/marks/wiki/a.html.json', '.neo/pages/writing/deep/a.html.json']) assert.deepEqual([isSynced(p, list), isSynced(p)], [false, true], p);
   assert.ok(!isSynced('.neo/marks/lore/a.html.json', ['lore/']), 'and only where the server takes them');
+});
+
+// Rule: only capitals at the top change, to the list's own, and a file is never taken for a folder.
+test('inListsCase gives a name at the top the list\'s capitals and leaves everything else as it is', () => {
+  const list = ['book-*/', '.neo/', 'lore/', 'Unsaved/', 'INDEX.html'];
+  for (const [p, as] of [['Lore/Deep/A.html', 'lore/Deep/A.html'], ['UNSAVED/w.html', 'Unsaved/w.html'], ['Book-Abc/Chapters/C1.html', 'book-Abc/Chapters/C1.html'], ['index.HTML', 'INDEX.html']]) assert.equal(inListsCase(p, list), as);
+  for (const p of ['lore/A.html', 'Lore', 'Lore2/a.html', 'Index.html/a', 'Private/Lore/a.html', 'boo/k.html', 'book-abc/x']) assert.equal(inListsCase(p, list), p);
 });
 
 test('no list is no list, and one that cannot be read is an error, never everything', () => {

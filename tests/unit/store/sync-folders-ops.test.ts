@@ -355,6 +355,29 @@ test('a librarian edit on a page off the list for longer than a week is still cr
   assert.deepEqual([await there.read(A), about(ran, 'git.credit')], ['two', [`git.credit ${A}`]]);
 });
 
+// Rule: what the server is still to hear of a page off the list waits with it, and what it is to hear of others does not.
+test('that the server refused a page with a librarian edit in it is told once the page is on the list, and holds up no other page', async (t) => {
+  const { server, there, ran, make } = await setup(t);
+  const a = make('a');
+  await a.write(A, 'one'); await a.write(B, 'b'); await ticks(1, a);
+  a.online = false; await a.sync.tick();
+  for (const p of [A, B]) {
+    const typed = `${a.read(p)}, typed`;
+    await a.write(p, typed);
+    await a.call('pages.edit', edit(p, typed, `${typed}, and the librarian`));
+    await there.write(p, 'theirs');
+  }
+  a.online = true;
+  a.onOp = () => { if (ran.length === 2) throw new SyncOffline('no answer'); };
+  await ticks(1, a);
+  assert.deepEqual([ran.toSorted(), [a.read(A), a.read(B)]], [[`git.credit ${B}`, `git.credit ${A}`], ['theirs', 'theirs']], 'told of both, and it took neither');
+  a.onOp = null; ran.length = 0; server.asked.length = 0;
+  await server.restart(NO_LORE); await ticks(2, a);
+  assert.deepEqual([ran, about(server.asked, A)], [[`git.credit ${B}`], []]);
+  await server.restart(ALL); await ticks(2, a);
+  assert.deepEqual(ran, [`git.credit ${B}`, `git.credit ${A}`]);
+});
+
 // Rule: a book's list waits for its new chapters, and both wait while the book is off the list.
 test('a book whose folder is off the list keeps its list and its new chapter here, and sends the chapter first when the name returns', async (t) => {
   const [list, c1, c2] = ['book-a/book.json', 'book-a/chapters/c1.html', 'book-a/chapters/c2.html'];
@@ -496,7 +519,8 @@ test('a page the server refuses for a folder that differs by case, and that it d
 // Random histories of ops and typing on two devices, one or the other offline, while the server
 // starts again with and without lore/, sometimes in the middle of a tick, and requests are lost. At
 // the end, with everything served, no queue holds anything, the devices and the server hold the
-// same, and every word is on the server or in a kept copy.
+// same, and every word is on the server or in a kept copy. In every other history the first device's
+// disk ignores case and spells the folder `Lore`.
 // NEO_FOLDER_OPS_SEEDS=from-to runs other seeds; a failure prints its history.
 test('random histories of ops under a changing list lose no word and leave no op waiting', async (t) => {
   const [from, to] = (process.env.NEO_FOLDER_OPS_SEEDS ?? '1-6').split('-').map(Number);
@@ -507,7 +531,9 @@ test('random histories of ops under a changing list lose no word and leave no op
     const pick = <T>(of: readonly T[]): T => of[int(of.length)];
     const { server, there, ran, make } = await setup(t);
     const clock = { at: Date.now() };
-    const devices = [make('a', clock), make('b', clock)];
+    const other = seed % 2 === 1;
+    const devices = [make('a', clock, other ? copyWithLore(t, true) : undefined), make('b', clock)];
+    const byName = (d: Faulty) => Object.fromEntries(Object.entries(d.files()).map(([p, text]) => [p.replace(/^Lore\//, 'lore/'), text]));
     const said: string[] = [];
     const typed: string[] = [];
     const word = () => { typed.push(`w${typed.length}x`); return typed[typed.length - 1]; };
@@ -519,7 +545,7 @@ test('random histories of ops under a changing list lose no word and leave no op
       refused.add(w);
       return `${p}: ${out.reason}`;
     };
-    const pages = (d: Faulty) => Object.keys(d.files()).filter((p) => /^(lore|inbox)\//.test(p));
+    const pages = (d: Faulty) => Object.keys(byName(d)).filter((p) => /^(lore|inbox)\//.test(p));
     for (const p of ['lore/a.html', 'lore/b.html', 'inbox/a.html', 'inbox/b.html']) await devices[0].write(p, `<p>${word()}</p>`);
     await ticks(2, ...devices);
     const act: Record<string, (d: OpsDevice) => Promise<unknown>> = {
@@ -545,8 +571,8 @@ test('random histories of ops under a changing list lose no word and leave no op
     for (let i = 0; i < 400 && (i < 5 || devices.some((d) => d.queued())); i += 1) { clock.at += 10 * 60_000; await ticks(1, ...devices); }
     await ticks(2, ...devices);
     for (const d of devices) assert.deepEqual([d.sync.pending(), d.queued()], [[], 0], told);
-    assert.deepEqual(devices[1].files(), devices[0].files(), told);
-    const texts = await Promise.all(Object.keys(devices[0].files()).map((p) => there.read(p)));
+    assert.deepEqual([byName(devices[1]), spelled(server.asked)], [byName(devices[0]), []], told);
+    const texts = await Promise.all(Object.keys(byName(devices[0])).map((p) => there.read(p)));
     const all = [...texts, ...devices.flatMap((d) => d.clashes().map(([, , text]) => text))].join(' ');
     assert.deepEqual(typed.filter((w) => !all.includes(w) && !refused.has(w)), [], told);
     seen.ran += ran.length;
