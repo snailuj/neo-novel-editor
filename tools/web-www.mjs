@@ -25,11 +25,21 @@ await mkdir(out, { recursive: true });
 await cp(path.join(root, 'pocket', 'www'), out, { recursive: true });
 
 let index = await readFile(path.join(out, 'index.html'), 'utf8');
-index = edit(index, '<title>NEO Pocket</title>', '<title>Neohoard</title>');
+// what a home screen needs; the bar's colour is night's, and the bridge follows the theme from there
+const HOME_SCREEN = `<title>Neohoard</title>
+  <link rel="manifest" href="app.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/app-180.png" />
+  <meta name="theme-color" content="#191919" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Neohoard" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />`;
+index = edit(index, '<title>NEO Pocket</title>', HOME_SCREEN);
 index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />');
 index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="web-shell.js"></script>\n  <script src="pocket-bridge.js"></script>\n  <script src="web-bridge.js"></script>');
 await writeFile(path.join(out, 'index.html'), index);
-for (const file of ['web.css', 'capture.html', 'capture.css']) await cp(path.join(root, 'web', file), path.join(out, file));
+for (const file of ['web.css', 'capture.html', 'capture.css', 'app.webmanifest', 'capture.webmanifest', 'icons']) {
+  await cp(path.join(root, 'web', file), path.join(out, file), { recursive: true });
+}
 
 await build({
   entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts' },

@@ -31,7 +31,7 @@ test('the two pages and every file of the build are answered at their paths, wit
     'locales/en.json': 'application/json; charset=utf-8', 'a.svg': 'image/svg+xml; charset=utf-8', 'a.png': 'image/png', 'a.jpg': 'image/jpeg',
     'fonts/A B.woff2': 'font/woff2', 'fonts/a.ttf': 'font/ttf', 'fonts/a.otf': 'font/otf', 'hunspell/a.wasm': 'application/wasm',
     'LICENSE.txt': 'text/plain; charset=utf-8', 'dict/en-US/index.aff': 'text/plain; charset=utf-8', 'dict/en-US/index.dic': 'text/plain; charset=utf-8',
-    'a.js.map': 'application/json; charset=utf-8', 'LICENSE': 'application/octet-stream',
+    'a.js.map': 'application/json; charset=utf-8', 'LICENSE': 'application/octet-stream', 'a.webmanifest': 'application/manifest+json',
   };
   const files = Object.fromEntries(Object.keys(expected).map((name) => [name, `{"name":"${name}"}`]));
   const { client } = await startServer(t, h, { web: build(h, { ...PAGES, ...files }) });
@@ -147,7 +147,7 @@ const HASHES = [
 ];
 
 const policy = (scripts: string) => `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; `
-  + "font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  + "font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src blob: data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 test('a page allows its own inline scripts by their hashes and no others, and only pages carry a policy', async (t) => {
   const h = tempHoard(t);

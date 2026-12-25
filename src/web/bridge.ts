@@ -105,6 +105,15 @@ function leaving(): void {
   for (const words of unsavedPages(appHeld())) unsent.add(words);
 }
 
+/** The bar a phone draws round the page takes the ground of the page theme chosen in the app. */
+function followTheme(): void {
+  const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!bar) { console.warn('the page has no theme colour to set'); return; }
+  const paint = () => { bar.content = getComputedStyle(document.body).backgroundColor; };
+  new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+}
+
+followTheme();
 installBack(window, closeOne);
 window.addEventListener('online', send);
 window.addEventListener('offline', () => line.render());

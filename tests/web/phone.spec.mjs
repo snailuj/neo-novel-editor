@@ -267,3 +267,27 @@ test('with the server gone a refused save raises no notice over the line, and le
   await expect.poll(() => told(page)).toHaveLength(1);
   expect((await told(page))[0]).toContain('this browser');
 });
+
+test('the bar the phone draws round the page takes the colour of the page theme chosen in the app', async () => {
+  const { page, errors } = await phone();
+  await newBook(page);
+  const bar = page.locator('meta[name="theme-color"]');
+  for (const [theme, colour] of [['Light', 'rgb(239, 237, 232)'], ['Night', 'rgb(25, 25, 25)']]) {
+    await page.locator('#pocket-more').tap();
+    await page.locator('#pocket-menu-sheet').getByRole('button', { name: theme, exact: true }).tap();
+    await expect(bar).toHaveAttribute('content', colour);
+    await page.locator('#pocket-menu-sheet').getByRole('button', { name: 'Done' }).tap();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Chromium reads each page\'s manifest without complaint, under the page\'s own policy', async () => {
+  const { context, page, errors } = await phone();
+  const cdp = await context.newCDPSession(page);
+  for (const [at, name] of [['', 'Neohoard'], ['capture', 'Quick note']]) {
+    await page.goto(url + at);
+    const got = await cdp.send('Page.getAppManifest');
+    expect([got.errors, got.data && JSON.parse(got.data).name], name).toEqual([[], name]);
+  }
+  expect(errors).toEqual([]);
+});
