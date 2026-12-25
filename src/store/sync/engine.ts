@@ -1013,11 +1013,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
    * last knew it at the job's base? If it did and is back at that base, the job landed and another
    * device put the old bytes back, and a server that cannot tell a repeat would take it over them;
    * that is a clash. Asked of every server: this one may have replaced one that could tell since
-   * its last answer. Null: send it.
+   * its last answer. Null: send it. A new file has no base to be back at, and is refused if one is there.
+   * A new chapter gone from the server may have landed and been taken out since: its words outlive that.
    */
   async function changedSince(r: Remote, job: Job): Promise<Refused | null> {
     const p = job.path;
-    if (job.base === null) return null; // a new file is refused if one is there
+    if (job.base === null && !listedIn(p)) return null;
     let version: string | null | undefined;
     let known = job.seq !== null;
     for (let since = job.seq ?? 0, more = known; more;) {
@@ -1025,6 +1026,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (page.epoch !== state.epoch || page.seq < since) { known = false; break; }
       for (const c of page.changes) if (c.path === p) version = c.version;
       since = page.seq; more = page.more;
+    }
+    if (job.base === null) {
+      // before the save: once it is in, nothing shows that the file had gone
+      if (known ? version === null : !(await r.get(p))) await lock(() => outlived(p));
+      return null;
     }
     if (known) {
       return version === job.base ? { ok: false, status: 412, code: 'stale', version: job.base } : null;

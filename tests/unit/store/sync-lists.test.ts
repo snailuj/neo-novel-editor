@@ -333,6 +333,56 @@ test('words written in a chapter whose delete was just pulled bring it back', as
   assert.deepEqual(order(a), ['c1', 'c2']);
 });
 
+/** `a` makes c3 in a new book. Its save reaches the server, and the line goes before the answer. `b` has the book, and takes c3 out of it. */
+async function takenOutUnheard(t: Cleanup, wrap?: (r: Remote) => Remote) {
+  const { client } = await startServer(t, tempHoard(t));
+  const clock = { at: Date.now() };
+  const own = { now: () => clock.at };
+  const a = faulty(t, client.url, { ...own, ...(wrap ? { remote: wrap(createRemote({ url: client.url, device: 'a' })) } : {}) });
+  const b = faulty(t, client.url, own);
+  await a.write(BOOK, book(['c1', 'c3']));
+  await a.write(chapter('c1'), '<p>c1</p>'); await a.write(chapter('c3'), '<p>c3</p>');
+  a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes' });
+  await a.sync.tick();
+  await settle(b);
+  assert.deepEqual([order(b), b.read(chapter('c3')), a.sync.pending()], [['c1', 'c3'], '<p>c3</p>', [chapter('c3')]], 'there, and only a has not heard');
+  await drop(b, ['c1'], 'c3'); await settle(b);
+  assert.deepEqual(Object.keys(b.files()).sort(), [BOOK, chapter('c1')]);
+  return { a, b, clock };
+}
+for (const typed of ['before the save goes again', 'after it went again', 'not at all'] as const) {
+  test(`a new chapter whose answer was lost, taken out on another device, is in the book again: words typed ${typed}`, async (t) => {
+    const { a, b, clock } = await takenOutUnheard(t);
+    const more = '<p>c3 and more of a</p>';
+    if (typed === 'before the save goes again') await a.write(chapter('c3'), more);
+    if (typed === 'after it went again') a.faults.push({ kind: 'during', call: 'put', path: chapter('c3'), run: () => a.write(chapter('c3'), more) });
+    await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], typed === 'not at all' ? '<p>c3</p>' : more]);
+  });
+}
+
+test('the same when the device stops right after the save went again, or the server\'s index was built anew meanwhile', async (t) => {
+  for (const how of ['stops', 'index'] as const) {
+    const index = { anew: false };
+    const { a, b } = await takenOutUnheard(t, (r) => ({ ...r, changes: async (since, limit) => { const page = await r.changes(since, limit); return index.anew ? { ...page, epoch: 'anew' } : page; } }));
+    await a.write(chapter('c3'), '<p>c3 and more of a</p>');
+    if (how === 'index') index.anew = true;
+    else { a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes', times: 1 }); await a.sync.push(); a.crash(); }
+    await settle(a, b);
+    agreed(a, b);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], '<p>c3 and more of a</p>'], how);
+  }
+});
+
+test('a new chapter whose save goes again stays out when it is taken out here', async (t) => {
+  const { a, b, clock } = await takenOutUnheard(t);
+  await drop(a, ['c1'], 'c3');
+  await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
+  agreed(a, b);
+  assert.deepEqual(order(b), ['c1']);
+});
+
 test('a chapter put back, then taken off again before the next pull, stays off', async (t) => {
   const { a, b, clock } = await pair(t, ['c1', 'c2']);
   await drop(a, ['c1'], 'c2'); await settle(a, b);
