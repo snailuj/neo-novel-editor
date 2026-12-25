@@ -34,13 +34,18 @@ function lineOf({ operation, text }: LogEntry, paths: readonly string[], now: Da
   return `- ${fields.join(' · ').replace(/\p{Cc}+/gu, ' ')}\n`;
 }
 
-/** Writes a line for a commit of `paths`, stages it, and returns its path from the clone's top. */
-export async function stageLine(git: Git, top: string, entry: LogEntry, paths: readonly string[], now = new Date()): Promise<string> {
+/** The line for a commit of `paths`, and where it goes from the clone's top. */
+export function newLine(entry: LogEntry, paths: readonly string[], now = new Date()): { rel: string; text: string } {
   const stamp = now.toISOString().slice(0, 19).replaceAll(':', '');
-  const rel = `${FOLDER}/${stamp}Z-neo-${entry.operation}-${randomBytes(3).toString('hex')}.md`;
+  return { rel: `${FOLDER}/${stamp}Z-neo-${entry.operation}-${randomBytes(3).toString('hex')}.md`, text: lineOf(entry, paths, now) };
+}
+
+/** Writes a line for a commit of `paths`, stages it, and returns its path from the clone's top. */
+export async function stageLine(git: Git, top: string, entry: LogEntry, paths: readonly string[]): Promise<string> {
+  const { rel, text } = newLine(entry, paths);
   const file = path.join(top, ...rel.split('/'));
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, lineOf(entry, paths, now), { flag: 'wx' });
+  await writeFile(file, text, { flag: 'wx' });
   await git.run(top, ['add', '-f', '--', spec(rel)]);
   return rel;
 }

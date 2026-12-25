@@ -9,15 +9,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
-import { Gate } from './history/gate.ts';
+import { checkText, commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
+import { Gate, GateRefused } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
 import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { dropLeftLines, type LogEntry } from './history/vault-log.ts';
-import { currentChannel, currentDevice, recordingWrites } from './device.ts';
+import { type BeforePage, currentChannel, currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
+import type { HoardCheck } from './hoard-check.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
 
@@ -38,6 +39,8 @@ export interface HistoryOptions {
   exclusive<T>(job: () => Promise<T>): Promise<T>;
   /** The version the tree holds for a library path, or null: an edit's commit checks its writes still stand. */
   version?: (p: string) => string | null;
+  /** Hoard's own commit check, asked of each librarian commit. */
+  check?: HoardCheck;
   clock?: Clock;
   /** How long close waits for its last commit. Default 30 s. */
   closeTimeoutMs?: number;
@@ -231,6 +234,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
         exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
         entry: logEntry(names.join(', ')),
+        check: options.check,
       });
       lastFailure = '';
       clearRetry();
@@ -290,6 +294,12 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     const before = await options.exclusive(() => commit(first));
     for (const p of paths) editing.set(p, (editing.get(p) ?? 0) + 1);
     const writes = new Map<string, string | null>();
+    // A page is checked before the librarian writes it, so a refused text is never on it. The
+    // commit is checked too: it holds the edit's other files, and HEAD may have moved.
+    const mayWrite: BeforePage | undefined = as === 'author' ? undefined : (p, text) => options.exclusive(() => checkText(git, repo, p, text, {
+      who: as, reason: second, librarian: options.librarian, author: options.author, gate, log: gitLog,
+      trailers: [`Neo-Device: ${device}`], entry: logEntry(device), check: options.check,
+    }));
     const commitEdit = () => options.exclusive(async () => {
       const current = options.version ?? (() => undefined);
       const standing = paths.filter((p) => writes.has(p) && current(p) === writes.get(p));
@@ -301,8 +311,10 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     try {
       let result: T;
       try {
-        result = await recordingWrites(writes, apply);
+        result = await recordingWrites(writes, apply, mayWrite);
       } catch (err) {
+        // The page was not written. What the edit wrote before it is held until whoever asked has put it back.
+        if (err instanceof GateRefused) gate.refuse(paths.filter((p) => writes.has(p)), err.findings);
         await commitEdit().catch((late: unknown) => {
           log('error', 'history.edit: the edit failed, and so did its commit', { message: String(late) });
         });

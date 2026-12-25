@@ -86,8 +86,10 @@ export interface PageEditorOptions {
 export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edited> {
   const { page, before, after } = ask;
   parseId(page);
+  let landed = false;
   const write = async (): Promise<Refusal | null> => {
     const written = await o.store.write(page, before, after, ask.as);
+    landed = written.ok;
     return written.ok ? null : written.reason;
   };
   if (ask.as === 'author') {
@@ -108,6 +110,7 @@ export async function editPage(o: PageEditorOptions, ask: PageEdit): Promise<Edi
   // write, or commit, a page that is the author's when the write happens.
   const swap = async (): Promise<Refusal | null> => (await owned() ? write() : 'owned');
   const restore = async (): Promise<void> => {
+    if (!landed) return; // refused before it was written
     const put = await o.store.write(page, after, before, 'librarian');
     if (put.ok) return;
     // The page is no longer what the swap wrote, so the refused text may still be on disk: it stays held.

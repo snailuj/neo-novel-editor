@@ -5,11 +5,15 @@
 // Between staging and committing, the gate (gate.ts) judges what was staged: a librarian
 // edit with a finding is refused, and any other commit goes ahead with its findings logged.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Gate } from './gate.ts';
+import { type Finding, type Gate, GateRefused } from './gate.ts';
+import { withOwnIndex } from './own-index.ts';
+import type { HoardCheck } from '../hoard-check.ts';
 import { blobPath, excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import type { Git, GitLog } from './runner.ts';
-import { dropLines, keepsLog, stageLine, type LogEntry } from './vault-log.ts';
+import { dropLines, keepsLog, newLine, stageLine, type LogEntry } from './vault-log.ts';
 
 export interface Identity {
   name: string;
@@ -63,13 +67,15 @@ export interface CommitOptions {
   /** Only these paths, relative to the library; everything else waits for the next commit. */
   paths?: readonly string[];
   /** Judges the staged files; none, and nothing is judged. */
-  gate?: Pick<Gate, 'held' | 'judge'>;
+  gate?: Pick<Gate, 'held' | 'judge' | 'refuse'>;
   /** Paths (library-relative) kept out of this commit, as the gate's held paths are. */
   exclude?: readonly string[];
   /** Trailer lines (`Neo-Device: tablet`) added under Neo-Checkpoint, in the order given. */
   trailers?: readonly string[];
   /** What hoard's log says of a librarian commit; written where the clone keeps that log. */
   entry?: LogEntry;
+  /** Hoard's own commit check, asked of a librarian commit before it is made. */
+  check?: HoardCheck;
   log?: GitLog;
 }
 
@@ -137,13 +143,94 @@ function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | u
   return whole;
 }
 
+/** The commit message, a paragraph each. */
+const messageOf = (options: CommitOptions): string[] => [SUBJECTS[options.reason], [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n')];
+
+const gitCommit = (git: Git, repo: LibraryRepo, options: CommitOptions, env: Record<string, string>, pathspecs: readonly string[] = []) => git.run(repo.library, [
+  '-c', 'user.useConfigOnly=true',
+  'commit', '-q', '--no-verify', ...messageOf(options).flatMap((part) => ['-m', part]),
+  ...pathspecs,
+], { env });
+
+/**
+ * What hoard's check finds in the commit `env` would make of the index it names, each on the
+ * file it is about. What the check cannot judge is refused like what it finds: a commit that
+ * changes the author's lines is found out by nothing else.
+ */
+async function askHoard(repo: LibraryRepo, names: readonly string[], options: CommitOptions, env: Record<string, string>): Promise<Finding[]> {
+  if (!options.check) return [];
+  const lines = await options.check({ message: `${messageOf(options).join('\n\n')}\n`, env })
+    .catch((err: unknown) => [`hoard's commit check could not run, so nothing of the librarian's is committed: ${err instanceof Error ? err.message : String(err)}`]);
+  return lines.map((line) => ({ path: names.find((n) => line.includes(blobPath(repo, n))) ?? names[0]!, rule: 'Hoard-Check-Passes', message: line }));
+}
+
+/** The librarian's commit of the staged `names`, with its line of hoard's log, made only once hoard's check has passed it. */
+async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string[], options: CommitOptions): Promise<void> {
+  const paths = names.map((n) => blobPath(repo, n));
+  const lines: string[] = [];
+  try {
+    if (options.entry && keepsLog(repo.top)) lines.push(await stageLine(git, repo.top, options.entry, paths));
+    await withOwnIndex(git, repo.top, [...paths, ...lines], async (index) => {
+      const env = { ...identityEnv(options.who, options), ...index };
+      const findings = await askHoard(repo, names, options, env);
+      if (findings.length) {
+        if (options.gate) options.gate.refuse(names, findings);
+        throw new GateRefused(findings);
+      }
+      await gitCommit(git, repo, options, env);
+    });
+  } catch (err) {
+    await dropLines(git, repo.top, lines).catch((late: unknown) => {
+      options.log?.('error', 'git.log_line: the commit failed, and its log line could not be taken back; the next start does', { lines, message: String(late) });
+    });
+    throw err;
+  }
+}
+
+/** Stores `text` as git would for an add of `name` (from the clone's top), and returns its blob. */
+async function blobOf(git: Git, top: string, name: string, text: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'neo-text-'));
+  try {
+    const file = path.join(dir, 'text');
+    await writeFile(file, text);
+    // --path: git's line ending rules for that name
+    return (await git.run(top, ['hash-object', '-w', '--path', name, '--', file])).stdout.trim();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Asks the gate and hoard's check of a librarian commit that would hold `text` as the page at `rel`, before
+ * that text is written anywhere. Throws GateRefused when it may not be committed: a refused
+ * edit is then never on the page, where a device could read it, or a stop of the server leave
+ * it for the author's next commit.
+ */
+export async function checkText(git: Git, where: RepoLike, rel: string, text: string, { gate, ...options }: Omit<CommitOptions, 'gate'> & { gate?: Pick<Gate, 'check'> }): Promise<void> {
+  const found = gate?.check([{ path: rel, text }]) ?? [];
+  if (found.length) throw new GateRefused(found);
+  if (!options.check) return;
+  const repo = toRepo(where);
+  const name = blobPath(repo, rel);
+  const given = new Map([[name, await blobOf(git, repo.top, name, text)]]);
+  if (options.entry && keepsLog(repo.top)) {
+    const line = newLine(options.entry, [name]);
+    given.set(line.rel, await blobOf(git, repo.top, line.rel, line.text));
+  }
+  await withOwnIndex(git, repo.top, [...given.keys()], async (index) => {
+    const findings = await askHoard(repo, [rel], options, { ...identityEnv(options.who, options), ...index });
+    if (findings.length) throw new GateRefused(findings);
+  }, given);
+}
+
 /**
  * Stages and commits every change, or those of options.paths; null when nothing changed.
  * Add, diff and commit all carry the same pathspecs, rooted at the top of the work tree
  * under the library's prefix, so a file staged outside the library by anyone else is never
  * committed here, and the commit holds what was staged and judged, no more. The one
  * exception is a merge or a cherry-pick (commitsWhole): all that is staged is judged and
- * committed, or the commit is refused before it stages anything.
+ * committed, or the commit is refused before it stages anything. A librarian's commit is made
+ * from an index of its own, which hoard's check is shown (commitChecked).
  */
 export async function commitAll(git: Git, where: RepoLike, options: CommitOptions): Promise<Committed | null> {
   const repo = toRepo(where);
@@ -165,33 +252,29 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   ];
   await git.run(library, ['add', '-A', ...scope]);
   const taken = whole ? [] : scope;
-  const { stdout: staged } = await git.run(library, ['diff', '--cached', '--name-only', '-z', ...taken]);
+  const { stdout: staged } = await git.run(library, ['diff', '--cached', '--no-renames', '--name-only', '-z', ...taken]);
   const names = libraryNames(repo, staged.split('\0').filter(Boolean), options.log);
   if (!names.length) return null;
+  // A failure here must not take the place of the refusal: whoever asked puts the page back on that.
+  const unstage = () => git.run(library, ['reset', '-q', '--', ...names.map((p) => literalSpec(repo, p))]).catch((err: unknown) => {
+    options.log?.('error', 'git.unstage: a refused edit is still staged; the next commit of its files stages them afresh', { names, message: String(err) });
+  });
   if (gate) {
     try {
       gate.judge(names, blocking);
     } catch (err) {
-      await git.run(library, ['reset', '-q', '--', ...names.map((p) => literalSpec(repo, p))]);
+      await unstage();
       throw err;
     }
   }
-  const lines: string[] = [];
-  try {
-    if (options.who === 'librarian' && options.entry && keepsLog(repo.top)) lines.push(await stageLine(git, repo.top, options.entry, names.map((n) => blobPath(repo, n))));
-    await git.run(library, [
-      '-c', 'user.useConfigOnly=true',
-      'commit', '-q', '--no-verify',
-      '-m', SUBJECTS[options.reason],
-      '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
-      ...taken, ...lines.map((rel) => `:(top,literal)${rel}`),
-    ], { env: identityEnv(options.who, options) });
-  } catch (err) {
-    await dropLines(git, repo.top, lines).catch((late: unknown) => {
-      options.log?.('error', 'git.log_line: the commit failed, and its log line could not be taken back; the next start does', { lines, message: String(late) });
-    });
-    throw err;
-  }
+  if (options.who === 'librarian' && !whole) {
+    try {
+      await commitChecked(git, repo, names, options);
+    } catch (err) {
+      if (err instanceof GateRefused) await unstage();
+      throw err;
+    }
+  } else await gitCommit(git, repo, options, identityEnv(options.who, options), taken);
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
 }

@@ -45,7 +45,7 @@ async function started(t: Parameters<typeof tempHoard>[0], extra: Partial<OpsOpt
   // the librarian wrote the wiki page, so blame gives its words to the librarian
   git(h.repo, '-c', `user.name=${LIBRARIAN.name}`, '-c', `user.email=${LIBRARIAN.email}`, 'commit', '-q', '-m', 'seed');
   const { lines, log } = captureLog();
-  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, clock: fakeClock().clock });
+  const library = await openLibrary({ repo: h.repo, library: h.library, state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...extra });
   const server = createServer(library.tree, { log, ops, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

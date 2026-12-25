@@ -36,14 +36,25 @@ export function opId(prefix: string): string | undefined {
   return `${prefix}-k${createHash('sha256').update(`${now.key}\0${prefix}\0${n}`).digest('hex').slice(0, 24)}`;
 }
 
-const edit = new AsyncLocalStorage<Map<string, string | null>>();
+/** Asked of each page an edit is about to write, with its new text; it throws where that may not be written. */
+export type BeforePage = (p: string, text: string) => Promise<void>;
 
-/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). */
-export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>): Promise<T> {
-  return edit.run(writes, job);
+const edit = new AsyncLocalStorage<{ writes: Map<string, string | null>; before?: BeforePage }>();
+
+/** Runs `job` recording, in `writes`, the version each tree write it makes leaves (null: removed). `before` is asked of each page first. */
+export function recordingWrites<T>(writes: Map<string, string | null>, job: () => Promise<T>, before?: BeforePage): Promise<T> {
+  return edit.run({ writes, before }, job);
+}
+
+/** Called by the tree writer before it writes a page's text. False when nobody asked for it, as outside an edit. */
+export async function beforePage(p: string, bytes: string | Uint8Array): Promise<boolean> {
+  const before = edit.getStore()?.before;
+  if (!before || !p.endsWith('.html')) return false;
+  await before(p, typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+  return true;
 }
 
 /** Called by the tree writer after each change; outside an edit it does nothing. */
 export function noteWrite(p: string, version: string | null): void {
-  edit.getStore()?.set(p, version);
+  edit.getStore()?.writes.set(p, version);
 }
