@@ -3,13 +3,13 @@
 // or one was lost, so each of these edits is held against the table itself: the same rows
 // and cells after it as before, no other byte changed, and no tag left open in the cell.
 
-import { invertedEffects } from '@codemirror/commands';
-import { EditorState, MapMode, StateEffect, StateField, Transaction, type Extension, type StateEffectType } from '@codemirror/state';
+import { historyField, invertedEffects } from '@codemirror/commands';
+import { Compartment, EditorState, MapMode, StateEffect, StateField, Transaction, type Extension, type StateEffectType } from '@codemirror/state';
 import { defects } from './balance.ts';
 import { cellStarting, keepsToCell, type CellInNote } from './grid.ts';
 import { follow } from './keep-place.ts';
 import { parseModel, type Model, type Range } from './model.ts';
-import { modelField, rawChanges, throughCell, trusted } from './state.ts';
+import { modelField, rawChanges, throughCell } from './state.ts';
 
 /** How many faults a cell's tags had before an edit, which undoing the edit may bring back. */
 const faultsBefore = StateEffect.define<number>();
@@ -23,7 +23,6 @@ type Typed = ReadonlyMap<number, number>;
 
 /** Names the cell of an edit in the history, which knows it only by a place that moves with the text. */
 const cellNamed = StateEffect.define<number>();
-const rewind = StateEffect.define<Typed>();
 let names = 0;
 
 const effectsOf = <T>(tr: Transaction, kind: StateEffectType<T>): T[] =>
@@ -45,8 +44,7 @@ function moveOn(typed: Typed, tr: Transaction): Typed {
 const typedCells = StateField.define<Typed>({
   create: () => new Map(),
   update(typed, tr) {
-    const [back] = effectsOf(tr, rewind);
-    if (back || !tr.docChanged) return back ?? typed;
+    if (!tr.docChanged) return typed;
     const next = new Map(moveOn(typed, tr));
     for (const start of effectsOf(tr, throughCell)) if (nameAt(next, start) === null) next.set(names++, start);
     return next;
@@ -93,28 +91,29 @@ function strays(tr: Transaction): boolean {
   return true;
 }
 
+/** Where a refused undo puts the history that goes on without it. */
+const stepped = new Compartment();
+
 export const cellGuard: Extension = [
   typedCells,
+  stepped.of([]),
   EditorState.transactionFilter.of((tr) => (strays(tr) ? [] : tr)),
   invertedEffects.of(toUndo),
 ];
 
 /**
- * An undo or redo skips the filters. One that would write outside its cell, because the
- * cell has gone from under it since, is taken back in the same breath: the history moves
- * on past it, and the note and the caret stay as they are. So does the caret where another
- * hand has left nothing of the edit to undo.
+ * An undo or redo skips the filters. One that would write outside its cell, because the cell
+ * has gone from under it since, never reaches the note: the history alone moves on past it.
+ * So the text, what is read of it and the caret stay as they are. The caret stays too where
+ * another hand has left nothing of the edit to undo.
  */
 export function heldToCell(trs: readonly Transaction[]): readonly Transaction[] {
   const last = trs.at(-1);
   if (!last || !(last.isUserEvent("undo") || last.isUserEvent("redo")) || !effectsOf(last, throughCell).length) return trs;
   if (last.docChanged && !strays(last)) return trs;
-  const back = last.state.update({
-    changes: last.changes.invert(last.startState.doc),
-    selection: last.startState.selection,
-    effects: rewind.of(last.startState.field(typedCells)),
-    annotations: [trusted.of(true), Transaction.addToHistory.of(false)],
-    filter: false,
-  });
-  return [...trs, back];
+  // the edits before it are kept by their places in the text it would have made, so the
+  // history is worked out by doing it and taking it back, away from the note
+  const back = last.state.update({ changes: last.changes.invert(last.startState.doc), annotations: Transaction.addToHistory.of(false), filter: false });
+  const history = back.state.field(historyField);
+  return [...trs.slice(0, -1), last.startState.update({ effects: stepped.reconfigure(historyField.init(() => history)), filter: false })];
 }

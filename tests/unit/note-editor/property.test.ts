@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { writeFileSync } from 'node:fs';
 import { history, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
-import { parseModel } from '../../../src/note-editor/model.ts';
-import { modelField } from '../../../src/note-editor/state.ts';
+import { assertHeld } from './held.ts';
 import { copy, mount, paste, press } from './mount.ts';
 import { NOTES } from './notes.ts';
 import { CHARS, MARKERS, PASTES, random, typeChar, type Random } from './random.ts';
@@ -150,8 +149,7 @@ function hammer(name: string, start: string, seed: number, tally: Tally): void {
       try {
         strictParse(after);
         // The model moved along by plain typing must equal a fresh read.
-        const model = editor.view.state.field(modelField);
-        expect(model.runs.map((r) => [r.from, r.to, r.block.from, r.block.to])).toEqual(parseModel(after).runs.map((r) => [r.from, r.to, r.block.from, r.block.to]));
+        assertHeld(editor);
         // Several separate keystrokes (a marker) or a two-ended drag are not one local edit.
         if (op !== "marker" && op !== "drag") assertLocal(before, after, touched[0], touched[1]);
         else if (start.includes("<head>")) expect(after.slice(0, after.indexOf("<body>"))).toBe(start.slice(0, start.indexOf("<body>")));

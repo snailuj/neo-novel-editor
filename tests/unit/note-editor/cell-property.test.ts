@@ -8,6 +8,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import { throughCell, trusted } from '../../../src/note-editor/state.ts';
+import { assertHeld } from './held.ts';
 import { cellWithCaret, copy, inCell, mount, paste, press, pressOn, select } from './mount.ts';
 import { CHARS, MARKERS, PASTES, random, typeChar, type Random } from './random.ts';
 
@@ -170,6 +171,7 @@ function takeStep({ editor, steps, rng, complaints, tally }: Run, log: string[])
   log.push(`${log.length} ${op} in cell ${cell}`);
   try {
     act(editor, rng);
+    assertHeld(editor);
     assertStep(op, before, editor.getDoc(), cell);
     // a fault kept inside the cell can still spoil that cell's own words
     if (!faulty) assertShown(editor);

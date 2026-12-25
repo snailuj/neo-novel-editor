@@ -3,28 +3,16 @@
 
 import { afterEach, describe, expect, it } from './kit.ts';
 import { pictureOf } from '../../../src/note-editor/decorate.ts';
-import { parseModel, type Elem, type Model } from '../../../src/note-editor/model.ts';
+import { parseModel } from '../../../src/note-editor/model.ts';
 import { typedInCell, typedInPlace } from '../../../src/note-editor/incremental.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 import { SAMPLE } from './fixtures.ts';
+import { plain } from './held.ts';
 import { cellWithCaret, inCell, mount, paste, press, pressOn, select, type } from './mount.ts';
 import { NOTES } from './notes.ts';
 
 afterEach(() => {
   document.body.textContent = "";
-});
-
-const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from];
-
-/** A model as plain data, without the object links. */
-const plain = (model: Model) => ({
-  source: model.source,
-  body: model.body,
-  elements: model.elements.map(elem),
-  blocks: model.blocks.map(elem),
-  comments: model.comments,
-  runs: model.runs.map((r) => [r.from, r.to, r.pre, elem(r.block), r.task && elem(r.task), r.inlines.map(elem), model.elements.includes(r.block) || r.block === model.root]),
-  linked: model.elements.every((e) => e.parent!.children.includes(e)),
 });
 
 function drawn(editor: ReturnType<typeof mount>) {

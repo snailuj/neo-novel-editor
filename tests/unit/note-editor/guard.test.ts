@@ -6,6 +6,7 @@ import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Transaction } from '@codemirror/state';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import { throughCell, trusted } from '../../../src/note-editor/state.ts';
+import { assertHeld } from './held.ts';
 import { cellWithCaret, inCell, mount, press, pressOn, select, tableCell, type } from './mount.ts';
 
 const TABLE = "<table>\n<tr><td>Bell</td><td>three</td></tr>\n<tr><td>Chain</td><td></td></tr>\n</table>";
@@ -203,6 +204,44 @@ describe("undo in a cell after another hand changed the table", () => {
         }
       });
     }
+  }
+
+  const PLACES: [string, (doc: string) => string][] = [
+    ["its table replaced by a paragraph", (doc) => doc.replace(/<table>.*<\/table>/s, "<p>New words</p>")],
+    ["its table replaced by a list", (doc) => doc.replace(/<table>.*<\/table>/s, "<ul>\n<li>oak</li>\n</ul>")],
+    ["its table taken out", (doc) => doc.replace(/<table>.*<\/table>\n/s, "")],
+    ["a column and a paragraph under it put in", (doc) => doc.replaceAll("<tr>", "<tr><td></td>").replace("</table>\n", "</table>\n<p>New words</p>\n")],
+  ];
+  for (const [name, change] of PLACES) {
+    it(`refused after ${name}, never touches the note, and the next letters go where they show`, () => {
+      quiet();
+      for (const between of ["\n", ""]) for (const how of ["undo typed", "undo wiped", "redo typed"] as const) {
+        const seen: string[] = [];
+        const editor = mount(tableOf(ROWS, between), { onChange: (doc) => { seen.push(doc); } });
+        pressOn(tableCell(editor, 1, 1));
+        (how === "undo wiped" ? wipe : typeIn)(editor);
+        if (how === "redo typed") editor.run("undo");
+        editor.update(change(editor.getDoc()));
+        const theirs = editor.getDoc();
+        assertHeld(editor);
+        seen.length = 0;
+        editor.run(how === "redo typed" ? "redo" : "undo");
+        expect([how, editor.getDoc(), seen]).toEqual([how, theirs, []]);
+        assertHeld(editor);
+        const end = theirs.indexOf("b</p>") + 1;
+        select(editor, end);
+        type(editor, " and more");
+        expect(editor.getDoc()).toBe(theirs.replace("b</p>", "b and more</p>"));
+        const words = theirs.indexOf("New words</p>");
+        if (words > 0) {
+          select(editor, words + "New words".length);
+          type(editor, "!");
+          expect(editor.getDoc()).toContain("<p>New words!</p>");
+        }
+        assertHeld(editor);
+        editor.destroy();
+      }
+    });
   }
 
   it("goes on to the edit before one it had to leave, in a cell of the same table", () => {
