@@ -105,6 +105,20 @@ test('a save of what the disk already holds, and a retried save an outside edit 
   await retry.tree.close();
 });
 
+test('a save that names the outside edit it replaces is written, also when it puts back the text the server last held', async (t) => {
+  const cases = {
+    'over the edit': { outside: edited, pre: (h: { repo: string }) => ({ ifMatch: blob(h.repo, 'by hand') }) },
+    'over a delete': { outside: (h: { repo: string }) => rmSync(at(h, 'wiki/a.html')), pre: () => NEW },
+  };
+  for (const [name, { outside, pre }] of Object.entries(cases)) {
+    const { h, tree, v1, seq, since } = await changedOutside(t, outside);
+    assert.deepEqual(await tree.put('wiki/a.html', Buffer.from('v1'), pre(h)), { version: v1, seq: seq + 2 }, `${name}: one seq for the edit, one for the save`);
+    assert.equal(onDisk(h, 'wiki/a.html'), 'v1', name);
+    assert.deepEqual(since(), [{ path: 'wiki/a.html', version: v1 }], name);
+    await tree.close();
+  }
+});
+
 test('on a disk that folds case, a create or a save under another spelling than the disk\'s never lands on the file made or renamed outside', async (t) => {
   const h = tempHoard(t);
   const tree = await openTree({ repo: h.repo, library: 'library', state: h.state, log: captureLog().log, disk: foldingDisk() });

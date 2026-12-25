@@ -438,9 +438,11 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       return enqueue([p], async () => {
         const recorded = { version: index.get(p)?.version, seq };
         await catchUp([p]);
-        // A retried save that an outside edit followed did land; the seq is from before the edit, so the client still hears of that.
-        if (recorded.version === version) return { version, seq: recorded.seq };
         const current = index.get(p)?.version ?? null;
+        const seen = current === null ? ifNoneMatch === '*' : ifMatch === current;
+        // A retried save that an outside edit followed did land; the seq is from before the edit, so the
+        // client still hears of that. One that names what the disk holds now is a new save, and is written.
+        if (recorded.version === version && !seen) return { version, seq: recorded.seq };
         if (current === version) return { version, seq };
         if (current !== null) {
           if (ifNoneMatch === '*') throw stale(current);
