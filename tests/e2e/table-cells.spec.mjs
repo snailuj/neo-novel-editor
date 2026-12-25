@@ -261,9 +261,14 @@ for (const [side, key, holds] of [
   });
 }
 
+// The row keeps a word of its first cell, or the save would take it for another row and ask
+// (src/hoard/wiki/note-merge.ts). The editor goes by all of the row's words, and loses the cell.
+const RENAMED = 'Monday early';
+
 for (const [what, row, change] of [
-  ['its row has another name', 1, (doc) => doc.replace('Monday', 'Moonday')],
-  ['its table is drawn again', 2, (doc) => doc.replace('<tr><td>Monday', '<tr><td>Sunday</td><td>04:20</td><td></td></tr>\n<tr><td>Moonday').replace('<table>', '<table class="tide">')],
+  ['its row has another name', 1, (doc) => doc.replace('Monday', RENAMED)],
+  // with a row more than there was, above it
+  ['its table is drawn again', 2, (doc) => doc.replace('Monday', RENAMED).replace('</thead>', '<tr><td>Sunday</td><td>04:20</td><td></td></tr>\n</thead>').replace('<table>', '<table class="tide">')],
 ]) {
   test(`a word being composed ends where it was when ${what} and the text changed too, and the rest of it goes nowhere`, async () => {
     await withNote(NOTE, async ({ page, file, elsewhere }) => {
@@ -274,7 +279,7 @@ for (const [what, row, change] of [
       for (const text of ['a', 'ab', 'abc']) await compose(text);
       const theirs = change(BELL).replace('Above.', 'Over it.');
       await elsewhere(theirs);
-      await expect(cell(page, row, 0)).toHaveText('Moonday');
+      await expect(cell(page, row, 0)).toHaveText(RENAMED);
       await compose('abcd');
       await ime.send('Input.insertText', { text: 'abcd' });
       expect(await where(page)).toBe('elsewhere');
@@ -292,7 +297,7 @@ for (const [what, row, change] of [
 // Rule: after a word was cut short, a key goes nowhere only while it can still be of that word, or
 // is meant to mend it. After a second without one the note has the keyboard again, and no key,
 // and no going to another window and back, leaves it with neither.
-const CUT_SHORT = BELL.replace('Monday', 'Moonday').replace('Above.', 'Over it.');
+const CUT_SHORT = BELL.replace('Monday', RENAMED).replace('Above.', 'Over it.');
 
 /** The window goes to the back for a while and returns: Playwright keeps every page in front, so what Chrome does to the page is done here. */
 async function toAnotherWindow({ page }, ms) {
@@ -346,7 +351,7 @@ for (const [what, then, words = 'Now '] of [
       const ime = await page.context().newCDPSession(page);
       for (const text of ['a', 'ab', 'abc']) await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
       await elsewhere(CUT_SHORT);
-      await expect(cell(page, 1, 0)).toHaveText('Moonday');
+      await expect(cell(page, 1, 0)).toHaveText(RENAMED);
       expect(await where(page)).toBe('elsewhere');
       await then({ page, ime });
       await page.keyboard.type(words.replace('\u00ea', ''));
