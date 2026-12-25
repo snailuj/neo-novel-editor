@@ -17,7 +17,8 @@ export type RemoveResult = { ok: true; seq: number } | Refused;
 
 export interface Remote {
   readonly url: string;
-  state(): Promise<{ epoch: string; seq: number }>;
+  /** `folders`: what the server says it serves (`readFolders`); left out by one that serves everything. */
+  state(): Promise<{ epoch: string; seq: number; folders?: unknown }>;
   changes(since: number, limit?: number): Promise<ChangesPage>;
   /** null when the server has no such file. */
   get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
@@ -96,7 +97,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const res = await call('GET', '/v1/state');
       if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
       const body = await json(res);
-      return { epoch: String(body.epoch), seq: Number(body.seq) };
+      return { epoch: String(body.epoch), seq: Number(body.seq), ...('folders' in body ? { folders: body.folders } : {}) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);

@@ -9,13 +9,35 @@ import { StoreError } from '../types.ts';
 // Compared folded, since a Mac or Windows disk would take `.Neo-Sync/` for `.neo-sync/`.
 const DEVICE_ONLY_TOP = new Set(['.neo-sync', '.git', 'backups', 'exports', 'neo-errors.log', '_catalog.txt']);
 
-export function isSynced(p: string): boolean {
+/**
+ * A server may serve only some names at the top of its library, and says which in /v1/state:
+ * `INDEX.html` a file, `lore/` a folder, `book-*` and a slash every folder whose name begins so. Undefined:
+ * it said none, so it serves everything. Any other answer throws: a list taken wrongly could
+ * send what the writer keeps from the server.
+ */
+export function readFolders(said: unknown): string[] | undefined {
+  if (said === undefined) return undefined;
+  const readable = Array.isArray(said) && said.length > 0 && said.every((f) => typeof f === 'string' && /^[^/*]+(\*?\/)?$/.test(f));
+  if (!readable) throw new Error(`not a list of folders this version reads: ${JSON.stringify(said)}`);
+  return said;
+}
+
+/** Whether `folders` holds `p`, by the server's own rules (server/folders.ts there): exact case, names at the top only. */
+function serves(folders: readonly string[], p: string): boolean {
+  if (!p.includes('/')) return folders.includes(p);
+  const top = p.slice(0, p.indexOf('/') + 1);
+  return folders.some((f) => (f.endsWith('*/') ? top.startsWith(f.slice(0, -2)) : f === top));
+}
+
+/** Whether `p` travels: it is a library path, no device-only one, and in the server's list when there is one. */
+export function isSynced(p: string, folders?: readonly string[]): boolean {
   if (p === '' || p.includes('\\') || p.includes('\0') || p.includes(':')) return false;
   const parts = p.split('/');
   if (parts.some((s) => s === '' || s === '.' || s === '..')) return false;
   if (DEVICE_ONLY_TOP.has(parts[0].toLowerCase())) return false;
   const name = parts[parts.length - 1];
-  return !(name.endsWith('.tmp') || name.endsWith('.icloud') || name.endsWith('.json.bak') || name === '.DS_Store');
+  return !(name.endsWith('.tmp') || name.endsWith('.icloud') || name.endsWith('.json.bak') || name === '.DS_Store')
+    && (folders === undefined || serves(folders, p));
 }
 
 /** The file in the local copy for a synced path. A path that is not synced is refused, so a server can never name a file outside the copy. */
