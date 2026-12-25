@@ -1344,3 +1344,47 @@ for (const c of [
     await expect.poll(() => zuluKept(fixture, bookId), 'and once it is, in no other').toBe(false);
   }));
 }
+
+// Rule: an undo whose chapters are saved only after its book was left writes the list as the
+// writer left it, and once the book was opened again it writes nothing: another page has it.
+for (const c of [
+  { name: 'left', go: async () => {}, darlings: ['Kite words.'] },
+  { name: 'left for another', go: async (page, id, other) => page.evaluate((id) => openBook(id), other), darlings: ['Kite words.'] },
+  { name: 'left and opened again', go: (page, id) => page.evaluate((id) => openBook(id), id), darlings: ['Kite words.'] },
+  // (the page showed the chapter's words in Darlings too, and the writer may count on them there)
+  {
+    name: 'left, opened again and left again', untouched: true, darlings: ['Old line.', WORDS_TWO],
+    go: async (page, id) => { await page.evaluate((id) => openBook(id), id); await toShelf(page); },
+  },
+  {
+    name: 'left, opened again, written in and left again', darlings: ['Lima words.', 'Kite words.'],
+    go: async (page, id) => {
+      await page.evaluate((id) => openBook(id), id);
+      await page.evaluate(() => footnoteToDarlings({ dataset: { note: 'Lima words.' } }, 'ch-one'));
+      await toShelf(page);
+    },
+  },
+]) {
+  test(`an undo waits for a chapter while Darlings ${c.untouched ? 'is left alone' : 'changes'} and the book is ${c.name}`, withBook(async ({ fixture, page, bookId }) => {
+    const other = await otherBook(page);
+    await withOldDarling(page);
+    await remove(fixture, bookId);
+    await flush(page);
+    await holdWrite(fixture, 'ch-three');
+    await page.evaluate(() => { structuralUndo(); });
+    await expect.poll(() => held(fixture)).toBe(1);
+    if (!c.untouched) {
+      await footnote(page);
+      await page.evaluate(() => switchTab('darlings'));
+      await page.locator('.darling', { hasText: 'Old line.' }).locator('.d-del').click();
+      await expect.poll(() => darlingsOnDisk(fixture, bookId), 'the list as the writer has it').toEqual(['Kite words.']);
+    }
+    await toShelf(page);
+    await c.go(page, bookId, other);
+    await release(fixture);
+    await expect.poll(() => page.evaluate(() => Object.keys(chapterChain).length)).toBe(0);
+    await page.waitForTimeout(500);
+    expect(await darlingsOnDisk(fixture, bookId)).toEqual(c.darlings);
+    expect((await onDisk(fixture, bookId)).order).toEqual(IDS);
+  }));
+}

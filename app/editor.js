@@ -6,6 +6,7 @@
 
 let openGeneration = 0; // counts the asks, some of which never open
 let booksOpened = 0; // counts the books put on the page (see undoWatch)
+const lastOpened = {}; // by book, that count as it was last put there
 // A list beside the book (Darlings, the sticky notes) as the book opens. `read` is what
 // its file holds, null with none. A list still waiting for its save has words the file lacks,
 // and another device may have written the file since: the two are merged, and the merged
@@ -58,7 +59,7 @@ async function openBook(bookId) {
   // the open book closes first; a book a shelf export borrowed meanwhile was never open
   if (window.NeoPlugins && book && !shelfExport) NeoPlugins.emit('book-close', { bookId: book.id });
   book = meta;
-  booksOpened++;
+  lastOpened[bookId] = ++booksOpened;
   showWindowTitle();
   forgetSnapshots();
   forgetSpelling();
