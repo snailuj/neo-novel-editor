@@ -140,3 +140,19 @@ test('a move and a removal are conditional too, and the index follows them', asy
   assert.equal((await files.remove('Deleted Books/a b.txt', version)).ok, true);
   assert.deepEqual(await server.paths(), []);
 });
+
+test('after the server rebuilds its index nothing remembered from the old one survives', async (t) => {
+  const before = await testServer(t);
+  const rebuilt = await testServer(t);
+  await before.put('book-x/kept.html', 'as it was');
+  await before.put('book-x/gone.html', 'since removed');
+  await rebuilt.put('book-x/kept.html', 'as it is now');
+  let now = before;
+  const fetcher: typeof fetch = (input, init) => fetch(String(input).replace(before.url, now.url), init);
+  const files = createServerFiles({ url: before.url, device: 'phone', fetch: fetcher });
+  await files.refresh();
+  now = rebuilt;
+  await files.refresh();
+  assert.deepEqual(files.list(''), ['book-x/kept.html']);
+  assert.equal(dec(await files.read('book-x/kept.html')), 'as it is now');
+});
