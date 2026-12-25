@@ -68,8 +68,10 @@ test('a pull that changes served and unserved files updates both on disk through
   assert.equal(readFileSync(path.join(h.repo, '_deprecated', 'new.html'), 'utf8'), '<p>gone</p>');
 });
 
-test('a pull that brings links to an unserved page, a new one and one in a served page\'s place, tells devices of neither and only that the page is gone', { skip: process.platform === 'win32' }, async (t) => {
+test('a pull that brings links to an unserved page, a new one and one in a served page\'s place, tells devices of neither and only that the page is gone', async (t) => {
   const h = syncVault(t);
+  // git for Windows writes a link as a file holding its target unless it is told to make links
+  for (const clone of [h.repo, h.other]) git(clone, 'config', 'core.symlinks', 'true');
   pushFrom(h.other, { '_meta/secret.html': '<p>secret</p>' });
   git(h.repo, 'pull', '-q', 'origin', 'main');
   const l = await openWithHistory(t, h, { folders: folders(), syncSeconds: 300 });

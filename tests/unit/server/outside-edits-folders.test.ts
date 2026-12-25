@@ -74,7 +74,7 @@ test('on a disk that folds case, a listed name never leads to an unlisted folder
   assert.deepEqual(since(), [['inbox/hand.html', 'held']]);
 });
 
-test('of an edit\'s writes, one the list does not serve or a link now leads to does not stand, and only the second is told, as gone', { skip: process.platform === 'win32' }, async (t) => {
+test('of an edit\'s writes, one the list does not serve or a link now leads to does not stand, and only the second is told, as gone', async (t) => {
   const h = vault(t);
   write(h.repo, '_meta/a.html', '<p>a</p>');
   const { tree, since } = await served(t, h);
@@ -83,7 +83,7 @@ test('of an edit\'s writes, one the list does not serve or a link now leads to d
   assert.deepEqual(await tree.standing(writes), ['inbox/a.html', 'lore/b.html'], 'the baseline');
   rmSync(path.join(h.repo, 'inbox'), { recursive: true });
   // the same bytes through the link, so only the link tells
-  symlinkSync('_meta', path.join(h.repo, 'inbox'));
+  symlinkSync('_meta', path.join(h.repo, 'inbox'), 'junction');
   assert.deepEqual(await tree.standing(writes), ['lore/b.html']);
   assert.deepEqual(since(), [['inbox/a.html', 'gone']]);
 });

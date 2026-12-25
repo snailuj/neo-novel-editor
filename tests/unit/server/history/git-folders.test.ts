@@ -322,7 +322,7 @@ for (const [mode, at] of [['a list', ''], ['one library folder', 'library/'], ['
   });
 }
 
-test('a listed file that is a link is left out of commits too', { skip: process.platform === 'win32' }, async (t) => {
+test('a listed file that is a link is left out of commits too', async (t) => {
   const { top, save, taken } = listed(t);
   seedVault(top);
   await save();

@@ -153,12 +153,10 @@ test('Gate-Judges-Regular-Files: a link and a file whose folder is a file now ar
   const expected = ['A\twiki/Bad.html', 'A\twiki/flat', 'D\twiki/flat/Old.html'];
   // Windows: the link is a junction, which git cannot keep. It takes one for the folder it leads to, so it is left out, and so are the files there
   if (process.platform !== 'win32') expected.push('A\twiki/link');
-  if (process.platform !== 'win32') {
-    mkdirSync(path.join(library, '.neo/book-fox-1/chapters'), { recursive: true });
-    for (const [at, to] of [['wiki/Alias.html', 'Alias.html'], ['.neo/book-fox-1/chapters/c1.json', 'c1.json'], ['.neo/scheme.json', 'c1.json']] as const) {
-      symlinkSync(path.join(outside, to), path.join(library, at));
-      expected.push(`A\t${at}`);
-    }
+  mkdirSync(path.join(library, '.neo/book-fox-1/chapters'), { recursive: true });
+  for (const [at, to] of [['wiki/Alias.html', 'Alias.html'], ['.neo/book-fox-1/chapters/c1.json', 'c1.json'], ['.neo/scheme.json', 'c1.json']] as const) {
+    symlinkSync(path.join(outside, to), path.join(library, at));
+    expected.push(`A\t${at}`);
   }
   assert.ok(await commitAll(git, library, { who: 'author', reason: 'idle', librarian, gate }));
   const shown = (await git.run(library, ['show', '--name-status', '--no-renames', '--format=', 'HEAD'])).stdout.split('\n').filter(Boolean);

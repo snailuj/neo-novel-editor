@@ -203,9 +203,11 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
 
   /** The rule itself, asked after each request: `said` is the request, whose own words do not count. */
   const kept = (what: string, said: Said, answer: string) => {
-    const own = `${decodeURIComponent(said.path)} ${JSON.stringify(said.json ?? '')}`;
-    for (const no of [SECRET, String(SIZE), blobId(TRUTH), ...[HID, NAME, outside, JSON.stringify(outside).slice(1, -1), outside.replaceAll('\\', '/')].filter((word) => !own.includes(word))]) {
-      assert.ok(!answer.includes(no), `${what} says ${no}: ${answer.slice(0, 600)}`);
+    // Windows takes either slash, and JSON doubles one of them
+    const folded = (text: string) => text.replace(/[\\/]+/g, '/');
+    const own = folded(`${decodeURIComponent(said.path)} ${JSON.stringify(said.json ?? '')}`);
+    for (const no of [SECRET, String(SIZE), blobId(TRUTH), ...[HID, NAME, folded(outside)].filter((word) => !own.includes(word))]) {
+      assert.ok(!folded(answer).includes(no), `${what} says ${no}: ${answer.slice(0, 600)}`);
     }
     assert.deepEqual(unserved(), was, `${what} changed a file that is not served`);
   };

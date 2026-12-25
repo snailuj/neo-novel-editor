@@ -311,7 +311,7 @@ test('a rename in a served list is the author\'s, with the links to it, and a pa
 
 const SECRET = note(QUAY, '<p data-block="b">SECRETWORD is open.</p>');
 
-test('a claim on a page that is not served, or that a link leads to, is refused, and one kept from before puts none of its words in a commit', { skip: process.platform === 'win32' }, async (t) => {
+test('a claim on a page that is not served, or that a link leads to, is refused, and one kept from before puts none of its words in a commit', async (t) => {
   // each names a file outside the list, whose words are what the claimed edit would have made
   const reached = ['wiki/Wharf.html', 'lore/ln/Wharf.html', 'sources/Wharf.html', 'lore/deep/Wharf.html', 'lore/One.html'];
   const s = await served(t, {
@@ -322,10 +322,10 @@ test('a claim on a page that is not served, or that a link leads to, is refused,
     before: (repo, state) => {
       write(repo, 'wiki/Wharf.html', SECRET);
       write(repo, '_meta/Wharf.html', SECRET);
-      symlinkSync('../_meta', path.join(repo, 'lore/ln'));
-      symlinkSync('_meta', path.join(repo, 'sources'));
+      symlinkSync('../_meta', path.join(repo, 'lore/ln'), 'junction');
+      symlinkSync('_meta', path.join(repo, 'sources'), 'junction');
       renameSync(path.join(repo, 'lore/deep'), path.join(repo, '..', 'deep'));
-      symlinkSync('../_meta', path.join(repo, 'lore/deep'));
+      symlinkSync('../_meta', path.join(repo, 'lore/deep'), 'junction');
       symlinkSync('../_meta/Wharf.html', path.join(repo, 'lore/One.html'));
       const kept = path.join(state, 'librarian-claims');
       mkdirSync(kept, { recursive: true });
@@ -345,10 +345,10 @@ test('a claim on a page that is not served, or that a link leads to, is refused,
   assert.deepEqual(s.lib.history.gate.held(), []);
 });
 
-test('while .neo holds a link no claim is taken and no edit made', { skip: process.platform === 'win32' }, async (t) => {
+test('while .neo holds a link no claim is taken and no edit made', async (t) => {
   const s = await served(t, { before: (repo) => {
     mkdirSync(path.join(repo, '.neo'));
-    symlinkSync('../_meta', path.join(repo, '.neo/pages'));
+    symlinkSync('../_meta', path.join(repo, '.neo/pages'), 'junction');
   } });
   const outside = status(s.h.repo).filter((line) => !line.includes('.neo'));
   for (const reply of [await s.edit(), await s.op('git.credit', { page: PAGE, before: BEFORE, after: AFTER })]) assert.deepEqual([reply.status, reply.json.code], [409, 'linked']);
@@ -356,7 +356,7 @@ test('while .neo holds a link no claim is taken and no edit made', { skip: proce
 });
 
 for (const link of ['_meta', '_meta/log.d']) {
-  test(`where ${link} is a link, no line of the log is written or cleared through it, and the librarian's edit is committed`, { skip: process.platform === 'win32' }, async (t) => {
+  test(`where ${link} is a link, no line of the log is written or cleared through it, and the librarian's edit is committed`, async (t) => {
     const theirs = '2026-01-02T030405Z-neo-edit-0a1b2c.md';
     let elsewhere = '';
     const s = await served(t, { before: (repo) => {
@@ -367,7 +367,7 @@ for (const link of ['_meta', '_meta/log.d']) {
       mkdirSync(log, { recursive: true });
       writeFileSync(path.join(log, theirs), '- line\n');
       rmSync(path.join(repo, link), { recursive: true, force: true });
-      symlinkSync(elsewhere, path.join(repo, link));
+      symlinkSync(elsewhere, path.join(repo, link), 'junction');
       elsewhere = log;
     } });
     const done = await s.edit();

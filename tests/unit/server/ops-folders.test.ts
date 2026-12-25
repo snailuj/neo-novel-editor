@@ -402,7 +402,7 @@ function link(repo: string, at: string, to: string): void {
 
 const LINKS: [at: string, to: string][] = [
   ['.neo', '_meta'], ['.neo/marks', '_meta'], ['.neo/ripple', '_meta'], ['.neo/ripple/packets', '_meta'], ['.neo/pages/lore', '_meta/lore'], ['.neo/a/b/c/d', '_meta/gone'],
-  ...(process.platform === 'win32' ? [] : [['.neo/companion.json', '_meta/companion.json'], ['.neo/marks/lore/Tide.html.json', '_meta/rulings.jsonl'], ['.neo/ripple/brief.md', '_meta/brief.md']] as [string, string][]),
+  ['.neo/companion.json', '_meta/companion.json'], ['.neo/marks/lore/Tide.html.json', '_meta/rulings.jsonl'], ['.neo/ripple/brief.md', '_meta/brief.md'],
 ];
 
 for (const [at, to] of LINKS) {

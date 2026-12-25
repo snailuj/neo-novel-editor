@@ -252,7 +252,7 @@ test('a file that turns into a link is told to devices as gone, and no rescan re
   assert.ok(tree.version('lore/b.html'));
 });
 
-test('a file that is a link to one outside the list is neither listed nor read', { skip: process.platform === 'win32' }, async (t) => {
+test('a file that is a link to one outside the list is neither listed nor read', async (t) => {
   const h = vault(t);
   symlinkSync(path.join(h.repo, 'secret.txt'), path.join(h.repo, 'inbox/alias.html'));
   const { tree, client } = await serving(t, h);
