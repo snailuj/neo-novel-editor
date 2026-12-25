@@ -18,7 +18,7 @@ export interface HoardToolsOptions {
   /** The server state folder, outside the repo. */
   state: string;
   log: Log;
-  /** Whether the server serves a name from the clone's top (servesName). */
+  /** Whether the server serves a file, named from `repo` (servesFile). */
   serves: (name: string) => boolean;
   /** `uv` itself; `args` go before `run`. */
   uv?: { command: string; args?: string[] };
@@ -75,7 +75,7 @@ export async function openHoardTools(options: HoardToolsOptions): Promise<HoardT
   const git = createRepoGit(repo);
   const projectsDir = path.join(repo, 'projects');
 
-  const notServed = () => new ApiError('not_served', 403, 'the server does not serve projects/: list it with --folders, as a plain folder at the clone\'s top and not a link');
+  const notServed = () => new ApiError('not_served', 403, 'the server does not serve projects/: list it with --folders (NEO_SERVER_FOLDERS), as a plain folder and not a link');
 
   /** The served `.md` files directly in projects/, by real file name. */
   async function pages(): Promise<{ name: string; file: string }[]> {

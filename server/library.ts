@@ -1,13 +1,13 @@
 // Opens the library the way the server runs it: the tree, the history that commits it, and
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
-import { checkTop, type Folders } from './folders.ts';
+import { checkTop, servesFile, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { othersLine, toldOf } from './findings.ts';
-import { servesName } from './history/pathspec.ts';
 import { openHistory, type History } from './history.ts';
 import { openHoardCheck, type Uv } from './hoard-check.ts';
 import { topLevel } from './git.ts';
@@ -65,7 +65,7 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
       const lines = await hoard.check(asked);
       if (!lines.length) return [];
       log('warn', 'hoard.check.findings', { lines });
-      const told = toldOf(lines, (name) => servesName(history.repo, name));
+      const told = toldOf(lines, (name) => servesFile(history.repo, path.join(history.repo.top, name)));
       return [...told.lines, ...othersLine(told)];
     },
   });
@@ -82,7 +82,8 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
   };
   const tree = await openTree({
-    repo: options.repo, library: options.library, state: options.state, log, serves: history.repo.serves,
+    // its real path, as the history has it: what `serves` looked at is then what is touched
+    repo: await realpath(options.repo), library: options.library, state: options.state, log, serves: history.repo.serves,
     ...(folders ? { folders } : {}),
     onChange: (device) => history.wrote(device),
     hold: refusal,

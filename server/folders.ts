@@ -115,6 +115,9 @@ export function servedIn(root: string, folders?: Folders): Served {
   };
 }
 
+/** The same question of a file named by where it is on the disk, as hoard's tools and git name theirs. */
+export const servesFile = ({ library, serves }: { library: string; serves: Served }, file: string): boolean => serves(path.relative(library, file).split(path.sep).join('/'));
+
 export const notServed = (p: string) => new ApiError('not_served', 403, `not served: ${p}`, { path: p });
 
 /** A link in the folder `p` of `root`, at any depth, or null. Each folder's listing says what is a link, so no file is asked after. */

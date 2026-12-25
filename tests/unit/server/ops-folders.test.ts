@@ -5,8 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { listFolders } from '../../../server/folders.ts';
-import { servesName } from '../../../server/history/pathspec.ts';
+import { listFolders, servesFile } from '../../../server/folders.ts';
 import { openHoardTools } from '../../../server/hoard.ts';
 import { createServer } from '../../../server/http.ts';
 import { openLibrary } from '../../../server/library.ts';
@@ -37,7 +36,7 @@ async function served(t: Parameters<typeof tempHoard>[0], extra: (repo: string) 
   const { lines, log } = captureLog();
   const library = await openLibrary({ repo: h.repo, library: h.library, folders: listFolders(LIST), state: h.state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 0, uv: { command: 'uv' }, clock: fakeClock().clock });
   const ops = await openOps(library, { log, state: h.state, ...options });
-  const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, serves: (name) => servesName(library.history.repo, name), uv: { command: process.execPath } });
+  const hoard = await openHoardTools({ repo: h.repo, state: h.state, log, serves: (name) => servesFile(library.history.repo, path.join(h.repo, name)), uv: { command: process.execPath } });
   const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
@@ -60,7 +59,7 @@ test('Import List on a server given a list refuses every page inside the clone, 
   assert.equal(preview.json.result.count, 0);
   assert.deepEqual(preview.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why]), [
     ['writing/Field Notes.md', 'it is inside the library'],
-    ['_deprecated/Gone.md', 'the server does not serve it'],
+    ['_deprecated/Gone.md', 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link'],
     ['../outside.md', 'it is outside the hoard checkout'],
   ]);
   assert.equal(library.tree.currentSeq(), seq);

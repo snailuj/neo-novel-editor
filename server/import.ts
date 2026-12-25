@@ -50,10 +50,11 @@ const below = (dir: string, file: string) => path.relative(dir, file).split(path
  * are in already, and of the rest only the old vault's may come in, none through a link.
  */
 export function unreadable(file: string, sources: ImportSources, library: string, serves: Served): string | null {
-  if (within(library, file)) return file === library || serves(below(library, file)) ? 'it is inside the library' : 'the server does not serve it';
+  const unserved = 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link';
+  if (within(library, file)) return file === library || serves(below(library, file)) ? 'it is inside the library' : unserved;
   const { hoard, oldVault } = sources;
   if (oldVault && within(oldVault, file)) return linkOn(oldVault, below(oldVault, file)) === null ? null : 'a link leads to it';
-  return within(hoard, file) ? 'the server does not serve it' : 'it is in none of the server\'s checkouts';
+  return within(hoard, file) ? unserved : 'it is in none of the server\'s checkouts';
 }
 
 /** The list, with every page it names inside `root` and every images folder, that `refusal` has nothing against; the rest are left out, as is a page bound for a tree `serves` leaves out. */

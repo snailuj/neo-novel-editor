@@ -83,10 +83,10 @@ test('Import-Preview-Writes-Nothing and Import-Reads-The-Old-Vault-Alone: a prev
     const own = await op('wiki.import', { list: { name: 'own.txt', text }, from: 'hoard', apply });
     assert.deepEqual([own.status, own.json.result.count], [200, 0], JSON.stringify(own.json));
     assert.deepEqual(own.json.result.left.map((l: { path: string; why: string }) => [l.path, l.why]), [
-      ['lore/Harbour.md', 'the server does not serve it'],
+      ['lore/Harbour.md', 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link'],
       ['../outside.md', 'it is outside the hoard checkout'],
       ['library/wiki/Existing.md', 'it is inside the library'],
-      ['no/such.md', 'the server does not serve it'],
+      ['no/such.md', 'the server does not serve it: it serves what --folders (NEO_SERVER_FOLDERS) lists, and no link'],
     ]);
   }
   assert.equal(library.tree.currentSeq(), seq0);

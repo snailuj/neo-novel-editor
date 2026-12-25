@@ -5,8 +5,23 @@
 const PLACED = /^([^:]+)(:\d+)?: (.*)$/s;
 /** A finding that starts with its rule, and names its path after a colon where it has one. */
 const RULE_FIRST = /^([A-Z]{2,}\d+) ([^:]*)(?:: ([^:]+?)(?: \(.*)?)?$/s;
-/** What a finding opens with: its rule, then plain words. Hoard quotes or brackets each name and passage it repeats, so the words end at the first. */
-const OPENING = /^(?:[A-Z]{2,}\d+(?![\w-]))?(?: ?[a-z]+(?:['-][a-z]+)*(?![\w./-]))*/;
+/** The words hoard's rules are told in. A page can have plain words for a name (`Harbour plans.md`), so no other word is passed on. */
+const WORDS = new Set(`
+  a added after again alias alias-only an and as at author authored bare basename be beside blob body bullet but by bytes carries changed checked
+  citation cited claim commit compare computed conversion converter could credential-shaped dash determine duplicate each em evidence file filename
+  found frontmatter ghost has hash his history human id identity import in inline into invalid is it item its key librarian librarian's librarian-only
+  line link list log made makes malformed manifest mark marks measured merge mismatch missing must nested no not of on open or outside over own
+  ownership page paragraph parse pending present prose provenance quotation read receipt refused removed request required retired rewrite role span
+  stage staged still string subkey suggestion text the there to type unavailable unknown was what who with without would wrapped wrote
+`.split(/\s+/));
+const RULE = /^[A-Z]{2,}\d+$/;
+
+/** What a finding opens with: its rule, then as many of hoard's own words as come before the first that is not. */
+function opening(finding: string): string {
+  const words = finding.split(' ');
+  const end = words.findIndex((word, i) => !WORDS.has(word) && !(i === 0 && RULE.test(word)));
+  return words.slice(0, end === -1 ? undefined : end).join(' ');
+}
 
 export interface Told {
   /** A line for each finding about a served file: its place, its rule and the rule's plain words. */
@@ -19,11 +34,11 @@ export interface Told {
 export function toldOf(lines: readonly string[], serves: (name: string) => boolean): Told {
   const told = lines.flatMap((line) => {
     const placed = PLACED.exec(line);
-    if (placed && serves(placed[1]!)) return [`${placed[1]}${placed[2] ?? ''}: ${OPENING.exec(placed[3]!)![0]}`];
+    if (placed && serves(placed[1]!)) return [`${placed[1]}${placed[2] ?? ''}: ${opening(placed[3]!)}`];
     const first = RULE_FIRST.exec(line);
     // a commit's own fault, such as its identity; a finding that names a file has a colon
-    if (first && !line.includes(':')) return [OPENING.exec(line)![0]];
-    if (first?.[3] && serves(first[3])) return [`${first[3]}: ${OPENING.exec(`${first[1]} ${first[2]}`)![0]}`];
+    if (first && !line.includes(':')) return [opening(line)];
+    if (first?.[3] && serves(first[3])) return [`${first[3]}: ${opening(`${first[1]} ${first[2]}`)}`];
     return [];
   });
   return { lines: told, others: lines.length - told.length };

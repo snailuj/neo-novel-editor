@@ -1,8 +1,9 @@
 // Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address> --librarian "Name <email>"`.
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { parseConfig } from './config.ts';
+import { servesFile } from './folders.ts';
 import { openHoardTools } from './hoard.ts';
-import { servesName } from './history/pathspec.ts';
 import { createServer } from './http.ts';
 import { createLogger } from './log.ts';
 import { openLibrary } from './library.ts';
@@ -17,7 +18,8 @@ async function main(): Promise<void> {
     author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds, uv: { command: config.uv },
   });
   const { tree } = library;
-  const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, serves: (name) => servesName(library.history.repo, name), uv: { command: config.uv } });
+  const repo = await realpath(config.repo);
+  const hoard = await openHoardTools({ repo, state: config.state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: { command: config.uv } });
   const ops = await openOps(library, {
     log, state: config.state, ...(config.oldVault ? { oldVault: config.oldVault } : {}),
     // the meaning model's vectors live in the state folder, outside the clone
