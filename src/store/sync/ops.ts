@@ -37,12 +37,16 @@ import { SyncOffline, type OpResult, type Remote } from './remote.ts';
 // A librarian edit of a page can end up inside a file instead: the page had unsent words, or the op was
 // let go. The server is then told of the edit (`git.credit`) right before it is sent that file, so its
 // commit gives those lines to the librarian. This is not queued with the ops, since the file does not
-// wait for them; and a server that will not take it still gets the file.
+// wait for them; and a server that will not take it still gets the file. One that gives no answer is asked again
+// under the same key, a few ticks long.
 //
 // A send the server puts off (one of the few refusals that pass, or no answer) leaves that op at
 // the head of the queue for the next tick; the ops behind it wait, so the order holds, and the
 // pull and the file sends go on. An op that is done on the server and whose files cannot be
 // brought down yet (a locked page, a refused fetch) keeps only those files held: the ops behind it go up.
+
+/** How often a git.credit that gets no answer is sent, a push apart, before its page goes up without it. */
+const CREDIT_TRIES = 5;
 
 export const QUEUED_CHANNELS: ReadonlySet<string> = new Set([
   'marks.add', 'marks.reply', 'marks.state',
@@ -228,6 +232,8 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
     compact();
   }
 
+  /** How often each credit got no answer, or one that may pass, from a server that answered other requests. */
+  const unanswered = new Map<string, number>();
   sync.setBeforePut(async (r, p) => {
     load();
     for (const c of credits.filter((x) => x.page === p)) {
@@ -236,13 +242,19 @@ export function createOpsQueue({ root, sync, remote, log, channels = QUEUED_CHAN
         const out = await r.op('git.credit', { page: c.page, before: c.before, after: c.after }, c.credit);
         if (!out.ok) {
           if (WAIT_CODES.has(out.code)) throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { whole: true });
+          if (out.status >= 500) throw new SyncOffline(`git.credit: ${out.status} ${out.code}`, { status: out.status });
           why = `${out.status} ${out.code}`;
         }
       } catch (err) {
-        // no answer from the server at all: the file would fare no better. An answer to this alone does not hold the file.
+        // no answer from the server at all: the file would fare no better
         if (!(err instanceof SyncOffline) || err.whole || !(await r.state().then(() => true, () => false))) throw err;
+        // A line cut once, or a fault that passes, only puts the file off to a later tick; one that stays does not hold it for good.
+        const tries = (unanswered.get(c.credit) ?? 0) + 1;
+        unanswered.set(c.credit, tries);
+        if ((err.status === undefined || err.status >= 500) && tries < CREDIT_TRIES) throw err;
         why = err.message;
       }
+      unanswered.delete(c.credit);
       if (why !== null) log('sync ops', `the librarian's edit of ${p} at ${new Date(c.at).toISOString()} is credited to the writer: ${why}`);
       append({ credited: c.credit });
       credits = credits.filter((x) => x !== c);

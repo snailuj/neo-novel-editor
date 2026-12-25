@@ -31,8 +31,8 @@ async function opsServer(t: Cleanup) {
   const answered = new Map<string, [number, unknown]>();
   // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
   // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op with this error;
-  // `credit`: runs as a git.credit arrives
-  const control: { slow: number; between: number; down: boolean; answer: [number, unknown] | null; credit: (() => Promise<void>) | null } = { slow: 0, between: 0, down: false, answer: null, credit: null };
+  // `credit`: runs as a git.credit arrives; `cut`: how many of those lose their connection before an answer
+  const control: { cut: number; slow: number; between: number; down: boolean; answer: [number, unknown] | null; credit: (() => Promise<void>) | null } = { cut: 0, slow: 0, between: 0, down: false, answer: null, credit: null };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -51,6 +51,7 @@ async function opsServer(t: Cleanup) {
     const key = req.headers['idempotency-key'];
     if (typeof key === 'string') keys.push(key);
     if (channel === 'git.credit') await control.credit?.();
+    if (channel === 'git.credit' && control.cut > 0) { control.cut -= 1; req.socket.destroy(); return; }
     if (control.between > 0) { control.between -= 1; res.writeHead(429, { 'Content-Type': 'text/plain' }); res.end('slow down'); return; }
     if (control.down) return reply(res, 503, { code: 'rebase_in_progress', message: 'a rebase is stuck' });
     if (control.answer) return reply(res, ...control.answer);
@@ -1469,7 +1470,8 @@ test('a librarian op given up for the writer\'s words is credited before they go
 for (const [name, answer, goes] of [
   ['does not know git.credit', [404, { code: 'unknown_op', message: 'no such op' }], true],
   ['refuses it', [400, { code: 'bad_payload', message: 'no' }], true],
-  ['breaks on it', [500, { code: 'internal', message: 'broke' }], true],
+  ['breaks on it for now', [500, { code: 'internal', message: 'broke' }], false],
+  ['has something in front of it that is down for now', [502, { error: 'bad gateway' }], false],
   ['has something in front of it that turns it away', [413, { error: 'too large' }], true],
   ['is stuck', [503, { code: 'rebase_in_progress', message: 'a rebase is stuck' }], false],
 ] as const) {
@@ -1488,6 +1490,38 @@ for (const [name, answer, goes] of [
     await d.sync.tick();
     assert.equal(await there(), p3('one A', 'two', 'three L'));
     assert.equal(credits(s).length, goes ? asked : asked + 1);
+  });
+}
+
+test('a connection cut while the server is told of an edit costs the edit no credit, and the page waits for it', async (t) => {
+  const { s, online, d, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  const at: string[] = [];
+  s.control.credit = async () => { at.push(await there()); };
+  s.control.cut = 1;
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.deepEqual(at, [p3('one', 'two', 'three'), p3('one', 'two', 'three')], 'told again before the page goes');
+  assert.equal(new Set(s.keys.slice(-2)).size, 1, 'under one key, so an answer that was lost is not done twice');
+  assert.equal(await there(), p3('one A', 'two', 'three L'));
+  assert.deepEqual(d.sync.pending(), []);
+});
+
+for (const [how, fail] of [['cut every time', { cut: Infinity }], ['answered 500 every time', { answer: [500, { code: 'internal', message: 'broke' }] }]] as const) {
+  test(`the page goes up without the credit where the telling is ${how}`, async (t) => {
+    const { s, online, d, edit, there } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    Object.assign(s.control, fail);
+    online.on = true;
+    let ticks = 0;
+    while (d.sync.pending().length && ticks < 20) { await d.sync.tick(); ticks += 1; }
+    assert.equal(await there(), p3('one A', 'two', 'three L'));
+    assert.ok(ticks > 1 && ticks <= 5, `${ticks} ticks`);
   });
 }
 
