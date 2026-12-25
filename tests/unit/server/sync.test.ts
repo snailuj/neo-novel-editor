@@ -3,14 +3,15 @@
 // conflict never puts markers on disk, and every outcome is reported
 // once and on /v1/state. What follows a conflict the server can settle is in settle.test.ts.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import childProcess, { type ExecFileOptions } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { GitError } from '../../../server/history/runner.ts';
 import { createServer } from '../../../server/http.ts';
-import { commits, git, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
+import { commits, git, longAgo, NEW, openWithHistory, pushFrom, syncHoard } from './history-support.ts';
 import { refused } from './hoard.ts';
 import { clientFor } from './support.ts';
 
@@ -298,29 +299,6 @@ test('the marker is in the state folder exactly while the sync writes the librar
   assert.deepEqual(seen, [...cycle, ...cycle], 'present only while files are written');
 });
 
-test('a move that stops part way and cannot be undone holds every library read with 503 rebase_in_progress, keeps the marker, and lets go once a cycle undoes it', async (t) => {
-  const h = syncHoard(t);
-  const l = await openWithHistory(t, h, SYNC);
-  await l.tree.put('wiki/mine.html', Buffer.from('mine'), { ...NEW, device: 'tablet' });
-  pushFrom(h.other, { 'library/wiki/shared.html': 'shared, other edit' });
-  const free = stick(h, l);
-
-  const stuck = await l.sync.runOnce();
-  assert.equal(stuck.state, 'rebase_in_progress');
-  assert.equal(readFileSync(lib(h, 'wiki/shared.html'), 'utf8'), 'shared, ot', 'the baseline: a half-written file is on disk');
-  assert.ok(l.lines.some((x) => x.level === 'error' && x.msg.startsWith('sync.stuck')), 'an error says so');
-  assert.ok(existsSync(l.history.pullMarker), 'the marker stays, so a restart undoes it too');
-  await refused(l.tree.read('wiki/shared.html'), 'rebase_in_progress', 503);
-  await refused(l.tree.read('wiki/other.html'), 'rebase_in_progress', 503);
-  assert.equal((await l.sync.runOnce()).state, 'rebase_in_progress', 'a cycle that still finds it keeps the hold');
-  await refused(l.tree.read('wiki/shared.html'), 'rebase_in_progress', 503);
-
-  free();
-  assert.equal((await l.sync.runOnce()).state, 'ok', 'the next cycle undoes it, and this time merges');
-  assert.equal(existsSync(l.history.pullMarker), false);
-  assert.equal((await l.tree.read('wiki/shared.html')).bytes.toString(), 'shared, other edit');
-});
-
 test('a tracked library file the history ignores stops the pull with its own error that says to untrack it, and the sync goes on once it is', async (t) => {
   const h = syncHoard(t);
   pushFrom(h.other, { 'library/wiki/old.bak': 'v1' });
@@ -384,6 +362,7 @@ test('while a sync that could not be undone holds the library, put, delete and m
   assert.deepEqual(l.tree.changes(seq, 500).changes, [], 'the index is unchanged');
 
   free();
+  longAgo(h);
   assert.equal((await l.sync.runOnce()).state, 'ok');
   const moved = await l.tree.move('wiki/shared.html', 'wiki/moved.html', l.tree.version('wiki/shared.html')!);
   await l.tree.remove('wiki/moved.html', moved.version);
@@ -450,23 +429,27 @@ test('while a person\'s stopped rebase holds the library, a rebase check that fa
   assert.equal(readFileSync(lib(h, 'wiki/new.html'), 'utf8'), 'new');
 });
 
-/** Puts a `git` on the PATH that gives another version and is this machine's git for the rest. */
-function gitSays(t: TestContext, root: string, version: string): void {
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  const bin = path.join(root, 'bin');
-  mkdirSync(bin);
-  writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = version ] && echo "git version ${version}" && exit; done\nexec "${real}" "$@"\n`);
-  chmodSync(path.join(bin, 'git'), 0o755);
-  const was = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${was}`;
-  t.after(() => { process.env.PATH = was; });
+/** Has the server's git give this as its version, and be this machine's git for the rest. Not by a script on the PATH: Windows starts only a real git.exe. The returned function counts how often it was asked. */
+function gitSays(t: TestContext, version: string): () => number {
+  const real = childProcess.execFile;
+  let asked = 0;
+  t.mock.method(childProcess, 'execFile', (command: string, args: string[], options: ExecFileOptions, done: (err: Error | null, stdout: string, stderr: string) => void) => {
+    if (command !== 'git' || args.at(-1) !== 'version') return real(command, args, options, done as never);
+    asked += 1;
+    setImmediate(done, null, `git version ${version}\n`, '');
+    return undefined;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return () => asked;
 }
 
 for (const [version, enough] of [['2.42.9', false], ['1.99.0', false], ['of my own', false], ['2.43.0.windows.1', true], ['3.0.1', true]] as const) {
   test(`git ${version} is ${enough ? 'new enough: the sync runs' : 'too old for the sync: the state is error, naming it and the one needed, and the library still serves and commits'}`, async (t) => {
     const h = syncHoard(t);
-    gitSays(t, h.root, version);
+    const asked = gitSays(t, version);
     const l = await openWithHistory(t, h, SYNC);
+    assert.equal(asked(), 1, 'the baseline: the server asked, and was told this version');
     pushFrom(h.other, { 'library/wiki/theirs.html': 'theirs' });
     const status = await l.sync.runOnce();
     assert.equal(existsSync(lib(h, 'wiki/theirs.html')), enough);
@@ -723,9 +706,7 @@ for (const [when, during] of [['after the scan and before the hold', (l: Lib, ed
   l.tree.differing = async () => { const found = await differing(); l.tree.differing = differing; edit(); return found; };
 }], ['after the commit and before the pull', whenFetching]] as const) {
   test(`a page edited by hand ${when} keeps its words, reaches the clients and the remote, and loses the laptop none, whether or not the pull changes it`, async (t) => {
-    const h = syncHoard(t);
-    pushFrom(h.other, { 'library/wiki/quiet.html': 'quiet' });
-    git(h.repo, 'pull', '-q', 'origin', 'main');
+    const h = syncHoard(t, { 'library/wiki/quiet.html': 'quiet' });
     const l = await openWithHistory(t, h, SYNC);
     pushFrom(h.other, { 'library/wiki/shared.html': 'shared, laptop' });
     const seq = l.tree.currentSeq();

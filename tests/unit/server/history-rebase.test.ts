@@ -10,7 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { PULL_MARKER } from '../../../server/history.ts';
 import { tempHoard, type Hoard } from './hoard.ts';
-import { commits, git, NEW, openWithHistory } from './history-support.ts';
+import { commits, git, longAgo, NEW, openWithHistory } from './history-support.ts';
 
 const file = (h: Hoard) => path.join(h.repo, 'library', 'wiki', 'shared.html');
 const marker = (h: Hoard) => path.join(h.state, PULL_MARKER);
@@ -54,6 +54,7 @@ for (const [left, text] of Object.entries({
     assert.match(readFileSync(file(h), 'utf8'), /^<<<<<<< /m, 'the hand work is untouched');
 
     git(h.repo, 'rebase', '--abort');
+    longAgo(h);
     const lib = await openWithHistory(t, h);
     assert.equal((await lib.tree.read('wiki/shared.html')).bytes.toString(), 'main edit\n', 'once it is aborted by hand the server starts');
     assert.equal(existsSync(marker(h)), false);

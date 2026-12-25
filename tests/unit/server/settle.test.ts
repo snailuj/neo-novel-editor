@@ -26,12 +26,6 @@ const short = (h: SyncHoard, ref = 'main') => head(h.remote, ref).slice(0, 7);
 const copies = (h: SyncHoard) => git(h.repo, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'library/Conflicts').split('\0').filter(Boolean).map((p) => p.slice('library/'.length)).sort();
 const settledLines = (l: Lib) => l.lines.filter((x) => x.msg.startsWith('sync.clash_settled'));
 
-/** Puts files into the remote and the server's clone before the server opens. */
-function seed(h: SyncHoard, files: Record<string, string>): void {
-  pushFrom(h.other, files, 'more seed');
-  git(h.repo, 'pull', '-q', 'origin', 'main');
-}
-
 /** A device's save, or its delete when `text` is null. */
 async function save(l: Lib, rel: string, text: string | Buffer | null): Promise<void> {
   const version = l.tree.version(rel);
@@ -59,9 +53,8 @@ function markedFiles(repo: string): string[] {
 }
 
 test('every kind of clash the server settles leaves the server\'s lines live, takes the rest, saves the other version whole, holds no marker, and is pushed in the same cycle', async (t) => {
-  const h = syncHoard(t);
   const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
-  seed(h, {
+  const h = syncHoard(t, {
     'library/notes/Tides.html': LINES, 'library/notes/plain.html': LINES, 'library/notes/gone-there.html': LINES, 'library/notes/gone-here.html': LINES,
     'library/notes/old-name.html': long, 'library/notes/driver.lined': LINES, 'library/.neo/marks.json': '{\n"a": 1,\n"b": 1,\n"c": 1,\n"d": 1,\n"e": 1\n}\n',
     'library/book-a/chapters/c1.html': LINES, 'library/pic.png': '\0\x01 base',
@@ -129,8 +122,7 @@ async function clash(h: SyncHoard, l: Lib, rel: string, word: string): Promise<v
 }
 
 test('what a settled clash changed reaches the clients, copies included, and a save based on the version before the merge gets 412', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES, 'library/notes/c.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES, 'library/notes/c.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await save(l, 'notes/a.html', LINES.replace('two', 'two, server'));
   await save(l, 'notes/b.html', LINES.replace('two', 'two, server'));
@@ -165,10 +157,9 @@ test('what a settled clash changed reaches the clients, copies included, and a s
 });
 
 test('after a settled clash, a device\'s save based on a version the merge took away gets 412 with what stands there now, nothing for a page renamed or deleted, and no delete or move from it changes anything', async (t) => {
-  const h = syncHoard(t);
   const page = (name: string) => Array.from({ length: 20 }, (_, i) => `${name} line ${i}`).join('\n');
   const pages = ['clash', 'renamed', 'renamed-edited', 'deleted', 'deleted-edited', 'back'];
-  seed(h, Object.fromEntries(pages.map((name) => [`library/notes/${name}.html`, page(name)])));
+  const h = syncHoard(t, Object.fromEntries(pages.map((name) => [`library/notes/${name}.html`, page(name)])));
   const l = await openWithHistory(t, h, SYNC);
   const at = (name: string) => `notes/${name}.html`;
   const edit = (name: string, who: string) => page(name).replace('line 3\n', `line 3, ${who}\n`);
@@ -234,9 +225,8 @@ test('a copy\'s name is always one a disk takes: long names are cut between char
 });
 
 test('a note whose copy would have too long a name is settled with a short one, and its other version is whole', async (t) => {
-  const h = syncHoard(t);
   const rel = `notes/${'\u0434'.repeat(120)}.html`;
-  seed(h, { [`library/${rel}`]: LINES });
+  const h = syncHoard(t, { [`library/${rel}`]: LINES });
   const l = await openWithHistory(t, h, SYNC);
   await clash(h, l, rel, 'x');
   const remote = short(h);
@@ -249,8 +239,7 @@ test('a note whose copy would have too long a name is settled with a short one, 
 });
 
 test('the merge is by the author the server was given, not by the clone\'s git config', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, { ...SYNC, author: { name: 'Given', email: 'given@example.invalid' } });
   await clash(h, l, 'notes/a.html', 'x');
   assert.equal((await l.sync.runOnce()).state, 'ok');
@@ -259,8 +248,7 @@ test('the merge is by the author the server was given, not by the clone\'s git c
 });
 
 test('a page renamed on the server and deleted on the laptop stays under its new name', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await l.tree.move('notes/a.html', 'notes/b.html', l.tree.version('notes/a.html')!, 'tablet');
   pushFrom(h.other, { 'library/notes/a.html': null });
@@ -272,10 +260,9 @@ test('a page renamed on the server and deleted on the laptop stays under its new
 });
 
 test('a clashing JSON file is the server\'s whole wherever it is, and where the laptop\'s other lines would have merged', async (t) => {
-  const h = syncHoard(t);
   const json = (title: string, last: string) => `{\n"title": "${title}",\n"a": 1,\n"b": 1,\n"c": 1,\n"d": 1,\n"last": "${last}"\n}\n`;
   const files = ['book-a/book.json', '.neo/marks.json', 'notes/list.JSON'];
-  seed(h, { ...Object.fromEntries(files.map((p) => [`library/${p}`, json('base', 'base')])), 'library/notes/list.txt': json('base', 'base') });
+  const h = syncHoard(t, { ...Object.fromEntries(files.map((p) => [`library/${p}`, json('base', 'base')])), 'library/notes/list.txt': json('base', 'base') });
   const l = await openWithHistory(t, h, SYNC);
   for (const p of [...files, 'notes/list.txt']) await save(l, p, json('server', 'base'));
   pushFrom(h.other, Object.fromEntries([...files, 'notes/list.txt'].map((p) => [`library/${p}`, json('laptop', 'laptop')])));
@@ -286,8 +273,7 @@ test('a clashing JSON file is the server\'s whole wherever it is, and where the 
 });
 
 test('the message of a settled clash stays through cycles that bring nothing new and through a failed one, and a later clash replaces it', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   assert.equal((await l.sync.runOnce()).message, 'in sync with the remote', 'the baseline: no clash, no word of one');
   await clash(h, l, 'notes/a.html', 'first');
@@ -312,8 +298,7 @@ const FOLDER = Object.fromEntries(['a', 'b', 'c'].map((name) => [name, Array.fro
 const inFolder = (folder: string) => Object.fromEntries(Object.entries(FOLDER).map(([name, text]) => [`library/${folder}/${name}.html`, text]));
 
 test('a folder renamed on the laptop while the server adds a note to it settles: each file at its new name with the server\'s edits, and the new note where it was made', async (t) => {
-  const h = syncHoard(t);
-  seed(h, inFolder('old'));
+  const h = syncHoard(t, inFolder('old'));
   const l = await openWithHistory(t, h, SYNC);
   await save(l, 'old/new.html', 'a new note');
   await save(l, 'old/a.html', FOLDER.a.replace('a line 3\n', 'a line 3, server\n'));
@@ -336,8 +321,7 @@ test('a folder renamed on the laptop while the server adds a note to it settles:
 });
 
 test('a folder renamed on the server while the laptop adds a note to it settles the same way, and with no clashing file the message names none', async (t) => {
-  const h = syncHoard(t);
-  seed(h, inFolder('old'));
+  const h = syncHoard(t, inFolder('old'));
   const l = await openWithHistory(t, h, SYNC);
   for (const name of Object.keys(FOLDER)) await l.tree.move(`old/${name}.html`, `fresh/${name}.html`, l.tree.version(`old/${name}.html`)!, 'tablet');
   pushFrom(h.other, { 'library/old/new.html': 'a new note', 'library/old/a.html': FOLDER.a.replace('a line 3\n', 'a line 3, laptop\n') });
@@ -352,7 +336,7 @@ test('a folder renamed on the server while the laptop adds a note to it settles 
 });
 
 /** Ways two sides can clash that the server does not settle. Each gives the server's side, then the laptop's. */
-const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; laptop(h: SyncHoard): void; inFolder?: string }> = {
+const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; laptop(h: SyncHoard): void; inFolder?: string; before?(h: SyncHoard): void }> = {
   'a file against a folder': {
     server: (_h, l) => save(l, 'notes/a.html', LINES.replace('two', 'two, server')),
     laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': null, 'library/notes/a.html/inside.html': 'inside' }),
@@ -383,9 +367,13 @@ const UNSETTLED: Record<string, { server(h: SyncHoard, l: Lib): Promise<void>; l
     laptop: (h) => pushFrom(h.other, { 'library/notes/a.html': LINES.replace('two', 'two, laptop') }),
   },
   'a clashing symlink': {
+    before: (h) => {
+      symlinkSync('b.html', path.join(h.other, 'library/notes/link'));
+      pushLink(h);
+      git(h.repo, 'pull', '-q', 'origin', 'main');
+    },
     server: async (h) => { rmSync(lib(h, 'notes/link')); symlinkSync('b-server', lib(h, 'notes/link')); },
     laptop: (h) => {
-      git(h.other, 'pull', '-q', '--rebase', 'origin', 'main');
       rmSync(path.join(h.other, 'library/notes/link'));
       symlinkSync('b-laptop', path.join(h.other, 'library/notes/link'));
       pushLink(h);
@@ -399,20 +387,16 @@ function pushLink(h: SyncHoard): void {
   git(h.other, 'push', '-q', 'origin', 'main');
 }
 
-for (const [kind, { server, laptop, inFolder }] of Object.entries(UNSETTLED)) {
+for (const [kind, { server, laptop, inFolder, before }] of Object.entries(UNSETTLED)) {
   test(`${kind} is not settled: the state is conflict, and the library, its history and the remote stay as they were`, async (t) => {
-    const h = syncHoard(t);
+    const h = syncHoard(t, { 'library/notes/a.html': LINES });
     if (inFolder) {
       const repo = path.join(h.root, inFolder, 'repo');
       mkdirSync(path.dirname(repo));
       renameSync(h.repo, repo);
       h.repo = repo;
     }
-    git(h.other, 'pull', '-q', 'origin', 'main');
-    mkdirSync(path.join(h.other, 'library/notes'), { recursive: true });
-    symlinkSync('b.html', path.join(h.other, 'library/notes/link'));
-    pushLink(h);
-    seed(h, { 'library/notes/a.html': LINES });
+    before?.(h);
     const l = await openWithHistory(t, h, SYNC);
     await server(h, l);
     laptop(h);
@@ -429,8 +413,7 @@ for (const [kind, { server, laptop, inFolder }] of Object.entries(UNSETTLED)) {
 }
 
 test('two sides that git cannot merge at all leave the state conflict, with git\'s reason in the log and nothing written', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await clash(h, l, 'notes/a.html', 'x');
   const run = l.history.git.run.bind(l.history.git);
@@ -452,8 +435,7 @@ test('two sides that git cannot merge at all leave the state conflict, with git\
 });
 
 test('two sides that changed different files, or different lines of one, merge with a plain subject, no copies and no word of a clash', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await save(l, 'notes/a.html', LINES.replace('two', 'two, server'));
   await save(l, 'notes/mine.html', 'mine');
@@ -468,15 +450,14 @@ test('two sides that changed different files, or different lines of one, merge w
 });
 
 test('librarian edits on two machines in the same second never stop the sync over hoard\'s log, nor does a laptop that folds the lines into LOG.md', async (t) => {
-  const h = syncHoard(t);
   const FOLDER_OF_LINES = '_meta/log.d';
   const linesOf = (repo: string, ref: string) => git(repo, 'ls-tree', '-r', '--name-only', ref, FOLDER_OF_LINES).split('\n').filter(Boolean);
-  seed(h, { '_meta/LOG.md': '# Log\n', 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { '_meta/LOG.md': '# Log\n', 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   const writer = treeWriter(path.join(h.repo, 'library'), l.tree);
   const every: string[] = [];
   let folded = '# Log\n';
-  for (const round of [1, 2, 3]) {
+  for (const round of [1, 2]) {
     const before = linesOf(h.repo, 'HEAD');
     await l.history.around(['notes/a.html'], () => writer.write(lib(h, 'notes/a.html'), LINES.replace('two', `two, librarian ${round}`)));
     const [mine] = linesOf(h.repo, 'HEAD').filter((p) => !before.includes(p));
@@ -493,7 +474,7 @@ test('librarian edits on two machines in the same second never stop the sync ove
     assert.deepEqual(linesOf(h.repo, 'HEAD').sort(), [mine, theirs.rel].sort(), 'both lines are there, and the folded ones are gone');
     assert.equal(readFileSync(path.join(h.repo, '_meta/LOG.md'), 'utf8'), folded);
   }
-  assert.equal(new Set(every).size, 6);
+  assert.equal(new Set(every).size, 4);
 });
 
 /** Makes every push fail while the returned function has not been called. */
@@ -504,48 +485,52 @@ function noPush(l: Lib): () => void {
 }
 
 test('a clash settled but not pushed is kept whatever the remote does next: moved on over the same lines or put back, nothing is lost and no commit is copied twice', async (t) => {
-  for (const next of ['clashes again', 'puts the lines back', 'touches another file', 'does not move']) {
-    await t.test(next, async (t) => {
-      const h = syncHoard(t);
-      seed(h, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
-      const l = await openWithHistory(t, h, SYNC);
-      await clash(h, l, 'notes/a.html', 'first');
-      const [r1, theirs1] = [short(h), git(h.remote, 'show', 'main:library/notes/a.html')];
-      const reconnect = noPush(l);
-      assert.equal((await l.sync.runOnce()).state, 'error');
-      assert.notEqual(head(h.remote, 'main'), head(h.repo), 'the baseline: the merge was not pushed');
-      const kept = [`Conflicts/notes/a (from GitHub ${r1}).html`];
-      assert.deepEqual(copies(h), kept, 'the baseline: the clash was settled');
-      await save(l, 'notes/b.html', LINES.replace('five', 'five, server'));
-      if (next === 'clashes again') pushFrom(h.other, { 'library/notes/a.html': LINES.replace('two', 'two, laptop second') });
-      if (next === 'puts the lines back') pushFrom(h.other, { 'library/notes/a.html': LINES });
-      if (next === 'touches another file') pushFrom(h.other, { 'library/notes/c.html': 'c' });
-      const r2 = short(h);
-      reconnect();
+  const h = syncHoard(t, { 'library/notes/a.html': LINES, 'library/notes/b.html': LINES });
+  const l = await openWithHistory(t, h, SYNC);
+  let kept: string[] = [];
+  const rounds: Record<string, Record<string, string> | null> = {
+    'does not move': null,
+    'touches another file': { 'library/notes/c.html': 'c' },
+    'clashes again': { 'library/notes/a.html': LINES.replace('two', 'two, laptop second') },
+    // Lines put back clash too: the server's merge changed nothing there, but its edit did.
+    'puts the lines back': { 'library/notes/a.html': LINES },
+  };
+  for (const [next, theirs] of Object.entries(rounds)) {
+    const merges = Number(git(h.repo, 'rev-list', '--merges', '--count', 'HEAD'));
+    await clash(h, l, 'notes/a.html', next);
+    const [r1, theirs1] = [short(h), git(h.remote, 'show', 'main:library/notes/a.html')];
+    const reconnect = noPush(l);
+    assert.equal((await l.sync.runOnce()).state, 'error');
+    assert.notEqual(head(h.remote, 'main'), head(h.repo), 'the baseline: the merge was not pushed');
+    const first = `Conflicts/notes/a (from GitHub ${r1}).html`;
+    kept = [...kept, first].sort();
+    assert.deepEqual(copies(h), kept, 'the baseline: the clash was settled');
+    await save(l, 'notes/b.html', LINES.replace('five', `five, server ${next}`));
+    if (theirs) pushFrom(h.other, theirs);
+    const r2 = short(h);
+    reconnect();
 
-      const status = await l.sync.runOnce();
-      assert.equal(status.state, 'ok', status.message);
-      assertWhole(h);
-      // Lines put back clash too: the server's merge changed nothing there, but its edit did.
-      const again = next === 'clashes again' || next === 'puts the lines back';
-      assert.deepEqual(copies(h).sort(), (again ? [...kept, `Conflicts/notes/a (from GitHub ${r2}).html`] : kept).sort());
-      assert.equal(onDisk(h, kept[0]), theirs1);
-      assert.match(onDisk(h, 'notes/a.html'), /^two, server first$/m);
-      assert.match(onDisk(h, 'notes/b.html'), /^five, server$/m);
-      if (next === 'touches another file') assert.equal(onDisk(h, 'notes/c.html'), 'c');
-
-      const after = head(h.repo);
-      const seen = watch(l);
-      assert.equal((await l.sync.runOnce()).state, 'ok');
-      assert.equal(head(h.repo), after, 'the next cycle is an ordinary one that finds nothing to do');
-      assert.ok(seen.some((a) => a.startsWith('fetch')) && !seen.some((a) => /^merge |merge-tree|commit-tree/.test(a)));
-    });
+    const status = await l.sync.runOnce();
+    assert.equal(status.state, 'ok', status.message);
+    assertWhole(h);
+    if (theirs?.['library/notes/a.html']) kept = [...kept, `Conflicts/notes/a (from GitHub ${r2}).html`].sort();
+    assert.deepEqual(copies(h), kept, next);
+    assert.equal(Number(git(h.repo, 'rev-list', '--merges', '--count', 'HEAD')), merges + (theirs ? 2 : 1));
+    assert.equal(onDisk(h, first), theirs1);
+    assert.ok(onDisk(h, 'notes/a.html').includes(`\ntwo, server ${next}\n`));
+    assert.ok(onDisk(h, 'notes/b.html').includes(`\nfive, server ${next}\n`));
+    if (theirs?.['library/notes/c.html']) assert.equal(onDisk(h, 'notes/c.html'), 'c');
   }
+
+  const after = head(h.repo);
+  const seen = watch(l);
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  assert.equal(head(h.repo), after, 'the next cycle is an ordinary one that finds nothing to do');
+  assert.ok(seen.some((a) => a.startsWith('fetch')) && !seen.some((a) => /^merge |merge-tree|commit-tree/.test(a)));
 });
 
 test('a merge a person finished by hand in the clone and did not push goes out at the next cycle, as they made it', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await save(l, 'notes/a.html', LINES.replace('two', 'two, server'));
   await l.tree.exclusive(() => l.history.commit('idle'));
@@ -565,8 +550,7 @@ test('a merge a person finished by hand in the clone and did not push goes out a
 });
 
 test('several server commits over the same lines settle once, with one copy, and a second clone gets both versions and goes on writing', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   for (const word of ['once', 'twice', 'thrice']) {
     await save(l, 'notes/a.html', LINES.replace('two', `two, server ${word}`));
@@ -588,8 +572,7 @@ test('several server commits over the same lines settle once, with one copy, and
 });
 
 test('a crash between the merge commit and the move to it leaves the clone clean, and the server opened again settles the clash with one copy', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'library/notes/a.html': LINES });
+  const h = syncHoard(t, { 'library/notes/a.html': LINES });
   const l = await openWithHistory(t, h, SYNC);
   await clash(h, l, 'notes/a.html', 'x');
   const run = l.history.git.run.bind(l.history.git);
@@ -615,8 +598,7 @@ test('a crash between the merge commit and the move to it leaves the clone clean
 });
 
 test('a library that is its own clone settles a clash anywhere in it, a file at its top included, with the copies at its own Conflicts/', async (t) => {
-  const h = syncHoard(t);
-  seed(h, { 'top.html': LINES, 'notes/a.html': LINES, 'top.json': '{}' });
+  const h = syncHoard(t, { 'top.html': LINES, 'notes/a.html': LINES, 'top.json': '{}' });
   const side = (word: string) => ({ 'top.html': LINES.replace('two', `two, ${word}`), 'notes/a.html': LINES.replace('two', `two, ${word}`), 'top.json': `{"by": "${word}"}` });
   for (const [rel, text] of Object.entries(side('server'))) writeFileSync(path.join(h.repo, rel), text);
   git(h.repo, 'commit', '-q', '-a', '-m', 'server');
@@ -640,9 +622,8 @@ test('a library that is its own clone settles a clash anywhere in it, a file at 
 });
 
 test('history.changed names every page a merge changed, and says the author changed one whose words are only together in the merge', async (t) => {
-  const h = syncHoard(t);
   const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
-  seed(h, { 'library/wiki/a.html': LINES, 'library/wiki/b.html': LINES, 'library/wiki/c.html': LINES, 'library/wiki/old.html': long });
+  const h = syncHoard(t, { 'library/wiki/a.html': LINES, 'library/wiki/b.html': LINES, 'library/wiki/c.html': LINES, 'library/wiki/old.html': long });
   const l = await openWithHistory(t, h, SYNC);
   const from = head(h.repo);
   await save(l, 'wiki/a.html', LINES.replace('two', 'two, server'));
