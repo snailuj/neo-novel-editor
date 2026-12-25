@@ -4,7 +4,7 @@
 import { blobId } from '../store/sync/blob.ts';
 import { SyncOffline, type Refused, type Remote } from '../store/sync/remote.ts';
 import { createInbox, type Kept } from './capture-inbox.ts';
-import { fileName, listBody, numbered, page as writePage, type Capture } from './capture-page.ts';
+import { fileName, listBody, marker, numbered, page as writePage, stamped, type Capture } from './capture-page.ts';
 import { applyEdits, countOf, plainText, readCapture, type Edit, type Page } from './capture-read.ts';
 import type { Store } from './capture-store.ts';
 
@@ -74,17 +74,12 @@ function previewOf({ page, title, words }: View): string {
   return (open.length > 0 ? open : page.items).map((i) => i.text).join(', ').slice(0, 200);
 }
 
-/** Whether a page is the capture that was sent, edited since: the same day and title, with every word still in it. */
-function isOurs(sent: string, found: Kept): boolean {
-  const [ours, theirs] = [readCapture(sent), readCapture(found.html)];
-  return ours !== null && theirs !== null && ours.title === theirs.title && ours.created === theirs.created
-    && ours.lines.every((line) => theirs.lines.some((l) => l.text === line.text));
-}
-
 export function createDesk({ remote, store, log, now, notice = () => {}, changed = () => {} }: DeskOptions): Desk {
   const inbox = createInbox({ remote, store });
   /** Entries the phone would not store, held while the page is open. */
   const held = new Map<string, Entry>();
+  /** The last capture sent from the box with no answer: the same words sent again are the same note. */
+  let unanswered: NewEntry | null = null;
   let refusals = new Map<string, { title: string; code: string }>();
   let answered: boolean | null = null;
   let sending: Promise<void> | null = null;
@@ -119,7 +114,10 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
   const editsOf = (target: string) => entries().filter((e): e is Held<EditEntry> => e.entry.op === 'edit' && e.entry.target === target);
   const isNew = (e: Held): e is Held<NewEntry> => e.entry.op === 'new';
   const waitingNew = (id: string) => entries().filter(isNew).find((e) => e.entry.id === id);
-  const made = (capture: Capture): NewEntry => ({ op: 'new', id: newId(), ...capture });
+  const made = ({ title, name, html }: Capture): NewEntry => {
+    const id = newId();
+    return { op: 'new', id, title, name, html: stamped(html, id) };
+  };
 
   // ---- sending
 
@@ -144,7 +142,7 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       if (!NAME_TAKEN.has(result.code)) return refuse([waiting], result);
       if (!repeat) continue;
       const found = await inbox.fetch(path);
-      if (found && isOurs(entry.html, found)) return land(waiting, path, found, found.version);
+      if (found?.html.includes(marker(entry.id))) return land(waiting, path, found, found.version);
     }
   }
 
@@ -320,12 +318,13 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
       return entry.id;
     },
     async sendNow(capture) {
-      const entry = made(capture);
+      const entry = unanswered && unanswered.html === stamped(capture.html, unanswered.id) ? unanswered : made(capture);
       const key = nextKey(entry.id);
       held.set(key, entry);
       try {
         await send();
-        return !held.has(key);
+        unanswered = held.has(key) ? entry : null;
+        return unanswered === null;
       } finally { held.delete(key); }
     },
     tick(key, index, on) {
@@ -346,9 +345,9 @@ export function createDesk({ remote, store, log, now, notice = () => {}, changed
     rows() {
       const waiting = entries().filter(isNew).map((e) => e.entry);
       // in the inbox already, though the answer that said so was lost
-      const unheard = new Set(waiting.map(({ name, tried, html }) => {
+      const unheard = new Set(waiting.map(({ id, name, tried, html }) => {
         const path = numbered(name, tried ?? 1);
-        return inbox.version(path) === blobId(encode(html)) ? path : null;
+        return inbox.version(path) === blobId(encode(html)) || inbox.page(path)?.html.includes(marker(id)) ? path : null;
       }));
       return [...waiting.map((e) => row(e.id)).reverse(), ...inbox.newest().filter((path) => !unheard.has(path)).map(row)];
     },

@@ -54,6 +54,13 @@ export function page(title: string, body: string[], now: Date): string {
   return ['<!doctype html>', '<meta charset="utf-8">', `<title>${escapeText(title)}</title>`, `<meta name="created" content="${isoDay(now)}">`, '<body>', ...body, ''].join('\n');
 }
 
+/**
+ * Tells this capture from every other page, whatever is changed in either. A comment, because the
+ * desktop reads each meta tag as a property of the note, and the vault allows only the ones it knows.
+ */
+export const marker = (id: string) => `<!-- capture ${id} -->`;
+export const stamped = (html: string, id: string) => `${html}${marker(id)}\n`;
+
 export const listBody = (items: { text: string; on: boolean }[]) => ['<ul>', ...items.map((i) => itemLine(i.text, i.on)), '</ul>'];
 
 export function compose(text: string, asList: boolean, now: Date): Capture | null {

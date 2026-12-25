@@ -3,7 +3,7 @@
 // never lost and never doubled. No save replaces words another device wrote.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compose } from '../../../src/web/capture-page.ts';
+import { compose, stamped } from '../../../src/web/capture-page.ts';
 import { readCapture } from '../../../src/web/capture-read.ts';
 import { DAY, phone, shop, type Phone } from './capture-support.ts';
 
@@ -18,7 +18,7 @@ test('a saved capture is a file in the inbox, byte for byte, and nothing is left
   await p.desk.send();
   assert.equal(p.desk.waits(id), false);
   assert.deepEqual(at.inbox(), ['Shopping.html']);
-  assert.equal(at.text('Shopping.html'), page('Shopping:\nMilk\nBread'));
+  assert.equal(at.text('Shopping.html'), stamped(page('Shopping:\nMilk\nBread'), id));
 });
 
 test('a capture whose answers were lost any number of times, with reloads between, is one file', async (t) => {
@@ -75,7 +75,8 @@ test('a capture that landed unanswered and was then edited elsewhere is still th
   p.line = 'lost';
   await p.desk.send();
   const { headers } = await at.client.get('inbox/Shopping.html');
-  const edited = page('Shopping:\nMilk\n[x] Bread\nTea');
+  // every word of it changed, and still the same note
+  const edited = at.text('Shopping.html').replace('Milk', 'Oat milk').replace('"> Bread', '" checked> Rye').replace('<title>Shopping', '<title>Saturday');
   assert.equal((await at.client.put('inbox/Shopping.html', edited, { 'If-Match': String(headers.etag) })).status, 200);
   p.line = 'up';
   await p.desk.send();
@@ -91,6 +92,38 @@ test('a capture that landed unanswered and was then edited elsewhere is still th
   q.line = 'up';
   await q.desk.send();
   assert.deepEqual([items(at.text('Jobs.html')), items(at.text('Jobs 2.html'))], [['gutter'], ['roof']]);
+});
+
+test('a capture is told by its id alone, so no page swallows it, whatever words they share', async (t) => {
+  const at = await shop(t);
+  const cases: [string, boolean, string, boolean][] = [
+    ['Ideas\nBuy a lamp\nCall Bob', false, 'Ideas\nCall Bob', false],
+    ['Shopping\nShopping\nMilk\nMilk', false, 'Shopping:\nMilk\nMilk', true],
+    ['Call Bob', false, 'Call Bob', false],
+  ];
+  for (const [first, firstList, second, secondList] of cases) {
+    let bad = true;
+    const p = phone(at.url, t, { answer: (method) => (bad && method === 'PUT' ? new Response('{}', { status: 502 }) : null) });
+    const before = at.inbox().length;
+    const ids = [p.save(first, firstList), p.save(second, secondList)];
+    await p.desk.send();
+    bad = false;
+    await p.desk.send();
+    assert.equal(p.desk.waiting(), 0);
+    assert.equal(at.inbox().length, before + 2, second);
+    for (const id of ids) assert.equal(at.inbox().filter((name) => at.text(name).includes(`<!-- capture ${id} -->`)).length, 1, second);
+  }
+  // kept with no reception, while another device saves a longer list of that name
+  const p = phone(at.url, t);
+  p.line = 'down';
+  p.save('Jobs:\nroof\nroof\n[x] gutter', true);
+  await p.desk.send();
+  const theirs = page('Jobs:\nroof\npaint\ngutter');
+  await at.client.put('inbox/Jobs.html', theirs, { 'If-None-Match': '*' });
+  p.line = 'up';
+  await p.desk.send();
+  assert.equal(at.text('Jobs.html'), theirs);
+  assert.deepEqual(items(at.text('Jobs 2.html')), ['roof', 'roof', '+gutter']);
 });
 
 test('two pages open on one phone send a capture once between them', async (t) => {
@@ -304,6 +337,8 @@ test('a phone that will not store a capture says so and queues nothing', async (
   p.line = 'up';
   await p.desk.send();
   assert.deepEqual([p.desk.loose(), items(at.text('Shopping.html'))], [false, ['+Milk']]);
+  assert.equal(await p.desk.sendNow(capture), true);
+  assert.deepEqual(at.inbox(), ['Shopping 2.html', 'Shopping.html'], 'once a note is in, the same words are a new one');
 });
 
 test('kept copies of recent pages make room for new words', async (t) => {

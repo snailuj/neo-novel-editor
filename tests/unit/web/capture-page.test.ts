@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkPath } from '../../../server/paths.ts';
-import { compose, fileName, numbered } from '../../../src/web/capture-page.ts';
+import { compose, fileName, numbered, stamped } from '../../../src/web/capture-page.ts';
+import { addItem, readCapture, tick } from '../../../src/web/capture-read.ts';
+import { isHtmlNote, noteBlocks, noteProperties } from '../../../src/librarian/html-note.ts';
 
 const at = new Date(2026, 11, 24, 22, 47);
 const note = (text: string) => compose(text, false, at)!;
@@ -20,6 +22,21 @@ test('a list is one box per line that holds words, in the agreed shape', () => {
     '<!doctype html>', '<meta charset="utf-8">', '<title>Shopping</title>', '<meta name="created" content="2026-12-24">', '<body>',
     '<ul>', '<li><input type="checkbox"> Milk</li>', '<li><input type="checkbox" checked> Bread</li>', '</ul>', '',
   ].join('\n'));
+});
+
+test('a page carries its id on a last line of its own, which no reader takes for a word or a property', () => {
+  for (const [plain, words] of [[note('Call Bob\nabout tea').html, ['Call Bob', 'about tea']], [list('Shopping:\nMilk\nBread').html, ['Milk', 'Bread']]] as const) {
+    const html = stamped(plain, 'ab12');
+    assert.equal(html, `${plain}<!-- capture ab12 -->\n`);
+    assert.deepEqual(readCapture(html), readCapture(plain), 'the phone reads the same page');
+    assert.deepEqual(readCapture(html)!.lines.map((line) => line.text), words);
+    assert.equal(isHtmlNote(html), true);
+    assert.deepEqual(noteProperties(html), noteProperties(plain), 'and so does the desktop');
+    assert.deepEqual(noteBlocks(html), noteBlocks(plain));
+  }
+  const html = list('Shopping:\nMilk').html;
+  assert.equal(tick(stamped(html, 'ab12'), 0, true), stamped(tick(html, 0, true)!, 'ab12'));
+  assert.equal(addItem(stamped(html, 'ab12'), 'Tea'), stamped(addItem(html, 'Tea')!, 'ab12'));
 });
 
 test('a list is named by a first line ending in a colon, and by the day when there is none', () => {
