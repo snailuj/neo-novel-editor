@@ -56,7 +56,8 @@ const CASES: Record<string, Case> = {
   'and moved out there': { device: (l) => rename(l, 'lore/a.html', HERE), laptop: { 'lore/a.html': null, [OUT]: LINES }, left: { [OUT]: LINES }, says: /^in sync with the remote$/ },
   'and moved out there, with changes apart': {
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, early('phone')); },
-    laptop: { 'lore/a.html': null, [OUT]: late('laptop') }, left: { [OUT]: both }, says: /^in sync with the remote$/,
+    laptop: { 'lore/a.html': null, [OUT]: late(SECRET) },
+    left: { [OUT]: late(SECRET), 'Conflicts/lore/here (moved on GitHub x).html': early('phone') }, says: MOVED,
   },
   'and moved out there, with the same line changed': {
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, by('phone')); },

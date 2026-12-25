@@ -9,7 +9,7 @@
 // nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
 // checked once at open.
 import { access } from 'node:fs/promises';
-import { refuseLinks, telling, unnamed } from './clone-files.ts';
+import { listedPath, refuseLinks, telling, unnamed } from './clone-files.ts';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
 import { Discreet, toldError } from './errors.ts';
@@ -21,6 +21,7 @@ import type { Log } from './log.ts';
 import { foldKey } from './paths.ts';
 import { settle, Unsettled, type Settled } from './settle.ts';
 import type { Tree } from './tree.ts';
+import { keepNotice } from './waiting-copies.ts';
 
 export type SyncState = 'ok' | 'conflict' | 'error' | 'rebase_in_progress' | 'off';
 export interface SyncStatus { state: SyncState; at: string | null; message: string }
@@ -72,6 +73,9 @@ function settledNote({ paths, copies, unserved, moved, renames }: Settled, at: s
     ...(others ? [unnamed(others, `clashed with GitHub at ${at}, and what each side had is in the clone`)] : []),
   ].join('; ');
 }
+
+/** The files that git says it would write over though they were never added to it, from the clone's top. */
+const inTheWay = (stderr: string): string[] => [...stderr.matchAll(/untracked (?:working tree )?files[^\n]*:\r?\n((?:\t[^\n]*\n?)+)/g)].flatMap(([, list]) => list!.split('\n').map((line) => line.trim()).filter(Boolean));
 
 export async function openSync(options: SyncOptions): Promise<Sync> {
   const { history, tree, log } = options;
@@ -230,6 +234,32 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     refuseBlocked({ outside: changed.filter((p) => met.has(foldKey(p))), ignored: [], held: [] });
   }
 
+  /** A move that git refused, in words a device may be told where the cause is known. */
+  function refusal(err: unknown): unknown {
+    const names = err instanceof GitError ? inTheWay(err.stderr) : [];
+    if (!names.length) return err;
+    const why = (what: string) => `files that git does not track are where the pull would put its own, so nothing is pulled until each is moved, deleted or committed by hand: ${what}`;
+    return new Discreet(why(telling(repo, names)), why(names.join(', ')), { cause: err });
+  }
+
+  /** The changes tellLeftAlone was last given; null before the first cycle. */
+  let leftAlone: string | null = null;
+  /**
+   * Logs the files off the list that have changes nobody committed, when they are not those of the
+   * cycle before: they are on this disk alone. The first cycle adds those git does not track, a new
+   * page whose folder left the list at a restart for one. Later ones do not look for them, since
+   * that reads the whole clone.
+   */
+  async function tellLeftAlone(changed: string[]): Promise<void> {
+    const loose = leftAlone === null
+      ? (await run(['ls-files', '-z', '--others', '--exclude-standard', '--directory', '--no-empty-directory'])).stdout.split('\0').filter((p) => p && listedPath(repo, p.replace(/\/$/, '')) === undefined)
+      : [];
+    const names = [...changed, ...loose].sort();
+    const now = changed.join('\0');
+    if (names.length && now !== leftAlone) log('warn', 'sync.left_alone: files the server does not serve have changes that nobody committed, so they are on this disk alone', { files: names.slice(0, LISTED), count: names.length });
+    leftAlone = now;
+  }
+
   /** The one step that writes files: moves the clone to `commit`, or leaves it as it was. */
   async function move(next: Settled, changed: string[]): Promise<void> {
     const { server, remote, commit, paths, copies, unserved, moved, renames } = next;
@@ -237,10 +267,11 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     await access(repo.library); // git would make a folder that is not there again, with what the pull changed alone in it
     await recovery.mark(commit);
     try {
-      await run(['merge', '--ff-only', '-q', commit]);
+      // In English, for inTheWay.
+      await git.run(repo.top, ['merge', '--ff-only', '-q', commit], { timeoutMs, env: { LC_ALL: 'C' } });
     } catch (err) {
       // A git that ran out of time may have a process still at work.
-      if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw err;
+      if (!await undo(!(err instanceof GitError) || err.kind === 'exit')) throw refusal(err);
     }
     if (!paths.length && !unserved.paths.length && !renames.length) return;
     log('warn', 'sync.clash_settled', { paths, copies, ...(unserved.paths.length ? { unserved, moved } : {}), ...(renames.length ? { renames } : {}), server, remote, commit });
@@ -266,17 +297,19 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
       const before = await history.head();
       // After the commit above, whatever is still changed is a file the server leaves alone.
       const blocking = await blockers();
+      await tellLeftAlone(blocking.outside);
       refuseBlocked({ ...blocking, outside: [] });
       const next = await target(branch);
       if (next) await move(next, blocking.outside);
       const left = next ? await recovery.finish() : [];
-      const head = await history.head();
+      let head = await history.head();
       let changed = 0;
       if (head) {
         if (head !== before) changed = await held.rescan(await changedPaths(before, head));
         history.setLastCommit(head);
       }
       assertGone(left);
+      if (await keepNotice({ git, top: repo.top, tree, log })) head = await history.commit('sync') ?? head;
       return { committed, before, head, outside, changed };
     });
     await run(['push', 'origin', `HEAD:${branch}`]);

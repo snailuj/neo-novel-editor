@@ -108,7 +108,8 @@ function startThatFits(text: string, fits: (start: string) => boolean): string {
 }
 
 /** Where the remote's version of a file the server does not serve is saved, at the clone's top. A list takes no name that starts with `_`. */
-const ASIDE = '_conflicts';
+export const ASIDE = '_conflicts';
+export const ASIDE_EXT = '.clash';
 
 /**
  * Where the remote's version of a file is saved. It depends on nothing but the path and the
@@ -137,7 +138,7 @@ export function copyPath(library: string, rel: string, remote: string, what?: st
 /** For a file the server does not serve, from the clone's top. Its ending keeps it from being read as a note, run as a script, or taken for a line of a log. */
 function asidePath(top: string, file: string, remote: string): string {
   const { dir, base } = path.posix.parse(file);
-  return placeFor(top, ASIDE, file, { dir, name: base, ext: '.clash' }, remote);
+  return placeFor(top, ASIDE, file, { dir, name: base, ext: ASIDE_EXT }, remote);
 }
 
 /**

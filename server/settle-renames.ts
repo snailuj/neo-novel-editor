@@ -2,10 +2,11 @@
 //
 // Git stops at both and leaves a mix of the two sides, so what each side has is read from its own
 // commit here. A file keeps one name: the server's, as in any clash, unless the remote moved the
-// page to where the server serves nothing: then it is moved, as it is for a page nobody renamed.
-// Changes that git can join are joined. Where it cannot, the version whose place is lost is copied.
-import type { Blob, Clash, Merge, Placed } from './settle.ts';
+// page to where the server serves nothing. Then the file is as it was moved, and words that a device
+// put in the page meanwhile stay on the devices as a copy. Otherwise changes that git can join are
+// joined, and where it cannot, the remote's version is copied.
 import { GitError } from './history/runner.ts';
+import { Unsettled, type Blob, type Clash, type Merge, type Placed } from './settle.ts';
 
 /** One file with the name each side gave it, from the clone's top. `out` says that the remote moved it to where the server serves nothing. */
 export interface Pair { from: string; here: string; there: string; out: boolean }
@@ -76,14 +77,12 @@ export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[],
   };
   const settlePair = async (pair: Pair) => {
     const [mine, other, base] = [here.get(pair.here), there.get(pair.there), clashes.find((c) => c.path === pair.from)?.base];
-    if (!mine || !other || !base) throw new Error(`git merge-tree names a rename that a side does not have: ${pair.from}`);
+    if (!mine || !other || !base) throw new Unsettled(`git merge-tree names a rename that a side does not have: ${pair.from}`, [pair.from]);
     if (pair.out) {
       out.gone.push(pair.here);
-      // Where the server has another file at that place, that one stays, and says nothing of the page.
-      const room = !here.has(pair.there);
-      const both = room ? await joined(run, [mine, base, other]) : null;
-      if (room) out.files.push({ ...(both ?? other), at: pair.there });
-      if (!both) copy(pair.there, mine, out.moved, movedOf(pair.here));
+      // Another file that the server has at that place stays, and the page is set aside like any that clashes with one.
+      if (!here.has(pair.there)) out.files.push({ ...other, at: pair.there });
+      if (mine.oid !== base.oid) copy(pair.there, mine, out.moved, movedOf(pair.here));
       return;
     }
     const both = await joined(run, [mine, base, other]);
