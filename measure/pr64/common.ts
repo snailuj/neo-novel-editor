@@ -1,7 +1,9 @@
 // Shared by the checks in this folder: a server over HTTP on a throwaway clone with an origin,
-// and what a client that follows /v1/changes would hold.
+// what a client that follows /v1/changes would hold, a second clone (the laptop), and a hold on
+// a file by another program.
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,7 +44,8 @@ export class World {
   #server: any;
   #after: (() => unknown)[] = [];
 
-  constructor() { this.hoard = support.syncHoard({ after: (fn: () => unknown) => this.#after.push(fn) }); }
+  /** Without `hoard` it makes one: a bare remote, the server's clone `repo` and the laptop's clone `other`. */
+  constructor(hoard?: any) { this.hoard = hoard ?? support.syncHoard({ after: (fn: () => unknown) => this.#after.push(fn) }); }
 
   at(rel: string): string { return path.join(this.hoard.repo, 'library', ...rel.split('/')); }
 
@@ -111,3 +114,84 @@ export class World {
       .map((p) => `${p}: client ${c.mirror.get(p)?.slice(0, 7) ?? 'none'}, disk ${want.get(p)?.slice(0, 7) ?? 'none'}`).join('; ');
   }
 }
+
+/** Runs git and gives what it printed; it throws when git fails. */
+export const run = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 });
+
+/** The library's files at a commit: path in the library to the id of its bytes. */
+export function filesAt(repo: string, ref: string): Map<string, string> {
+  const all = new Map<string, string>();
+  for (const entry of run(repo, 'ls-tree', '-r', '-z', ref, '--', 'library').split('\0').filter(Boolean)) {
+    const [head, p] = entry.split('\t') as [string, string];
+    all.set(p.slice('library/'.length), head.split(' ')[2]!);
+  }
+  return all;
+}
+
+/** What is wrong with a clone after a cycle that ended `ok`; empty when nothing is. */
+export function wrongAfterOk(hoard: { repo: string; remote: string; state: string }): string[] {
+  const wrong: string[] = [];
+  if (run(hoard.repo, 'rev-parse', 'HEAD') !== run(hoard.remote, 'rev-parse', 'main')) wrong.push('the remote does not hold what the server holds');
+  const dirty = run(hoard.repo, 'status', '--porcelain').trim();
+  if (dirty) wrong.push(`git status is not clean: ${dirty.slice(0, 300)}`);
+  const marks = grep(hoard.repo, '^(<{7}|[|]{7}|={7}|>{7})');
+  if (marks) wrong.push(`conflict markers: ${marks.slice(0, 300)}`);
+  if (readdirSync(hoard.state).includes('pull-in-progress')) wrong.push('the marker of a sync in progress is left');
+  return wrong;
+}
+
+/** The lines of the library at HEAD that match; '' when none does. */
+export function grep(repo: string, pattern: string, ref = 'HEAD', ...options: string[]): string {
+  try { return run(repo, 'grep', '-E', ...options, pattern, ref, '--', 'library'); } catch (err) {
+    if ((err as { status?: number }).status === 1) return '';
+    throw err;
+  }
+}
+
+/** The same numbers for the same seed, from 0 up to 1. */
+export function random(seed: number): () => number {
+  let a = Math.imul(seed + 1, 2654435761) >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export type Share = 'Read' | 'None';
+
+/**
+ * Another program holds `file` open for `ms` from the moment this resolves; `released` resolves
+ * once it has let go. With `text` it writes that in the file just before. On Linux the file is
+ * made immutable instead, which needs root.
+ */
+export async function hold(file: string, share: Share, ms: number, text?: string): Promise<{ released: Promise<void> }> {
+  if (!WINDOWS) {
+    execFileSync('chattr', ['+i', file]);
+    return { released: sleep(ms).then(() => { execFileSync('chattr', ['-i', file]); if (text !== undefined) writeFileSync(file, text); }) };
+  }
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$f = [System.IO.File]::Open('${file.replaceAll("'", "''")}', 'Open', 'ReadWrite', '${share}')`,
+    "[Console]::Out.WriteLine('held'); [Console]::Out.Flush()",
+    `Start-Sleep -Milliseconds ${ms}`,
+    ...(text === undefined ? [] : [`$b = [System.Text.Encoding]::UTF8.GetBytes('${text.replaceAll("'", "''")}')`, '$f.SetLength(0)', '$f.Write($b, 0, $b.Length)', '$f.Flush()']),
+    '$f.Close()',
+  ].join('\n');
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let said = '', complaint = '';
+  child.stderr.on('data', (d) => { complaint += d; });
+  const ended = new Promise<number | null>((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', (d) => { said += d; if (said.includes('held')) resolve(); });
+    ended.then((code) => reject(new Error(`the holder ended with ${code} before it held the page: ${complaint}`)), reject);
+  });
+  return { released: ended.then((code) => { if (code !== 0) throw new Error(`the holder ended with ${code}: ${complaint}`); }) };
+}
+
+/** Whether a file can be opened: 'r' to read it, 'r+' to write it. */
+export const opens = (file: string, flags: string): boolean => {
+  try { closeSync(openSync(file, flags)); return true; } catch (err) { if (!inUse(err)) throw err; return false; }
+};
