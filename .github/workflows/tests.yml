@@ -1,4 +1,4 @@
-# Every push to main and every pull request: every test, on Linux. The quick
+# Every push to main and every pull request: every test, on Linux and Windows. The quick
 # tests (npm test), the fork's own unit tests (npm run test:unit), and then
 # every end-to-end test (npm run test:e2e), each opening a real NEO on a
 # throwaway library and typing into it. A pull request shows the result as a
@@ -40,4 +40,35 @@ jobs:
         run: npm run gen && npm run test:unit
       - name: End-to-end tests
         if: ${{ !cancelled() }}
+        run: npm run test:e2e
+
+  # Windows starts git and NEO more slowly, so the two halves run side by side.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [quick and unit, end-to-end]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # The runner's own temp folder has a short name in its path (RUNNER~1),
+      # which no writer's PC has, and tests that compare paths trip on it.
+      - name: A temp folder with a plain path
+        run: |
+          New-Item -ItemType Directory -Force D:\neo-temp | Out-Null
+          "TEMP=D:\neo-temp", "TMP=D:\neo-temp" | Add-Content $env:GITHUB_ENV
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Quick tests
+        if: ${{ matrix.tests == 'quick and unit' }}
+        run: npm test
+      - name: Unit tests
+        if: ${{ !cancelled() && matrix.tests == 'quick and unit' }}
+        run: npm run gen && npm run test:unit
+      - name: End-to-end tests
+        if: ${{ matrix.tests == 'end-to-end' }}
         run: npm run test:e2e
