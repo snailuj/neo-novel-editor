@@ -506,6 +506,37 @@ for (const before of ['never refused', 'refused, then landed']) {
   });
 }
 
+// Rule: a copy the leaving pass does not answer with stands for words that are saved by now,
+// and goes; not while any words are in no file at all, or could be only in that copy.
+const REFUSED = '<p>one, refused</p>';
+const emptied = 'chapterHTML.a = savedHTML.a;'; // typed back out: the disk holds the page
+for (const c of [
+  { name: 'goes, the page being what the disk holds', then: emptied, dropped: true },
+  { name: 'goes, the chapter having been emptied since', then: 'chapterHTML.a = "<p><br></p>";', dropped: true },
+  { name: 'stays, the page still holding its words', then: '' },
+  { name: 'stays while other words of the book are lost', then: emptied + ' chapterHTML.b = "<p>two, lost</p>";', answer: (k: Kept) => (k[1] === 'b' ? { lost: true } : { file: '/library/Unsaved/kept.html' }) },
+  { name: 'stays for a chapter not loaded here', then: emptied + ' unloadedChapters.add(book.id + "/a");' },
+  { name: 'stays while the book\'s own list of chapters is not saved', then: 'delete chapterHTML.a; book.chapterOrder = ["b"];' },
+  { name: 'goes once that list is saved', then: 'delete chapterHTML.a; book.chapterOrder = ["b"]; savedMetaSig = metaSig(book);', dropped: true },
+  { name: 'stays when the writer has left with it before', then: emptied + ' unsavedCopies[book.id + "/a"].left = true;' },
+] as { name: string; then: string; answer?: (k: Kept) => unknown; dropped?: boolean }[]) {
+  test(`a copy made at a refusal ${c.name}, as the writer leaves`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>', b: '<p>two</p>' });
+    const { w, kept, leave } = await leaving(c.answer)(h, book);
+    const dropped: string[] = [];
+    (w.neo as Anything).dropUnsaved = async (file: string) => { dropped.push(file); return true; };
+    w.neo.writeChapter = refusing;
+    w.run(`chapterHTML.a = ${JSON.stringify(REFUSED)}`);
+    await assert.rejects(w.run('persistChapter("a")'));
+    assert.deepEqual(kept, [[book.id, 'a', REFUSED]], 'baseline: the refusal kept them');
+    assert.deepEqual(dropped, [], 'baseline');
+    w.run(c.then);
+    await leave('quit');
+    assert.deepEqual(dropped, c.dropped ? ['/library/Unsaved/kept.html'] : []);
+  });
+}
+
 for (const answer of [{ lost: true }, null]) {
   test(`words that could not be kept anywhere are logged as not kept, never as kept (${JSON.stringify(answer)})`, async () => {
     const h = library();

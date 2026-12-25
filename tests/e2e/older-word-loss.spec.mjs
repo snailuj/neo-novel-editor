@@ -738,3 +738,65 @@ for (const c of [
     expect(await told(page, NOT_SAVED)).toBe(0);
   }));
 }
+
+// Rule: once the writer has left the book, Unsaved holds only words that no file of
+// the book has, and never a file with no words in it.
+
+for (const c of [
+  {
+    name: 'words refused, then typed back out', file: 'chapters/ch-two.html',
+    act: (page) => typeAfter(page, 'Delta line.', ' Oops'),
+    then: async (page) => { for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace'); },
+    order: IDS, one: 'Alpha line. Bravo line.',
+  },
+  {
+    name: 'a split refused, then undone', file: 'chapters/', act: split,
+    then: (page) => page.keyboard.press('ControlOrMeta+z'),
+    order: IDS, one: 'Alpha line. *** Bravo line.',
+  },
+  {
+    name: 'a merge undone and refused, then redone', file: 'chapters/ch-two.html', before: join,
+    act: (page) => page.evaluate(() => { structuralUndo(); }),
+    then: (page) => page.evaluate(() => structuralRedo()),
+    order: ['ch-one', 'ch-three'], one: MERGED,
+  },
+  {
+    name: 'a section delete Darlings refused', file: 'darlings.json',
+    before: ({ page }) => setChapter(page, 'ch-one', SPLIT_ONE),
+    act: (page) => page.evaluate(() => deleteSectionToDarlings('ch-one', 1)),
+    then: async () => {}, stillLocked: true,
+    order: IDS, one: 'Alpha line. *** Bravo line. *** Golf line.',
+  },
+]) {
+  test(`${c.name}: no copy is left once the book is`, withBook(async ({ fixture, page, bookId }) => {
+    await c.before?.(fixture, bookId);
+    await flush(page);
+    await lock(fixture, c.file);
+    await c.act(page);
+    await expect.poll(async () => (await unsaved(fixture)).length, 'the refusal kept words').toBeGreaterThan(0);
+    await page.waitForTimeout(1000);
+    if (!c.stillLocked) await unlock(fixture);
+    await c.then(page);
+    if (!c.stillLocked) await flush(page);
+    await toShelf(page);
+    await expect.poll(() => unsavedWords(fixture)).toEqual([]);
+    const disk = await onDisk(fixture, bookId);
+    expect(disk.order).toEqual(c.order);
+    expect(disk.files['ch-one']).toBe(c.one);
+  }));
+}
+
+test('a chapter with no words in it, refused, makes no file in Unsaved', withBook(async ({ fixture, page }) => {
+  await paragraph(page, 'Bravo line.').click();
+  await page.keyboard.press('End');
+  await lock(fixture, 'chapters/');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+  await expect.poll(() => listedIds(page)).toHaveLength(4);
+  await expect.poll(() => refused(fixture), 'the new chapter really was refused').toBeGreaterThan(0);
+  await page.waitForTimeout(1000);
+  expect(await unsavedWords(fixture)).toEqual([]);
+  await listen(page);
+  await toShelf(page);
+  expect(await unsavedWords(fixture)).toEqual([]);
+  expect(await told(page, NOT_SAVED), 'and nothing says it was').toBe(0);
+}));

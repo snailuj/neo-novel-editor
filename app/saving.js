@@ -342,11 +342,27 @@ function keepUnsavedWords() {
     if (html === (key in diskKnown ? diskKnown[key] : '')) continue; // confirmed on disk
     out.push({ chId, ...keepOneChapter(book.id, chId, html) });
   }
-  // a later session of this book in this window removes none of them
-  for (const key of Object.keys(unsavedCopies)) if (key.startsWith(book.id + '/')) unsavedCopies[key].left = true;
+  leaveCopies(book.id, out);
   return out;
 }
+// A copy the pass above did not answer with stands for words that are saved, or are in
+// another chapter that is itself saved or kept: it goes. None goes while any words are in no
+// file, while book.json has yet to take what this window did (a loose card's words are only
+// there), or for a chapter not loaded here. What stays is the writer's: a later session of
+// this book in this window removes none of it.
+function leaveCopies(bookId, kept) {
+  const answered = new Set(kept.filter((k) => k.file).map((k) => bookId + '/' + (k.list || k.chId)));
+  const allSafe = !kept.some((k) => k.lost) && metaSig(book) === savedMetaSig;
+  for (const key of Object.keys(unsavedCopies)) {
+    if (!key.startsWith(bookId + '/')) continue;
+    if (allSafe && !answered.has(key) && !unloadedChapters.has(key)) dropCopy(key);
+    else unsavedCopies[key].left = true;
+  }
+}
+const hasWords = (html) => /[^\s]/.test(String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
 function keepOneChapter(bookId, chId, html) {
+  // nothing to keep in an empty chapter; an older copy of it waits for the writer to leave
+  if (!hasWords(html) && !/<img\b/i.test(html)) return {};
   return keepCopy(bookId + '/' + chId, html, () => (window.neo.keepUnsaved ? window.neo.keepUnsaved(bookId, chId, html) : null));
 }
 function keepOneList(bookId, name, data) {
@@ -1402,7 +1418,6 @@ async function refreshFromDisk() {
       // book.json stands, no chapter holding words is dropped: theirs keeps
       // the chapters with unsaved words here, and ours (when this device
       // restructured too and hasn't saved yet) takes in the chapters they wrote.
-      const hasWords = (h) => /[^\s]/.test(String(h || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
       const keepsWords = (chId) => chapterUnloaded(bookId, chId) || hasWords(chapterHTML[chId]);
       const theirRemoved = new Set(Array.isArray(meta.removedChapters) ? meta.removedChapters : []);
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);

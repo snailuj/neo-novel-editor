@@ -84,14 +84,15 @@ export async function restore(page) {
   await expect.poll(() => listedIds(page)).toEqual(IDS);
 }
 
-// In the main process: every write to one file of the book is refused until
-// unlock, as when another program holds it. Counts what it refused.
+// In the main process: every write to one file of the book (to every file in a
+// folder of it, when `file` ends in a slash) is refused until unlock, as when
+// another program holds it. Counts what it refused.
 export const lock = (fixture, file) => fixture.app.evaluate((_e, file) => {
   const fs = process.mainModule.require('fs');
   globalThis.__locked = true;
   globalThis.__refused = 0;
   const hit = (p) => globalThis.__locked && typeof p === 'string'
-    && p.replace(/\\/g, '/').replace(/\.tmp$/, '').endsWith('/' + file);
+    && (p.replace(/\\/g, '/').replace(/\.tmp$/, '') + '\n').includes('/' + file + (file.endsWith('/') ? '' : '\n'));
   const refuse = () => {
     globalThis.__refused++;
     throw Object.assign(new Error('EPERM: locked'), { code: 'EPERM' });
