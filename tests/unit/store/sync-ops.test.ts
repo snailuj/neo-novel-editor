@@ -18,7 +18,8 @@ interface Cleanup { after(fn: () => void | Promise<void>): void }
 // not_found for an id it does not know, 400 bad_payload for no text, 409 busy for "server-busy".
 // An Idempotency-Key already answered gets that answer again, and the op does not run.
 // `pages.append` adds a paragraph to pages/<page>.html. `pages.edit`, `pages.create` and `pages.rename`
-// are the app's, on the paths they name: an edit whose `before` is not the page answers { ok: false, stale }.
+// are the app's, on the paths they name: an edit whose `before` is not the page answers { ok: false, stale },
+// and a rename takes the page's comments along and changes the links to it in the pages `links` names.
 // `slow` holds back the next answer, after the op has run, by that many ms.
 async function opsServer(t: Cleanup) {
   const { tree } = await openTestTree(tempHoard(t));
@@ -74,6 +75,12 @@ async function opsServer(t: Cleanup) {
       const old = channel === 'pages.rename' ? await tree.read(id) : null;
       await tree.put(to, old ? Buffer.from(old.bytes) : Buffer.from(html), { ifNoneMatch: '*' });
       if (old) await tree.remove(id, old.version);
+      const marks = old && await tree.read(marksOf(id)).catch(() => null);
+      if (marks) { await tree.put(marksOf(to), Buffer.from(marks.bytes), { ifNoneMatch: '*' }); await tree.remove(marksOf(id), marks.version); }
+      for (const p of (payload as { links?: string[] }).links ?? []) {
+        const page = await tree.read(p);
+        await tree.put(p, Buffer.from(page.bytes.toString('utf8').replaceAll(id, to)), { ifMatch: page.version });
+      }
       return [200, { result: { id: to }, seq: tree.currentSeq() }];
     }
     if (channel === 'pages.append') {
@@ -107,6 +114,7 @@ async function opsServer(t: Cleanup) {
   return { url, tree, calls, keys, control, read, write };
 }
 
+const marksOf = (p: string) => `.neo/marks/${p}.json`;
 interface PageEdit { page: string; before: string; after: string; as: 'librarian' | 'author' }
 const CHANNELS = new Set(['notes.add', 'notes.reply', 'pages.append', 'pages.edit', 'pages.create', 'pages.rename']);
 
@@ -170,7 +178,17 @@ function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { 
   };
   const put = (to: string, html: string) => { const at = path.join(d.root, ...to.split('/')); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, html); return { id: to }; };
   handlers['pages.create'] = (raw) => { const p = raw as { path: string; html: string }; return put(p.path, p.html); };
-  handlers['pages.rename'] = (raw) => { const p = raw as { id: string; path: string }; const html = d.read(p.id)!; fs.rmSync(path.join(d.root, ...p.id.split('/'))); return put(p.path, html); };
+  handlers['pages.rename'] = (raw) => {
+    const { id, path: to, links = [] } = raw as { id: string; path: string; links?: string[] };
+    for (const [from, dest] of [[id, to], [marksOf(id), marksOf(to)]]) {
+      const text = d.read(from);
+      if (text === null) continue;
+      put(dest, text);
+      fs.rmSync(path.join(d.root, ...from.split('/')));
+    }
+    for (const p of links) put(p, d.read(p)!.replaceAll(id, to));
+    return { id: to };
+  };
   // `whileWriting` runs after the op's own write and before the queue looks at what changed
   const call = (channel: string, payload: unknown) => ops.call(channel, payload, (p) => { const out = handlers[channel](p); options.whileWriting?.(); return out; });
   return { d, ops, call, localRead };
@@ -960,3 +978,162 @@ for (const as of ['author', 'librarian'] as const) {
     for (const words of ['one X', 'two A', 'three B']) assert.ok(all.includes(words), `${words}: ${all}`);
   });
 }
+
+// Rule: a rename is the server's to run however the page's own words reach it. They go first, as a file;
+// the rename follows as an op, so it takes along whatever other devices put on the page meanwhile.
+const SURF = 'lore/Surf.html';
+const comment = (words: string) => JSON.stringify({ marks: [{ id: words, thread: [{ body: `${words} said here` }] }] });
+/** Every synced file on the server. */
+async function onServer(tree: Awaited<ReturnType<typeof opsServer>>['tree']): Promise<Record<string, string>> {
+  const live = tree.changes(0, 100000).changes.filter((c) => c.version !== null);
+  return Object.fromEntries(await Promise.all(live.map(async (c) => [c.path, (await tree.read(c.path)).bytes.toString('utf8')] as const)));
+}
+
+for (const restart of [false, true]) {
+  test(`a note typed in and then renamed offline takes the other device's comment along${restart ? ', a restart between' : ''}`, async (t) => {
+    const one = await noteDevice(t);
+    one.online.on = false;
+    await one.edit(p3('one A', 'two', 'three'));
+    await one.call('pages.rename', { id: NOTE, path: SURF });
+    assert.equal(one.ops.pending(), 1, 'the rename is an op');
+    assert.equal(one.d.read(NOTE), null);
+    await one.s.tree.put(marksOf(NOTE), Buffer.from(comment('B')), { ifNoneMatch: '*' });
+    if (restart) await one.d.sync.stop();
+    const { d, ops } = restart ? opsDevice(t, one.s.url, one.online, { root: one.d.root }) : one;
+    one.online.on = true;
+    await d.sync.tick();
+    const want = { [SURF]: p3('one A', 'two', 'three'), [marksOf(SURF)]: comment('B') };
+    assert.deepEqual(await onServer(one.s.tree), want);
+    assert.deepEqual(d.files(), want);
+    assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+    assert.deepEqual(fs.readdirSync(path.join(d.root, '.neo-sync', 'ahead')), [], 'the words kept for the rename are let go');
+  });
+}
+
+test('words typed in a page that links to a renamed one go up before the rename too', async (t) => {
+  const { s, online, d, ops, call, edit, kept } = await noteDevice(t);
+  const linked = (href: string, two: string) => p3(`<a href="${href}">Tide</a>`, two, 'three');
+  await s.tree.put('lore/Quay.html', Buffer.from(linked(NOTE, 'two')), { ifNoneMatch: '*' });
+  await d.sync.tick();
+  online.on = false;
+  await edit(linked(NOTE, 'two A'), 'author', 'lore/Quay.html');
+  await call('pages.rename', { id: NOTE, path: SURF, links: ['lore/Quay.html'] });
+  await s.tree.put(NOTE, Buffer.from(p3('one', 'two', 'three B')), { ifMatch: (await s.tree.read(NOTE)).version });
+  online.on = true;
+  await d.sync.tick();
+  const want = { [SURF]: p3('one', 'two', 'three B'), 'lore/Quay.html': linked(SURF, 'two A') };
+  assert.deepEqual(await onServer(s.tree), want);
+  assert.deepEqual(d.files(), want);
+  assert.deepEqual([ops.pending(), d.sync.pending(), kept()], [0, [], []]);
+});
+
+test('typed, renamed, typed and renamed again offline: every word is on the last name', async (t) => {
+  const { s, online, d, ops, call, edit, kept } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await call('pages.rename', { id: NOTE, path: SURF });
+  await edit(p3('one A', 'two A', 'three'), 'author', SURF);
+  await call('pages.rename', { id: SURF, path: 'lore/Foam.html' });
+  await edit(p3('one A', 'two A', 'three A'), 'author', 'lore/Foam.html');
+  assert.equal(ops.pending(), 2);
+  online.on = true;
+  await d.sync.tick();
+  const want = { 'lore/Foam.html': p3('one A', 'two A', 'three A') };
+  assert.deepEqual(await onServer(s.tree), want);
+  assert.deepEqual(d.files(), want);
+  assert.deepEqual([ops.pending(), d.sync.pending(), kept()], [0, [], []]);
+});
+
+test('a note the server never had is renamed offline as a file: its first name never leaves the device', async (t) => {
+  const { s, online, d, ops, call, edit } = await noteDevice(t);
+  online.on = false;
+  await call('pages.create', { tree: 'lore', path: 'lore/Untitled.html', html: '<p></p>' });
+  await edit('<p>words</p>', 'author', 'lore/Untitled.html');
+  await call('pages.rename', { id: 'lore/Untitled.html', path: SURF });
+  await s.tree.put('lore/Untitled.html', Buffer.from('<p>theirs</p>'), { ifNoneMatch: '*' });
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  const want = { [NOTE]: p3('one', 'two', 'three'), 'lore/Untitled.html': '<p>theirs</p>', [SURF]: '<p>words</p>' };
+  assert.deepEqual(await onServer(s.tree), want);
+  assert.deepEqual(d.files(), want);
+  assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+});
+
+// Rule: however the words that go before a rename fare, they are sent or kept aside once, and the rename follows.
+for (const [what, meet] of [
+  ['the other device wrote in the note', async (s: Awaited<ReturnType<typeof opsServer>>) => { await s.tree.put(NOTE, Buffer.from(p3('one B', 'two', 'three')), { ifMatch: (await s.tree.read(NOTE)).version }); }],
+  ['the other device deleted the note', async (s: Awaited<ReturnType<typeof opsServer>>) => { await s.tree.remove(NOTE, (await s.tree.read(NOTE)).version); }],
+] as const) {
+  test(`a note typed in and renamed offline when ${what}: both sides' words are kept`, async (t) => {
+    const { s, online, d, ops, call, edit, kept } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await call('pages.rename', { id: NOTE, path: SURF });
+    await meet(s);
+    online.on = true;
+    for (let i = 0; i < 3; i += 1) await d.sync.tick();
+    assert.equal(ops.pending(), 0);
+    assert.deepEqual(d.sync.pending(), []);
+    const there = await onServer(s.tree);
+    assert.deepEqual(Object.keys(there).filter((p) => p.endsWith('.html')), [SURF], 'one note, under the new name');
+    assert.deepEqual(d.files(), there);
+    assert.ok(kept().length <= 1, JSON.stringify(kept()));
+    const all = [...Object.values(there), ...kept().map(([, text]) => text)].join('');
+    for (const words of what.includes('wrote') ? ['one A', 'one B'] : ['one A']) assert.ok(all.includes(words), `${words}: ${all}`);
+  });
+}
+
+test('the answer to the words sent before a rename is lost, and the app restarts: they stand once', async (t) => {
+  const one = await noteDevice(t, { timeoutMs: 300 });
+  one.online.on = false;
+  await one.edit(p3('one A', 'two', 'three'));
+  await one.call('pages.rename', { id: NOTE, path: SURF });
+  const put = one.s.tree.put.bind(one.s.tree);
+  let lost = 0;
+  one.s.tree.put = async (...args) => { const out = await put(...args); if (args[0] === NOTE && lost++ === 0) await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  one.online.on = true;
+  await one.d.sync.tick();
+  assert.equal(lost, 1);
+  assert.equal(one.ops.pending(), 1, 'the rename waits for the words');
+  await one.d.sync.stop();
+  const { d, ops } = opsDevice(t, one.s.url, one.online, { root: one.d.root });
+  await d.sync.tick();
+  await d.sync.tick();
+  const want = { [SURF]: p3('one A', 'two', 'three') };
+  assert.deepEqual(await onServer(one.s.tree), want);
+  assert.deepEqual(d.files(), want);
+  assert.deepEqual([ops.pending(), d.sync.pending(), d.sync.clashes()], [0, [], []]);
+});
+
+test('a rename the server refuses leaves the words typed before it on the page, under its old name', async (t) => {
+  const { s, online, d, ops, call, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await call('pages.rename', { id: NOTE, path: SURF });
+  s.control.answer = [409, { code: 'refused', message: 'taken' }];
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.equal(await there(), p3('one A', 'two', 'three'));
+  assert.deepEqual(d.files(), { [NOTE]: p3('one A', 'two', 'three') });
+});
+
+test('words that can never be sent do not hold the ops behind their rename for good', async (t) => {
+  let clock = Date.now();
+  const { s, online, d, ops, call, edit } = await noteDevice(t, { now: () => clock });
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await call('pages.rename', { id: NOTE, path: SURF });
+  await call('notes.add', { page: 'p', text: 'behind' });
+  const put = s.tree.put.bind(s.tree);
+  s.tree.put = async (...args) => { if (args[0] === NOTE) throw new Error('not this one'); return put(...args); };
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual([ops.pending(), s.calls], [2, []], 'the rename waits for the words');
+  for (let i = 0; i < 25; i += 1) { clock += 5 * 60_000; await d.sync.tick(); }
+  assert.equal(ops.pending(), 0);
+  assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['behind']);
+  assert.equal((await onServer(s.tree))[SURF], p3('one A', 'two', 'three'));
+});
