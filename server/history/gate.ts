@@ -263,6 +263,8 @@ type Level = 'error' | 'warn' | 'info' | 'debug';
 export interface GateOptions {
   library: () => string;
   log: (level: Level, message: string, data?: unknown) => void;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
 }
 
 /**
@@ -315,7 +317,7 @@ export class Gate {
     }
     const found = checkFiles(files, {
       schemeText: () => readOrNull(path.join(library, SCHEME_FILE)),
-      pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)),
+      pages: () => listPages(library, (message, data) => this.#o.log('warn', message, data)).filter((p) => this.#o.serves?.(p.id) !== false),
       pageHtml: (id) => readOrNull(path.join(library, ...id.split('/'))),
     });
     this.#o.log('debug', 'git.gate', { files: files.length, findings: found.length, blocking, ms: Math.round(performance.now() - start) });

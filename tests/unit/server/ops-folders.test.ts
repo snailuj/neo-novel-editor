@@ -326,3 +326,15 @@ test('applying a card for a new page never reads an unlisted file at the path it
   assert.equal(listed.status, 'applied', listed.delta);
   assert.equal(existsSync(path.join(listed.h.repo, 'lore', 'Wharf.html')), true);
 });
+
+test('the library check resolves no citation to an unlisted page, and reads a listed one for it', async (t) => {
+  const { op } = await served(t, pagesAround);
+  const made = await op('pages.create', { tree: 'lore', path: 'Cites.html', html: note('<p>[[Wharf#^w1]] and [[Tide#^gone]].</p>') });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  assert.equal((await op('git.checkpoint', { reason: 'book-close' })).status, 200);
+  const { findings } = (await op('git.findings', null)).json.result;
+  assert.deepEqual(findings.filter((f: { rule: string }) => f.rule === 'Citations-Resolve').map((f: { message: string }) => f.message), [
+    '[[Wharf#^w1]] names no page',
+    "[[Tide#^gone]] names no block 'gone' in lore/Tide.html",
+  ]);
+});

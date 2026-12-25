@@ -17,7 +17,7 @@ import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { currentDevice, recordingWrites } from './device.ts';
 import { ApiError } from './errors.ts';
-import type { Folders } from './folders.ts';
+import { servedOnDisk, type Folders } from './folders.ts';
 import { createRepoGit, topLevel } from './git.ts';
 import type { Log } from './log.ts';
 import { checkPath, TEMP_PREFIX } from './paths.ts';
@@ -192,7 +192,7 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
   const identity = options.author ?? await configuredAuthor(git, repo.top);
   // Blame tells the two apart by email, and a clone set up for the librarian's own work has theirs in its git config.
   if (identity.email.toLowerCase() === options.librarian.email.toLowerCase()) throw new Error(`the author and the librarian would both commit as ${identity.email}, so nobody could tell their lines apart: give the author with --author "Name <email>" (NEO_SERVER_AUTHOR), or in the clone's git config`);
-  const gate = new Gate({ library: () => repo.library, log: gitLog });
+  const gate = new Gate({ library: () => repo.library, log: gitLog, serves: repo.folders && servedOnDisk(repo.folders, repo.library) });
   const heads = createRepoGit(repo.top);
   let last = await heads.head();
   /** Devices whose writes are not yet in a commit. */
