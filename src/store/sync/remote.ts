@@ -6,7 +6,8 @@ import { blobId } from './blob.ts';
 
 export interface Change { path: string; version: string | null }
 export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
-export interface Refused { ok: false; status: number; code: string; version?: string | null }
+/** `path`: for a case_clash, the server's file whose name, or a folder in it, differs by case only. */
+export interface Refused { ok: false; status: number; code: string; version?: string | null; path?: string }
 /**
  * `merged`: the save is in, but the server's file is not the bytes sent: it merged them with its copy
  * (Clashes-Merge-By-Paragraph), or this is a repeat and the file changed since. `version` null, only
@@ -107,6 +108,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     return {
       ok: false, status: res.status, code: String(body.code ?? 'unknown'),
       ...('version' in body ? { version: body.version } : {}),
+      ...(typeof body.path === 'string' ? { path: body.path } : {}),
       ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
       ...(typeof body.message === 'string' ? { message: body.message } : {}),
     };

@@ -54,3 +54,8 @@ export function localPath(root: string, p: string): string {
 export function wirePath(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join('/').normalize('NFC');
 }
+
+/** Equal for two paths that a disk that ignores case takes for one (as server/paths.ts foldKey). */
+export function foldKey(p: string): string {
+  return p.normalize('NFC').toUpperCase().toLowerCase();
+}

@@ -287,6 +287,8 @@ test('a rename queued offline across the edge of the list is not sent as an op, 
     await ticks(2, a, b);
     assert.deepEqual([ran, about(server.asked, 'lore/')], [[], []]);
     assert.deepEqual([a.read(to), a.read(from), await there.read(B), b.read(B)], ['words', null, `see ${to}`, `see ${to}`]);
+    // moved, not deleted: the server has it under the old name until it can take the new one
+    assert.deepEqual([await there.read(from), b.read(from)], ['words', 'words']);
     calm(a);
     await server.restart(ALL); await ticks(3, a, b);
     assert.deepEqual([await there.read(to), await there.read(from), texts(await there.read(marksOf(to))), await there.read(marksOf(from))], ['words', null, ['a comment'], null], `${from} to ${to}`);

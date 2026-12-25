@@ -16,12 +16,28 @@ export interface Claim {
   device: string;
   /** The op that made the edit, for hoard's log. */
   channel?: string;
+  /** On an edit made away from the server and told of by its device: what that device's saves of the page have done since. */
+  sent?: Sent;
+}
+
+/** Of the lines the edit took out. Empty before the first save, which may be one made before the edit. */
+export interface Sent {
+  /** Those the device's saves took off the page. */
+  took?: string[];
+  /** Those the server has had in the page: any not in `took` is still there, or someone else took it off. */
+  known?: string[];
+  /** The page as it was before a save that is under way, or that a stop cut off. */
+  stood?: string;
 }
 
 export interface Claims {
-  /** Keeps a claim, and returns its id; the same edit claimed twice is one. */
+  /** Keeps a claim, and returns its id; the same edit claimed twice by one device is one. */
   add(claim: Claim): Promise<string>;
   drop(ids: readonly string[]): Promise<void>;
+  /** Notes what the saves of an edit's device have done. */
+  mark(id: string, sent: Sent): Promise<void>;
+  /** Drops a claim, for the device that made it; false when it holds none. */
+  withdraw(claim: Claim): Promise<boolean>;
   /** Lets go of refused edits, keeping their files in a folder beside the claims, which is returned: the page no longer holds their words. */
   setAside(ids: readonly string[]): Promise<string>;
   /** Lets go of those that are CLAIM_DAYS old: called for claims whose words were looked for and not found. */
@@ -49,19 +65,32 @@ export async function openClaims(dir: string, log: GitLog, now: () => number = D
     }
   }
   let latest = Math.max(0, ...[...claims.values()].map((c) => c.at));
+  const idOf = (claim: Claim) => createHash('sha256').update(JSON.stringify([claim.path, claim.before, claim.after, claim.device])).digest('hex').slice(0, 32);
+  const keep = async (id: string, kept: Claim & { at: number }) => {
+    await writeFile(`${file(id)}.part`, JSON.stringify(kept));
+    await rename(`${file(id)}.part`, file(id));
+    claims.set(id, kept);
+  };
   return {
     async add(claim) {
-      const id = createHash('sha256').update(JSON.stringify([claim.path, claim.before, claim.after])).digest('hex').slice(0, 32);
+      const id = idOf(claim);
       if (claims.has(id)) return id;
       // no two alike, as a page's edits are taken in the order they were made
       latest = Math.max(now(), latest + 1);
-      const kept = { ...claim, at: latest };
-      await writeFile(`${file(id)}.part`, JSON.stringify(kept));
-      await rename(`${file(id)}.part`, file(id));
-      claims.set(id, kept);
+      await keep(id, { ...claim, at: latest });
       return id;
     },
+    async mark(id, sent) {
+      const claim = claims.get(id);
+      if (claim) await keep(id, { ...claim, sent });
+    },
     async drop(ids) { for (const id of ids) await remove(id); },
+    async withdraw(claim) {
+      const id = idOf(claim);
+      if (!claims.has(id)) return false;
+      await remove(id);
+      return true;
+    },
     async setAside(ids) {
       const aside = `${dir}-refused`;
       await mkdir(aside, { recursive: true });
