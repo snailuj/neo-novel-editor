@@ -14,6 +14,7 @@ test('the line is there while the server is away or words have waited, and says 
   assert.equal(netLine(t, state(true, null), NOW), 'Not connected. Your words are kept in this browser and sent when the server answers.');
   assert.equal(netLine(t, state(true, 800), NOW), 'Not connected. Your words are kept in this browser and sent when the server answers.');
   assert.match(netLine(t, state(false, 9000), NOW), /^Some words are not on the server yet\. They are kept in this browser/);
+  assert.match(netLine(t, state(false, -3_600_000), NOW), /^Some words are not on the server yet\./, 'written before the clock was put back');
   assert.match(netLine(t, state(true, 800, true), NOW), /^Not connected\. This browser cannot keep your words, so keep this page open/);
   assert.match(netLine(t, state(false, 800, true), NOW), /this browser cannot keep them, so keep this page open/);
 });

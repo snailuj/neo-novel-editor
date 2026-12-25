@@ -490,7 +490,8 @@ export function createWrites(options: WriteOptions) {
       const errOf = ({ path, by }: Entry) => refused.get(`${path}#${by}`)?.err;
       const toSend = list.filter((entry) => !errOf(entry));
       return {
-        since: toSend[0]?.at ?? null,
+        // one from before the clock was put back has waited longest, though its time is the latest
+        since: (toSend.find((entry) => entry.at > clock()) ?? toSend[0])?.at ?? null,
         unstored: toSend.some((entry) => !unsent.stored(entry)),
         refused: list.flatMap((entry) => {
           const err = errOf(entry);

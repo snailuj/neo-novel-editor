@@ -82,9 +82,7 @@ test('a page still open is left to send its own new chapter, and one that is gon
   quiet(t);
   const server = await shelf(t);
   const storage = memoryStorage();
-  let now = Date.now();
-  const clock = () => now;
-  const [one, two] = [load(server, { storage, session: 'A', clock }), load(server, { storage, session: 'B', clock })];
+  const [one, two] = [load(server, { storage, session: 'A' }), load(server, { storage, session: 'B' })];
   one.unsent.beat();
   await two.files.refresh();
   // the other page's round comes while the save is on its way, before any list names the chapter
@@ -95,7 +93,7 @@ test('a page still open is left to send its own new chapter, and one that is gon
   await assert.rejects(one.writes.chapter(BOOK, 'c1', '<p>1 new</p>', '<p>1</p>'));
   await two.writes.resend();
   assert.equal((await held(server))[0], '<p>1</p>');
-  now += 60_000; // the first page was killed, and says nothing any more
+  for (let looks = 0; looks < 5; looks++) two.unsent.look(); // the first page was killed, and says nothing any more
   await two.writes.resend();
   assert.equal((await held(server))[0], '<p>1 new</p>');
 });

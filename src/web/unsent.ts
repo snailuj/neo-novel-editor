@@ -48,6 +48,8 @@ export interface Unsent {
   unreadable(): number;
   /** This page load is open: said again every so often, so its words are left to it. */
   beat(): void;
+  /** Looks at who else is there and what they hold: for the timer that beats, about four times a minute. */
+  look(): void;
   /** This page load is closing. */
   rest(): void;
   /** Whether these are fresh words of another page load that is still there to send them itself. */
@@ -61,7 +63,8 @@ export interface Unsent {
 const PREFIX = 'neo-unsent:';
 const ALIVE = 'neo-alive:';
 const ASK = 'neo-alive-ask';
-const MINUTE = 60_000;
+/** Looks that find a page or its words unchanged before they are taken for left behind: about a minute's. */
+const LOOKS = 4;
 const SENT_KEPT = 8;
 
 const keyOf = (entry: Entry) => `${PREFIX}${entry.path}#${entry.by}.${entry.n}`;
@@ -155,10 +158,28 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
 
   const drop = (done: Entry) => removeWhere((entry) => sameRun(entry, done) && entry.n <= done.n);
 
-  const lastBeat = (load: string) => Number(storage?.getItem(ALIVE + load) ?? -Infinity);
+  // Whether a page is alive is told by its beat changing, never by the time: a phone's clock can be
+  // put back or forward by hours while its pages are open, and stands still while it sleeps.
+  const beatOf = (load: string) => storage?.getItem(ALIVE + load) ?? null;
+  let beats = 0;
   function beat(): void {
-    try { storage?.setItem(ALIVE + session, String(clock())); } catch (err) { console.warn('other pages are not told this one is open', err); }
+    beats += 1;
+    try { storage?.setItem(ALIVE + session, `${clock()}.${beats}`); } catch (err) { console.warn('other pages are not told this one is open', err); }
   }
+
+  /** What each other page's beat and each of its entries was at the last look, and how many looks in a row since the first found it so. */
+  let watched = new Map<string, { was: string; looks: number }>();
+  function look(): void {
+    const now = new Map<string, { was: string; looks: number }>();
+    const see = (key: string, is: string) => {
+      const before = watched.get(key);
+      now.set(key, { was: is, looks: before?.was === is ? before.looks + 1 : 0 });
+    };
+    for (const key of keys(ALIVE)) see(key, storage!.getItem(key)!);
+    for (const entry of all().values()) see(keyOf(entry), ''); // one may be stored under an older name
+    watched = now;
+  }
+  const leftBehind = (key: string, is: string) => { const seen = watched.get(key); return seen !== undefined && seen.was === is && seen.looks >= LOOKS; };
 
   return {
     add({ kind, path, words, base }) {
@@ -206,18 +227,20 @@ export function createUnsent(storage: UnsentStorage | null, { session, clock = D
     hasUnstored: () => [...unkept].some((key) => held.get(key)?.kind !== 'gone'),
     unreadable: () => keys(PREFIX).filter((key) => !read(key)).length,
     beat,
+    look,
     rest: () => storage?.removeItem(ALIVE + session),
     leftTo(entry) {
-      if (entry.by === session || clock() - entry.at >= MINUTE) return false;
-      return clock() - lastBeat(entry.by) < MINUTE;
+      const last = beatOf(entry.by);
+      if (entry.by === session || last === null) return false;
+      return !leftBehind(keyOf(entry), '') && !leftBehind(ALIVE + entry.by, last);
     },
     async rollCall(wait) {
       const others = () => keys(ALIVE).map((key) => key.slice(ALIVE.length)).filter((load) => load !== session);
-      if (!others().length) return;
-      const asked = clock();
-      try { storage!.setItem(ASK, `${asked} ${session}`); } catch (err) { console.warn('the other pages could not be asked for', err); return; }
+      const before = new Map(others().map((load) => [load, beatOf(load)]));
+      if (!before.size) return;
+      try { storage!.setItem(ASK, `${clock()} ${session}`); } catch (err) { console.warn('the other pages could not be asked for', err); return; }
       await wait();
-      for (const load of others()) if (lastBeat(load) < asked) storage!.removeItem(ALIVE + load);
+      for (const [load, last] of before) if (beatOf(load) === last) storage!.removeItem(ALIVE + load);
     },
     heard: ({ key }) => { if (key === ASK) beat(); },
   };

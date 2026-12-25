@@ -19,6 +19,8 @@ export interface NetState {
 
 /** A save takes a moment; only words that have waited are worth a line. */
 const PATIENCE = 5000;
+/** Words from the future were written before the clock was put back, nobody knows how long ago. */
+const waited = (since: number, now: number) => now < since || now - since > PATIENCE;
 
 function waitingLine(t: Say, { offline, waitingSince, unstored }: NetState, now: number): string {
   if (offline) {
@@ -27,7 +29,7 @@ function waitingLine(t: Say, { offline, waitingSince, unstored }: NetState, now:
       : t('Not connected. Your words are kept in this browser and sent when the server answers.');
   }
   if (unstored) return t('Some words are not on the server yet, and this browser cannot keep them, so keep this page open.');
-  if (waitingSince !== null && now - waitingSince > PATIENCE) return t('Some words are not on the server yet. They are kept in this browser and sent again shortly.');
+  if (waitingSince !== null && waited(waitingSince, now)) return t('Some words are not on the server yet. They are kept in this browser and sent again shortly.');
   return '';
 }
 

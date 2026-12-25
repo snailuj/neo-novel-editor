@@ -138,6 +138,7 @@ document.addEventListener('visibilitychange', () => (document.visibilityState ==
 window.addEventListener('beforeunload', (event) => { if (unsent.hasUnstored()) event.preventDefault(); });
 setInterval(() => {
   unsent.beat();
+  unsent.look();
   if (unsent.list().length) send();
   // with nothing it will take, only asking tells that the server is back
   if (!files.online) files.refresh().catch((err) => console.debug('the server does not answer yet', err));

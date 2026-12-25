@@ -203,28 +203,60 @@ test('what another build wrote is read when it holds words, and counted and left
   assert.equal(JSON.parse(Object.values((page(storage, 'two').add(chapter('x')), storage.dump())).at(-1)!).v, 1);
 });
 
-test('another page\'s fresh words are left to it while it is there, for a minute at most', async (t) => {
-  quiet(t);
+/** As the page's timer has it, every 15 seconds: each open page says it is there, and looks at the others. */
+const round = (...pages: ReturnType<typeof page>[]) => { for (const one of pages) one.beat(); for (const one of pages) one.look(); };
+
+test('another page\'s fresh words are left to it while it is there, for a minute at most', () => {
   const storage = memoryStorage();
-  let now = 1_000_000;
-  const load = (session: string) => createUnsent(storage, { session, clock: () => now });
-  const [one, two] = [load('one'), load('two')];
-  one.beat();
+  const [one, two] = [page(storage, 'one'), page(storage, 'two')];
+  round(one, two);
   const { entry } = one.add(chapter('typed in one'));
-  assert.equal(two.leftTo(entry), true);
-  assert.equal(one.leftTo(entry), false, 'its own are its own to send');
-  now += 59_000;
-  one.beat();
-  assert.equal(two.leftTo(entry), true);
-  now += 1_000;
+  round(one, two);
+  for (let looks = 0; looks < 4; looks++) {
+    assert.equal(two.leftTo(entry), true, `${looks} rounds on`);
+    assert.equal(one.leftTo(entry), false, 'its own are its own to send');
+    round(one, two);
+  }
   assert.equal(two.leftTo(entry), false, 'a minute old');
+  assert.equal(two.leftTo(one.add(chapter('and more')).entry), true, 'newer words have a minute of their own');
   one.rest();
   assert.equal(two.leftTo(one.add(chapter('typed since')).entry), false, 'the page was closed');
-  one.beat();
-  const last = one.add(chapter('and then it was killed')).entry;
-  assert.equal(two.leftTo(last), true);
-  now += 60_000;
-  assert.equal(two.leftTo(last), false);
+});
+
+test('a page that has died is found out in about a minute, and one that is only late is not', () => {
+  const storage = memoryStorage();
+  const [one, two] = [page(storage, 'one'), page(storage, 'two')];
+  round(one, two);
+  for (let looks = 0; looks < 3; looks++) round(two);
+  const late = one.add(chapter('late')).entry;
+  assert.equal(two.leftTo(late), true);
+  round(one, two);
+  for (let looks = 0; looks < 3; looks++) round(two);
+  assert.equal(two.leftTo(one.add(chapter('later')).entry), true, 'it was heard from in between');
+  round(two);
+  assert.equal(two.leftTo(one.add(chapter('last')).entry), false);
+});
+
+test('a clock put back or forward makes no live page dead and keeps no dead one alive', async (t) => {
+  quiet(t);
+  const hour = 3_600_000;
+  for (const jump of [-hour, hour]) {
+    const storage = memoryStorage();
+    let now = 10 * hour;
+    const open = (session: string) => createUnsent(storage, { session, clock: () => now });
+    const [one, two, dead] = [open('one'), open('two'), open('dead')];
+    round(one, two, dead);
+    const [live, orphan] = [one.add(chapter('live')).entry, dead.add(chapter('orphan')).entry];
+    now += jump;
+    assert.deepEqual([two.leftTo(live), two.leftTo(orphan)], [true, true], 'nothing is known of either yet');
+    for (let looks = 0; looks < 5; looks++) round(one, two);
+    assert.deepEqual([two.leftTo(one.add(chapter('live still')).entry), two.leftTo(orphan)], [true, false]);
+    // a page opened now asks: the dead one says nothing, whatever the time of its last word
+    const opened = open('opened');
+    const fresh = dead.add(chapter('orphan too')).entry;
+    await opened.rollCall(async () => one.heard({ key: 'neo-alive-ask' }));
+    assert.deepEqual([opened.leftTo(one.add(chapter('live again')).entry), opened.leftTo(fresh)], [true, false]);
+  }
 });
 
 test('a page just opened asks who is there, and takes the ones that do not answer for gone', async (t) => {
