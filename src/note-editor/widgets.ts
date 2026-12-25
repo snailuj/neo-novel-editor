@@ -179,6 +179,14 @@ export class CheckboxWidget extends WidgetType {
   }
 }
 
+/** Swaps a block for its lines of HTML, which take the caret where it stands in them. */
+export function showSource(view: EditorView, from: number, length: number): void {
+  const { head } = view.state.selection.main;
+  const inside = from < head && head < from + length;
+  view.dispatch({ effects: reveal.of({ from, to: from + length }), selection: { anchor: inside ? head : from }, scrollIntoView: true });
+  view.focus();
+}
+
 export class BlockWidget extends WidgetType {
   readonly source: string;
   readonly tag: string;
@@ -209,9 +217,7 @@ export class BlockWidget extends WidgetType {
     button.textContent = "Edit HTML";
     button.addEventListener("click", (event) => {
       event.preventDefault();
-      const from = view.posAtDOM(box);
-      view.dispatch({ effects: reveal.of({ from, to: from + this.source.length }), selection: { anchor: from } });
-      view.focus();
+      showSource(view, view.posAtDOM(box), this.source.length);
     });
     box.appendChild(renderInert(document, this.source, view.state.facet(noteHost)));
     return box;

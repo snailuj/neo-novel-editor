@@ -115,6 +115,17 @@ test('Only-Addresses-Change: a rename writes the notes that link to the page, th
   assert.deepEqual([done.rewrittenFiles, done.rewrittenLinks], [5, 6]);
 });
 
+test('a saved copy of a clash keeps the links it was saved with, whichever way they are written, while an ordinary note in another folder has its own rewritten', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  const links = note('Tides', '<p><a href="../../lore/Harbour.html">by address</a> and [[Harbour]]</p>');
+  put('lore/Harbour.html', note('Harbour', '<p>x</p>'));
+  const copies = ['Conflicts/notes/Tides (from GitHub 1a2b3c4).html', 'Conflicts/lore/Tides (from GitHub 1a2b3c4).html'];
+  for (const rel of [...copies, 'Daily/notes/Tides.html']) put(rel, links);
+  await store.rename('lore/Harbour.html', 'Quay.html', null);
+  assert.equal(get('Daily/notes/Tides.html'), links.replace('Harbour.html', 'Quay.html').replace('[[Harbour]]', '[[Quay]]'), 'the baseline: the rename rewrites both kinds of link');
+  for (const rel of copies) assert.equal(get(rel), links, rel);
+});
+
 test('a note whose title another page holds gives up its addresses and none of that page\'s [[links]]', async (t) => {
   const { store, put, get } = pagesLibrary(t);
   put('wiki/Ada.html', '<p>The one [[Ada]] means.</p>');

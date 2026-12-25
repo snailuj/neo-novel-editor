@@ -259,25 +259,52 @@ let shelfExport = false; // see exportFromShelf
 // is never taken for another device's.
 const diskKnown = {};
 const knowDisk = (bookId, chId, html) => { diskKnown[bookId + '/' + chId] = html; };
-// A chapter's file goes. The store is told what this window knows the file to hold (what it last
-// read or wrote there, and what it is writing now), so words another device put there since are
-// kept aside first. It waits its turn with the chapter's saves, and an undo that has put the chapter
-// back in the book by then keeps the file.
-const deleteChapterFile = (bookId, chId, known = []) => {
+// A save can land after its book was left and opened again (openBook waits 3 s at most), on a
+// page read from the file as it was before. That page must not take the late text for its own
+// base, or its next save would write over it with no conflict seen. So the saves of a chapter
+// share an account of the disk, and one overtaken by an opening goes on with its own `base`:
+// a later save still knows an earlier one's text for this device's.
+const accounts = {};
+const accountOf = (key) => (accounts[key] = accounts[key] || { key, late: false, base: undefined });
+const baseOf = (account) => (account.late ? account.base : diskKnown[account.key]);
+function wrote(account, html) {
+  if (account.late) account.base = html;
+  else diskKnown[account.key] = html;
+}
+// the book is opened, and `html` is what the page takes the chapter's file to hold (undefined: not read)
+function chapterOpened(bookId, chId, html) {
   const key = bookId + '/' + chId;
-  const open = () => book && book.id === bookId;
-  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(async () => {
-    if (open() && book.chapterOrder.includes(chId)) return;
-    await window.neo.deleteChapter(bookId, chId, [...known, diskKnown[key], open() ? savedHTML[chId] : undefined].filter((h) => typeof h === 'string'));
-    knowDisk(bookId, chId, ''); // so a refused save of the chapter put back counts as unsaved
-  });
+  if (accounts[key]) Object.assign(accounts[key], { late: true, base: diskKnown[key] });
+  delete accounts[key];
+  if (html !== undefined) knowDisk(bookId, chId, html);
+}
+// The way a chapter's file goes: in its turn among the chapter's writes, and only
+// while its book is still the open one, not opened again since, and does not list
+// it. An undo may have put it back, and a book closed since cannot say: a file left
+// over is harmless, a missing one is not. The store is told what this window knows
+// the file to hold (`known`, and what it last read or wrote there), so words another
+// device put there since are kept aside first. The disk is known empty after it, so
+// a refused write of the chapter counts as unsaved.
+function deleteChapterFile(bookId, chId, known = []) {
+  const key = bookId + '/' + chId;
+  const account = accountOf(key);
+  const opening = lastOpened[bookId];
+  const run = async () => {
+    if (!book || book.id !== bookId || lastOpened[bookId] !== opening || book.chapterOrder.includes(chId)) return;
+    await window.neo.deleteChapter(bookId, chId, [...known, baseOf(account), savedHTML[chId]].filter((h) => typeof h === 'string'));
+    // the page is told even if it was opened since: a save against '' never goes over words
+    wrote(account, '');
+    knowDisk(bookId, chId, '');
+    dropCopy(key);
+  };
+  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
   chapterChain[key] = p;
   return p.finally(() => { if (chapterChain[key] === p) delete chapterChain[key]; });
-};
+}
 // One write at a time per chapter, in the order they were asked for
 const chapterChain = {};
-// A refused save (the file locked, the disk gone) is told once per chapter. The words stay
-// only in this window until a save lands, so leaving the book keeps them (keepUnsavedWords).
+// A refused save (the file locked, the disk gone) is told once per chapter. The words are
+// copied to Unsaved at once (keepCopy): a crash would take what only the window holds.
 const refusedTold = {};
 function saveRefused(bookId, chId, err) {
   const key = bookId + '/' + chId;
@@ -287,13 +314,52 @@ function saveRefused(bookId, chId, err) {
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
   toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
 }
+// The copies this window has had made in Unsaved, by book and chapter: each one's
+// file, one a chapter. `left`: the writer has left the book since, so the file is
+// theirs and nothing later removes it. `lost`: words no folder would take, said
+// once. A save that lands drops the copy.
+const unsavedCopies = {};
+// `ask` has the words put in a file: { file }, the one it already made for them if that is
+// still there, { saved } when the disk holds them, or { lost }. It is asked every time: only
+// the store knows whether the disk has taken the words since, or the writer has cleared the file.
+function keepCopy(key, words, ask) {
+  const had = unsavedCopies[key] || {};
+  let r = null;
+  try { r = ask(); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
+  if (r && r.saved) { dropCopy(key); return { saved: true }; }
+  if (r && r.file) {
+    if (r.file !== had.file) {
+      console.error('save: kept the unconfirmed words of', key, 'in', r.file);
+      dropCopy(key); // the older copy, now that the newer one is written
+      unsavedCopies[key] = { file: r.file };
+    }
+    return { file: r.file };
+  }
+  if (had.lost !== words) {
+    console.error('save: the words of', key, 'were NOT kept: no folder would take them');
+    window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
+  }
+  unsavedCopies[key] = { ...had, lost: words };
+  return { lost: true };
+}
+function dropCopy(key) {
+  const copy = unsavedCopies[key];
+  delete unsavedCopies[key];
+  if (!copy || !copy.file || copy.left || !window.neo.dropUnsaved) return;
+  window.neo.dropUnsaved(copy.file).catch((err) => console.error('save: unsaved copy not removed', copy.file, err));
+}
 // Called as the writer leaves the book, while it is still open. Every chapter whose words
 // the disk has not confirmed is kept: a save refused, or one the last flush has only just
-// started. The store copies nothing the chapter file already holds, and drops a copy whose
-// words land after all. The keep is synchronous, because a closing window does not wait.
+// started. So is every list (Darlings, the sticky notes) still waiting for its save. The
+// store copies nothing the file already holds, and drops a copy whose words land after all.
+// The keep is synchronous, because a closing window does not wait.
 function keepUnsavedWords() {
   if (!book) return [];
   const out = [];
+  // first, so a chapter's notice is the one left on screen
+  for (const job of Object.values(sidecarPending)) {
+    if (job.bookId === book.id) out.push({ list: job.name, ...keepOneList(job.bookId, job.name, job.data) });
+  }
   for (const chId of book.chapterOrder) {
     const key = book.id + '/' + chId;
     const html = chapterHTML[chId];
@@ -301,29 +367,43 @@ function keepUnsavedWords() {
     if (html === (key in diskKnown ? diskKnown[key] : '')) continue; // confirmed on disk
     out.push({ chId, ...keepOneChapter(book.id, chId, html) });
   }
+  leaveCopies(book.id, out);
   return out;
 }
-function keepOneChapter(bookId, chId, html) {
-  const key = bookId + '/' + chId;
-  let r = null;
-  try { if (window.neo.keepUnsaved) r = window.neo.keepUnsaved(bookId, chId, html); } catch (err) { console.error('save: keepUnsaved failed for', key, err); }
-  if (r && r.saved) return { saved: true };
-  if (r && r.file) {
-    console.error('save: kept the unconfirmed words of', key, 'in', r.file);
-    return { file: r.file };
+// A copy the pass above did not answer with stands for words that are saved, or are in
+// another chapter that is itself saved or kept: it goes. None goes while any words are in no
+// file, while book.json has yet to take what this window did (a loose card's words are only
+// there), or for a chapter not loaded here. What stays is the writer's: a later session of
+// this book in this window removes none of it.
+function leaveCopies(bookId, kept) {
+  const answered = new Set(kept.filter((k) => k.file).map((k) => bookId + '/' + (k.list || k.chId)));
+  const allSafe = !kept.some((k) => k.lost) && metaSig(book) === savedMetaSig;
+  for (const key of Object.keys(unsavedCopies)) {
+    if (!key.startsWith(bookId + '/')) continue;
+    if (allSafe && !answered.has(key) && !unloadedChapters.has(key)) dropCopy(key);
+    else unsavedCopies[key].left = true;
   }
-  console.error('save: the words of', key, 'were NOT kept: no folder would take them');
-  window.neo.logError('save: the words of ' + key + ' were NOT kept: no folder would take them');
-  return { lost: true };
+}
+const hasWords = (html) => /[^\s]/.test(String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
+function keepOneChapter(bookId, chId, html) {
+  // nothing to keep in an empty chapter; an older copy of it waits for the writer to leave
+  if (!hasWords(html) && !/<img\b/i.test(html)) return {};
+  return keepCopy(bookId + '/' + chId, html, () => (window.neo.keepUnsaved ? window.neo.keepUnsaved(bookId, chId, html) : null));
+}
+function keepOneList(bookId, name, data) {
+  if (!window.neo.keepUnsavedList) return {};
+  return keepCopy(bookId + '/' + name, JSON.stringify(data), () => window.neo.keepUnsavedList(bookId, name, data));
 }
 // Back on the shelf the window is still there to say where the words went
 function tellKept(kept) {
+  const nameOf = (k) => (k.list ? (k.list === 'darlings' ? t('Darlings') : t('Notes & Comments')) : chapterName(k.chId));
   for (const k of kept) {
-    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: chapterName(k.chId), file: k.file }), 12000);
-    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: chapterName(k.chId) }), 12000);
+    if (k.file) toast(t('“{name}” was not saved. Its words are kept in {file}', { name: nameOf(k), file: k.file }), 12000);
+    else if (k.lost) toast(t('“{name}” was not saved, and its words could not be kept anywhere. The details were logged.', { name: nameOf(k) }), 12000);
   }
 }
-function persistChapter(chId, html) {
+// `after`: the write also waits for this, on top of its turn among the chapter's writes
+function persistChapter(chId, html, after) {
   if (!book) return Promise.resolve(false);
   // a chapter not loaded here has no body to save (see loadChapter): the save
   // throws, so a caller that saves and then deletes or moves stops there
@@ -331,32 +411,38 @@ function persistChapter(chId, html) {
   if (html === undefined) html = chapterHTML[chId] || '';
   const bookId = book.id;
   const key = bookId + '/' + chId;
+  const account = accountOf(key);
   savedHTML[chId] = html;
   writing[chId] = (writing[chId] || 0) + 1;
   // the disk is told what this device last knew of the chapter: if another
   // device wrote it since, the write stops and hands that text back, which
   // is kept as its own chapter before this device's words go on
   const run = async () => {
-    let r = await window.neo.writeChapter(bookId, chId, html, diskKnown[key]);
+    let r = await window.neo.writeChapter(bookId, chId, html, baseOf(account));
     for (let tries = 0; r && typeof r.conflict === 'string' && tries < 3; tries++) {
-      knowDisk(bookId, chId, r.conflict);
+      wrote(account, r.conflict);
       if (worthKeeping(bookId, chId, r.conflict, html)) await keepOtherDeviceVersion(bookId, chId, r.conflict);
       r = await window.neo.writeChapter(bookId, chId, html, r.conflict);
     }
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
-    const previous = key in diskKnown ? diskKnown[key] : null;
-    knowDisk(bookId, chId, html);
+    const previous = baseOf(account) ?? null;
+    wrote(account, html);
+    dropCopy(key);
     if (window.NeoPlugins) NeoPlugins.emit('chapter-saved', { bookId, chId, html, previous });
     return r;
   };
-  const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
+  // with nothing to wait for it is sent at once, so it reaches the disk before anything
+  // asks what the disk holds as the writer leaves (keepUnsavedWords)
+  const p = chapterChain[key] || after ? Promise.allSettled([chapterChain[key], after]).then(run) : run();
   chapterChain[key] = p;
   return p.catch((err) => {
     // It never reached the disk. Book it as unsaved again (what the disk
     // holds), so the next flush tries once more, and so a look at the disk
     // can't take the old file for news and put it back on the page.
-    if (book && book.id === bookId && savedHTML[chId] === html) savedHTML[chId] = diskKnown[key];
+    if (book && book.id === bookId && !account.late && savedHTML[chId] === html) savedHTML[chId] = baseOf(account);
     saveRefused(bookId, chId, err);
+    // (a book left meanwhile had its words kept on the way out)
+    if (book && book.id === bookId && window.neo.keepUnsaved) keepOneChapter(bookId, chId, html);
     throw err;
   }).finally(() => {
     writing[chId]--;
@@ -1127,6 +1213,58 @@ function wordRanges(p, at) {
   return out;
 }
 
+// The whole book as the snapshot had it, in one step, with no save between.
+// Chapters added since leave the window here, not once the saves are done, so
+// that an undo meanwhile puts them back with their words. Answers those whose
+// files are to go.
+function putBookBack(meta, byId) {
+  const gone = [];
+  for (const c of book.chapterOrder.filter((x) => !meta.chapterOrder.includes(x))) {
+    // (refused by restoreSnapshot already; a chapter not loaded here is never deleted)
+    if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
+    delete chapterHTML[c];
+    gone.push(c);
+  }
+  book.chapterOrder = [...meta.chapterOrder];
+  for (const c of book.chapterOrder) {
+    chapterHTML[c] = byId[c];
+    if ((meta.chapterTitles || {})[c] !== undefined) book.chapterTitles[c] = meta.chapterTitles[c]; else delete book.chapterTitles[c];
+    if ((meta.chapterKinds || {})[c] !== undefined) book.chapterKinds[c] = meta.chapterKinds[c]; else delete book.chapterKinds[c];
+  }
+  return gone;
+}
+
+// The restore's saves, then the files of the chapters it took out. false once it
+// has been undone or its book closed: the rest is no longer this restore's to do.
+async function saveRestored(chIds, gone, overtaken) {
+  const bookId = book.id;
+  for (const c of chIds) {
+    // one taken out of the book meanwhile has nothing to write: a save would
+    // bring its file back empty
+    if (chapterHTML[c] !== undefined) await persistChapter(c);
+    if (overtaken()) return false;
+  }
+  await saveMeta();
+  // chapters added since: out of the book, their words in the snapshot just taken
+  for (const c of gone) {
+    if (overtaken()) return false;
+    await deleteChapterFile(bookId, c);
+  }
+  return !overtaken();
+}
+
+// The manuscript with the restored chapter in view, or from the top for the whole book
+function showRestored(chId) {
+  showDarlingsAgain();
+  switchTab('manuscript');
+  renderChapters();
+  const el = chId && document.querySelector(`.chapter[data-id="${chId}"]`);
+  if (el) { el.scrollIntoView({ block: 'start' }); focusChapterStart(chId); breakRun = 1; } // ⌘Z, before any typing, undoes it
+  else $('#paper-scroll').scrollTop = 0;
+  updateCounters();
+  scheduleNavRefresh();
+}
+
 // A chapter (chId) or the whole book (null) as the shown snapshot had it.
 // The book as it stands is snapshotted first, and ⌘Z undoes the restore.
 async function restoreSnapshot(chId) {
@@ -1135,6 +1273,7 @@ async function restoreSnapshot(chId) {
   // the snapshot of the book as it is now, taken first, could not hold a
   // chapter not loaded here, so nothing is restored while one is
   if (refuseNotLoaded(book.chapterOrder)) return;
+  const bookId = book.id;
   try {
     await takeSnapshot('r');
   } catch (err) {
@@ -1142,9 +1281,11 @@ async function restoreSnapshot(chId) {
     toast(t('NEO couldn’t snapshot the book as it is now, so nothing was changed.'), 6000);
     return;
   }
+  if (!book || book.id !== bookId) return;
   const { meta, chapters, snap } = shown;
   const byId = Object.fromEntries(chapters.map((c) => [c.chId, c.html]));
   snapshotStructure('snapshot');
+  const overtaken = undoWatch();
   book.chapterTitles = book.chapterTitles || {};
   book.chapterKinds = book.chapterKinds || {};
   let gone = [];
@@ -1158,32 +1299,13 @@ async function restoreSnapshot(chId) {
     }
     chapterHTML[chId] = byId[chId];
   } else {
-    gone = book.chapterOrder.filter((c) => !meta.chapterOrder.includes(c));
-    book.chapterOrder = [...meta.chapterOrder];
-    for (const c of book.chapterOrder) {
-      chapterHTML[c] = byId[c];
-      if ((meta.chapterTitles || {})[c] !== undefined) book.chapterTitles[c] = meta.chapterTitles[c]; else delete book.chapterTitles[c];
-      if ((meta.chapterKinds || {})[c] !== undefined) book.chapterKinds[c] = meta.chapterKinds[c]; else delete book.chapterKinds[c];
-    }
+    gone = putBookBack(meta, byId);
   }
   wordCache = {};
-  for (const c of chId ? [chId] : book.chapterOrder) await persistChapter(c);
-  await saveMeta();
-  // chapters added since: out of the book, their words in the snapshot just taken
-  for (const c of gone) {
-    // (refused above already; and a chapter not loaded here is never deleted)
-    if (chapterUnloaded(book.id, c)) { window.neo.logError('restore: kept a chapter not loaded ' + book.id + '/' + c); continue; }
-    delete chapterHTML[c];
-    await deleteChapterFile(book.id, c);
-  }
-  showDarlingsAgain();
-  switchTab('manuscript');
-  renderChapters();
-  const el = chId && document.querySelector(`.chapter[data-id="${chId}"]`);
-  if (el) { el.scrollIntoView({ block: 'start' }); focusChapterStart(chId); breakRun = 1; } // ⌘Z, before any typing, undoes it
-  else $('#paper-scroll').scrollTop = 0;
-  updateCounters();
-  scheduleNavRefresh();
+  // the page before any save: what's typed while one is slow or refused must go
+  // into a chapter the book lists
+  showRestored(chId);
+  if (!(await saveRestored(chId ? [chId] : book.chapterOrder, gone, overtaken))) return;
   const undo = IS_MAC ? '⌘Z' : 'Ctrl+Z';
   toast(chId ? t('Chapter restored from {when}. {undo} undoes it; the text it replaced is in a snapshot too.', { when: snapWhen(snap.at), undo })
     : t('Book restored from {when}. {undo} undoes it; the book as it was is in a snapshot too.', { when: snapWhen(snap.at), undo }), 7000);
@@ -1250,7 +1372,7 @@ function refreshFromDisk(forUndo) {
 // Before an undo or a redo: this device's own saves are done, and whatever the other device has put
 // on this disk is in the book, which ends what there was to undo.
 async function lookBeforeUndo() {
-  await Promise.allSettled(Object.values(chapterChain));
+  await Promise.allSettled(savesOf(book.id)); // not another book's, which may never answer
   if (refreshing) await looking;
   await refreshFromDisk(true);
 }
@@ -1352,7 +1474,6 @@ async function lookAtDisk(forUndo) {
       // book.json stands, no chapter holding words is dropped: theirs keeps
       // the chapters with unsaved words here, and ours (when this device
       // restructured too and hasn't saved yet) takes in the chapters they wrote.
-      const hasWords = (h) => /[^\s]/.test(String(h || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
       const keepsWords = (chId) => chapterUnloaded(bookId, chId) || hasWords(chapterHTML[chId]);
       const theirRemoved = new Set(Array.isArray(meta.removedChapters) ? meta.removedChapters : []);
       const myRemoved = new Set(Array.isArray(book.removedChapters) ? book.removedChapters : []);

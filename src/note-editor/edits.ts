@@ -4,7 +4,7 @@
 
 import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, lineStart, removeClose, removeElem, removeOpen, rename } from './markup.ts';
 import { chain } from './chain.ts';
-import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
+import { isBare, isCell, type Elem, type Model, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { isBlank, nextUnit, openAt, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
@@ -153,7 +153,7 @@ function removeSpan(model: Model, patch: Patch, span: Span, inserting: boolean):
 
 /** The cursor must end up where it can be seen. */
 function settle(model: Model, patch: Patch, span: Span): Edit {
-  if (span.first || span.last) return at(patch, span.cursor);
+  if (span.first || span.last || isCell(model)) return at(patch, span.cursor);
   const { body } = model;
   if (isBlankSource(patch.remaining(body.from, body.to))) {
     patch.insert(span.from, "<p></p>");
@@ -170,11 +170,11 @@ function settle(model: Model, patch: Patch, span: Span): Edit {
 /**
  * A selection with neither end in text leaves no line to go on with, so a new
  * one takes its place, holding `before` and `after` with the cursor between.
- * Null for any other selection, and for none.
+ * Null for any other selection, for none, and in a cell, which holds no line of its own.
  */
 export function newLineOver(model: Model, a: number, b: number, before = "", after = ""): Edit | null {
   const span = spanOf(model, a, b);
-  if (span.from === span.to || span.first || span.last) return null;
+  if (span.from === span.to || span.first || span.last || isCell(model)) return null;
   let box = containerAt(model, span.from);
   let where = span.from;
   // A list with every item selected is going, so the line stands where it was.
@@ -232,6 +232,11 @@ export function insertMarkup(model: Model, a: number, b: number, html: string, w
   if (span.from === span.to) {
     const to = landing(model, span.from);
     span = spanOf(model, to, to);
+  } else if (!span.first && !span.last) {
+    // Nothing at either end survives to type into, so find a place afterwards.
+    const cleared = deleteRange(model, span.from, span.to);
+    const next = model.read(applyChanges(model.source, cleared.changes));
+    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap));
   }
   const patch = new Patch(model.source);
   const where = span.cursor;
@@ -293,7 +298,7 @@ function splitBare(model: Model, run: Run, pos: number): Edit {
   patch.insert(run.from, `<${tag}>`);
   patch.insert(run.to, `</${tag}>`);
   const wrapped: Edit = { changes: patch.changes(), cursor: patch.map(pos, pos === run.from ? 1 : -1) };
-  const next = parseModel(applyChanges(model.source, wrapped.changes));
+  const next = model.read(applyChanges(model.source, wrapped.changes));
   return chain(model, wrapped, splitBlock(next, wrapped.cursor));
 }
 
@@ -314,7 +319,7 @@ export function splitBlock(model: Model, pos: number): Edit {
     const left = leaveEmpty(model, run);
     if (left) return left;
   }
-  if (run.block.tag === "figcaption") return softBreak(model, inRun);
+  if (run.block.tag === "figcaption" || isCell(model)) return softBreak(model, inRun);
   if (isBare(run.block)) return splitBare(model, run, inRun);
   return splitAt(model, run, inRun);
 }
@@ -384,6 +389,10 @@ function demote(model: Model, run: Run): Edit | null {
 }
 
 const isSpare = (model: Model, run: Run): boolean => run.block.tag === "p" && isBlank(model, run);
+
+/** Takes out the empty paragraph the cursor leaves for another place in the note. */
+export const dropSpare = (model: Model, run: Run, landing: number): Edit | null =>
+  isSpare(model, run) ? removeBlock(model, run.block, landing) : null;
 
 function joinBack(model: Model, run: Run): Edit {
   const prev = runBefore(model, run.from - 1);
