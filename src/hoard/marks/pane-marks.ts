@@ -644,14 +644,17 @@ export function startPaneMarks(neo: NeoApiV5, pane: Pane, o: { pages: () => Page
     readAgain = false;
     if (!samePage) {
       ownerKnown = false;
-      // what was said of the last page goes before this one's says anything
+      // the last page's warning goes before this one gives its own
       alert.textContent = '';
-      status.textContent = '';
     }
     editing.shown();
     notes.shown();
     typed.shown();
     stopComposing();
+    // a page shown again after a change keeps what the writer was just told
+    if (!samePage) {
+      status.textContent = '';
+    }
     suggestButton.hidden = true;
     if (shown) owners(shown);
     load();
