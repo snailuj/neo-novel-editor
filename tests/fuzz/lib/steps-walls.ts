@@ -2,7 +2,7 @@
 // answer that says the file is stale while naming the version it was sent on. The rest of the
 // library has to go on syncing. No server gives that second answer (server/tree.ts:71), so it is
 // for scripts only.
-import { chapterPath, isBookJson, parseBook } from './books.ts';
+import { chapterPath, parseBook } from './books.ts';
 import { PATHS } from './content.ts';
 import type { Link } from './faults.ts';
 import { wordsIn, divergences, type Files } from './oracle.ts';
@@ -31,8 +31,8 @@ async function rounds(run: Run, n: number): Promise<void> {
  * is one that list does name, the server lacks, and nobody touched since the refusals began.
  */
 function heldDeletes(p: string, { now, before, server }: Record<'now' | 'before' | 'server', Files>): Set<string> {
-  if (!isBookJson(p)) return new Set();
   const [book] = p.split('/');
+  // no other file has a list of chapters
   const named = parseBook(now.get(p)?.toString('utf8') ?? null)?.chapterOrder ?? [];
   const untouched = (at: string) => { const was = before.get(at); return was !== undefined && now.get(at)?.equals(was) === true; };
   return new Set(named.map((id) => chapterPath(book, id)).filter((at) => !server.has(at) && untouched(at)));

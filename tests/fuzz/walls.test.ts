@@ -55,7 +55,11 @@ test('twin: with another file refused the delete does not wait', limit, () => cl
 
 const faults: Record<string, Refused> = {
   'is on the device though another file is refused': { path: COVER, fault: (run, { gone, text }) => writeText(fileOf(run.world.devices.A, gone), text) },
-  'is on the other device': { path: LIST, fault: (run, { gone, text }) => writeText(fileOf(run.world.devices.B, gone), text) },
+  'is on the other device, whose list names it': { path: LIST, fault: (run, { gone, text }) => {
+    const { A, B } = run.world.devices;
+    writeText(fileOf(B, gone), text);
+    writeText(fileOf(B, LIST), readText(fileOf(A, LIST)));
+  } },
   'is in another book, under the id of one that is held': { path: LIST, fault: (run, { gone, text, before }) => {
     const p = gone.replace('book-a', 'book-b');
     writeText(fileOf(run.world.devices.A, p), text);
