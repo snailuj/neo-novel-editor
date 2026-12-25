@@ -144,6 +144,27 @@ test(`${BACK}: one that an undo took out and a redo put back is there by the wri
   assert.deepEqual(await classesOf(redone(false)), [BACK]);
 });
 
+test(`${BACK}: one that A threw away may be put back by a redo of B, and by nothing else`, limit, async () => {
+  const redone = (by: 'B' | 'a fault'): Script => inA(async (run) => {
+    const { A, B } = run.world.devices;
+    run.steps.push('1. A and B have a book open');
+    const b = await opened(run, B, BOOK);
+    await acts(b, 'darlings', last(b));
+    const [entry] = b.sides.darlings.now;
+    await bothRest(run);
+    await throwsAway(reopen(run, A, BOOK)!, wordsIn(String(entry.html))[0]);
+    assert.equal(await takesBack(b), true);
+    await bothRest(run);
+    assert.deepEqual(await onServer(run), [], 'both have it out of the list');
+    if (by === 'B') assert.equal(await takesBack(b, true), true);
+    else await plantsIn(run, (list) => [entry, ...list]);
+    await bothRest(run);
+    assert.ok((await onServer(run)).length, 'it is back');
+  });
+  assert.deepEqual(await classesOf(redone('B')), []);
+  assert.ok((await classesOf(redone('a fault'))).includes(BACK));
+});
+
 // ---- the same passage, sent by both ----
 
 const times = (run: Run, word: string) => wordsIn(readText(fileOf(run.world.devices.B, DARLINGS))!).filter((x) => x === word).length;
