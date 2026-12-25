@@ -241,6 +241,95 @@ describe("letters typed straight after erasing from inside a link go back into i
   });
 });
 
+describe("text put over a selection that only touches a link goes outside it whole", () => {
+  /** Selected with the keyboard, as a writer would, `count` characters back from after `before`. */
+  const selectBack = (editor: ReturnType<typeof mount>, before: string, count: number) => {
+    caretAfter(editor, before);
+    for (let i = 0; i < count; i++) press(editor, "ArrowLeft", { shiftKey: true });
+  };
+  const kinds = [["an address", `${LINK}Harbour</a>`], ["a typed link", "[[Harbour]]"]] as const;
+  for (const [kind, link] of kinds) {
+    for (const [way, put] of [["typed", type], ["pasted", (e: ReturnType<typeof mount>, text: string) => paste(e, { text })]] as const) {
+      it(`${way} from the right edge of ${kind}`, () => {
+        const editor = mount(note(`By ${link} now`));
+        selectBack(editor, `${link} `, 1);
+        put(editor, ", and");
+        expect(editor.getDoc()).toBe(note(`By ${link}, andnow`));
+      });
+
+      it(`${way} up to the left edge of ${kind}`, () => {
+        const editor = mount(note(`By ${link} now`));
+        select(editor, "<p>By".length, editor.getDoc().indexOf("Harbour"));
+        put(editor, ", at ");
+        expect(editor.getDoc()).toBe(note(`By, at ${link} now`));
+      });
+    }
+  }
+
+  it("and typed over a link's last letters, a sign that no word holds goes outside too", () => {
+    const editor = mount(note("By [[Harbour]] now"));
+    selectBack(editor, "[[Harbour", 3);
+    type(editor, ", and");
+    expect(editor.getDoc()).toBe(note("By [[Harb]], and now"));
+  });
+});
+
+describe("all of a link's words typed over are replaced inside it, by all that is typed", () => {
+  /** With the key pressed before each letter, as a browser reports it. */
+  const keys = (editor: ReturnType<typeof mount>, text: string) => {
+    for (const key of text) {
+      press(editor, key);
+      type(editor, key);
+    }
+  };
+  for (const [kind, open, close] of [["an address", LINK, "</a>"], ["a typed link", "[[", "]]"], ["a typed link's words", "[[Quay|", "]]"]] as const) {
+    const all = (selectWords: (editor: ReturnType<typeof mount>, from: number) => void) => {
+      const editor = mount(note(`by ${open}the wall${close} now`));
+      selectWords(editor, `<p>by ${open}`.length);
+      return editor;
+    };
+    const inner = (editor: ReturnType<typeof mount>, from: number) => select(editor, from, from + "the wall".length);
+
+    it(`for ${kind}, spaces and stops included`, () => {
+      const editor = all(inner);
+      keys(editor, "an old, wet pier.");
+      expect(editor.getDoc()).toBe(note(`by ${open}an old, wet pier.${close} now`));
+    });
+
+    it(`for ${kind}, selected from outside its edges`, () => {
+      const editor = all((e, from) => {
+        select(e, from - open.length, from + "the wall".length + close.length);
+      });
+      keys(editor, "a pier");
+      expect(editor.getDoc()).toBe(note(`by ${open}a pier${close} now`));
+    });
+
+    it(`for ${kind}, a slip taken back included`, () => {
+      const editor = all(inner);
+      keys(editor, "a w");
+      press(editor, "Backspace");
+      keys(editor, "p r");
+      expect(editor.getDoc()).toBe(note(`by ${open}a p r${close} now`));
+    });
+
+    it(`for ${kind}, but not once the caret has moved`, () => {
+      const editor = all(inner);
+      keys(editor, "a pie");
+      press(editor, "ArrowLeft");
+      press(editor, "ArrowRight");
+      keys(editor, "r");
+      expect(editor.getDoc()).toBe(note(`by ${open}a pie${close}r now`));
+    });
+  }
+
+  it("and a word more than the link's is not all of its words", () => {
+    const editor = mount(note("by [[Quay]] now"));
+    select(editor, "<p>by".length, "<p>by [[Quay".length);
+    keys(editor, ", a");
+    expect(editor.getDoc()).toBe(note("by, a now"));
+  });
+});
+
 describe("the cursor rests just outside a link, never on an inner edge of it", () => {
   const places = [
     ["from the right edge", `by ${LINK}road`, `by ${LINK}road</a>`],

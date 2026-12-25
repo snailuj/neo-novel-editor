@@ -1,25 +1,25 @@
-// Fixing a typo at the end of a finished link. Text typed at a link's edge goes outside it,
-// except straight after a Backspace or Delete took a character from inside: then the letters
-// typed at its right edge are the correction, and go in the link.
+// The caret held inside a link's right edge. Text typed at a link's edge goes outside it, but
+// straight after a Backspace or Delete took a character from inside, the letters typed there
+// are the correction and go in the link. So does everything typed over all of a link's words.
 
 import { Prec, StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { chain } from './chain.ts';
-import { insertMarkup, insertText, type Edit } from './edits.ts';
+import { deleteRange, insertText, type Edit } from './edits.ts';
 import { escapeText } from './markup.ts';
 import { parseModel, type Elem, type Model } from './model.ts';
 import { applyChanges } from './patch.ts';
 import { modelField, setPending } from './state.ts';
-import { linkEdge } from './units.ts';
+import { isLink, linkEdge, linkOfWords, openAt, runAt } from './units.ts';
 
 /** What can be part of the word being corrected. A space or a stop belongs to the sentence. */
 const LETTERS = /^[\p{L}\p{M}\p{N}'\u2019-]*/u;
 
-/** Keys that leave the correction going: deletes, and those that only start something. */
+/** Keys that leave the caret held: deletes, and those that only start something. */
 const CARRIES_ON = new Set(["Backspace", "Delete", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Dead", "Process", "Unidentified"]);
 
 /** Something other than typing has happened. */
-const endMend = StateEffect.define<null>();
+const letGo = StateEffect.define<null>();
 
 /** True when a change took something from inside this link. */
 function erasedFrom(tr: Transaction, link: Elem): boolean {
@@ -32,48 +32,79 @@ function erasedFrom(tr: Transaction, link: Elem): boolean {
   return hit;
 }
 
-/** Where the caret is while a link is being mended: inside its right edge. Null otherwise. */
-export const mending = StateField.define<number | null>({
+/** True when what was typed took the place of all of a link's words, and of nothing else. */
+function overWords(tr: Transaction): boolean {
+  if (!tr.isUserEvent("input.type")) return false;
+  let from = Infinity;
+  let to = 0;
+  tr.changes.iterChangedRanges((a, b) => {
+    from = Math.min(from, a);
+    to = Math.max(to, b);
+  });
+  return linkOfWords(tr.startState.field(modelField), from, to) !== null;
+}
+
+export interface Held {
+  at: number;
+  /** Everything typed goes in, not just the letters of a word being corrected. */
+  all: boolean;
+}
+
+export const held = StateField.define<Held | null>({
   create: () => null,
-  update(at, tr) {
-    if (tr.effects.some((e) => e.is(endMend) || e.is(setPending))) return null;
+  update(was, tr) {
+    if (tr.effects.some((e) => e.is(letGo) || e.is(setPending))) return null;
     const { head, empty } = tr.state.selection.main;
-    if (!tr.docChanged) return empty && head === at ? at : null;
+    if (!tr.docChanged) return empty && head === was?.at ? was : null;
     const edge = empty ? linkEdge(tr.state.field(modelField), head) : null;
     if (!edge?.end) return null;
-    return (at !== null && tr.isUserEvent("input.type")) || erasedFrom(tr, edge.link) ? head : null;
+    if (overWords(tr)) return { at: head, all: true };
+    return (was && tr.isUserEvent("input.type")) || erasedFrom(tr, edge.link) ? { at: head, all: was?.all ?? false } : null;
   },
 });
 
-/** True when text arriving at `pos` belongs to the link being mended. */
-export function mends(model: Model, pos: number, mendAt: number | null): boolean {
-  if (mendAt === null) return false;
-  const edge = linkEdge(model, pos);
-  return !!edge?.end && edge.link === linkEdge(model, mendAt)?.link;
-}
-
-/** The letters go into the link; whatever follows the first other sign goes after it. */
-export function mendedText(model: Model, at: number, text: string): Edit {
-  const letters = LETTERS.exec(text)![0];
-  if (!letters) return insertText(model, at, at, text);
-  const first = insertMarkup(model, at, at, escapeText(letters), undefined, true);
-  const rest = text.slice(letters.length);
+/** Text typed where the caret is held. After the letters of a correction, the rest goes outside the link. */
+export function heldText(model: Model, { at, all }: Held, text: string): Edit {
+  const into = all ? text : LETTERS.exec(text)![0];
+  const inserted = escapeText(into);
+  const first: Edit = { changes: into ? [{ from: at, to: at, insert: inserted }] : [], cursor: at + inserted.length };
+  const rest = text.slice(into.length);
   if (!rest) return first;
   const next = parseModel(applyChanges(model.source, first.changes));
   return chain(model, first, insertText(next, first.cursor, first.cursor, rest));
 }
 
-const carriesOn = (event: KeyboardEvent): boolean =>
-  event.isComposing || CARRIES_ON.has(event.key) ||
-  // AltGr, which arrives as Ctrl with Alt, types letters.
-  (event.key.length === 1 && LETTERS.exec(event.key)![0] !== "" && !event.metaKey && (!event.ctrlKey || event.altKey));
-
-function stop(view: EditorView): void {
-  if (view.state.field(mending) !== null) view.dispatch({ effects: endMend.of(null) });
+/**
+ * Typing over the end of a link's words: the same as erasing them and then typing, so that the
+ * first sign goes where the rest will. Null when that is not what the selection covers.
+ */
+export function typedOverEnd(model: Model, from: number, to: number, text: string): Edit | null {
+  const run = runAt(model, from);
+  const link = run && openAt(run, from).find(isLink);
+  if (!link || to < link.closeFrom || linkEdge(model, from)?.end || linkOfWords(model, from, to)) return null;
+  const cleared = deleteRange(model, from, to);
+  const next = parseModel(applyChanges(model.source, cleared.changes));
+  if (!linkEdge(next, cleared.cursor)?.end) return null;
+  return chain(model, cleared, heldText(next, { at: cleared.cursor, all: false }, text));
 }
 
-/** Any other key, or a press even where the caret stands, ends the mending. */
-export const mendEvents: Extension = Prec.highest(EditorView.domEventHandlers({
-  keydown: (event, view) => { if (!carriesOn(event)) stop(view); return false; },
-  mousedown: (_event, view) => { stop(view); return false; },
+/** True for a key that types something `all` of which, or whose letters, the held caret takes. */
+const types = (event: KeyboardEvent, all: boolean): boolean =>
+  // AltGr, which arrives as Ctrl with Alt, types letters.
+  event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.altKey) && (all || LETTERS.exec(event.key)![0] !== "");
+
+function onKey(event: KeyboardEvent, view: EditorView): boolean {
+  const now = view.state.field(held);
+  if (now && !event.isComposing && !CARRIES_ON.has(event.key) && !types(event, now.all)) release(view);
+  return false;
+}
+
+function release(view: EditorView): void {
+  if (view.state.field(held)) view.dispatch({ effects: letGo.of(null) });
+}
+
+/** Any other key, or a press even where the caret stands, lets the caret go. */
+export const holdEvents: Extension = Prec.highest(EditorView.domEventHandlers({
+  keydown: onKey,
+  mousedown: (_event, view) => { release(view); return false; },
 }));

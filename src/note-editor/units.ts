@@ -159,3 +159,32 @@ export function outsideLink(model: Model, pos: number): number {
   const edge = linkEdge(model, pos);
   return edge ? (edge.end ? edge.link.to : edge.link.from) : pos;
 }
+
+/** True when nothing can be seen between two positions, so a caret at either looks the same. */
+export function sameSpot(model: Model, a: number, b: number): boolean {
+  const run = runAt(model, a);
+  return !!run && run === runAt(model, b) && nextUnit(model, run, a)?.from === nextUnit(model, run, b)?.from;
+}
+
+/** The link whose words are exactly what can be seen of [from, to). */
+export function linkOfWords(model: Model, from: number, to: number): Elem | null {
+  const run = runAt(model, from);
+  if (!run || to > run.to) return null;
+  const first = nextUnit(model, run, from);
+  const last = prevUnit(model, run, to);
+  if (!first || !last) return null;
+  const holds = (e: Elem) => e.openTo <= first.from && last.to <= e.closeFrom;
+  const whole = (e: Elem) => sameSpot(model, e.openTo, first.from) && prevUnit(model, run, e.closeFrom)?.to === last.to;
+  return run.inlines.find((e) => isLink(e) && holds(e) && whole(e)) ?? null;
+}
+
+/**
+ * Where text put over [from, to) starts: among a link's words when they are all it replaces,
+ * and otherwise outside a link whose right edge the range only touches.
+ */
+export function overStart(model: Model, from: number, to: number): number {
+  const words = linkOfWords(model, from, to);
+  if (words) return Math.max(from, words.openTo);
+  const edge = linkEdge(model, from);
+  return edge?.end ? edge.link.to : from;
+}

@@ -6,13 +6,13 @@ import { EditorSelection, EditorState, Prec, Transaction, type Extension, type T
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
-import { mendedText, mendEvents, mending, mends } from './mend.ts';
+import { held, heldText, holdEvents, typedOverEnd, type Held } from './mend.ts';
 import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
 import { modelField, pending, revealed, trusted } from './state.ts';
-import { nextUnit, outsideLink } from './units.ts';
+import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
 /** True when a range removes only markup, so the eye would see nothing go. */
 function onlyMarkup(model: Model, from: number, to: number): boolean {
@@ -26,7 +26,16 @@ function onlyMarkup(model: Model, from: number, to: number): boolean {
   });
 }
 
-function route(model: Model, from: number, to: number, text: string, tr: Transaction, mendAt: number | null = null): Edit {
+function typedText(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null): Edit {
+  if (hold && from === to && sameSpot(model, from, hold.at)) return heldText(model, hold, text);
+  const over = from < to && typedOverEnd(model, from, to, text);
+  if (over) return over;
+  // Formats waiting to be typed are built for the place the text will really go.
+  const wrap = pendingWrap(model, from === to ? outsideLink(model, from) : from, tr.startState.field(pending));
+  return insertText(model, from, to, text, wrap);
+}
+
+function route(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null = null): Edit {
   if (text === "") {
     // A delete that would only eat hidden markup means what Backspace means.
     if (onlyMarkup(model, from, to)) return tr.isUserEvent("delete.forward") ? deleteForward(model, from) : backspace(model, to);
@@ -39,10 +48,7 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
   if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);
-  if (from === to && mends(model, from, mendAt)) return mendedText(model, from, text);
-  // Formats waiting to be typed are built for the place the text will really go.
-  const wrap = pendingWrap(model, from === to ? outsideLink(model, from) : from, tr.startState.field(pending));
-  return insertText(model, from, to, text, wrap);
+  return typedText(model, from, to, text, tr, hold);
 }
 
 interface Raw {
@@ -110,8 +116,8 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
   if (open && raw.every((c) => c.from >= open.from && c.to <= open.to)) return tr;
   const model = tr.startState.field(modelField);
   const first = raw[0]!;
-  const mendAt = tr.isUserEvent("input.type") ? tr.startState.field(mending) : null;
-  const edit = raw.length === 1 ? route(model, first.from, first.to, first.text, tr, mendAt) : reroute(model, raw.slice(), tr);
+  const hold = tr.isUserEvent("input.type") ? tr.startState.field(held) : null;
+  const edit = raw.length === 1 ? route(model, first.from, first.to, first.text, tr, hold) : reroute(model, raw.slice(), tr);
   if (unchanged(edit, raw)) return tr;
   if (!sound(model.source, edit)) return [];
   return {
@@ -129,17 +135,17 @@ function filter(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
  * anything is typed: a letter being composed cannot be moved without breaking the word.
  */
 function keepOutside(tr: Transaction): TransactionSpec | readonly TransactionSpec[] {
-  // The end of a mending moves it out too, though that says nothing of the caret.
-  if (!tr.docChanged && !tr.selection && tr.startState.field(mending) === null) return tr;
+  // Letting go of the caret moves it out too, though that says nothing of the caret.
+  if (!tr.docChanged && !tr.selection && !tr.startState.field(held)) return tr;
   const { head, empty } = tr.newSelection.main;
-  if (!empty || tr.state.field(mending) === head) return tr;
+  if (!empty || tr.state.field(held)?.at === head) return tr;
   const at = outsideLink(tr.state.field(modelField), head);
   return at === head ? tr : [tr, { selection: EditorSelection.cursor(at), sequential: true }];
 }
 
 export const editFilter: Extension = [
-  mending,
-  mendEvents,
+  held,
+  holdEvents,
   EditorState.transactionFilter.of(filter),
   // Filters run from the last to the first, so this one sees the edit the one above made.
   Prec.highest(EditorState.transactionFilter.of(keepOutside)),

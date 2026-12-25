@@ -8,7 +8,7 @@ import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts'
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { isBareWiki } from './wiki.ts';
-import { isBlank, nextUnit, openAt, outsideLink, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
+import { isBlank, nextUnit, openAt, outsideLink, overStart, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
 
 export interface Edit {
   changes: Change[];
@@ -200,14 +200,17 @@ export interface Wrap {
 }
 
 /**
- * Puts ready-made inline markup where the selection is. With nothing selected, a place at
- * the edge of a link means just outside it, unless the caller asks to stay `inside`.
+ * Puts ready-made inline markup where the selection is. The edge of a link means just
+ * outside it, for a cursor and for either end of a selection.
  */
-export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }, inside = false): Edit {
+export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }): Edit {
   let span = spanOf(model, a, b);
+  if (span.from !== span.to) {
+    const from = overStart(model, span.from, span.to);
+    span = spanOf(model, from, Math.max(from, span.to));
+  }
   if (span.from === span.to) {
-    const aim = landing(model, span.from);
-    const to = inside ? aim : outsideLink(model, aim);
+    const to = outsideLink(model, landing(model, span.from));
     span = spanOf(model, to, to);
   } else if (!span.first && !span.last) {
     // Nothing at either end survives to type into, so find a place afterwards.
