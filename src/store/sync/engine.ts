@@ -56,6 +56,9 @@ interface SyncState { format: 1; epoch: string | null; seq: number; files: Recor
   folders?: string[];
 }
 
+/** In place of the epoch the index was read at, once the server's list is another. */
+const OTHER_LIST = 'of another list';
+
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
 export const STOP_AFTER = 3;
 /** A save that failed this often in a row gives way to newer text of its file. */
@@ -330,8 +333,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     state.folders = folders;
     lists += 1;
     const cameBack = (p: string) => travels(p) && !isSynced(p, before);
-    // a new list is a new epoch, so the next pull reads everything and fetches these too; a retry
-    // could take a file the server's new index has lost for one deleted there
+    // The next pull reads everything, and so fetches these too, also from a server that is back at the
+    // epoch of its old list. Not null: that is a device that never read the library (`besideIt`).
+    if (state.epoch !== null) state.epoch = OTHER_LIST;
+    // a retry could take a file the server's new index has lost for one deleted there
     state.retry = state.retry?.filter((p) => travels(p) && !cameBack(p));
     for (const p of Object.keys(files)) if (cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p))) delete files[p];
     saveNow();
@@ -1272,6 +1277,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return true;
   }
 
+  /** Why `page` cannot go on from what this pull has read, so that everything is read again; null when it can. `epoch`: the one of the pages before it. */
+  function readAgain(page: ChangesPage, full: boolean, since: number, epoch: string | null): string | null {
+    if (!full && page.epoch !== state.epoch) return `the server's index changed (epoch ${state.epoch} to ${page.epoch})`;
+    if (!full && page.seq < since) return `the server is at seq ${page.seq}, behind this device's ${since}`;
+    if (full && epoch !== null && since > 0 && page.epoch !== epoch) return `the server's index changed again (epoch ${epoch} to ${page.epoch})`;
+    return null;
+  }
+
   async function pullNow(r: Remote): Promise<void> {
     // a chapter's delete waits here until its book's list is in, below
     const again = (state.retry ?? []).filter(travels);
@@ -1289,15 +1302,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     let since = full ? 0 : state.seq;
     let epoch = state.epoch;
     const live = new Set<string>();
-    for (;;) {
+    // the list the pages were read under: another can be learned meanwhile, by an op the server turned away
+    let under = lists;
+    for (let reads = 0; ;) {
       const page = await changesPage(r, since);
-      const why = !full && page.epoch !== state.epoch ? `the server's index changed (epoch ${state.epoch} to ${page.epoch})`
-        : !full && page.seq < since ? `the server is at seq ${page.seq}, behind this device's ${since}`
-          : full && epoch !== null && since > 0 && page.epoch !== epoch ? `the server's index changed again (epoch ${epoch} to ${page.epoch})`
-            : null;
+      const why = under === lists ? readAgain(page, full, since, epoch) : 'the server has another list';
       if (why) {
         log('sync pull', `${why}: reading the whole library again`);
-        full = true; since = 0; epoch = null; live.clear();
+        reads += 1;
+        if (reads > STOP_AFTER) throw new SyncOffline('the server keeps starting again');
+        full = true; since = 0; epoch = null; live.clear(); under = lists;
         continue;
       }
       for (const c of page.changes) {
@@ -1312,6 +1326,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         await pullOne(r, c.path, () => applyChange(r, c, page.seq));
       }
       await lock(() => { if (journal.due()) journal.compact(); });
+      if (under !== lists) continue;
       epoch = page.epoch;
       since = page.seq;
       if (!full) { state.seq = page.seq; state.epoch = page.epoch; await lock(dirty); }
@@ -1322,6 +1337,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       // lost, or one a different or restored server never had: the two cannot be told apart, so
       // it is sent again as new rather than deleted here.
       await lock(() => {
+        if (under !== lists) return; // since the last page: the next pull reads it all again
         for (const p of Object.keys(files).filter(travels)) {
           if (files[p].version === null || live.has(p)) continue;
           files[p].version = null;

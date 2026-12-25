@@ -260,6 +260,70 @@ test('a server that starts again with another list in the middle of a tick loses
   }
 });
 
+// Rule: whatever epoch a new list comes with, the next pull reads everything under it, and only under it.
+test('a list that changes back together with the epoch, before a pull was done under the other, still brings back what went here meanwhile', async (t) => {
+  const { a, server, other } = await setup(t, LORE);
+  await a.write('lore/a.html', 'a'); await a.write('lore/b.html', 'b'); await ticks(1, a);
+  await server.restart(NO_LORE);
+  a.faults.push({ kind: 'drop', call: 'changes' }); await ticks(1, a);
+  await a.remove('lore/a.html'); await other('lore/b.html', 'b, and theirs');
+  await server.restart(LORE, 0); await ticks(1, a);
+  assert.deepEqual(a.files(), { 'lore/a.html': 'a', 'lore/b.html': 'b, and theirs' });
+  calm(a);
+});
+
+test('a new note whose name another device took is still kept beside it when the list changes before it goes up', async (t) => {
+  const { a, server, other } = await setup(t, LORE);
+  await other('lore/x.html', 'x'); await ticks(1, a);
+  await a.write('lore/a.html', 'mine'); await other('lore/a.html', 'theirs');
+  await server.restart([...LORE, 'inbox/']); await ticks(2, a);
+  assert.deepEqual(a.files(), { 'lore/a.html': 'theirs', 'lore/a (2).html': 'mine', 'lore/x.html': 'x' });
+});
+
+test('a list learned in the middle of a pull does not take the files it brings back for ones the server lost', async (t) => {
+  for (const as of [undefined, 2]) {
+    const { a, server, other } = await setup(t, LORE);
+    await a.write('lore/a.html', 'a'); await ticks(1, a);
+    await server.restart(NO_LORE); await ticks(1, a);
+    await other('lore/a.html', 'theirs'); await other('book-a/x.html', 'x');
+    await server.restart(NO_LORE);
+    // an op turned away asks for the list while the pull is on its way
+    a.faults.push({ kind: 'during', call: 'get', path: 'book-a/x.html', run: async () => { await server.restart(LORE, as); await a.sync.askList(server.remote('a')); } });
+    await a.sync.pull();
+    assert.deepEqual(a.sync.pending(), []);
+    await ticks(2, a);
+    assert.deepEqual(a.files(), { 'lore/a.html': 'theirs', 'book-a/x.html': 'x' });
+    calm(a);
+  }
+});
+
+// Rule: a server that never settles ends the pull; the next one starts afresh.
+test('a server that goes to and fro between two epochs ends the pull, and is read when it settles', async (t) => {
+  // it changes with each question, or only once it has answered for its state and one page of changes
+  for (const how of ['each question', 'each page'] as const) {
+    const { a, server, other } = await setup(t, LORE);
+    for (const p of ['a', 'b', 'c']) await other(`lore/${p}.html`, p);
+    const real = server.remote('a');
+    let [to, asked, known, on] = [0, 0, false, true];
+    const flips = (): string => { if (how === 'each question') to = 1 - to; return on ? `e${to}` : 'e'; };
+    a.sync.setRemote({
+      ...real,
+      state: async () => { asked += 1; known = true; return { ...await real.state(), epoch: flips() }; },
+      changes: async (since) => {
+        asked += 1;
+        const page = { ...await real.changes(since, 1), epoch: flips() };
+        if (how === 'each page' && known) { to = 1 - to; known = false; }
+        return page;
+      },
+    });
+    await a.sync.pull();
+    assert.ok(asked < 40, `${how}: asked ${asked} times`);
+    assert.equal(a.sync.status().online, false, how);
+    on = false; await a.sync.pull();
+    assert.deepEqual([a.files(), a.sync.status().online], [{ 'lore/a.html': 'a', 'lore/b.html': 'b', 'lore/c.html': 'c' }, true], how);
+  }
+});
+
 // Rule: a server that turns a file away as one it does not serve is asked for its list before another file goes.
 test('a name that comes off the list in the middle of a push has one file turned away there, and the push goes on with the others', async (t) => {
   const { a, server, onServer } = await setup(t, LORE);

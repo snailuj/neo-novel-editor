@@ -89,8 +89,11 @@ export function faulty(t: Cleanup, url: string, { now, remote, root = fs.mkdtemp
 /** One server for some devices, that can serve only the folders it lists, as one started with --folders does. */
 export interface Lister {
   remote(name: string): Remote;
-  /** The server starts again with another list (undefined: none): a new epoch, and an index with no deletes in it. */
-  restart(folders: unknown): Promise<void>;
+  /**
+   * The server starts again with another list (undefined: none): a new epoch, and an index with no deletes in it.
+   * `as`: the epoch it had at that start, counted from 0, as one given an old --state folder has.
+   */
+  restart(folders: unknown, as?: number): Promise<void>;
   /** The server starts again without any device having asked in between, once that many more requests have come. */
   restartAfter(requests: number, folders: unknown): void;
   /** Every request about one file, as `PUT lore/a.html`, and those of them it turned away. */
@@ -110,14 +113,15 @@ export function lister(url: string, first?: unknown): Lister {
   const real = createRemote({ url, device: 'fixture', timeoutMs: 5000 });
   let folders = first;
   let starts = 0;
+  let epoch = 0;
   // deletes from before the new index, which does not know of them, and where it began
   let gone = new Set<string>();
   let began = 0;
   let due: { left: number; folders: unknown } | null = null;
   const asked: string[] = [];
   const serves = (p: string) => !Array.isArray(folders) || (folders as string[]).some((f) => (f.endsWith('*/') ? p.includes('/') && p.startsWith(f.slice(0, -2)) : f.endsWith('/') ? p.startsWith(f) : p === f));
-  const restart = async (next: unknown) => {
-    folders = next; starts += 1; due = null;
+  const restart = async (next: unknown, as?: number) => {
+    folders = next; starts += 1; epoch = as ?? starts; due = null;
     const page = await real.changes(0, 5000);
     gone = new Set(page.changes.filter((c) => c.version === null).map((c) => c.path));
     began = page.seq;
@@ -135,13 +139,13 @@ export function lister(url: string, first?: unknown): Lister {
     restartAfter(left, next) { due = { left, folders: next }; },
     remote: () => ({
       url,
-      async state() { it.states += 1; await arrive(); return { epoch: `${(await real.state()).epoch}.${starts}`, seq: (await real.state()).seq, ...(folders === undefined ? {} : { folders }) }; },
+      async state() { it.states += 1; await arrive(); return { epoch: `${(await real.state()).epoch}.${epoch}`, seq: (await real.state()).seq, ...(folders === undefined ? {} : { folders }) }; },
       async changes(since, limit) {
         await arrive();
         const page = await real.changes(since, limit);
         const later = new Set((await real.changes(began, 5000)).changes.map((c) => c.path));
         const unknown = (c: Change) => c.version === null && gone.has(c.path) && !later.has(c.path);
-        return { ...page, epoch: `${page.epoch}.${starts}`, changes: page.changes.filter((c) => serves(c.path) && !unknown(c)) };
+        return { ...page, epoch: `${page.epoch}.${epoch}`, changes: page.changes.filter((c) => serves(c.path) && !unknown(c)) };
       },
       async get(p) { await arrive('GET', p); if (!serves(p) || it.linked.has(p)) throw new SyncOffline(`GET ${p}: 403`, { notServed: true }); return real.get(p); },
       async put(p, bytes, base, key) { await arrive('PUT', p); return serves(p) && !it.linked.has(p) ? real.put(p, bytes, base, key) : notServed; },
