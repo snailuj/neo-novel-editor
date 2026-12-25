@@ -9,7 +9,6 @@
 // nothing goes either way until a person merges by hand. All this needs git NEEDS or later,
 // checked once at open.
 import { access } from 'node:fs/promises';
-import path from 'node:path';
 import type { Clock } from './history/checkpoints.ts';
 import { systemClock } from './history/checkpoints.ts';
 import { stoppedOperation } from './history/commit.ts';
@@ -163,7 +162,7 @@ export async function openSync(options: SyncOptions): Promise<Sync> {
     if (server && await holds(server, remote)) return null;
     if (!server || await holds(remote, server)) return { server, remote, commit: remote, paths: [], copies: [] };
     try {
-      return await settle({ git, repo, author: history.author, state: path.dirname(history.pullMarker), timeoutMs, server, remote });
+      return await settle({ git, repo, author: history.author, timeoutMs, server, remote });
     } catch (err) {
       if (!(err instanceof Unsettled)) throw err;
       throw new Conflict(`the remote and the server ${err.paths.length ? `both changed ${err.paths.join(', ')}` : 'could not be merged'}; the server's version stays until the remote's is merged by hand`, { cause: err });

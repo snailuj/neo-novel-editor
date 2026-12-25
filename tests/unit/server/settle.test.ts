@@ -607,15 +607,11 @@ test('a crash between the merge commit and the move to it leaves the clone clean
   assert.deepEqual([copies(h), markedFiles(h.repo)], [[], []]);
   await l.close();
 
-  // What a crash while git writes the scratch index leaves behind.
-  writeFileSync(path.join(h.state, 'settle-index'), 'half written');
-  writeFileSync(path.join(h.state, 'settle-index.lock'), '');
   const again = await openWithHistory(t, h, SYNC);
   const status = await again.sync.runOnce();
   assert.equal(status.state, 'ok', status.message);
   assertWhole(h);
   assert.equal(copies(h).length, 1);
-  assert.equal(existsSync(path.join(h.state, 'settle-index')), false);
 });
 
 test('a library that is its own clone settles a clash anywhere in it, a file at its top included, with the copies at its own Conflicts/', async (t) => {
@@ -630,7 +626,7 @@ test('a library that is its own clone settles a clash anywhere in it, a file at 
   const repo = toRepo(h.repo);
   assert.equal(repo.prefix, '', 'the baseline: the library is the whole clone');
 
-  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, state: h.state, timeoutMs: 30_000, server: head(h.repo), remote: head(h.repo, 'FETCH_HEAD') });
+  const settled = await settle({ git: createGit({ hooksPath: h.state }), repo, author: null, timeoutMs: 30_000, server: head(h.repo), remote: head(h.repo, 'FETCH_HEAD') });
   git(h.repo, 'merge', '-q', '--ff-only', settled.commit);
   const tag = `(from GitHub ${short(h)})`;
   assert.deepEqual(settled.paths, ['notes/a.html', 'top.html', 'top.json']);

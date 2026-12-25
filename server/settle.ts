@@ -5,7 +5,8 @@
 // rest of what the other machine changed is taken. Its whole version of each clashing file
 // is saved under Conflicts/ in the library.
 import { createHash } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { identityEnv, type Identity } from './history/commit.ts';
 import { blobPath, libraryNames, type LibraryRepo } from './history/pathspec.ts';
@@ -17,8 +18,6 @@ export interface SettleOptions {
   repo: LibraryRepo;
   /** Who the merge commit is by; null takes the clone's git config. */
   author: Identity | null;
-  /** The server's state folder, for the scratch index the merged tree is put together in. */
-  state: string;
   timeoutMs: number;
   /** The two commits to merge; neither holds the other. */
   server: string; remote: string;
@@ -123,7 +122,7 @@ function assertSettleable({ clashes, kinds }: Merge, repo: LibraryRepo): void {
 const bothChanged = (clash: Clash): clash is Required<Clash> => clash.ours !== undefined && clash.theirs !== undefined;
 
 /** Makes the commit that merges `remote` into `server`, which must be HEAD, and moves nothing. */
-export async function settle({ git, repo, author, state, timeoutMs, server, remote }: SettleOptions): Promise<Settled> {
+export async function settle({ git, repo, author, timeoutMs, server, remote }: SettleOptions): Promise<Settled> {
   const run = async (args: string[], env: Record<string, string> = {}) => (await git.run(repo.top, args, { timeoutMs, env })).stdout;
   const merge = async (options: string[]): Promise<Merge> => {
     try {
@@ -151,7 +150,7 @@ export async function settle({ git, repo, author, state, timeoutMs, server, remo
       copies.push(copyPath(repo.library, inLibrary(repo, c.path)!, remote));
       files.push({ ...c.theirs, at: blobPath(repo, copies.at(-1)!) });
     }
-    tree = await withFiles(run, merged.tree, files, path.resolve(state, 'settle-index'));
+    tree = await withFiles(run, merged.tree, files);
   }
   const paths = plain.clashes.map((c) => inLibrary(repo, c.path)!);
   const subject = paths.length ? `Merge with the remote: ${paths.length} ${paths.length === 1 ? 'file' : 'files'} clashed` : 'Merge with the remote';
@@ -160,16 +159,14 @@ export async function settle({ git, repo, author, state, timeoutMs, server, remo
 }
 
 /** `tree` with `files` put into it, through an index of its own: the clone's index is never touched. */
-async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: (Blob & { at: string })[], index: string): Promise<string> {
-  // A crash while git wrote it may have left a lock, which would stop every later settling.
-  const clear = async () => { for (const file of [index, `${index}.lock`]) await rm(file, { force: true }); };
-  const env = { GIT_INDEX_FILE: index };
-  await clear();
+async function withFiles(run: (args: string[], env: Record<string, string>) => Promise<string>, tree: string, files: (Blob & { at: string })[]): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'neo-index-'));
+  const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
   try {
     await run(['read-tree', tree], env);
     for (const { mode, oid, at } of files) await run(['update-index', '--add', '--cacheinfo', `${mode},${oid},${at}`], env);
     return (await run(['write-tree'], env)).trim();
   } finally {
-    await clear();
+    await rm(dir, { recursive: true, force: true });
   }
 }
