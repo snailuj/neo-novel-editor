@@ -1,5 +1,4 @@
-# Temporary: runs the tests on each kind of GitHub machine, to see which get a
-# machine at all and what fails where. Not for merging.
+# Temporary: runs chosen tests on GitHub's Windows machine. Not for merging.
 name: Measure
 
 on:
@@ -9,18 +8,16 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: measure-quit
-  cancel-in-progress: true
-
 jobs:
-  quit:
+  fixes:
     strategy:
       fail-fast: false
       matrix:
-        case: [refused, fallback, atOnce, saves]
+        tests:
+          - node --test --test-timeout=60000 --test-force-exit --test-reporter=spec "scripts/*.test.js"
+          - npm run gen && node --test --test-timeout=120000 --test-force-exit --test-reporter=spec "tests/unit/**/*.test.ts"
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - shell: bash
         run: |
@@ -29,9 +26,72 @@ jobs:
           echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
           echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: claude/project-thread-xp5kly-windows
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
-      - run: node scripts/diag-quit.cjs ${{ matrix.case }}
+      - run: ${{ matrix.tests }}
+  server63:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [1e3cd0404741f23e290c62a1bc9576e44c7c8e5e, a80929820402f40628ab7009e182f68484abce7d]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          git config --global core.autocrlf false
+          mkdir -p /d/neo-temp
+          echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
+          echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run gen
+      - run: node --test --test-timeout=300000 --test-force-exit --test-reporter=spec "tests/unit/server/**/*.test.ts"
+  scripts63:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - shell: bash
+        run: |
+          git config --global core.autocrlf false
+          mkdir -p /d/neo-temp
+          echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
+          echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/project-thread-xp5kly
+          path: measure
+      - uses: actions/checkout@v4
+        with:
+          ref: a80929820402f40628ab7009e182f68484abce7d
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts && npm run gen
+        working-directory: app
+      - name: case-rename
+        if: ${{ !cancelled() }}
+        working-directory: measure/measure/pr63
+        run: node case-rename.ts ../../../app
+      - name: locked
+        if: ${{ !cancelled() }}
+        working-directory: measure/measure/pr63
+        run: node locked.ts ../../../app
+      - name: scan
+        if: ${{ !cancelled() }}
+        working-directory: measure/measure/pr63
+        run: node scan.ts ../../../app
+      - name: fuzz
+        if: ${{ !cancelled() }}
+        working-directory: measure/measure/pr63
+        run: node fuzz.ts ../../../app 0 50
