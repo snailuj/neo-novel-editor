@@ -6,6 +6,8 @@
 
 import { Facet } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import type { Elem, Model } from './model.ts';
+import { WIKI, withoutTypedLinks } from './wiki.ts';
 
 /** The same test CodeMirror makes. */
 export const PHONE = /Android\b/.test(navigator.userAgent);
@@ -14,3 +16,17 @@ export const PHONE = /Android\b/.test(navigator.userAgent);
 export const shownIn = Facet.define<{ view: EditorView | null }, { view: EditorView | null }>({
   combine: (values) => values[0] ?? { view: null },
 });
+
+const plainly = (model: Model, within: (name: Elem) => boolean): Model =>
+  PHONE && model.elements.some((e) => e.tag === WIKI && within(e)) ? withoutTypedLinks(model) : model;
+
+/** On a phone, the model for text put or a line cut within one [[Name]], where the keyboard takes its brackets for letters. */
+export const forTyping = (model: Model, from: number, to = from): Model =>
+  plainly(model, (e) => e.from < from && to < e.to && (from < to || (from !== e.openTo && from !== e.closeFrom)));
+
+/**
+ * On a phone, the model for a Backspace. A word that shrinks as it is composed comes as one too,
+ * and goes on in the [[Name]] it was in, so the brackets stay when nothing is left between them.
+ */
+export const forErasing = (model: Model, pos: number): Model =>
+  plainly(model, (e) => e.from + 1 < pos && pos < e.to && pos !== e.openTo);

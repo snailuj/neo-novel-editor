@@ -561,8 +561,22 @@ function wordBefore(source, at) {
 /** True when a [[name]] would be cut in two just before the character `at`. */
 const inName = (source, at) => {
   const characters = charactersOf(source);
-  return characters[at]?.from === characters[at - 1].to && /\[\[[^\][|]*$/.test(source.slice(0, characters[at].from));
+  return characters[at]?.from === characters[at - 1].to && /\[\[[^\][]*$/.test(source.slice(0, characters[at].from));
 };
+
+/** How many characters before `from` can go before a [[name]] that ends by `at` has none left. */
+function sparing(source, from, at) {
+  const characters = charactersOf(source);
+  const starts = characters.flatMap(({ from: here }, i) => (/\[\[(?:[^\][|]*\|)?$/.test(source.slice(0, here)) ? [i] : []));
+  const spared = starts.filter((start) => start < at).map((start) => {
+    let end = start + 1;
+    while (characters[end]?.from === characters[end - 1].to) end++;
+    return end <= at ? from - start - 1 : Infinity;
+  });
+  return Math.max(0, Math.min(Infinity, ...spared));
+}
+
+const isName = (source, word) => /\[\[(?:[^\][|]*\|)?$/.test(source.slice(0, word.start)) && source.startsWith(']]', word.end);
 
 const LINE = 'by Quay and old Pier now';
 const BESIDE = {
@@ -579,10 +593,11 @@ for (const [where, line] of Object.entries(BESIDE)) {
       const pick = (of) => of[(seed = (seed * 48271) % 2147483647) % of.length];
       await withLine(line, async ({ page, library }) => {
         const phone = await phoneOn(page, stall);
+        let spare;
         const actions = [
           () => phone.compose(pick([['s', 'se', 'sea'], ['sea', 'se', 'sew'], ['s', 'se', 's', ''], ['n', 'ni h', '\u4f60\u597d']])),
           () => phone.space(),
-          async () => { for (let n = pick([1, 2, 3]); n; n--) await phone.backspace(); },
+          async () => { for (let n = pick([1, 2, 3]); n && spare > 0; n--, spare--) await phone.backspace(); },
           () => phone.enter(),
         ];
         for (let round = 0; round < (stall ? 8 : 20); round++) {
@@ -594,12 +609,16 @@ for (const [where, line] of Object.entries(BESIDE)) {
           await phone.select(pick([at, Math.max(lineStart, at - 3)]), at);
           const source = await keyboardSees(page);
           const word = phone.from === at && wordBefore(source, at);
+          spare = sparing(source, word ? word.from : phone.from, at);
           await phone.during(async () => {
             if (word) {
               const old = phone.text.slice(word.from, word.to);
-              await phone.compose(pick([[old, `${old}s`], [`${old}s`, old, `${old}z`], [old, old.slice(0, -1)], [old, old.slice(0, 1), ''], [old, '', 'zed'], ['zed', 'ze', 'zest']]), word);
+              const texts = [[old, `${old}s`], [`${old}s`, old, `${old}z`], ['zed', 'ze', 'zest']];
+              // Brackets with nothing between them are shown, so no name is emptied here but in the next test.
+              if (!isName(source, word)) texts.push([old, old.slice(0, -1)], [old, old.slice(0, 1), ''], [old, '', 'zed']);
+              await phone.compose(pick(texts), word);
             }
-            // A name cut in two is no link, and shows its brackets. The test after this one does that.
+            // So are those of a name cut in two.
             const open = inName(source, at) ? actions.slice(0, -1) : actions;
             for (let n = pick([1, 2, 3]); n; n--) await pick(open)();
           });
@@ -624,7 +643,13 @@ test('on Android, Enter in the words of a link cuts them where the caret is, and
     await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('</p>\n<p>').replace('old Pier', `old</a></p>\n<p>${address} Pier`)));
     await phone.backspace();
     await phone.compose(['a', 'ar']);
-    await expect.poll(() => pageFile(library, QUAY)).toBe(quay(line('ar').replace('old Pier', `old</a></p>\n<p>${address} Pier`)));
+    const rest = (typed) => quay(typed.replace('old Pier', `old</a></p>\n<p>${address} Pier`));
+    await expect.poll(() => pageFile(library, QUAY)).toBe(rest(line('ar')));
+    // and the brackets stay for the next word when all of it is taken back
+    await phone.select('by Quaray'.length);
+    await phone.compose(['Quara', ''], wordBefore(await keyboardSees(page), 'by Quaray'.length));
+    await phone.compose(['s', 'so']);
+    await expect.poll(() => pageFile(library, QUAY)).toBe(rest(line('').replace('Quay', 'so')));
   }, { userAgent: ANDROID });
 });
 

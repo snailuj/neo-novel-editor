@@ -12,7 +12,7 @@ import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
-import { PHONE, shownIn } from './phone.ts';
+import { forTyping, PHONE, shownIn } from './phone.ts';
 import { composed, composing, goesOn, modelField, pending, revealed, trusted } from './state.ts';
 import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
@@ -50,7 +50,8 @@ function letBe(model: Model, from: number, to: number, text: string, tr: Transac
   return from === to && sameSpot(model, from, was.to) ? unsettled(was.to, was.to, text) : null;
 }
 
-function route(model: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null = null): Edit {
+function route(drawn: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null = null): Edit {
+  const model = tr.isUserEvent("input.type") && text !== "\n" ? forTyping(drawn, from, to) : drawn;
   const kept = letBe(model, from, to, text, tr);
   if (kept) return kept;
   if (text === "") {
@@ -59,9 +60,9 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
     return deleteRange(model, from, to);
   }
   if (text === "\n" && !tr.isUserEvent("input.paste")) {
-    if (from === to) return splitBlock(model, from);
+    if (from === to) return splitBlock(forTyping(model, from), from);
     const cleared = deleteRange(model, from, to);
-    const next = parseModel(applyChanges(model.source, cleared.changes));
+    const next = forTyping(parseModel(applyChanges(model.source, cleared.changes)), cleared.cursor);
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
   if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);

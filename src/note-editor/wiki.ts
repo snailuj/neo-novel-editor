@@ -111,6 +111,14 @@ export function addTypedLinks(model: Model): void {
   for (const run of model.runs) for (const link of linksOf(model, run)) add(model, run, link);
 }
 
+/** The model as it is when no typed link is drawn: their brackets are letters like any others. */
+export function withoutTypedLinks(model: Model): Model {
+  const others = (list: Elem[]): Elem[] => list.filter((e) => e.tag !== WIKI);
+  const elements = others(model.elements);
+  if (elements.length === model.elements.length) return model;
+  return { ...model, elements, runs: model.runs.map((run) => ({ ...run, inlines: others(run.inlines) })) };
+}
+
 /** True when the typed links a run holds are those a fresh read would find in it. */
 export function typedLinksHold(model: Model, run: Run): boolean {
   const held = run.inlines.filter((e) => e.tag === WIKI);

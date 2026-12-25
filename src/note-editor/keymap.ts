@@ -12,6 +12,7 @@ import { held, takeBack } from './mend.ts';
 import { parseModel, type Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
+import { forErasing, forTyping } from './phone.ts';
 import { inSource, modelField, trusted } from './state.ts';
 import { runAt } from './units.ts';
 
@@ -33,9 +34,9 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   if (inSource(view.state)) return false;
   const model = view.state.field(modelField);
   const { from, to } = view.state.selection.main;
-  if (from === to) return apply(view, op(model, from), userEvent);
+  if (from === to) return apply(view, op(forTyping(model, from), from), userEvent);
   const cleared = deleteRange(model, from, to);
-  const next = parseModel(applyChanges(model.source, cleared.changes));
+  const next = forTyping(parseModel(applyChanges(model.source, cleared.changes)), cleared.cursor);
   return apply(view, chain(model, cleared, op(next, cleared.cursor)), userEvent);
 }
 
@@ -47,7 +48,7 @@ function erase(view: EditorView, userEvent: string, op: (model: Model, pos: numb
 }
 
 const eraseBack = (view: EditorView): boolean =>
-  erase(view, "delete.backward", (model, pos) => takeBack(model, view.state.field(held), pos) ?? backspace(model, pos));
+  erase(view, "delete.backward", (model, pos) => takeBack(model, view.state.field(held), pos) ?? backspace(forErasing(model, pos), pos));
 
 function arrow(view: EditorView, move: (model: Model, pos: number) => number, extend: boolean): boolean {
   if (inSource(view.state)) return false;

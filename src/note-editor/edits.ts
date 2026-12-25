@@ -7,7 +7,6 @@ import { chain } from './chain.ts';
 import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
-import { PHONE } from './phone.ts';
 import { isBareWiki } from './wiki.ts';
 import { isBlank, nextUnit, openAt, outsideLink, overStart, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
 
@@ -237,11 +236,10 @@ export function insertText(model: Model, a: number, b: number, text: string, wra
   return text ? insertMarkup(model, a, b, escapeText(text), wrap, exactly) : deleteRange(model, a, b);
 }
 
-/** Moves a split point out of the edges of inline elements, so no half is empty, and out of a [[Name]] unless told to cut it. */
-export function splitPoint(model: Model, run: Run, pos: number, cutName = false): number {
+/** Moves a split point out of the edges of inline elements, so no half is empty. */
+export function splitPoint(model: Model, run: Run, pos: number): number {
   // Cut in two, [[Name]] would name two other notes.
-  const name = cutName ? undefined : run.inlines.find((e) => isBareWiki(e) && e.openTo < pos && pos < e.closeFrom);
-  let out = name?.to ?? pos;
+  let out = run.inlines.find((e) => isBareWiki(e) && e.openTo < pos && pos < e.closeFrom)?.to ?? pos;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.closeFrom === out && x.to > out)); ) out = e.to;
   if (out !== pos) return out;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.openTo === out)); ) out = e.from;
@@ -326,9 +324,8 @@ function splitAt(model: Model, run: Run, pos: number): Edit {
     patch.insert(b.to, lead + next.close);
     return at(patch, b.to, lead.length);
   }
-  // On a phone the keyboard's text goes on where the caret was, so the line is cut just there.
-  const split = splitPoint(model, run, pos, PHONE);
-  const open = openAt(run, split).filter((e) => !isBareWiki(e));
+  const split = splitPoint(model, run, pos);
+  const open = openAt(run, split);
   const closers = open.map(closeTag).reverse().join("");
   const openers = open.map((e) => openWithoutId(model, e)).join("");
   const insert = `${closers}</${b.tag}>${nl}${next.open}${openers}`;
