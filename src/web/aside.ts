@@ -1,0 +1,172 @@
+// Words with nowhere to go: their book or chapter was deleted while they were typed, or another
+// device's words stand in their place. They are kept in Unsaved/ on the server, and a notice says so.
+import type { Json } from '../store/types.ts';
+import { blobId } from '../store/sync/blob.ts';
+import { Refusal, type FileData, type ServerFiles } from './files.ts';
+import { decode, encode, hasWords, stamp } from './text.ts';
+import type { Entry } from './unsent.ts';
+import type { Notice } from './writes.ts';
+
+/** `unlisted`: the book does not name the chapter, and nothing says that it ever did. */
+export type Fate = 'book' | 'chapter' | 'unlisted';
+
+export interface AsideOptions {
+  files: ServerFiles;
+  session: string;
+  notify(notice: Notice): void;
+}
+
+const BIN = 'Deleted Books/';
+/** Changed by every save of a book list, and no loss: as in src/store/sync/lists.ts. */
+const VOLATILE = ['modified', 'lastPosition', 'wordCount', 'dailyCounts'];
+
+export const bookOf = (path: string): string => path.split('/')[0]!;
+const listOf = (path: string) => `${bookOf(path)}/book.json`;
+const idOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.html$/, '');
+const stemOf = (path: string) => path.replace(/\.(json|html)$/, '').replace('/chapters/', '/').replaceAll('/', '-');
+const text = (entry: Entry) => (entry.kind === 'json' ? JSON.stringify(JSON.parse(entry.words), null, 2) : entry.words);
+
+/** Whether `ours` holds nothing that `theirs` lacks. */
+function within(entry: Entry, theirs: string): boolean {
+  if (entry.kind !== 'json') return entry.words === theirs;
+  let held: Json;
+  try { held = JSON.parse(theirs); } catch (err) { console.warn('a deleted list that cannot be read holds nothing', entry.path, err); return false; }
+  const ours = JSON.parse(entry.words) as Json;
+  if (Array.isArray(ours)) {
+    const there = new Set(Array.isArray(held) ? held.map((item) => JSON.stringify(item)) : []);
+    return ours.every((item) => there.has(JSON.stringify(item)));
+  }
+  const at = (held ?? {}) as Record<string, Json>;
+  return Object.entries(ours ?? {}).every(([key, value]) => VOLATILE.includes(key) || JSON.stringify(value) === JSON.stringify(at[key]));
+}
+const empty = (entry: Entry) => (entry.kind === 'json' ? within(entry, '{}') : !hasWords(entry.words));
+
+export function createAside({ files, session, notify }: AsideOptions) {
+  const titles = new Map<string, string>();
+  /** This page's own last copy of each file with nowhere to go, and the versions it has sent for it. */
+  const copies = new Map<string, { file: string; at: string; sent: string[] }>();
+  const told = new Set<string>();
+
+  /** Writes `words` to the first of these names that is free, or already holds them. */
+  async function createNew(name: (n: number) => string, words: string): Promise<string> {
+    for (let n = 1; n < 1000; n++) {
+      const path = name(n);
+      const got = await files.write(path, encode(words), null);
+      if (got.ok) return path;
+      if (got.status !== 412 && got.status !== 409) throw new Refusal(path, got);
+      const there = await files.fetch(path);
+      if (there && decode(there.bytes) === words) return path;
+    }
+    throw new Error(`no free name for ${name(1)}`);
+  }
+
+  const park = (path: string, at: number, words: string): Promise<string> => {
+    const ext = path.endsWith('.json') ? '.json' : '.html';
+    return createNew((n) => `Unsaved/${stemOf(path)}-${stamp(at)}${n === 1 ? '' : `-${n}`}${ext}`, words);
+  };
+
+  /** Puts newer words over this page's last copy; false when that copy is no longer as it was left. */
+  async function replace(copy: { file: string; at: string; sent: string[] }, words: string): Promise<boolean> {
+    const bytes = encode(words);
+    copy.sent.push(blobId(bytes)); // an answer may be lost: any of these there is this page's own
+    for (let tries = 0; tries < 2; tries++) {
+      const got = await files.write(copy.file, bytes, copy.at);
+      if (got.ok) { copy.at = blobId(bytes); return true; }
+      if (got.status !== 412) throw new Refusal(copy.file, got);
+      if (!got.version || !copy.sent.includes(got.version)) return false;
+      copy.at = got.version;
+    }
+    return false;
+  }
+
+  /** A page that goes on typing into what is gone keeps one copy up to date, not one for each save. */
+  async function keepCopy(entry: Entry): Promise<string> {
+    const words = text(entry);
+    const last = entry.by === session ? copies.get(entry.path) : undefined;
+    if (last && await replace(last, words)) return last.file;
+    const file = await park(entry.path, entry.at, words);
+    if (entry.by === session) copies.set(entry.path, { file, at: blobId(encode(words)), sent: [] });
+    return file;
+  }
+
+  /** What Deleted Books holds of this file, from every deleted book of the name. */
+  async function deleted(path: string): Promise<string[]> {
+    await files.refresh();
+    const [book, rest] = [bookOf(path), path.slice(bookOf(path).length)];
+    const found = files.list(BIN + book).filter((p) => p.endsWith(rest) && /^(-\d+)?$/.test(p.slice((BIN + book).length, -rest.length)));
+    return (await Promise.all(found.map((p) => files.read(p)))).filter((got): got is FileData => got !== null).map((got) => decode(got.bytes));
+  }
+
+  async function titleOf(path: string): Promise<string> {
+    const known = titles.get(bookOf(path));
+    if (known !== undefined) return known;
+    const live = await files.fetch(listOf(path));
+    for (const list of [...(live ? [decode(live.bytes)] : []), ...await deleted(listOf(path))]) {
+      try {
+        const { title } = JSON.parse(list);
+        if (typeof title === 'string' && title) return title;
+      } catch (err) { console.warn('a book list that cannot be read gives no title', path, err); }
+    }
+    return bookOf(path);
+  }
+
+  async function tell(entry: Entry, fate: Fate, file: string): Promise<void> {
+    if (fate === 'unlisted') { notify({ kind: 'parked', path: entry.path, file }); return; }
+    // one notice for a book, whatever of it is kept
+    const where = fate === 'book' ? `Unsaved/${bookOf(entry.path)}-` : file;
+    if (told.has(where)) return;
+    told.add(where);
+    notify({ kind: fate === 'book' ? 'book-gone' : 'chapter-gone', path: entry.path, file: where, name: await titleOf(entry.path) });
+  }
+
+  async function bookGone(path: string, there: boolean): Promise<boolean> {
+    if (path === 'library.json') return false;
+    // a file that is there is only asked about when the list beside it is not known to be
+    if (there && files.version(listOf(path)) !== null) return false;
+    return await files.fetch(listOf(path)) === null;
+  }
+
+  /** What the book's list says of a chapter: words in a file nobody lists are not seen. */
+  async function listing(path: string): Promise<'listed' | 'removed' | null> {
+    const got = await files.fetch(listOf(path));
+    try {
+      const { chapterOrder, removedChapters } = JSON.parse(got ? decode(got.bytes) : '{}');
+      if (chapterOrder?.includes(idOf(path))) return 'listed';
+      return removedChapters?.includes(idOf(path)) ? 'removed' : null;
+    } catch (err) {
+      console.error('a book.json that cannot be read lists nothing', path, err);
+      return null;
+    }
+  }
+
+  return {
+    createNew,
+    park,
+    bookGone,
+    /**
+     * What became of the place a chapter or page of notes was written for; null while it has one.
+     * `live`: the page is saving it now, so a chapter the server never held is only new.
+     */
+    async fate(entry: Entry, there: boolean, live: boolean): Promise<Fate | null> {
+      if (await bookGone(entry.path, there)) return 'book';
+      if (entry.kind !== 'chapter') return null;
+      const vanished = !there && hasWords(entry.base ?? '');
+      if (live && !vanished) return null;
+      const said = await listing(entry.path);
+      if (said === 'listed') return null;
+      return vanished || said === 'removed' ? 'chapter' : 'unlisted';
+    },
+    /** Keeps what would be lost with the place, once, and tells the writer where. */
+    async setAside(entry: Entry, fate: Fate): Promise<void> {
+      if (empty(entry)) return;
+      if (fate !== 'unlisted' && entry.base !== null && within(entry, entry.base)) return;
+      if (fate === 'book' && (await deleted(entry.path)).some((theirs) => within(entry, theirs))) return;
+      await tell(entry, fate, await keepCopy(entry));
+    },
+    /** The page was given or gave this title. */
+    titled: (bookId: string, title: string): void => { titles.set(bookId, title); },
+    title: (path: string): string => titles.get(bookOf(path)) ?? bookOf(path),
+  };
+}
+
+export type Aside = ReturnType<typeof createAside>;

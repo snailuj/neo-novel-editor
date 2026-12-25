@@ -1,13 +1,21 @@
 // Every write the page asks for: kept in the browser first, then sent. A save, a resend and a
 // leaving page go the same way, one at a time for each file.
 import { blobId } from '../store/sync/blob.ts';
-import { SyncOffline, type ServerFiles } from './files.ts';
+import { createAside, type Aside } from './aside.ts';
+import { Refusal, SyncOffline, type ServerFiles } from './files.ts';
 import { sendJson, type JsonSent } from './send-json.ts';
-import { chapterDiverged, decode, encode, hasWords, stamp } from './text.ts';
+import { chapterDiverged, decode, encode, hasWords } from './text.ts';
 import type { Entry, Unsent } from './unsent.ts';
 
-/** `parked`: words of this browser are in `file`. `kept`: the server's words were, before ours went over them. `undeleted`: the book named `file` is still on the shelf. */
-export interface Notice { kind: 'kept' | 'parked' | 'undeleted'; path: string; file: string }
+/**
+ * `parked`: words of this browser are in `file`. `kept`: the server's words were, before ours went over them.
+ * `chapter-gone`, `book-gone`: this browser's words are there because the place they were typed in was deleted;
+ * for a book, `file` is how the names of its files begin. `undeleted`: the book named `file` is still on the
+ * shelf; `half-deleted`: so it is, and part of it may have moved. `name`: the book's title.
+ */
+export interface Notice { kind: 'kept' | 'parked' | 'chapter-gone' | 'book-gone' | 'undeleted' | 'half-deleted'; path: string; file: string; name?: string }
+/** Words the server will not take as they are. `name`: the title of their book. */
+export interface Refused { kind: Entry['kind']; path: string; name: string; status: number; code: string }
 /** What the open page holds for a waiting file: `busy` while its own save is to come, `sending` the words a save of its own has set out with. */
 export type PageState = (entry: Entry) => { busy: boolean; words?: string; sending?: string } | null | undefined;
 
@@ -32,9 +40,10 @@ export type Writes = ReturnType<typeof createWrites>;
 export interface Send {
   files: ServerFiles;
   unsent: Unsent;
+  aside: Aside;
   look(path: string, attempt: number): Promise<{ bytes: Uint8Array; version: string } | null>;
-  /** Puts `text` under a new name in Unsaved/. */
-  park(stem: string, ext: string, text: string): Promise<string>;
+  /** The server holds the words, wherever it was that they could go. */
+  done(entry: Entry): void;
   notify(notice: Notice): void;
   clock(): number;
 }
@@ -68,57 +77,36 @@ function rank(path: string): number {
 export function createWrites(options: WriteOptions) {
   const { files, unsent, notify, clock = Date.now, here = () => 'this browser' } = options;
   const lock = createLocks();
+  const aside = createAside({ files, session: options.session, notify });
+  /** Words the server refused, by file and page load: sent again only when they change, or by the next load. */
+  const refused = new Map<string, { words: string; err: Refusal }>();
+  const logged = new Set<string>();
   /** The text the page was last given or gave, and the text the server was last seen to hold. */
   const known = new Map<string, string>();
   const confirmed = new Map<string, string>();
   const changed = () => options.changed?.();
 
-  /** Writes `text` to the first of these names that is free, or already holds it. */
-  async function createNew(name: (n: number) => string, text: string): Promise<string> {
-    for (let n = 1; n < 1000; n++) {
-      const path = name(n);
-      const got = await files.write(path, encode(text), null);
-      if (got.ok) return path;
-      if (got.status !== 412 && got.status !== 409) throw new Error(`${path}: could not keep a copy (${got.status} ${got.code})`);
-      const there = await files.fetch(path);
-      if (there && decode(there.bytes) === text) return path;
-    }
-    throw new Error(`no free name for ${name(1)}`);
+  function done(entry: Entry): void {
+    confirmed.set(entry.path, entry.words);
+    // another load's count says nothing about this one's revisions
+    unsent.confirm(entry.path, entry.by === options.session ? entry.n : 0, entry.words);
+    unsent.drop(entry);
   }
 
   const send: Send = {
     files,
     unsent,
+    aside,
     look: (path, attempt) => (attempt === 0 ? files.read(path) : files.fetch(path)),
-    park: (stem, ext, text) => createNew((n) => `Unsaved/${stem}${n === 1 ? '' : `-${n}`}${ext}`, text),
+    done,
     notify,
     clock,
   };
 
-  function done(entry: Entry): void {
-    confirmed.set(entry.path, entry.words);
-    unsent.confirm(entry.path, entry.n, entry.words);
-  }
-
   async function park(entry: Entry): Promise<void> {
-    const [bookId, , file = entry.path.split('/')[1]] = entry.path.split('/');
-    const name = file.replace(/\.html$/, '');
-    const kept = await send.park(`${bookId}-${name}-${stamp(entry.at)}`, '.html', entry.words);
+    const file = await aside.park(entry.path, entry.at, entry.words);
     unsent.drop(entry);
-    notify({ kind: 'parked', path: entry.path, file: kept });
-  }
-
-  /** Whether the book's list names the chapter: words in a file nobody lists are not seen. */
-  async function listed(path: string): Promise<boolean> {
-    const [bookId, , file] = path.split('/');
-    const got = await files.fetch(`${bookId}/book.json`);
-    if (!got) return false;
-    try {
-      return (JSON.parse(decode(got.bytes)).chapterOrder as unknown[]).includes(file.replace(/\.html$/, ''));
-    } catch (err) {
-      console.error('a book.json that cannot be read lists nothing', bookId, err);
-      return false;
-    }
+    notify({ kind: 'parked', path: entry.path, file });
   }
 
   /** What the server's copy says about sending these words. */
@@ -134,9 +122,23 @@ export function createWrites(options: WriteOptions) {
     const bytes = encode(entry.words);
     unsent.note(entry, blobId(bytes));
     const got = await files.write(entry.path, bytes, base);
-    if (got.ok) done(entry);
-    else if (got.status !== 412) throw new Error(`${entry.path}: the server refused it (${got.status} ${got.code})`);
+    if (!got.ok && got.status !== 412) throw new Refusal(entry.path, got);
     return got.ok;
+  }
+
+  /** True when the words had nowhere to go, and are kept elsewhere. `there`: the file they are for is on the server. */
+  async function setAside(entry: Entry, there: boolean, live: boolean): Promise<boolean> {
+    const fate = await aside.fate(entry, there, live);
+    if (fate) await aside.setAside(entry, fate);
+    return fate !== null;
+  }
+
+  /** A file just made may have come after the last of its book was moved away, where nobody would see it. */
+  async function strayed(entry: Entry, live: boolean): Promise<boolean> {
+    if (!await setAside(entry, false, live)) return false;
+    const got = await files.remove(entry.path, blobId(encode(entry.words)));
+    if (!got.ok) console.error('a file made in a deleted book is left there', entry.path, got.status, got.code);
+    return true;
   }
 
   /**
@@ -144,17 +146,22 @@ export function createWrites(options: WriteOptions) {
    * page has not seen: a value ends the send with it, undefined lets the write go over them.
    */
   async function sendText<T>(entry: Entry, from: number, diverged: (theirs: string) => Promise<T | undefined>): Promise<true | T> {
+    const live = from === HELD;
     for (let attempt = from; attempt <= MAX_TRIES; attempt++) {
       const now = await send.look(entry.path, attempt);
       const verdict = judge(entry, now);
       // what is held decides nothing but a write, which the server checks
       if (attempt === HELD && verdict !== 'clear') continue;
+      if (await setAside(entry, now !== null, live)) { done(entry); return true; }
       if (verdict === 'there') { done(entry); return true; }
       if (verdict === 'moved') {
         const ended = await diverged(decode(now!.bytes));
         if (ended !== undefined) return ended;
       }
-      if (await put(entry, now?.version ?? null)) return true;
+      if (!await put(entry, now?.version ?? null)) continue;
+      if (now === null) await strayed(entry, live);
+      done(entry);
+      return true;
     }
     throw new Error(`${entry.path}: keeps changing on the server`);
   }
@@ -167,9 +174,7 @@ export function createWrites(options: WriteOptions) {
         confirmed.set(entry.path, theirs);
         return { conflict: theirs };
       }
-      const [bookId, , file] = entry.path.split('/');
-      const kept = await send.park(`${bookId}-${file.replace(/\.html$/, '')}-${stamp(clock())}`, '.html', theirs);
-      notify({ kind: 'kept', path: entry.path, file: kept });
+      notify({ kind: 'kept', path: entry.path, file: await aside.park(entry.path, clock(), theirs) });
       return undefined;
     });
   }
@@ -177,38 +182,56 @@ export function createWrites(options: WriteOptions) {
   async function saveAux(entry: Entry): Promise<true | { kept: string }> {
     let kept = '';
     await sendText(entry, HELD, async (theirs) => {
-      const path = await createNew((n) => `${entry.path}.bak${n === 1 ? '' : n}`, theirs);
+      const path = await aside.createNew((n) => `${entry.path}.bak${n === 1 ? '' : n}`, theirs);
       kept = path.slice(path.lastIndexOf('/') + 1);
       return undefined;
     });
     return kept ? { kept } : true;
   }
 
-  /** A waiting file whose book has gone, or whose chapter is no longer listed, has nowhere to go. */
-  async function homeless(entry: Entry): Promise<boolean> {
-    if (entry.kind === 'chapter') return !(await listed(entry.path));
-    return await files.fetch(`${entry.path.split('/')[0]}/book.json`) === null;
-  }
-
   /**
    * The waiting entry, or the newer words the page shows in its place; null to leave it. Only this
-   * page load's own words give way to what it shows: another load's may be nowhere else.
+   * page load's own words give way to what it shows: another load's may be nowhere else, and while
+   * that load is there it sends them itself.
    */
   function current(entry: Entry): Entry | null {
-    if (!unsent.list(entry.path).some((e) => e.by === entry.by && e.n === entry.n)) return null;
+    if (!unsent.list(entry.path).some((e) => e.by === entry.by && e.n === entry.n) || unsent.leftTo(entry)) return null;
     const shown = options.page?.(entry);
     if (shown?.busy) return null;
     if (entry.by !== options.session || shown?.words === undefined || shown.words === entry.words) return entry;
     return unsent.add({ kind: entry.kind, path: entry.path, words: shown.words, base: entry.words }).entry;
   }
 
-  async function resendOne(waiting: Entry): Promise<void> {
-    const entry = current(waiting);
-    if (!entry) return;
-    if (entry.kind === 'json') { await sendJson(send, entry, null); return; }
-    if (await homeless(entry)) await park(entry);
+  /** Sends unless the server has refused these very words, and remembers a refusal. */
+  async function unlessRefused<T>(entry: Entry, act: (entry: Entry) => Promise<T>): Promise<T> {
+    const key = `${entry.path}#${entry.by}`;
+    const was = refused.get(key);
+    if (was?.words === entry.words) throw was.err;
+    try {
+      const sent = await act(entry);
+      refused.delete(key);
+      return sent;
+    } catch (err) {
+      if (err instanceof Refusal) refused.set(key, { words: entry.words, err });
+      throw err;
+    }
+  }
+
+  async function sendWaiting(entry: Entry): Promise<void> {
+    if (entry.adrift) {
+      const now = await files.fetch(entry.path);
+      if (now && decode(now.bytes) === entry.words) done(entry); else await park(entry);
+    } else if (entry.kind === 'json') await sendJson(send, entry, null);
     else await sendText(entry, SERVER, async () => { await park(entry); return true as const; });
   }
+
+  async function resendOne(waiting: Entry): Promise<void> {
+    const entry = current(waiting);
+    if (entry) await unlessRefused(entry, sendWaiting);
+  }
+
+  /** Whether one file's failure is every file's: it said so itself, or the server gives no answer at all. */
+  const away = async (err: unknown): Promise<boolean> => err instanceof SyncOffline && (err.whole || !await files.answers());
 
   /** `only`: a file, or with a closing slash every file of a book. */
   async function resend(only?: string): Promise<void> {
@@ -217,8 +240,11 @@ export function createWrites(options: WriteOptions) {
       try {
         await lock(entry.path, () => resendOne(entry));
       } catch (err) {
-        if (err instanceof SyncOffline) { console.debug('not sent: the server does not answer', entry.path, err); break; }
-        console.error('waiting words were not sent', entry.path, err);
+        if (await away(err)) { console.debug('not sent: the server does not answer', entry.path, err); break; }
+        // tried again every few seconds: once is enough to say why
+        const why = `${entry.path} ${(err as Error).message}`;
+        console[logged.has(why) ? 'debug' : 'error']('waiting words were not sent', entry.path, err);
+        logged.add(why);
       }
     }
     changed();
@@ -230,14 +256,17 @@ export function createWrites(options: WriteOptions) {
     known.set(words.path, words.words);
     changed();
     // read again at its turn: the save before it may have sent what this one must know as its own
-    return lock(entry.path, () => act(unsent.refreshed(entry))).finally(changed);
+    return lock(entry.path, () => unlessRefused(unsent.refreshed(entry), act)).finally(changed);
   }
 
-  async function discard(path: string, stem: string, seen: string[]): Promise<true> {
+  async function discard(path: string, seen: string[]): Promise<true> {
     const unseen = (words: string) => hasWords(words) && !seen.includes(words);
     const keep = async (kind: Notice['kind'], words: string, at: number) => {
-      notify({ kind, path, file: await send.park(`${stem}-${stamp(at)}`, '.html', words) });
+      notify({ kind, path, file: await aside.park(path, at, words) });
     };
+    // made again by an undo, it starts from nothing
+    known.delete(path);
+    confirmed.delete(path);
     for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
       const now = await files.fetch(path);
       const theirs = now && decode(now.bytes);
@@ -252,6 +281,13 @@ export function createWrites(options: WriteOptions) {
       if (got.status !== 412) throw new Error(`${path}: the server refused the delete (${got.status} ${got.code})`);
     }
     throw new Error(`${path}: keeps changing on the server`);
+  }
+
+  /** Keeps what a chapter shows in the browser without sending it; the entry it is under. */
+  function hold(path: string, html: string): Entry {
+    const mine = unsent.list(path).filter((entry) => entry.by === options.session).at(-1);
+    if (mine?.words === html) return mine;
+    return unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null }).entry;
   }
 
   return {
@@ -274,21 +310,35 @@ export function createWrites(options: WriteOptions) {
      */
     keep(bookId: string, chId: string, html: string): Kept {
       const path = chapterPath(bookId, chId);
-      const mine = unsent.list(path).filter((entry) => entry.by === options.session).at(-1);
-      if (!mine && confirmed.get(path) === html) return { saved: true };
-      let entry = mine;
-      if (entry?.words !== html) {
-        entry = unsent.add({ kind: 'chapter', path, words: html, base: mine?.words ?? known.get(path) ?? null }).entry;
-        changed();
-      }
+      if (confirmed.get(path) === html && !unsent.list(path).some((entry) => entry.by === options.session)) return { saved: true };
+      const entry = hold(path, html);
+      changed();
       if (!unsent.stored(entry)) return { lost: true };
       return files.online && options.page?.(entry)?.sending === html ? { saved: true } : { file: here() };
     },
+    /** What a chapter shows while the writer types on: kept here, and sent only by a save or a later load. */
+    snapshot(bookId: string, chId: string, html: string): void {
+      const path = chapterPath(bookId, chId);
+      if (confirmed.get(path) !== html) hold(path, html);
+    },
+    /** The chapter shows its saved words again, with no save to come: what was kept since goes. */
+    unsnap(bookId: string, chId: string, html: string): void {
+      const path = chapterPath(bookId, chId);
+      if (confirmed.get(path) !== html) return;
+      // one that was sent may be on the server, so it is for `resend` to put right
+      for (const entry of unsent.list(path)) if (entry.by === options.session && !entry.sent.length) unsent.drop(entry);
+    },
     discardChapter(bookId: string, chId: string, seen: string[]): Promise<true> {
       const path = chapterPath(bookId, chId);
-      return lock(path, () => discard(path, `${bookId}-${chId}`, seen)).finally(changed);
+      return lock(path, () => discard(path, seen)).finally(changed);
     },
     resend,
+    titled: aside.titled,
+    /** Waiting words the server will not take. */
+    refusals: (): Refused[] => unsent.list().flatMap(({ kind, path, by }) => {
+      const err = refused.get(`${path}#${by}`)?.err;
+      return err ? [{ kind, path, name: aside.title(path), status: err.status, code: err.code }] : [];
+    }),
     /** Whether the words waiting for a file are safe in this browser, not only in this page. */
     holds(path: string): boolean {
       const entry = unsent.list(path).at(-1);

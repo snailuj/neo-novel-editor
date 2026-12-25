@@ -5,6 +5,18 @@ import { createRemote, SyncOffline, type PutResult, type Refused, type RemoveRes
 
 export { SyncOffline };
 
+/** The server will not take a write as it is, however often it is sent. */
+export class Refusal extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(path: string, { status, code }: { status: number; code: string }) {
+    super(`${path}: the server refused it (${status} ${code})`);
+    this.name = 'Refusal';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export interface FileData { bytes: Uint8Array; version: string }
 export type MoveResult = { ok: true; version: string; seq: number } | Refused;
 
@@ -112,7 +124,7 @@ export function createServerFiles(options: FilesOptions): ServerFiles {
   /** The request says for itself, through `tracked`, whether the server is there. */
   async function answers(): Promise<boolean> {
     try {
-      await remote.state();
+      await remoteWith(Math.min(timeoutMs, 10_000)).state();
       return true;
     } catch (err) {
       console.debug('the server does not answer', err);

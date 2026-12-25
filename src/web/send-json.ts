@@ -5,7 +5,8 @@ import { StoreError, type Json } from '../store/types.ts';
 import { blobId } from '../store/sync/blob.ts';
 import { mergeBook } from '../store/sync/lists.ts';
 import { mergeJson } from '../store/sync/merge-json.ts';
-import { decode, encode, stamp } from './text.ts';
+import { Refusal } from './files.ts';
+import { decode, encode } from './text.ts';
 import type { Entry } from './unsent.ts';
 import { HELD, MAX_TRIES, SERVER, type Send } from './writes.ts';
 
@@ -16,7 +17,6 @@ export interface Live { seen?: string[] }
 /** How NEO looks belongs to each device (app/core.js DEVICE_LOOK), so two devices differing there is no clash. */
 export const DEVICE_LOOK = ['pageTheme', 'uiBright', 'uiBrightAside', 'uiZoom', 'editorFontSize', 'typewriter', 'nbspMarks', 'focus', 'posMode', 'outlineView', 'vimKeys', 'pagedView', 'twoPageView', 'pageWidth'];
 
-const stem = (path: string) => path.replace(/\.json$/, '').replaceAll('/', '-');
 /** The chapters in the server's book.json that the page has never heard of. */
 function unheardOf(disk: Json, seen: string[] | undefined): string[] {
   const order = (disk as { chapterOrder?: unknown } | null)?.chapterOrder;
@@ -34,21 +34,24 @@ function parse(bytes: Uint8Array): { disk: Json } | { error: unknown } {
 }
 
 async function park(send: Send, entry: Entry): Promise<JsonSent> {
-  const file = await send.park(`${stem(entry.path)}-${stamp(entry.at)}`, '.json', JSON.stringify(JSON.parse(entry.words), null, 2));
+  const file = await send.aside.park(entry.path, entry.at, JSON.stringify(JSON.parse(entry.words), null, 2));
   send.unsent.drop(entry);
   send.notify({ kind: 'parked', path: entry.path, file });
   return { done: 'parked' };
 }
 
-/** A file beside a book that was there, in a book that no longer is. */
-async function bookGone(send: Send, entry: Entry): Promise<boolean> {
-  if (entry.path === 'library.json' || entry.base === null) return false;
-  return await send.files.fetch(`${entry.path.split('/')[0]}/book.json`) === null;
+function done(send: Send, entry: Entry): JsonSent {
+  send.done(entry);
+  return { done: 'saved' };
 }
 
-function done(send: Send, entry: Entry): JsonSent {
-  send.unsent.confirm(entry.path, entry.n, entry.words);
-  return { done: 'saved' };
+/** No list of a deleted book is made again; what only this one held is kept. A book list that comes from nothing is a new book's. */
+async function ofGoneBook(send: Send, entry: Entry, there: boolean): Promise<boolean> {
+  if (!there && entry.base === null && entry.path.endsWith('/book.json')) return false;
+  if (!await send.aside.bookGone(entry.path, there)) return false;
+  await send.aside.setAside(entry, 'book');
+  send.done(entry);
+  return true;
 }
 
 const same = (a: Json, b: Json) => JSON.stringify(a) === JSON.stringify(b);
@@ -60,7 +63,7 @@ async function put(send: Send, entry: Entry, value: Json, ours: Json, base: stri
   if (same(value, ours)) send.unsent.note(entry, blobId(bytes));
   const got = await send.files.write(entry.path, bytes, base);
   if (got.ok) return done(send, entry);
-  if (got.status !== 412) throw new Error(`${entry.path}: the server refused it (${got.status} ${got.code})`);
+  if (got.status !== 412) throw new Refusal(entry.path, got);
   return null;
 }
 
@@ -74,7 +77,8 @@ function unreadable(send: Send, entry: Entry, live: Live | null, cause: unknown)
 async function step(send: Send, entry: Entry, live: Live | null, attempt: number): Promise<JsonSent | null> {
   const ours = JSON.parse(entry.words) as Json;
   const now = await send.look(entry.path, attempt);
-  if (!now) return !live && await bookGone(send, entry) ? park(send, entry) : put(send, entry, ours, ours, null);
+  if (await ofGoneBook(send, entry, now !== null)) return { done: 'parked' };
+  if (!now) return put(send, entry, ours, ours, null);
   const read = parse(now.bytes);
   if ('error' in read) return unreadable(send, entry, live, read.error);
   const unseen = live ? unheardOf(read.disk, live.seen) : [];
@@ -85,7 +89,7 @@ async function step(send: Send, entry: Entry, live: Live | null, attempt: number
   if (unseen.length) return { done: 'unseen', unseen };
   if (nothing) return done(send, entry);
   if (merged.conflicts.length) {
-    const file = await send.park(`${stem(entry.path)}-${stamp(send.clock())}`, '.json', decode(now.bytes));
+    const file = await send.aside.park(entry.path, send.clock(), decode(now.bytes));
     send.notify({ kind: 'kept', path: entry.path, file });
   }
   return put(send, entry, merged.value, ours, now.version);

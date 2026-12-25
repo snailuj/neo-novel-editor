@@ -25,8 +25,8 @@ export interface TestServer {
 }
 
 /** `apart` runs the server in a process of its own, so a test of many requests has a second core. */
-export async function testServer(t: Cleanup, { apart = false } = {}): Promise<TestServer> {
-  const client = apart ? await otherProcess(t) : (await startServer(t, tempHoard(t))).client;
+export async function testServer(t: Cleanup, { apart = false, bodyLimit = undefined as number | undefined } = {}): Promise<TestServer> {
+  const client = apart ? await otherProcess(t) : (await startServer(t, tempHoard(t), { bodyLimit })).client;
   const version = async (p: string) => {
     const got = await client.get(p);
     return got.status === 200 ? String(got.headers.etag).replace(/"/g, '') : null;
@@ -150,10 +150,10 @@ export function memoryStorage(): MemoryStorage {
 }
 
 /** One load of the page: its own index and cache, over the storage a browser keeps between loads. */
-export function load(server: TestServer, { storage = memoryStorage(), network = net(), session = 'one', page }: { storage?: MemoryStorage; network?: Net; session?: string; page?: PageState } = {}) {
+export function load(server: TestServer, { storage = memoryStorage(), network = net(), session = 'one', page, clock }: { storage?: MemoryStorage; network?: Net; session?: string; page?: PageState; clock?: () => number } = {}) {
   const files = createServerFiles({ url: server.url, device: `browser-${session}`, fetch: network.fetch });
-  const unsent = createUnsent(storage, { session });
+  const unsent = createUnsent(storage, { session, clock });
   const notices: Notice[] = [];
-  const writes = createWrites({ files, unsent, session, notify: (notice) => notices.push(notice), page });
+  const writes = createWrites({ files, unsent, session, notify: (notice) => notices.push(notice), page, clock });
   return { files, unsent, writes, notices, net: network, storage };
 }
