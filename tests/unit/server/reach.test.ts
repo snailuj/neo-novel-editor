@@ -659,13 +659,17 @@ async function swapping(t: Parameters<typeof tempHoard>[0], options: (swap: (p: 
   return { tree, h, outside, version: tree.version('lore/Tide.html')! };
 }
 
-test('a file that a link takes the place of while it is read is refused, not told, nor said to be gone or changed', async (t) => {
-  let armed = false;
-  const { tree } = await swapping(t, (swap) => ({ readFile: async (file) => { if (armed) { armed = false; swap('lore/Tide.html'); } return readFile(file); } }));
-  assert.equal((await tree.read('lore/Tide.html')).bytes.toString(), OPEN);
-  armed = true;
-  await refused(tree.read('lore/Tide.html'), 'not_served', 403);
-});
+for (const [holding, words] of [['other words', TRUTH], ['the very same words', OPEN]] as const) {
+  test(`a file whose place a link to ${holding} takes while it is read is refused as not served, not told, nor said to be gone or changed`, async (t) => {
+    let armed = false;
+    const { tree, outside } = await swapping(t, (swap) => ({ readFile: async (file) => { if (armed) { armed = false; swap('lore/Tide.html'); } return readFile(file); } }));
+    write(outside, 'Tide.html', words);
+    assert.equal((await tree.read('lore/Tide.html')).bytes.toString(), OPEN);
+    armed = true;
+    await refused(tree.read('lore/Tide.html'), 'not_served', 403);
+    assert.equal(armed, false);
+  });
+}
 
 test('a link that goes round in a circle is refused before it is looked at', async (t) => {
   const { tree, h } = await swapping(t, () => ({}));
