@@ -234,6 +234,33 @@ test('a word being composed in a cell is left alone, also while the file changes
   });
 });
 
+for (const [side, key, holds] of [
+  ['before', 'End', (word) => [`05:10${word}`, `at 05:10${word}`]],
+  ['behind', 'Home', (word) => [`${word}05:10`, `${word}05:10 or so`]],
+]) {
+  test(`a word being composed goes in once, also while the file changes words ${side} it in the same cell`, async () => {
+    await withNote(NOTE, async ({ page, file, elsewhere }) => {
+      await cell(page, 1, 1).click();
+      await page.keyboard.press(key);
+      const ime = await page.context().newCDPSession(page);
+      const compose = (text) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      const ours = (word) => BELL.replace('05:10', holds(word)[0]);
+      const both = (word) => BELL.replace('05:10', holds(word)[1]);
+      for (const text of ['a', 'ab', 'abc']) await compose(text);
+      await expect.poll(file).toBe(ours('abc'));
+      // what another hand wrote comes in with the next save
+      await elsewhere(both('abc'));
+      await compose('abcd');
+      await expect(cell(page, 1, 1)).toHaveText(holds('abcd')[1]);
+      expect((await where(page))[2]).toMatch(/abcd$/);
+      await compose('abcde');
+      await ime.send('Input.insertText', { text: 'abcde' });
+      await page.keyboard.type('.');
+      await expect.poll(file).toBe(both('abcde.'));
+    });
+  });
+}
+
 test('in a table the librarian fills in, a value is typed over and a page name is not', async () => {
   await withNote(HUB, async ({ page, file }) => {
     const says = page.locator('.hne-table-say');

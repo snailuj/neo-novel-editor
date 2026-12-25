@@ -324,7 +324,10 @@ class Keeper implements PluginValue {
     const { anchor, head } = view.state.selection.main;
     const renamed = view.contentDOM.getAttribute("aria-label") !== nameOf(place.grid, place.cell);
     if (!change && !renamed && anchor === selection.anchor && head === selection.head) return;
-    view.dispatch({ ...(change && { changes: change }), selection, annotations: [fromNote.of(true), trusted.of(true)] });
+    const moved = change ? view.state.selection.map(view.state.changes(change)).main : view.state.selection.main;
+    // a selection set in so many words ends a composition, so one that lands there by itself is left to
+    const lands = moved.anchor === selection.anchor && moved.head === selection.head;
+    view.dispatch({ ...(change && { changes: change }), ...(!lands && { selection }), annotations: [fromNote.of(true), trusted.of(true)] });
   }
 
   private readonly key = (event: KeyboardEvent): void => {
