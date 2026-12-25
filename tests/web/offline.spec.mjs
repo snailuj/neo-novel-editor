@@ -150,7 +150,11 @@ test('a new build takes over once the page is closed, never mixed with the old, 
   page = await open();
   expect(await build(page)).toEqual(['Quick note', '']);
   expect(await lookedForNew(page)).toBe(true);
-  expect(await build(page)).toEqual(['Quick note', '']);
+  // for as long as the old page is open, the new worker waits and the old cache stays
+  await page.waitForTimeout(1000); // time enough for a worker that did not wait to take over
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting?.state)).toBe('installed');
+  expect((await stored(page)).map(([name]) => name)).toContain(before);
+  expect((await stored(page)).length).toBe(2);
   await page.close();
 
   page = await open();
