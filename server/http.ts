@@ -114,6 +114,12 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
   }
   if (pathname.startsWith('/v1/ops/')) {
     if (!ops) throw new ApiError('tool_unavailable', 503, 'the librarian ops are not configured');
+    if (pathname.startsWith('/v1/ops/jobs/')) {
+      if (method !== 'GET') throw methodNotAllowed();
+      let id = pathname.slice('/v1/ops/jobs/'.length);
+      try { id = decodeURIComponent(id); } catch { /* an undecodable id matches no job */ }
+      return { status: 200, json: ops.job(id) };
+    }
     if (method !== 'POST') throw methodNotAllowed();
     const body = await readBody(req, limit);
     let payload: unknown = null;
@@ -128,7 +134,8 @@ async function route(tree: Tree, { hoard, ops, gate }: Pick<HttpOptions, 'hoard'
     if (key !== undefined && (typeof key !== 'string' || !KEY_PATTERN.test(key))) {
       throw new ApiError('bad_header', 400, 'Idempotency-Key must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and dash');
     }
-    return { status: 200, json: await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req), key) };
+    const reply = await ops.run(decodeURIComponent(pathname.slice('/v1/ops/'.length)), payload, deviceOf(req), key);
+    return { status: 'job' in reply ? 202 : 200, json: reply };
   }
   if (pathname.startsWith('/v1/hoard/')) {
     if (!hoard) throw new ApiError('tool_unavailable', 503, 'hoard tools are not configured');

@@ -51,18 +51,18 @@ test('an attachment is found from the vault root, then the page\'s folder, then 
   assert.equal(finder.find('../../outside.png', page), null);
 });
 
-test('copying keeps the bytes, reuses the same bytes, and numbers a different file under a taken name', (t) => {
+test('copying keeps the bytes, reuses the same bytes, and numbers a different file under a taken name', async (t) => {
   const library = tempDir(t, 'hoard-lib-');
   const vault = tempDir(t, 'hoard-att-');
   const a = put(path.join(vault, 'a', 'Map.png'), Buffer.from([0, 1, 2, 255]));
   const b = put(path.join(vault, 'b', 'Map.png'), 'another map');
-  const first = copyAttachment(library, 'wiki', a);
+  const first = await copyAttachment(library, 'wiki', a);
   assert.deepEqual(first, { dest: 'wiki/attachments/Map.png', sha256: sha(Buffer.from([0, 1, 2, 255])), copied: true });
   assert.deepEqual(readFileSync(path.join(library, 'wiki', 'attachments', 'Map.png')), Buffer.from([0, 1, 2, 255]));
-  assert.deepEqual(copyAttachment(library, 'wiki', a), { ...first, copied: false });
-  const second = copyAttachment(library, 'wiki', b);
+  assert.deepEqual(await copyAttachment(library, 'wiki', a), { ...first, copied: false });
+  const second = await copyAttachment(library, 'wiki', b);
   assert.deepEqual(second, { dest: 'wiki/attachments/Map (2).png', sha256: sha('another map'), copied: true });
-  assert.throws(() => copyAttachment(library, '../x', a), /one name/);
+  await assert.rejects(copyAttachment(library, '../x', a), /one name/);
 });
 
 // Rule: a page's own vault is searched first; only then each further folder named for

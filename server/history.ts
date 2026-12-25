@@ -9,11 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blameChapter, blamePage, textconvCommand, type BlameLine } from './history/blame.ts';
 import { Checkpoints, systemClock, type Clock } from './history/checkpoints.ts';
-import { commitAll, type Identity, type Reason, type Who } from './history/commit.ts';
+import { commitAll, whoFor, type Identity, type Reason, type Who } from './history/commit.ts';
 import { Gate } from './history/gate.ts';
 import type { Paired } from './history/layer.ts';
 import { attributeLines } from './history/start.ts';
-import type { LibraryRepo } from './history/pathspec.ts';
+import { blobPath, libraryNames, literalSpec, type LibraryRepo } from './history/pathspec.ts';
 import { createGit, GitError, type Git } from './history/runner.ts';
 import { currentDevice, recordingWrites } from './device.ts';
 import { createRepoGit, topLevel } from './git.ts';
@@ -50,8 +50,11 @@ export interface History {
   readonly author: Identity | null;
   /** The tree accepted a change from `device`: restarts the idle timer. */
   wrote(device: string | undefined): void;
-  /** One commit of the library now, or null when nothing changed. Call it only inside `exclusive`. */
-  commit(reason: Reason): Promise<string | null>;
+  /**
+   * One commit of the library now, or null when nothing changed. Call it only inside
+   * `exclusive`. With `edit`, only its paths, as `edit.who`, naming `edit.device`.
+   */
+  commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null>;
   /** Commits whatever the library holds uncommitted, as `recovered`. Call once the tree is open. */
   start(): Promise<void>;
   /** The newest commit the server knows of: its own, or HEAD after a pull. */
@@ -75,6 +78,12 @@ export interface History {
    * wrote committed, and `wrote` returning false means no second commit.
    */
   around<T>(paths: readonly string[], apply: () => Promise<T>, as?: Who, wrote?: (result: T) => boolean): Promise<Paired<T>>;
+  /**
+   * Keeps the paths of `writes` (library-relative, as recordingWrites fills it) out of every
+   * commit without an edit until the returned release is called: for a job like an import,
+   * which learns its paths as it writes them and commits them itself.
+   */
+  keepOut(writes: ReadonlyMap<string, unknown>): () => void;
   /** HEAD of the clone, or null before the first commit. */
   head(): Promise<string | null>;
   /** Who wrote each line of a chapter or a page, as the plugin's blame. */
@@ -83,6 +92,13 @@ export interface History {
   held(paths: readonly string[]): string[];
   /** Gives held paths back to the writer's commits. */
   release(paths: readonly string[]): void;
+  /** A library file (relative to the library) as `commit` holds it; null when it lacks it. */
+  show(commit: string, rel: string): Promise<string | null>;
+  /**
+   * The library files under `under` that commits after `from`, up to `to`, changed, each
+   * with whether any of those commits was not the librarian's. Oldest first, as GitLayer.changed.
+   */
+  changed(from: string, to: string, under: string): Promise<{ rel: string; byAuthor: boolean }[]>;
 }
 
 const TEXTCONV = fileURLToPath(new URL('../tools/git/neo-textconv.js', import.meta.url));
@@ -189,6 +205,8 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   /** Library paths of the edits running now, with how many hold each: kept out of every other commit. */
   const editing = new Map<string, number>();
+  /** The write records of jobs that commit their own files (keepOut): kept out of every other commit too. */
+  const keptOut = new Set<ReadonlyMap<string, unknown>>();
   async function commit(reason: Reason, edit?: { who: Who; paths: readonly string[]; device: string }): Promise<string | null> {
     const start = performance.now();
     if (await rebaseInProgress(git, repo.top)) throw new RebaseInProgress();
@@ -198,9 +216,9 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     try {
       const names = devices.size ? [...devices].sort() : ['server'];
       const made = await commitAll(git, repo, {
-        who: edit?.who ?? 'author', reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
+        who: edit?.who ?? whoFor(reason), reason, librarian: options.librarian, author: options.author, gate, log: gitLog,
         paths: edit?.paths,
-        exclude: edit ? undefined : [...editing.keys()],
+        exclude: edit ? undefined : [...new Set([...editing.keys(), ...[...keptOut].flatMap((w) => [...w.keys()])])],
         trailers: names.map((d) => `Neo-Device: ${d}`),
       });
       lastFailure = '';
@@ -298,6 +316,14 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
 
   return {
     repo, git, author: options.author, pullMarker, gate, around,
+    keepOut(writes) {
+      keptOut.add(writes);
+      return () => {
+        if (!keptOut.delete(writes)) return;
+        // A device write held out while the job ran is the author's: let the idle commit take it.
+        if (pending.size) checkpoints.wrote();
+      };
+    },
     async head() { return heads.head(); },
     async blame(target) {
       const start = performance.now();
@@ -309,6 +335,31 @@ export async function openHistory(options: HistoryOptions): Promise<History> {
     },
     held: (paths) => { const held = new Set(gate.held()); return paths.filter((p) => held.has(p)); },
     release: (paths) => gate.release(paths),
+    async show(commit, rel) {
+      try {
+        return (await git.run(repo.library, ['cat-file', 'blob', `${commit}:${blobPath(repo, rel)}`])).stdout;
+      } catch (err) {
+        if (err instanceof GitError && err.kind === 'exit') return null;
+        throw err;
+      }
+    },
+    async changed(from, to, under) {
+      const { stdout } = await git.run(repo.library, ['-c', 'core.quotepath=off', 'log', '--reverse', '--format=@@%ae', '--name-only', `${from}..${to}`, '--', literalSpec(repo, under)]);
+      // Names are the top's; they are mapped one commit at a time so the author flag stays with its files.
+      const files = new Map<string, boolean>();
+      let byAuthor = false;
+      let names: string[] = [];
+      const flush = () => {
+        for (const rel of libraryNames(repo, names, gitLog)) files.set(rel, (files.get(rel) ?? false) || byAuthor);
+        names = [];
+      };
+      for (const line of stdout.split('\n')) {
+        if (line.startsWith('@@')) { flush(); byAuthor = line.slice(2).trim() !== options.librarian.email; continue; }
+        if (line.trim()) names.push(line);
+      }
+      flush();
+      return [...files].map(([rel, author]) => ({ rel, byAuthor: author }));
+    },
     wrote(device) {
       pending.add(deviceName(device));
       checkpoints.wrote();
