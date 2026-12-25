@@ -589,7 +589,7 @@ test('a new book whose last chapter the other window sent to Darlings before thi
   await clock(a, { online: false });
   // the first save tried offline goes again as it was, and the rest wait behind it: not the book's list, whose chapters are not in it yet
   await a.page.evaluate(() => { library.penNames = ['Synthetic pen']; return neo.writeLibrary(library); });
-  await expect.poll(() => readFile(path.join(a.library, '.neo-sync/sync.log'), 'utf8')).toContain('PUT /v1/files/library.json: no network');
+  await expect.poll(() => readFile(path.join(a.library, '.neo-sync/sync.log'), 'utf8')).toContain('GET /v1/state: no network');
   const id = await a.page.evaluate(async (chapters) => {
     const meta = await neo.createBook({ title: 'Synthetic book', author: 'Test author' });
     for (const [c, html] of Object.entries(chapters)) await neo.writeChapter(meta.id, c, html);
