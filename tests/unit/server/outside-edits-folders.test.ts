@@ -25,6 +25,36 @@ async function served(t: T, h: Hoard, disk: Disk = noLinks(h.repo)) {
   return { tree, lines, since: () => tree.changes(seq, 500).changes.map((c) => [c.path, c.version === null ? 'gone' : 'held']) };
 }
 
+test('a page changed by hand in a listed place is on the feed, in the history and at the remote after a cycle; one in an unlisted place is in none and stays as it is', async (t) => {
+  const h = { ...syncHoard(t), library: '' };
+  pushFrom(h.other, { ...UNSERVED, 'INDEX.html': '<p>index</p>', 'inbox/a.html': '<p>a</p>', 'lore/b.html': '<p>b</p>' }, 'a vault');
+  git(h.repo, 'pull', '-q', 'origin', 'main');
+  const l = await openWithHistory(t, h, { folders: listFolders(LIST), syncSeconds: 300 });
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  const { seq } = await l.tree.state();
+  const unlisted = { '_meta/hand.html': 'by hand', '_meta/.neo-tmp-x': 'half', '.neo-tmp-top': 'half', 'stray.txt': 'by hand' };
+  for (const [rel, text] of Object.entries({ ...unlisted, 'INDEX.html': '<p>by hand</p>', 'lore/new.html': '<p>new</p>' })) write(h.repo, rel, text);
+  rmSync(path.join(h.repo, 'inbox/a.html'));
+  const from = l.lines.length;
+
+  assert.deepEqual(await l.tree.differing(), ['INDEX.html', 'lore/new.html', 'inbox/a.html'], 'the look itself passes over the rest');
+  const synced = await l.sync.runOnce();
+  assert.equal(synced.state, 'ok', synced.message);
+  const hand = ['INDEX.html', 'inbox/a.html', 'lore/new.html'];
+  assert.deepEqual(l.tree.changes(seq, 500).changes.map((c) => c.path).sort(), hand);
+  assert.deepEqual(commits(h.remote)[0].files, hand);
+  assert.equal((await l.tree.read('INDEX.html')).bytes.toString(), '<p>by hand</p>');
+  for (const [rel, text] of Object.entries(unlisted)) assert.equal(read(h, rel), text, rel);
+  assert.deepEqual(l.lines.slice(from).filter((line) => /_meta|stray|neo-tmp-(x|top)/.test(JSON.stringify(line))), []);
+
+  // a tracked one stops the pull until its owner has dealt with it, and is still not touched
+  write(h.repo, '_meta/tool.py', 'by hand');
+  write(h.repo, 'lore/new.html', '<p>again</p>');
+  assert.equal((await l.sync.runOnce()).state, 'error');
+  assert.equal(read(h, '_meta/tool.py'), 'by hand');
+  assert.deepEqual([commits(h.repo)[0].files, (await l.tree.read('lore/new.html')).bytes.toString()], [['lore/new.html'], '<p>again</p>'], 'the listed one is served and committed all the same');
+});
+
 test('on a disk that folds case, a listed name never leads to an unlisted folder spelt otherwise: nothing in it is raised, and no page is made over or into it', async (t) => {
   const h = vault(t);
   rmSync(path.join(h.repo, 'lore'), { recursive: true });
