@@ -173,14 +173,14 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   // outside every commit but a librarian edit's, so the writer is never credited with them.
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
-  const excludes = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
-  const only = await commitSpecs(git, repo, excludes, options.paths, options.log);
+  const out = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
+  const { excludes, ...only } = await commitSpecs(git, repo, out, options.paths, options.log);
   if (!only.all.length) return null;
-  const scope = ['--', ...only.all, ...excludes];
-  for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...specs, ...excludes]);
+  const scope = [...excludes, ...only.all];
+  for (const [flag, specs] of only.add) await git.run(library, ['add', flag, '--', ...excludes, ...specs]);
   const taken = whole ? [] : scope;
   // both names of a rename, since a place left out may be either
-  const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', ...taken]);
+  const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...taken]);
   const staged = libraryNames(repo, stdout.split('\0').filter(Boolean), options.log);
   const gone = whole ? [] : replaced(repo, staged, options.log);
   const names = staged.filter((rel) => !gone.some((place) => rel === place || rel.startsWith(`${place}/`)));
@@ -198,9 +198,8 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
     'commit', '-q', '--no-verify',
     '-m', SUBJECTS[options.reason],
     '-m', [`Neo-Checkpoint: ${options.reason}`, ...(options.trailers ?? [])].join('\n'),
-    ...taken,
     // with the first alone, git 2.43's commit still took what lies below a place where file and folder had changed
-    ...gone.flatMap((place) => [excludeSpec(repo, place), excludeSpec(repo, `${place}/`)]),
+    '--', ...gone.flatMap((place) => [excludeSpec(repo, place), excludeSpec(repo, `${place}/`)]), ...taken,
   ], { env: identityEnv(options.who, options) });
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };

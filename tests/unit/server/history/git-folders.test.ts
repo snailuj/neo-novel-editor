@@ -208,6 +208,33 @@ test('a listed name that is a link is left out of commits, the rest goes in, and
   run('checkout', '-q', '--', 'lore');
 });
 
+test('a new file is committed when its folder is all there is to add, whatever is left out elsewhere in the clone', async (t) => {
+  const { top, save, taken } = listed(t);
+  // a book kept out by name, and a held page: each no longer than the folder's own name
+  write(top, 'book-1/book.json', '{}');
+  execFileSync('git', ['init', '-q', path.join(top, 'book-1')]);
+  write(top, 'lore/x', 'held');
+  write(top, 'writing/new.html', 'n');
+  write(top, 'writing/new.tmp', 'n');
+  const gate = { held: () => ['lore/x'], judge: () => {} };
+  assert.equal((await save({ gate }))?.files, 1);
+  assert.deepEqual(taken(), ['A writing/new.html']);
+});
+
+test('a repository inside a listed folder, or that is one, is left out of commits, and the rest goes in', async (t) => {
+  const { top, save, taken } = listed(t);
+  write(top, 'inbox/a.html', 'a');
+  write(top, 'inbox/own/x.html', 'x');
+  write(top, 'lore/x.html', 'x');
+  for (const rel of ['inbox/own', 'lore']) execFileSync('git', ['init', '-q', path.join(top, rel)]);
+  const logged: unknown[] = [];
+  const log = (_level: string, message: string, data?: unknown) => { if (message.includes('left_out')) logged.push((data as { names: string[] }).names); };
+  assert.equal((await save({ log }))?.files, 1);
+  assert.deepEqual(taken(), ['A inbox/a.html']);
+  assert.equal(await save({ log }), null);
+  assert.deepEqual(logged, [['inbox/own/', 'lore/']]);
+});
+
 test('a listed file that is a link is left out of commits too', { skip: process.platform === 'win32' }, async (t) => {
   const { top, save, taken } = listed(t);
   seedVault(top);
