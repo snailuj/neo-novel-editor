@@ -1,0 +1,8 @@
+# Seeds that failed in the batch 430001 to 430200 of 25 December 2026
+#
+# They need no --without: every kind of step is in them. recorded.txt has the older ones, and how to replay them.
+430035
+430131
+430173
+430182
+430200
