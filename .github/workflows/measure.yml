@@ -1,0 +1,31 @@
+# Temporary: runs chosen tests on GitHub's Windows machine. Not for merging.
+name: Measure
+
+on:
+  push:
+    branches: [claude/project-thread-xp5kly]
+
+permissions:
+  contents: read
+
+jobs:
+  server64:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          git config --global core.autocrlf false
+          mkdir -p /d/neo-temp
+          echo 'TEMP=D:\neo-temp' >> "$GITHUB_ENV"
+          echo 'TMP=D:\neo-temp' >> "$GITHUB_ENV"
+          git --version
+      - uses: actions/checkout@v4
+        with:
+          ref: 78ab301a224ee0e35307d4d3551ba9637d78f9aa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run gen
+      - run: node --test --test-timeout=300000 --test-force-exit --test-reporter=spec "tests/unit/server/**/*.test.ts"
