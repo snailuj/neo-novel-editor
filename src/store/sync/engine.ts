@@ -168,10 +168,16 @@ export interface Sync {
    * Answers the paths still held, to call again with: those with no entry in `server` (it could
    * not be fetched; a refused op's bytes are kept aside all the same) and those that could not be
    * read or written here. `ahead`: what was sent before the op; its words have been dealt with.
+   * `goesUp`: told of a path whose newer edit stands over a refused op, while its file cannot be sent yet: the op's words are in it.
    */
-  release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null, ahead?: Ahead[]): Promise<Touched[]>;
+  release(touched: Touched[], server: Map<string, Fetched | null>, refused: string | null, ahead?: Ahead[], goesUp?: (path: string) => void): Promise<Touched[]>;
   /** Work for each tick after the files are sent and before the pull: the ops queue's send. */
   setAfterPush(fn: ((r: Remote) => Promise<void>) | null): void;
+  /**
+   * Runs before each send of a file's bytes, with its path; a SyncOffline from it leaves the file for a later send.
+   * `takes`: would the server, whose copy has this version (null: none), take the file?
+   */
+  setBeforePut(fn: ((r: Remote, path: string, takes: (version: string | null) => boolean) => Promise<void>) | null): void;
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -179,8 +185,8 @@ export interface Sync {
   trace(source: string, line: string): void;
   /** Whether chapter `p` has no file here because it is still to come: another device's list named it first. */
   onItsWay(p: string): Promise<boolean>;
-  /** Keeps the local bytes of `p` aside with a clash record, before a write that replaces part of them. Call it inside `write`. */
-  keepAside(p: string, why: string): void;
+  /** Keeps the local bytes of `p`, or `text`, aside with a clash record, before a write that replaces part of them. Without `text`, call it inside `write`. */
+  keepAside(p: string, why: string, text?: string): void;
 }
 
 export interface SyncOptions {
@@ -216,6 +222,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let clashCount = 0;
   const held = new Map<string, number>();
   let afterPush: ((r: Remote) => Promise<void>) | null = null;
+  let beforePut: Parameters<Sync['setBeforePut']>[0] = null;
   let onMoved: ((moved: Moved, from: string, to: string) => void) | null = null;
   function open(): void {
     if (journal) return;
@@ -524,7 +531,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return fs.existsSync(file) ? keepBytes(p, at, fs.readFileSync(file)) : undefined;
   }
   function keepBytes(p: string, at: string, bytes: Uint8Array): string {
-    const dest = path.join(dir, 'clashes', at.replace(/[:.]/g, '-'), ...p.split('/'));
+    const place = (n: number) => path.join(dir, 'clashes', at.replace(/[:.]/g, '-') + (n ? `-${n}` : ''), ...p.split('/'));
+    let n = 0;
+    while (fs.existsSync(place(n))) n += 1; // kept in the same millisecond
+    const dest = place(n);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     writeFileDurable(dest, Buffer.from(bytes), platform);
     return wirePath(root, dest);
@@ -746,7 +756,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   const unreleased = waitList('sync ops', 'could not be taken from the server after its op, so it waits for the next tick');
   /** One path of `release`; false when the server's copy of it is not known yet. */
-  function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null, ahead: Buffer[]): boolean {
+  function releaseOne(t: Touched, server: Map<string, Fetched | null>, refused: string | null, ahead: Buffer[], goesUp?: (path: string) => void): boolean {
     const { path: p, upTo, moved } = t;
     localFirst(p); // an edit made outside the store during the op's round trip becomes a local edit first
     const latest = journal.latest(p);
@@ -774,6 +784,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
     }
     if (newer) {
+      if (refused !== null) goesUp?.(p);
       if (refused === null && got && t.made && files[p]) {
         if (got.version === t.made) keepBase(p, got.version, got.bytes);
         else if (!t.lent) return !lendable(t); // written on since `lend` looked
@@ -1066,6 +1077,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function sendJob(r: Remote, job: Job, tried: Set<string>, retried: Set<string>): Promise<void> {
     const p = job.path;
     if (job.op === 'put') {
+      // or a save sent before, its answer lost, that did land
+      await beforePut?.(r, p, (version) => [null, job.base, job.over, blobId(job.bytes)].includes(version));
       const out = (job.over !== undefined || job.again ? await changedSince(r, job) : null) ?? await put(r, job);
       if (out.ok) await saved(r, job, out);
       else {
@@ -1413,13 +1426,13 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       for (const name of names) if (!keep.has(name) && !justKept.has(name)) { try { fs.rmSync(aheadFile(name), { force: true }); } catch (err) { log('sync ops', err); } }
     },
     writtenSince: (touched) => { open(); return touched.some(({ path: p }) => (journal.latest(p)?.id ?? 0) > (held.get(p) ?? 0)); },
-    release: (touched, server, refused, ahead = []) => lock(() => {
+    release: (touched, server, refused, ahead = [], goesUp) => lock(() => {
       open();
       const words = ahead.filter((a) => !a.path.endsWith('.json')).flatMap((a) => aheadBytes(a) ?? []);
       const left: Touched[] = [];
       for (const t of touched) {
         try {
-          if (releaseOne(t, server, refused, words)) { if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); } else left.push(t);
+          if (releaseOne(t, server, refused, words, goesUp)) { if ((held.get(t.path) ?? 0) <= t.upTo) held.delete(t.path); } else left.push(t);
         } catch (err) {
           // locked, or a full disk: this file waits and the others go on
           left.push(t);
@@ -1430,6 +1443,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return left;
     }),
     setAfterPush(fn) { afterPush = fn; },
+    setBeforePut(fn) { beforePut = fn; },
     pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
     status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
@@ -1441,10 +1455,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       checkOne(at.list);
       return listed(at.list)?.ids.has(at.id) === true && state.missing?.[p] !== NO_FILE;
     }),
-    keepAside(p, why) {
+    keepAside(p, why, text) {
       open();
       const at = new Date().toISOString();
-      const kept = keepLocal(p, at);
+      const kept = text === undefined ? keepLocal(p, at) : keepBytes(p, at, Buffer.from(text));
       record({ at, path: p, kind: 'stale', code: why, ...(kept ? { kept } : {}) });
     },
   };

@@ -30,8 +30,9 @@ async function opsServer(t: Cleanup) {
   const keys: string[] = [];
   const answered = new Map<string, [number, unknown]>();
   // `between`: answers from something in front of the server (a proxy's 429), the op never reaching it;
-  // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op with this error
-  const control: { slow: number; between: number; down: boolean; answer: [number, unknown] | null } = { slow: 0, between: 0, down: false, answer: null };
+  // `down`: the server answers 503 rebase_in_progress; `answer`: it answers every op, or those of `refuses`, with this;
+  // `credit`: runs as a git.credit arrives; `cut`: how many of those lose their connection before an answer
+  const control: { cut: number; slow: number; between: number; down: boolean; answer: [number, unknown] | null; refuses?: string; credit: (() => Promise<void>) | null } = { cut: 0, slow: 0, between: 0, down: false, answer: null, credit: null };
   const body = (req: IncomingMessage) => new Promise<unknown>((resolve) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => resolve(s ? JSON.parse(s) : null)); });
   const reply = (res: import('node:http').ServerResponse, status: number, json: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
   const read = async (p: string): Promise<{ notes: { id: string; text: string; replies: string[] }[] }> => {
@@ -49,9 +50,11 @@ async function opsServer(t: Cleanup) {
     calls.push(`${channel} ${JSON.stringify(payload)}`);
     const key = req.headers['idempotency-key'];
     if (typeof key === 'string') keys.push(key);
+    if (channel === 'git.credit') await control.credit?.();
+    if (channel === 'git.credit' && control.cut > 0) { control.cut -= 1; req.socket.destroy(); return; }
     if (control.between > 0) { control.between -= 1; res.writeHead(429, { 'Content-Type': 'text/plain' }); res.end('slow down'); return; }
     if (control.down) return reply(res, 503, { code: 'rebase_in_progress', message: 'a rebase is stuck' });
-    if (control.answer) return reply(res, ...control.answer);
+    if (control.answer && channel === (control.refuses ?? channel)) return reply(res, ...control.answer);
     const seen = typeof key === 'string' ? answered.get(key) : undefined;
     if (seen) return reply(res, seen[0], seen[1]);
     const [status, json] = await runOp(channel, payload);
@@ -91,6 +94,7 @@ async function opsServer(t: Cleanup) {
       await tree.put(marksOf(page), Buffer.from(marked(old?.bytes.toString('utf8') ?? null, text!)), old ? { ifMatch: old.version } : { ifNoneMatch: '*' });
       return [200, { result: null, seq: tree.currentSeq() }];
     }
+    if (channel === 'git.credit') return [200, { result: null, seq: tree.currentSeq() }];
     if (channel === 'pages.append') {
       const page = `pages/${payload.page}.html`;
       const old = await tree.read(page).catch(() => null);
@@ -1471,3 +1475,334 @@ test('a page still open on the first name goes on with its own words: they are t
     assert.deepEqual([d.files(), d.sync.pending()], [await onServer(s.tree), []]);
   }
 });
+
+// Rule: a librarian edit whose words go up inside a file is told to the server (git.credit) before that file is, whatever
+// sends the file and however long the queue waits. The words themselves never wait for that to work.
+const credits = (s: Awaited<ReturnType<typeof opsServer>>) => s.calls.filter((c) => c.startsWith('git.credit ')).map((c) => JSON.parse(c.slice('git.credit '.length)));
+
+for (const how of ['a tick', 'the push after a save', 'a tick after a restart'] as const) {
+  test(`a librarian edit accepted on words typed offline is credited before the page goes up: ${how}`, async (t) => {
+    const one = await noteDevice(t);
+    const { s, online, edit, there } = one;
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    const typed = one.d.read(NOTE)!;
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    await edit(p3('one A', 'two A', 'three L'));
+    assert.equal(one.ops.pending(), 0, 'it goes up inside the file');
+    if (how === 'a tick after a restart') await one.d.sync.stop();
+    const { d } = how === 'a tick after a restart' ? opsDevice(t, s.url, online, { root: one.d.root }) : one;
+    let atCredit = '';
+    s.control.credit = async () => { atCredit = await there(); };
+    online.on = true;
+    await (how === 'the push after a save' ? d.sync.push() : d.sync.tick());
+    assert.deepEqual(credits(s), [{ page: NOTE, before: typed, after: p3('one A', 'two', 'three L') }]);
+    assert.equal(atCredit, p3('one', 'two', 'three'), 'the file had not gone yet');
+    assert.equal(await there(), p3('one A', 'two A', 'three L'));
+    await edit(p3('one A', 'two A', 'three M'));
+    await d.sync.tick();
+    assert.equal(credits(s).length, 1, 'told once');
+    assert.deepEqual([d.sync.pending(), d.sync.clashes()], [[], []]);
+  });
+}
+
+test('a librarian op given up for the writer\'s words is credited before they go up', async (t) => {
+  const { s, online, d, ops, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one', 'two A', 'three L'));
+  assert.equal(ops.pending(), 1);
+  s.control.answer = [404, { code: 'unknown_op', message: 'no such op' }];
+  s.control.credit = async () => { s.control.answer = null; };
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s), [{ page: NOTE, before: p3('one', 'two', 'three'), after: p3('one', 'two', 'three L') }]);
+  assert.equal(await there(), p3('one', 'two A', 'three L'));
+});
+
+for (const [name, answer, goes] of [
+  ['does not know git.credit', [404, { code: 'unknown_op', message: 'no such op' }], true],
+  ['refuses it', [400, { code: 'bad_payload', message: 'no' }], true],
+  ['breaks on it for now', [500, { code: 'internal', message: 'broke' }], false],
+  ['has something in front of it that is down for now', [502, { error: 'bad gateway' }], false],
+  ['has something in front of it that turns it away', [413, { error: 'too large' }], true],
+  ['is stuck', [503, { code: 'rebase_in_progress', message: 'a rebase is stuck' }], false],
+] as const) {
+  test(`a server that ${name}: the page ${goes ? 'goes up all the same' : 'waits, and is credited afterwards'}`, async (t) => {
+    const { s, online, d, edit, there } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    s.control.answer = [...answer];
+    online.on = true;
+    await d.sync.tick();
+    assert.ok(credits(s).length > 0, 'it was asked');
+    assert.equal(await there(), goes ? p3('one A', 'two', 'three L') : p3('one', 'two', 'three'));
+    s.control.answer = null;
+    const asked = credits(s).length;
+    await d.sync.tick();
+    assert.equal(await there(), p3('one A', 'two', 'three L'));
+    assert.equal(credits(s).length, goes ? asked : asked + 1);
+  });
+}
+
+test('a connection cut while the server is told of an edit costs the edit no credit, and the page waits for it', async (t) => {
+  const { s, online, d, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  const at: string[] = [];
+  s.control.credit = async () => { at.push(await there()); };
+  s.control.cut = 1;
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.deepEqual(at, [p3('one', 'two', 'three'), p3('one', 'two', 'three')], 'told again before the page goes');
+  assert.equal(new Set(s.keys.slice(-2)).size, 1, 'under one key, so an answer that was lost is not done twice');
+  assert.equal(await there(), p3('one A', 'two', 'three L'));
+  assert.deepEqual(d.sync.pending(), []);
+});
+
+for (const [how, fail] of [['cut every time', { cut: Infinity }], ['answered 500 every time', { answer: [500, { code: 'internal', message: 'broke' }] }]] as const) {
+  test(`the page goes up without the credit where the telling is ${how}`, async (t) => {
+    const { s, online, d, edit, there } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    Object.assign(s.control, fail);
+    online.on = true;
+    let ticks = 0;
+    while (d.sync.pending().length && ticks < 20) { await d.sync.tick(); ticks += 1; }
+    assert.equal(await there(), p3('one A', 'two', 'three L'));
+    assert.ok(ticks > 1 && ticks <= 5, `${ticks} ticks`);
+  });
+}
+
+test('a page of the librarian\'s words renamed before it ever went up is credited under its new name', async (t) => {
+  const { s, online, d, call, edit, there } = await noteDevice(t);
+  online.on = false;
+  await call('pages.create', { tree: 'lore', path: 'lore/New.html', html: '<p>words</p>' });
+  await edit('<p>words</p>\n<p>words L</p>', 'librarian', 'lore/New.html');
+  await call('pages.rename', { id: 'lore/New.html', path: 'lore/Newer.html' });
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s).map((c) => c.page), ['lore/Newer.html']);
+  assert.equal(await there('lore/Newer.html'), '<p>words</p>\n<p>words L</p>');
+});
+
+test('the writer\'s own edits, and a librarian edit that did not take, are credited to nobody', async (t) => {
+  const { s, online, d, call, edit } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  assert.deepEqual(await call('pages.edit', { page: NOTE, before: 'something else', after: 'x', as: 'librarian' }), { ok: false, reason: 'stale' });
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(credits(s), []);
+});
+
+test('a device away for longer than the week still has the librarian\'s edit credited', async (t) => {
+  let days = 0;
+  const { s, online, d, ops, call, edit } = await noteDevice(t, { now: () => Date.now() + days * 24 * 60 * 60_000 });
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  days = 30;
+  // a rename has the queue written out afresh
+  await call('pages.create', { tree: 'lore', path: 'lore/B.html', html: '<p>b</p>' });
+  await edit('<p>b</p>\n<p>L</p>', 'librarian', 'lore/B.html');
+  await call('pages.rename', { id: 'lore/B.html', path: 'lore/C.html' });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(ops.pending(), 0);
+  assert.deepEqual(credits(s).map((c) => c.page).sort(), ['lore/C.html', NOTE]);
+});
+
+// Rule: a librarian edit the server refuses never goes up as the writer's words. With nothing typed on the page since, the
+// server's copy takes its place; otherwise it goes up inside the file, and the server is told of it first, whenever the writer typed.
+const REFUSED = [200, { result: { ok: false, reason: 'refused' } }] as [number, unknown];
+for (const when of ['before the device connects', 'after the refusal, before the server\'s copy arrives', 'while the server\'s copy is on its way', 'after a restart'] as const) {
+  test(`a refused librarian edit the writer typed beside is told to the server before the page goes up: typed ${when}`, async (t) => {
+    let onGet: (() => void) | null = null;
+    const one = await noteDevice(t, { get: (p) => { if (p === NOTE) onGet?.(); } });
+    const { s, online, edit, there } = one;
+    let { d } = one;
+    online.on = false;
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    const type = () => fs.writeFileSync(path.join(d.root, ...NOTE.split('/')), p3('one A', 'two', 'three L'));
+    if (when === 'before the device connects') await edit(p3('one A', 'two', 'three L'));
+    s.control.answer = REFUSED;
+    online.on = true;
+    if (when === 'while the server\'s copy is on its way') onGet = () => { onGet = null; type(); };
+    if (when.startsWith('after')) {
+      onGet = () => { throw new SyncOffline('the line is cut', { whole: true }); };
+      await d.sync.tick();
+      assert.equal(one.ops.pending(), 1, 'refused, and still waiting for the server\'s copy');
+      onGet = null;
+      if (when === 'after a restart') { await d.sync.stop(); ({ d } = opsDevice(t, s.url, online, { root: d.root })); }
+      type();
+    }
+    let atCredit = '';
+    s.control.credit = async () => { atCredit = await there(); };
+    for (let i = 0; i < 3; i += 1) await d.sync.tick();
+    assert.deepEqual(credits(s), [{ page: NOTE, before: p3('one', 'two', 'three'), after: p3('one', 'two', 'three L') }]);
+    assert.equal(atCredit, p3('one', 'two', 'three'), 'the file had not gone yet');
+    assert.equal(await there(), p3('one A', 'two', 'three L'));
+    assert.deepEqual(d.sync.pending(), []);
+  });
+}
+
+test('a refused librarian edit nobody typed beside is not told to the server, and its page is the server\'s again', async (t) => {
+  const { s, online, d, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  s.control.answer = REFUSED;
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.deepEqual([credits(s), d.read(NOTE), await there()], [[], p3('one', 'two', 'three'), p3('one', 'two', 'three')]);
+});
+
+test('the server is told of the librarian\'s edits of a page in the order they were made, also when the first of them was refused last', async (t) => {
+  for (const restart of [false, true]) {
+    const one = await noteDevice(t);
+    const { s, online, edit } = one;
+    online.on = false;
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    await edit(p3('one A', 'two', 'three L'));
+    // inside the file at once, as the page has typing on it; the first edit is still an op
+    await edit(p3('one A', 'two', 'three M'), 'librarian');
+    assert.equal(one.ops.pending(), 1);
+    if (restart) await one.d.sync.stop();
+    const { d } = restart ? opsDevice(t, s.url, online, { root: one.d.root }) : one;
+    s.control.answer = REFUSED;
+    online.on = true;
+    for (let i = 0; i < 3; i += 1) await d.sync.tick();
+    assert.deepEqual(credits(s).map((c) => c.after), [p3('one', 'two', 'three L'), p3('one A', 'two', 'three M')]);
+  }
+});
+
+for (const why of ['refused', 'stale'] as const) {
+  test(`a librarian edit that stays ${why} is told to the server when the writer typed on the page and renamed it since`, async (t) => {
+    let now = Date.now();
+    const { s, online, d, ops, call, edit, there } = await noteDevice(t, { now: () => now });
+    online.on = false;
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    await edit(p3('one A', 'two', 'three L'));
+    await call('pages.rename', { id: NOTE, path: SURF });
+    s.control.answer = [200, { result: { ok: false, reason: why } }];
+    s.control.refuses = 'pages.edit';
+    online.on = true;
+    for (let i = 0; i < 25 && (ops.pending() || i < 4); i += 1) { now += 5 * 60_000; await d.sync.tick(); }
+    assert.equal(ops.pending(), 0);
+    assert.equal(credits(s).length, 1);
+    assert.equal(await there(SURF), p3('one A', 'two', 'three L'));
+  });
+}
+
+// Rule: the server is told of an edit only for a file it will take: one it refuses leaves it looking for an edit that is not on the page.
+test('a page another device changed meanwhile goes aside, and the server is not told of the librarian\'s edit in it', async (t) => {
+  const { s, online, d, edit, there, kept } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+  online.on = true;
+  await d.sync.tick();
+  assert.equal(d.read(NOTE), p3('one', 'two B', 'three'));
+  assert.deepEqual(kept(), [[NOTE, p3('one A', 'two', 'three L')]]);
+  await edit(p3('one', 'two B', 'three A'));
+  await d.sync.tick();
+  assert.equal(await there(), p3('one', 'two B', 'three A'));
+  assert.deepEqual(credits(s), []);
+});
+
+test('a page deleted on the server meanwhile goes up again as a new file, and the server is told of the librarian\'s edit in it', async (t) => {
+  const { s, online, d, edit, there } = await noteDevice(t);
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  await s.tree.remove(NOTE, (await s.tree.read(NOTE)).version);
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.equal(await there(), p3('one A', 'two', 'three L'));
+  assert.equal(credits(s).length, 1);
+});
+
+test('the answer to a save is lost and the librarian then edits the page: the server is told of the edit all the same', async (t) => {
+  const { s, online, d, ops, edit, there } = await noteDevice(t, { timeoutMs: 300 });
+  online.on = false;
+  await edit(p3('one A', 'two', 'three'));
+  const put = s.tree.put.bind(s.tree);
+  s.tree.put = async (...args) => { const out = await put(...args); await new Promise((resolve) => setTimeout(resolve, 800)); return out; };
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual([d.sync.pending(), await there()], [[NOTE], p3('one A', 'two', 'three')], 'the save landed, and this device does not know');
+  s.tree.put = put;
+  online.on = false;
+  await edit(p3('one A', 'two', 'three L'), 'librarian');
+  assert.equal(ops.pending(), 0, 'it goes up inside the file');
+  online.on = true;
+  await d.sync.tick();
+  await d.sync.tick();
+  assert.equal(await there(), p3('one A', 'two', 'three L'));
+  assert.equal(credits(s).length, 1);
+});
+
+test('of two librarian edits of a page one is refused and the next is stale, the server\'s copy not to be fetched between: the server is told of both before the page goes up', async (t) => {
+  let refused = () => {};
+  const { s, online, d, ops, edit, there } = await noteDevice(t, { get: (p) => { if (p === NOTE) refused(); } });
+  online.on = false;
+  await edit(p3('one', 'two', 'three L'), 'librarian');
+  await edit(p3('one', 'two L', 'three L'), 'librarian');
+  await edit(p3('one A', 'two L', 'three L'));
+  assert.equal(ops.pending(), 2);
+  s.control.answer = REFUSED;
+  refused = () => { refused = () => {}; s.control.answer = null; throw new SyncOffline(`GET ${NOTE}: 403`); };
+  online.on = true;
+  for (let i = 0; i < 4; i += 1) await d.sync.tick();
+  assert.deepEqual([ops.pending(), await there()], [0, p3('one A', 'two L', 'three L')]);
+  assert.deepEqual(credits(s).map((c) => c.after), [p3('one', 'two', 'three L'), p3('one', 'two L', 'three L')]);
+  await edit(p3('one A', 'two L', 'three A'));
+  await d.sync.tick();
+  assert.equal(credits(s).length, 2, 'told once');
+});
+
+test('the server\'s copy cannot be read before a page with a librarian edit goes up: the page waits, a few ticks long', async (t) => {
+  for (const passes of [true, false]) {
+    let asked = -1;
+    const { s, online, d, edit, there } = await noteDevice(t, { get: (p) => { if (p === NOTE && asked >= 0 && (asked++ === 0 || !passes)) throw new SyncOffline(`GET ${p}: cut`); } });
+    online.on = false;
+    await edit(p3('one A', 'two', 'three'));
+    await edit(p3('one A', 'two', 'three L'), 'librarian');
+    asked = 0;
+    online.on = true;
+    await d.sync.push();
+    assert.deepEqual([credits(s), await there()], [[], p3('one', 'two', 'three')], 'it waits');
+    let ticks = 1;
+    while (d.sync.pending().length && ticks < 20) { await d.sync.push(); ticks += 1; }
+    assert.ok(ticks <= 5, `${ticks} ticks`);
+    assert.deepEqual([credits(s).length, await there()], [1, p3('one A', 'two', 'three L')]);
+  }
+});
+
+// Rule: a clash keeps every word written here aside, also the writer's own words that the librarian replaced before they were ever sent.
+for (const n of [1, 2]) {
+  test(`the writer's words that ${n} librarian edit(s) replaced offline are kept aside when the page clashes`, async (t) => {
+    const { s, online, d, edit, kept } = await noteDevice(t);
+    online.on = false;
+    await edit(p3('one', 'two', 'three mine'));
+    await edit(p3('one', 'two', 'three L'), 'librarian');
+    if (n === 2) {
+      await edit(p3('one ours', 'two', 'three L'));
+      await edit(p3('one L', 'two', 'three L'), 'librarian');
+    }
+    await s.tree.put(NOTE, Buffer.from(p3('one', 'two B', 'three')), { ifMatch: (await s.tree.read(NOTE)).version });
+    online.on = true;
+    await d.sync.tick();
+    assert.equal(d.read(NOTE), p3('one', 'two B', 'three'));
+    const texts = kept().map(([, text]) => text);
+    assert.equal(new Set(d.sync.clashes().map((c) => c.kept)).size, n + 1, 'no copy is written over another');
+    for (const words of ['three mine', ...(n === 2 ? ['one ours', 'one L'] : ['three L'])]) assert.ok(texts.some((x) => x?.includes(words)), words);
+  });
+}

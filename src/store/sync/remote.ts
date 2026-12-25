@@ -43,11 +43,14 @@ export class SyncOffline extends Error {
   readonly whole: boolean;
   /** The request was turned away, or found nobody to send it to: a save it carried cannot be on the server. */
   readonly refused: boolean;
-  constructor(message: string, { whole = false, refused = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean } = {}) {
+  /** The status of an answer to an op that is not the library server's; absent where no answer came. */
+  readonly status?: number;
+  constructor(message: string, { whole = false, refused = false, status, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
+    this.status = status;
   }
 }
 
@@ -149,7 +152,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       if (!ok(res)) {
         const out = await refused(res);
         const verdict = out.code !== 'unknown' && out.message !== undefined && !ABOUT_THE_REQUEST.has(res.status);
-        if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`);
+        if (!verdict) throw new SyncOffline(`POST /v1/ops/${channel}: ${res.status}, not the library server's answer`, { status: res.status });
         return out;
       }
       const body = await json(res);
