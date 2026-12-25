@@ -279,3 +279,18 @@ test('files that cannot be put back hold every read, write and commit until a cy
   assert.equal((await l.sync.runOnce()).state, 'ok');
   assertMerged(h, false);
 });
+
+test('a library that cannot be put back stops the start with an error that says so, and the marker stays for the next one', async (t) => {
+  const { h, from, to } = await killed(t);
+  // A lock from before the step is not the server's to remove, and it keeps the index from being put back.
+  git(h.repo, 'add', '-A');
+  longAgo(h);
+  const lock = path.join(h.repo, '.git', 'index.lock');
+  writeFileSync(lock, '');
+  utimesSync(lock, 1, 1);
+  await assert.rejects(openWithHistory(t, h, SYNC), /stopped part way in .* and could not be undone .*git reset/);
+  assert.deepEqual(JSON.parse(readFileSync(marker(h), 'utf8')), { from, to });
+  rmSync(lock);
+  await openWithHistory(t, h, SYNC);
+  assertAsBefore(h, from);
+});
