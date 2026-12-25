@@ -304,7 +304,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
   /** The other path the index has for the file at `p`, the server's own first. */
   function otherName(p: string, known = spellings()): string | undefined {
-    const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && travels(q) && sameFile(localPath(root, p), localPath(root, q)));
+    const others = (known.get(foldKey(p)) ?? []).filter((q) => q !== p && files[q] && sameFile(localPath(root, p), localPath(root, q)));
     return others.find((q) => files[q].version !== null) ?? others[0];
   }
   /** The folders the server has files in, by how a disk that ignores case tells them apart. */

@@ -474,17 +474,18 @@ test('a folder spelled in other capitals here goes under the name the server lis
 test('a copy that knew the folder under the server\'s old spelling goes by the new one when the list has it, with the edits that waited', async (t) => {
   const { server, there, make } = await setup(t, [...NO_LORE, 'Lore/']);
   const a = make('a', undefined, copyWithLore(t, true));
-  await ticks(2, a);
-  assert.equal(await there.read('Lore/Old.html'), 'old');
+  await a.write('Lore/Deep/Only here.html', 'only here'); await ticks(2, a);
+  assert.deepEqual([await there.read('Lore/Old.html'), await there.read('Lore/Deep/Only here.html')], ['old', 'only here']);
   await a.write('Lore/Old.html', 'old, typed');
-  // the server's folder is renamed while nobody looks
+  // the server's folder is renamed while nobody looks, and one page is lost on the way
   const pages = [['Old.html', 'old'], ['Deep/Well.html', 'well']];
-  for (const [p] of pages) await there.remove(`Lore/${p}`);
+  for (const p of [...pages.map(([q]) => q), 'Deep/Only here.html']) await there.remove(`Lore/${p}`);
   for (const [p, text] of pages) await there.write(`lore/${p}`, text);
   await server.restart(ALL); server.asked.length = 0; await ticks(4, a);
   const all = [await there.read('lore/Old.html'), ...a.clashes().map(([, , text]) => text), ...Object.values(a.files())];
   assert.ok(all.includes('old, typed'));
   assert.equal([await there.read('lore/Old.html'), await there.read('lore/Old (2).html')].includes('old, typed'), true, 'and is on the server');
+  assert.equal(await there.read('lore/Deep/Only here.html'), 'only here');
   assert.deepEqual([spelled(server.asked), a.sync.pending()], [[], []]);
 });
 
