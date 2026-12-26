@@ -53,30 +53,33 @@ interface Cleared {
   all: boolean;
 }
 
-/**
- * The deletion of what is to be composed over, when a link is in it or beside it. Left to it,
- * the browser puts the text in what remains of the first word, which may be the wrong side of
- * the link. All the words of a link or format cannot go without it, so one character of them stays.
- */
-function clearFirst(model: Model, picked: Range): Cleared | null {
+/** What can be seen of a stretch, when a link is in it or beside it. */
+function wordsBeside(model: Model, picked: Range): Range | null {
   const run = runAt(model, picked.from);
   if (!run || picked.to > run.to) return null;
   const from = nextUnit(model, run, picked.from)?.from ?? run.to;
   const to = prevUnit(model, run, picked.to)?.to ?? run.from;
-  if (to <= from || !besideLink(model, run, from, to)) return null;
-  const words = { from, to };
-  const lastOf = (e: Elem) => prevUnit(model, run, e.closeFrom)!;
-  const whole = openAt(run, from).filter((e) => from < e.closeFrom && sameSpot(model, e.openTo, from) && lastOf(e).to <= to);
-  const kept = whole.find(isLink) ?? whole[0];
-  if (!kept) {
+  return from < to && besideLink(model, run, from, to) ? { from, to } : null;
+}
+
+/**
+ * The deletion of what is to be composed over, when a link is in it or beside it. Left to it,
+ * the browser puts the text in what remains of the first word, which may be the wrong side of
+ * the link. All the words of a link or format cannot go without it, so the first character of
+ * them stays: the first, since the browser counts on the text to start where they did.
+ */
+function clearFirst(model: Model, picked: Range): Cleared | null {
+  const words = wordsBeside(model, picked);
+  if (!words) return null;
+  const { from, to } = words;
+  const run = runAt(model, from)!;
+  const whole = openAt(run, from).filter((e) => from < e.closeFrom && sameSpot(model, e.openTo, from) && prevUnit(model, run, e.closeFrom)!.to <= to);
+  if (!whole[0]) {
     const edit = deleteRange(model, from, to);
     return { edit, place: { from: edit.cursor, to: edit.cursor }, words, all: false };
   }
-  const last = lastOf(kept);
-  const after = deleteRange(model, last.to, to);
-  const edit = chain(model, after, deleteRange(parseModel(applyChanges(model.source, after.changes)), from, last.from));
-  const at = moved(model, edit, last.from, 1);
-  return { edit, place: { from: at, to: at + last.to - last.from }, words, all: isLink(kept) };
+  const first = nextUnit(model, run, from)!;
+  return { edit: deleteRange(model, first.to, to), place: first, words, all: whole.some(isLink) };
 }
 
 /** Gives text composed at the caret its place, when that is beside a link. */
@@ -259,9 +262,85 @@ const settle = (view: EditorView): boolean => {
   return false;
 };
 
+type DomPoint = ReturnType<EditorView["domAtPos"]>;
+
+interface Drawn {
+  anchor: DomPoint;
+  head: DomPoint;
+}
+
+/** CodeMirror's own record of the browser's selection (`observer` in @codemirror/view 6.44), which it has no public name for. */
+interface Observed {
+  observer: { ignore(change: () => void): void; setSelectionRange(anchor: DomPoint, head: DomPoint): void };
+}
+
+function drawnIn(view: EditorView): Drawn | null {
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = view.contentDOM.ownerDocument.getSelection() ?? {};
+  if (!anchorNode || !focusNode || !view.hasFocus) return null;
+  return { anchor: { node: anchorNode, offset: anchorOffset! }, head: { node: focusNode, offset: focusOffset! } };
+}
+
+/** Moves the browser's selection and leaves the editor's as it is. */
+function draw(view: EditorView, { anchor, head }: Drawn): void {
+  const { observer } = view as unknown as Observed;
+  observer.ignore(() => view.contentDOM.ownerDocument.getSelection()!.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset));
+  observer.setSelectionRange(anchor, head);
+}
+
+const sameDrawn = (a: Drawn, b: Drawn): boolean =>
+  (["anchor", "head"] as const).every((end) => a[end].node === b[end].node && a[end].offset === b[end].offset);
+
+/**
+ * Starts the browser's selection just where the first thing in it is drawn, when a link is in it
+ * or beside it. The browser counts from that start to where the caret goes once text is composed
+ * over the selection, and what hides markup counts too: from the other side of a link's end or
+ * of a format's, the caret would miss the text, which ends the composing and starts another.
+ * Text that is not composed is read from between the ends the editor drew, so they are put back.
+ */
+const startingAtWords = ViewPlugin.fromClass(class {
+  private put: { was: Drawn; now: Drawn } | null = null;
+  private readonly view: EditorView;
+  private readonly onChange = (): void => this.start();
+
+  constructor(view: EditorView) {
+    this.view = view;
+    view.contentDOM.ownerDocument.addEventListener("selectionchange", this.onChange);
+  }
+
+  start(): void {
+    const { view } = this;
+    const { state } = view;
+    const { main } = state.selection;
+    const was = main.empty || view.compositionStarted || inSource(state) ? null : drawnIn(view);
+    const words = was && wordsBeside(state.field(modelField), main);
+    if (!words) return;
+    const now = { ...was, [main.head < main.anchor ? "head" : "anchor"]: view.domAtPos(words.from, 1) };
+    if (sameDrawn(was, now)) return;
+    draw(view, now);
+    this.put = { was, now };
+  }
+
+  back(): void {
+    const { put, view } = this;
+    this.put = null;
+    const drawn = put && drawnIn(view);
+    if (drawn && sameDrawn(drawn, put.now)) draw(view, put.was);
+  }
+
+  destroy(): void {
+    this.view.contentDOM.ownerDocument.removeEventListener("selectionchange", this.onChange);
+  }
+});
+
+const notComposed = (event: InputEvent, view: EditorView): boolean => {
+  if (event.inputType !== "insertCompositionText") view.plugin(startingAtWords)?.back();
+  return false;
+};
+
 /** On a phone nothing is given a place or settled. */
 export const composition: Extension = PHONE ? [] : [
   settling,
+  startingAtWords,
   Prec.highest(EditorView.domEventObservers({
     compositionstart: (_event, view) => onStart(view),
     compositionend: (_event, view) => view.plugin(settling)?.soon(),
@@ -270,5 +349,6 @@ export const composition: Extension = PHONE ? [] : [
   Prec.highest(EditorView.domEventHandlers({
     keydown: (_event, view) => settle(view),
     mousedown: (_event, view) => settle(view),
+    beforeinput: notComposed,
   })),
 ];
