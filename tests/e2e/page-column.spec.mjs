@@ -169,3 +169,87 @@ test('renaming the open page from F2, the page menu or the tree updates the colu
     await close();
   }
 });
+
+const sized = async (app, page, width) => {
+  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 800), width);
+  await page.waitForFunction((width) => innerWidth === width, width);
+};
+
+const clickAt = async (page, locator) => {
+  const r = await locator.boundingBox();
+  await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+};
+
+const activeClass = (page) => page.evaluate(() => document.activeElement.className);
+
+async function tabTo(page, className) {
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    if ((await activeClass(page)).includes(className)) return;
+  }
+  throw new Error(`Tab never reached ${className}`);
+}
+
+// Rule: a button of the column clicked with the pointer is not pressed again by the writer's
+// next Space or Enter, and the column still has the keyboard; one reached by Tab answers both.
+test('Space and Enter do not press a column button again after a click, and do when Tab reached it', async () => {
+  const { app, page, close } = await started();
+  try {
+    await sized(app, page, 1440);
+    await caretInBook(page);
+    for (const id of ['sources/Kraken.html', 'wiki/Places/Coast/Tide Tables.html', 'wiki/People/Gull.html', 'wiki/Places/Coast/Harbour.html']) {
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
+    }
+    await columnSettled(page);
+    const title = page.locator('#split-column .hoard-wiki-title');
+    await expect(title).toHaveText('Harbour');
+    const unchanged = async (name) => {
+      for (const key of ['Space', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(300);
+        await expect(title, `${key} after a click`).toHaveText(name);
+        await expect(page.locator('.pop-menu'), `${key} after a click`).toHaveCount(0);
+      }
+    };
+
+    await clickAt(page, page.locator('.hoard-wiki-back'));
+    await expect(title).toHaveText('Gull');
+    await unchanged('Gull');
+    // the keyboard is still the column's: Alt+Left walks on
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(title).toHaveText('Tide Tables');
+    await clickAt(page, page.locator('.hoard-wiki-forward'));
+    await expect(title).toHaveText('Gull');
+    await unchanged('Gull');
+    await clickAt(page, page.locator('.hoard-col-actions'));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pop-menu')).toHaveCount(0);
+    await unchanged('Gull');
+    // and Escape goes back to the book, not out to the shelf
+    await clickAt(page, page.locator('.hoard-wiki-forward'));
+    await expect(title).toHaveText('Harbour');
+    await page.keyboard.press('Escape');
+    expect(await inManuscript(page)).toBe(true);
+    await expect(page.locator('#editor-view')).toBeVisible();
+
+    // a link clicked in the page: the new page's title takes the keyboard, with no ring
+    await clickAt(page, page.locator('.hoard-wiki-page .hoard-wiki-link'));
+    await expect(title).toHaveText('Gull');
+    await expect(title).toBeFocused();
+    expect(await title.evaluate((el) => el.matches(':focus-visible'))).toBe(false);
+
+    await clickAt(page, page.locator('.hoard-col-close'));
+    await expect(page.locator('#editor-view')).not.toHaveClass(/\bsplit-open\b/);
+    expect(await inManuscript(page)).toBe(true);
+
+    // reached by Tab, a button answers Space and Enter
+    await page.evaluate(() => NeoSplit.open());
+    await columnSettled(page);
+    await page.keyboard.press('F6');
+    await tabTo(page, 'hoard-wiki-back');
+    await page.keyboard.press('Space');
+    await expect(title).toHaveText('Harbour');
+    await page.keyboard.press('Enter');
+    await expect(title).toHaveText('Gull');
+  } finally { await close(); }
+});

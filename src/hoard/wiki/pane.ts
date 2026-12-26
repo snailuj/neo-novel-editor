@@ -215,6 +215,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     go.addEventListener('click', () => {
       follow(target).then((got) => {
         if (got === 'missing') status.textContent = `No page is called “${target}” now. It may have been renamed or removed outside NEO.`;
+        // a link clicked with the pointer left the keyboard on the column (app/startup.js): the
+        // new page's title takes it, as from the keyboard
+        else if (document.activeElement === column.element) title.focus();
       }, (err: unknown) => {
         status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
       });
@@ -468,7 +471,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (choice === 'rename' || choice === 'move') tree.edit(choice, id).catch(warn(`${choice} did not start`));
     else if (choice === 'show') tree.reveal(id).catch(warn('Pages did not show'));
   });
-  root.addEventListener('keydown', (e) => {
+  // on the column, which holds the keyboard after a click on one of its buttons (app/startup.js)
+  column.element.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.isComposing) return;
     if (e.key === 'F2' && !e.altKey && !e.shiftKey && stored) {
       e.preventDefault();
