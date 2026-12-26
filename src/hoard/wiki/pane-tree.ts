@@ -13,7 +13,8 @@
 import { claim } from '../keys.ts';
 import { renamePage, type PagesWindow } from '../pages/window.ts';
 import { titleOf, type Tree } from '../pages/identity.ts';
-import { t } from '../say.ts';
+import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { notesMenu } from './notes-parts.ts';
 import {
   allFolders, buildTree, CLOSED, explain, filterPages, folderOf, foldersIn, judge, madeHtml, place, rowLabel, rowName,
@@ -35,10 +36,14 @@ export interface TreeHost {
   changed(): void;
   /** How many times the writer has gone to a page in the column: one made opens only if none since. */
   moves(): number;
-  /** The tab's panel: the tree takes the focus only from inside it. */
-  paneRoot: HTMLElement;
-  /** The left pane opened on the Pages tab. */
+  /** What the tree stands in now, the tab's panel or the Notes screen's list: it takes the focus only from inside it. */
+  readonly paneRoot: HTMLElement;
+  /** That brought into view. */
   show(): void;
+  /** What it says with no page in the library. */
+  none(): string;
+  /** That the list did not read, and why. */
+  unread(why: string): string;
 }
 
 type Neo = PagesWindow & Pick<NeoApiV7, 'on'>;
@@ -55,7 +60,6 @@ const button = (className: string, text: string) => {
   return b;
 };
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^plugin \S+: \S+ failed: /, '');
 
 const ACTION: Record<Ask['op'], { label: string; busy: string }> = {
   rename: { label: 'Rename page', busy: 'Renaming…' },
@@ -103,12 +107,14 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   status.setAttribute('role', 'status');
   const alert = el('p', 'hoard-alert hoard-tree-alert');
   alert.setAttribute('role', 'alert');
+  const againButton = button('hoard-again', t('Try again'));
+  againButton.hidden = true;
   const list = el('ul', 'hoard-tree-list');
   list.setAttribute('aria-label', 'Pages in your library');
-  const empty = el('p', 'hoard-tree-empty', 'No pages yet. Pages are files in the wiki and sources folders of your library. Choose New page to make one.');
+  const empty = el('p', 'hoard-tree-empty');
   const none = el('p', 'hoard-tree-empty');
-  bodyEl.append(status, alert, list, empty, none);
-  element.append(head, filterLabel, bodyEl);
+  bodyEl.append(status, alert, againButton, list, empty, none);
+  element.append(filterLabel, head, bodyEl);
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
   const form = el('form', 'hoard-tree-editor');
@@ -254,7 +260,9 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         stack.push(sub);
       }
     }
+    list.hidden = !listedOnce; // with nothing read, no tree is drawn as empty
     empty.hidden = !listedOnce || entries.length > 0;
+    empty.textContent = host.none();
     none.hidden = !listedOnce || !entries.length || rows.length > 0;
     none.textContent = none.hidden ? '' : t('No page title holds “{words}”. Clear the filter to see every page.', { words: query.trim() });
     drawEditor();
@@ -276,34 +284,50 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   };
 
   // ---- the list -------------------------------------------------------------------------
+  // the read starting now is one the writer did not ask for: nothing is said unless it is slow or fails
+  let quiet = false;
+  const take = (listed: Listed[], asked: boolean) => {
+    entries = listed;
+    roots = buildTree(entries);
+    if (filtering()) filterOpen = allFolders(matched());
+    listedOnce = true;
+    stale = false;
+    // what the last change said stays through a read nobody asked for
+    if (asked || !againButton.hidden) alert.textContent = status.textContent = '';
+    dropVanished();
+    dispatch({ type: 'listed' });
+    draw();
+    if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
+    againButton.hidden = true;
+  };
+  // a field on a page the list no longer has goes, and the alert says why
+  const dropVanished = () => {
+    const ask = editor.state === 'closed' ? null : editor.ask;
+    if (!ask || ask.op === 'new' || entries.some((e) => e.id === ask.id)) return;
+    const v = judge(ask, entries);
+    if (v.kind === 'refused') alert.textContent = v.message;
+    console.warn('hoard: pages tree: refused', { op: ask.op, code: 'missing', id: ask.id });
+    dispatch({ type: 'vanished' });
+  };
+  // the way to ask again, with why: the list is slow, or did not read
+  const offerAgain = (line: HTMLElement, words: string) => {
+    line.textContent = words;
+    againButton.hidden = false;
+  };
   const read = async (): Promise<void> => {
     const mine = ++generation;
-    status.textContent = 'Reading pages…';
+    const asked = !quiet || !listedOnce;
+    if (asked) status.textContent = 'Reading pages…';
     refreshButton.setAttribute('aria-disabled', 'true');
     try {
-      const listed = (await neo.invoke('pages.list')) as Listed[];
-      if (mine !== generation) return;
-      entries = listed;
-      roots = buildTree(entries);
-      if (filtering()) filterOpen = allFolders(matched());
-      listedOnce = true;
-      stale = false;
-      alert.textContent = '';
-      status.textContent = '';
-      // a field on a page the list no longer has goes, and the alert says why
-      const ask = editor.state === 'closed' ? null : editor.ask;
-      if (ask && ask.op !== 'new' && !entries.some((e) => e.id === ask.id)) {
-        const v = judge(ask, entries);
-        if (v.kind === 'refused') alert.textContent = v.message;
-        console.warn('hoard: pages tree: refused', { op: ask.op, code: 'missing', id: ask.id });
-        dispatch({ type: 'vanished' });
-      }
-      dispatch({ type: 'listed' });
-      draw();
+      const listed = await sayingWhenSlow(neo.invoke('pages.list'), () => {
+        if (mine === generation) offerAgain(status, t('The list is taking a while to read.'));
+      }) as Listed[];
+      if (mine === generation) take(listed, asked);
     } catch (err) {
       if (mine !== generation) return;
       status.textContent = '';
-      alert.textContent = `The pages could not be read: ${why(err)}. Choose Refresh to try again.`;
+      offerAgain(alert, host.unread(why(err)));
       console.warn('hoard: pages tree: the list did not read', err);
     } finally {
       if (mine === generation) refreshButton.setAttribute('aria-disabled', 'false');
@@ -311,7 +335,13 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   };
   const reads = sharedReads(read);
   /** The list read again; a second call while one reads waits for that one. */
-  const refresh = (): Promise<void> => reads.shared();
+  const refresh = (quietly = false): Promise<void> => {
+    quiet = quietly;
+    const out = reads.shared(); // a read that starts does so now, before quiet goes back
+    quiet = false;
+    return out;
+  };
+  againButton.addEventListener('click', () => { reads.again(); });
 
   // ---- the row editor -------------------------------------------------------------------
   const origin = (ask: Ask) => (ask.op === 'new' ? newButton : rowButton(ask.id));
@@ -590,13 +620,14 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   return {
     element,
     refresh,
-    tell(text: string) { status.textContent = text; },
+    status,
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */
     markShown(id: string | null) {
+      const moved = id !== shownId; // the same page drawn again leaves the list as the writer has it
       shownId = id;
-      if (id) reveal(id);
+      if (id && moved) reveal(id);
       draw();
-      if (id && shown()) rowButton(id)?.scrollIntoView({ block: 'nearest' });
+      if (id && moved && shown()) rowButton(id)?.scrollIntoView({ block: 'nearest' });
     },
     /** The tab shown with the focus on a row: a folder's opened, a page's, else the first. */
     async reveal(key: string | null) {

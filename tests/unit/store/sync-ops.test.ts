@@ -159,13 +159,13 @@ interface PageEdit { page: string; before: string; after: string; as: 'librarian
 const CHANNELS = new Set(['notes.add', 'notes.reply', 'pages.append', 'pages.edit', 'pages.create', 'pages.rename', 'marks.add']);
 
 /** A device with an ops queue whose local handlers do what the toy ops do, on the local copy, with local ids. */
-function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; whileWriting?: () => void; get?: (p: string) => void; put?: (p: string) => void; ignoring?: boolean } = {}) {
+function opsDevice(t: Cleanup, url: string, online: { on: boolean }, options: { timeoutMs?: number; root?: string; now?: () => number; duringOp?: () => void; answered?: () => Promise<void>; whileWriting?: () => void; get?: (p: string) => void; put?: (p: string) => void; ignoring?: boolean } = {}) {
   const plain = createRemote({ url, device: 'd', timeoutMs: options.timeoutMs ?? 5000 });
-  // `duringOp` runs while an op is on its way to the server
+  // `duringOp` runs while an op is on its way to the server, `answered` once the server has answered it and before the window hears
   // `get` and `put` run before each fetch and each send of a file, and can refuse it
   const real: Remote = {
     ...plain,
-    op: async (c, p, k) => { options.duringOp?.(); return plain.op(c, p, k); },
+    op: async (c, p, k) => { options.duringOp?.(); const out = await plain.op(c, p, k); await options.answered?.(); return out; },
     get: async (p) => { options.get?.(p); return plain.get(p); },
     put: async (p, ...rest) => { options.put?.(p); return plain.put(p, ...rest); },
   };
@@ -678,14 +678,17 @@ for (const [kind, channel, p, edit] of [
 // Rule: the op's own file is still the op's when the server ran it, and a pull brought it here, before the lost answer made it run here too.
 test('an op the server ran and a pull brought here before it ran here too stands once', async (t) => {
   const s = await opsServer(t);
-  const { d, ops, call } = opsDevice(t, s.url, { on: true }, { timeoutMs: 600 });
-  s.control.slow = 1500;
-  const answer = call('notes.add', { page: 'p', text: 'once' });
-  while (!d.read('notes/p.json')) await d.sync.tick();
-  await answer;
+  // the first answer is lost, and only once a pull has brought the page here: no time limit decides the order
+  let lose = true;
+  const { d, ops, call } = opsDevice(t, s.url, { on: true }, { answered: async () => {
+    if (!lose) return;
+    lose = false;
+    while (!d.read('notes/p.json')) await d.sync.tick();
+    throw new SyncOffline('the answer was lost');
+  } });
+  await call('notes.add', { page: 'p', text: 'once' });
   assert.equal(ops.pending(), 1);
   assert.equal(JSON.parse(d.read('notes/p.json')!).notes.length, 2, 'here twice until the op is answered');
-  await new Promise((resolve) => setTimeout(resolve, 1500));
   for (let i = 0; i < 2; i += 1) await d.sync.tick();
   assert.deepEqual((await s.read('notes/p.json')).notes.map((x) => x.text), ['once']);
   assert.deepEqual(JSON.parse(d.read('notes/p.json')!).notes.length, 1);

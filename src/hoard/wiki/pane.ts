@@ -8,6 +8,9 @@
 // is followed. The Pages tree (wiki/pane-tree.ts) lists the stored pages on a tab of the left
 // pane, to open, make, rename and move; the trail follows a rename.
 //
+// The same page and tree also stand on the Notes screen, with no book open: the two places, and
+// what differs between them, are in wiki/places.ts, and stand() moves from one to the other.
+//
 // Suggestions typed in an ordinary HTML note are drawn as suggestions (marks/typed-lines.ts).
 //
 // The column reads a page through the main half, from its file, so it shows the page as last
@@ -34,11 +37,13 @@ import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../.
 import { drawTyped } from '../marks/typed-lines.ts';
 import { titleOf } from '../pages/identity.ts';
 import { titleIndex } from '../pages/titles.ts';
-import { t } from '../say.ts';
-import { PageHistory } from './history.ts';
+import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { linksIn } from './links.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
+import { lift } from './page-undo.ts';
 import { startPagesTree } from './pane-tree.ts';
+import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
 
@@ -113,7 +118,13 @@ function pageBlocks(page: string): HTMLTemplateElement {
 export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const column = neo.column();
   const pagesTab = neo.addPane({ id: 'pages', title: t('Pages'), nav: true });
-  const history = new PageHistory();
+  const notes = neo.notes();
+  const beside = besideBook(column, pagesTab);
+  const onNotes = onNotesScreen(notes);
+  // where the page and its tree stand now
+  let at = beside;
+  // on its way there, until the page left has gone
+  let leavingPlace = false;
   // the page drawn, if any
   let stored: StoredRead | null = null;
   let asked = 0;
@@ -145,7 +156,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   crumbs.append(crumbList);
   const actionsButton = iconButton('hoard-col-actions', 'more', t('Page actions'));
   actionsButton.setAttribute('aria-haspopup', 'menu');
-  actionsButton.title = t('Rename, move or show in Pages');
+  actionsButton.title = at.words.actions;
   const closeButton = iconButton('hoard-col-close', 'close', t('Close page column'));
   closeButton.title = t('Close page column (Ctrl+\\)');
   bar.append(backButton, forwardButton, crumbs, el('span', 'hoard-col-gap'), actionsButton, closeButton);
@@ -153,17 +164,24 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   title.tabIndex = -1;
   const status = el('p', 'hoard-status hoard-wiki-status');
   status.setAttribute('role', 'status');
+  // beside the status line when it says that a page did not open
+  const againButton = button('hoard-again', t('Try again'));
+  againButton.hidden = true;
   const body = el('div', 'hoard-wiki-page');
   // counts the writer's changes to the lines shown
   let typed = 0;
   body.addEventListener('input', () => { typed++; });
   const empty = el('div', 'hoard-wiki-empty');
   const showPagesButton = button('hoard-col-quiet', t('Show Pages'));
-  empty.append(el('p', '', t('No page open. Pick one under Pages in the left pane, or Ctrl+click a [[link]] in your writing.')), showPagesButton);
-  root.append(bar, title, status, body, empty);
+  const emptyWords = el('p', '', at.words.empty);
+  empty.append(emptyWords, showPagesButton);
+  root.append(bar, title, status, againButton, body, empty);
   scroller.append(root);
   frame.append(scroller);
   column.element.append(frame);
+
+  // before the tree's own, which reads the list for the tab it then stands on
+  neo.on('book-open', () => { stand(beside); });
 
   const tree = startPagesTree(neo, {
     open: (id) => open(id),
@@ -173,30 +191,33 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       return () => release?.();
     },
     renamed: async (from, to) => {
-      history.rename(from, to);
+      for (const place of [beside, onNotes]) place.trail.rename(from, to);
       if (stored?.id === from) stored = { ...stored, id: to };
       for (const fn of renamedListeners) fn(from, to);
       release?.();
       // the page shown may be the one renamed, or hold a link to it
-      if (history.current) await showCurrent();
+      if (at.trail.current) await showCurrent();
     },
     moves: () => moves,
     changed: o.changed,
-    paneRoot: pagesTab.element,
-    show: () => { pagesTab.show(); },
+    get paneRoot() { return at.list; },
+    show: () => { at.openList(); },
+    unread: (reason) => at.words.unread(reason),
+    none: () => at.words.none,
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
 
   const refreshNav = () => {
-    backButton.disabled = !history.canBack;
-    forwardButton.disabled = !history.canForward;
-    backButton.setAttribute('aria-label', history.previous ? t('Back to {title}', { title: titleOf(history.previous) }) : t('Back'));
-    forwardButton.setAttribute('aria-label', history.next ? t('Forward to {title}', { title: titleOf(history.next) }) : t('Forward'));
+    const { trail } = at;
+    backButton.disabled = !trail.canBack;
+    forwardButton.disabled = !trail.canForward;
+    backButton.setAttribute('aria-label', trail.previous ? t('Back to {title}', { title: titleOf(trail.previous) }) : t('Back'));
+    forwardButton.setAttribute('aria-label', trail.next ? t('Forward to {title}', { title: titleOf(trail.next) }) : t('Forward'));
     backButton.title = `${backButton.getAttribute('aria-label')} (Alt+Left)`;
     forwardButton.title = `${forwardButton.getAttribute('aria-label')} (Alt+Right)`;
     actionsButton.disabled = !stored;
-    empty.hidden = !!history.current;
+    empty.hidden = !!trail.current;
   };
 
   // Words that lead to a page: a button, or marked missing when no page is called that.
@@ -215,7 +236,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
         if (got === 'missing') status.textContent = `No page is called “${target}” now. It may have been renamed or removed outside NEO.`;
         // a link clicked with the pointer left the keyboard on the column (app/startup.js): the
         // new page's title takes it, as from the keyboard
-        else if (document.activeElement === column.element) title.focus();
+        else if (document.activeElement === at.page) title.focus();
       }, (err: unknown) => {
         status.textContent = `The link could not be followed: ${err instanceof Error ? err.message : String(err)}. Try again.`;
       });
@@ -230,7 +251,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       const key = parts.slice(0, i + 1).join('/');
       const name = rowName({ parent: i ? '' : null, tree: parts[0], name: parts[i] } as Row);
       const crumb = button('hoard-crumb', name);
-      crumb.title = t('Show {name} in Pages', { name });
+      crumb.title = at.words.showInList(name);
       crumb.addEventListener('click', () => { tree.reveal(key); });
       const li = el('li');
       li.append(crumb);
@@ -383,10 +404,21 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
         if (!wanted()) return null;
         if (typed === before) return { page, library };
       } catch (err) {
-        if (wanted()) status.textContent = `The page could not be read: ${err instanceof Error ? err.message : String(err)}`;
+        if (wanted()) stuck(t('“{title}” could not be read: {why}.', { title: titleOf(id), why: why(err) }));
         return null;
       }
     }
+  };
+
+  // A page that did not open, or is slow to: said, with the way to ask for it again
+  const stuck = (words: string) => {
+    status.textContent = words;
+    againButton.hidden = false;
+  };
+  // readAgain, saying so once it has taken a while
+  const readSaying: typeof readAgain = (id, wanted) => {
+    againButton.hidden = true;
+    return sayingWhenSlow(readAgain(id, wanted), () => { if (wanted()) stuck(t('“{title}” is taking a while to open.', { title: titleOf(id) })); });
   };
 
   // The focus to the title of the page just drawn, when what had it went with the page before.
@@ -399,10 +431,70 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (!here || here === document.body || (root.contains(here) && (here as HTMLButtonElement).disabled === true)) title.focus();
   };
 
+  // Nothing shown, once what was typed in the page that was is saved; a later request wins.
+  const showNothing = async () => {
+    const mine = ++asked;
+    let before: number;
+    do {
+      before = typed;
+      await beforeLeaving();
+    } while (typed !== before);
+    if (mine !== asked) return;
+    stored = null;
+    title.textContent = '';
+    status.textContent = '';
+    againButton.hidden = true;
+    body.replaceChildren();
+    drawCrumbs(null);
+    for (const fn of shownListeners) fn(null);
+    tree.markShown(null);
+    refreshNav();
+  };
+
+  // The page and its tree moved to the other place: the page left there is shown again, where the
+  // writer was on it, or nothing where none was. Out of sight until then, as it is the other
+  // place's page that is drawn.
+  const stand = async (place: Place) => {
+    if (place === at) return;
+    at.scroll = scroller.scrollTop;
+    at = place;
+    leavingPlace = true;
+    frame.classList.add('hoard-moving');
+    status.textContent = '';
+    againButton.hidden = true;
+    place.page.append(frame);
+    place.list.append(tree.element);
+    closeButton.hidden = showPagesButton.hidden = !place.closePage;
+    emptyWords.textContent = place.words.empty;
+    actionsButton.title = place.words.actions;
+    try {
+      const { current } = place.trail;
+      await showNothing();
+      if (at === place) leavingPlace = false;
+      if (at !== place || place.trail.current !== current) return;
+      await showCurrent();
+      if (at === place && stored?.id === current) scroller.scrollTop = place.scroll;
+    } finally {
+      if (at === place) {
+        leavingPlace = false;
+        frame.classList.remove('hoard-moving');
+      }
+    }
+  };
+
+  // What stays of the page on the lines as this one is drawn over it. The page the writer is typing
+  // in, drawn again, gets its caret back where it was; another page's changes leave the engine's
+  // history, for an undo or a redo would put their words in this one.
+  const drawingOver = (id: string) => {
+    if (stored?.id === id) return selectionIn(body);
+    lift(body);
+    return null;
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
-    const id = history.current;
-    const at = showAt;
+    const id = at.trail.current;
+    const words = showAt;
     showAt = null;
     // a button the writer pressed that is now disabled, Back at the start say, hands the
     // focus to the title rather than drop it
@@ -412,11 +504,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (hadFocus && dropped()) title.focus();
     if (!id) return;
     const mine = ++asked;
-    const got = await readAgain(id, () => mine === asked);
+    const got = await readSaying(id, () => mine === asked);
     if (!got) return;
     const { page, library } = got;
-    // the page the writer is typing in, drawn again: the caret goes back where it was
-    const caret = !at && stored?.id === id ? selectionIn(body) : null;
+    const was = drawingOver(id);
+    const caret = words ? null : was;
     stored = page ? { id, title: page.title, html: page.html } : null;
     drawCrumbs(stored ? id : null);
     let found: Element | undefined;
@@ -427,7 +519,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     } else {
       status.textContent = '';
       render(page, resolverOf(library, id));
-      if (at) found = markAt(at);
+      if (words) found = markAt(words);
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
     // last, as what is shown with a page may scroll to itself
@@ -439,11 +531,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   };
 
   /** A stored page shown, and with at the words there marked and scrolled to. */
-  const open = (id: string, at?: { pIdx: number; off: number; len: number }) => {
-    showAt = at ?? null;
+  const open = (id: string, words?: { pIdx: number; off: number; len: number }) => {
+    showAt = words ?? null;
     moves++;
-    history.visit(id);
-    column.open();
+    at.trail.visit(id);
+    at.openPage();
     return showCurrent();
   };
   const went = (to: string | null) => {
@@ -451,13 +543,17 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     moves++;
     return showCurrent();
   };
-  const back = () => went(history.back());
-  const forward = () => went(history.forward());
+  const back = () => went(at.trail.back());
+  const forward = () => went(at.trail.forward());
 
   const warn = (what: string) => (err: unknown) => console.warn(`hoard: page column: ${what}`, err);
   backButton.addEventListener('click', () => { back(); });
   forwardButton.addEventListener('click', () => { forward(); });
-  closeButton.addEventListener('click', () => { column.close(); });
+  closeButton.addEventListener('click', () => { at.closePage?.(); });
+  againButton.addEventListener('click', () => {
+    title.focus();
+    showCurrent();
+  });
   showPagesButton.addEventListener('click', () => { tree.reveal(null).catch(warn('Pages did not show')); });
   actionsButton.addEventListener('click', async () => {
     const id = stored?.id;
@@ -467,13 +563,13 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
       '-',
-      { label: t('Show in Pages'), value: 'show' },
+      { label: at.words.inList, value: 'show' },
     ], { from: actionsButton });
     if (choice === 'rename' || choice === 'move') tree.edit(choice, id).catch(warn(`${choice} did not start`));
     else if (choice === 'show') tree.reveal(id).catch(warn('Pages did not show'));
   });
-  // on the column, which holds the keyboard after a click on one of its buttons (app/startup.js)
-  column.element.addEventListener('keydown', (e) => {
+  // on the place itself, which holds the keyboard after a click on one of its buttons (app/startup.js)
+  const pageKeys = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.isComposing) return;
     if (e.key === 'F2' && !e.altKey && !e.shiftKey && stored) {
       e.preventDefault();
@@ -484,8 +580,30 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     e.preventDefault();
     if (e.key === 'ArrowLeft') back();
     else forward();
-  });
+  };
+  // What had the keyboard was drawn over, hidden or disabled, and nothing else took it: the page's
+  // side takes it, so that its keys and Esc still answer there. A blur asked for stands.
+  const takeKeys = (place: Place, had: HTMLElement) => {
+    if (place !== at || !place.shows() || document.activeElement !== document.body) return;
+    if (!had.isConnected || (had as HTMLButtonElement).disabled || !had.checkVisibility({ visibilityProperty: true })) place.page.focus({ preventScroll: true });
+  };
+  for (const place of [beside, onNotes]) {
+    place.page.addEventListener('keydown', pageKeys);
+    place.page.addEventListener('focusout', (e) => { if (!e.relatedTarget) queueMicrotask(() => takeKeys(place, e.target as HTMLElement)); });
+  }
   refreshNav();
+
+  // The Notes screen has no Refresh: its list is read when it shows, when NEO's window is come back
+  // to and after each change. The page is read again as well, for the writer may have been away.
+  const notesShow = () => {
+    if (at === onNotes) showCurrent();
+    else stand(onNotes);
+    tree.refresh(true);
+  };
+  neo.on('notes-open', notesShow);
+  neo.on('notes-close', beforeLeaving);
+  window.addEventListener('focus', () => { if (notes.isOpen()) tree.refresh(true); });
+  if (notes.isOpen()) notesShow();
 
   return {
     open,
@@ -499,11 +617,14 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     tree: { refresh: () => tree.refresh(), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null) },
     /** The page shown again, as saved now (after an import, say). */
     reload: () => showCurrent(),
-    /** The column itself, which holds the keyboard after a click on one of its buttons. */
-    column: column.element,
-    /** The rest of the notes: the Pages tab, the divider and their menus. */
-    parts: notesParts({ column: column.element, list: pagesTab.element }),
-    tellInList: (text: string) => { tree.tell(text); },
+    /** Where the page stands now: read it each time, as the page moves. */
+    get place() { return at; },
+    /** Whether what is said on the page now is there for the writer: not while it goes to its other place, nor under another of NEO's screens. */
+    seen: () => !leavingPlace && root.checkVisibility(),
+    /** The rest of the notes, where they stand now: the tree of pages, what is beside the page, and their menus. */
+    parts: notesParts(() => at),
+    /** Where the tree says things. */
+    listStatus: tree.status,
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,

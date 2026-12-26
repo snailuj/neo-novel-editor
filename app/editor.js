@@ -31,6 +31,11 @@ async function savesLanded(bookId) {
   if (!saves.length) return;
   await Promise.race([Promise.allSettled(saves), new Promise((resolve) => setTimeout(resolve, 3000))]);
 }
+// The shelf goes, and the vault's notes with it if they were what showed (notes-screen.js)
+function leaveShelf() {
+  if (window.NeoNotes) NeoNotes.leave();
+  $('#bookshelf-view').hidden = true;
+}
 async function openBook(bookId) {
   // a book being exported from the shelf finishes first (it borrows the
   // open book's place for the moment it takes)
@@ -80,7 +85,7 @@ async function openBook(bookId) {
   darlings = openedList(bookId, 'darlings', sideDarlings);
   if (window.NeoPlugins) NeoPlugins.emit('book-open', { bookId });
 
-  $('#bookshelf-view').hidden = true;
+  leaveShelf();
   $('#editor-view').hidden = false;
   applyBright();
   document.execCommand('defaultParagraphSeparator', false, 'p');

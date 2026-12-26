@@ -20,8 +20,8 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 // src/store/ holds the strings main.js shows for the library (the catalog, a new book, the first shelf)
 const STORE_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'store')).filter((f) => f.endsWith('.ts')).map((f) => 'src/store/' + f);
-// the hoard plugin's page column and Pages tab, through NeoI18n (src/hoard/say.ts)
-const COLUMN_FILES = ['split-column.js', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/pane-tree.ts'];
+// the hoard plugin's page column, Notes screen and Pages tab, through NeoI18n (src/hoard/say.ts)
+const COLUMN_FILES = ['split-column.js', 'notes-screen.js', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/pane-tree.ts', 'src/hoard/wiki/places.ts'];
 const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...COLUMN_FILES, ...STORE_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
 const HTML_FILES = ['index.html', 'pocket/www/index.html'];
 const LOCALES = path.join(ROOT, 'locales');

@@ -115,9 +115,15 @@ const tk = (s) => s;
 
 // The Notes and Outline tabs keep their default names in English and show
 // them in the current language; a name the writer chose shows as written.
+// The Notes tab reads Book notes, because Notes is the vault's own screen
+// (notes-screen.js); the name kept in book.json stays Notes, as other copies
+// of NEO write it. A writer who typed Notes themselves keeps it: renaming a tab
+// is the one thing that writes library.tabDefaults. A later rename of the tab in
+// another book replaces that record, and book.json alone cannot tell the two apart.
 const tabName = (kind) => {
   const n = (book && book.tabNames && book.tabNames[kind]) || (kind === 'notes' ? 'Notes' : kind === 'outline' ? 'Outline' : kind);
-  return n === 'Notes' || n === 'Outline' ? t(n) : n;
+  if (n === 'Notes') return library.tabDefaults && library.tabDefaults.notes === 'Notes' ? n : t('Book notes');
+  return n === 'Outline' ? t(n) : n;
 };
 
 // What each entry in the Chapters pane is. Every entry is a chapter unless
@@ -344,6 +350,9 @@ const $ = (sel) => document.querySelector(sel);
 // The page column (split-column.js) holds a plugin's own editor. A key or action that acts on the
 // book does nothing to the book while the caret is there, so each of them asks this first.
 const inPageColumn = (node) => !!(window.NeoSplit && NeoSplit.contains && NeoSplit.contains(node));
+// The vault's notes show, with no book open (notes-screen.js): what acts on a book, or on the shelf,
+// asks this first and does nothing. Pocket has no such screen.
+const notesShowing = () => !!window.NeoNotes && NeoNotes.showing();
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 // The counters change as the writer types. Swapping their text node (what

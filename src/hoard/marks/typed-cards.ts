@@ -21,6 +21,7 @@ import { isHtmlNote } from '../../librarian/html-note.ts';
 import { settleInLater, settleTyped, typedMarks, typedWords, type ReadText, type Settled, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
 import { noteAfter, type TypedNote } from '../pages/typed.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import type { Place } from '../wiki/places.ts';
 import { takenBack } from './note-change.ts';
 import { readText } from './typed-lines.ts';
 
@@ -104,7 +105,7 @@ interface Settling { at: number; label: string; before: string; after: string }
 export type TypedChange = { from: string; to: string } | ({ moved: boolean } & ({ refused: Unsettled } | { why: string }));
 
 interface Pane {
-  column: HTMLElement;
+  readonly place: Place;
   root: HTMLDivElement;
   body: HTMLDivElement;
   open(id: string): Promise<void>;
@@ -238,10 +239,10 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
 
   // ---- place and focus ------------------------------------------------------------------
   // The writer is still at the cards while the focus is, or while a redraw has dropped it, or
-  // when a click there has left it on the column. A note read again puts it on its title.
+  // when a click there has left it on the page's side. A note read again puts it on its title.
   const here = () => {
     const at = document.activeElement;
-    return !at || at === document.body || at === pane.column || element.contains(at) || at === pane.root.querySelector('.hoard-wiki-title');
+    return !at || at === document.body || at === pane.place.page || element.contains(at) || at === pane.root.querySelector('.hoard-wiki-title');
   };
 
   /** Draws again with the list where it was on the screen, whatever changed height above it. */

@@ -2088,6 +2088,7 @@ async function showWhatsNew(notes) {
 // Text size and the reset travel with page zoom; the menu item and the
 // keyboard fallback share this so the two cannot drift.
 async function setEditorFontSize(value) {
+  if (notesShowing()) return; // neither the covers nor the book's page is on screen
   // ⌘+ and ⌘− on the shelf make the covers larger and smaller
   if (shelfShowing()) { stepShelfZoom(value); return; }
   // …on the outline's cards, the cards
@@ -2104,11 +2105,15 @@ async function setEditorFontSize(value) {
   keepReadingPlace(applyFonts);
 }
 
+// A menu command that does nothing now, and says nothing: any but help under the shortcut sheet, and
+// one that acts on a book while the vault's notes show, for then no book is open (notes-screen.js)
+const deafTo = (type) => type !== 'help' && (!!$('#keyboard-shortcuts') || (notesShowing() && !NeoNotes.forWholeApp(type)));
+
 window.neo.onMenu(async (msg) => {
   // full screen and focus mode together hide the bottom bar until hovered
   // (styles.css); the window says when it goes in and out, whatever is open
   if (msg.type === 'fullScreen') { document.body.classList.toggle('full-screen', !!msg.value); return; }
-  if ($('#keyboard-shortcuts') && msg.type !== 'help') return;
+  if (deafTo(msg.type)) return;
   // a command in the Plugins menu (plugins-main.js) goes to its plugin
   if (msg.type === 'plugin-command') { if (window.NeoPlugins) NeoPlugins.runCommand(msg.plugin, msg.command); return; }
   // a window the menu opens (⌘, for Goals, say) never stacks on one that's

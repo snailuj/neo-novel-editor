@@ -288,6 +288,24 @@ test('a read after a change starts after any read already out', async () => {
   await idle;
 });
 
+// Rule: a read asked for again starts at once, whatever is out, as the one out may never answer;
+// and an answer that comes late to the read given up on does not end the newer one's turn.
+test('a read asked for again does not wait for the one out, whose late answer changes nothing', async () => {
+  const answers: ((v: string) => void)[] = [];
+  let calls = 0;
+  const reads = sharedReads(() => { calls++; return new Promise<string>((resolve) => answers.push(resolve)); });
+  const stuck = reads.shared();
+  const again = reads.again();
+  assert.equal(calls, 2, 'the second read does not wait');
+  answers[0]!('late');
+  assert.equal(await stuck, 'late');
+  await new Promise((resolve) => setImmediate(resolve));
+  const beside = reads.shared();
+  assert.equal(calls, 2, 'the newer read is still the one out, and shared');
+  answers[1]!('in time');
+  assert.deepEqual(await Promise.all([again, beside]), ['in time', 'in time']);
+});
+
 // Rule: the tree filter keeps every ancestor folder of a match visible and hides the rest:
 // a page shows when its title holds the words typed (case and accents aside), every folder
 // above it shows open, and folders and pages with no match do not show at all.

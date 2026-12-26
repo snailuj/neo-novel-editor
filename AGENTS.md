@@ -22,11 +22,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a feature. The product is 
 |---|---|
 | `main.js` | Window, menus, every filesystem operation, import parsing, PDF, backups |
 | `preload.js` | The entire renderer API, `window.neo` |
-| `index.html` | Two views: `#bookshelf-view` and `#editor-view`. CSP is `script-src 'self'` |
+| `index.html` | Three views, one shown at a time: `#bookshelf-view`, `#notes-view` and `#editor-view`. CSP is `script-src 'self'` |
 | `app/*.js` | The whole UI (the window), one file per area, loaded in order by `index.html` and Pocket's page (`scripts/app-files.js` holds the order). They share one global scope, as one file did |
 | `styles.css` | All styling. Tokens are CSS variables at the top |
 | `covers.js` | Shelf covers in the window: seeded canvas art plus real title type. `window.NeoCovers` |
 | `split-column.js` | The page column beside the manuscript, which a plugin fills (`plugins.js`, API 7). `window.NeoSplit`. Pocket does not load it |
+| `notes-screen.js` | The Notes screen: the list and the note shown with no book open, which a plugin fills (`plugins.js`, API 7), and the Books and Notes switch. `window.NeoNotes`. A command that acts on a book does nothing while it shows: ask `notesShowing()`. Pocket does not load it |
 | `art.js` | Painted covers in the main process. OpenAI only. Title and author are never sent to the image model |
 | `i18n.js` | `t()` / `tk()`, shared by main and the window. English source text is the key |
 | `spell-worker.js` | Hunspell WASM, forked with `utilityProcess`. Messages: `load`, `check`, `suggest`, `add` |
@@ -168,7 +169,7 @@ NEO Library/
   book-<slug>-<id>/
     book.json           metadata and chapterOrder
     chapters/<id>.html
-    notes.html          the Notes tab's page for the whole book
+    notes.html          the Book notes tab's page for the whole book
     notes-<chapter id>.html   a chapter's notes page (NOTES PAGES in app/nav.js)
     outline.html
     darlings.json
@@ -217,7 +218,7 @@ node scripts/i18n.js template
 node scripts/i18n.js check fr
 ```
 
-`scripts/i18n.js` only scans `app/`, `main.js`, `covers.js`, the page column's files (`split-column.js`, `src/hoard/wiki/pane.ts`, `src/hoard/wiki/pane-tree.ts`), `src/store/`, `index.html`, and Pocket's own `pocket/www/index.html` and `pocket/www/pocket-bridge.js`. A new string in another file will not enter the template until that list includes it. Pocket's page marks its words with the same `data-i18n*` attributes as the desktop's, and its ⋯ sheet and bridge use `t()`.
+`scripts/i18n.js` only scans `app/`, `main.js`, `covers.js`, the page column's and the Notes screen's files (`split-column.js`, `notes-screen.js`, `src/hoard/wiki/pane.ts`, `src/hoard/wiki/pane-tree.ts`, `src/hoard/wiki/places.ts`), `src/store/`, `index.html`, and Pocket's own `pocket/www/index.html` and `pocket/www/pocket-bridge.js`. A new string in another file will not enter the template until that list includes it. Pocket's page marks its words with the same `data-i18n*` attributes as the desktop's, and its ⋯ sheet and bridge use `t()`.
 
 Details, plural forms, and regional fallback (`fr-CA` → `fr` → English) are in [TRANSLATING.md](TRANSLATING.md). Quotation marks follow the spellcheck language (`QUOTE_STYLES` in `app/`). Import chapter detection is `CHAPTER_WORDS` in `main.js`. Cover small-words are `CONNECTORS` in `covers.js`.
 

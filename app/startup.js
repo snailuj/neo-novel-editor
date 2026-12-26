@@ -91,15 +91,17 @@ for (const id of ['#author-chip', '#goal-counter', '#word-counter', '#pos-counte
 // focusable: after a click on a book, a chapter row, a tab, a counter or a
 // button there, the writer's next keys don't press it again, wake the bottom
 // bar or slide a pane open. (Text fields keep focus; they always show it.)
-// A button in the page column hands the keyboard to the card it is on, or to the
-// column itself, not to nowhere: from there Esc still goes back to the book, not out to the shelf. So
-// does one the keyboard had reached before the pointer pressed it.
+// A button in the page column, or in the note on the Notes screen, hands the keyboard to
+// the card it is on, or to that side itself, not to nowhere: from there Esc still goes back
+// to the book or the list, and the page's keys go on working. So does one the keyboard had
+// reached before the pointer pressed it.
+const PAGE_BUTTON = ':is(#split-column, #notes-page) button';
 document.addEventListener('mouseup', (e) => {
   const el = document.activeElement;
   if (!el || el === document.body || el.closest('.modal-backdrop')) return;
-  if (el.matches(':focus-visible') && !(el.matches('#split-column button') && el.contains(e.target))) return;
+  if (el.matches(':focus-visible') && !(el.matches(PAGE_BUTTON) && el.contains(e.target))) return;
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
-  else if (el.matches('#split-column button')) el.parentElement.closest('[tabindex="-1"]').focus({ preventScroll: true });
+  else if (el.matches(PAGE_BUTTON)) el.parentElement.closest('[tabindex="-1"]').focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row
@@ -233,6 +235,7 @@ document.addEventListener('keydown', (e) => {
   if ($('#editor-view').hidden) {
     if (!regionKey(e)) return;
     e.preventDefault();
+    if (notesShowing()) { NeoNotes.step(e.shiftKey); return; }
     const at = SHELF_REGIONS.findIndex((r) => r.box().contains(document.activeElement));
     SHELF_REGIONS[at < 0 ? 0 : (at + 1) % SHELF_REGIONS.length].enter();
     return;
@@ -405,6 +408,15 @@ function applyLook() {
 // the page column keeps the reader's place as it opens, closes and resizes, and gives the keyboard
 // back to the page when it goes (split-column.js)
 if (window.NeoSplit && NeoSplit.attach) NeoSplit.attach({ focusBook: focusPage, keepPlace: keepReadingPlace });
+
+// The shelf comes back as the library now is, and the menu bar follows which of the two shows
+if (window.NeoNotes) {
+  NeoNotes.on('open', () => {
+    spReportState();
+    mdJustSet = dashJustSet = capJustSet = null; // the next ⌘Z is the note's (app/typing-rules.js)
+  });
+  NeoNotes.on('close', () => { spReportState(); if (!book) refreshFromDisk(); });
+}
 
 // Plugins (plugins.js) come last, once all of NEO is defined. Getters,
 // because book, chapterHTML and currentTab are reassigned. book is handed

@@ -216,11 +216,15 @@ export function startMarks(neo: NeoApiV6, o: { follow?: (target: string) => void
     hiddenLine.hidden = !on;
     paint();
   };
-  const toggleHidden = () => {
-    setHidden(!hidden);
-    neo.status(hidden ? `Comments hidden. ${TOGGLE_KEYS} shows them again.` : 'Comments shown.');
+  const say = (text: string) => {
+    neo.status(text);
     clearTimeout(saidTimer);
     saidTimer = setTimeout(() => neo.status(''), STATUS_MS);
+  };
+  const toggleHidden = () => {
+    if (!neo.book()) { say('Open a book to show or hide its comments.'); return; }
+    setHidden(!hidden);
+    say(hidden ? `Comments hidden. ${TOGGLE_KEYS} shows them again.` : 'Comments shown.');
   };
   neo.addCommand('toggle-comments', toggleHidden);
   window.addEventListener('keydown', (e) => {
@@ -497,6 +501,7 @@ export function startMarks(neo: NeoApiV6, o: { follow?: (target: string) => void
   };
 
   function addComment() {
+    if (!neo.book()) { say('Open a book to add a comment to it. In a note, select some words and choose Comment on selection.'); return; }
     if (composing) {
       // a second Add Comment keeps the open comment, its words and its passage
       pane.show();
