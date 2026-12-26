@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { EDITOR, LONG, PAGE, VAULT, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+import { EDITOR, LONG, PAGE, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
 // pointer and by key, within its limits, and is where it was left when NEO is next opened; each side
@@ -286,5 +286,34 @@ test('Tab reaches the filter and then New page, as they are drawn, on Notes and 
     await seedBook(page);
     await pagesTab(page);
     await filterThenNew(page, '#nav-pane');
+  });
+});
+
+test('what the list says under New page starts where the names start', async () => {
+  await onVault(async (vault) => {
+    const { app, page } = vault;
+    const startOf = (selector) => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
+    for (const [width, zoom] of [[1440, 1], [700, 1.5]]) {
+      await size(vault, width, 800);
+      await page.evaluate((zoom) => { document.documentElement.style.setProperty('--ui-zoom', String(zoom)); }, zoom);
+      const names = await startOf('#notes-list .hoard-tree-root .hoard-tree-label');
+      await page.locator('#notes-list .hoard-tree-filter-input').click();
+      await page.keyboard.type('zzz');
+      const none = page.locator('#notes-list .hoard-tree-empty:visible');
+      await expect(none).toContainText('No page title holds');
+      expect(Math.abs(await startOf('#notes-list .hoard-tree-empty:visible') - names), `no match, ${width} at ${zoom}`).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(none).toHaveCount(0);
+    }
+    // the list not read: the reason and Try again
+    await answers(app, { 'pages.list': 'fail' });
+    await placeButton(page, 'books').click();
+    await placeButton(page, 'notes').click();
+    const alert = page.locator('#notes-list .hoard-tree-alert');
+    await expect(alert).toContainText('the disk could not be reached');
+    const names = await startOf('#notes-list .hoard-tree-root .hoard-tree-label');
+    for (const part of ['.hoard-tree-alert', '.hoard-again']) {
+      expect(Math.abs(await startOf(`#notes-list ${part}`) - names), part).toBeLessThanOrEqual(1);
+    }
   });
 });
