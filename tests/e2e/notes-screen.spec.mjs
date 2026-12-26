@@ -1,0 +1,110 @@
+import { test, expect } from '@playwright/test';
+import { rm } from 'node:fs/promises';
+import { seedBook } from '../support/electron-profile.mjs';
+import { EDITOR, LAMPS, LINES, PAGE, TIDES, VAULT, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+
+// The Notes screen (notes-screen.js), filled by the hoard plugin's one tree and one page, with a
+// real pointer and real keys. Rules: NEO shows one place at a time, the one used last on this
+// device, and Notes when there are no books; with no book open any note opens, is typed in and is
+// saved, and its file holds what was typed; with a book open the notes are in the split column, as
+// before.
+
+/** `run` on a vault opened with no book. */
+async function onVault(run, options) {
+  const vault = await launchVault(options);
+  try {
+    await run(vault);
+  } finally {
+    await vault.fixture.close();
+  }
+}
+
+test('a vault with no books opens on its notes, and one is opened, typed in and saved there', async () => {
+  await onVault(async ({ page, library }) => {
+    await expect.poll(() => showing(page)).toBe('notes');
+    await expect(placeButton(page, 'notes')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator(`${PAGE}`)).toContainText('Choose a note');
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await expect(page.locator(LINES).nth(1)).toHaveText('The harbour floods twice a day.');
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.type(' Once at night.');
+    await expect.poll(() => onDisk(library, TIDES)).toBe(VAULT[TIDES].replace('twice a day.', 'twice a day. Once at night.'));
+    await expect(page.locator(EDITOR)).toBeFocused();
+    // no other file changed
+    expect(onDisk(library, LAMPS)).toBe(VAULT[LAMPS]);
+  });
+});
+
+test('the switch goes between the books and the notes, stays in its spot and keeps the focus', async () => {
+  await onVault(async ({ page }) => {
+    await expect.poll(() => showing(page)).toBe('notes');
+    await openNote(page, 'Lamp keepers', 'Lore', 'Coast');
+    const spot = await placeButton(page, 'books').boundingBox();
+    await placeButton(page, 'books').click();
+    expect(await showing(page)).toBe('books');
+    expect(await placeButton(page, 'books').boundingBox()).toEqual(spot);
+    await expect(placeButton(page, 'books')).toBeFocused();
+    await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
+    await expect(placeButton(page, 'notes')).not.toHaveAttribute('aria-current', 'page');
+    // the place shown is a no-op
+    await page.keyboard.press('Enter');
+    expect(await showing(page)).toBe('books');
+    await page.keyboard.press('Tab');
+    await expect(placeButton(page, 'notes')).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await showing(page)).toBe('notes');
+    await expect(placeButton(page, 'notes')).toBeFocused();
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Lamp keepers');
+  });
+});
+
+test('NEO opens on the place used last on this device', async () => {
+  const first = await launchVault();
+  let profile = first.profile;
+  try {
+    const book = await seedBook(first.page, '<p>A line of the book.</p>');
+    expect(await showing(first.page)).toBe('book');
+    await first.page.locator('#back-to-shelf').click();
+    expect(await showing(first.page)).toBe('books');
+    await first.fixture.close({ remove: false });
+
+    // the book was used last, so NEO opens on the books
+    let next = await launchVault({ profile });
+    await expect(placeButton(next.page, 'books')).toHaveAttribute('aria-current', 'page');
+    expect(await showing(next.page)).toBe('books');
+    await placeButton(next.page, 'notes').click();
+    await next.fixture.close({ remove: false });
+
+    next = await launchVault({ profile });
+    await expect(row(next.page, 'Lore')).toBeVisible();
+    expect(await showing(next.page)).toBe('notes');
+    // and a book opens from the shelf as ever
+    await placeButton(next.page, 'books').click();
+    await next.page.locator(`.book[data-id="${book}"], .book`).first().click();
+    await expect.poll(() => showing(next.page)).toBe('book');
+    await next.fixture.close({ remove: false });
+    profile = next.profile;
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test('a book open keeps the notes in the split column, and each place keeps its own note', async () => {
+  await onVault(async ({ page }) => {
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await seedBook(page, '<p>A line of the book.</p>');
+    expect(await showing(page)).toBe('book');
+    // nothing followed the writer into the book
+    await expect(page.locator('#split-body .hoard-page-column')).toHaveCount(1);
+    await expect(page.locator('#editor-view')).not.toHaveClass(/split-open/);
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'lore/The old wall.html');
+    await expect(page.locator('#split-column .hoard-wiki-title')).toHaveText('The old wall');
+    await expect(page.locator('#notes-page')).toBeHidden();
+    await page.locator('#back-to-shelf').click();
+    await placeButton(page, 'notes').click();
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Tide tables');
+    await expect(page.locator('#split-body .hoard-page-column')).toHaveCount(0);
+    await unfold(page, 'Inbox');
+    await expect(row(page, 'Tide tables')).toHaveAttribute('aria-current', 'page');
+  });
+});

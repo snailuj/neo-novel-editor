@@ -270,6 +270,31 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .hoard-tree .hoard-tree-submit { color: var(--accent); font-weight: 600; }
 
+/* The same page and tree on the Notes screen (wiki/places.ts), which has the room for larger type:
+   17px text and a 22px title, in a measure of 34em. The list lines up under NEO's name. */
+.hoard-again {
+  min-block-size: 44px; margin-block: 8px; padding-inline: 14px; background: none; border: 1px solid currentColor;
+  border-radius: 6px; font-size: 13px; color: var(--pc-accent, var(--accent)); cursor: pointer;
+}
+.hoard-tree .hoard-again { margin-inline: 18px 14px; }
+.hoard-moving .hoard-col-inner { visibility: hidden; }
+#notes-page .hoard-col-scroll { padding-inline: 32px 21px; }
+#notes-page .hoard-col-inner { max-inline-size: 578px; }
+#notes-page .hoard-wiki-title { font-size: 22px; }
+#notes-page .hoard-wiki-page, #notes-page .hoard-note-editor { font-size: 17px; }
+/* nothing to come back to the book for, so the menu ends the toolbar */
+#notes-page .hoard-col-actions { margin-inline-end: -14px; }
+/* a card's controls show without the pointer on it */
+#notes-page .hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+#notes-list .hoard-tree { --g: 42px; display: flex; flex-direction: column; block-size: 100%; }
+#notes-list .hoard-tree-body { flex: 1; min-block-size: 0; overflow-y: auto; padding-block: 6px 20px; }
+#notes-list .hoard-tree-filter { order: -1; padding-inline: 60px 16px; font-size: 13px; color: var(--hoard-row); }
+#notes-list .hoard-tree-filter-input { min-block-size: 44px; padding-inline: 10px; border-radius: 6px; }
+#notes-list .hoard-tree-head { padding: 8px 16px 12px 60px; border-block-end: 1px solid var(--hoard-line); }
+#notes-list .hoard-tree-refresh { display: none; }
+#notes-list .hoard-tree-new { flex: 1; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
+#notes-list .hoard-tree-new:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
 /* Editing in the column (wiki/pane-edit.ts): the page takes the caret as NEO's own pages
    do, with no outline of its own; an empty line keeps a line's height so the caret can
    go in. The librarian's mode line reads as the column's meta does. */
@@ -334,24 +359,24 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-pane-marks .hoard-alert, .hoard-pane-marks .hoard-status { margin-inline: 0; }
 .hoard-pane-composer { cursor: default; }
 .hoard-pane-marks .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
-#split-body .sticky:is(.hoard-mark, .hoard-pane-composer) {
+:is(#split-body, #notes-page) .sticky:is(.hoard-mark, .hoard-pane-composer) {
   margin: 0 0 12px; padding: 10px 12px; border-radius: 6px; box-shadow: none;
   background: var(--pc-card); color: var(--ink); border-inline-start: 3px solid var(--pc-accent);
   font-size: 13px; line-height: 1.45;
 }
-#split-body .sticky.hoard-mark.active { border-inline-start-width: 6px; }
-#split-body .sticky.hoard-mark.resolved { border-inline-start-color: var(--pc-muted); }
-#split-body .sticky .s-ch { font-size: 12px; font-style: italic; text-transform: none; letter-spacing: 0; color: var(--pc-muted); }
-#split-body .sticky .hoard-quote { display: flex; align-items: center; min-block-size: 44px; margin-block: -10px -4px; }
-#split-body .sticky :is(.hoard-who, .hoard-label) { font-size: 12px; color: var(--pc-muted); }
-#split-body .sticky textarea { color: var(--ink); }
-#split-body .sticky .s-actions button { font-size: 12px; color: var(--pc-muted); }
-#split-body .sticky .s-actions button:hover { color: var(--pc-accent); }
-#split-body .sticky .s-actions .s-sep { color: var(--pc-rule); }
+:is(#split-body, #notes-page) .sticky.hoard-mark.active { border-inline-start-width: 6px; }
+:is(#split-body, #notes-page) .sticky.hoard-mark.resolved { border-inline-start-color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .s-ch { font-size: 12px; font-style: italic; text-transform: none; letter-spacing: 0; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .hoard-quote { display: flex; align-items: center; min-block-size: 44px; margin-block: -10px -4px; }
+:is(#split-body, #notes-page) .sticky :is(.hoard-who, .hoard-label) { font-size: 12px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky textarea { color: var(--ink); }
+:is(#split-body, #notes-page) .sticky .s-actions button { font-size: 12px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky .s-actions button:hover { color: var(--pc-accent); }
+:is(#split-body, #notes-page) .sticky .s-actions .s-sep { color: var(--pc-rule); }
 /* a suggestion's words read as they were typed, and a typed one's card names what it is */
-#split-body .sticky:is(.waiting, .hoard-typed-card) .hoard-quote { font-size: 13px; font-style: normal; color: inherit; }
-#split-body .sticky.hoard-typed-card .hoard-quote { display: block; min-block-size: 0; margin-block: 0; font-weight: 600; }
-#split-body .stickies-empty { padding: 0; text-align: start; font-size: 13px; color: var(--pc-muted); }
+:is(#split-body, #notes-page) .sticky:is(.waiting, .hoard-typed-card) .hoard-quote { font-size: 13px; font-style: normal; color: inherit; }
+:is(#split-body, #notes-page) .sticky.hoard-typed-card .hoard-quote { display: block; min-block-size: 0; margin-block: 0; font-weight: 600; }
+:is(#split-body, #notes-page) .stickies-empty { padding: 0; text-align: start; font-size: 13px; color: var(--pc-muted); }
 .hoard-pane-marks .hoard-mark .hoard-label, .hoard-pane-marks .hoard-mark .hoard-reply, .hoard-pane-marks .hoard-mark .s-actions { opacity: 0; }
 .hoard-pane-marks .hoard-mark:hover :is(.hoard-label, .hoard-reply, .s-actions),
 .hoard-pane-marks .hoard-mark.active :is(.hoard-label, .hoard-reply, .s-actions),

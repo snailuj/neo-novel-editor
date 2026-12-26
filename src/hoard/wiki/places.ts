@@ -1,0 +1,68 @@
+// The two places the one page and the one tree of pages stand, one at a time: beside the book
+// being written (the page column and the left pane's Pages tab), and on the Notes screen, which
+// shows with no book open (the host's notes(), notes-screen.js). pane.ts moves the same elements
+// between them, so a note is read, edited, saved and marked by the same code in both, and there is
+// never a second editor on one file. Each place has its own trail of pages and its own place on the
+// page, so a book opened does not carry a note along and closing it brings the note back.
+import { t } from '../say.ts';
+import { PageHistory } from './history.ts';
+
+export interface Place {
+  /** Holds the page, and the keyboard after a click on one of the page's buttons. */
+  readonly page: HTMLElement;
+  /** Holds the tree. */
+  readonly list: HTMLElement;
+  /** Brings the page into view. */
+  openPage(): void;
+  /** Brings the tree into view. */
+  openList(): void;
+  /** Takes the page out of view; null where it stays. */
+  readonly closePage: (() => void) | null;
+  readonly trail: PageHistory;
+  /** How far down its page the writer was when it last left. */
+  scroll: number;
+  /** What this place calls things. */
+  readonly words: {
+    /** With no page picked. */
+    empty: string;
+    inList: string;
+    showInList(name: string): string;
+    unread(why: string): string;
+  };
+}
+
+export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
+  return {
+    page: column.element,
+    list: tab.element,
+    openPage: () => { column.open(); },
+    openList: () => { tab.show(); },
+    closePage: () => { column.close(); },
+    trail: new PageHistory(),
+    scroll: 0,
+    words: {
+      empty: t('No page open. Pick one under Pages in the left pane, or Ctrl+click a [[link]] in your writing.'),
+      inList: t('Show in Pages'),
+      showInList: (name) => t('Show {name} in Pages', { name }),
+      unread: (why) => t('The pages could not be read: {why}.', { why }),
+    },
+  };
+}
+
+export function onNotesScreen(notes: NeoNotesScreen): Place {
+  return {
+    page: notes.page,
+    list: notes.list,
+    openPage() {},
+    openList() {},
+    closePage: null,
+    trail: new PageHistory(),
+    scroll: 0,
+    words: {
+      empty: t('Choose a note from the list to read it here.'),
+      inList: t('Show in the list'),
+      showInList: (name) => t('Show {name} in the list', { name }),
+      unread: (why) => t('Your notes could not be read: {why}.', { why }),
+    },
+  };
+}
