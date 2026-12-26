@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile } from '../support/electron-profile.mjs';
-import { PAGE, caretAt, pageBeside, pageFile, paneSettled } from '../support/pane-page.mjs';
+import { PAGE, caretAt, pageBeside, pageFile, columnSettled } from '../support/pane-page.mjs';
 
 // Rule: what was typed in the pane before NEO closes is in the page's file, or is offered
 // when the page is next opened. NEO closes here the ways a writer closes it, by quitting
@@ -123,7 +123,7 @@ const sentThenChanged = (since, check) => acrossQuit(async ({ fixture, page, lib
 }, async (beside) => {
   await beside.page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
   await openPage(beside.page, NOTE);
-  await paneSettled(beside.page);
+  await columnSettled(beside.page);
   await check(beside);
 });
 

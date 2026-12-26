@@ -1,4 +1,4 @@
-// Editing an ordinary HTML note in the wiki pane. The note is read as lines (pane.ts), with
+// Editing an ordinary HTML note in the page column. The note is read as lines (pane.ts), with
 // its comments and suggestions; Edit this note puts the note editor (src/note-editor) in
 // their place, which shows the page as it reads while it is typed in and changes only the
 // bytes the writer edits. What is typed is saved a moment later as the writer's, on the
@@ -26,13 +26,11 @@ import type { ShownPage } from './pane.ts';
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
 
 interface Pane {
-  root: HTMLDivElement;
   body: HTMLDivElement;
   open(id: string): Promise<void>;
   reload(): Promise<void>;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
-  wide(on: boolean): void;
 }
 
 export interface NoteEditOptions {
@@ -100,14 +98,14 @@ function keptWords<T>(name: string) {
   try {
     drafts = new Map(Object.entries(JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, T>));
   } catch (err) {
-    console.warn('hoard: wiki pane: the unsaved words kept from before did not read', err);
+    console.warn('hoard: page column: the unsaved words kept from before did not read', err);
   }
   const write = () => {
     try {
       if (drafts.size) localStorage.setItem(name, JSON.stringify(Object.fromEntries(drafts)));
       else localStorage.removeItem(name);
     } catch (err) {
-      console.warn('hoard: wiki pane: unsaved words are kept only until NEO closes', err);
+      console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
   return {
@@ -325,7 +323,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (timer) clearTimeout(timer);
     timer = null;
     saving = saving.then(round).catch((err: unknown) => {
-      console.warn('hoard: wiki pane: a note did not save', err);
+      console.warn('hoard: page column: a note did not save', err);
       if (session) {
         session.sent = undefined;
         keep(session);
@@ -350,22 +348,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       if (typed === file.html || (sent === typed && standing(base, sent, file.html) === 'in')) kept.drop(id);
     }
   }
-  dropSaved().catch((err: unknown) => { console.warn('hoard: wiki pane: the words kept from before were not checked against their notes', err); });
+  dropSaved().catch((err: unknown) => { console.warn('hoard: page column: the words kept from before were not checked against their notes', err); });
 
   // ---- opening and closing ------------------------------------------------------------
-  // NEO slides its side pane away when the pointer leaves it, and a pane that narrows from
-  // under the pointer counts as left: it stays wide until the pointer goes.
-  function narrow() {
-    const side = pane.root.closest('aside');
-    if (!side?.matches(':hover')) {
-      pane.wide(false);
-      return;
-    }
-    side.addEventListener('mouseleave', () => { if (!session) pane.wide(false); }, { once: true });
-  }
-
   function start(page: ShownPage, typed = page.html, base = page.html) {
-    pane.wide(true);
     const editor = createHtmlEditor(box, { doc: base, host, label: `Text of ${page.title}`, onChange: () => { if (session) later(); } });
     if (typed !== base) editor.update(typed);
     session = { id: page.id, editor, base, conflict: null };
@@ -380,7 +366,6 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (editor.getDoc() !== base) keep(session);
     session = null;
     editor.destroy();
-    narrow();
     refresh();
     o.changed(false);
   }
@@ -393,7 +378,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       // which links lead somewhere is drawn from this
       await readPages();
     } catch (err) {
-      console.warn('hoard: wiki pane: the pages did not list, so a note\'s links are not checked', err);
+      console.warn('hoard: page column: the pages did not list, so a note\'s links are not checked', err);
     } finally {
       toggle.disabled = false;
     }

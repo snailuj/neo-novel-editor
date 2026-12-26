@@ -1,4 +1,4 @@
-// Places in the lines the Wiki pane draws, told by line and by offset in the line's text, so
+// Places in the lines the page column draws, told by line and by offset in the line's text, so
 // that they outlast the lines being drawn again.
 
 export interface Point { pIdx: number; off: number }

@@ -1,4 +1,4 @@
-// A card in the wiki pane for each suggestion typed in the note shown (typed-lines.ts draws
+// A card in the page column for each suggestion typed in the note shown (typed-lines.ts draws
 // them on its lines): what it changes, who made it and when, and Accept and Decline, or
 // Dismiss for a highlight or a comment. Settling one changes the note's file through the
 // pane's own save (pane-marks.ts, changeTyped), as the writer's change.
@@ -245,7 +245,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   /** Draws again with the list where it was on the screen, whatever changed height above it. */
   const drawInPlace = (top: number) => {
     draw();
-    const scroller = pane.root.closest('aside');
+    const scroller = pane.root.closest('.hoard-col-scroll');
     if (scroller && !element.hidden) scroller.scrollTop += list.getBoundingClientRect().top - top;
   };
 

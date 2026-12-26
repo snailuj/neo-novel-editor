@@ -1206,6 +1206,9 @@ document.addEventListener('keydown', (e) => {
   showHelp();
 });
 
+// the shelf, a dialog or the page column has the keys, not the book
+const keysElsewhere = (e) => $('#editor-view').hidden || !!document.querySelector('.modal-backdrop:not([hidden])') || inPageColumn(e.target);
+
 // ⌥⌘↓ / ⌥⌘↑ (Ctrl+Alt on Windows and Linux): next or previous chapter.
 // No menu item carries these any more, so the window catches them itself —
 // first, before the page or the outline can read them as plain arrows.
@@ -1221,7 +1224,7 @@ window.addEventListener('keydown', (e) => {
   const cmd = IS_POCKET ? (e.metaKey !== e.ctrlKey) : (IS_MAC ? e.metaKey : e.ctrlKey);
   if (arrows && (!cmd || !e.altKey || e.shiftKey)) return;
   if (pages && ((IS_MAC && !IS_POCKET) || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
-  if ($('#editor-view').hidden || document.querySelector('.modal-backdrop:not([hidden])')) return;
+  if (keysElsewhere(e)) return;
   e.preventDefault();
   e.stopPropagation();
   gotoChapter(e.key === 'ArrowDown' || e.key === 'PageDown' ? 1 : -1);

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { LINES, PAGE, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
 
-// An ordinary HTML note of a notes vault (lore/Harbour.html) in the wiki pane. Rules: each
+// An ordinary HTML note of a notes vault (lore/Harbour.html) in the page column. Rules: each
 // block of the note is one line, drawn as what it is, its words those the main side counts;
 // a link to another note opens the page at that address, not one of the same title; the
 // note is typed in through its own editor (note-edit.spec.mjs), while a comment or a suggestion on it still lands on
