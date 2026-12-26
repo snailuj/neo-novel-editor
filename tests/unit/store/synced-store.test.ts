@@ -263,8 +263,9 @@ for (const what of ['chapter', 'list, dropped by the window', 'list, dropped by 
   });
 }
 
-// Windows refuses to show a deleted file while another program still has it open, so the scan after the delete cannot tell.
-test('the server keeps an Unsaved/ copy until it has the chapter, also when the disk says only later that the copy is gone here', async (t) => {
+// Windows refuses to show a deleted file while another program still has it open, and may go on listing it, so the scan after the delete cannot tell.
+for (const listed of [false, true]) {
+test(`the server keeps an Unsaved/ copy until it has the chapter, also when the disk says only later that the copy is gone here${listed ? ', and lists it till then' : ''}`, async (t) => {
   const { startServer, tempHoard } = await import('../server/support.ts');
   const { createRemote } = await import('../../../src/store/sync/remote.ts');
   const { client } = await startServer(t, tempHoard(t));
@@ -288,9 +289,16 @@ test('the server keeps an Unsaved/ copy until it has the chapter, also when the 
     if (String(file) === where && !fs.existsSync(where)) { refused += 1; throw Object.assign(new Error('operation not permitted, stat'), { code: 'EPERM' }); }
     return stat(file, ...rest);
   }) as typeof fs.statSync);
+  const read = fs.readdirSync;
+  const entry = read(path.dirname(where), { withFileTypes: true }).find((e) => e.name === path.basename(where))!;
+  const still = t.mock.method(fs, 'readdirSync', ((dir: never, ...rest: never[]) => {
+    const found = read(dir, ...rest) as unknown as fs.Dirent[];
+    return listed && String(dir) === path.dirname(where) && !fs.existsSync(where) ? [...found, entry] : found;
+  }) as unknown as typeof fs.readdirSync);
   await store.writeChapter(book.id, 'c1', '<p>one two</p>', '<p>one</p>');
   assert.ok(refused > 0 && !fs.existsSync(where), 'the copy went, and the disk would not say so');
   busy.mock.restore();
+  still.mock.restore();
   await sync.tick();
   assert.ok(await real.get(copy), 'the server keeps the copy while the chapter waits');
   sync.setRemote(real);
@@ -299,6 +307,7 @@ test('the server keeps an Unsaved/ copy until it has the chapter, also when the 
   assert.deepEqual(sync.pending(), []);
   await sync.stop();
 });
+}
 
 // Rule: the server keeps an Unsaved/ copy until it has the chapter that holds the same words.
 for (const ending of ['accepted', 'clash'] as const) {
