@@ -166,7 +166,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return pages;
   };
 
-  function refresh() {
+  /** `follow`: words now beside the page are scrolled to. */
+  function refresh(follow = true) {
     const page = o.page();
     const conflicting = typeof session?.conflict === 'string';
     mode.hidden = !page || !isHtmlNote(page.html);
@@ -185,7 +186,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       removing(false);
     }
     text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
-    if (other && words) inView();
+    if (follow && other && words) inView();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -263,7 +264,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function keepBeside(id: string, words: string[]) {
     const has = new Set(beside.get(id)?.split('\n'));
     putBeside(id, words.filter((line) => !has.has(line)));
-    refresh();
+    // the writer may be typing further down the page
+    refresh(false);
   }
 
   /** A note's kept words, brought to its file, which reads `html`: what is left to put in the note, or nothing. */

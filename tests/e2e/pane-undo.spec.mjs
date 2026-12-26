@@ -22,14 +22,22 @@ const typeInPage = async ({ page, library }) => {
 // longer than the wait before a save, so a change to the page would have reached its file
 const settle = (page) => page.waitForTimeout(1100);
 
-async function beside(run) {
-  const at = await pageBeside(TEXT, { tracked: false });
+async function beside(run, extra = { [NOTE]: HARBOUR }) {
+  const at = await pageBeside(TEXT, { extra, tracked: false });
   try {
     await run(at);
   } finally {
     await at.fixture.close();
     await rm(at.profile, { recursive: true, force: true });
   }
+}
+
+/** The pane out of sight, and the caret nowhere. */
+async function closePane(page) {
+  await page.evaluate(() => { if (document.querySelector('#side-pin').getAttribute('aria-pressed') === 'true') document.querySelector('#side-pin').click(); });
+  await page.evaluate(() => { document.activeElement.blur(); document.querySelector('#side-pane').classList.remove('open'); });
+  await page.waitForFunction(() => document.querySelector('#side-pane').getBoundingClientRect().left >= innerWidth);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 }
 
 const byMenu = (fixture, what) => fixture.app.evaluate(({ BrowserWindow }, name) => { BrowserWindow.getAllWindows()[0].webContents[name](); }, what);
@@ -109,10 +117,7 @@ test('an undo with the pane closed and the caret nowhere leaves the page\'s save
   await beside(async (at) => {
     const { page, library } = at;
     await typeInPage(at);
-    await page.evaluate(() => { if (document.querySelector('#side-pin').getAttribute('aria-pressed') === 'true') document.querySelector('#side-pin').click(); });
-    await page.evaluate(() => { document.activeElement.blur(); document.querySelector('#side-pane').classList.remove('open'); });
-    await page.waitForFunction(() => document.querySelector('#side-pane').getBoundingClientRect().left >= innerWidth);
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await closePane(page);
     await page.keyboard.press('Control+z');
     await settle(page);
     expect(pageFile(library)).toBe(TYPED);
@@ -138,4 +143,111 @@ test('the page keeps its place and its comment marks when the book undoes past i
     expect(await marked()).toContain('harbour');
     expect(await scroller()).toBe(was);
   });
+});
+
+// The same rule for the other places in the pane that take typing.
+const NOTE = 'lore/Harbour.html';
+const HARBOUR = '<!doctype html>\n<title>Harbour</title>\n<body>\n<p>The wall is old.</p>\n<p>The boats are new.</p>\n</body>\n';
+const PLACES = {
+  'an open note': {
+    begin: async ({ page }) => {
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
+      await page.getByRole('button', { name: 'Edit this note' }).click();
+    },
+    // not by a click, as the pane may have slid out of sight
+    into: async ({ page }) => {
+      await page.evaluate(() => {
+        const editor = document.querySelector('.hoard-note-editor .cm-content');
+        editor.focus();
+        const line = [...editor.querySelectorAll('.cm-line')].find((l) => l.textContent.includes('boats'));
+        getSelection().selectAllChildren(line);
+        getSelection().collapseToEnd();
+      });
+      await page.keyboard.press('End');
+    },
+    words: ({ page }) => page.locator('.hoard-note-editor .cm-content').innerText(),
+    kept: async ({ library }, words) => { await expect.poll(() => pageFile(library, NOTE)).toBe(HARBOUR.replace('new.', `new.${words}`)); },
+  },
+  'a comment being written': {
+    begin: async ({ page }) => { await selectIn(page, 'harbour'); await page.locator('.hoard-pane-add').click({ force: true }); },
+    into: async ({ page }) => { await page.locator('#hoard-pane-compose-text').focus(); },
+    words: ({ page }) => page.locator('#hoard-pane-compose-text').inputValue(),
+    kept: async () => {},
+  },
+};
+
+for (const [name, place] of Object.entries(PLACES)) {
+  for (const by of ['key', 'menu']) {
+    test(`an undo or a redo in the book, by ${by}, leaves the words of ${name}`, async () => {
+      await beside(async (at) => {
+        const { fixture, page } = at;
+        const ask = (what) => (by === 'key' ? page.keyboard.press(what === 'undo' ? 'Control+z' : 'Control+Shift+z') : byMenu(fixture, what));
+        await place.begin(at);
+        await typeInBook(page);
+        await place.into(at);
+        await page.keyboard.type(' Twice.');
+        await place.kept(at, ' Twice.');
+        const typed = await place.words(at);
+        expect(typed).toContain('Twice.');
+        await inBook(page);
+        await ask('undo');
+        await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today.');
+        await ask('undo');
+        await expect(page.locator(BOOK)).toBeFocused();
+        await ask('redo');
+        await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today. Later');
+        await settle(page);
+        expect(await place.words(at)).toBe(typed);
+        await place.kept(at, ' Twice.');
+
+        // it still takes typing, and undoes that
+        await place.into(at);
+        await page.keyboard.type(' Or');
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => place.words(at)).not.toContain(' Or');
+        await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today. Later');
+
+        // taken back there, the words are not put back from the book
+        await inBook(page);
+        const left = await place.words(at);
+        await ask('redo');
+        await settle(page);
+        expect(await place.words(at)).toBe(left);
+      });
+    });
+  }
+}
+
+test('an undo with the pane closed and the caret nowhere leaves an open note\'s words', async () => {
+  await beside(async (at) => {
+    const { page } = at;
+    const place = PLACES['an open note'];
+    await place.begin(at);
+    await place.into(at);
+    await page.keyboard.type(' Twice.');
+    await place.kept(at, ' Twice.');
+    await closePane(page);
+    await page.keyboard.press('Control+z');
+    await settle(page);
+    await place.kept(at, ' Twice.');
+  });
+});
+
+test('a long note keeps its place when the book undoes past it', async () => {
+  const long = HARBOUR.replace('<p>The wall is old.</p>', Array.from({ length: 60 }, (_, i) => `<p>Line ${i} of the wall.</p>`).join('\n'));
+  await beside(async (at) => {
+    const { page } = at;
+    await PLACES['an open note'].begin(at);
+    await typeInBook(page);
+    await PLACES['an open note'].into(at);
+    await page.keyboard.type(' Twice.');
+    await inBook(page);
+    const places = () => page.evaluate(() => ['.hoard-note-editor .cm-scroller', '#side-pane', '.hoard-note-editor .cm-content']
+      .map((which) => { const e = document.querySelector(which); return [e.scrollTop, Math.round(e.getBoundingClientRect().top)]; }));
+    const was = await places();
+    await page.keyboard.press('Control+z');
+    await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today.');
+    await page.waitForTimeout(300);
+    expect(await places()).toEqual(was);
+  }, { [NOTE]: long });
 });

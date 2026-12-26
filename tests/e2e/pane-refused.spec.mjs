@@ -9,6 +9,7 @@ import { caretAt, keptWords, LINES, PAGE, pageBeside, pageFile, paneAlert, VELL 
 
 const OTHER = 'wiki/Other.html';
 const THIRD = 'wiki/Third.html';
+const LONG = 'wiki/Long.html';
 const TEXT = '<p data-block="b1">The harbour of Vell faces west.</p><p data-block="b2">Its keeper rows at dawn.</p>';
 const THEIRS = TEXT.replace('rows at dawn.', 'rows at dusk.');
 const MINE = 'Its keeper rows at dawn. Twice.';
@@ -17,8 +18,8 @@ const KEPT = '.hoard-note-beside';
 const open = (page, id) => page.evaluate((at) => window.hoard.wiki.pane.open(at), id);
 const title = (page) => page.locator('.hoard-wiki-title');
 
-async function beside(run) {
-  const extra = { [OTHER]: '<p data-block="o1">Another page.</p>', [THIRD]: '<p data-block="t1">A third.</p>' };
+async function beside(run, more = {}) {
+  const extra = { ...more, [OTHER]: '<p data-block="o1">Another page.</p>', [THIRD]: '<p data-block="t1">A third.</p>' };
   const at = await pageBeside(TEXT, { extra, tracked: false });
   try {
     // a page to go back to
@@ -151,4 +152,29 @@ test('words for a page that has gone are quoted in full', async () => {
     await expect(page.locator(paneAlert)).toContainText('no longer there');
     await expect(page.locator(paneAlert)).toContainText(MINE);
   });
+});
+
+test('the line being typed stays where it is when its words are kept above the page', async () => {
+  const lines = (theirs) => Array.from({ length: 40 }, (_, i) => `<p data-block="l${i}">${i === 36 ? theirs : ''}Line ${i} of the long page, with words enough.</p>`).join('');
+  await beside(async ({ page, library }) => {
+    await open(page, LONG);
+    const line = page.locator(LINES).nth(36);
+    await line.scrollIntoViewIfNeeded();
+    await line.click();
+    await page.keyboard.press('End');
+    const top = async () => Math.round((await line.boundingBox()).y);
+    const was = await top();
+    await writeFile(path.join(library, ...LONG.split('/')), lines('Theirs. '));
+    await page.keyboard.type(' Mine.');
+    await expect(page.locator(keptWords)).toHaveText('Line 36 of the long page, with words enough. Mine.');
+    await expect(line).toHaveText('Theirs. Line 36 of the long page, with words enough.');
+    await page.waitForTimeout(300);
+    expect(Math.abs(await top() - was)).toBeLessThan(40);
+    await expect(page.locator(PAGE)).toBeFocused();
+
+    // come back to, the page shows the box
+    await open(page, OTHER);
+    await open(page, LONG);
+    await expect(page.getByRole('button', { name: 'Remove these words' })).toBeInViewport();
+  }, { [LONG]: lines('') });
 });

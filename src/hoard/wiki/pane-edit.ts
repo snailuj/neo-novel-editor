@@ -513,7 +513,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ root: pane.root, body, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ root: pane.root, redraw: o.redraw, tell: o.tell });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
