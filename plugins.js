@@ -17,7 +17,8 @@
 //                             with nav: true, a tab of the left-hand pane
 //                             beside Chapters
 //   addCommand(id, run)       the handler for a command in the Plugins menu
-//   status(text)              a quiet line among the counters
+//   status(text)              a quiet line among the counters, or at the
+//                             foot of the list on the Notes screen
 //   invoke(channel, payload)  a call to its own main half (plugins-main.js)
 // and, for a plugin written for API 2:
 //   where()                   where the writer is, as a place (see where)
@@ -47,6 +48,10 @@
 //                             host-owned region, so every call gives the same
 //                             element. { element, open(), close(), isOpen(),
 //                             onClose(fn), onResize(fn) } (see column)
+//   notes()                   the Notes screen's two sides, shown with no book
+//                             open: { list, page, isOpen() } (see notesOf).
+//                             It opens and closes with notes-open and
+//                             notes-close
 // None of them writes a file: replace edits the page as typing does, and a
 // chapter reaches the disk through persistChapter alone. That is no wall.
 // A plugin's script runs in NEO's page, where window.neo, NEO's own way to
@@ -63,8 +68,9 @@
 
 (() => {
   const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
-  // column-open and column-close come from the page column (see column), and are API 7's
-  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close'];
+  // column-open and column-close come from the page column (see column), notes-open and
+  // notes-close from the Notes screen, and all four are API 7's
+  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close', 'notes-open', 'notes-close'];
 
   // One entry per plugin that registered: { id, listeners, panes, commands,
   // highlights, status, told, disposed }. listeners maps an event name to a
@@ -1108,7 +1114,7 @@
       slot = entry.status = document.createElement('div');
       slot.className = 'plugin-status';
       slot.dataset.plugin = entry.id;
-      document.getElementById('counters').appendChild(slot);
+      statusPlace().appendChild(slot);
     }
     // the text node's own text changes, as app.js's setText does for the
     // counters: a new node would end the writer's undo run
@@ -1120,6 +1126,10 @@
     }
     slot.hidden = !value;
   }
+
+  // the counters are the book's, so the Notes screen has a line of its own
+  const onNotes = () => !!window.NeoNotes && window.NeoNotes.isOpen();
+  const statusPlace = () => document.getElementById(onNotes() ? 'notes-status' : 'counters');
 
   // what activate(neo) receives: API 1, and where, go, replace and
   // highlight from API 2 on
@@ -1141,7 +1151,7 @@
         }
       },
       on(event, fn) {
-        if (!EVENTS.includes(event) || (apiVersion < 7 && event.startsWith('column-'))) throw new TypeError(`no plugin event is called ${event}`);
+        if (!EVENTS.includes(event) || (apiVersion < 7 && /^(?:column|notes)-/.test(event))) throw new TypeError(`no plugin event is called ${event}`);
         if (typeof fn !== 'function') throw new TypeError(`on('${event}') needs a function`);
         if (entry.disposed) return () => {};
         if (!entry.listeners.has(event)) entry.listeners.set(event, new Set());
@@ -1175,7 +1185,10 @@
       api.replaceParagraphs = (at, expected, paragraphs) => replaceParagraphs(entry, at, expected, paragraphs);
     }
     // nor takes the page column
-    if (apiVersion >= 7) api.column = () => columnOf(entry);
+    if (apiVersion >= 7) {
+      api.column = () => columnOf(entry);
+      api.notes = () => notesOf(entry);
+    }
     return Object.freeze(api);
   }
 
@@ -1256,6 +1269,40 @@
     split.element.replaceChildren();
   }
 
+  // API 7: the Notes screen, the host's other region (notes-screen.js), which shows when no book
+  // is open. As with the column there is one, every plugin's notes() answers with it, and a plugin
+  // that takes it makes the Books | Notes switch show until it is disposed.
+  function notesOf(entry) {
+    if (entry.notes) return entry.notes;
+    const notes = window.NeoNotes;
+    if (!notes) throw new TypeError('this window has no Notes screen');
+    entry.notes = Object.freeze({ list: notes.list, page: notes.page, isOpen: () => !entry.disposed && notes.isOpen() });
+    if (!entry.disposed) notes.setFilled(true);
+    return entry.notes;
+  }
+  function watchNotes() {
+    if (!window.NeoNotes) return;
+    for (const kind of ['open', 'close']) {
+      window.NeoNotes.on(kind, () => {
+        for (const entry of registry.values()) if (entry.status) statusPlace().appendChild(entry.status);
+        dispatch(listenersOf(`notes-${kind}`), {});
+      });
+    }
+  }
+  function releaseNotes(entry) {
+    if (!entry.notes || [...registry.values()].some((e) => e !== entry && !e.disposed && e.notes)) return;
+    window.NeoNotes.list.replaceChildren();
+    window.NeoNotes.page.replaceChildren();
+    window.NeoNotes.setFilled(false);
+  }
+  // Tells the Notes screen, which may be waiting for a plugin to fill it, that every one has had its
+  // turn: its script has run, or would not load, and its activate has settled
+  function tellLoaded(turns) {
+    if (!window.NeoNotes) return;
+    Promise.all(turns).then(() => Promise.allSettled([...registry.values()].map((entry) => entry.activated)))
+      .then(() => window.NeoNotes.pluginsLoaded());
+  }
+
   function dropStyle(id) {
     const link = styles.get(id);
     if (link) link.remove();
@@ -1295,6 +1342,7 @@
     }
     entry.panes.clear();
     releaseColumn(entry);
+    releaseNotes(entry);
     if (entry.status) entry.status.remove();
     entry.status = null;
     dropStyle(entry.id);
@@ -1343,7 +1391,7 @@
       const book = openedBook();
       if (book && entry.told !== openings) tellOpen([entry], { bookId: book.id });
     };
-    if (result && typeof result.then === 'function') result.then(catchUp, (err) => fail(entry, err));
+    if (result && typeof result.then === 'function') entry.activated = result.then(catchUp, (err) => fail(entry, err));
     else catchUp();
   }
 
@@ -1354,6 +1402,8 @@
     if (get) return;
     get = getters;
     watchColumn();
+    watchNotes();
+    const turns = [];
     document.addEventListener('selectionchange', () => {
       if (!heard('selection')) return;
       selectionMoved = true;
@@ -1379,13 +1429,18 @@
       script.src = m.rendererUrl;
       script.async = false;
       scriptIds.set(script.src, m.id);
-      // a plugin whose script will not load never registers
-      script.onerror = () => {
-        dropStyle(m.id);
-        log(m.id, `could not load ${m.rendererUrl}`);
-      };
+      turns.push(new Promise((resolve) => {
+        script.onload = resolve;
+        // a plugin whose script will not load never registers
+        script.onerror = () => {
+          dropStyle(m.id);
+          log(m.id, `could not load ${m.rendererUrl}`);
+          resolve();
+        };
+      }));
       document.body.appendChild(script);
     }
+    tellLoaded(turns);
   }
 
   // The id of the plugin an error comes from, or undefined. An error in a
