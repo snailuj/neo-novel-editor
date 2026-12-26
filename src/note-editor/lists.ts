@@ -1,7 +1,7 @@
 // Moving items out of lists and paragraphs out of quotes. Each splits the
 // wrapper around the moved block and never rewrites the block's content.
 
-import { ensureClosed, isBlankSource, lineBreak, lineStart, openWithoutId, removeClose, removeElem, removeOpen, rename } from './markup.ts';
+import { ensureClosed, isBlankSource, lineBreak, lineStart, openWithoutId, removeClose, removeOpen, rename } from './markup.ts';
 import type { Elem, Model } from './model.ts';
 import type { Patch } from './patch.ts';
 
@@ -53,6 +53,13 @@ export function unlist(model: Model, patch: Patch, picked: Elem[], tag: string):
   else removeClose(patch, list);
 }
 
+/** Whether text ending an item and text of its host's own come next to each other once the list between goes. */
+function textMeets(model: Model, li: Elem, host: Elem): boolean {
+  const i = model.runs.findLastIndex((r) => r.to <= li.closeFrom);
+  const [own, next] = [model.runs[i], model.runs[i + 1]];
+  return own?.block === li && next?.block === host && !model.blocks.some((b) => b.from >= own.to && b.to <= next.from);
+}
+
 /** Moves a nested item one level out, taking the items after it with it. */
 export function outdent(model: Model, patch: Patch, li: Elem): void {
   const list = li.parent!;
@@ -60,25 +67,22 @@ export function outdent(model: Model, patch: Patch, li: Elem): void {
   const all = items(list);
   const index = all.indexOf(li);
   const nl = lineBreak(model, li);
-  ensureClosed(patch, li);
-  ensureClosed(patch, list);
-  ensureClosed(patch, host);
+  const later = index < all.length - 1;
+  const trailing = !isBlankSource(model.source.slice(list.to, host.closeFrom));
+  if (later) ensureClosed(patch, list);
+  ensureClosed(patch, later || trailing ? host : li);
   if (index > 0) patch.insert(li.from, `</${list.tag}></${host.tag}>${nl}`);
   else {
     patch.delete(list.from, list.openTo);
     patch.insert(list.from, `</${host.tag}>${nl}`);
   }
-  const later = index < all.length - 1;
-  const trailing = !isBlankSource(model.source.slice(list.to, host.closeFrom));
+  if (!later) removeClose(patch, list);
   if (later || trailing) {
     // The items or text that followed now belong inside the moved item.
     patch.delete(li.closeFrom, li.to);
     if (later) patch.insert(li.to, openWithoutId(model, list));
-    else removeElem(patch, list);
-  } else {
-    removeClose(patch, list);
-    removeClose(patch, host);
-  }
+    else if (textMeets(model, li, host)) patch.insert(li.closeFrom, "<br>");
+  } else removeClose(patch, host);
 }
 
 /** Moves a paragraph out of the quote around it, splitting the quote. */

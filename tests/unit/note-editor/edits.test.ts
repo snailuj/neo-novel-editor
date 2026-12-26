@@ -185,6 +185,21 @@ describe("Backspace and Delete", () => {
     expect(back('<ul>\n<li><input type="checkbox"> |b</li>\n</ul>')).toBe("<p>|b</p>");
   });
 
+  it("move the last nested item out with what follows its list, losing nothing", () => {
+    const nested = (item: string, tail: string) => `<ul>\n<li>a\n<ul>\n${item}\n</ul>\n${tail}</li>\n<li>z</li>\n</ul>`;
+    const moved = "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul></li>\n<li>|";
+    const rest = "</li>\n<li>z</li>\n</ul>";
+    expect(back(nested("<li>b</li>\n<li>|c</li>", "<p>d</p>\n"))).toBe(`${moved}c\n<p>d</p>\n${rest}`);
+    expect(enter(nested("<li>b</li>\n<li>|</li>", "<p>d</p>\n"))).toBe(`${moved}\n<p>d</p>\n${rest}`);
+    // text of the item's own and text after the list keep a line each
+    expect(back(nested("<li>b</li>\n<li>|c</li>", "d"))).toBe(`${moved}c<br>\nd${rest}`);
+    expect(back(nested("<li>b</li>\n<li>|c<hr></li>", "d"))).toBe(`${moved}c<hr>\nd${rest}`);
+    expect(back(nested("<li>|c</li>", "d"))).toBe(`<ul>\n<li>a\n</li>\n\n<li>|c<br>\nd${rest}`);
+    // tags left implied
+    expect(back("<ul><li>a<ul><li>b<li>|c</ul>d</ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c<br>d</li></ul>");
+    expect(back("<ul><li>a<ul><li>b<li>|c</ul></ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c</li></ul>");
+  });
+
   it("remove a rule or table before joining across it", () => {
     expect(back("<p>a</p>\n<hr>\n<p>|b</p>")).toBe("<p>a</p>\n<p>|b</p>");
     expect(forward("<p>a|</p>\n<table></table>\n<p>b</p>")).toBe("<p>a|</p>\n<p>b</p>");
