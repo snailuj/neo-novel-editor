@@ -101,8 +101,9 @@ export function innerHtml(node: Node): string {
     else if (child instanceof Element) {
       const source = child.getAttribute(CHIP_SOURCE);
       if (source !== null) out += source;
-      // a <br> with no source is the engine's placeholder; an empty line gets its own when written
-      else if (child.tagName !== 'BR') {
+      else {
+        // a <br> with no source holds nothing and writes nothing: it is the engine's
+        // placeholder, and an empty line gets its own when the block is written
         const open = openingOf(child);
         const inner = innerHtml(child);
         if (open === null) out += inner;
