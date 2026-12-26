@@ -150,6 +150,7 @@ test('words for a page that has gone are quoted in full', async () => {
     await caretAt(page, 'dawn.');
     await page.keyboard.type(' Twice.');
     await expect(page.locator(paneAlert)).toContainText('no longer there');
+    await expect(page.locator(paneAlert)).toBeVisible();
     await expect(page.locator(paneAlert)).toContainText(MINE);
   });
 });

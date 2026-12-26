@@ -9,11 +9,16 @@
 //   Asked for elsewhere, the column's changes are taken out of the history, their words kept,
 //   and the undo goes on to what the writer made where they are. A note's editor has a
 //   history of its own as well, which it keeps.
+// With no book open (the shelf, the Notes screen) there is no other side to go on to: a change of
+// the page's asked for while writing elsewhere stays, and so does one of a book closed since, which
+// the engine still holds. The page is not taken out.
+import type { Place } from './places.ts';
 
 interface UndoOptions {
-  /** The page column, which itself holds the keyboard after a click on one of its buttons. */
-  column: HTMLElement;
-  /** What it shows, which holds everything in it that takes typing. */
+  /** Where the page stands now. */
+  place(): Place;
+  bookOpen(): boolean;
+  /** What the page shows, which holds everything in it that takes typing. */
   root: HTMLElement;
   /** The marks drawn again on the lines as they are. */
   redraw(): void;
@@ -24,12 +29,12 @@ const isWriting = (at: Element | null) => at instanceof HTMLInputElement || at i
   || (at instanceof HTMLElement && at.isContentEditable);
 
 /** Whether any of it is in the window: the column slides out past the edge when it closes. */
-function inWindow(root: HTMLElement): boolean {
+function inWindow(root: Element): boolean {
   const { left, right, width } = root.getBoundingClientRect();
   return width > 0 && right > 0 && left < innerWidth;
 }
 
-export function keepUndoApart({ column, root, redraw, tell }: UndoOptions) {
+export function keepUndoApart({ place, bookOpen, root, redraw, tell }: UndoOptions) {
   // The engine drops the changes of every editable element that leaves the document. All of
   // the column's go at once, as the undo asked for next is not announced and could be another's.
   function forgetColumn() {
@@ -43,21 +48,33 @@ export function keepUndoApart({ column, root, redraw, tell }: UndoOptions) {
     redraw();
   }
 
+  /** Why a change stays that was made where the writer is not, and `where`, if they can get there. */
+  const kept = (undo: boolean, where: string) => tell(`${undo ? 'Nothing was undone: the last change' : 'Nothing was put back: the last change undone'} was made ${where}`);
+
   window.addEventListener('beforeinput', (e) => {
-    if (!e.inputType.startsWith('history') || !(e.target instanceof Node)) return;
+    if (!e.inputType.startsWith('history') || !(e.target instanceof Element)) return;
     const at = document.activeElement;
-    const fromColumn = column.contains(at);
-    const toColumn = column.contains(e.target);
+    const { page } = place();
+    const fromPage = page.contains(at);
+    const toPage = page.contains(e.target);
     const undo = e.inputType === 'historyUndo';
-    if (fromColumn && !toColumn) {
+    const stay = () => {
       e.preventDefault();
       e.stopImmediatePropagation();
-      tell(undo
-        ? 'Nothing was undone: the last change was made outside this page. Click where you made it to undo it.'
-        : 'Nothing was put back: the last change undone was made outside this page. Click where you made it to put it back.');
-    } else if (!fromColumn && toColumn && (isWriting(at) || !inWindow(root))) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+    };
+    const back = `Click where you made it to ${undo ? 'undo it' : 'put it back'}.`;
+    if (!bookOpen() && !inWindow(e.target)) {
+      stay();
+      if (fromPage) kept(undo, 'in a book that is closed now.');
+    } else if (fromPage && !toPage) {
+      stay();
+      kept(undo, `outside this page. ${back}`);
+    } else if (!fromPage && toPage && (isWriting(at) || !inWindow(root))) {
+      stay();
+      if (!bookOpen()) {
+        kept(undo, `on the page. ${back}`);
+        return;
+      }
       forgetColumn();
       document.execCommand(undo ? 'undo' : 'redo');
     }

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
 import { ADA, EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
 
@@ -123,6 +124,77 @@ for (const way of Object.keys(WAYS).filter((name) => !CLOSES.includes(name))) {
     });
   });
 }
+
+// The same for a page of NEO's own, which has no editor to keep them in: they stand above it, and
+// where the writer is told is a page they can see.
+const MINE = 'Ada keeps the harbour lamp. Kelp.';
+const THEIRS = VAULT[ADA].replace('harbour lamp', 'east lamp');
+const REASONS = {
+  'the disk refuses': { stop: ({ app }) => answers(app, { 'pages.edit': 'fail' }), file: VAULT[ADA] },
+  'a change made elsewhere shuts out': { stop: ({ library }) => writeFile(path.join(library, ...ADA.split('/')), THEIRS), file: THEIRS },
+};
+for (const [reason, { stop, file }] of Object.entries(REASONS)) {
+  for (const [way, go] of Object.entries(WAYS)) {
+    test(`words ${reason} in a page of NEO's own as the writer ${way} stand with it when it is shown again`, async () => {
+      await onNotes(async (vault) => {
+        let { page } = vault;
+        await KINDS['a page of NEO\'s own'].start(page);
+        await stop(vault);
+        await page.keyboard.type(TYPED);
+        await go(vault);
+        if (CLOSES.includes(way)) page = await vault.again();
+        const at = await showing(page);
+        if (at === 'book') await page.locator('#back-to-shelf').click();
+        if (at !== 'notes') await placeButton(page, 'notes').click();
+        else if (!CLOSES.includes(way)) await expect(page.locator(`${PAGE} .hoard-pane-marks > .hoard-alert`)).toContainText(MINE);
+        await openNote(page, 'Ada Vell', 'Wiki');
+        await expect(page.locator(`${PAGE} .hoard-note-beside`)).toBeVisible();
+        await expect(page.locator(`${PAGE} .hoard-note-beside [role=textbox]`)).toHaveText(MINE);
+        expect(vaultOnDisk(vault.library)).toEqual({ ...VAULT, [ADA]: file });
+      });
+    });
+  }
+}
+
+test('words refused as a book opens over the notes are told of on the page beside the book', async () => {
+  await onNotes(async (vault) => {
+    const { page, library } = vault;
+    // the book has a page of its own beside it
+    await WAYS['opens a book from the shelf'](vault);
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'lore/The old wall.html');
+    await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
+    await page.locator('#back-to-shelf').click();
+    await placeButton(page, 'notes').click();
+    await KINDS['a page of NEO\'s own'].start(page);
+    await writeFile(path.join(library, ...ADA.split('/')), THEIRS);
+    await page.keyboard.type(TYPED);
+    // opened from the notes themselves, as a plugin or a search does
+    await page.evaluate(() => openBook(library.shelves[0].bookIds[0]));
+    await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
+    const said = page.locator('#split-body .hoard-pane-marks > .hoard-alert');
+    await expect(said).toBeVisible();
+    await expect(said).toContainText('Your change to “Ada Vell” was not saved');
+    await expect(said).toContainText(MINE);
+  });
+});
+
+test('words refused on the page beside a book stand with it on the notes, once the book is closed', async () => {
+  await onNotes(async (vault) => {
+    const { app, page, library } = vault;
+    await WAYS['opens a book from the shelf'](vault);
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), ADA);
+    await answers(app, { 'pages.edit': 'fail' });
+    await page.locator('#split-body .hoard-wiki-page > p').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(TYPED);
+    await page.locator('#back-to-shelf').click();
+    await placeButton(page, 'notes').click();
+    await expect(page.locator(`${PAGE} .hoard-pane-marks > .hoard-alert`)).toContainText(MINE);
+    await openNote(page, 'Ada Vell', 'Wiki');
+    await expect(page.locator(`${PAGE} .hoard-note-beside [role=textbox]`)).toHaveText(MINE);
+    expect(vaultOnDisk(library)).toEqual(VAULT);
+  });
+});
 
 // Rule: a comment half written about a note is about that note alone and stays in its box, whatever
 // takes the writer off it, past a restart too, until it is added or cancelled.

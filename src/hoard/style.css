@@ -286,8 +286,6 @@ body.light .hoard-tree-error { color: var(--red); }
 #notes-page .hoard-wiki-page, #notes-page .hoard-note-editor { font-size: 17px; }
 /* nothing to come back to the book for, so the menu ends the toolbar */
 #notes-page .hoard-col-actions { margin-inline-end: -14px; }
-/* a card's controls show without the pointer on it */
-#notes-page .hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
 #notes-page .sticky textarea { min-block-size: 44px; }
 /* a name starts 18px in from its row, past the arrow; the 11px kept for the scroll bar are the rest of the 16 at the end */
 #notes-list .hoard-tree { --tree-in: calc(var(--notes-indent) - 18px); --tree-out: 5px; display: flex; flex-direction: column; block-size: 100%; }

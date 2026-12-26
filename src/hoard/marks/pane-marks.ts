@@ -28,17 +28,19 @@ import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import type { Place } from '../wiki/places.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
 import { anchorAt, anchorPoint, locate } from './anchor.ts';
 import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
 import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
-import { unsentWords } from './unsent.ts';
+import { unsentReplies, unsentWords } from './unsent.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
-  column: HTMLElement;
+  readonly place: Place;
+  seen(): boolean;
   root: HTMLDivElement;
   body: HTMLDivElement;
   shown(): ShownPage | null;
@@ -89,10 +91,11 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   // a list read that started before the file last answered is dropped
   let generation = 0;
   const busy = new Set<string>();
-  // replies typed and not sent, by their mark: a card drawn again has its own in its box
-  const replies = new Map<string, string>();
-  // the page whose cards are in the list
-  let listed: string | null = null;
+  // a card drawn again has its own reply in its box
+  const replies = unsentReplies();
+  // the page whose comments have been read: the cards in the list are its, and until its own have
+  // been read nothing says that the page shown has none
+  let heard: string | null = null;
 
   const section = el('div', 'hoard-pane-marks');
   const head = el('div', 'hoard-pane-marks-head');
@@ -137,12 +140,9 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   suggester.hidden = true;
   const list = el('div', 'hoard-list');
   const empty = el('p', 'stickies-empty hoard-empty', 'No comments on this page. Select some of its words, then choose Comment on selection.');
-  // the page whose comments have been read: until its own have, nothing says that it has none
-  let heard: string | null = null;
   const again = button('hoard-again', 'Try again');
   again.hidden = true;
   section.append(head, alert, status, again, composer, suggester, list, empty);
-  section.tabIndex = -1;
   section.hidden = true;
   pane.root.append(section);
 
@@ -187,9 +187,9 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     const replyLabel = el('label', 'hoard-label', 'Answer (Ctrl+Enter sends it)');
     replyLabel.htmlFor = reply.id;
     const actions = el('div', 's-actions');
-    reply.value = replies.get(mark.id) ?? '';
+    reply.value = replies.get(mark.id);
     reply.dataset.action = 'reply';
-    reply.addEventListener('input', () => keepReply(mark.id, reply.value));
+    reply.addEventListener('input', () => replies.keep(mark.id, reply.value));
     const act = (text: string, run?: () => Promise<void>) => {
       const b = button('', text);
       b.dataset.action = text;
@@ -227,16 +227,21 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   // A redraw rebuilds the cards, so it waits while the writer is typing in one, but for what
   // they asked for there, and for another page.
   const render = (asked = false) => {
-    section.hidden = !page;
-    if (!page) { list.replaceChildren(); listed = null; return; }
-    if (!asked && listed === page.id && list.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'TEXTAREA') return;
-    listed = page.id;
+    // with no page, the words given back of one that has gone are still said
+    section.hidden = !page && !alert.textContent;
+    head.hidden = !page;
+    if (!page) {
+      list.replaceChildren();
+      empty.hidden = true;
+      return;
+    }
+    alert.textContent = unreadable ? 'This page\'s comments file could not be read, so it is left untouched. neo-errors.log names the file; fix or remove it, then open the page again.' : alert.textContent;
+    addButton.disabled = unreadable;
+    if (!asked && heard === page.id && list.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'TEXTAREA') return;
     const d = drawn;
     const ordered = d ? orderForList(marks, d) : marks;
     keepingKeys(() => list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false))));
-    empty.hidden = ordered.length > 0 || heard !== page.id;
-    alert.textContent = unreadable ? 'This page\'s comments file could not be read, so it is left untouched. neo-errors.log names the file; fix or remove it, then open the page again.' : alert.textContent;
-    addButton.disabled = unreadable;
+    empty.hidden = ordered.length > 0 || heard !== page.id || unreadable;
   };
 
   const redraw = (asked = false) => {
@@ -250,25 +255,22 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     if (!page) { marks = []; redraw(); return; }
     const forPage = page;
     const wanted = () => page === forPage && asked === generation;
-    if (heard !== forPage.id) marks = [];
     try {
-      const listed = await sayingWhenSlow(neo.invoke('marks.list', { page: forPage.id }), () => {
+      const read = await sayingWhenSlow(neo.invoke('marks.list', { page: forPage.id }), () => {
         if (!wanted()) return;
         status.textContent = 'The comments are taking a while to read.';
         again.hidden = false;
       }) as Mark[];
       if (!wanted()) return;
-      marks = listed;
+      marks = read;
       unreadable = false;
       heard = forPage.id;
       if (!again.hidden) alert.textContent = status.textContent = '';
-      if (document.activeElement === again) section.focus({ preventScroll: true });
     } catch (err) {
       if (!wanted()) return;
       console.warn('hoard: pane marks: the page\'s comments did not read', err);
       marks = [];
       unreadable = true;
-      heard = null;
       status.textContent = '';
     }
     again.hidden = !unreadable;
@@ -277,11 +279,6 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   again.addEventListener('click', () => { load(); });
 
   // ---- what a card's controls do ---------------------------------------------------
-  function keepReply(id: string, words: string) {
-    if (words) replies.set(id, words);
-    else replies.delete(id);
-  }
-
   /** The page's marks as the file now holds them, once it has answered. */
   function took(forPage: string, answer: { marks: Mark[] }, done: string) {
     if (page?.id !== forPage) return;
@@ -293,12 +290,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
 
   /** The reply in a card's box sent, if there is one; what is typed meanwhile stays there. */
   async function sendReply(forPage: string, id: string) {
-    const typed = replies.get(id) ?? '';
+    const typed = replies.get(id);
     const body = typed.trim();
     if (!body) return;
     const answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as { marks: Mark[] };
-    const now = replies.get(id) ?? '';
-    keepReply(id, now.startsWith(typed) ? now.slice(typed.length) : now);
+    const now = replies.get(id);
+    replies.keep(id, now.startsWith(typed) ? now.slice(typed.length) : now);
     took(forPage, answer, 'Reply added.');
   }
 
@@ -696,6 +693,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
         readAgain = false;
         await pane.reload();
       } else {
+        notes.refresh(false);
         redraw();
       }
     },
@@ -737,7 +735,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     if (!samePage) {
       ownerKnown = false;
       // the last page's cards are not drawn under this one while its own are read
+      heard = null;
       marks = [];
+      unreadable = false;
+      again.hidden = true;
       drawn = null;
       // the last page's warning goes before this one gives its own
       alert.textContent = '';

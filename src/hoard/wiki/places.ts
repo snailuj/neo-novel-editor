@@ -10,6 +10,8 @@ import { PageHistory } from './history.ts';
 export interface Place {
   /** Holds the page, and the keyboard after a click on one of the page's buttons. */
   readonly page: HTMLElement;
+  /** Whether the page's side is in view. */
+  shows(): boolean;
   /** Holds the tree. */
   readonly list: HTMLElement;
   /** Brings the page into view. */
@@ -37,6 +39,7 @@ export interface Place {
 export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
   return {
     page: column.element,
+    shows: () => column.isOpen(),
     list: tab.element,
     openPage: () => { column.open(); },
     openList: () => { tab.show(); },
@@ -57,6 +60,7 @@ export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
 export function onNotesScreen(notes: NeoNotesScreen): Place {
   return {
     page: notes.page,
+    shows: () => notes.isOpen(),
     list: notes.list,
     openPage() {},
     openList() {},

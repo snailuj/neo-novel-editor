@@ -91,17 +91,17 @@ for (const id of ['#author-chip', '#goal-counter', '#word-counter', '#pos-counte
 // focusable: after a click on a book, a chapter row, a tab, a counter or a
 // button there, the writer's next keys don't press it again, wake the bottom
 // bar or slide a pane open. (Text fields keep focus; they always show it.)
-// A button in the page column hands the keyboard to the card it is on, or to the
-// column itself, not to nowhere: from there Esc still goes back to the book, not out to the shelf. So
-// does one the keyboard had reached before the pointer pressed it.
+// A button in the page column, or in the note on the Notes screen, hands the keyboard to
+// the card it is on, or to that side itself, not to nowhere: from there Esc still goes back
+// to the book or the list, and the page's keys go on working. So does one the keyboard had
+// reached before the pointer pressed it.
+const PAGE_BUTTON = ':is(#split-column, #notes-page) button';
 document.addEventListener('mouseup', (e) => {
   const el = document.activeElement;
   if (!el || el === document.body || el.closest('.modal-backdrop')) return;
-  if (el.matches(':focus-visible') && !(el.matches('#split-column button') && el.contains(e.target))) return;
+  if (el.matches(':focus-visible') && !(el.matches(PAGE_BUTTON) && el.contains(e.target))) return;
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
-  else if (el.matches('#split-column button')) el.parentElement.closest('[tabindex="-1"]').focus({ preventScroll: true });
-  // on the Notes screen the same, so the note's own keys go on working; a row of the list keeps it
-  else if (el.matches('#notes-page button')) NeoNotes.page.focus({ preventScroll: true });
+  else if (el.matches(PAGE_BUTTON)) el.parentElement.closest('[tabindex="-1"]').focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row

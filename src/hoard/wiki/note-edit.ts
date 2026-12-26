@@ -164,6 +164,18 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return pages;
   };
 
+  /** The words beside one of NEO's own pages that its file does not have; the rest go, as they were saved after all. */
+  function lacking(page: ShownPage): string | undefined {
+    const words = beside.get(page.id);
+    if (!words || isHtmlNote(page.html)) return words;
+    const has = new Set([...new DOMParser().parseFromString(page.html, 'text/html').querySelectorAll('p')].map((p) => p.textContent));
+    const left = words.split('\n').filter((line) => !has.has(line)).join('\n');
+    if (left === words) return words;
+    if (left) beside.keep(page.id, left);
+    else beside.drop(page.id);
+    return left;
+  }
+
   /** `follow`: words now beside the page are scrolled to. */
   function refresh(follow = true) {
     const page = o.page();
@@ -176,7 +188,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     mine.hidden = theirs.hidden = !conflicting;
     const whose = page && o.isLibrarians(page.id) ? 'The librarian\'s note. A change you make here is yours, and the history says so.' : 'Your note.';
     aside.setAttribute('aria-label', mode.hidden ? 'Words you typed that were not saved' : 'Words you typed before NEO closed');
-    const words = page && beside.get(page.id);
+    const words = page && lacking(page);
     aside.hidden = !words;
     const other = asideWords.textContent !== (words ?? '');
     if (other) {

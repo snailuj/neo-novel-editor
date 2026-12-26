@@ -96,6 +96,8 @@ export const CHIP = 'hoard-wiki-chip';
 export const CHIP_SOURCE = 'data-hoard-source';
 // the CSS highlight on words a search found on the page shown
 const FOUND = 'hoard-wiki-found';
+// on the page while it goes from one place to the other
+const MOVING = 'hoard-moving';
 
 const NOTE_CLASS: Partial<Record<NoteBlock['kind'], string>> = { li: 'wiki-li', quote: 'wiki-quote', code: 'wiki-code', cell: 'wiki-table' };
 
@@ -457,7 +459,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (place === at) return;
     at.scroll = scroller.scrollTop;
     at = place;
-    frame.classList.add('hoard-moving');
+    frame.classList.add(MOVING);
     status.textContent = '';
     againButton.hidden = true;
     place.page.append(frame);
@@ -472,7 +474,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       await showCurrent();
       if (at === place && stored?.id === current) scroller.scrollTop = place.scroll;
     } finally {
-      if (at === place) frame.classList.remove('hoard-moving');
+      if (at === place) frame.classList.remove(MOVING);
     }
   };
 
@@ -566,7 +568,16 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (e.key === 'ArrowLeft') back();
     else forward();
   };
-  for (const place of [beside, onNotes]) place.page.addEventListener('keydown', pageKeys);
+  // What had the keyboard was drawn over, hidden or disabled, and nothing else took it: the page's
+  // side takes it, so that its keys and Esc still answer there. A blur asked for stands.
+  const takeKeys = (place: Place, had: HTMLElement) => {
+    if (place !== at || !place.shows() || document.activeElement !== document.body) return;
+    if (!had.isConnected || (had as HTMLButtonElement).disabled || !had.checkVisibility({ visibilityProperty: true })) place.page.focus({ preventScroll: true });
+  };
+  for (const place of [beside, onNotes]) {
+    place.page.addEventListener('keydown', pageKeys);
+    place.page.addEventListener('focusout', (e) => { if (!e.relatedTarget) queueMicrotask(() => takeKeys(place, e.target as HTMLElement)); });
+  }
   refreshNav();
 
   // The Notes screen has no Refresh: its list is read when it shows, when NEO's window is come back
@@ -593,8 +604,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     tree: { refresh: () => tree.refresh(), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null) },
     /** The page shown again, as saved now (after an import, say). */
     reload: () => showCurrent(),
-    /** What holds the page now, and the keyboard after a click on one of its buttons. */
-    get column() { return at.page; },
+    /** Where the page stands now: read it each time, as the page moves. */
+    get place() { return at; },
+    /** Whether what is said on the page now is there for the writer: not while it goes to its other place, nor under another of NEO's screens. */
+    seen: () => !frame.classList.contains(MOVING) && root.checkVisibility(),
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,

@@ -95,6 +95,10 @@ for (const way of Object.keys(WAYS)) {
       expect(pageFile(library)).toContain(`own.${TYPED}`);
     }, async ({ page }) => {
       await expect(page.locator(PAGE)).toHaveCount(1);
+      // the file has them, so they are not offered again
+      await openPage(page, 'wiki/Vell.html');
+      await expect(page.locator(PAGE)).toContainText(TYPED.trim());
+      expect((await noteState(page)).beside).toBeNull();
     });
   });
 }

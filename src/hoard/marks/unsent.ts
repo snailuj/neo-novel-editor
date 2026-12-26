@@ -1,6 +1,7 @@
-// A comment or a suggested change half written about a page: kept with that page as it is typed,
-// on this computer and past a restart, and back in its box when the page is next shown. It goes
-// once it is sent, cancelled or emptied.
+// Words half written about a page: a comment or a suggested change, kept with that page, and an
+// answer on a comment's card, kept with its mark. Each is kept as it is typed, on this computer and
+// past a restart, and is back in its box when that is next drawn. It goes once it is sent, cancelled
+// or emptied.
 import { keptWords } from '../wiki/note-edit.ts';
 import type { Anchor } from './anchor.ts';
 
@@ -38,6 +39,18 @@ export function unsentWords(boxes: readonly HTMLTextAreaElement[], now: () => (O
       if (!waiting) return;
       kept.drop(from);
       kept.keep(to, waiting);
+    },
+  };
+}
+
+/** The answer in each card's box, by its mark's id, which a page renamed keeps. */
+export function unsentReplies() {
+  const kept = keptWords<string>('hoard-unsent-replies');
+  return {
+    get: (mark: string) => kept.get(mark) ?? '',
+    keep(mark: string, words: string) {
+      if (words) kept.keep(mark, words);
+      else kept.drop(mark);
     },
   };
 }

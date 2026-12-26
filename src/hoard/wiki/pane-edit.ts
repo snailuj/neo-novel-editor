@@ -22,12 +22,14 @@ import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
 import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
+import type { Place } from './places.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
 
 interface Pane {
-  column: HTMLElement;
+  readonly place: Place;
+  seen(): boolean;
   root: HTMLDivElement;
   body: HTMLDivElement;
   beforeLeave(fn: () => Promise<void>): void;
@@ -145,7 +147,7 @@ function allowed(html: string): string {
   return walk(inert.content);
 }
 
-export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEditOptions) {
+export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o: PaneEditOptions) {
   const { body } = pane;
   // the librarian's pages the writer chose to edit directly, until the open book closes
   const direct = new Set<string>();
@@ -320,7 +322,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   function tellBack() {
     if (!untold) return;
     const { page, why, words } = untold;
-    untold = null;
+    // said again on the next page shown where the writer has not seen it
+    if (pane.seen()) untold = null;
     const here = o.page()?.id === page.id;
     const kept = here ? 'What you typed is kept above the page.' : `What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`;
     o.warn(`Your change to “${page.title}” was not saved: ${why}.${words.length ? ` ${kept}` : ''}`);
@@ -382,7 +385,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     saving = saving.then(saveRound).catch((err: unknown) => {
       console.warn('hoard: page column: a save did not finish', err);
       unfinished = err instanceof Error ? err.message : String(err);
-      o.warn(`Your change was not saved: ${unfinished}. It is still in the page column; type again to retry.`);
+      o.warn(`Your change was not saved: ${unfinished}. It is still on the page; type again to retry.`);
     });
     return saving;
   }
@@ -511,7 +514,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ column: pane.column, root: pane.root, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ place: () => pane.place, bookOpen: () => !!neo.book(), root: pane.root, redraw: o.redraw, tell: o.tell });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
@@ -531,9 +534,11 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
+  // the answer to a save may never come, so what is not known to be saved is kept as well; what the
+  // page's file is found to have is let go when the page is next shown (note-edit.ts)
   window.addEventListener('beforeunload', () => {
     const page = o.page();
-    if (unfinished !== null && page) o.keepBeside(page.id, unsaved());
+    if (page && !isNote()) o.keepBeside(page.id, unsaved());
     if (timer) flush();
   });
 

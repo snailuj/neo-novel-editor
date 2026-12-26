@@ -278,14 +278,7 @@
   // ---- open, close, focus ----
   region.addEventListener('focusout', (e) => {
     if (e.target !== divider && !region.contains(e.relatedTarget)) lastFocus = e.target;
-    if (!e.relatedTarget) queueMicrotask(() => takeKeys(e.target));
   });
-  // What had the keyboard was drawn over, hidden or disabled, and nothing else took it: the
-  // column takes it, so that its keys and Esc still answer there. A blur asked for stands.
-  function takeKeys(had) {
-    if (!open || document.activeElement !== document.body) return;
-    if (!had.isConnected || had.disabled || !had.checkVisibility({ visibilityProperty: true })) body.focus({ preventScroll: true });
-  }
   function openColumn() {
     if (open) return;
     open = true;
