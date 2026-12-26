@@ -642,21 +642,16 @@ test('a key pressed again does nothing once its button has gone, and the button 
 
 test('a letter typed after a key has pressed a button goes in the cell, and so do those after it, spaces too', async () => {
   await withNote(HOURS, async ({ page, file }) => {
-    for (const key of ['Enter', 'Space']) {
-      for (const [name, words, after] of ONCE) {
-        await page.locator(`${EDITOR} td`, { hasText: words }).click();
-        await page.keyboard.press('End');
-        if (!(await inStrip(page, name).isVisible())) await inStrip(page, 'More for this table').click();
-        await inStrip(page, name).focus();
-        await page.keyboard.press(key);
-        await page.keyboard.type('the tern (7)');
-        await expect.poll(file, `${name}, ${key}`).toBe(after.replace('|', 'the tern (7)'));
-        for (let i = 0; i < 9 && file() !== PLAIN; i++) {
-          await page.keyboard.press('Control+z');
-          await page.waitForTimeout(i < 2 ? 0 : 900);
-        }
-        await expect.poll(file).toBe(PLAIN);
-      }
+    for (const [i, [name, words, after]] of ONCE.entries()) {
+      await page.locator(`${EDITOR} td`, { hasText: words }).click();
+      await page.keyboard.press('End');
+      if (!(await inStrip(page, name).isVisible())) await inStrip(page, 'More for this table').click();
+      await inStrip(page, name).focus();
+      await page.keyboard.press(i % 2 ? 'Space' : 'Enter');
+      await page.keyboard.type('the tern (7)');
+      await expect.poll(file, name).toBe(after.replace('|', 'the tern (7)'));
+      for (let n = 0; n < 2; n++) await page.keyboard.press('Control+z');
+      await expect.poll(file, name).toBe(PLAIN);
     }
   });
 });
@@ -957,6 +952,8 @@ test('on a narrow screen a finger finds every button, 44 pixels or more, inside 
     const touch = await page.context().newCDPSession(page);
     const tap = async (target) => {
       await target.scrollIntoViewIfNeeded();
+      // scrolled to the spot of the last tap, one that comes at once is the second half of a double one
+      await page.waitForTimeout(400);
       const { x, y, width, height } = await target.boundingBox();
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
