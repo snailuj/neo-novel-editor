@@ -68,21 +68,17 @@ export function lift(element: HTMLElement) {
   for (const { e, top, left } of scrolled) e.scrollTo({ top, left, behavior: 'instant' });
 }
 
-/** Where the caret is on the screen. A note's editor keeps its own to itself while the keyboard is elsewhere. */
-const caretAt = (editor: EditorView | null) => (editor ? editor.coordsAtPos(editor.state.selection.main.head) : getSelection()?.getRangeAt(0).getBoundingClientRect() ?? null);
-
-/** The line a note's editor has its caret in. */
+/** The line a note's editor has its caret in, which it keeps to itself while the keyboard is elsewhere. */
 function editorLine(editor: EditorView): Element | undefined {
   // of no height, on the line's foot, after the last of its words
-  const caret = caretAt(editor);
+  const caret = editor.coordsAtPos(editor.state.selection.main.head);
   return caret ? [...editor.contentDOM.querySelectorAll('.cm-line')].find((line) => line.getBoundingClientRect().bottom >= caret.top) : undefined;
 }
 
-/** Whether a line too long to be seen whole is where its caret can be seen, so that it is best left there. */
-function longInSight(line: Element, editor: EditorView | null): boolean {
-  if (line.getBoundingClientRect().height < innerHeight / 2) return false;
-  const caret = caretAt(editor);
-  return !!caret && line.contains(document.elementFromPoint(caret.left, (caret.top + caret.bottom) / 2));
+/** A paragraph longer than the window is scrolled to the caret in it, if that is out of sight. */
+function toCaret(page: Element) {
+  const { left, top, height } = getSelection()!.getRangeAt(0).getBoundingClientRect();
+  if (height && !page.contains(document.elementFromPoint(left, top + height / 2))) page.closest('.hoard-col-scroll')?.scrollBy(0, top - innerHeight / 2);
 }
 
 /** The line an undo has just changed, brought into view. */
@@ -92,7 +88,9 @@ export function showChange(target: Element) {
     const editor = EditorView.findFromDOM(target as HTMLElement);
     const at = isBox(target) ? target : editor ? editorLine(editor) : getSelection()?.focusNode;
     const line = at instanceof Element ? at : at?.parentElement;
-    if (line && target.contains(line) && !longInSight(line.closest('p') ?? line, editor)) line.scrollIntoView({ block: 'nearest' });
+    if (!line || !target.contains(line)) return;
+    line.scrollIntoView({ block: 'nearest' });
+    if (!editor && !isBox(target)) toCaret(target);
   }));
 }
 

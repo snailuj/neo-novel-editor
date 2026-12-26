@@ -281,7 +281,7 @@ for (const [name, kind] of Object.entries(KINDS)) {
   });
 }
 
-test('a paragraph longer than the window stays where it is as an undo in sight changes it', async () => {
+test('a paragraph longer than the window stays where it is as an undo in sight changes it, and is scrolled to a change out of sight', async () => {
   const vault = await launchVault({ notes: { ...VAULT, [ADA]: `<p data-block="b1">${'Ada keeps the harbour lamp. '.repeat(400)}End.</p>` } });
   try {
     const { page } = vault;
@@ -299,6 +299,19 @@ test('a paragraph longer than the window stays where it is as an undo in sight c
     await expect(page.locator(LINES)).not.toContainText('Kelpword');
     await page.waitForTimeout(200);
     expect(Math.abs(await scrolled() - was)).toBeLessThan(40);
+
+    const changed = () => page.evaluate(() => {
+      const { left, top, bottom } = getSelection().getRangeAt(0).getBoundingClientRect();
+      return !!document.elementFromPoint(left, (top + bottom) / 2)?.closest('.hoard-wiki-page');
+    });
+    for (const away of [-1200, 1400]) {
+      await page.keyboard.type('Kelpword');
+      await page.mouse.wheel(0, away);
+      await expect.poll(changed).toBe(false);
+      await page.keyboard.press('Control+z');
+      await expect(page.locator(LINES)).not.toContainText('Kelpword');
+      await expect.poll(changed, 'the words changed can be read').toBe(true);
+    }
   } finally {
     await vault.fixture.close();
   }
