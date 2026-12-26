@@ -13,6 +13,8 @@
 //   file or have been and gone since. Found there they are done with. Gone, they are put back
 //   only if the writer says so. Where that cannot be told, or both changes cannot be had, the
 //   note stays as its file has it and the words stand beside it until the writer removes them;
+// - Kept-Per-Save: what a save took is let go when that save is seen in the file, and what was
+//   typed since is kept until it is there itself. One found proves nothing of the other;
 // - opening a note to edit and closing it again writes nothing.
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
