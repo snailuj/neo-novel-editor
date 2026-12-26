@@ -174,15 +174,18 @@
   }
   const keepWidth = () => keep(WIDTH, wanted === null ? null : String(Math.round(wanted)));
 
+  // right to left the list is on the right, and its edge goes the other way
+  const way = () => (getComputedStyle(view).direction === 'rtl' ? -1 : 1);
+  const OTHER_ARROW = { ArrowLeft: 'ArrowRight', ArrowRight: 'ArrowLeft' };
   let grab = null; // where on the edge the pointer took hold, so it does not jump to its middle
   edge.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     edge.setPointerCapture(e.pointerId);
-    grab = { pointer: e.pointerId, at: e.clientX - width * zoom() };
+    grab = { pointer: e.pointerId, at: e.clientX - way() * width * zoom() };
   });
   edge.addEventListener('pointermove', (e) => {
-    if (grab && e.pointerId === grab.pointer) resize((e.clientX - grab.at) / zoom());
+    if (grab && e.pointerId === grab.pointer) resize(way() * (e.clientX - grab.at) / zoom());
   });
   for (const over of ['pointerup', 'pointercancel']) {
     edge.addEventListener(over, (e) => {
@@ -195,7 +198,8 @@
   edge.addEventListener('dblclick', usual);
   edge.addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-    const next = e.key === 'Enter' ? null : keyWidth({ key: e.key, shiftKey: e.shiftKey, width, limits: limits(room()) });
+    const key = (way() < 0 && OTHER_ARROW[e.key]) || e.key;
+    const next = e.key === 'Enter' ? null : keyWidth({ key, shiftKey: e.shiftKey, width, limits: limits(room()) });
     if (next === null && e.key !== 'Enter') return;
     e.preventDefault();
     if (next === null) usual();

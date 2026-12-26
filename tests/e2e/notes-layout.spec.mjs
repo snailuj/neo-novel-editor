@@ -317,3 +317,22 @@ test('what the list says under New page starts where the names start', async () 
     }
   });
 });
+
+test('right to left, the edge widens the list as it goes towards the note, by pointer and by key', async () => {
+  await onVault(async (vault) => {
+    const { page } = vault;
+    await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+    const edge = page.locator('#notes-edge');
+    const middle = await edge.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; });
+    expect(middle, 'the list is on the right, its edge towards the note').toBeLessThan(1440 - 300);
+    await dragEdge(page, middle - 60);
+    expect(await listWidth(page)).toBe(404);
+    await dragEdge(page, middle - 30);
+    expect(await listWidth(page)).toBe(374);
+    await edge.focus();
+    await page.keyboard.press('ArrowLeft');
+    expect(await listWidth(page)).toBe(390);
+    await page.keyboard.press('Shift+ArrowRight');
+    expect(await listWidth(page)).toBe(326);
+  });
+});
