@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
@@ -634,6 +634,51 @@ for (const [how, answer] of Object.entries({ saved: {}, refused: { 'marks.state'
       await vault.fixture.close();
     }
   });
+}
+
+for (const [how, { ask, to }] of Object.entries({
+  renamed: { ask: (page) => page.keyboard.press('F2'), to: ['Vale', 'wiki/Vale.html'] },
+  moved: {
+    ask: async (page) => {
+      await row(page, 'Ada Vell').click({ button: 'right' });
+      await page.locator('.pop-menu').getByText('Move page…').click();
+    },
+    to: ['Places', 'wiki/Places/Ada Vell.html'],
+  },
+})) {
+  for (const button of ['Resolve', 'Reply']) {
+    test(`${button} pressed with an answer that is slow to be sent goes with its page, ${how} meanwhile`, async () => {
+      const vault = await launchVault();
+      try {
+        const { app, page, library } = vault;
+        await openNote(page, 'Ada Vell', 'Wiki');
+        await unfold(page, 'Lore');
+        await SENDS.reply.begin(page);
+        await answers(app, { 'marks.reply': 'made late' });
+        await page.locator(CARDS).getByRole('button', { name: button, exact: true }).click();
+        await expect.poll(() => holding(app)).toBe(1);
+        // shown anew first, as a press on its own row shows it
+        await row(page, 'Ada Vell').click();
+        await ask(page);
+        await expect(page.locator('#notes-list input:focus')).toBeVisible();
+        await page.keyboard.press('Control+a');
+        await page.keyboard.type(to[0]);
+        await page.keyboard.press('Enter');
+        await expect.poll(() => existsSync(path.join(library, to[1]))).toBe(true);
+        await expect(page.locator(CARDS)).toHaveCount(1);
+        await answers(app, {});
+        await release(app);
+        const now = button === 'Resolve' ? 'resolved' : 'open';
+        await expect.poll(() => marksOf(library, to[1])[0].state).toBe(now);
+        expect(marksOf(library, to[1])[0].thread.map((e) => e.body)).toEqual(['First.', 'Done at noon.']);
+        await expect(page.locator(CARDS).getByRole('button', { name: button === 'Resolve' ? 'Reopen' : 'Resolve', exact: true })).toBeEnabled();
+        await expect(page.locator(`${CARDS} textarea.hoard-reply`)).toHaveValue('');
+        await expect(page.locator(`${ANYWHERE} > .hoard-alert`)).toHaveText('');
+      } finally {
+        await vault.fixture.close();
+      }
+    });
+  }
 }
 
 test('a comment on another page is sent while one is still being sent, and each is on its own page', async () => {

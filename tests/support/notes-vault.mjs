@@ -95,7 +95,8 @@ export const onDisk = (library, id) => readFileSync(path.join(library, ...id.spl
 
 /**
  * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail',
- * 'hang', which never answers, or 'hold' and 'fail late', which are made or fail once `release` is called.
+ * 'hang', which never answers, 'hold' and 'fail late', which are made or fail once `release` is called,
+ * or 'made late', which is made at once and answers then.
  * The others go through.
  */
 export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
@@ -106,6 +107,7 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
     if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
     if (how[channel] === 'fail late') return new Promise((_resolve, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
+    if (how[channel] === 'made late') return Promise.resolve(real(e, id, channel, payload)).then((answer) => new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(answer)); }));
     if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });
     return real(e, id, channel, payload);
   });

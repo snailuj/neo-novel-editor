@@ -96,8 +96,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   let ownerKnown = false;
   // a list read that started before the file last answered is dropped
   let generation = 0;
-  // what is being sent, by its mark's id, or its page's for what a box about the page holds
-  const sending = new Set<{ key: string }>();
+  // what is being sent: the page it is about, which keeps its id through a rename, and its mark if it has one
+  const sending = new Set<{ from: ShownPage; mark?: string }>();
   // a card drawn again has its own reply in its box
   const replies = unsentReplies(o.vault);
   // the page whose comments have been read: the cards in the list are its, and until its own have
@@ -303,26 +303,29 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   }
 
   /** The reply in a card's box sent, if there is one; what is typed meanwhile stays there. */
-  async function sendReply(forPage: string, id: string) {
+  async function sendReply(from: ShownPage, id: string) {
     const typed = replies.get(id);
     const body = typed.trim();
     if (!body) return;
     replies.sending(id, typed, marks.find((m) => m.id === id)?.thread ?? []);
     let answer: { marks: Mark[] };
     try {
-      answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as typeof answer;
+      answer = await neo.invoke('marks.reply', { page: from.id, markId: id, body }) as typeof answer;
     } catch (err) {
       replies.unsent(id);
       throw err;
     }
     replies.sent(id, typed);
-    took(forPage, answer, 'Reply added.');
+    took(from.id, answer, 'Reply added.');
   }
 
-  /** `from`: the page the mark is on, which may have been left while its answer was sent. */
+  /** `from`: the page the mark is on, which may have been left or renamed while its answer was sent. */
   async function stateTo(from: ShownPage, id: string, state: MarkState) {
     try {
-      took(from.id, await neo.invoke('marks.state', { page: from.id, markId: id, state }) as { marks: Mark[] }, 'Done.');
+      // a rename or move under way gives the page its new id first
+      await pane.held();
+      const answer = await neo.invoke('marks.state', { page: from.id, markId: id, state }) as { marks: Mark[] };
+      took(from.id, answer, 'Done.');
     } catch (err) {
       failed(from, 'It was not changed', reason(err), 'The list now shows the page\'s comments as the file holds them.');
       await load();
@@ -339,20 +342,22 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   // One thing at a time from each card, and from the box of each page, whatever page is shown meanwhile:
   // until its answer comes it is not sent again, and the buttons beside it say so.
-  async function once(key: string, run: (at: { key: string }) => Promise<void>): Promise<boolean> {
-    if (isSending(key)) return false;
-    const at = { key };
+  async function once(shown: ShownPage, run: (from: ShownPage) => Promise<void>, mark?: string): Promise<boolean> {
+    if (isSending(mark ?? shown.id)) return false;
+    // its own copy, which onRenamed keeps up with the page's id
+    const at = { from: { ...shown }, mark };
     sending.add(at);
     showSending();
     try {
-      await run(at);
+      await run(at.from);
     } finally {
       sending.delete(at);
       showSending();
     }
     return true;
   }
-  const isSending = (key: string) => [...sending].some((at) => at.key === key);
+  /** `key`: a mark's id, or a page's for what a box about the page holds. */
+  const isSending = (key: string) => [...sending].some(({ from, mark }) => (mark ?? from.id) === key);
   function showSending() {
     const mark = (b: HTMLElement, on: boolean, text: string) => {
       b.setAttribute('aria-disabled', String(on));
@@ -372,18 +377,17 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   // stays there and nothing else is done.
   async function press(id: string, run?: (from: ShownPage) => Promise<void>) {
     if (!page) return;
-    const from = page;
-    const done = await once(id, async () => {
+    const done = await once(page, async (from) => {
       let sent = false;
       try {
-        await sendReply(from.id, id);
+        await sendReply(from, id);
         sent = true;
         await run?.(from);
       } catch (err) {
         failed(from, sent ? 'It was not changed' : 'Your reply was not saved', reason(err), sent ? 'Try again.' : `It is still in its box${run ? ', and nothing else was done' : ''}; try again.`);
         await load();
       }
-    });
+    }, id);
     if (!done) return;
     redraw(true);
     if (list.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
@@ -670,13 +674,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (composing?.kind === 'comment' && body) await sendNew({ kind: 'comment', body });
   }
 
-  // What is in the page's box sent. By the page's id: a writer who left and came back meanwhile has
+  // What is in the page's box sent. By the page's id, not what is shown: a writer who left and came back meanwhile has
   // the same page, shown anew, and its box, which holds it until the answer comes.
   async function sendNew(request: Asking) {
     if (!page || !composing) return;
-    const from = page;
     const { anchor } = composing;
-    await once(from.id, async (at) => {
+    await once(page, async (from) => {
       const typed = unsent.keep();
       // with its marks not read yet, one just like it could be an old one
       if (heard === from.id) unsent.sending(from.id, request, typed, marks);
@@ -685,18 +688,18 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       try {
         answer = await neo.invoke('marks.add', { page: from.id, ...request, anchor }) as typeof answer;
       } catch (err) {
-        unsent.unsent(at.key);
-        failed({ ...from, id: at.key }, `Your ${isComment ? 'comment' : 'suggestion'} was not saved`, reason(err), composing?.anchor === anchor ? `It is still in the box; ${isComment ? 'add' : 'suggest'} it again.` : 'Try again.');
+        unsent.unsent(from.id);
+        failed(from, `Your ${isComment ? 'comment' : 'suggestion'} was not saved`, reason(err), composing?.anchor === anchor ? `It is still in the box; ${isComment ? 'add' : 'suggest'} it again.` : 'Try again.');
         return;
       }
-      if (unsent.sent(at.key, anchor, typed)) stopComposing();
+      if (unsent.sent(from.id, anchor, typed)) stopComposing();
       if (isComment) status.textContent = 'Comment added.';
-      if (page?.id !== at.key) return;
+      if (page?.id !== from.id) return;
       if (alert.textContent === failure) alert.textContent = '';
       generation++;
       marks = answer.marks;
       redraw();
-      if (!isComment) await flow.review(at.key, answer.id);
+      if (!isComment) await flow.review(from.id, answer.id);
     });
   }
 
@@ -797,7 +800,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     notes.renamed(from, to);
     typed.renamed(from, to);
     unsent.renamed(from, to);
-    for (const at of sending) if (at.key === from) at.key = to;
+    for (const at of sending) if (at.from.id === from) at.from.id = to;
     if (page?.id === from) page.id = to;
   });
 
