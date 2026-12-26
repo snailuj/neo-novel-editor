@@ -448,3 +448,167 @@ test('words kept in one vault are not in another with the same pages, and are th
     await kept(true);
   });
 });
+
+// Rule: what is being sent from a box, about a page or on a card, is not sent again until its answer
+// comes, and the box says that it is being sent. Words typed there meanwhile stay in it. One not saved is
+// said of where its box is, or by the name of its page.
+const BOX = `${PAGE} .hoard-pane-composer:not([hidden])`;
+const SENDS = {
+  comment: {
+    channel: 'marks.add',
+    begin: async (page) => { await commentOn(page, 'Check the hours.'); },
+    box: `${BOX} textarea`,
+    button: 'Add comment',
+    key: 'Control+Enter',
+    stored: (marks) => marks.map((m) => m.thread.map((e) => e.body)),
+    once: [['Check the hours.']],
+    left: ' More.',
+  },
+  suggestion: {
+    channel: 'marks.add',
+    begin: async (page) => {
+      await expect(page.locator(`${PAGE} .hoard-pane-suggest`)).toBeVisible();
+      await page.locator(LINES).dblclick({ position: { x: 12, y: 10 } });
+      await page.locator(`${PAGE} .hoard-pane-suggest`).click();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('[[Harbourmaster]]');
+    },
+    box: `${BOX} #hoard-pane-suggest-text`,
+    button: 'Suggest',
+    key: 'Enter',
+    stored: (marks) => marks.map((m) => m.proposed),
+    once: ['[[Harbourmaster]]'],
+    left: '[[Harbourmaster]] More.',
+  },
+  reply: {
+    channel: 'marks.reply',
+    begin: async (page) => {
+      await commentOn(page, 'First.');
+      await page.keyboard.press('Control+Enter');
+      await expect(page.locator(CARDS)).toHaveCount(1);
+      await page.locator(`${CARDS} textarea.hoard-reply`).click();
+      await page.keyboard.type('Done at noon.');
+    },
+    box: `${CARDS} textarea.hoard-reply`,
+    button: 'Reply',
+    key: 'Control+Enter',
+    stored: (marks) => marks.map((m) => m.thread.map((e) => e.body)),
+    once: [['First.', 'Done at noon.']],
+    left: ' More.',
+  },
+};
+async function commentOn(page, words) {
+  await page.locator(LINES).first().dblclick({ position: { x: 45, y: 10 } });
+  await page.locator(`${PAGE} .hoard-pane-add`).click();
+  await page.keyboard.type(words);
+}
+const showsPage = (page, title) => expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText(title);
+const ANYWHERE = `${PAGE} .hoard-pane-marks`;
+
+for (const [kind, { channel, begin, box, button, key, stored, once, left }] of Object.entries(SENDS)) {
+  /** Ada's page, the librarian's for a suggestion, with the words in their box and what is sent held. */
+  const sending = async (how, run) => {
+    const vault = await launchVault({ notes: { ...VAULT, ...(kind === 'suggestion' ? LIBRARIANS : {}) } });
+    const { app, page, library } = vault;
+    try {
+      await openNote(page, 'Ada Vell', 'Wiki');
+      await unfold(page, 'Lore');
+      await begin(page);
+      await answers(app, { [channel]: how });
+      const there = page.locator(PAGE).getByRole('button', { name: button, exact: true });
+      const says = page.locator(PAGE).getByRole('button', { name: 'Sending…', exact: true });
+      await expect(there).toBeEnabled();
+      await page.keyboard.press(key);
+      await expect.poll(() => holding(app)).toBe(1);
+      await run({ app, page, there, says, onFile: () => stored(marksOf(library, ADA)) });
+    } finally {
+      await vault.fixture.close();
+    }
+  };
+
+  test(`a ${kind} being sent is not sent again, there or after coming back, and its box says so`, async () => {
+    await sending('hold', async ({ app, page, there, says, onFile }) => {
+      await expect(says).toBeDisabled();
+      await page.keyboard.press(key);
+      await row(page, 'The old wall').click();
+      await showsPage(page, 'The old wall');
+      await expect(says).toHaveCount(0);
+      await row(page, 'Ada Vell').click();
+      await showsPage(page, 'Ada Vell');
+      await expect(says).toBeDisabled();
+      await page.locator(box).click();
+      await page.keyboard.press(key);
+      await says.dispatchEvent('click');
+      await page.waitForTimeout(300);
+      expect(await holding(app)).toBe(1);
+      await answers(app, {});
+      await release(app);
+      await expect(page.locator(CARDS)).toHaveCount(1);
+      await expect(says).toHaveCount(0);
+      if (kind === 'reply') await expect(there).toBeEnabled();
+      else await expect(page.locator(BOX)).toHaveCount(0);
+      await expect.poll(onFile).toEqual(once);
+      await page.waitForTimeout(500);
+      expect(onFile()).toEqual(once);
+    });
+  });
+
+  test(`words typed in the box while a ${kind} is sent stay there`, async () => {
+    await sending('hold', async ({ app, page, there, onFile }) => {
+      await page.keyboard.type(' More.');
+      await answers(app, {});
+      await release(app);
+      await expect(page.locator(CARDS)).toHaveCount(1);
+      await expect(there).toBeEnabled();
+      await expect(page.locator(box)).toHaveValue(left);
+      await expect(page.locator(box)).toBeFocused();
+      expect(onFile()).toEqual(once);
+      // and past another page
+      await row(page, 'The old wall').click();
+      await showsPage(page, 'The old wall');
+      await row(page, 'Ada Vell').click();
+      await showsPage(page, 'Ada Vell');
+      await expect(page.locator(box)).toHaveValue(left);
+    });
+  });
+
+  test(`a ${kind} that fails while another page shows is said of by its own page's name`, async () => {
+    await sending('fail late', async ({ app, page, there }) => {
+      const typed = await page.locator(box).inputValue();
+      await row(page, 'The old wall').click();
+      await showsPage(page, 'The old wall');
+      await commentOn(page, 'About the wall.');
+      await answers(app, {});
+      await release(app);
+      await expect(page.locator(`${ANYWHERE} > .hoard-alert`)).toHaveText(`Your ${kind} was not saved on “Ada Vell”: the disk could not be reached. Open that page to try again.`);
+      await expect(page.locator(COMPOSER)).toHaveValue('About the wall.');
+      await row(page, 'Ada Vell').click();
+      await showsPage(page, 'Ada Vell');
+      await expect(page.locator(box)).toHaveValue(typed);
+      await expect(there).toBeEnabled();
+    });
+  });
+}
+
+test('a comment on another page is sent while one is still being sent, and each is on its own page', async () => {
+  const vault = await launchVault();
+  try {
+    const { app, page, library } = vault;
+    await openNote(page, 'Ada Vell', 'Wiki');
+    await unfold(page, 'Lore');
+    await answers(app, { 'marks.add': 'hold' });
+    await commentOn(page, 'On Ada.');
+    await page.keyboard.press('Control+Enter');
+    await row(page, 'The old wall').click();
+    await showsPage(page, 'The old wall');
+    await commentOn(page, 'On the wall.');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => holding(app)).toBe(2);
+    await answers(app, {});
+    await release(app);
+    await expect(page.locator(`${CARDS} .hoard-body`)).toHaveText(['On the wall.']);
+    await expect.poll(() => marksOf(library, ADA).map((m) => m.thread[0].body)).toEqual(['On Ada.']);
+  } finally {
+    await vault.fixture.close();
+  }
+});

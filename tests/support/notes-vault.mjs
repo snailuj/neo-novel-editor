@@ -95,7 +95,8 @@ export const onDisk = (library, id) => readFileSync(path.join(library, ...id.spl
 
 /**
  * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail',
- * 'hang', which never answers, or 'hold', which is made once `release` is called. The others go through.
+ * 'hang', which never answers, or 'hold' and 'fail late', which are made or fail once `release` is called.
+ * The others go through.
  */
 export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
   const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
@@ -104,6 +105,7 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
     // held on to, for Electron answers an invoke whose promise is garbage
     if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
+    if (how[channel] === 'fail late') return new Promise((_, reject) => { (globalThis.__held ??= []).push(() => reject(new Error('the disk could not be reached'))); });
     if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });
     return real(e, id, channel, payload);
   });

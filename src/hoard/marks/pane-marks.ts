@@ -22,6 +22,7 @@ import type { Settled } from '../../librarian/typed-marks.ts';
 import { paragraphHtml } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
+import { why as reason } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
 import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
@@ -36,7 +37,7 @@ import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
 import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
-import { unsentReplies, unsentWords } from './unsent.ts';
+import { since, unsentReplies, unsentWords } from './unsent.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
@@ -78,6 +79,7 @@ const when = (at: string) => new Date(at).toLocaleString(undefined, { day: 'nume
 const who = (w: string) => (w === 'librarian' ? 'Librarian' : 'You');
 const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const SENDING = 'Sending…';
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
 
 export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
@@ -93,7 +95,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   let ownerKnown = false;
   // a list read that started before the file last answered is dropped
   let generation = 0;
-  const busy = new Set<string>();
+  // what is being sent, by its mark's id, or its page's for what a box about the page holds
+  const sending = new Set<{ key: string }>();
   // a card drawn again has its own reply in its box
   const replies = unsentReplies(o.vault);
   // the page whose comments have been read: the cards in the list are its, and until its own have
@@ -196,7 +199,6 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     const act = (text: string, run?: () => Promise<void>) => {
       const b = button('', text);
       b.dataset.action = text;
-      b.setAttribute('aria-disabled', String(busy.has(mark.id)));
       b.addEventListener('click', () => { press(mark.id, run); });
       if (actions.childElementCount) actions.append(el('span', 's-sep', '·'));
       actions.append(b);
@@ -244,6 +246,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     const d = drawn;
     const ordered = d ? orderForList(marks, d) : marks;
     keepingKeys(() => list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false))));
+    showSending();
     empty.hidden = ordered.length > 0 || heard !== page.id || unreadable;
   };
 
@@ -297,8 +300,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     const body = typed.trim();
     if (!body) return;
     const answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as { marks: Mark[] };
-    const now = replies.get(id);
-    replies.keep(id, now.startsWith(typed) ? now.slice(typed.length) : now);
+    replies.keep(id, since(replies.get(id), typed));
     took(forPage, answer, 'Reply added.');
   }
 
@@ -313,26 +315,61 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     }
   }
 
-  // One control of a card, once at a time. The reply in the card's box goes first, and while
-  // it cannot be saved it stays there and nothing else is done.
-  async function press(id: string, run?: () => Promise<void>) {
-    if (!page || busy.has(id)) return;
-    busy.add(id);
-    for (const b of cardOf(id)?.querySelectorAll('button') ?? []) b.setAttribute('aria-disabled', 'true');
-    let sent = false;
+  /** Said of something about `from` that did not go through: with `here` on that page, by its name on another. */
+  function failed(from: ShownPage, what: string, why: string, here: string) {
+    alert.textContent = page?.id === from.id ? `${what}: ${why}. ${here}` : `${what} on “${from.title}”: ${why}. Open that page to try again.`;
+  }
+
+  // One thing at a time from each card, and from the box of each page, whatever page is shown meanwhile:
+  // until its answer comes it is not sent again, and the buttons beside it say so.
+  async function once(key: string, run: (at: { key: string }) => Promise<void>): Promise<boolean> {
+    if (isSending(key)) return false;
+    const at = { key };
+    sending.add(at);
+    showSending();
     try {
-      await sendReply(page.id, id);
-      sent = true;
-      await run?.();
-    } catch (err) {
-      const why = `${message(err)}. ${sent ? 'Try again.' : `It is still in its box${run ? ', and nothing else was done' : ''}; try again.`}`;
-      alert.textContent = `${sent ? 'It was not changed' : 'Your reply was not saved'}: ${why}`;
-      await load();
+      await run(at);
     } finally {
-      busy.delete(id);
-      redraw(true);
-      if (list.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
+      sending.delete(at);
+      showSending();
     }
+    return true;
+  }
+  const isSending = (key: string) => [...sending].some((at) => at.key === key);
+  function showSending() {
+    const mark = (b: HTMLElement, on: boolean, text: string) => {
+      b.setAttribute('aria-disabled', String(on));
+      if (b.textContent !== text) b.textContent = text;
+    };
+    const boxed = !!page && isSending(page.id);
+    mark(composeAdd, boxed, boxed ? SENDING : 'Add comment');
+    mark(suggestAdd, boxed, boxed ? SENDING : 'Suggest');
+    for (const root of list.querySelectorAll<HTMLElement>('.hoard-mark')) {
+      const id = root.dataset.mark!;
+      const on = isSending(id);
+      for (const b of root.querySelectorAll('button')) mark(b, on, on && b.dataset.action === 'Reply' && replies.get(id).trim() ? SENDING : b.dataset.action!);
+    }
+  }
+
+  // A control of a card. The reply in the card's box goes first, and while it cannot be saved it
+  // stays there and nothing else is done.
+  async function press(id: string, run?: () => Promise<void>) {
+    if (!page) return;
+    const from = page;
+    const done = await once(id, async () => {
+      let sent = false;
+      try {
+        await sendReply(from.id, id);
+        sent = true;
+        await run?.();
+      } catch (err) {
+        failed(from, sent ? 'It was not changed' : 'Your reply was not saved', reason(err), sent ? 'Try again.' : `It is still in its box${run ? ', and nothing else was done' : ''}; try again.`);
+        await load();
+      }
+    });
+    if (!done) return;
+    redraw(true);
+    if (list.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
   }
 
   // ---- changing the page -----------------------------------------------------------
@@ -522,7 +559,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     (mine ? composerQuote : suggesterQuote).textContent = waiting.quote;
     (mine ? composer : suggester).hidden = false;
   };
-  // Sent or cancelled, so nothing waits for that page
+  // Cancelled, so nothing waits for that page
   const doneComposing = (about: string | undefined) => {
     if (about) unsent.drop(about);
     if (page?.id === about) stopComposing();
@@ -572,32 +609,14 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   }
 
   async function submitSuggestion() {
-    if (!composing || composing.kind !== 'suggestion' || !page || suggestAdd.disabled) return;
-    const forPage = page;
+    if (!composing || composing.kind !== 'suggestion' || !page) return;
     const { anchor } = composing;
     const proposed = oneLine(changeText.value);
     const body = whyText.value.trim() || undefined;
     const kind = anchor.exact === '' ? 'insertion' : proposed === '' ? 'deletion' : 'substitution';
     if (kind === 'insertion' && proposed === '') { status.textContent = 'Type the words to add, or Esc to cancel.'; return; }
     if (proposed === anchor.exact) { status.textContent = 'That is what the page already says. Change it, or Esc to cancel.'; return; }
-    suggestAdd.disabled = true;
-    try {
-      const request: Record<string, unknown> = { page: forPage.id, kind, anchor };
-      if (kind !== 'deletion') request.proposed = proposed;
-      if (body) request.body = body;
-      const answer = await neo.invoke('marks.add', request) as { id: string; marks: Mark[] };
-      doneComposing(forPage.id);
-      // by its id, as a comment's
-      if (page?.id !== forPage.id) return;
-      generation++;
-      marks = answer.marks;
-      redraw();
-      await flow.review(forPage.id, answer.id);
-    } catch (err) {
-      alert.textContent = `Your suggestion was not saved: ${message(err)}. It is still in the box; suggest it again.`;
-    } finally {
-      suggestAdd.disabled = false;
-    }
+    await sendNew({ kind, ...(kind === 'deletion' ? {} : { proposed }), ...(body ? { body } : {}) });
   }
 
   function commentOnSelection() {
@@ -625,21 +644,33 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   async function submit() {
     const body = composerText.value.trim();
-    if (!composing || composing.kind !== 'comment' || !page || !body) return;
-    const forPage = page;
-    composeAdd.disabled = true;
-    try {
-      const answer = await neo.invoke('marks.add', { page: forPage.id, kind: 'comment', anchor: composing.anchor, body }) as { marks: Mark[] };
-      doneComposing(forPage.id);
-      // by its id: a writer who left and came back meanwhile has the same page, shown anew
-      if (page?.id === forPage.id) { generation++; marks = answer.marks; }
-      status.textContent = 'Comment added.';
+    if (composing?.kind === 'comment' && body) await sendNew({ kind: 'comment', body });
+  }
+
+  // What is in the page's box sent. By the page's id: a writer who left and came back meanwhile has
+  // the same page, shown anew, and its box, which holds it until the answer comes.
+  async function sendNew(request: { kind: Mark['kind']; body?: string; proposed?: string }) {
+    if (!page || !composing) return;
+    const from = page;
+    const { anchor } = composing;
+    await once(from.id, async (at) => {
+      const typed = unsent.keep();
+      const isComment = request.kind === 'comment';
+      let answer: { id: string; marks: Mark[] };
+      try {
+        answer = await neo.invoke('marks.add', { page: from.id, ...request, anchor }) as typeof answer;
+      } catch (err) {
+        failed({ ...from, id: at.key }, `Your ${isComment ? 'comment' : 'suggestion'} was not saved`, reason(err), composing?.anchor === anchor ? `It is still in the box; ${isComment ? 'add' : 'suggest'} it again.` : 'Try again.');
+        return;
+      }
+      if (unsent.sent(at.key, anchor, typed)) stopComposing();
+      if (isComment) status.textContent = 'Comment added.';
+      if (page?.id !== at.key) return;
+      generation++;
+      marks = answer.marks;
       redraw();
-    } catch (err) {
-      alert.textContent = `Your comment was not saved: ${message(err)}. It is still in the box; add it again.`;
-    } finally {
-      composeAdd.disabled = false;
-    }
+      if (!isComment) await flow.review(at.key, answer.id);
+    });
   }
 
   // keep the page's selection when the button is pressed
@@ -734,6 +765,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     notes.renamed(from, to);
     typed.renamed(from, to);
     unsent.renamed(from, to);
+    for (const at of sending) if (at.key === from) at.key = to;
     if (page?.id === from) page.id = to;
   });
 
@@ -762,6 +794,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (!samePage) {
       stopComposing();
       pickUp();
+      showSending();
     }
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
