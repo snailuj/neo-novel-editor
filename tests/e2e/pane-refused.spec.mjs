@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile } from '../support/electron-profile.mjs';
-import { caretAt, LINES, PAGE, pageBeside, pageFile, paneAlert, VELL } from '../support/pane-page.mjs';
+import { caretAt, keptWords, LINES, PAGE, pageBeside, pageFile, paneAlert, VELL } from '../support/pane-page.mjs';
 
 // Rule: words typed in a wiki page that a save could not write stay with the page until the
 // writer removes them, however soon they go somewhere else, and wherever they are then says so.
@@ -71,7 +71,7 @@ for (const [reason, { stop, file }] of Object.entries(REASONS)) {
         expect(pageFile(library)).toBe(file);
 
         await open(page, VELL);
-        await expect(page.locator(`${KEPT} [role=textbox]`)).toHaveText(MINE);
+        await expect(page.locator(keptWords)).toHaveText(MINE);
         await expect(page.locator(KEPT)).toContainText('could not be saved');
         await page.getByRole('button', { name: 'Remove these words' }).click();
         await page.getByRole('button', { name: 'Remove them for good' }).click();
@@ -92,13 +92,13 @@ test('words a clash kept out stand with the page at once, and stay past the next
     await REASONS['the same paragraph changed elsewhere'].stop(at);
     await caretAt(page, 'dawn.');
     await page.keyboard.type(' Twice.');
-    await expect(page.locator(`${KEPT} [role=textbox]`)).toHaveText(MINE);
+    await expect(page.locator(keptWords)).toHaveText(MINE);
     await expect(page.locator(paneAlert)).toContainText('was not saved');
     await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper rows at dusk.');
     await caretAt(page, 'dusk.');
     await page.keyboard.type(' Once.');
     await expect.poll(() => pageFile(at.library)).toBe(THEIRS.replace('dusk.', 'dusk. Once.'));
-    await expect(page.locator(`${KEPT} [role=textbox]`)).toHaveText(MINE);
+    await expect(page.locator(keptWords)).toHaveText(MINE);
   });
 });
 
@@ -114,7 +114,7 @@ test('words a full disk kept out stay in the page to be saved again, and leave w
     await open(page, OTHER);
     await expect(page.locator(paneAlert)).toContainText('Your change to “Vell” was not saved');
     await open(page, VELL);
-    await expect(page.locator(`${KEPT} [role=textbox]`)).toHaveText(MINE);
+    await expect(page.locator(keptWords)).toHaveText(MINE);
 
     // with room again, what is still in the page is saved on the way out
     await caretAt(page, 'west.');
@@ -139,7 +139,7 @@ test('words still in the page when NEO quits are there when it is next opened', 
     const again = at.fixture.page;
     await again.waitForFunction(() => !!window.hoard);
     await open(again, VELL);
-    await expect(again.locator(`${KEPT} [role=textbox]`)).toHaveText(MINE);
+    await expect(again.locator(keptWords)).toHaveText(MINE);
   });
 });
 
