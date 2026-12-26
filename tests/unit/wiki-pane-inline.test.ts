@@ -9,11 +9,12 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body></body>');
 const { window } = dom;
 Object.assign(globalThis, {
-  window, document: window.document, Node: window.Node, Element: window.Element,
+  DOMParser: window.DOMParser, window, document: window.document, Node: window.Node, Element: window.Element,
   HTMLElement: window.HTMLElement, NodeFilter: window.NodeFilter, CSS: { escape: String },
 });
 const { startWikiPane } = await import('../../src/hoard/wiki/pane.ts');
 const { innerHtml } = await import('../../src/hoard/wiki/pane-edit.ts');
+const { editPage } = await import('../../src/hoard/wiki/edit.ts');
 
 const LIBRARY = [{ id: 'wiki/Harbour.html', tree: 'wiki', path: 'Harbour.html', title: 'Harbour' }];
 
@@ -120,6 +121,20 @@ test('400 made-up paragraphs are written back byte for byte, before and after wo
   });
 });
 
+test('a suggestion applied to any of those paragraphs changes its words and keeps every tag as written', () => {
+  const rand = seeded(20261226);
+  for (let i = 0; i < 400; i++) {
+    const m = paragraph(rand);
+    const inert = window.document.createElement('template');
+    inert.innerHTML = m.html;
+    const words = inert.content.textContent!;
+    const word = m.typeable[Math.floor(rand() * m.typeable.length)]!;
+    const page = `<p class='x' data-block="p1">${m.html}</p>`;
+    const changed = editPage(page, { pIdx: 0, off: words.indexOf(word), len: word.length }, word, `${word}Z`);
+    assert.equal(changed, page.replace(word, `${word}Z`), `paragraph ${i} with ${word} replaced`);
+  }
+});
+
 test('nothing drawn carries an attribute or an element that could run or load', async () => {
   const rand = seeded(7);
   const lines = await drawn(Array.from({ length: 100 }, () => `<p>${paragraph(rand).html}</p>`).join(''));
@@ -127,7 +142,7 @@ test('nothing drawn carries an attribute or an element that could run or load', 
     .filter((e) => ['a', 'img', 'script', 'style', 'iframe', 'svg', 'circle'].includes(e.localName)
       || [...e.attributes].some((a) => a.name.startsWith('on') || ['style', 'href', 'src'].includes(a.name)));
   assert.deepEqual(live.map((e) => e.outerHTML), []);
-  assert.ok(lines.some((line) => line.querySelector('br')), 'line breaks are drawn');
+  assert.ok(lines.some((line) => line.querySelector('.hoard-wiki-br')), 'line breaks are drawn');
 });
 
 test('an element whose words are all deleted goes, and one empty as written stays', async () => {

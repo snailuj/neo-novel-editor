@@ -20,7 +20,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
-import { TAG_SOURCE } from './pane-inline.ts';
+import { TAG_SOURCE, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
@@ -77,29 +77,35 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
+// The opening tag an element's words are written in, or null for the words alone. The
+// engine takes formatting off a tag with attributes by making it a span, which still
+// carries that tag.
+function openingOf(element: Element): string | null {
+  const tag = element.getAttribute(TAG_SOURCE);
+  if (tag === null) return INLINE.has(element.tagName) ? `<${element.tagName.toLowerCase()}>` : null;
+  return element.tagName === 'SPAN' && INLINE.has(tagName(tag).toUpperCase()) ? null : tag;
+}
+
 /** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
 export function innerHtml(node: Node): string {
   let out = '';
-  // the last thing written is a break of the engine's own
+  // the last thing written is a <br>, which only the engine puts in the pane
   let placeholder = false;
   for (const child of node.childNodes) {
     const was = out.length;
-    let engines = false;
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
     else if (child instanceof Element) {
       const source = child.getAttribute(CHIP_SOURCE);
-      const tag = child.getAttribute(TAG_SOURCE);
       if (source !== null) out += source;
-      else if (child.tagName === 'BR') {
-        out += tag ?? '<br>';
-        engines = tag === null;
-      } else if (tag !== null || INLINE.has(child.tagName)) {
-        const open = tag ?? `<${child.tagName.toLowerCase()}>`;
+      else if (child.tagName === 'BR') out += '<br>';
+      else {
+        const open = openingOf(child);
         const inner = innerHtml(child);
-        if (inner) out += `${open}${inner}</${/^<([^\s/>]+)/.exec(open)![1]}>`;
-      } else out += innerHtml(child);
+        if (open === null) out += inner;
+        else if (inner) out += `${open}${inner}</${tagName(open)}>`;
+      }
     }
-    if (out.length > was) placeholder = engines;
+    if (out.length > was) placeholder = child.nodeName === 'BR';
   }
   // a break behind words is the engine's placeholder
   return placeholder && out !== '<br>' ? out.slice(0, -'<br>'.length) : out;

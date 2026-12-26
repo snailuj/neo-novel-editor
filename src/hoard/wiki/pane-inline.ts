@@ -5,7 +5,7 @@
 // piece typed around but not in (a link, an image, a script, an empty element) all of
 // its bytes. The DOM keeps neither a tag's quoting nor its case, so both come from the
 // file, found by numbering its tags before it is parsed.
-import { markup } from '../../librarian/html-note.ts';
+import { escapeHtml, markup } from '../../librarian/html-note.ts';
 
 /** On an element the pane drew around words: the page's opening tag for it, as written. */
 export const TAG_SOURCE = 'data-hoard-tag';
@@ -55,6 +55,26 @@ export function numbered(html: string): { html: string; sourceOf(element: Elemen
       };
     },
   };
+}
+
+/** The name a tag was opened with, for the tag that closes it. */
+export const tagName = (open: string): string => /^<([^\s/>]+)/.exec(open)![1]!;
+
+/**
+ * What a parsed element holds after a change, as its page spells it: an element the change
+ * left as it was (was, its outerHTML before) as its bytes, one it reached as the tag it
+ * opened with around what it now holds.
+ */
+export function innerAsWritten(element: Element, sourceOf: (element: Element) => Source, was: ReadonlyMap<Element, string>): string {
+  const raw = /^(?:script|style)$/.test(element.localName);
+  return [...element.childNodes].map((child) => {
+    if (child.nodeType === child.COMMENT_NODE) return `<!--${child.textContent}-->`;
+    if (child.nodeType !== child.ELEMENT_NODE) return raw ? child.textContent : escapeHtml(child.textContent ?? '');
+    const kid = child as Element;
+    const { open, whole } = sourceOf(kid);
+    if (was.get(kid) === kid.outerHTML || VOID.test(kid.localName)) return whole;
+    return `${open}${innerAsWritten(kid, sourceOf, was)}</${tagName(open)}>`;
+  }).join('');
 }
 
 /** Whether an element is drawn as one piece: its content is not the writer's words, or it has none. */

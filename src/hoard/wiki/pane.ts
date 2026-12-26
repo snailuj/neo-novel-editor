@@ -208,22 +208,28 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     return node;
   };
 
-  // NEO's formatting and line breaks as their own elements, anything else as a plain span,
-  // each with the page's tag where the element's own would not say it.
+  // NEO's formatting as its own element, anything else as a plain span, each with the
+  // page's tag where the element's own would not say it.
   const standIn = (from: Element, source: Source): HTMLElement => {
-    const br = from.tagName === 'BR';
-    const kept = document.createElement(br || INLINE.has(from.tagName) ? from.localName : 'span');
-    // a paragraph's only break is NEO's empty line, the engine's to take away
-    const placeholder = br && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
-    if (!placeholder && (br || source.open !== `<${kept.localName}>`)) kept.setAttribute(TAG_SOURCE, source.open);
+    const kept = document.createElement(INLINE.has(from.tagName) ? from.localName : 'span');
+    if (source.open !== `<${kept.localName}>`) kept.setAttribute(TAG_SOURCE, source.open);
     return kept;
+  };
+
+  // A break shows by the stylesheet, not as a <br>: the engine joins two paragraphs only
+  // up to a <br>, and would take the break with it. A paragraph's only break is NEO's
+  // empty line, which is not drawn.
+  const breakOf = (from: Element, source: Source) => {
+    const emptyLine = source.whole === '<br>' && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
+    return emptyLine ? null : onePiece(el('span', 'hoard-wiki-br'), source.whole);
   };
 
   type SourceOf = (element: Element) => Source;
 
   // What the pane draws for one element of a page's line.
-  const drawn = (child: Element, pages: Resolver, sourceOf: SourceOf, inCode: boolean): HTMLElement => {
+  const drawn = (child: Element, pages: Resolver, sourceOf: SourceOf, inCode: boolean): HTMLElement | null => {
     const source = sourceOf(child);
+    if (child.tagName === 'BR') return breakOf(child, source);
     const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
     if (note) return onePiece(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages), source.whole);
     if (child.tagName === 'A' || child.tagName === 'IMG') return onePiece(chipOf(child), source.whole);
@@ -242,7 +248,8 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
       } else if (child.nodeType === Node.COMMENT_NODE) {
         to.appendChild(onePiece(el('span'), `<!--${child.textContent}-->`));
       } else if (child instanceof Element) {
-        to.appendChild(drawn(child, pages, sourceOf, inCode));
+        const node = drawn(child, pages, sourceOf, inCode);
+        if (node) to.appendChild(node);
       }
     }
   };
