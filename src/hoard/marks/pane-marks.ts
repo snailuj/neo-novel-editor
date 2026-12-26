@@ -36,6 +36,7 @@ import { startTypedCards, type TypedChange } from './typed-cards.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
+  column: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   shown(): ShownPage | null;

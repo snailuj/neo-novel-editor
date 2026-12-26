@@ -27,6 +27,7 @@ import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } fr
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
 
 interface Pane {
+  column: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   beforeLeave(fn: () => Promise<void>): void;
@@ -510,7 +511,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ root: pane.root, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ column: pane.column, root: pane.root, redraw: o.redraw, tell: o.tell });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';

@@ -501,7 +501,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     tree: { refresh: () => tree.refresh(), state: () => tree.state(), show: () => tree.reveal(stored?.id ?? null) },
     /** The page shown again, as saved now (after an import, say). */
     reload: () => showCurrent(),
-    /** What the column shows under its toolbar, and the element holding the page's lines, one per paragraph in order. */
+    /** The column itself, which holds the keyboard after a click on one of its buttons. */
+    column: column.element,
+    /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,
     /** The page shown has just been saved with this HTML: its lines are drawn from it. */
