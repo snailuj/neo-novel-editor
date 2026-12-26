@@ -11,6 +11,8 @@ export const note = (title, body) => `<!doctype html>\n<meta charset="utf-8">\n<
 
 export const TIDES = 'lore/Coast/Tide tables.html';
 export const LAMPS = 'lore/Coast/Lamp keepers.html';
+/** One of NEO's own pages, which is typed in as it stands. */
+export const ADA = 'wiki/Ada Vell.html';
 export const VAULT = {
   [TIDES]: note('Tide tables', '<p>The harbour floods twice a day.</p>\n<p>The <a href="Lamp%20keepers.html">lamp keepers</a> write the hours down.</p>'),
   [LAMPS]: note('Lamp keepers', '<p>Two keepers share one lamp.</p>'),
@@ -18,6 +20,7 @@ export const VAULT = {
   'inbox/A thought about ropes.html': note('A thought about ropes', '<p>Rope remembers the last knot.</p>'),
   'projects/Low Water.html': note('Low Water', '<p>A book about the harbour.</p>'),
   'writing/First pages.html': note('First pages', '<p>The tide was out.</p>'),
+  [ADA]: '<p data-block="b1">Ada keeps the harbour lamp.</p>',
 };
 /** A long note, for the specs of the scroll. */
 export const LONG = note('Long note', Array.from({ length: 80 }, (_, i) => `<p>Line ${i + 1} of the long note, about the harbour.</p>`).join('\n'));
@@ -87,3 +90,19 @@ export async function editAt(page, words) {
 
 /** The file of a note as it is on disk. */
 export const onDisk = (library, id) => readFileSync(path.join(library, ...id.split('/')), 'utf8');
+
+/**
+ * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail', or
+ * 'hang', which never answers. The others go through.
+ */
+export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
+  const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
+  const real = (globalThis.__real ??= handlers.get('plugin:invoke'));
+  handlers.set('plugin:invoke', (e, id, channel, payload) => {
+    if (how[channel] === 'hang') return new Promise(() => {});
+    if (how[channel] === 'fail') throw new Error('the disk could not be reached');
+    return real(e, id, channel, payload);
+  });
+}, how);
+/** Every file of the vault as it is on disk, by its id. */
+export const vaultOnDisk = (library, notes = VAULT) => Object.fromEntries(Object.keys(notes).map((id) => [id, onDisk(library, id)]));

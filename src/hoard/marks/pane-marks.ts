@@ -33,6 +33,7 @@ import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
 import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
+import { unsentWords } from './unsent.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
@@ -447,6 +448,23 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   });
 
   // ---- commenting on and suggesting for a selection ---------------------------------
+  const unsent = unsentWords([composerText, changeText, whyText], () => (page && composing
+    ? { page: page.id, ...composing, quote: (composing.kind === 'comment' ? composerQuote : suggesterQuote).textContent ?? '' }
+    : null));
+  // What is half written about the page shown, back in its box
+  const pickUp = () => {
+    const waiting = page && !notes.editing() ? unsent.pickUp(page.id) : null;
+    if (!waiting) return;
+    composing = { kind: waiting.kind, anchor: waiting.anchor };
+    const mine = waiting.kind === 'comment';
+    (mine ? composerQuote : suggesterQuote).textContent = waiting.quote;
+    (mine ? composer : suggester).hidden = false;
+  };
+  // Sent or cancelled, so nothing waits for that page
+  const doneComposing = (about: string | undefined) => {
+    if (about) unsent.drop(about);
+    if (page?.id === about) stopComposing();
+  };
   const stopComposing = () => {
     composing = null;
     composer.hidden = true;
@@ -506,7 +524,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
       if (kind !== 'deletion') request.proposed = proposed;
       if (body) request.body = body;
       const answer = await neo.invoke('marks.add', request) as { id: string; marks: Mark[] };
-      stopComposing();
+      doneComposing(forPage.id);
       if (page !== forPage) return;
       generation++;
       marks = answer.marks;
@@ -549,7 +567,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     composeAdd.disabled = true;
     try {
       const answer = await neo.invoke('marks.add', { page: forPage.id, kind: 'comment', anchor: composing.anchor, body }) as { marks: Mark[] };
-      stopComposing();
+      doneComposing(forPage.id);
       if (page === forPage) { generation++; marks = answer.marks; }
       status.textContent = 'Comment added.';
       redraw();
@@ -564,12 +582,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   addButton.addEventListener('mousedown', (e) => e.preventDefault());
   addButton.addEventListener('click', commentOnSelection);
   composeAdd.addEventListener('click', () => { submit(); });
-  composeCancel.addEventListener('click', stopComposing);
+  composeCancel.addEventListener('click', () => { doneComposing(page?.id); });
   composerText.addEventListener('keydown', (e) => { if (submitKey(e)) { claim(e); submit(); } });
   suggestButton.addEventListener('mousedown', (e) => e.preventDefault());
   suggestButton.addEventListener('click', () => suggestChange());
   suggestAdd.addEventListener('click', () => { submitSuggestion(); });
-  suggestCancel.addEventListener('click', stopComposing);
+  suggestCancel.addEventListener('click', () => { doneComposing(page?.id); });
   for (const box of [changeText, whyText]) {
     box.addEventListener('keydown', (e) => {
       // Enter sends from the words, Ctrl+Enter from the note
@@ -580,7 +598,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   // had it (the column's own listener); seen here first, from the window, it also stops
   // composing, and NEO still goes back to the book
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.isComposing && composing && e.target instanceof Node && (composer.contains(e.target) || suggester.contains(e.target))) stopComposing();
+    if (e.key === 'Escape' && !e.isComposing && composing && e.target instanceof Node && (composer.contains(e.target) || suggester.contains(e.target))) doneComposing(page?.id);
   }, true);
 
   // Whether the page is the librarian's, read again with each page shown, since an import
@@ -632,6 +650,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
       suggestButton.hidden = on || !page || !librarians.has(page.id);
       typed.draw();
       if (on) stopComposing();
+      else pickUp();
     },
     tell: (text) => { status.textContent = text; },
     warn: (text) => { alert.textContent = text; },
@@ -643,6 +662,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     editing.renamed(from, to);
     notes.renamed(from, to);
     typed.renamed(from, to);
+    unsent.renamed(from, to);
     if (page?.id === from) page.id = to;
   });
 
@@ -660,7 +680,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     notes.shown();
     typed.shown();
     // the same page drawn again leaves what the writer is typing about it in its box
-    if (!samePage) stopComposing();
+    if (!samePage) {
+      stopComposing();
+      pickUp();
+    }
     // a page shown again after a change keeps what the writer was just told
     if (!samePage) {
       status.textContent = '';

@@ -93,7 +93,7 @@ export function matching(pages: readonly Listed[], query: string): Listed[] {
 interface Draft { base: string; typed: string; sent?: string }
 
 /** Words of a note's that are not in its file, by the note's id, kept on this computer past a restart. */
-function keptWords<T>(name: string) {
+export function keptWords<T>(name: string) {
   let drafts = new Map<string, T>();
   try {
     drafts = new Map(Object.entries(JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, T>));
