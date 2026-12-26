@@ -12,16 +12,18 @@ const page = async (l: Lib) => (l.tree.version(NOTICE) === null ? null : (await 
 /** Another clone deletes the copies it has read, all but `keep`. */
 function readThem(h: Clone, keep: number): void {
   git(h.other, 'pull', '-q', '--rebase', 'origin', 'main');
-  const copies = git(h.other, '-c', 'core.quotePath=false', 'ls-files', '-z', '_conflicts').split('\0').filter(Boolean);
+  const copies = git(h.other, '-c', 'core.quotePath=false', 'ls-files', '-z', '_conflicts').split('\0').filter((p) => p.endsWith('.clash'));
   pushFrom(h.other, Object.fromEntries(copies.slice(keep).map((p) => [p, null])));
 }
 
 for (const mode of ['a list', 'a library folder'] as const) {
   test(`with ${mode}, one page says how many copies wait, without a name or a word of theirs, and goes when the last does`, async (t) => {
     const { h, at, open } = clone(t, mode);
+    pushFrom(h.other, { '_conflicts/read me.txt': 'a person put this here' });
+    git(h.repo, 'pull', '-q', 'origin', 'main');
     const l = await open();
     assert.equal((await l.sync.runOnce()).state, 'ok');
-    assert.equal(await page(l), null, 'the baseline');
+    assert.equal(await page(l), null, 'the baseline: a file there that is no copy is not counted');
     const { seq } = await l.tree.state();
 
     clash(h, '_meta/tool.py');

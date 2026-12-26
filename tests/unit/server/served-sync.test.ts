@@ -242,19 +242,30 @@ test('a page typed into on a device, and moved out of the served folders with th
 });
 
 // A pull may take away a link that git keeps, so the merge itself must not put a folder in its place.
-for (const folder of [ASIDE, 'Conflicts']) {
-  test(`a copy that would go into ${folder}/ stops the pull while git keeps a link there, and the link stays`, { skip: process.platform === 'win32' }, async (t) => {
+const save = (l: Lib, rel: string, words: string) => l.tree.put(rel, Buffer.from(words), { ifMatch: l.tree.version(rel)!, device: 'phone' });
+const COPIES: [kind: string, folder: string, both: (h: Clone, l: Lib) => unknown][] = [
+  ['of an unserved file', ASIDE, (h) => clash(h, '_meta/tool.py')],
+  ['of a page moved out', 'Conflicts', async (h, l) => { await save(l, 'lore/a.html', by('phone')); movedAway(h, by(SECRET)); }],
+  ['of a page renamed on both sides', 'Conflicts', async (h, l) => {
+    await l.tree.move('lore/a.html', 'lore/here.html', l.tree.version('lore/a.html')!, 'phone');
+    await save(l, 'lore/here.html', by('phone'));
+    pushFrom(h.other, { 'lore/a.html': null, 'lore/there.html': by('laptop') });
+  }],
+  ['of a page renamed here and moved out there', 'Conflicts', async (h, l) => {
+    await l.tree.move('lore/a.html', 'lore/here.html', l.tree.version('lore/a.html')!, 'phone');
+    await save(l, 'lore/here.html', by('phone'));
+    movedAway(h, by(SECRET));
+  }],
+];
+for (const [kind, folder, both] of COPIES) {
+  test(`a copy ${kind} that would go into ${folder}/ stops the pull while git keeps a link there, and the link stays`, { skip: process.platform === 'win32' }, async (t) => {
     const { h, open } = clone(t, 'a list');
     mkdirSync(path.join(h.root, 'elsewhere'));
     symlinkSync(path.join(h.root, 'elsewhere'), path.join(h.repo, folder));
     seedAll(h.repo);
     const l = await open();
     assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
-    if (folder === ASIDE) clash(h, '_meta/tool.py');
-    else {
-      await l.tree.put('lore/a.html', Buffer.from(by('phone')), { ifMatch: l.tree.version('lore/a.html')!, device: 'phone' });
-      movedAway(h, by(SECRET));
-    }
+    await both(h, l);
     const status = await l.sync.runOnce();
     assert.match(status.message, /a link is in the way/);
     assert.match(git(h.repo, 'ls-tree', 'HEAD', folder), /^120000 /);
@@ -470,6 +481,19 @@ test('files nobody added to git that are in the way of a pull stop it with a rea
   assert.equal((await l.sync.runOnce()).state, 'ok', 'the twin: with nothing in the way');
 });
 
+test('a file in the way is told the same where git speaks another language', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const l = await open();
+  const run = l.history.git.run.bind(l.history.git);
+  l.history.git.run = (cwd, args, options) => run(cwd, args, options).catch((err: unknown) => {
+    if (!(err instanceof GitError) || options?.env?.LC_ALL === 'C') throw err;
+    throw new GitError(err.kind, err.args, { exitCode: err.exitCode, stdout: err.stdout, stderr: err.stderr.replace(/^error: .*files.*:$/m, 'Fehler: Dateien im Weg:') });
+  });
+  write(h.repo, '_meta/new.py', 'mine');
+  pushFrom(h.other, { '_meta/new.py': 'theirs' });
+  assert.match((await l.sync.runOnce()).message, /^files that git does not track .*: 1 file the server does not serve, named in its log$/);
+});
+
 test('changes that nobody committed to files off the list are named in the log once, and again when there are others; a listed page never is', async (t) => {
   const { h, open } = clone(t, 'a list', { '.gitignore': '*.log\n', '_tasks/t.md': 'tracked' });
   write(h.repo, '_meta/tool.py', 'by hand');
@@ -529,4 +553,25 @@ test('a marker the server cannot read is told to a device without where it lies,
   assert.match(status.message, /could not be undone \(.*its log names the file\); library reads and writes are refused/);
   assert.doesNotMatch(status.message, new RegExp(path.basename(h.root)));
   assert.match(logged(l, 'sync.stuck'), new RegExp(PULL_MARKER));
+});
+
+test('a clash that git tells of in a way the server does not know is left to a person: nothing moves', async (t) => {
+  const { h, open } = clone(t, 'a list');
+  const l = await open();
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the baseline');
+  const run = l.history.git.run.bind(l.history.git);
+  let told = 0;
+  l.history.git.run = (cwd, args, options) => run(cwd, args, options).catch((err: unknown) => {
+    if (!(err instanceof GitError) || !args.includes('merge-tree')) throw err;
+    told += 1;
+    throw new GitError(err.kind, err.args, { exitCode: err.exitCode, stderr: err.stderr, stdout: `${err.stdout}a record of a later git\0` });
+  });
+  clash(h, '_meta/tool.py');
+  const from = head(h.repo);
+  const status = await l.sync.runOnce();
+  assert.deepEqual([status.state, told, head(h.repo), files(h, ASIDE)], ['conflict', 1, from, []], status.message);
+  assert.doesNotMatch(status.message, /tool/);
+  l.history.git.run = run;
+  assert.equal((await l.sync.runOnce()).state, 'ok', 'the twin: without that record');
+  assert.equal(files(h, ASIDE).length, 1);
 });
