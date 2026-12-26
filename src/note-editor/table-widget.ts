@@ -9,10 +9,10 @@ import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import type { Elem, Range } from './model.ts';
-import { dropRest, printed } from './press.ts';
+import { dropRest, onPress, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
-import { modelField } from './state.ts';
+import { modelField, revealed } from './state.ts';
 import { showSource } from './widgets.ts';
 
 /** The cell with the caret in it, by the box of its table, and the way into its editor. */
@@ -129,7 +129,7 @@ export class TableWidget extends WidgetType {
     strip.tabIndex = -1;
     const more = button(document, "hne-table-more", "\u22ef");
     more.setAttribute("aria-label", "More for this table");
-    more.addEventListener("click", () => {
+    onPress(more, () => {
       openMore(box, more.getAttribute("aria-expanded") !== "true");
       // what it holds goes by the caret's cell (cells.ts)
       view.dispatch({});
@@ -137,11 +137,11 @@ export class TableWidget extends WidgetType {
     const acts = ACTS.map(([act, words, name]) => {
       const el = button(document, "hne-table-act", words);
       if (name) el.setAttribute("aria-label", name);
-      el.addEventListener("click", ({ detail }) => seated.get(box)?.act(act, detail === 0));
+      onPress(el, ({ detail }) => seated.get(box)?.act(act, detail === 0));
       return el;
     });
     const edit = button(document, "hne-block-edit", "Edit HTML");
-    edit.addEventListener("click", () => {
+    onPress(edit, () => {
       const drawn = shownIn(view, box);
       if (drawn) showSource(view, drawn.table.from, drawn.table.to - drawn.table.from);
     });
@@ -151,9 +151,9 @@ export class TableWidget extends WidgetType {
     strip.append(...acts.slice(0, 5), more, ...acts.slice(5), edit, line);
     // the caret stays in its cell while these are pressed
     strip.addEventListener("mousedown", (event) => event.preventDefault());
-    strip.addEventListener("click", ({ detail, target }) => {
-      dropRest(view, strip.isConnected ? 0 : AGAIN);
+    onPress(strip, ({ detail, target }) => {
       // a click by a key has no count
+      dropRest(view, detail || strip.isConnected ? 0 : AGAIN);
       if (detail === 0 || target === more) strip.scrollIntoView({ block: "nearest" });
     });
     strip.addEventListener("keydown", (event) => {
@@ -275,9 +275,12 @@ function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   if (!drawn || !cell || event.button === 1 || !typedInto(view.state, drawn.table)) return;
   event.preventDefault();
   const from = drawn.table.from + cell.from;
+  const open = view.state.field(revealed);
   const words = wordsIn(view.state.sliceDoc(from, drawn.table.from + cell.to));
   view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
   seated.get(box)?.press(event);
+  // a table shown as HTML has shut, and moved the text under the pointer
+  if (open && !view.state.field(revealed)) dropRest(view);
 }
 
 function follow(view: EditorView, box: HTMLElement, event: MouseEvent): void {

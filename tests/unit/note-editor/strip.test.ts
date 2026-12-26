@@ -180,6 +180,41 @@ describe('a press', () => {
     expect(document.activeElement).toBe(editor.view.contentDOM);
   });
 
+  it('that began in the text, or in another cell or table, presses no button that has come under it, and is no double press after a pause', () => {
+    const editor = mount(NOTE.replace('<p>Below.</p>', `<table>\n${HEAD}${MON}${TUE}</table>\n<svg></svg>`));
+    const tail = (b: Element) => b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
+    enter(editor, 2, 0);
+    for (const start of [editor.view.contentDOM.querySelector('.cm-line')!, tableCell(editor, 1, 1), tableCell(editor, 2, 0, 1)]) {
+      pressOn(start);
+      start.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+      const [before, table] = [editor.getDoc(), start === tableCell(editor, 2, 0, 1) ? 1 : 0];
+      for (const b of strip(editor, table).querySelectorAll('button')) for (const detail of [2, 3]) click(b, detail);
+      tail(editor.view.dom.querySelector('.hne-block > .hne-block-edit')!);
+      expect([editor.getDoc(), strip(editor, table).querySelector('[aria-expanded=true]'), editor.view.dom.querySelector('.hne-source-block')]).toEqual([before, null, null]);
+    }
+    click(buttons(editor, 1).find((b) => b.textContent === 'Remove row')!);
+    expect(editor.getDoc().match(/<tr>/g)).toHaveLength(5);
+    editor.view.dom.querySelector<HTMLElement>('.hne-block > .hne-block-edit')!.click();
+    expect(editor.view.dom.querySelectorAll('.hne-source-block').length).toBeGreaterThan(0);
+  });
+
+  it('by a mouse leaves the keys that follow to the text, also when the table has gone', () => {
+    for (const how of ['mouse', 'Enter', ' ']) {
+      const editor = mount(note(HEAD, MON));
+      enter(editor, 1, 0);
+      if (how === 'mouse') click(button(editor, 'Remove table'));
+      else {
+        button(editor, 'Remove table').focus();
+        key(how);
+      }
+      const reached: string[] = [];
+      editor.view.contentDOM.addEventListener('keydown', (event) => reached.push(event.key), true);
+      for (const name of ['Enter', ' ']) key(name);
+      expect([how, reached]).toEqual([how, how === 'mouse' ? ['Enter', ' '] : []]);
+      editor.destroy();
+    }
+  });
+
   for (const name of ['Enter', ' ']) {
     const called = name === ' ' ? 'Space' : name;
     it(`with ${called} held does one thing, and ${called} again presses the button again`, () => {

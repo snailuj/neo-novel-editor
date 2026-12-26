@@ -30,7 +30,10 @@ const table = {
   ".hne-table table": { borderCollapse: "collapse", width: "100%", fontVariantNumeric: "tabular-nums lining-nums" },
   // a table too wide for the page scrolls by itself, and does not widen the text's lines
   ".hne-table-frame": { overflowX: "auto", width: "0", minWidth: "100%" },
-  ".hne-table td, .hne-table th": { padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
+  // a row of blank cells is one line high too, so no row moves as the caret comes or goes
+  ".hne-table td, .hne-table th": { boxSizing: "content-box", height: "1lh", padding: "4px 10px", verticalAlign: "top", textAlign: "start", cursor: "text" },
+  // the line under a last line break shows without the caret too, for the same reason
+  ".hne-table :is(td, th):has(> br:last-child)::after": { content: "'\\200b'" },
   // its first words stand under the text's
   ".hne-table tr > :first-child": { paddingInlineStart: "6px" },
   ".hne-table td": { borderBlockStart: `1px solid ${border}` },

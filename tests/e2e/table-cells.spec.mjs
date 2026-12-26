@@ -104,8 +104,13 @@ const SHAPES = `<!doctype html>
 const SHAPE = 'lore/Bell shapes.html';
 const EDITOR = '.hoard-note-editor';
 
+/** Every way for a cell to hold nothing to see, a row of each, under blank headings. */
+const BLANKS = ['', '\n  ', '&nbsp;', '<br>', '<b></b>', '<p></p>'];
+const HOLLOWS = 'lore/Bell blanks.html';
+const blankRows = BLANKS.map((blank) => `<tr><td>${blank}</td><td>${blank}</td></tr>\n`).join('');
+
 async function withNote(id, run) {
-  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { [NOTE]: BELL, [HUB]: FILLED, [LIST]: LISTS, [HOURS]: PLAIN, [SHAPE]: SHAPES } });
+  const beside = await pageBeside('<p data-block="b1">A page of NEO\'s own.</p>', { extra: { [NOTE]: BELL, [HUB]: FILLED, [LIST]: LISTS, [HOURS]: PLAIN, [SHAPE]: SHAPES, [HOLLOWS]: PLAIN.replace(/<tr><td>Tuesday.*\n/, blankRows).replace(/Day|High/g, '') } });
   const { fixture, page, library } = beside;
   try {
     await page.evaluate((note) => window.hoard.wiki.pane.open(note), id);
@@ -757,6 +762,66 @@ for (const width of [560, 440, 390, 320]) {
     });
   });
 }
+
+// Rule: a double click that begins in the text picks out the word it began on, or none where that
+// word has moved from under it, and presses nothing, whatever its first press shuts or moves.
+const tops = (page) => page.locator(`${EDITOR} .hne-table tr`).evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().top)));
+const picked = (page) => page.evaluate(() => getSelection().toString());
+
+test('a double click on a word presses no button, also where a blank row or the HTML of a table is left for it', async () => {
+  test.setTimeout(90_000);
+  await withNote(HOURS, async ({ page, file }) => {
+    await narrow(page, 440);
+    const middle = async (words) => {
+      const { x, y, width, height } = await page.locator(`${EDITOR} td`, { hasText: words }).boundingBox();
+      return [words.length > 5 ? x + 30 : x + 20, y + height / 2, width];
+    };
+    for (const [from, words] of [['early', 'Tuesday'], ['early', 'noon'], ['noon', 'Wednesday'], ['noon', 'late'], ['late', 'Saturday']]) {
+      await page.locator(`${EDITOR} td`, { hasText: from }).click();
+      await inStrip(page, 'Add a row below').click();
+      await expect(page.locator(`${EDITOR} .hne-table tr`)).toHaveCount(6);
+      const [before, [x, y]] = [await tops(page), await middle(words)];
+      await page.mouse.dblclick(x, y);
+      expect([words, await picked(page), await tops(page)]).toEqual([words, words, before]);
+      await expect.poll(file).toBe(PLAIN.replace(new RegExp(`(<td>${from}</td></tr>\n)`), `$1${HOLLOW.replace('|', '')}`));
+      await page.keyboard.press('Control+z');
+      await expect.poll(file).toBe(PLAIN);
+    }
+    for (const words of ['Saturday', 'never']) {
+      await page.locator(`${EDITOR} td`, { hasText: 'noon' }).click();
+      await inStrip(page, 'More for this table').click();
+      await inStrip(page, 'Edit HTML').click();
+      await expect(page.locator(`${EDITOR} .hne-table`)).toHaveCount(1);
+      await page.locator(`${EDITOR} td`, { hasText: words }).scrollIntoViewIfNeeded();
+      const [x, y] = await middle(words);
+      await page.mouse.dblclick(x, y);
+      await expect(page.locator(`${EDITOR} .hne-table`)).toHaveCount(2);
+      expect([words, await picked(page), await dotsOpen(page)]).toEqual([words, '', false]);
+      await page.keyboard.type('Z');
+      await expect.poll(async () => (await cell(page, 4, words === 'never' ? 1 : 0).textContent()).replace('Z', '')).toBe(words);
+      await expect.poll(() => file().replace('Z', '')).toBe(PLAIN);
+      await page.keyboard.press('Control+z');
+      await expect.poll(file).toBe(PLAIN);
+    }
+  });
+});
+
+test('a row of blank cells is a full line high, with the caret in it and without', async () => {
+  await withNote(HOLLOWS, async ({ page }) => {
+    const rows = page.locator(`${EDITOR} .hne-table`).first().locator('tr');
+    await expect(rows).toHaveCount(3 + BLANKS.length);
+    const heights = () => rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
+    const rest = await heights();
+    expect(rest.filter((height) => height < rest[1] - 1)).toEqual([]);
+    for (let row = 0; row < rest.length; row++) {
+      for (const col of [0, 1]) {
+        await cell(page, row, col).click();
+        expect((await where(page)).slice(0, 2)).toEqual([row, col]);
+        expect([row, col, await heights()]).toEqual([row, col, rest]);
+      }
+    }
+  });
+});
 
 // Rule: until the dots are pressed, the strip is one line of buttons in the room kept for it and
 // over no text, whatever it has to say, and the text stays where it is while that changes.
