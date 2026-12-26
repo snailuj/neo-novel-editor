@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   HTMLElement: window.HTMLElement, NodeFilter: window.NodeFilter, MutationObserver: window.MutationObserver, CSS: { escape: String },
 });
 const { startWikiPane } = await import('../../src/hoard/wiki/pane.ts');
-const { innerHtml } = await import('../../src/hoard/wiki/pane-edit.ts');
+const { written } = await import('../../src/hoard/wiki/pane-edit.ts');
 const { editPage } = await import('../../src/hoard/wiki/edit.ts');
 
 const LIBRARY = [{ id: 'wiki/Harbour.html', tree: 'wiki', path: 'Harbour.html', title: 'Harbour' }];
@@ -116,12 +116,12 @@ test('400 made-up paragraphs are written back byte for byte, before and after wo
   assert.equal(seen.size, WRAPS.length + PIECES.length + LINKS.length, 'every tag and piece was drawn at least once');
   const lines = await drawn(made.map((m, i) => `<p data-block="p${i}">${m.html}</p>`).join(''));
   assert.equal(lines.length, made.length);
-  made.forEach((m, i) => assert.equal(innerHtml(lines[i]!), m.html, `paragraph ${i} as drawn`));
+  made.forEach((m, i) => assert.equal(written(lines[i]!), m.html, `paragraph ${i} as drawn`));
   made.forEach((m, i) => {
     const word = m.typeable[Math.floor(rand() * m.typeable.length)]!;
     const node = holding(lines[i]!, word);
     node.insertData(node.data.indexOf(word) + word.length, 'Z');
-    assert.equal(innerHtml(lines[i]!), m.html.replace(word, `${word}Z`), `paragraph ${i} with Z typed after ${word}`);
+    assert.equal(written(lines[i]!), m.html.replace(word, `${word}Z`), `paragraph ${i} with Z typed after ${word}`);
   });
 });
 
@@ -154,21 +154,21 @@ test('an element whose words are all deleted goes, and one empty as written stay
   const [line] = await drawn('<p>a <sup class="n">two</sup> b <span id="anchor"></span> c <b>d</b></p>');
   holding(line!, 'two').deleteData(0, 3);
   holding(line!, 'd').data = '';
-  assert.equal(innerHtml(line!), 'a  b <span id="anchor"></span> c ');
+  assert.equal(written(line!), 'a  b <span id="anchor"></span> c ');
 });
 
 test('a break of the engine\'s own is left out wherever it is, a written one kept', async () => {
-  const [written, bare, alone] = await drawn('<p>one<br></p><p>two</p><p><br></p>');
-  assert.equal(innerHtml(written!), 'one<br>');
+  const [kept, bare, alone] = await drawn('<p>one<br></p><p>two</p><p><br></p>');
+  assert.equal(written(kept!), 'one<br>');
   bare!.append(window.document.createElement('br'));
-  assert.equal(innerHtml(bare!), 'two');
-  holding(written!, 'one').insertData(3, '!');
-  written!.append(window.document.createElement('br'));
-  written!.prepend(window.document.createElement('br'));
-  assert.equal(innerHtml(written!), 'one!<br>');
+  assert.equal(written(bare!), 'two');
+  holding(kept!, 'one').insertData(3, '!');
+  kept!.append(window.document.createElement('br'));
+  kept!.prepend(window.document.createElement('br'));
+  assert.equal(written(kept!), 'one!<br>');
   // an empty paragraph's break is the engine's, so words typed into it have none behind them
   alone!.prepend(window.document.createTextNode('new'));
-  assert.equal(innerHtml(alone!), 'new');
+  assert.equal(written(alone!), 'new');
 });
 
 // Rule: a paragraph whose tags the browser reads otherwise than they stand in the file is
@@ -191,9 +191,9 @@ test('misnested, unclosed and stray tags are written as the browser read them, n
     ['x <iframe><b>in</b></iframe> <sup>end</sup>', 'x &lt;b&gt;in&lt;/b&gt; end'],
   ] as const) {
     const [line] = await drawn(`<p>${inner}</p>`);
-    assert.equal(innerHtml(line!), want, inner);
+    assert.equal(written(line!), want, inner);
   }
   // and the paragraph beside one keeps its own
   const [, beside] = await drawn('<p>x <span>one</p><p>two <sup class="n">1</sup><br/>three</p>');
-  assert.equal(innerHtml(beside!), 'two <sup class="n">1</sup><br/>three');
+  assert.equal(written(beside!), 'two <sup class="n">1</sup><br/>three');
 });

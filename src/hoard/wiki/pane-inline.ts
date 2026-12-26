@@ -1,7 +1,7 @@
 // A paragraph's inline markup, kept as written while the Wiki pane shows and edits it.
 // The pane draws new elements and copies no attribute of the page's, so nothing in them
 // runs, loads or styles. Each carries its source as data instead, which the pane's saves
-// write back (wiki/pane-edit.ts innerHtml). A tag's quoting and case are only in the file,
+// write back (wiki/pane-edit.ts written). A tag's quoting and case are only in the file,
 // so both come from there, its tags matched to the elements the browser read from them.
 import { markup, type Markup } from '../../librarian/html-note.ts';
 

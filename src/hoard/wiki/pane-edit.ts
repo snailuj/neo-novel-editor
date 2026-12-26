@@ -92,13 +92,13 @@ function inTag(element: Element, open: string): string {
   const words = element.getAttribute(TAG_WORDS);
   const text = element.textContent ?? '';
   const at = words && !element.childElementCount ? text.indexOf(words) : -1;
-  const [inner, before, after] = at === -1 ? [innerHtml(element), '', '']
+  const [inner, before, after] = at === -1 ? [written(element), '', '']
     : [words!, text.slice(0, at), text.slice(at + words!.length)].map(escapeText);
   return inner && `${before}${open}${inner}</${tagName(open)}>${after}`;
 }
 
 /** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
-export function innerHtml(node: Node): string {
+export function written(node: Node): string {
   let out = '';
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
@@ -108,17 +108,17 @@ export function innerHtml(node: Node): string {
       // a <br> with no source is the engine's placeholder, and an empty line gets its own
       // when the block is written
       if (source !== null) out += source;
-      else out += open === null ? innerHtml(child) : inTag(child, open);
+      else out += open === null ? written(child) : inTag(child, open);
     }
   }
   return out;
 }
 
 /** A line as the writer sees it, without the tags the pane does not show: an edit that leaves this as it was (words cut and put back) leaves the page's bytes. */
-function seen(line: Element): string {
+function innerHtml(line: Element): string {
   const bare = line.cloneNode(true) as Element;
   for (const element of bare.querySelectorAll(`[${TAG_SOURCE}]`)) element.removeAttribute(TAG_SOURCE);
-  return innerHtml(bare);
+  return written(bare);
 }
 
 /** The opening tag of a block the pane made, from what the pane shows of it; its ids are put in when it is written. */
@@ -250,7 +250,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     fresh = false;
     const page = o.page();
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
-    rebase(lines(), lines().map(seen), page ? page.html : '');
+    rebase(lines(), lines().map(innerHtml), page ? page.html : '');
     snapshot();
     refresh();
   }
@@ -334,7 +334,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (!page) return;
     fresh = false;
     const ls = lines();
-    const serials = ls.map(seen);
+    const serials = ls.map(innerHtml);
     const stored = blockKeys(o.inLines());
     const keys = new Set(stored);
     const claimed = new Set<string>();
@@ -345,9 +345,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
       // a stored block is written once; a second line holding it is a new block
       if (was && keys.has(was.key) && !claimed.has(was.key)) {
         claimed.add(was.key);
-        return { key: was.key, id, alias, open: '', inner: innerHtml(line), touched: was.serial !== serials[i] || was.id !== id || was.alias !== alias };
+        return { key: was.key, id, alias, open: '', inner: written(line), touched: was.serial !== serials[i] || was.id !== id || was.alias !== alias };
       }
-      return { key: null, id, alias, open: was?.open ?? openTag(line), inner: innerHtml(line), touched: true };
+      return { key: null, id, alias, open: was?.open ?? openTag(line), inner: written(line), touched: true };
     });
     if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
     const putBack = async (why: string, words: string[]) => {
@@ -438,6 +438,12 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     after.setStartAfter(piece);
     sel.collapse(after.startContainer, after.startOffset);
   }
+
+  body.addEventListener('keydown', () => {
+    // an edit that changed nothing sent no input
+    lockBreaks();
+    if (editable()) leavePiece();
+  });
 
   // Pasted HTML comes in through NEO's own cleaner and only the tags the pane keeps; with
   // no HTML, the lines of the plain text are paragraphs.
@@ -553,13 +559,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   });
   // wider once the writer types, not on the click that puts the caret in: a pane that
   // grew under a press would move a link from under the pointer before it lets go
-  body.addEventListener('keydown', () => {
-    // an edit that changed nothing sent no input
-    lockBreaks();
-    if (!editable()) return;
-    leavePiece();
-    pane.wide(true);
-  });
+  body.addEventListener('keydown', () => { if (editable()) pane.wide(true); });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   pane.root.addEventListener('focusout', (e) => {
     if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
