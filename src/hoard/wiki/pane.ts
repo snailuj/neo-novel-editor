@@ -216,12 +216,12 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     return kept;
   };
 
-  // A break shows by the stylesheet, not as a <br>: the engine joins two paragraphs only
-  // up to a <br>, and would take the break with it. A paragraph's only break is NEO's
-  // empty line, which is not drawn.
+  // A break is locked as a chip is: the engine joins two paragraphs only up to a <br> it
+  // may edit, and would take that one with it. A paragraph's only break is NEO's empty
+  // line, which is not drawn.
   const breakOf = (from: Element, source: Source) => {
     const emptyLine = source.whole === '<br>' && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
-    return emptyLine ? null : onePiece(el('span', 'hoard-wiki-br'), source.whole);
+    return emptyLine ? null : onePiece(el('br'), source.whole);
   };
 
   type SourceOf = (element: Element) => Source;

@@ -96,26 +96,21 @@ function dropEmptyCopies(body: Element): void {
 /** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
 export function innerHtml(node: Node): string {
   let out = '';
-  // the last thing written is a <br>, which only the engine puts in the pane
-  let placeholder = false;
   for (const child of node.childNodes) {
-    const was = out.length;
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
     else if (child instanceof Element) {
       const source = child.getAttribute(CHIP_SOURCE);
       if (source !== null) out += source;
-      else if (child.tagName === 'BR') out += '<br>';
-      else {
+      // a <br> with no source is the engine's placeholder; an empty line gets its own when written
+      else if (child.tagName !== 'BR') {
         const open = openingOf(child);
         const inner = innerHtml(child);
         if (open === null) out += inner;
         else if (inner) out += `${open}${inner}</${tagName(open)}>`;
       }
     }
-    if (out.length > was) placeholder = child.nodeName === 'BR';
   }
-  // a break behind words is the engine's placeholder
-  return placeholder && out !== '<br>' ? out.slice(0, -'<br>'.length) : out;
+  return out;
 }
 
 /** The opening tag of a block the pane made, from what the pane shows of it; its ids are put in when it is written. */

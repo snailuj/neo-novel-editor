@@ -142,7 +142,7 @@ test('nothing drawn carries an attribute or an element that could run or load', 
     .filter((e) => ['a', 'img', 'script', 'style', 'iframe', 'svg', 'circle'].includes(e.localName)
       || [...e.attributes].some((a) => a.name.startsWith('on') || ['style', 'href', 'src'].includes(a.name)));
   assert.deepEqual(live.map((e) => e.outerHTML), []);
-  assert.ok(lines.some((line) => line.querySelector('.hoard-wiki-br')), 'line breaks are drawn');
+  assert.ok(lines.some((line) => line.querySelector('br')), 'line breaks are drawn');
 });
 
 test('an element whose words are all deleted goes, and one empty as written stays', async () => {
@@ -152,13 +152,14 @@ test('an element whose words are all deleted goes, and one empty as written stay
   assert.equal(innerHtml(line!), 'a  b <span id="anchor"></span> c ');
 });
 
-test('the engine\'s placeholder break behind words is left out, a written one kept', async () => {
+test('a break of the engine\'s own is left out wherever it is, a written one kept', async () => {
   const [written, bare, alone] = await drawn('<p>one<br></p><p>two</p><p><br></p>');
   assert.equal(innerHtml(written!), 'one<br>');
   bare!.append(window.document.createElement('br'));
   assert.equal(innerHtml(bare!), 'two');
   holding(written!, 'one').insertData(3, '!');
   written!.append(window.document.createElement('br'));
+  written!.prepend(window.document.createElement('br'));
   assert.equal(innerHtml(written!), 'one!<br>');
   // an empty paragraph's break is the engine's, so words typed into it have none behind them
   alone!.prepend(window.document.createTextNode('new'));

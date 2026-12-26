@@ -182,3 +182,17 @@ test('words typed in the paragraph Enter makes after marked-up words are not put
       .toBe('<p data-block="a">one <sup class="n">two</sup></p><p data-block="new">after</p>');
   }, '<p data-block="a">one <sup class="n">two</sup></p>');
 });
+
+test('Enter just before a line break, or just after one, writes no break of the engine\'s own beside it', async () => {
+  const made = (file) => file().replace(/data-block="(?!a")[0-9a-f]{6}"/, 'data-block="new"');
+  for (const [words, at, want] of [
+    ['three', 'end', '<p data-block="a">three</p><p data-block="new"><br/>four</p>'],
+    ['four', 'start', '<p data-block="a">three<br/></p><p data-block="new">four</p>'],
+  ]) {
+    await withPane(async ({ page, file, caret }) => {
+      await caret(words, at);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => made(file)).toBe(want);
+    }, '<p data-block="a">three<br/>four</p>');
+  }
+});
