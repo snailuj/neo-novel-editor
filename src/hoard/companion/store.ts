@@ -63,9 +63,11 @@ export type ReadRequest = ({ bookId: string; chId: string; page?: never } | { pa
 };
 
 export class CompanionFileError extends Error {
+  readonly file: string;
   constructor(file: string, why: string) {
     super(`${file} cannot be read as the librarian's quiet pages (${why}); it is left as it is until it is mended`);
     this.name = 'CompanionFileError';
+    this.file = file;
   }
 }
 

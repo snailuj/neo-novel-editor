@@ -77,7 +77,10 @@ const asData = (data: unknown): Record<string, unknown> | undefined =>
 function apiErrorOf(err: unknown, channel: string, library: string): unknown {
   const reported = storeErrorOf(err, channel);
   if (reported === err || !(reported instanceof ApiError)) return reported;
-  return new ApiError(reported.code, reported.status, reported.message.replaceAll(library + path.sep, ''), reported.extra);
+  const named = err instanceof MarkFileError || err instanceof CompanionFileError
+    ? reported.message.replaceAll(err.file, path.relative(library, err.file).split(path.sep).join('/'))
+    : reported.message;
+  return new ApiError(reported.code, reported.status, named.replaceAll(library + path.sep, ''), reported.extra);
 }
 
 function storeErrorOf(err: unknown, channel: string): unknown {
