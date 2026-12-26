@@ -63,7 +63,7 @@
 
 (() => {
   const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
-  // column-open and column-close come from the page column (see column)
+  // column-open and column-close come from the page column (see column), and are API 7's
   const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close'];
 
   // One entry per plugin that registered: { id, listeners, panes, commands,
@@ -1141,7 +1141,7 @@
         }
       },
       on(event, fn) {
-        if (!EVENTS.includes(event)) throw new TypeError(`no plugin event is called ${event}`);
+        if (!EVENTS.includes(event) || (apiVersion < 7 && event.startsWith('column-'))) throw new TypeError(`no plugin event is called ${event}`);
         if (typeof fn !== 'function') throw new TypeError(`on('${event}') needs a function`);
         if (entry.disposed) return () => {};
         if (!entry.listeners.has(event)) entry.listeners.set(event, new Set());

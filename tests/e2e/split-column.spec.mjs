@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
 
 // The page column the host offers a plugin (split-column.js, #split-column in index.html). These
@@ -400,6 +403,55 @@ test('a plugin below API 7 gets no column, one written for API 7 does', async ()
     expect(await page.evaluate(() => typeof window.__column.neo.column)).toBe('function');
     expect(await page.evaluate(() => Object.keys(window.__column.handle).sort())).toEqual(['close', 'element', 'isOpen', 'onClose', 'onResize', 'open']);
   } finally { await close(); }
+});
+
+// One plugin for each API version, written under test-results/: NEO loads plugins only from
+// inside its own folder. Each notes which column events on() refused, and what it then heard.
+async function eventPlugins(versions) {
+  const root = fileURLToPath(new URL('../../test-results', import.meta.url));
+  await mkdir(root, { recursive: true });
+  const dir = await mkdtemp(path.join(root, 'column-events-'));
+  for (const version of versions) {
+    const id = `column-events-${version}`;
+    await mkdir(path.join(dir, id));
+    await writeFile(path.join(dir, id, 'plugin.json'), JSON.stringify({ id, apiVersion: version, renderer: 'renderer.js' }));
+    await writeFile(path.join(dir, id, 'renderer.js'), `NeoPlugins.register({
+      id: '${id}',
+      apiVersion: ${version},
+      activate(neo) {
+        const mine = { refused: [], heard: [] };
+        for (const name of ['column-open', 'column-close', 'book-open']) {
+          try { neo.on(name, () => mine.heard.push(name)); } catch (err) { mine.refused.push(err.name + ': ' + err.message); }
+        }
+        (window.__columnEvents ??= {})[${version}] = mine;
+      }
+    });`);
+  }
+  return dir;
+}
+
+test('the column\'s events are API 7\'s: on() refuses them to a plugin written for 1 to 6, as before', async () => {
+  const versions = [1, 2, 3, 4, 5, 6, 7];
+  const dir = await eventPlugins(versions);
+  try {
+    const { page, close } = await launchProfile(undefined, { env: { NEO_PLUGIN_DIRS: dir, NEO_BUNDLED_PLUGINS: '0' } });
+    try {
+      await page.waitForFunction((n) => Object.keys(window.__columnEvents ?? {}).length === n, versions.length);
+      await seedBook(page, LONG);
+      await page.evaluate(() => { NeoSplit.open(); NeoSplit.close(); });
+      const got = await page.evaluate(() => window.__columnEvents);
+      for (const version of versions) {
+        // every version still hears the events it always had
+        expect(got[version].heard, `API ${version}`).toContain('book-open');
+        expect(got[version].refused, `API ${version}`).toEqual(version >= 7 ? [] : [
+          'TypeError: no plugin event is called column-open',
+          'TypeError: no plugin event is called column-close',
+        ]);
+        expect(got[version].heard.filter((name) => name.startsWith('column-')), `API ${version}`)
+          .toEqual(version >= 7 ? ['column-open', 'column-close'] : []);
+      }
+    } finally { await close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('open and close show and hide the plugin\'s element in the host\'s one column, and say so once each', async () => {
