@@ -2,7 +2,8 @@
 // the browser's own editing (contenteditable), so the writer can put a fact right in their
 // world-building without leaving their place in the manuscript. Enter splits a paragraph,
 // Backspace and Delete join two, Ctrl+B and Ctrl+I format, a paste comes in through NEO's
-// own cleaner (cleanPasteHtml), and undo and redo are the browser's.
+// own cleaner (cleanPasteHtml), and undo and redo are the browser's, kept apart
+// from the book's (page-undo.ts).
 //
 // On the writer's own pages typing is saved 800 ms after it stops, when the focus leaves
 // the page, and before the pane shows another page: the lines are written as a patch of
@@ -20,6 +21,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
@@ -45,6 +47,8 @@ export interface PaneEditOptions {
   suggest(typed: string): void;
   /** The page's blocks as the pane shows them written as the writer's; resolves with why not, or null once they are. */
   saveBlocks(id: string, now: NowBlock[]): Promise<string | null>;
+  /** Words of a page's that its file does not have, shown with it until the writer removes them. */
+  keepBeside(id: string, words: string[]): void;
   /** The marks drawn again on the lines as they are. */
   redraw(): void;
   /** After a round of saves: the marks drawn again, or the page read again where it must be. */
@@ -168,6 +172,10 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   let settling = false;
   // the writer typed since the last round of saves read the lines
   let fresh = false;
+  // why the last save did not finish: what it was of is still in the lines
+  let unfinished: string | null = null;
+  // words given back that the writer has not been told of
+  let untold: { page: ShownPage; why: string; words: string[] } | null = null;
 
   const mode = el('div', 'hoard-pane-mode');
   const modeText = el('p', 'hoard-pane-mode-text');
@@ -226,8 +234,10 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     const page = o.page();
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
+    unfinished = null;
     snapshot();
     refresh();
+    tellBack();
   }
 
   // ---- block ids ----------------------------------------------------------------------
@@ -302,6 +312,25 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     try { await run(); } finally { settling = was; }
   }
 
+  /** The words of a page that its file will not have, kept with it before its lines go. */
+  function giveBack(page: ShownPage, why: string, words: string[]) {
+    o.keepBeside(page.id, words);
+    untold = { page, why, words };
+  }
+
+  /** Said once the pane shows a page, as another page shown wipes the last one's warnings. */
+  function tellBack() {
+    if (!untold) return;
+    const { page, why, words } = untold;
+    untold = null;
+    const here = o.page()?.id === page.id;
+    const kept = here ? 'What you typed is kept above the page.' : `What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`;
+    o.warn(`Your change to “${page.title}” was not saved: ${why}.${words.length ? ` ${kept}` : ''}`);
+  }
+
+  /** The lines that do not read as last saved. */
+  const unsaved = () => lines().filter((line) => base.get(line)?.serial !== innerHtml(line)).map((line) => line.textContent ?? '').filter(Boolean);
+
   async function saveRound() {
     // a rename or move under way gives the page its new id first
     await pane.held();
@@ -326,21 +355,22 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     });
     if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
     const putBack = async (why: string, words: string[]) => {
-      // in full: once the page is shown again, nothing else holds them
-      o.warn(`${why} What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`);
+      giveBack(page, why, words);
       await ending(() => o.reload());
+      // the page could not be read again
+      tellBack();
     };
-    const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '');
+    const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '').filter(Boolean);
     if (suggesting() || o.cannotWrite()) {
-      await putBack(`The page was not changed: ${o.cannotWrite() ?? 'it is the librarian\'s, so a change is suggested'}.`, typed);
+      await putBack(o.cannotWrite() ?? 'it is the librarian\'s, so a change is suggested', typed);
       return;
     }
     const why = await o.saveBlocks(page.id, now);
-    if (o.page()?.id !== page.id) return;
     if (why) {
-      await putBack(`Your change was not saved: ${why}.`, typed);
+      await putBack(why, typed);
       return;
     }
+    if (o.page()?.id !== page.id) return;
     // what was saved is what the lines read when the round began, not what they read now
     rebase(ls, serials, o.inLines());
     await ending(() => o.settle());
@@ -350,9 +380,11 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   function flush(): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = null;
+    unfinished = null;
     saving = saving.then(saveRound).catch((err: unknown) => {
       console.warn('hoard: wiki pane: a save did not finish', err);
-      o.warn(`Your change was not saved: ${err instanceof Error ? err.message : String(err)}. It is still in the pane; type again to retry.`);
+      unfinished = err instanceof Error ? err.message : String(err);
+      o.warn(`Your change was not saved: ${unfinished}. It is still in the pane; type again to retry.`);
     });
     return saving;
   }
@@ -361,8 +393,12 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     // the round under way waits for this page to be shown, so letters typed since it read the
     // lines are saved here and not after it; without any there is nothing to wait for
     if (settling) return fresh ? saveRound() : undefined;
-    if (timer) await flush();
+    if (timer || unfinished !== null) await flush();
     else await saving;
+    const page = o.page();
+    if (unfinished === null || !page) return;
+    giveBack(page, unfinished, unsaved());
+    unfinished = null;
   });
 
   // ---- typing -------------------------------------------------------------------------
@@ -477,6 +513,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
+  keepUndoApart({ root: pane.root, redraw: o.redraw, tell: o.tell });
+
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
     if (!suggesting()) {
@@ -501,7 +539,11 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
   });
   window.addEventListener('blur', () => { if (timer) flush(); });
-  window.addEventListener('beforeunload', () => { if (timer) flush(); });
+  window.addEventListener('beforeunload', () => {
+    const page = o.page();
+    if (unfinished !== null && page) o.keepBeside(page.id, unsaved());
+    if (timer) flush();
+  });
 
   directButton.addEventListener('click', () => {
     const page = o.page();
