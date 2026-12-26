@@ -12,18 +12,18 @@
 // Suggestions typed in an ordinary HTML note are drawn as suggestions (marks/typed-lines.ts).
 //
 // The pane reads a page through the main half, from its file, so it shows the page as last
-// saved, with its paragraphs, their wiki classes and NEO's inline formatting drawn
-// (pageBlocks); other markup is kept unseen (wiki/pane-inline.ts). A real link or image
-// on the page is a locked chip in the text, kept as written. The page is edited in place (wiki/pane-edit.ts), so before the pane shows
+// saved, kept to its paragraphs, their wiki classes and NEO's inline formatting
+// (pageBlocks). A real link or image on the page is a locked chip in the text, kept as
+// written. The page is edited in place (wiki/pane-edit.ts), so before the pane shows
 // another page, or this one again, it waits for what was typed to be saved (beforeLeave).
 // It never takes the focus from the manuscript: only a click or a key inside the pane moves
 // the focus, and then it stays in the pane.
 import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
+import { heldWhole, numbered, TAG_SOURCE, type Source } from './pane-inline.ts';
 import { drawTyped } from '../marks/typed-lines.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { PageHistory } from './history.ts';
 import { linksIn } from './links.ts';
-import { heldWhole, numbered, TAG_SOURCE, type Source } from './pane-inline.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import type { Listed } from './tree.ts';
@@ -50,10 +50,9 @@ const button = (className: string, text: string) => {
   return b;
 };
 
-// What the pane shows of a page's HTML: the paragraphs with their wiki classes and
-// data, NEO's own inline formatting and line breaks. Anything else shows as its words,
-// with no attribute of the page's, so a page read from disk can never put a script, a
-// style or a live link in the window.
+// What the pane keeps of a page's HTML: the paragraphs with their wiki classes and
+// data, and NEO's own inline formatting. Anything else is left out for its text, so a
+// page read from disk can never put a script, a style or a live link in the window.
 export const BLOCK_CLASS = /^(?:wiki-[a-z0-9-]+|scene-break)$/;
 export const BLOCK_DATA = ['depth', 'n', 'task', 'callout', 'lang', 'head', 'block', 'alias'];
 export const INLINE = new Set(['B', 'I', 'U', 'S', 'EM', 'STRONG', 'CODE']);
@@ -209,7 +208,8 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
   };
 
   // NEO's formatting as its own element, anything else as a plain span, each with the
-  // page's tag where the element's own would not say it.
+  // page's tag where the element's own would not say it, so a save can write it back
+  // (pane-inline.ts). No attribute of the page's is put on either.
   const standIn = (from: Element, source: Source): HTMLElement => {
     const kept = document.createElement(INLINE.has(from.tagName) ? from.localName : 'span');
     if (source.open !== `<${kept.localName}>`) kept.setAttribute(TAG_SOURCE, source.open);
