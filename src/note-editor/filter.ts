@@ -12,7 +12,7 @@ import { parseModel, type Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
-import { forTyping, PHONE, shownIn } from './phone.ts';
+import { forTyping, forTypingOver, PHONE, shownIn } from './phone.ts';
 import { composed, composing, goesOn, modelField, pending, revealed, trusted } from './state.ts';
 import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
@@ -51,7 +51,7 @@ function letBe(model: Model, from: number, to: number, text: string, tr: Transac
 }
 
 function route(drawn: Model, from: number, to: number, text: string, tr: Transaction, hold: Held | null = null): Edit {
-  const model = tr.isUserEvent("input.type") && text !== "\n" ? forTyping(drawn, from, to) : drawn;
+  const model = tr.isUserEvent("input.type") && text !== "\n" ? forTypingOver(drawn, from, to, tr.startState.selection.main) : drawn;
   const kept = letBe(model, from, to, text, tr);
   if (kept) return kept;
   if (text === "") {

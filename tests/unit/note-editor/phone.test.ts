@@ -57,25 +57,37 @@ describe("on a phone, text goes just where the keyboard puts it", () => {
     expect(editor.getDoc()).toBe(`<p>by ${A}Quayside</a> now</p>`);
   });
 
-  it("in and over a [[name]]'s brackets, as in any other text", () => {
+  it("at any place in a [[name]]'s brackets, as in any other text", () => {
     const [before, name, after] = ["<p>by ", "[[Sea|Quay]]", " now</p>"];
-    for (let from = 1; from < name.length; from++) {
-      for (let to = from; to < name.length; to++) {
+    for (let at = 1; at < name.length; at++) {
+      const editor = mount(before + name + after);
+      editor.view.dispatch({ changes: { from: before.length + at, insert: "zed" }, userEvent: "input.type.compose" });
+      expect(editor.getDoc()).toBe(before + name.slice(0, at) + "zed" + name.slice(at) + after);
+    }
+  });
+
+  // The keyboard's own choice, or what CodeMirror leaves out of a selection as unchanged. Its word then
+  // begins where it says only when every letter it took out is gone.
+  it("over anything but the selection, with any of a [[name]]'s brackets, as in any other text", () => {
+    const line = "<p>by [[Sea|Quay]] now</p>";
+    for (let from = 3; from < line.length - 4; from++) {
+      for (let to = from + 1; to <= line.length - 4; to++) {
         for (const insert of ["zed", ""]) {
-          if (from === to && !insert) continue;
-          const editor = mount(before + name + after);
-          const at = before.length;
-          editor.view.dispatch({ changes: { from: at + from, to: at + to, insert }, userEvent: "input.type.compose" });
-          expect(editor.getDoc(), `${name.slice(from, to)} by ${insert}`).toBe(before + name.slice(0, from) + insert + name.slice(to) + after);
+          if (!insert && to - from > 15) continue; // nothing is left to stand in
+          const editor = mount(line);
+          select(editor, 3);
+          editor.view.dispatch({ changes: { from, to, insert }, userEvent: "input.type.compose" });
+          expect(editor.getDoc(), `${line.slice(from, to)} by ${insert}`).toBe(line.slice(0, from) + insert + line.slice(to));
         }
       }
     }
   });
 
-  it("over words picked from outside a [[name]] on into it, which stays a name", () => {
+  it("over a selection from outside a [[name]] on into it, which stays a name", () => {
     for (const [from, to, put] of [["by ", "by [[Sea|Qu", "zed[[Sea|ay]]"], ["by [[Sea|Qu", "by [[Sea|Quay]]", "[[Sea|Quzed]]"]] as const) {
       const editor = mount("<p>by [[Sea|Quay]] now</p>");
       const at = "<p>".length;
+      select(editor, at + from.length, at + to.length);
       editor.view.dispatch({ changes: { from: at + from.length, to: at + to.length, insert: "zed" }, userEvent: "input.type.compose" });
       expect(editor.getDoc()).toBe(`<p>by ${put} now</p>`);
     }
