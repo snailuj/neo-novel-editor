@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu, rowOf } from '../support/library-pages.mjs';
 import {
-  caretAt, columnSettled, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, readMarks, selectIn, VELL,
+  caretAt, columnSettled, keptWords, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, readMarks, selectIn, VELL,
 } from '../support/pane-page.mjs';
 import { mergeHtml } from '../../server/merge/html.ts';
 import { addSuggestions } from '../../server/merge/marks.ts';
@@ -382,7 +382,8 @@ test('typing is saved before the pane moves on, and a change from elsewhere is n
     await writeFile(file, theirs);
     await caretAt(page, 'now');
     await page.keyboard.type(' still');
-    await expect(page.locator(paneAlert)).toContainText('The harbour of Vell faces west bay now still.');
+    await expect(page.locator(paneAlert)).toContainText('was not saved');
+    await expect(page.locator(keptWords)).toHaveText('The harbour of Vell faces west bay now still.');
     expect(pageFile(library)).toBe(theirs);
     await expect(page.locator(LINES).nth(0)).toHaveText('The harbour was moved east, the keeper says.');
   } finally {
@@ -631,7 +632,7 @@ test('a paragraph added to the page elsewhere is kept by every save made here', 
 
 // Rule: a save that is refused gives the writer back every word it did not write, however
 // long the paragraph: the page is shown again as the file has it, so nothing else holds them.
-test('a refused save quotes a long paragraph back to its last word', async () => {
+test('a refused save gives a long paragraph back to its last word', async () => {
   const long = `<p data-block="b1">${'The harbour wall runs on past the boats. '.repeat(10)}West.</p>`;
   const { fixture, page, library } = await pageBeside(`${long}<p data-block="b2">Its keeper rows at dawn.</p>`);
   const theirs = `${long}<p data-block="b2">Its keeper sleeps at dawn.</p>`;
@@ -644,7 +645,7 @@ test('a refused save quotes a long paragraph back to its last word', async () =>
     await expect(page.locator(paneAlert)).toContainText('was not saved');
     await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper sleeps at dawn.');
     expect(pageFile(library)).toBe(theirs);
-    await expect(page.locator(paneAlert)).toContainText('West. Kiwi');
+    await expect(page.locator(keptWords)).toContainText(`${'The harbour wall runs on past the boats. '.repeat(10)}West. Kiwi`);
   } finally {
     await fixture.close();
   }
