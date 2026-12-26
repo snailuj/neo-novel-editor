@@ -42,11 +42,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run test:e2e
 
-  # Windows starts git and NEO more slowly, so the tests run side by side in three parts.
+  # Windows starts git and NEO more slowly, so the two halves run side by side.
   windows:
     strategy:
       fail-fast: false
       matrix:
+        # the unit tests outran the 30 minutes, so they are halved too
         tests: [quick and unit 1 of 2, unit 2 of 2, end-to-end]
     runs-on: windows-latest
     timeout-minutes: 30
