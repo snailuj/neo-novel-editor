@@ -1,4 +1,4 @@
-// The review of the writer's suggestions, on a page shown in the Wiki pane
+// The review of the writer's suggestions, on a page shown in the page column
 // (marks/pane-marks.ts) or in a chapter (chapters.ts), each of which passes in how its page
 // is read and changed.
 //

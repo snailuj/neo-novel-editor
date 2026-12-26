@@ -341,6 +341,9 @@ function applyDeviceLook(lib) {
 }
 
 const $ = (sel) => document.querySelector(sel);
+// The page column (split-column.js) holds a plugin's own editor. A key or action that acts on the
+// book does nothing to the book while the caret is there, so each of them asks this first.
+const inPageColumn = (node) => !!(window.NeoSplit && NeoSplit.contains && NeoSplit.contains(node));
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 // The counters change as the writer types. Swapping their text node (what
@@ -614,7 +617,7 @@ function popMenu(x, y, items, { title = '', from = null } = {}) {
       window.removeEventListener('blur', cancel);
       // the Chapters pane it kept open closes if the pointer has left it
       const nav = $('#nav-pane');
-      if (nav && nav.dataset.pinned !== '1' && !nav.matches(':hover')) nav.classList.remove('open');
+      if (nav && !pinnedOpen(nav) && !nav.matches(':hover')) nav.classList.remove('open');
       if (value === null && back && back.isConnected && back.focus) back.focus({ preventScroll: true });
       resolve(value);
     };

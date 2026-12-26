@@ -1,13 +1,14 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pagesTab, rowMenu, rowOf } from '../support/library-pages.mjs';
 import {
-  caretAt, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, paneSettled, readMarks, selectIn, VELL,
+  caretAt, columnSettled, keptWords, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, readMarks, selectIn, VELL,
 } from '../support/pane-page.mjs';
 import { mergeHtml } from '../../server/merge/html.ts';
 import { addSuggestions } from '../../server/merge/marks.ts';
 
-// The wiki pane edits and marks a stored page (wiki/Vell.html) beside another book. Rules:
+// The page column edits and marks a stored page (wiki/Vell.html) beside another book. Rules:
 // a change is made on a copy of the page and only its paragraph's bytes change; on the
 // librarian's page, Suggest change in the pane goes to the librarian, who applies a clean
 // change between the writer's commit and its own, or flags it; a flagged suggestion
@@ -206,19 +207,20 @@ test('a clash in an ordinary note is accepted, closed and added from its cards',
   }
 });
 
-// Rule: on the writer's own page, words typed in the pane are saved as the writer's, only
+// Rule: on the writer's own page, words typed in the column are saved as the writer's, only
 // their paragraph's bytes change, the saved page is handed to the librarian to read, and
-// the pane is wider while the writer types in it.
-test('typing in the pane on the writer\'s page is saved as theirs, and the pane widens meanwhile', async () => {
+// the column keeps its width while the writer types (the right-hand pane never widens).
+test('typing in the column on the writer\'s page is saved as theirs, and the column keeps its width', async () => {
   const { fixture, page, library } = await pageBeside(TEXT);
   try {
     await expect(page.locator('.hoard-pane-mode')).toBeHidden();
     expect(await page.evaluate(() => window.hoard.companion.pagesHanded())).toEqual([]);
 
     await caretAt(page, 'west');
-    await expect(page.locator('#side-pane')).not.toHaveClass(/\bwide\b/);
+    const width = () => page.evaluate(() => document.getElementById('split-column').getBoundingClientRect().width);
+    const before = await width();
+    expect(before).toBeGreaterThan(0);
     await page.keyboard.type(' and south');
-    await expect(page.locator('#side-pane')).toHaveClass(/\bwide\b/);
     await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces west and south.');
     await expect.poll(() => pageFile(library)).toBe('<p data-block="b1">The harbour of Vell faces west and south.</p><p data-block="b2">Its keeper rows at dawn.</p>');
     await expect.poll(() => pageAuthors(library)[0], { timeout: 10_000 }).toBe('Ada Author');
@@ -237,8 +239,7 @@ test('typing in the pane on the writer\'s page is saved as theirs, and the pane 
     await page.waitForTimeout(500);
     await expect(page.locator(`${PAGE} > p[data-kept]`)).toHaveCount(1);
 
-    // the writer goes back to the book: the pane is narrow again
-    await page.locator('.chapter-body p').first().click();
+    expect(await width()).toBe(before);
     await expect(page.locator('#side-pane')).not.toHaveClass(/\bwide\b/);
   } finally {
     await fixture.close();
@@ -381,7 +382,8 @@ test('typing is saved before the pane moves on, and a change from elsewhere is n
     await writeFile(file, theirs);
     await caretAt(page, 'now');
     await page.keyboard.type(' still');
-    await expect(page.locator(paneAlert)).toContainText('The harbour of Vell faces west bay now still.');
+    await expect(page.locator(paneAlert)).toContainText('was not saved');
+    await expect(page.locator(keptWords)).toHaveText('The harbour of Vell faces west bay now still.');
     expect(pageFile(library)).toBe(theirs);
     await expect(page.locator(LINES).nth(0)).toHaveText('The harbour was moved east, the keeper says.');
   } finally {
@@ -398,10 +400,10 @@ const watchCtrlEnter = (page) => page.evaluate(() => {
 });
 const ctrlEnterReached = (page) => page.evaluate(() => window.ctrlEnterReached);
 
-// Rule: the Wiki pane shows a stored page's comments on its lines and under it, and a
+// Rule: the page column shows a stored page's comments on its lines and under it, and a
 // comment made there on selected words is kept in the page's own marks sidecar,
 // .neo/marks/<tree>/<path>.json.
-test('a comment made in the Wiki pane is drawn there and kept in the page\'s marks sidecar', async () => {
+test('a comment made in the page column is drawn there and kept in the page\'s marks sidecar', async () => {
   const { fixture, page, library } = await pageBeside(TEXT);
   try {
     expect(readMarks(library)).toEqual([]);
@@ -412,7 +414,7 @@ test('a comment made in the Wiki pane is drawn there and kept in the page\'s mar
     await expect(page.locator('#hoard-pane-compose-text')).toBeHidden();
     await expect(page.locator('#editor-view')).toBeVisible();
 
-    await paneSettled(page);
+    await columnSettled(page);
     await selectIn(page, 'west');
     await watchCtrlEnter(page);
     await page.locator('.hoard-pane-add').click({ force: true });
@@ -429,7 +431,7 @@ test('a comment made in the Wiki pane is drawn there and kept in the page\'s mar
     await cardIn.locator('textarea').press('Control+Enter');
     await expect.poll(() => readMarks(library)[0].thread.map((e) => e.body)).toEqual(['Why west?', 'Because of the sunset.']);
     expect(await ctrlEnterReached(page)).toBe(0);
-    await paneSettled(page);
+    await columnSettled(page);
     await page.locator(`.hoard-pane-marks .hoard-mark[data-mark="${made.id}"] button[data-action="Resolve"]`).click({ force: true });
     await expect.poll(() => readMarks(library)[0].state).toBe('resolved');
     await expect.poll(() => page.evaluate(() => CSS.highlights.has('hoard-pane-comment'))).toBe(false);
@@ -447,16 +449,14 @@ test('a comment made in the Wiki pane is drawn there and kept in the page\'s mar
 test('typing not yet saved goes with the page shown when the tree renames or moves it', async () => {
   const { fixture, page, library } = await pageBeside(TEXT);
   try {
-    const tree = page.locator('.hoard-wiki-pane .hoard-tree');
-    const row = (name) => tree.locator('.hoard-tree-name', { hasText: new RegExp(`^${name}`) }).first();
-    await tree.getByRole('button', { name: 'Pages' }).click();
-    await expect(row('Vell')).toBeVisible();
+    const tree = await pagesTab(page);
+    await expect(rowOf(tree)('Vell')).toBeVisible();
 
     // rename, straight after typing
     await caretAt(page, 'west');
     await page.keyboard.type(' bay');
     expect(await page.evaluate(() => window.hoard.paneMarks.state().editing.pending)).toBe(true);
-    await page.evaluate(() => document.querySelector('.hoard-tree button[aria-label="Rename Vell"]').click());
+    await rowMenu(page, 'Vell', 'Rename page…');
     const field = tree.getByLabel('New title for “Vell”');
     await field.fill('Port');
     await field.press('Enter');
@@ -467,7 +467,7 @@ test('typing not yet saved goes with the page shown when the tree renames or mov
     await expect(page.locator(paneAlert)).toHaveText('');
 
     // move, and type in the page while the move is under way
-    await page.evaluate(() => document.querySelector('.hoard-tree button[aria-label="Move Port"]').click());
+    await rowMenu(page, 'Port', 'Move page…');
     const folder = tree.getByLabel(/^Folder in wiki to move/);
     await folder.fill('Places');
     await folder.press('Enter');
@@ -507,16 +507,14 @@ const letThrough = (fixture) => fixture.app.evaluate(() => { for (const go of gl
 // in order, and are saved: no redraw of the page writes over them, and nothing takes the
 // keyboard from the writer.
 for (const c of [
-  { name: 'renames', press: 'Rename Vell', label: 'New title for “Vell”', to: 'Port', id: 'wiki/Port', told: /^Renamed “Vell”/ },
-  { name: 'moves', press: 'Move Vell', label: /^Folder in wiki to move/, to: 'Places', id: 'wiki/Places/Vell', told: /^Moved “Vell”/ },
+  { name: 'renames', press: 'Rename page…', label: 'New title for “Vell”', to: 'Port', id: 'wiki/Port', told: /^Renamed “Vell”/ },
+  { name: 'moves', press: 'Move page…', label: /^Folder in wiki to move/, to: 'Places', id: 'wiki/Places/Vell', told: /^Moved “Vell”/ },
 ]) {
   test(`letters typed at every point while the tree ${c.name} the page stay on it, and so does the caret`, async () => {
     const { fixture, page, library } = await pageBeside(TEXT);
     try {
-      const tree = page.locator('.hoard-wiki-pane .hoard-tree');
-      await tree.getByRole('button', { name: 'Pages' }).click();
-      await expect(tree.locator('.hoard-tree-name', { hasText: /^Vell/ }).first()).toBeVisible();
-      await page.evaluate((name) => document.querySelector(`.hoard-tree button[aria-label="${name}"]`).click(), c.press);
+      const tree = await pagesTab(page);
+      await rowMenu(page, 'Vell', c.press);
       const field = tree.getByLabel(c.label);
       await field.fill(c.to);
       await holdReads(fixture, ['pages.list', 'pages.read']);
@@ -555,10 +553,8 @@ for (const c of [
   {
     name: 'a page it links to is renamed', to: 'See [[Yankee]] now.',
     ready: async (page) => {
-      const tree = page.locator('.hoard-wiki-pane .hoard-tree');
-      await tree.getByRole('button', { name: 'Pages' }).click();
-      await expect(tree.locator('.hoard-tree-name', { hasText: /^Xray/ }).first()).toBeVisible();
-      await page.evaluate(() => document.querySelector('.hoard-tree button[aria-label="Rename Xray"]').click());
+      const tree = await pagesTab(page);
+      await rowMenu(page, 'Xray', 'Rename page…');
       await tree.getByLabel('New title for “Xray”').fill('Yankee');
     },
     change: (page) => page.evaluate(() => document.querySelector('.hoard-tree-submit').click()),
@@ -636,7 +632,7 @@ test('a paragraph added to the page elsewhere is kept by every save made here', 
 
 // Rule: a save that is refused gives the writer back every word it did not write, however
 // long the paragraph: the page is shown again as the file has it, so nothing else holds them.
-test('a refused save quotes a long paragraph back to its last word', async () => {
+test('a refused save gives a long paragraph back to its last word', async () => {
   const long = `<p data-block="b1">${'The harbour wall runs on past the boats. '.repeat(10)}West.</p>`;
   const { fixture, page, library } = await pageBeside(`${long}<p data-block="b2">Its keeper rows at dawn.</p>`);
   const theirs = `${long}<p data-block="b2">Its keeper sleeps at dawn.</p>`;
@@ -649,7 +645,7 @@ test('a refused save quotes a long paragraph back to its last word', async () =>
     await expect(page.locator(paneAlert)).toContainText('was not saved');
     await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper sleeps at dawn.');
     expect(pageFile(library)).toBe(theirs);
-    await expect(page.locator(paneAlert)).toContainText('West. Kiwi');
+    await expect(page.locator(keptWords)).toContainText(`${'The harbour wall runs on past the boats. '.repeat(10)}West. Kiwi`);
   } finally {
     await fixture.close();
   }
@@ -683,10 +679,8 @@ for (const c of [
   test(`${c.name} being typed while the page is renamed stays in its box, and is sent from there`, async () => {
     const { fixture, page, library } = await pageBeside(TEXT, { librarian: c.librarian });
     try {
-      const tree = page.locator('.hoard-wiki-pane .hoard-tree');
-      await tree.getByRole('button', { name: 'Pages' }).click();
-      await expect(tree.locator('.hoard-tree-name', { hasText: /^Vell/ }).first()).toBeVisible();
-      await page.evaluate(() => document.querySelector('.hoard-tree button[aria-label="Rename Vell"]').click());
+      const tree = await pagesTab(page);
+      await rowMenu(page, 'Vell', 'Rename page…');
       await tree.getByLabel('New title for “Vell”').fill('Port');
       await c.begin(page);
       await page.keyboard.type('noon');

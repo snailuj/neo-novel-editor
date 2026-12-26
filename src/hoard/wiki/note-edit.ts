@@ -1,4 +1,4 @@
-// Editing an ordinary HTML note in the wiki pane. The note is read as lines (pane.ts), with
+// Editing an ordinary HTML note in the page column. The note is read as lines (pane.ts), with
 // its comments and suggestions; Edit this note puts the note editor (src/note-editor) in
 // their place, which shows the page as it reads while it is typed in and changes only the
 // bytes the writer edits. What is typed is saved a moment later as the writer's, on the
@@ -26,13 +26,11 @@ import type { ShownPage } from './pane.ts';
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
 
 interface Pane {
-  root: HTMLDivElement;
   body: HTMLDivElement;
   open(id: string): Promise<void>;
   reload(): Promise<void>;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
-  wide(on: boolean): void;
 }
 
 export interface NoteEditOptions {
@@ -100,14 +98,14 @@ function keptWords<T>(name: string) {
   try {
     drafts = new Map(Object.entries(JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, T>));
   } catch (err) {
-    console.warn('hoard: wiki pane: the unsaved words kept from before did not read', err);
+    console.warn('hoard: page column: the unsaved words kept from before did not read', err);
   }
   const write = () => {
     try {
       if (drafts.size) localStorage.setItem(name, JSON.stringify(Object.fromEntries(drafts)));
       else localStorage.removeItem(name);
     } catch (err) {
-      console.warn('hoard: wiki pane: unsaved words are kept only until NEO closes', err);
+      console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
   return {
@@ -144,7 +142,6 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   box.hidden = true;
   const aside = document.createElement('section');
   aside.className = 'hoard-note-beside';
-  aside.setAttribute('aria-label', 'Words you typed before NEO closed');
   aside.hidden = true;
   const asideWhy = document.createElement('p');
   asideWhy.className = 'hoard-pane-mode-text';
@@ -167,7 +164,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return pages;
   };
 
-  function refresh() {
+  /** `follow`: words now beside the page are scrolled to. */
+  function refresh(follow = true) {
     const page = o.page();
     const conflicting = typeof session?.conflict === 'string';
     mode.hidden = !page || !isHtmlNote(page.html);
@@ -177,24 +175,43 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     toggle.hidden = conflicting;
     mine.hidden = theirs.hidden = !conflicting;
     const whose = page && o.isLibrarians(page.id) ? 'The librarian\'s note. A change you make here is yours, and the history says so.' : 'Your note.';
+    aside.setAttribute('aria-label', mode.hidden ? 'Words you typed that were not saved' : 'Words you typed before NEO closed');
     const words = page && beside.get(page.id);
     aside.hidden = !words;
-    if (asideWords.textContent !== (words ?? '')) {
+    const other = asideWords.textContent !== (words ?? '');
+    if (other) {
       asideWords.textContent = words ?? '';
       removing(false);
     }
     text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
+    if (follow && other && words) inView();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
   function removing(on: boolean) {
     remove.hidden = on;
     keepThem.hidden = removeNow.hidden = !on;
-    asideWhy.textContent = on
-      ? 'Remove these words? They are kept nowhere else.'
+    if (on) {
+      asideWhy.textContent = 'Remove these words? They are kept nowhere else.';
+      return;
+    }
+    // the mode line is an ordinary note's; without it the page is one of NEO's own
+    asideWhy.textContent = mode.hidden
+      ? 'What you typed here could not be saved, so the page is without it. These are the paragraphs you changed, as you left them. Copy what you need.'
       : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.';
   }
   removing(false);
+
+  /**
+   * The words beside a note scrolled to: its buttons first, where there is not room for all of it.
+   * Not from under a writer who is typing. Done at once, so that a page opened at a place in it
+   * goes there after.
+   */
+  function inView() {
+    if (document.activeElement?.closest('.hoard-note-editor, textarea')) return;
+    aside.scrollIntoView({ block: 'nearest' });
+    (remove.hidden ? removeNow : remove).scrollIntoView({ block: 'nearest' });
+  }
 
   // ---- links --------------------------------------------------------------------------
   const pageAt = (href: string): string | null => {
@@ -237,8 +254,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   function putBeside(id: string, lines: string[]) {
-    const words = [beside.get(id) ?? '', ...lines.map(asRead)].filter(Boolean).join('\n');
+    const words = [beside.get(id) ?? '', ...lines].filter(Boolean).join('\n');
     if (words) beside.keep(id, words);
+  }
+
+  /** Words of one of NEO's own pages that a save could not write, each paragraph kept once. */
+  function keepBeside(id: string, words: string[]) {
+    const has = new Set(beside.get(id)?.split('\n'));
+    putBeside(id, words.filter((line) => !has.has(line)));
+    // the writer may be typing further down the page
+    refresh(false);
   }
 
   /** A note's kept words, brought to its file, which reads `html`: what is left to put in the note, or nothing. */
@@ -251,7 +276,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       return typed === html ? null : { typed, base, ask: false };
     }
     const got = pickUp({ base, sent, typed }, html);
-    putBeside(id, got.beside);
+    putBeside(id, got.beside.map(asRead));
     if (got.text === html) kept.drop(id);
     return got.text === html ? null : { typed: got.text, base: html, ask: got.ask };
   }
@@ -325,7 +350,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (timer) clearTimeout(timer);
     timer = null;
     saving = saving.then(round).catch((err: unknown) => {
-      console.warn('hoard: wiki pane: a note did not save', err);
+      console.warn('hoard: page column: a note did not save', err);
       if (session) {
         session.sent = undefined;
         keep(session);
@@ -350,22 +375,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       if (typed === file.html || (sent === typed && standing(base, sent, file.html) === 'in')) kept.drop(id);
     }
   }
-  dropSaved().catch((err: unknown) => { console.warn('hoard: wiki pane: the words kept from before were not checked against their notes', err); });
+  dropSaved().catch((err: unknown) => { console.warn('hoard: page column: the words kept from before were not checked against their notes', err); });
 
   // ---- opening and closing ------------------------------------------------------------
-  // NEO slides its side pane away when the pointer leaves it, and a pane that narrows from
-  // under the pointer counts as left: it stays wide until the pointer goes.
-  function narrow() {
-    const side = pane.root.closest('aside');
-    if (!side?.matches(':hover')) {
-      pane.wide(false);
-      return;
-    }
-    side.addEventListener('mouseleave', () => { if (!session) pane.wide(false); }, { once: true });
-  }
-
   function start(page: ShownPage, typed = page.html, base = page.html) {
-    pane.wide(true);
     const editor = createHtmlEditor(box, { doc: base, host, label: `Text of ${page.title}`, onChange: () => { if (session) later(); } });
     if (typed !== base) editor.update(typed);
     session = { id: page.id, editor, base, conflict: null };
@@ -380,7 +393,6 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (editor.getDoc() !== base) keep(session);
     session = null;
     editor.destroy();
-    narrow();
     refresh();
     o.changed(false);
   }
@@ -393,7 +405,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       // which links lead somewhere is drawn from this
       await readPages();
     } catch (err) {
-      console.warn('hoard: wiki pane: the pages did not list, so a note\'s links are not checked', err);
+      console.warn('hoard: page column: the pages did not list, so a note\'s links are not checked', err);
     } finally {
       toggle.disabled = false;
     }
@@ -405,9 +417,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   async function done() {
     await flush();
     if (!session || session.conflict !== null || session.editor.getDoc() !== session.base) return;
+    // closing drops the keyboard from the editor, and it goes to the button from there; a
+    // click has left it on the column, where Space does not open the editor again
+    const fromEditor = box.contains(document.activeElement);
     close();
+    if (fromEditor) toggle.focus();
     await pane.reload();
-    toggle.focus();
   }
 
   async function choose(useMine: boolean) {
@@ -430,13 +445,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   toggle.addEventListener('click', () => { if (session) done(); else open(); });
   mine.addEventListener('click', () => { choose(true); });
   theirs.addEventListener('click', () => { choose(false); });
-  remove.addEventListener('click', () => { removing(true); keepThem.focus(); });
-  keepThem.addEventListener('click', () => { removing(false); remove.focus(); });
+  remove.addEventListener('click', () => { removing(true); keepThem.focus(); inView(); });
+  keepThem.addEventListener('click', () => { removing(false); remove.focus(); inView(); });
   removeNow.addEventListener('click', () => {
     const page = o.page();
     if (page) beside.drop(page.id);
     refresh();
-    (toggle.hidden ? mine : toggle).focus();
+    (mode.hidden ? pane.body : toggle.hidden ? mine : toggle).focus();
   });
   box.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
@@ -497,6 +512,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     refresh,
     renamed,
     flush,
+    keepBeside,
     editing: () => !!session,
     /** For tests and the console. */
     state: () => ({ editing: session?.id ?? null, conflict: typeof session?.conflict === 'string', pending: !!timer, kept: kept.ids(), text: session?.editor.getDoc() ?? null, beside: beside.get(o.page()?.id ?? '') ?? null }),

@@ -1,5 +1,5 @@
 // The writer's decisions on suggestions in a chapter, from the cards of the Comments
-// section, by the flow the Wiki pane has too (flow.ts). Accept puts the change on the page
+// section, by the flow the page column has too (flow.ts). Accept puts the change on the page
 // through the editor, as the writer's own typing, so their undo takes it back whole. A
 // chapter is always the writer's, so the librarian reviews nothing here.
 //

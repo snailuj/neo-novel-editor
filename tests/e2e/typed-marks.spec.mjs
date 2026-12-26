@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LINES, pageAuthors, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
+import { LINES, PAGE, pageAuthors, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
 
 // Suggestions typed in an ordinary HTML note (marks/typed-lines.ts, marks/typed-cards.ts,
 // ripple/typed-notes.ts), with real keys and clicks. Rules: drawing them changes neither
@@ -183,7 +183,9 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     await page.keyboard.up('Enter');
     await expect.poll(focused).toEqual(['Accept', 'Insert paragraph, 1 of 7']);
     await card(page, 'Insert paragraph').getByRole('button', { name: /^Accept/ }).click();
-    await expect.poll(focused).toEqual(['Accept', 'Delete, 1 of 6']);
+    // after the pointer it is the next card that has it, not one of its choices
+    const deleteCard = ['sticky hoard-mark hoard-typed-card', 'Delete, 1 of 6'];
+    await expect.poll(focused).toEqual(deleteCard);
     // the second click lands once the next card has taken the first one's place
     const box = await card(page, 'Delete').getByRole('button', { name: /^Accept/ }).boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -191,6 +193,8 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     await page.mouse.up({ clickCount: 2 });
     await page.waitForTimeout(400);
     await expect(page.locator(CARDS)).toHaveCount(6);
+    await expect.poll(focused).toEqual(deleteCard);
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Space');
     // the highlight offers no Accept, so its card takes the focus and says what it is
     await expect.poll(focused).toEqual(['sticky hoard-mark hoard-typed-card', 'Highlight, 1 of 5']);
@@ -304,6 +308,25 @@ test('the cards stand aside while the note is typed in, and show the words the w
   }, { open: 'projects/Lantern.html', cards: 1 });
 });
 
+// Rule: the list of cards stays where it was on the screen when a choice makes the note above it shorter.
+const TALL = `<!doctype html>\n<title>Tall</title>\n<body>\n${
+  Array.from({ length: 10 }, (_, i) => `<p>Line ${i}.{${BY}++${(i === 4 ? ' The tide went out over the long grey flats.' : ' And more.').repeat(i === 4 ? 24 : 1)}++}</p>`).join('\n')}\n</body>\n`;
+test('a suggestion settled takes lines out of the note above, and the list stays under the pointer', async () => {
+  await withNote(async ({ page, library }) => {
+    const top = () => page.locator(CARDS).last().evaluate((c) => c.closest('.hoard-typed-cards').getBoundingClientRect().top);
+    const noteHeight = () => page.locator(PAGE).evaluate((p) => p.getBoundingClientRect().height);
+    // Chromium's own scroll anchoring off: it hides the loss in most places, not in all
+    await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
+    await page.locator(CARDS).nth(4).evaluate((c) => c.scrollIntoView({ block: 'start' }));
+    const [before, tall] = [await top(), await noteHeight()];
+    await page.locator(CARDS).nth(4).getByRole('button', { name: /^Decline/ }).click();
+    await expect.poll(() => file(library, 'projects/Tall.html')).toContain('<p>Line 4.</p>');
+    await expect(page.locator(CARDS)).toHaveCount(9);
+    expect(tall - await noteHeight(), 'the note above lost the words').toBeGreaterThan(100);
+    expect(Math.abs(await top() - before)).toBeLessThan(2);
+  }, { open: 'projects/Tall.html', cards: 10, extra: { 'projects/Tall.html': TALL } });
+});
+
 test('the notes that have suggestions are listed with how many, open at the first, and leave the list when done', async () => {
   await withNote(async ({ page }) => {
     await page.evaluate(() => window.hoard.ripple.draw());
@@ -328,6 +351,8 @@ test('a list that does not read says so and how to try again, and keeps the note
     await page.evaluate(() => window.hoard.ripple.draw());
     const notes = page.locator('.hoard-typed-notes');
     await expect(notes.locator('li')).toHaveCount(2);
+    // the list is in the pane on the right, which the note no longer opens
+    await page.evaluate(() => document.getElementById('side-pane').classList.add('open'));
     // main.js's own handler answers every plugin channel; this one fails while `broken` is set
     await fixture.app.evaluate(({ ipcMain }) => {
       const handlers = ipcMain._invokeHandlers;

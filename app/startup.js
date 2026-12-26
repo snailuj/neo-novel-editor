@@ -91,10 +91,15 @@ for (const id of ['#author-chip', '#goal-counter', '#word-counter', '#pos-counte
 // focusable: after a click on a book, a chapter row, a tab, a counter or a
 // button there, the writer's next keys don't press it again, wake the bottom
 // bar or slide a pane open. (Text fields keep focus; they always show it.)
-document.addEventListener('mouseup', () => {
+// A button in the page column hands the keyboard to the card it is on, or to the
+// column itself, not to nowhere: from there Esc still goes back to the book, not out to the shelf. So
+// does one the keyboard had reached before the pointer pressed it.
+document.addEventListener('mouseup', (e) => {
   const el = document.activeElement;
-  if (!el || el === document.body || el.matches(':focus-visible') || el.closest('.modal-backdrop')) return;
+  if (!el || el === document.body || el.closest('.modal-backdrop')) return;
+  if (el.matches(':focus-visible') && !(el.matches('#split-column button') && el.contains(e.target))) return;
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
+  else if (el.matches('#split-column button')) el.parentElement.closest('[tabindex="-1"]').focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row
@@ -185,15 +190,25 @@ for (const pane of [$('#nav-pane'), $('#side-pane')]) {
     setTimeout(() => {
       if (pane.contains(document.activeElement) || pane.dataset.kbd !== '1') return;
       pane.dataset.kbd = '0';
-      if (pane.dataset.pinned !== '1' && !chapterDragActive) pane.classList.remove('open');
+      if (!pinnedOpen(pane) && !chapterDragActive) pane.classList.remove('open');
     }, 0);
   });
 }
+// Pocket has no page column (split-column.js is not on its page)
+const pageColumn = window.NeoSplit && window.NeoSplit.region ? window.NeoSplit : null;
 const REGIONS = [
   { box: () => $('#paper-scroll'), enter: focusPage },
+  // the page column, second, when a plugin has opened it (split-column.js). Esc is its own:
+  // the plugin may have a menu open to close first, so the Esc below waits for the bubble.
+  ...(pageColumn ? [{ box: () => pageColumn.region, enter: () => pageColumn.focus(), when: () => pageColumn.isOpen(), ownEsc: true }] : []),
   {
     box: () => $('#nav-pane'),
     enter: () => {
+      if (!navTabs.isOwnSelected()) {
+        // a plugin's tab is showing: the keyboard goes to its tab, from which Tab reaches its panel
+        openPaneFromKeyboard($('#nav-pane'), $('#nav-tabs [aria-selected="true"]'));
+        return;
+      }
       const rows = $$('#nav-list .n-row');
       const cur = $('#nav-list .nav-item.current .n-row');
       openPaneFromKeyboard($('#nav-pane'), cur || rows[0] || $('#nav-add'));
@@ -222,20 +237,43 @@ document.addEventListener('keydown', (e) => {
     SHELF_REGIONS[at < 0 ? 0 : (at + 1) % SHELF_REGIONS.length].enter();
     return;
   }
-  const here = REGIONS.findIndex((r) => r.box().contains(document.activeElement));
+  const regions = REGIONS.filter((r) => !r.when || r.when());
+  const here = regions.findIndex((r) => r.box().contains(document.activeElement));
   if (regionKey(e)) {
     e.preventDefault();
     // from nowhere in particular (a book just opened), forward starts at the page
-    if (here < 0) { REGIONS[e.shiftKey ? REGIONS.length - 1 : 0].enter(); return; }
-    REGIONS[(here + (e.shiftKey ? REGIONS.length - 1 : 1)) % REGIONS.length].enter();
+    if (here < 0) { regions[e.shiftKey ? regions.length - 1 : 0].enter(); return; }
+    regions[(here + (e.shiftKey ? regions.length - 1 : 1)) % regions.length].enter();
     return;
   }
   // Esc from a pane or the bottom bar: back to the words, not to the shelf
-  if (e.key === 'Escape' && !e.isComposing && here > 0 && $('#searchbar').hidden) {
+  if (e.key === 'Escape' && !e.isComposing && here > 0 && !regions[here].ownEsc && $('#searchbar').hidden) {
     e.preventDefault();
     e.stopPropagation();
     focusPage();
   }
+}, true);
+// Esc in the page column: back to the book's caret, the column staying open. The column's own
+// element listens, so the plugin's handlers inside it have the event first: a menu or form it has
+// open takes the Esc and says so by cancelling the event. Either way the Esc stops here, for the
+// document's Esc (above) would send the book back to the shelf.
+if (pageColumn) {
+  pageColumn.region.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || !$('#searchbar').hidden || document.querySelector('.modal-backdrop:not([hidden])')) return;
+    e.stopPropagation();
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    focusPage();
+  });
+}
+// Ctrl+Backslash (Cmd on a Mac) opens or closes the page column, wherever the keyboard is in the
+// book. With no plugin in the column there is nothing to open: the key is left alone.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== '\\' || e.altKey || e.shiftKey || e.isComposing || !(IS_MAC ? e.metaKey : e.ctrlKey)) return;
+  if ($('#editor-view').hidden || document.querySelector('.modal-backdrop:not([hidden])')) return;
+  if (!pageColumn || !pageColumn.toggle()) return;
+  e.preventDefault();
+  e.stopPropagation();
 }, true);
 // up and down the chapter list
 $('#nav-list').addEventListener('keydown', (e) => {
@@ -364,10 +402,14 @@ function applyLook() {
   applyFocus();
 }
 
+// the page column keeps the reader's place as it opens, closes and resizes, and gives the keyboard
+// back to the page when it goes (split-column.js)
+if (window.NeoSplit && NeoSplit.attach) NeoSplit.attach({ focusBook: focusPage, keepPlace: keepReadingPlace });
+
 // Plugins (plugins.js) come last, once all of NEO is defined. Getters,
 // because book, chapterHTML and currentTab are reassigned. book is handed
 // over as it stands, a book a shelf export borrowed included: plugins.js
 // decides what a plugin reads (openedBook), only the book the plugins heard
 // open. typewriterRest ends the page's following of the caret by keyboard
 // (until the next key), for an edit that moved the selection and put it back.
-if (window.NeoPlugins) NeoPlugins.attach({ book: () => book, chapterHTML: (id) => chapterHTML[id], currentTab: () => currentTab, switchTab, captureCaret, restoreCaret, resumePosition, typewriterRest: () => { typewriterByKeyboard = false; }, openBook: openForPlugin, saveChapter: saveChapterNow });
+if (window.NeoPlugins) NeoPlugins.attach({ navTabs, book: () => book, chapterHTML: (id) => chapterHTML[id], currentTab: () => currentTab, switchTab, captureCaret, restoreCaret, resumePosition, typewriterRest: () => { typewriterByKeyboard = false; }, openBook: openForPlugin, saveChapter: saveChapterNow });
