@@ -2,7 +2,8 @@
 // the browser's own editing (contenteditable), so the writer can put a fact right in their
 // world-building without leaving their place in the manuscript. Enter splits a paragraph,
 // Backspace and Delete join two, Ctrl+B and Ctrl+I format, a paste comes in through NEO's
-// own cleaner (cleanPasteHtml), and undo and redo are the browser's.
+// own cleaner (cleanPasteHtml), and undo and redo are the browser's, kept apart
+// from the book's (page-undo.ts).
 //
 // On the writer's own pages typing is saved 800 ms after it stops, when the focus leaves
 // the page, and before the pane shows another page: the lines are written as a patch of
@@ -20,6 +21,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
@@ -476,6 +478,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     const chord = e.shiftKey ? ['KeyX', 'KeyD', 'KeyN', 'KeyZ'].includes(e.code) : e.code === 'KeyS' || e.code === 'KeyY' || e.key === 'Enter';
     if (chord) e.stopPropagation();
   }, true);
+
+  keepUndoApart({ root: pane.root, body, redraw: o.redraw, tell: o.tell });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
