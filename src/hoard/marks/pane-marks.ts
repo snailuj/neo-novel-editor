@@ -742,6 +742,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
       drawn = null;
       // the last page's warning goes before this one gives its own
       alert.textContent = '';
+      // now, for a box typed in keeps its card from any later drawing of its own page
+      render();
     }
     editing.shown();
     notes.shown();

@@ -324,9 +324,10 @@ test('an answer half typed waits in its box past another page, the shelf, a book
     await openNote(page, 'Ada Vell', 'Wiki');
     await comment(page, 'The old one.');
     // with the keyboard in the box, another page is shown without the last one's cards
-    await page.keyboard.press('Escape');
-    await openNote(page, 'First pages', 'Writing');
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'writing/First pages.html');
+    await expect(title(page)).toHaveText('First pages');
     await expect(cards(page)).toHaveCount(0);
+    expect(await keyboardIn(page)).toBe(true);
     await placeButton(page, 'books').click();
     await placeButton(page, 'notes').click();
     await openNote(page, 'Ada Vell');
