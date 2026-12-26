@@ -585,11 +585,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     for (const e of [...journal.pending().values()]) if (e.op === 'delete' && e.after === from) journal.waitFor(e.path, to);
   }
 
+  /** checkOne in a scan that knows what the delete of a file waits for, and keeps that for the scan that finds the file gone. */
+  function look(p: string, after?: string): void {
+    if (!checkOne(p, after) && after !== undefined) goesAfter.set(p, after);
+  }
+
   function scanNow(scopes: string[], after?: string): void {
     for (const scope of scopes) {
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
       const seen = new Set(named(filesIn(scope)));
-      for (const p of seen) if (travels(p)) checkOne(p);
+      for (const p of seen) if (travels(p)) look(p, after);
       for (const p of Object.keys(files)) if (travels(p) && inScope(p) && !seen.has(p) && files[p].hash !== null) notSeen(p, after);
     }
   }
@@ -608,7 +613,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function notSeen(p: string, after?: string): void {
     const to = after ?? (fs.existsSync(localPath(root, p)) ? undefined : movedTo(p));
     const isNew = files[p].version === null;
-    if (!checkOne(p, to) && to !== undefined) goesAfter.set(p, to);
+    look(p, to);
     if (isNew && to !== undefined) follow(p, to);
   }
 
