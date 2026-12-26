@@ -14,7 +14,7 @@
 //   only if the writer says so. Where that cannot be told, or both changes cannot be had, the
 //   note stays as its file has it and the words stand beside it until the writer removes them;
 // - opening a note to edit and closing it again writes nothing.
-import { EditorView, runScopeHandlers } from '@codemirror/view';
+import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
 import type { Listed } from './tree.ts';
@@ -24,12 +24,6 @@ import type { ShownPage } from './pane.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
 export type NoteSaved = { html: string } | { conflict: string } | { why: string };
-
-/** The editor scrolls its own lines, and stops them as the browser stops the page's: short of the toolbar (style.css). */
-const belowBar = EditorView.scrollMargins.of((view) => {
-  const scroller = view.dom.closest('.hoard-col-scroll');
-  return { top: scroller ? parseFloat(getComputedStyle(scroller).scrollPaddingBlockStart) || 0 : 0 };
-});
 
 interface Pane {
   body: HTMLDivElement;
@@ -397,7 +391,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   // ---- opening and closing ------------------------------------------------------------
   function start(page: ShownPage, typed = page.html, base = page.html) {
-    const editor = createHtmlEditor(box, { doc: base, host, label: `Text of ${page.title}`, onChange: () => { if (session) later(); }, extensions: [belowBar] });
+    const editor = createHtmlEditor(box, { doc: base, host, label: `Text of ${page.title}`, onChange: () => { if (session) later(); } });
     if (typed !== base) editor.update(typed);
     session = { id: page.id, editor, base, conflict: null };
     refresh();

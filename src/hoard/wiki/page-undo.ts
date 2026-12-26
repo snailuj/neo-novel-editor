@@ -23,6 +23,7 @@
 //   change of the notes' stays, and so does one of a book closed since, which the engine still holds.
 // NEO's undo of moves and cuts (app/undo.js) hears the same keys on the document. It does not hear
 // them from the notes' other parts, nor from the page's side where they are not typing.
+import { EditorView } from '@codemirror/view';
 import type { NotesParts } from './notes-parts.ts';
 import type { Place } from './places.ts';
 
@@ -68,15 +69,22 @@ export function lift(element: HTMLElement) {
   for (const { e, top, left } of scrolled) e.scrollTo({ top, left, behavior: 'instant' });
 }
 
+/** The line a note's editor has its caret in, which it keeps to itself while the keyboard is elsewhere. */
+function editorLine(editor: EditorView): Element | undefined {
+  // of no height, on the line's foot, after the last of its words
+  const caret = editor.coordsAtPos(editor.state.selection.main.head);
+  return caret ? [...editor.contentDOM.querySelectorAll('.cm-line')].find((line) => line.getBoundingClientRect().bottom >= caret.top) : undefined;
+}
+
 /** The line an undo has just changed, brought into view. */
 function showChange(target: Element) {
-  // a note's editor does so itself, and leaves the window's caret where it was until it has the keyboard
-  if (target.closest('.hoard-note-editor')) return;
-  requestAnimationFrame(() => {
-    const at = isBox(target) ? target : getSelection()?.focusNode;
+  // an editor scrolls to it itself in the next frame, but only to the caret's own place, and stops under the toolbar
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const editor = EditorView.findFromDOM(target as HTMLElement);
+    const at = isBox(target) ? target : editor ? editorLine(editor) : getSelection()?.focusNode;
     const line = at instanceof Element ? at : at?.parentElement;
     if (line && target.contains(line)) line.scrollIntoView({ block: 'nearest' });
-  });
+  }));
 }
 
 /** On a line of words from here, which are kept in sight however far down the page is read (style.css). */
