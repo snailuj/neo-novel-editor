@@ -53,7 +53,7 @@ export interface PaneEditOptions {
 }
 
 const SAVE_AFTER = 800;
-const STRUCTURE = 'A page in the page column keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
+const STRUCTURE = 'A page here keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
 const SUGGEST_STRUCTURE = 'On the librarian\'s page, typing suggests a change to words within one paragraph. To make, join or format paragraphs, choose Edit directly.';
 const LIBRARIANS = 'This is the librarian\'s page: select words and type to suggest a change, or choose Edit directly.';
 // what direct editing never takes

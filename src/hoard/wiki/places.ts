@@ -25,6 +25,9 @@ export interface Place {
   readonly words: {
     /** With no page picked. */
     empty: string;
+    /** With none to pick. */
+    none: string;
+    actions: string;
     inList: string;
     showInList(name: string): string;
     unread(why: string): string;
@@ -42,6 +45,8 @@ export function besideBook(column: NeoColumn, tab: NeoPaneV5): Place {
     scroll: 0,
     words: {
       empty: t('No page open. Pick one under Pages in the left pane, or Ctrl+click a [[link]] in your writing.'),
+      none: t('No pages yet. Pages are files in the wiki and sources folders of your library. Choose New page to make one.'),
+      actions: t('Rename, move or show in Pages'),
       inList: t('Show in Pages'),
       showInList: (name) => t('Show {name} in Pages', { name }),
       unread: (why) => t('The pages could not be read: {why}.', { why }),
@@ -60,6 +65,8 @@ export function onNotesScreen(notes: NeoNotesScreen): Place {
     scroll: 0,
     words: {
       empty: t('Choose a note from the list to read it here.'),
+      none: t('No notes yet. Notes live in your vault’s inbox, lore, projects, sources and writing folders. Choose New page to make one.'),
+      actions: t('Rename, move or show in the list'),
       inList: t('Show in the list'),
       showInList: (name) => t('Show {name} in the list', { name }),
       unread: (why) => t('Your notes could not be read: {why}.', { why }),

@@ -41,6 +41,8 @@ export interface TreeHost {
   readonly paneRoot: HTMLElement;
   /** That brought into view. */
   show(): void;
+  /** What it says with no page in the library. */
+  none(): string;
   /** That the list did not read, and why. */
   unread(why: string): string;
 }
@@ -113,7 +115,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   againButton.hidden = true;
   const list = el('ul', 'hoard-tree-list');
   list.setAttribute('aria-label', 'Pages in your library');
-  const empty = el('p', 'hoard-tree-empty', 'No pages yet. Pages are files in the wiki and sources folders of your library. Choose New page to make one.');
+  const empty = el('p', 'hoard-tree-empty');
   const none = el('p', 'hoard-tree-empty');
   bodyEl.append(status, alert, againButton, list, empty, none);
   element.append(head, filterLabel, bodyEl);
@@ -263,6 +265,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
       }
     }
     empty.hidden = !listedOnce || entries.length > 0;
+    empty.textContent = host.none();
     none.hidden = !listedOnce || !entries.length || rows.length > 0;
     none.textContent = none.hidden ? '' : t('No page title holds “{words}”. Clear the filter to see every page.', { words: query.trim() });
     drawEditor();

@@ -33,6 +33,8 @@ const button = (className: string, text: string) => {
   return b;
 };
 
+const FOOT_MS = 15_000; // long enough to read a packet's path
+
 const KIND: Record<Overview['proposals'][number]['kind'], string> = {
   claim: 'Change', topic: 'Add a line', mint: 'New page', nothing: 'Leave alone',
 };
@@ -40,7 +42,7 @@ const KIND: Record<Overview['proposals'][number]['kind'], string> = {
 /** What Ripple This Page says, asking about the page open in the page column (its id), if any. */
 export async function rippleThisPage(neo: Pick<NeoApiV4, 'invoke'>, currentPage: () => string | null): Promise<{ text: string; bad: boolean }> {
   const page = currentPage();
-  if (!page) return { text: 'No page is open in the page column. Open one from Pages in the left pane, then choose Ripple This Page.', bad: true };
+  if (!page) return { text: 'No page is open. Open one from Pages in the left pane, or from the list on the Notes screen, then choose Ripple This Page.', bad: true };
   try {
     const asked = await neo.invoke('ripple.ask', { page }) as { made: boolean; packet: string | null };
     const title = page.slice(page.lastIndexOf('/') + 1).replace(/\.html$/, '');
@@ -80,6 +82,12 @@ export function startRipple(neo: NeoApiV4, o: {
   const say = (text: string, bad = false) => {
     status.textContent = bad ? '' : text;
     alert.textContent = bad ? text : '';
+  };
+  let footTimer: ReturnType<typeof setTimeout> | undefined;
+  const foot = (text: string) => {
+    neo.status(text);
+    clearTimeout(footTimer);
+    footTimer = setTimeout(() => neo.status(''), FOOT_MS);
   };
   const card = (p: Overview['proposals'][number]) => {
     const c = el('div', 'sticky hoard-ripple-card');
@@ -183,10 +191,12 @@ export function startRipple(neo: NeoApiV4, o: {
   const ripplePage = async () => {
     if (busy) return;
     busy = true;
-    pane.show();
+    const shown = pane.show();
     try {
       const said = await rippleThisPage(neo, o.currentPage);
       say(said.text, said.bad);
+      // on the Notes screen this section is out of sight, so the foot of the list says it
+      if (!shown) foot(said.text);
     } finally {
       busy = false;
     }

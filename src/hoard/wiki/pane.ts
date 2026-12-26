@@ -154,7 +154,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   crumbs.append(crumbList);
   const actionsButton = iconButton('hoard-col-actions', 'more', t('Page actions'));
   actionsButton.setAttribute('aria-haspopup', 'menu');
-  actionsButton.title = t('Rename, move or show in Pages');
+  actionsButton.title = at.words.actions;
   const closeButton = iconButton('hoard-col-close', 'close', t('Close page column'));
   closeButton.title = t('Close page column (Ctrl+\\)');
   bar.append(backButton, forwardButton, crumbs, el('span', 'hoard-col-gap'), actionsButton, closeButton);
@@ -201,6 +201,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     get paneRoot() { return at.list; },
     show: () => { at.openList(); },
     unread: (reason) => at.words.unread(reason),
+    none: () => at.words.none,
   });
   pagesTab.element.classList.add('hoard-pages-tab');
   pagesTab.element.append(tree.element);
@@ -465,6 +466,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     place.list.append(tree.element);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
     emptyWords.textContent = place.words.empty;
+    actionsButton.title = place.words.actions;
     try {
       const { current } = place.trail;
       await showNothing();

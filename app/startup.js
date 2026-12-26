@@ -409,7 +409,10 @@ if (window.NeoSplit && NeoSplit.attach) NeoSplit.attach({ focusBook: focusPage, 
 
 // The shelf comes back as the library now is, and the menu bar follows which of the two shows
 if (window.NeoNotes) {
-  NeoNotes.on('open', spReportState);
+  NeoNotes.on('open', () => {
+    spReportState();
+    mdJustSet = dashJustSet = capJustSet = null; // the next ⌘Z is the note's (app/typing-rules.js)
+  });
   NeoNotes.on('close', () => { spReportState(); if (!book) refreshFromDisk(); });
 }
 
