@@ -313,6 +313,9 @@ test('Space and Enter do not press a column button again after a click, and do w
 
     await clickAt(page, page.locator('.hoard-wiki-back'));
     await expect(title).toHaveText('Gull');
+    // the column itself holds the keyboard, and draws no ring for a click
+    await expect(page.locator('#split-body')).toBeFocused();
+    expect(await page.locator('#split-body').evaluate((el) => el.matches(':focus-visible'))).toBe(false);
     await unchanged('Gull');
     // the keyboard is still the column's: Alt+Left walks on
     await page.keyboard.press('Alt+ArrowLeft');
