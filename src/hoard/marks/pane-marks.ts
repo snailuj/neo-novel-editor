@@ -331,8 +331,11 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   /** Said of something about `from` that did not go through: with `here` on that page, by its name on another. */
   function failed(from: ShownPage, what: string, why: string, here: string) {
-    alert.textContent = page?.id === from.id ? `${what}: ${why}. ${here}` : `${what} on “${from.title}”: ${why}. Open that page to try again.`;
+    failure = page?.id === from.id ? `${what}: ${why}. ${here}` : `${what} on “${from.title}”: ${why}. Open that page to try again.`;
+    alert.textContent = failure;
   }
+  // what failed last, as it was said, which is no longer so once it is sent again and goes through
+  let failure = '';
 
   // One thing at a time from each card, and from the box of each page, whatever page is shown meanwhile:
   // until its answer comes it is not sent again, and the buttons beside it say so.
@@ -689,6 +692,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       if (unsent.sent(at.key, anchor, typed)) stopComposing();
       if (isComment) status.textContent = 'Comment added.';
       if (page?.id !== at.key) return;
+      if (alert.textContent === failure) alert.textContent = '';
       generation++;
       marks = answer.marks;
       redraw();

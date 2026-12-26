@@ -589,6 +589,20 @@ for (const [kind, { channel, begin, box, button, key, stored, once, left }] of O
       await expect(there).toBeEnabled();
     });
   });
+
+  test(`a ${kind} that is saved when sent again is no longer said not to be`, async () => {
+    await sending('fail late', async ({ app, page, onFile }) => {
+      const alert = page.locator(`${ANYWHERE} > .hoard-alert`);
+      await answers(app, {});
+      await release(app);
+      await expect(alert).toContainText(`Your ${kind} was not saved: the disk could not be reached.`);
+      await page.locator(box).click();
+      await page.keyboard.press(key);
+      await expect.poll(onFile).toEqual(once);
+      await expect(page.locator(CARDS)).toHaveCount(1);
+      await expect(alert).toHaveText('');
+    });
+  });
 }
 
 for (const [how, answer] of Object.entries({ saved: {}, refused: { 'marks.state': 'fail' } })) {
