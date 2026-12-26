@@ -342,3 +342,19 @@ test('from the keyboard the same choice on the next card has it', async () => {
   }, { opens: [NOTE] });
 });
 
+test('what a card can do is in sight with the pointer and the keyboard elsewhere', async () => {
+  await beside(async ({ page }) => {
+    // each control of a card, with how much of it is seen through what it is in
+    const shown = () => page.evaluate(() => [...document.querySelectorAll('#split-column .hoard-mark :is(button, textarea, label)')].map((e) => {
+      let seen = 1;
+      for (let at = e; at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity);
+      return seen;
+    }));
+    await page.mouse.move(200, 400);
+    await expect.poll(shown).toEqual(Array(9).fill(1));
+    await openPage(page, VELL);
+    await comment(page, 'keeper', 'Which keeper?');
+    await page.locator('#chapters .chapter-body p').first().click();
+    await expect.poll(shown).toEqual(Array(4).fill(1));
+  }, { opens: [NOTE] });
+});

@@ -352,10 +352,8 @@ body.light .hoard-tree-error { color: var(--red); }
 #split-body .sticky:is(.waiting, .hoard-typed-card) .hoard-quote { font-size: 13px; font-style: normal; color: inherit; }
 #split-body .sticky.hoard-typed-card .hoard-quote { display: block; min-block-size: 0; margin-block: 0; font-weight: 600; }
 #split-body .stickies-empty { padding: 0; text-align: start; font-size: 13px; color: var(--pc-muted); }
-.hoard-pane-marks .hoard-mark .hoard-label, .hoard-pane-marks .hoard-mark .hoard-reply, .hoard-pane-marks .hoard-mark .s-actions { opacity: 0; }
-.hoard-pane-marks .hoard-mark:hover :is(.hoard-label, .hoard-reply, .s-actions),
-.hoard-pane-marks .hoard-mark.active :is(.hoard-label, .hoard-reply, .s-actions),
-.hoard-pane-marks .hoard-mark:focus-within :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+/* what a card can do is in sight before the pointer comes to it: a tap has no hover */
+.hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
 /* Suggestions typed in an ordinary HTML note (marks/typed-lines.ts), drawn on its lines with
    their signs hidden: words asked for underlined, words that would go struck, a comment in
    brackets, and a whole paragraph or item asked for behind a double rule, so each reads
@@ -396,7 +394,7 @@ del.hoard-typed + .hoard-typed-sign + ins.hoard-typed, .hoard-typed-sign + .hoar
 .hoard-typed-change { margin-block: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hoard-typed-change ins { text-decoration: underline solid var(--pc-accent); text-underline-offset: 0.2em; }
 .hoard-typed-change mark { background-color: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; }
-.hoard-typed-card:focus-visible, .hoard-typed-cards h4:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.hoard-pane-marks .hoard-mark:focus-visible, .hoard-typed-cards h4:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .hoard-typed-done { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 12px; color: var(--muted); }
 .hoard-typed-done p { flex: 1; min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
 .hoard-typed-onward { margin-block: 0; font-size: 12px; color: var(--muted); }
@@ -405,7 +403,7 @@ del.hoard-typed + .hoard-typed-sign + ins.hoard-typed, .hoard-typed-sign + .hoar
   padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
 }
 :is(.hoard-typed-undo, .hoard-typed-next, .hoard-typed-refresh):hover { border-color: var(--pc-accent, var(--accent)); color: var(--pc-accent, var(--accent)); }
-:is(.hoard-typed-cards, .hoard-typed-notes) button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+:is(.hoard-pane-marks, .hoard-typed-notes) button[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 
 /* The notes that have them, at the foot of the Ripple section: a button each, its count at
    the end of the row. */
