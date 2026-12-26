@@ -4,7 +4,7 @@
 
 import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, lineStart, removeClose, removeElem, removeOpen, rename } from './markup.ts';
 import { chain } from './chain.ts';
-import { isBare, isCell, type Elem, type Model, type Run } from './model.ts';
+import { isBare, isCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
 import { isBlank, nextUnit, openAt, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
@@ -166,12 +166,13 @@ function settle(model: Model, patch: Patch, span: Span): Edit {
   return at(patch, after && !apart(span.to, after.from) ? after.from : span.from);
 }
 
-/** Without the line breaks at either end, so that the blocks beside it keep lines of their own. */
-function withoutBreaks(model: Model, span: Span): Span {
-  const picked = model.source.slice(span.from, span.to);
-  const from = span.from + (/^\s*\n[ \t]*/.exec(picked)?.[0].length ?? 0);
-  const to = span.to - (/\r?\n\s*$/.exec(picked)?.[0].length ?? 0);
-  return { ...span, from, to: Math.max(from, to), cursor: from };
+/** A range in the body less the line breaks at an end outside the text, so that the blocks beside it keep lines of their own. */
+export function withoutBreaks(model: Model, a: number, b: number): Range {
+  const start = Math.max(a, model.body.from);
+  const picked = model.source.slice(start, b);
+  const from = runAt(model, start) ? start : start + (/^\s*\n[ \t]*/.exec(picked)?.[0].length ?? 0);
+  const to = runAt(model, b) ? b : b - (/\r?\n\s*$/.exec(picked)?.[0].length ?? 0);
+  return { from, to: Math.max(from, to) };
 }
 
 /**
@@ -182,7 +183,10 @@ function withoutBreaks(model: Model, span: Span): Span {
 export function newLineOver(model: Model, a: number, b: number, before = "", after = ""): Edit | null {
   const whole = spanOf(model, a, b);
   if (whole.from === whole.to || whole.first || whole.last || isCell(model)) return null;
-  const span = withoutBreaks(model, whole);
+  const inner = withoutBreaks(model, whole.from, whole.to);
+  // A block with its text on lines of its own holds the line already.
+  if (runAt(model, inner.from)?.block.role === "text") return insertMarkup(model, inner.from, inner.to, before, { before: "", after });
+  const span = { ...whole, ...inner, cursor: inner.from };
   let box = containerAt(model, span.from);
   let where = span.from;
   // A list with every item selected is going, so the line stands where it was.

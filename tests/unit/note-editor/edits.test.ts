@@ -5,7 +5,7 @@ import { parseModel, type Model } from '../../../src/note-editor/model.ts';
 import { applyChanges } from '../../../src/note-editor/patch.ts';
 import { reveal } from '../../../src/note-editor/state.ts';
 import { marked, withCursor } from './marked.ts';
-import { inCell, mount, press, select } from './mount.ts';
+import { inCell, mount, press, select, type as typed } from './mount.ts';
 
 const run = (input: string, op: (model: Model, from: number, to: number) => Edit): string => {
   const { source, from, to } = marked(input);
@@ -303,6 +303,11 @@ describe("a new line over a selection", () => {
     expect(over("<hr>|<h2>b</h2>|<hr>")).toBe("<hr><p>|</p><hr>");
   });
 
+  it("is the block itself where its text, on lines of its own, was all selected", () => {
+    expect(over("<p>|\none two\n|</p>\n<p>c</p>")).toBe("<p>\n|\n</p>\n<p>c</p>");
+    expect(over("<ul>\n<li>|\none\n|</li>\n</ul>", inserted("x"))).toBe("<ul>\n<li>\nx|\n</li>\n</ul>");
+  });
+
   it("is an item where the list keeps others", () => {
     expect(over("<ul>\n<li>a</li>\n|<li>b</li>|\n<li>c</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>c</li>\n</ul>");
   });
@@ -354,6 +359,23 @@ describe("a new line over a selection", () => {
     expect(over("<hr>\n|<p>b|c</p>", takes)).toBe("<hr>\n<p>x|c</p>");
   });
 
+  it("takes a whole word typed, a letter at a time", () => {
+    /** A letter nobody takes goes in at the caret, as CodeMirror puts it. */
+    const word: Door = (editor) => [..."hello"].forEach((data) => { if (!asks(editor, { data })) typed(editor, data); });
+    const picks: [string, string][] = [
+      ["<ul>\n<li>|one two\n|<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>", "<ul>\n<li>hello|\n<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>"],
+      ["<ul>\n<li>one |two\n<ul>\n<li>in</li>\n</ul>|\n</li>\n</ul>", "<ul>\n<li>one hello|\n</li>\n</ul>"],
+      ["<p>\n|one two\n|</p>\n<p>end</p>", "<p>\nhello|\n</p>\n<p>end</p>"],
+      ["<p>|\none two\n|</p>\n<p>end</p>", "<p>\nhello|\n</p>\n<p>end</p>"],
+      ["<blockquote>quoted |words\n|</blockquote>\n<hr>", "<blockquote>quoted hello|\n</blockquote>\n<hr>"],
+      ["<hr>|\nloose text\n|<hr>\n<p>end</p>", "<hr>\nhello|\n<hr>\n<p>end</p>"],
+      ["|one two\n|", "hello|\n"],
+      ["|<title>T</title>\none two\n|", "<title>T</title>\nhello|\n"],
+      ["<hr>\n|<h2>b</h2>|\n<hr>", "<hr>\n<p>hello|</p>\n<hr>"],
+    ];
+    for (const [input, output] of picks) expect(over(input, word), input).toBe(output);
+  });
+
   it("leaves the browser every other letter, a composed one and a corrected word", () => {
     const leaves = (input: string, init?: InputEventInit, options = {}): void => {
       const { source, from, to } = marked(input);
@@ -399,9 +421,19 @@ describe("a new line over a selection", () => {
       editor.view.dispatch({ changes: { from: head, insert: "é" }, selection: { anchor: head + 1 }, userEvent: "input.type.compose.start" });
     };
     expect(over("<ul>\n<li>a</li>\n</ul>\n|<h2>b</h2>\n<hr>|\n<p>c</p>", word)).toBe("<ul>\n<li>a</li>\n</ul>\n<p>é|</p>\n<p>c</p>");
-    expect(over("<p>a|</p>\n<hr>|\n<p>c</p>", word)).toBe("<p>aé|</p>\n<p>c</p>");
-    expect(over("<ul>\n<li>a|</li>|\n</ul>", word)).toBe("<ul>\n<li>aé|</li>\n</ul>");
-    expect(over("<ul>\n|<li>|a</li>\n</ul>", word)).toBe("<ul>\n<li>é|a</li>\n</ul>");
+    expect(over("<p>|\none two\n|</p>\n<p>c</p>", word)).toBe("<p>é|\n\n</p>\n<p>c</p>");
+  });
+
+  it("is not there for a composed word that has an end of the selection in text", () => {
+    for (const input of ["<p>\n|one two\n|</p>\n<p>c</p>", "<p>a|</p>\n<hr>|\n<p>c</p>", "<ul>\n|<li>|a</li>\n</ul>"]) {
+      const { source, from, to } = marked(input);
+      const editor = mount(source);
+      select(editor, from, to);
+      composes(editor);
+      const { main } = editor.view.state.selection;
+      expect([editor.getDoc(), main.from, main.to]).toEqual([source, from, to]);
+      editor.destroy();
+    }
   });
 
   it("changes nothing for Enter with nothing selected", () => {

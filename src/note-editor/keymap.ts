@@ -6,7 +6,7 @@ import { EditorView, type KeyBinding } from '@codemirror/view';
 import { outsideCells } from './cell-state.ts';
 import { runCommand } from './commands.ts';
 import type { CommandName } from './index.ts';
-import { backspace, deleteForward, deleteRange, deleteWord, newLineOver, softBreak, splitBlock, type Edit } from './edits.ts';
+import { backspace, deleteForward, deleteRange, deleteWord, newLineOver, softBreak, splitBlock, withoutBreaks, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
 import { isCell, type Model } from './model.ts';
@@ -121,8 +121,11 @@ const typesOver = EditorView.domEventHandlers({
   beforeinput(event, view) {
     if (event.inputType !== "insertText" || !event.data || !event.cancelable || event.isComposing || !endsOutsideText(view.state)) return false;
     event.preventDefault();
-    const { from, to } = view.state.selection.main;
-    view.dispatch({ changes: { from, to, insert: event.data }, userEvent: "input.type" });
+    const { main } = view.state.selection;
+    const inner = withoutBreaks(view.state.field(modelField), main.from, main.to);
+    const { from, to } = inner.from < inner.to ? inner : main;
+    // The filter sets the cursor only where it changes the edit.
+    view.dispatch({ changes: { from, to, insert: event.data }, selection: { anchor: from + event.data.length }, userEvent: "input.type" });
     return true;
   },
 });
@@ -140,8 +143,8 @@ function asOne(source: string, { changes, cursor }: Edit, { from, to }: { from: 
 }
 
 /**
- * A word being composed cannot be put in for the browser, so the selection goes before its
- * first letter does. An observer, to come before CodeMirror's, which takes one over several
+ * A word being composed cannot be put in for the browser, so a selection with neither end in
+ * text gives way to an empty line before its first letter. An observer, to come before CodeMirror's, which takes one over several
  * lines out and leaves the cursor in the text above.
  */
 const composesOver = EditorView.domEventObservers({
@@ -149,8 +152,8 @@ const composesOver = EditorView.domEventObservers({
     if (!endsOutsideText(view.state)) return;
     const model = view.state.field(modelField);
     const range = view.state.selection.main;
-    const cleared = newLineOver(model, range.from, range.to) ?? deleteRange(model, range.from, range.to, true);
-    apply(view, asOne(model.source, cleared, range), "input.type");
+    const fresh = newLineOver(model, range.from, range.to);
+    if (fresh) apply(view, asOne(model.source, fresh, range), "input.type");
   },
 });
 
