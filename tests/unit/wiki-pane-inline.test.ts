@@ -10,7 +10,7 @@ const dom = new JSDOM('<!doctype html><body></body>');
 const { window } = dom;
 Object.assign(globalThis, {
   DOMParser: window.DOMParser, window, document: window.document, Node: window.Node, Element: window.Element,
-  HTMLElement: window.HTMLElement, NodeFilter: window.NodeFilter, CSS: { escape: String },
+  HTMLElement: window.HTMLElement, NodeFilter: window.NodeFilter, MutationObserver: window.MutationObserver, CSS: { escape: String },
 });
 const { startWikiPane } = await import('../../src/hoard/wiki/pane.ts');
 const { innerHtml } = await import('../../src/hoard/wiki/pane-edit.ts');
@@ -21,8 +21,12 @@ const LIBRARY = [{ id: 'wiki/Harbour.html', tree: 'wiki', path: 'Harbour.html', 
 /** The paragraphs of a page as the pane draws them. */
 async function drawn(html: string): Promise<HTMLElement[]> {
   const element = window.document.body.appendChild(window.document.createElement('div'));
+  // the pane's surface in this host API, and the column and notes screen of the next
+  const surface = { element, show() {}, wide() {}, open() {}, close() {}, isOpen: () => true };
   const neo = {
-    addPane: () => ({ element, show() {}, wide() {} }),
+    addPane: () => surface,
+    column: () => surface,
+    notes: () => ({ page: element, list: element.appendChild(window.document.createElement('div')), isOpen: () => false }),
     on() {},
     invoke: async (name: string) => (name === 'pages.list' ? LIBRARY : { id: 'wiki/Vell.html', title: 'Vell', html }),
   };
