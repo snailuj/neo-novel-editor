@@ -7,6 +7,9 @@ import { execFile } from 'node:child_process';
 
 export type GitLog = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => void;
 
+/** Before every git command the server starts: Windows otherwise takes no path over 260 characters, and a library in a deep folder has them. */
+export const LONG_PATHS = ['-c', 'core.longpaths=true'];
+
 export type GitErrorKind = 'exit' | 'timeout' | 'missing' | 'overflow' | 'spawn';
 
 export class GitError extends Error {
@@ -81,7 +84,7 @@ function classify(err: ExecFailure): GitErrorKind {
 
 export function createGit(config: GitConfig): Git {
   const binary = config.git || 'git';
-  const fixed = ['-c', `core.hooksPath=${config.hooksPath}`, '-c', 'commit.gpgsign=false'];
+  const fixed = [...LONG_PATHS, '-c', `core.hooksPath=${config.hooksPath}`, '-c', 'commit.gpgsign=false'];
   const log = config.log ?? (() => {});
   return {
     run(cwd, args, options = {}) {

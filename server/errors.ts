@@ -22,8 +22,8 @@ const GIT_SAYS = /could not resolve host|connection (?:refused|timed out)|permis
 /** An error whose message, for the log, names what a device may not be told; `told` is for the device. */
 export class Discreet extends Error {
   readonly told: string;
-  constructor(told: string, message: string) {
-    super(message);
+  constructor(told: string, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.told = told;
   }
 }

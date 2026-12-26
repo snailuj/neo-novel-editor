@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createICloud, type ICloud } from './icloud.ts';
 import { createJsonFiles, type JsonFiles } from './json.ts';
 import { libName } from './names.ts';
-import { createUnsaved } from './unsaved.ts';
+import { createUnsaved, listPage } from './unsaved.ts';
 import {
   StoreError,
   type BookMeta,
@@ -495,6 +495,21 @@ export function createFsStore(options: FsStoreOptions): FsStore {
       return unsaved.keep(bookId, chapterId, html);
     },
 
+    // The same for a list beside the book (Darlings, the sticky notes): the entries whose
+    // words its file lacks, and every one when the file cannot be read.
+    async keepUnsavedList(bookId, name, data) {
+      let onDisk: unknown = null;
+      try { onDisk = JSON.parse(fs.readFileSync(sidecar(bookId, name), 'utf8')); } catch { /* not there or unreadable: keep */ }
+      const page = listPage(data, onDisk); // null for the list the file holds, too
+      return page === null ? null : unsaved.keep(bookId, name, page, JSON.stringify(data));
+    },
+
+    async dropUnsaved(file) {
+      const gone = unsaved.drop(file);
+      if (!gone) log('unsaved copy not removed', `${file}: not a copy this run made`);
+      return gone;
+    },
+
     async deleteChapter(bookId, chapterId) {
       const file = chapterFile(bookId, chapterId);
       if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -566,6 +581,7 @@ export function createFsStore(options: FsStoreOptions): FsStore {
 
     async writeJSON(bookId, name, data) {
       writeJSON(sidecar(bookId, name), data);
+      unsaved.landed(bookId, name, JSON.stringify(data));
       return true;
     },
 

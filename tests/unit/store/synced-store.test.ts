@@ -8,7 +8,8 @@ import { harness } from './support.ts';
 
 function synced() {
   const h = harness();
-  const sync = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0 });
+  // the tests send by hand: one that starts by itself could still be under way when a test puts another server in
+  const sync = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, nudgeDelayMs: 60_000 });
   const store = createSyncedStore(h.store, sync);
   const journalLines = () => fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).length;
   return { h, sync, store, journalLines };
@@ -32,6 +33,8 @@ test('each write method journals everything it changed before it resolves', asyn
   steps.push(['writeJSON', () => store.writeJSON(id, 'sidecar.json', { a: 1 })]);
   steps.push(['writePainting', () => store.writePainting(id, { buffer: new Uint8Array([1, 2, 3]), ext: 'png', art: {} })]);
   steps.push(['keepUnsaved', () => store.keepUnsaved(id, 'ch-a', '<p>refused words</p>')]);
+  steps.push(['keepUnsavedList', () => store.keepUnsavedList(id, 'darlings', [{ id: 'd-1', text: 'refused darling' }])]);
+  steps.push(['dropUnsaved', async () => { assert.equal(await store.dropUnsaved((await store.keepUnsaved(id, 'ch-b', '<p>not needed</p>'))!), true); }]);
   steps.push(['deleteChapter', () => store.deleteChapter(id, 'ch-a')]);
   steps.push(['duplicateBook', () => store.duplicateBook(id, 'Copy')]);
   steps.push(['writeLibrary', async () => store.writeLibrary({ ...(await store.readLibrary()), firstRunDone: true })]);
@@ -219,6 +222,48 @@ for (const sentFirst of [false, true]) {
   });
 }
 
+// Rule: a copy the window lets go of, of a chapter or of a list, goes from the server only once the
+// server has the file that took its words, and only the process that made a copy may drop it.
+for (const what of ['chapter', 'list, dropped by the window', 'list, dropped by its save'] as const) {
+  test(`the server's Unsaved/ copy of a ${what}: waits for the file its words went to`, async (t) => {
+    const { startServer, tempHoard } = await import('../server/support.ts');
+    const { createRemote } = await import('../../../src/store/sync/remote.ts');
+    const { client } = await startServer(t, tempHoard(t));
+    const { h, sync, store } = synced();
+    const real = createRemote({ url: client.url, device: 'a' });
+    sync.setRemote(real);
+    await store.open();
+    const book = await store.createBook({ title: 'Drop' });
+    const old = [{ id: 'd-1', text: 'one' }];
+    const list = [...old, { id: 'd-2', text: 'two' }];
+    await store.writeChapter(book.id, 'c1', '<p>one</p>', '');
+    await store.writeJSON(book.id, 'darlings', old);
+    await sync.tick();
+    const chapter = what === 'chapter';
+    const where = (await (chapter ? store.keepUnsaved(book.id, 'c1', '<p>one two</p>') : store.keepUnsavedList(book.id, 'darlings', list)))!;
+    const copy = `Unsaved/${path.basename(where)}`;
+    await sync.tick();
+    assert.ok(await real.get(copy), 'baseline: the copy reached the server');
+
+    const target = chapter ? `${book.id}/chapters/c1.html` : `${book.id}/darlings.json`;
+    sync.setRemote({ ...real, put: async (p: string, bytes: Uint8Array, base: string | null) => (p === target ? { ok: false as const, status: 429, code: 'unknown' } : real.put(p, bytes, base)) });
+    // the words land here with more beside them, so the store cannot tell the copy by its text
+    if (chapter) await store.writeChapter(book.id, 'c1', '<p>one two three</p>', '<p>one</p>');
+    else await store.writeJSON(book.id, 'darlings', what === 'list, dropped by its save' ? list : [...list, { id: 'd-3', text: 'three' }]);
+    assert.equal(fs.existsSync(where), what !== 'list, dropped by its save');
+    assert.equal(await createSyncedStore(h.store, sync).dropUnsaved(path.join(h.dir, target)), false, 'no other file goes');
+    if (what !== 'list, dropped by its save') assert.equal(await store.dropUnsaved(where), true);
+    assert.equal(fs.existsSync(where), false);
+    await sync.tick();
+    assert.ok(await real.get(copy), 'the server keeps it while the file waits');
+    sync.setRemote(real);
+    await sync.tick();
+    assert.equal(await real.get(copy), null, 'and lets it go once it has the file');
+    assert.deepEqual(sync.pending(), []);
+    await sync.stop();
+  });
+}
+
 // Rule: the server keeps an Unsaved/ copy until it has the chapter that holds the same words.
 for (const ending of ['accepted', 'clash'] as const) {
   test(`the server's Unsaved/ copy waits for its chapter, across a restart, and ${ending === 'clash' ? 'stays when the chapter clashes' : 'goes once the chapter is accepted'}`, async (t) => {
@@ -249,7 +294,7 @@ for (const ending of ['accepted', 'clash'] as const) {
     assert.ok(await real.get(copy), 'the server keeps the copy while the chapter waits');
     await sync.stop();
 
-    const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, remote: putsOff });
+    const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, nudgeDelayMs: 60_000, remote: putsOff });
     await again.tick();
     assert.ok(await real.get(copy), 'and after a restart');
     let theirs: string | null = null;

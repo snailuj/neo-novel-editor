@@ -108,6 +108,12 @@ export function pageOf(p: string): string | null {
 /** The files kept for a page beside it. */
 export const keptFor = (page: string): string[] => ['marks', 'pages'].map((kind) => `.neo/${kind}/${page}.json`);
 
+/** Whether a path is on the list, where there is one, and for a page's marks or details the page too. What `servedIn` asks of a name, before it asks the disk. */
+export function onList(folders: Folders | undefined, p: string): boolean {
+  const page = pageOf(p);
+  return (folders?.serves(p) ?? true) && (page === null || onList(folders, page));
+}
+
 /** Whether the server may touch a library path. Throws where the library is no longer the folder it was. */
 export type Served = (p: string) => boolean;
 
@@ -124,7 +130,7 @@ export function servedIn(root: string, folders?: Folders): Served {
   const reaches = (p: string): boolean => {
     try { checkPath(p); } catch { return false; }
     const page = pageOf(p);
-    return (folders?.serves(p) ?? true) && !linked(root, p) && (page === null || reaches(page));
+    return onList(folders, p) && !linked(root, p) && (page === null || reaches(page));
   };
   return (p) => {
     if (moved()) throw new ApiError('library_moved', 503, 'the library folder is not the one the server started with: put it back, or start the server again');

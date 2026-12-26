@@ -23,6 +23,7 @@ const saving = read('app/saving.js');
 const editor = read('app/editor.js');
 const cards = read('app/cards.js');
 const vim = read('app/vim.js');
+const undo = read('app/undo.js');
 
 const slice = (source: string, from: string, to: string) => {
   const a = source.indexOf(from);
@@ -378,6 +379,7 @@ test('deleting a chapter that is not loaded is refused: it stays in the book and
   const h = library();
   const book = await bookWith(h, { a: '<p>one</p>', odd: '<p>words only the disk holds</p>' }, ['a', 'odd']);
   const w = windowFor(h.store, book.id);
+  w.run(slice(undo, 'function leftSince(', '// Counts the undos'));
   w.run(slice(vim, 'async function deleteChapterQuiet(', 'function focusChapter('));
   const heal = failRead(w, h, 'odd', stuckCodes.cloud_only);
   await w.run(`openBook(${JSON.stringify(book.id)})`);
@@ -448,7 +450,11 @@ function leaving(answer: (k: Kept) => unknown = () => ({ file: '/library/Unsaved
     w.run(slice(saving, "window.addEventListener('beforeunload'", '// flush whenever focus'));
     w.run(slice(saving, 'async function backToShelf(', '  showWindowTitle();') + '}');
     const kept: Kept[] = [];
-    w.neo.keepUnsaved = (b: string, c: string, html: string) => { kept.push([b, c, html]); return answer([b, c, html]); };
+    // as the store does, words it has a file for already make no second one
+    w.neo.keepUnsaved = (b: string, c: string, html: string) => {
+      if (!kept.some((k) => k.join() === [b, c, html].join())) kept.push([b, c, html]);
+      return answer([b, c, html]);
+    };
     await w.open({ a: '<p>one</p>', b: '<p>two</p>' });
     const leave = async (how: string) => { if (how === 'quit') unload.forEach((fn) => fn()); else await w.run('backToShelf()'); };
     return { w, kept, errors, leave };
@@ -470,12 +476,30 @@ for (const leave of ['quit', 'shelf']) {
         await assert.rejects(w.run('persistChapter("a")'));
         assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('could not be saved')).length, 1, 'the writer is told once, naming the chapter');
       }
-      assert.deepEqual(kept, [], 'baseline: nothing kept yet');
+      // a refusal keeps the words at once, and a second refusal of them keeps no second copy
+      assert.deepEqual(kept, state === 'refused before' ? [[book.id, 'a', TYPED]] : [], 'baseline');
       await go(leave);
       assert.deepEqual(kept, [[book.id, 'a', TYPED]], 'only the unconfirmed chapter, with the words on the page');
       if (leave === 'shelf') assert.equal(w.toasts.filter((m) => m.includes('Chapter a') && m.includes('/library/Unsaved/kept.html')).length, 1, 'the notice names where they went');
     });
   }
+}
+
+// Rule: a refused save is always logged, and it is toasted unless the window's bridge says for
+// itself where unsent words are (the phone page's line does; the desktop has only the toast).
+for (const tellsUnsent of [false, true]) {
+  test(`a refused save is logged, and ${tellsUnsent ? 'left to the line that says what is unsent' : 'toasted'}`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>' });
+    const { w, errors } = await leaving()(h, book);
+    if (tellsUnsent) (w.neo as Anything).tellsUnsent = true;
+    w.neo.writeChapter = refusing;
+    w.run('chapterHTML.a = "<p>one, refused</p>"');
+    await assert.rejects(w.run('persistChapter("a")'));
+    assert.equal(errors.filter((m) => m.startsWith('save: refused')).length, 1);
+    assert.equal(w.logged.filter((m) => m.startsWith('save refused: ')).length, 1);
+    assert.equal(w.toasts.filter((m) => m.includes('could not be saved')).length, tellsUnsent ? 0 : 1);
+  });
 }
 
 for (const before of ['never refused', 'refused, then landed']) {
@@ -494,8 +518,42 @@ for (const before of ['never refused', 'refused, then landed']) {
     w.run('chapterHTML.a = "<p>one, saved fine</p>"');
     await w.run('persistChapter("a")');
     assert.equal(fs.readFileSync(path.join(h.dir, book.id, 'chapters', 'a.html'), 'utf8'), '<p>one, saved fine</p>', 'the save landed');
+    // the refusal kept its words at once; leaving, after the save landed, keeps nothing more
+    const atRefusal = before === 'never refused' ? [] : [[book.id, 'a', '<p>one, refused</p>']];
+    assert.deepEqual(kept, atRefusal);
     await leave('quit');
-    assert.deepEqual(kept, []);
+    assert.deepEqual(kept, atRefusal);
+  });
+}
+
+// Rule: a copy the leaving pass does not answer with stands for words that are saved by now,
+// and goes; not while any words are in no file at all, or could be only in that copy.
+const REFUSED = '<p>one, refused</p>';
+const emptied = 'chapterHTML.a = savedHTML.a;'; // typed back out: the disk holds the page
+for (const c of [
+  { name: 'goes, the page being what the disk holds', then: emptied, dropped: true },
+  { name: 'goes, the chapter having been emptied since', then: 'chapterHTML.a = "<p><br></p>";', dropped: true },
+  { name: 'stays, the page still holding its words', then: '' },
+  { name: 'stays while other words of the book are lost', then: emptied + ' chapterHTML.b = "<p>two, lost</p>";', answer: (k: Kept) => (k[1] === 'b' ? { lost: true } : { file: '/library/Unsaved/kept.html' }) },
+  { name: 'stays for a chapter not loaded here', then: emptied + ' unloadedChapters.add(book.id + "/a");' },
+  { name: 'stays while the book\'s own list of chapters is not saved', then: 'delete chapterHTML.a; book.chapterOrder = ["b"];' },
+  { name: 'goes once that list is saved', then: 'delete chapterHTML.a; book.chapterOrder = ["b"]; savedMetaSig = metaSig(book);', dropped: true },
+  { name: 'stays when the writer has left with it before', then: emptied + ' unsavedCopies[book.id + "/a"].left = true;' },
+] as { name: string; then: string; answer?: (k: Kept) => unknown; dropped?: boolean }[]) {
+  test(`a copy made at a refusal ${c.name}, as the writer leaves`, async () => {
+    const h = library();
+    const book = await bookWith(h, { a: '<p>one</p>', b: '<p>two</p>' });
+    const { w, kept, leave } = await leaving(c.answer)(h, book);
+    const dropped: string[] = [];
+    (w.neo as Anything).dropUnsaved = async (file: string) => { dropped.push(file); return true; };
+    w.neo.writeChapter = refusing;
+    w.run(`chapterHTML.a = ${JSON.stringify(REFUSED)}`);
+    await assert.rejects(w.run('persistChapter("a")'));
+    assert.deepEqual(kept, [[book.id, 'a', REFUSED]], 'baseline: the refusal kept them');
+    assert.deepEqual(dropped, [], 'baseline');
+    w.run(c.then);
+    await leave('quit');
+    assert.deepEqual(dropped, c.dropped ? ['/library/Unsaved/kept.html'] : []);
   });
 }
 

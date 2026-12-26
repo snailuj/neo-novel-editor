@@ -132,7 +132,7 @@ test('a 429 ends the tick at once', async (t) => {
   const { a, net, requests } = await behindProxy(t);
   for (const p of many(5)) await a.write(p, 'x');
   net.rule = (r) => (r.method === 'PUT' ? page(429) : undefined);
-  assert.equal(await requests(() => a.sync.tick()), 1);
+  assert.equal(await requests(() => a.sync.tick()), 2, 'what the server lists, and one save');
 });
 
 test('files a proxy refuses do not keep the others from going up, however many come first', async (t) => {

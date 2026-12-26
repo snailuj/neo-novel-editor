@@ -46,8 +46,10 @@ test('a page changed by hand in a listed place is on the feed, in the history an
   for (const [rel, text] of Object.entries(unlisted)) assert.equal(read(h, rel), text, rel);
   assert.deepEqual(l.lines.slice(from).filter((line) => /_meta|stray|neo-tmp-(x|top)/.test(JSON.stringify(line))), []);
 
-  // a tracked one stops the pull until its owner has dealt with it, and is still not touched
+  // a tracked one is not touched either, and stops a pull that would change it, and no other
   write(h.repo, '_meta/tool.py', 'by hand');
+  assert.equal((await l.sync.runOnce()).state, 'ok');
+  pushFrom(h.other, { '_meta/tool.py': 'theirs' });
   write(h.repo, 'lore/new.html', '<p>again</p>');
   assert.equal((await l.sync.runOnce()).state, 'error');
   assert.equal(read(h, '_meta/tool.py'), 'by hand');

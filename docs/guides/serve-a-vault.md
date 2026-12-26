@@ -46,7 +46,21 @@ Import List reads new pages from the old vault (`--old-vault`) only, and follows
 
 `/v1/hoard/projects` answers while `projects` is listed, and is refused (403 `not_served`) otherwise.
 
-Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. A changed tracked file outside the list blocks the pull until you commit or revert it by hand.
+Git still keeps the whole clone up to date, so a pull changes unlisted files on disk. What happens to one that somebody changed on the server's own disk is told [below](#do-not-edit-other-files-in-the-servers-clone).
+
+A pull that would write or delete a file beyond a link is not made, outside the list too, and the clone stays as it was. `/v1/state` names a link in a served folder, and the log names every one. Take the link away and the next pull goes ahead. A link that git itself keeps does not stop a pull.
+
+## When both sides changed a page
+
+When GitHub and the server both changed the same lines of a served page, the server's lines stay in the page. GitHub's version is saved whole in `Conflicts/`, under the page's own path with the commit in its name. `Conflicts/` is always served, whatever the list says, so every device gets these copies. It may hold copies of pages from a folder you take off the list later: they stay, and are served, until you delete them.
+
+A clash in a file outside the list, or in the marks or details of a page outside it, does not stop the sync. The server's version stays in the file, whole. GitHub's is saved whole in `_conflicts/` at the top of the clone, as `_conflicts/_tasks/today.md (from GitHub 1a2b3c4).clash` for `_tasks/today.md`. Each clash gets a copy of its own. A list takes no name that starts with `_`, so no device ever gets these copies, and the ending keeps other programs from reading one as a note or running it. They are in the history, so your other clones get them too. While any are left, a page named `Conflicts/Copies waiting in the clone.html` tells every device how many, and names none. In another clone, open a copy in a text editor, since Obsidian does not show them. Take from it what you want, delete it, commit and push. The server takes the page away with the last copy. If you write in that page it is yours, and the server leaves it as it is. When one side deleted such a file and the other changed it, the changed version stays and there is no copy. `/v1/state` gives the number of such files and the log names them and their copies.
+
+A page can also be changed on a device while another clone moves it to a folder outside the list and changes the same lines. The file then stays in its new place as the other clone left it. The page as the device had it goes to `Conflicts/`, as `Conflicts/lore/Tide (moved on GitHub 1a2b3c4).html`, so its words stay on your devices.
+
+A page renamed on a device, and renamed otherwise in another clone before the next sync, keeps the name the device gave it. Lines that each side added are joined in it. Any other change on GitHub leaves the server's version as it is, whole, and GitHub's goes to `Conflicts/`, also whole, under the name it had there. Links that the other clone pointed at its own name for the page then lead nowhere. If the other clone moved the page to a folder outside the list instead, the page leaves your devices, and a version changed on a device goes to `Conflicts/` as above. Git tells a renamed page by how alike the two files are. So a new page made from the same form as one just deleted can be taken for that one, renamed. The two then meet like this too: one stays, the other is in `Conflicts/`, and no words are lost.
+
+A few clashes still need a merge by hand in the clone, and until then the state is `conflict` and nothing is pulled or pushed. They are a file in the place of a folder, a served file that is a link, and a git repository inside the clone.
 
 ## Hoard's log and check
 
@@ -66,7 +80,14 @@ Files in a folder named `Exports` or `Backups` at any depth of a listed folder, 
 
 You can edit a listed file on the server's own disk. The server finds the change at its next sync, or when a device reads or saves that file, whichever comes first. The devices then get your version, and the history holds it as the author's. A device that saves over an older version is refused, so your edit is not replaced. With the sync off, or in a clone with no `origin`, a changed file is found only when a device asks for it, or at a restart.
 
-The server does not look at files outside the list, and a change to one is yours to commit.
+### Do not edit other files in the server's clone
+
+Edit files outside the list in another clone, and let git bring them to the server. The server neither looks at such a file on its own disk nor commits it. If somebody changes one there all the same:
+
+- While the change is not committed, the server leaves it alone, staged or not, and the sync goes on. The log warns of it, since it is on that disk alone. At its start the server also looks for files that git does not track. One can be a page that a device saved just before the server stopped, if you took its folder off the list before the next start. A pull that would change the same file is not made. The state is then `error`, and nothing is pushed either, until you commit or revert the change by hand.
+- A new file that git does not track stops a pull that would put a file in the same place. `/v1/state` gives the reason and the number of such files, and the log names them. Move the file, delete it or commit it.
+- Once it is committed, the next sync pushes it. If GitHub's version of the file has changed too, the server's stays and GitHub's goes to `_conflicts/`, as told [above](#when-both-sides-changed-a-page).
+- While a merge or a rebase by hand is in progress in the clone, the server commits, pulls and pushes nothing. `/v1/state` says so until you finish it or abort it.
 
 [The librarian's commands](librarian-commands.md) write straight to the disk too, and their changes would go into the history as the author's, so run them on another clone.
 
@@ -74,14 +95,15 @@ The server does not look at files outside the list, and a change to one is yours
 
 Hoard's `lint`, `verify`, `quotes` and commit check read the whole clone, since their rules need it. A device gets one line for each finding about a served file: its path, its line and what the rule says, without the names and passages hoard adds. The findings about other files are only counted, in `others` for the three tools. All that a tool printed is in the server's log, so keep the log as private as the clone.
 
-The sync works the same way. When a file outside the list stops a pull, `/v1/state` gives the number of such files and the log names them. When git fails, the device is told which command failed and the log has git's own words. A device is told a file by its path in the library, not where the clone is on the server's disk.
+The sync works the same way. When a file outside the list stops a pull, by a change, a link or a program that holds it open, `/v1/state` gives the number of such files and the log names them. When git fails, the device is told which command failed and the log has git's own words. A device is told a file by its path in the library, not where the clone is on the server's disk.
 
 ## Gaps so far
 
 - The server looks for links just before it touches a file. If you, or a program other than the server, put a link in the clone in the instant between, one request can go through it. The server's own pulls cannot do this to a device's read, save, move or delete, which wait for the pull to end. A librarian command reads pages without waiting. The two that open a page or say who wrote its lines look for a link again afterwards, and tell nothing if one has come. The others, such as the list of pages or Ripple's, do not look again, so there it can.
 - A hard link is not a symbolic link. The server cannot tell it from an ordinary file and serves it.
-- On Windows a pull writes through a junction. If you move a served folder elsewhere and leave a junction in its place, a change to one of its pages in another clone is written where the junction leads.
+- On Windows git writes through a junction. The server looks for links just before a pull and makes no pull that would go through one, but a junction made in the instant between is not seen. A pull you run by hand in the clone has no such check.
 - On Windows without `core.symlinks`, a page written over a file that git keeps as a link goes into the history as that link's target, and another clone gets a broken link. Delete the link from the history in one commit, then add the page in the next.
+- Git writes over a file that `.gitignore` names, without a word, when a pull brings a file of the same name. That holds for a listed note that is saved and never committed too, and with one library folder as well.
 - When the clone's top holds a name that differs from a listed one only by case, the refusal says so (409 `case_clash`).
 
 ## When the list changes

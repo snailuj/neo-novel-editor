@@ -20,7 +20,7 @@ import { fakeClock } from './clock.ts';
 import { tempDir } from './history/git-support.ts';
 import { git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
-import { filesUnder, opDone, stopMerge, stuckAfter } from './ops-support.ts';
+import { filesUnder, jobEnded, opDone, stopMerge, stuckAfter } from './ops-support.ts';
 import { clientFor } from './support.ts';
 
 const write = (file: string, text: string) => {
@@ -420,7 +420,7 @@ test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job
   assert.equal(first.status, 202, JSON.stringify(first.json));
   const running = await send();
   assert.deepEqual([running.status, running.json.job.id, running.json.replayed], [202, first.json.job.id, true], 'a retry while it runs gets the same job');
-  for (let i = 0; i < 500 && (await client.call('GET', `/v1/ops/jobs/${first.json.job.id}`)).json.state === 'running'; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  await jobEnded(client, first.json.job.id);
   const ended = await send();
   assert.deepEqual([ended.status, ended.json.job.id, ended.json.replayed], [202, first.json.job.id, true], 'and so does one after it ended');
   const preview = await op('wiki.import', { ...payload, apply: false });
@@ -432,14 +432,6 @@ test('Long-Op-Key-Replays-Its-Job: an import sent twice under one key is one job
 test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck rebase failed, run under their key later', async (t) => {
   const s = await started(t);
   const send = (payload: unknown, key: string) => s.client.call('POST', '/v1/ops/wiki.import', { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key } });
-  const poll = async (id: string) => {
-    for (let i = 0; i < 500; i++) {
-      const seen = await s.client.call('GET', `/v1/ops/jobs/${id}`);
-      if (seen.json.state !== 'running') return seen.json;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error(`job ${id} never ended`);
-  };
   // the first import waits at its first write until let go, so a second import meets it running
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -453,24 +445,24 @@ test('Long-Op-Key-Runs-Again-When-It-Can-Pass: a busy import, and one a stuck re
   const busy = await send(other, 'import-b');
   assert.deepEqual([busy.status, busy.json.code], [409, 'busy'], 'the baseline: the second import met the first running');
   release();
-  assert.equal((await poll(a.json.job.id)).state, 'done');
+  assert.equal((await jobEnded(s.client, a.json.job.id)).state, 'done');
   const b = await send(other, 'import-b');
   assert.equal(b.status, 202, `the busy import starts under its key once the first has ended: ${JSON.stringify(b.json)}`);
   assert.equal(b.json.replayed, undefined);
-  assert.equal((await poll(b.json.job.id)).state, 'done');
+  assert.equal((await jobEnded(s.client, b.json.job.id)).state, 'done');
   // an import a stuck rebase fails runs again under its key once the rebase is gone
   write(path.join(s.oldVault, 'lore', 'Harbour.md'), '---\ntype: lore\n---\n# Harbour\n\nThe harbour wall is made of stone now.\n');
   const state = stuckAfter(s.library, 0);
   const update = { list: { name: 'part-3.txt', text: 'to: wiki\nlore/Harbour.md' }, from: 'old-vault', apply: true };
   const stuck = await send(update, 'import-c');
   assert.equal(stuck.status, 202);
-  assert.equal((await poll(stuck.json.job.id)).error.code, 'rebase_in_progress');
+  assert.equal((await jobEnded(s.client, stuck.json.job.id)).error.code, 'rebase_in_progress');
   state.stuck = false;
   state.seen = Number.NEGATIVE_INFINITY;
   const rerun = await send(update, 'import-c');
   assert.equal(rerun.status, 202);
   assert.notEqual(rerun.json.job.id, stuck.json.job.id, 'a new job runs under the key');
-  assert.equal((await poll(rerun.json.job.id)).state, 'done');
+  assert.equal((await jobEnded(s.client, rerun.json.job.id)).state, 'done');
   const again = await send(update, 'import-c');
   assert.deepEqual([again.json.job.id, again.json.replayed], [rerun.json.job.id, true], 'and now the key answers with it');
 });
@@ -486,14 +478,6 @@ function holdNextWrite(s: Started): () => void {
   return release;
 }
 const sendKeyed = (s: Started, channel: string, payload: unknown, key: string) => s.client.call('POST', `/v1/ops/${channel}`, { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key } });
-async function jobEnd(s: Started, id: string) {
-  for (let i = 0; i < 500; i++) {
-    const seen = await s.client.call('GET', `/v1/ops/jobs/${id}`);
-    if (seen.json.state !== 'running') return seen.json;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`job ${id} never ended`);
-}
 
 // Rule Long-Op-Keys-Join-The-Running-Job: a second key sent for the job already running with
 // the same payload joins that job: it is answered with it as a replay, then and after it ends.
@@ -506,7 +490,7 @@ test('Long-Op-Keys-Join-The-Running-Job: two keys for one running import are one
   const b = await sendKeyed(s, 'wiki.import', payload, 'join-b');
   assert.deepEqual([b.status, b.json.job.id, b.json.replayed], [202, a.json.job.id, true], 'the second key gets the running job, as a replay');
   release();
-  assert.equal((await jobEnd(s, a.json.job.id)).state, 'done');
+  assert.equal((await jobEnded(s.client, a.json.job.id)).state, 'done');
   const later = await sendKeyed(s, 'wiki.import', payload, 'join-b');
   assert.deepEqual([later.json.job.id, later.json.replayed], [a.json.job.id, true], 'and after it ended, never a new job');
 });
@@ -521,7 +505,7 @@ test('One-Key-One-Op: a key a short op used cannot start a long op, nor the othe
   assert.deepEqual([long.status, long.json.code], [422, 'key_reused']);
   const started2 = await sendKeyed(s, 'wiki.import', apply, 'shared-2');
   assert.equal(started2.status, 202, 'the baseline: the long op started under the key');
-  await jobEnd(s, started2.json.job.id);
+  await jobEnded(s.client, started2.json.job.id);
   const short = await sendKeyed(s, 'wiki.import', preview, 'shared-2');
   assert.deepEqual([short.status, short.json.code], [422, 'key_reused']);
 });
@@ -537,7 +521,7 @@ test('Long-Op-Key-Runs-Again-When-It-Can-Pass: an import a stopped merge refuses
   lift();
   const again = await sendKeyed(s, 'wiki.import', payload, 'merge-stopped');
   assert.deepEqual([again.status, again.json.replayed], [202, undefined], JSON.stringify(again.json));
-  assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
+  assert.equal((await jobEnded(s.client, again.json.job.id)).state, 'done');
 });
 
 // Rule Import-Survives-A-Stopped-Merge: an import that meets a merge stopped part way through
@@ -564,14 +548,14 @@ test('Import-Survives-A-Stopped-Merge: a merge stopped before either of the impo
     };
     const payload = { list: { name: 'part-1.txt', text: LIST }, from: 'old-vault', apply: true };
     const first = await sendKeyed(s, 'wiki.import', payload, 'merge-midway');
-    const refused = await jobEnd(s, first.json.job.id);
+    const refused = await jobEnded(s.client, first.json.job.id);
     assert.ok(lift, 'the baseline: the merge stopped inside the import');
     assert.deepEqual([refused.state, refused.error.code, refused.error.status], ['failed', 'rebase_in_progress', 503], `commit ${at}: ${JSON.stringify(refused.error)}`);
     assert.equal(git(s.h.repo, 'diff', '--cached', '--name-only'), '', 'nothing was staged into the merge');
     (lift as () => void)();
     const again = await sendKeyed(s, 'wiki.import', payload, 'merge-midway');
     assert.notEqual(again.json.job.id, first.json.job.id, 'the key runs the import again');
-    assert.equal((await jobEnd(s, again.json.job.id)).state, 'done');
+    assert.equal((await jobEnded(s.client, again.json.job.id)).state, 'done');
     assert.equal((await s.op('ripple.run', {})).status, 200);
     assert.deepEqual(footprint(s.lib, s.oldVault), want, `stopped at commit ${at}`);
   }

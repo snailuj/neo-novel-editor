@@ -47,7 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [quick and unit, end-to-end]
+        # the unit tests outran the 30 minutes, so they are halved too
+        tests: [quick and unit 1 of 2, unit 2 of 2, end-to-end]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -64,11 +65,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Quick tests
-        if: ${{ matrix.tests == 'quick and unit' }}
+        if: ${{ matrix.tests == 'quick and unit 1 of 2' }}
         run: npm test
+      # npm run test:unit, one half of its files in each part
       - name: Unit tests
-        if: ${{ !cancelled() && matrix.tests == 'quick and unit' }}
-        run: npm run gen && npm run test:unit
+        if: ${{ !cancelled() && matrix.tests != 'end-to-end' }}
+        run: npm run gen && node --test --test-shard=${{ startsWith(matrix.tests, 'unit') && '2/2' || '1/2' }} "tests/unit/**/*.test.ts"
       - name: End-to-end tests
         if: ${{ matrix.tests == 'end-to-end' }}
         run: npm run test:e2e

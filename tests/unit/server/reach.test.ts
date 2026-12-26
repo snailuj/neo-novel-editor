@@ -353,6 +353,15 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
     const started = await call('POST', '/v1/ops/ripple.run', { json: {} });
     assert.equal((await call('GET', `/v1/ops/jobs/${started.json.job.id}`)).status, 200);
   },
+  // The page's own errors, written in the server's log: a path in one is words, and names no file.
+  async '/v1/log'({ call, aims, lines }) {
+    for (const message of [...aims, 'the page broke']) {
+      const { status, json } = await call('POST', '/v1/log', { json: { message } });
+      assert.deepEqual([status, json], [200, {}]);
+      assert.equal(lines.findLast((l) => l.msg === 'page.error')?.message, message, 'the twin: it was taken');
+    }
+    assert.equal((await call('POST', '/v1/log', { json: { path: aims[0] } })).status, 400);
+  },
   async '/v1/hoard/'({ call }) {
     assert.equal((await call('GET', '/v1/hoard/no-such')).status, 404);
   },
@@ -396,6 +405,7 @@ const TAKES: Record<string, [url: string, ...methods: string[]]> = {
   '/v1/files/': [filePath('lore/Tide.html'), 'GET', 'PUT', 'DELETE'],
   '/v1/ops/': ['/v1/ops/ping', 'POST'],
   '/v1/ops/jobs/': ['/v1/ops/jobs/none', 'GET'],
+  '/v1/log': ['/v1/log', 'POST'],
   '/v1/hoard/': ['/v1/hoard/no-such'],
   '/projects': ['/v1/hoard/projects', 'GET'],
   '/projects/': ['/v1/hoard/projects/Plan', 'GET'],
@@ -479,7 +489,8 @@ test('every route of the server, every hoard tool route and every payload field 
     ...[...code(source('http.ts')).matchAll(/\\?\/v1(\\?\/[\w-]*)*/g)].map((m) => m[0].replaceAll('\\', '')),
     ...[...code(HOARD).matchAll(/(["'`])(\/[a-z][^"'`]*|jobs\/)\1/g)].map((m) => m[2]!),
   ];
-  assert.deepEqual([...new Set(literals)].filter((l) => l !== '/v1/hoard').sort(), Object.keys(ROUTES).sort());
+  // these three only tell which of the server's parts a path is for
+  assert.deepEqual([...new Set(literals)].filter((l) => !['/v1', '/v1/', '/v1/hoard'].includes(l)).sort(), Object.keys(ROUTES).sort());
   assert.deepEqual(Object.keys(TAKES), Object.keys(ROUTES));
   for (const [channel, { aim }] of Object.entries(CHANNELS)) {
     const schema = new URL(`../../../schemas/ipc/hoard-${channel === 'wiki.import' ? 'wiki-import-list' : channel.replace('.', '-')}-v1.json`, import.meta.url);
@@ -580,24 +591,25 @@ describe('Requests-Reach-Served-Files-Alone', { concurrency: 3 }, () => {
           assert.equal((await w.call('GET', filePath('lore/Tide.html'))).status, 200);
         });
 
-        test('a pull that unserved files stop, by a change or a conflict, is told in /v1/state with their number and no name', async () => {
-          const stopped = async (text: string) => {
-            writeFileSync(path.join(w.repo, 'wiki', `${HID}.html`), text);
-            w.takeStock();
+        test('a pull that an unserved file stops, and a clash in one, are told in /v1/state with their number and no name', async () => {
+          const file = path.join('wiki', `${HID}.html`);
+          const synced = async () => {
             await w.library.sync.runOnce();
+            w.takeStock(); // the sync's own work: a settled clash leaves a copy
             return (await w.call('GET', '/v1/state')).json.history.sync as { state: string; message: string };
           };
-          const changed = await stopped('changed by hand');
-          assert.equal(changed.state, 'error');
-          assert.match(changed.message, /1 file the server does not serve/);
-          git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
           git(w.other, 'pull', '-q', '--rebase', 'origin', 'main');
-          writeFileSync(path.join(w.other, 'wiki', `${HID}.html`), 'changed in another clone');
+          writeFileSync(path.join(w.other, file), 'changed in another clone');
           git(w.other, 'commit', '-q', '-a', '-m', 'theirs');
           git(w.other, 'push', '-q', 'origin', 'HEAD:main');
-          const conflict = await stopped('changed by hand');
-          assert.equal(conflict.state, 'conflict');
-          assert.match(conflict.message, /both changed 1 file the server does not serve/);
+          writeFileSync(path.join(w.repo, file), 'changed by hand');
+          const changed = await synced();
+          assert.equal(changed.state, 'error');
+          assert.match(changed.message, /: 1 file the server does not serve/);
+          git(w.repo, 'commit', '-q', '-a', '-m', 'by hand');
+          const clash = await synced();
+          assert.equal(clash.state, 'ok', clash.message);
+          assert.match(clash.message, /1 file the server does not serve clashed/);
         });
       });
     }
