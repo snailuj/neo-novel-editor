@@ -73,6 +73,49 @@ async function escReachesTheBook(page) {
   expect(await page.evaluate(() => document.querySelector('#editor-view').hidden)).toBe(false);
 }
 
+test('after a click on Done, Space does not open the editor again and Back keeps the keyboard', async () => {
+  await beside(async ({ page }) => {
+    const edit = page.getByRole('button', { name: 'Edit this note' });
+    const editor = page.locator('.hoard-note-editor .cm-content');
+    await press(page, edit);
+    await expect(editor).toBeFocused();
+    await press(page, page.getByRole('button', { name: 'Done' }));
+    await expect(edit).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(300);
+    await expect(editor).toHaveCount(0);
+    expect(await keyboardIn(page)).toBe(true);
+    // from the keyboard the button has it, and is drawn over by a page with none
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await page.getByRole('button', { name: 'Done' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(editor).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator(PAGE)).toHaveText('Another page.');
+    await expect.poll(() => keyboardIn(page)).toBe(true);
+    await escReachesTheBook(page);
+  }, { opens: [OTHER, NOTE] });
+});
+
+test('a button reached with Tab and then clicked is not pressed again by Space', async () => {
+  await beside(async ({ page }) => {
+    await comment(page, 'keeper', 'Which keeper?');
+    await page.locator('.hoard-wiki-back').focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.hoard-wiki-back')).toBeFocused();
+    await press(page, page.locator('.hoard-wiki-back'));
+    await expect(page.locator(PAGE)).toHaveText('Another page.');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(300);
+    await expect(page.locator(PAGE)).toHaveText('Another page.');
+  }, { opens: [NOTE, OTHER, VELL] });
+});
+
 // ---- suggestions typed in a note -------------------------------------------------------------
 
 const typedCards = (page) => page.locator('.hoard-typed-card');

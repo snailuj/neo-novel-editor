@@ -417,9 +417,12 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   async function done() {
     await flush();
     if (!session || session.conflict !== null || session.editor.getDoc() !== session.base) return;
+    // closing drops the keyboard from the editor, and it goes to the button from there; a
+    // click has left it on the column, where Space does not open the editor again
+    const fromEditor = box.contains(document.activeElement);
     close();
+    if (fromEditor) toggle.focus();
     await pane.reload();
-    toggle.focus();
   }
 
   async function choose(useMine: boolean) {
