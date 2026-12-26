@@ -447,7 +447,7 @@ test('in a table the librarian fills in, a value is typed over and a page name i
 test('a list in a cell keeps its bullets and numbers inside that cell, and says how to change it', async () => {
   await withNote(LIST, async ({ page }) => {
     await cell(page, 0, 1).click();
-    await expect(page.locator('.hne-table-say')).toHaveText('This cell holds a list or paragraphs. Change it with Edit HTML.');
+    await expect(page.locator('.hne-table-say')).toHaveText('This cell holds a list or paragraphs. Edit HTML is behind the dots.');
     // a marker is drawn before its item, in about one letter's height of room
     const rooms = await page.locator(`${EDITOR} .hne-table li`).evaluateAll((items) => items.map((li) =>
       (li.getBoundingClientRect().left - li.closest('td').getBoundingClientRect().left) / parseFloat(getComputedStyle(li).fontSize)));
@@ -820,7 +820,7 @@ for (const width of [320, 360, 390, 440, 560]) {
       await cell(page, 0, 0).click();
       const room = await rests(page, oneButton);
       await cell(page, 0, 1).click();
-      await expect(strip(page).locator('.hne-table-say')).toHaveText('This cell holds a list or paragraphs. Change it with Edit HTML.');
+      await expect(strip(page).locator('.hne-table-say')).toHaveText('This cell holds a list or paragraphs. Edit HTML is behind the dots.');
       expect(await rests(page, oneButton)).toBe(room);
     });
     // the most it has to say, and less
@@ -833,6 +833,19 @@ for (const width of [320, 360, 390, 440, 560]) {
         rooms.push(await rests(page, oneButton, 2));
       }
       expect(rooms[0]).toBe(rooms[1]);
+      // what bold does to the whole table is not among the words that are cut
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('Control+b');
+      const warning = 'the librarian leaves this whole table alone.';
+      await expect(page.locator('.hne-table-say')).toContainText(warning);
+      rooms.push(await rests(page, oneButton, 2));
+      expect(rooms[2]).toBe(rooms[0]);
+      expect(await page.locator('.hne-table-say').evaluate((line, words) => {
+        const range = document.createRange();
+        range.setStart(line.firstChild, 0);
+        range.setEnd(line.firstChild, line.textContent.indexOf(words) + words.length);
+        return line.getBoundingClientRect().bottom - range.getBoundingClientRect().bottom;
+      }, warning)).toBeGreaterThan(-1);
     });
   });
 }

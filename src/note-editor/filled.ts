@@ -14,10 +14,10 @@ export type Lock = "name" | "heading" | "blocks";
 export const LOCKED: Record<Lock, string> = {
   name: "This name comes from another note. Rename that note to change it.",
   heading: "The librarian writes these headings, so they are locked.",
-  blocks: "This cell holds a list or paragraphs. Change it with Edit HTML.",
+  blocks: "This cell holds a list or paragraphs. Edit HTML is behind the dots.",
 };
 export const EMPTY = "Left empty, this cell changes nothing in the other note.";
-export const MARKED = "The other note keeps plain words. With bold or italic here, the librarian leaves this whole table alone.";
+export const MARKED = "With bold or italic here, the librarian leaves this whole table alone. The other note keeps plain words.";
 
 /** Why some of the buttons for rows and columns are off. */
 export const BARRED: Record<Bar | "filled", string> = {
