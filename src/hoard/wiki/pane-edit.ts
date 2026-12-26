@@ -10,7 +10,8 @@
 // blocks by their data-block ids (wiki/edit.ts patchBlocks), so a block the writer did not
 // touch keeps its bytes. On the librarian's pages a keystroke opens the pane's suggest
 // composer instead, as it does in the book, until the writer chooses Edit directly, which
-// lasts for that page until the open book closes.
+// lasts for that page until the open book closes; with no book open (the Notes screen), until
+// the writer leaves the page or closes NEO.
 //
 // Block ids are what citations ([[Page#^id]]) point at. A split leaves the id with the
 // words the browser keeps, and the new block gets a fresh six-hex id never used on the page
@@ -151,6 +152,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
   const { body } = pane;
   // the librarian's pages the writer chose to edit directly, until the open book closes
   const direct = new Set<string>();
+  // the one of them chosen with no book open, which lasts only while the writer stays on it
+  let staying: { id: string; left: boolean } | null = null;
   // what each line was when last saved or shown: its block's key and opening tag in the
   // stored page, and what the pane writes of it. A line the pane made has no entry until it
   // is saved. Keys are the stored page's, so a native undo that brings back a line removed
@@ -232,6 +235,11 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     timer = null;
     fresh = false;
     const page = o.page();
+    // here, and not as they go: what was typed there has been saved by the time a page is drawn
+    if (staying && (staying.left || staying.id !== page?.id)) {
+      direct.delete(staying.id);
+      staying = null;
+    }
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
     unfinished = null;
@@ -545,13 +553,17 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
   directButton.addEventListener('click', () => {
     const page = o.page();
     if (!page) return;
-    if (direct.has(page.id)) direct.delete(page.id);
-    else direct.add(page.id);
+    const on = !direct.has(page.id);
+    if (on) direct.add(page.id);
+    else direct.delete(page.id);
+    staying = on && !neo.book() ? { id: page.id, left: false } : null;
     refresh();
-    o.tell(direct.has(page.id) ? 'Editing this page directly until the book closes.' : 'Suggesting on this page again.');
+    const until = staying ? 'you leave it or close NEO' : 'the book closes';
+    o.tell(on ? `Editing this page directly until ${until}.` : 'Suggesting on this page again.');
   });
 
   neo.on('book-open', () => { refresh(); });
+  neo.on('notes-close', () => { if (staying) staying.left = true; });
   neo.on('book-close', () => {
     direct.clear();
     const done = timer ? flush() : saving;
@@ -562,6 +574,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
   /** The page renamed or moved: what the pane keeps by its id follows it. */
   function renamed(from: string, to: string) {
     if (direct.delete(from)) direct.add(to);
+    if (staying?.id === from) staying.id = to;
     const ids = used.get(from);
     if (ids) { used.delete(from); used.set(to, ids); }
   }

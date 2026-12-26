@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
-import { ADA, EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
+import { ADA, EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
 
 // Rule: whatever takes the writer off a note on the Notes screen, however soon after the last key,
 // every letter typed is in that note's file, once, and in no other. If the file cannot be written,
@@ -242,3 +242,50 @@ const editEnd = async (page) => {
   await page.locator(`${EDITOR} .cm-line`, { hasText: 'floods twice a day' }).last().click();
   await page.keyboard.press('End');
 };
+
+// Rule: with no book open, Edit directly on a librarian's page lasts until the writer leaves that
+// page (or closes NEO), and the words say so. What was typed just before leaving is still theirs.
+const LIBRARIANS = { '.neo/pages/wiki/Ada Vell.html.json': JSON.stringify({
+  version: 1, source: { path: '/synthetic/ada.md', name: 'Ada Vell', sha256: 'a'.repeat(64) }, frontmatter: { type: 'lore' }, imported: '2026-10-16T09:00:00.000Z',
+}) };
+const LEAVING = {
+  'another note': async (page) => {
+    await unfold(page, 'Lore');
+    await row(page, 'The old wall').click();
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The old wall');
+    await row(page, 'Ada Vell').click();
+  },
+  Books: async (page) => {
+    await placeButton(page, 'books').click();
+    await expect.poll(() => showing(page)).toBe('books');
+    await placeButton(page, 'notes').click();
+  },
+};
+
+for (const [way, leave] of Object.entries(LEAVING)) {
+  test(`with no book open, Edit directly ends as the writer goes to ${way}, and what they had typed is saved`, async () => {
+    const vault = await launchVault({ notes: { ...VAULT, ...LIBRARIANS } });
+    try {
+      const { page, library } = vault;
+      await openNote(page, 'Ada Vell', 'Wiki');
+      const direct = page.locator(`${PAGE} .hoard-pane-direct`);
+      await expect(direct).toHaveText('Edit directly');
+      await direct.click();
+      await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-status`)).toHaveText('Editing this page directly until you leave it or close NEO.');
+      await page.locator(`${PAGE} .hoard-wiki-page > p`).click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(TYPED);
+      await leave(page);
+      await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Ada Vell');
+      await expect.poll(() => onDisk(library, ADA)).toBe(VAULT[ADA].replace('lamp.', `lamp.${TYPED}`));
+      await expect(direct).toHaveText('Edit directly');
+      // and the page takes suggestions again
+      await page.locator(`${PAGE} .hoard-wiki-page > p`).click();
+      await page.keyboard.press('End');
+      await page.keyboard.type('s');
+      await expect(page.locator('#hoard-pane-suggest-text')).toHaveValue('s');
+    } finally {
+      await vault.fixture.close();
+    }
+  });
+}
