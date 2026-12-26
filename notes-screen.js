@@ -229,6 +229,8 @@
     // the two sides a plugin fills
     list, page,
     isOpen,
+    // Whether the screen shows, a plugin having filled it yet or not
+    showing: () => !view.hidden,
     // The shelves are read, and hold this many books
     start(count) { books = count; start(); },
     setFilled,

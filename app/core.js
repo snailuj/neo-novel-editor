@@ -349,7 +349,7 @@ const $ = (sel) => document.querySelector(sel);
 const inPageColumn = (node) => !!(window.NeoSplit && NeoSplit.contains && NeoSplit.contains(node));
 // The vault's notes show, with no book open (notes-screen.js): what acts on a book, or on the shelf,
 // asks this first and does nothing. Pocket has no such screen.
-const notesShowing = () => !!$('#notes-view') && !$('#notes-view').hidden;
+const notesShowing = () => !!window.NeoNotes && NeoNotes.showing();
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 // The counters change as the writer types. Swapping their text node (what

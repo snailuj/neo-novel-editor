@@ -99,7 +99,7 @@ document.addEventListener('mouseup', () => {
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
   else if (el.matches('#split-column button')) pageColumn.element.focus({ preventScroll: true });
   // on the Notes screen the same, so the note's own keys go on working; a row of the list keeps it
-  else if (el.matches('#notes-page button')) $('#notes-page').focus({ preventScroll: true });
+  else if (el.matches('#notes-page button')) NeoNotes.page.focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row
