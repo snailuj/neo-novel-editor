@@ -63,9 +63,14 @@ const spot = (page, word, show = false) => page.evaluate(({ word, show }) => {
   throw new Error(`no word ${word} in the note`);
 }, { word, show });
 
-/** A word brought on screen, where the pointer can be put on it. */
+/** A word brought on screen, where the pointer can be put on it once it has come to rest. */
 async function aim(page, word) {
-  const at = await spot(page, word, true);
+  let at;
+  await expect(async () => {
+    at = await spot(page, word, true);
+    await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    expect(await spot(page, word)).toEqual(at);
+  }).toPass();
   expect(at.y > 0 && at.y < await page.evaluate(() => innerHeight), `${word} is in the window`).toBe(true);
   return at;
 }
