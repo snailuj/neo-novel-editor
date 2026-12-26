@@ -3,8 +3,12 @@
 // Git stops at both and leaves a mix of the two sides, so what each side has is read from its own
 // commit here. A file keeps one name: the server's, as in any clash, unless the remote moved the
 // page to where the server serves nothing. Then the file is as it was moved, and words that a device
-// put in the page meanwhile stay on the devices as a copy. Otherwise changes that git can join are
-// joined, and where it cannot, the remote's version is copied.
+// put in the page meanwhile stay on the devices as a copy.
+//
+// Git takes two files for one renamed when half their bytes are alike, so what it calls a file that
+// both renamed may be two: a page that one side renamed, and a new one that the other side made from
+// the same form after deleting it. The two are put together only where the result has every line of
+// both. Otherwise the server's version stays, whole, and the remote's is copied.
 import { GitError } from './history/runner.ts';
 import { Unsettled, type Blob, type Clash, type Merge, type Placed } from './settle.ts';
 
@@ -53,18 +57,25 @@ export function withoutRenames(clashes: Clash[], { pairs, taken }: Renames, here
   ];
 }
 
-/** Both sides' changes to one file in one blob, or null where they clash. `sides` are the server's, the first and the remote's. */
-async function joined(run: RenameOptions['run'], sides: [Blob, Blob, Blob], options: string[] = []): Promise<Blob | null> {
-  const [mine, base, other] = sides;
-  if (mine.oid === other.oid || other.oid === base.oid) return mine;
-  if (mine.oid === base.oid) return { ...other, mode: mine.mode };
+/** Whether `now` has every line of `was`, in order. */
+async function holds(run: RenameOptions['run'], now: Blob, was: Blob): Promise<boolean> {
+  if (now.oid === was.oid) return true;
+  // The counts of lines added and taken away; for binary files, dashes.
+  return /^\d+\t0\t/.test(await run(['diff', '--numstat', '--no-ext-diff', '--no-textconv', was.oid, now.oid]));
+}
+
+/** Both sides' changes to one file in one blob, or null where that has not every line of both. */
+async function joined(run: RenameOptions['run'], mine: Blob, base: Blob, other: Blob): Promise<Blob | null> {
+  if (await holds(run, mine, other)) return mine;
+  let both: Blob;
   try {
-    return { mode: mine.mode, oid: (await run(['merge-file', '--object-id', ...options, mine.oid, base.oid, other.oid])).trim() };
+    both = { mode: mine.mode, oid: (await run(['merge-file', '--object-id', mine.oid, base.oid, other.oid])).trim() };
   } catch (err) {
     // The exit code is the number of clashes, or 255 for files it cannot join, such as binary ones.
     if (err instanceof GitError && err.kind === 'exit') return null;
     throw err;
   }
+  return await holds(run, both, mine) && await holds(run, both, other) ? both : null;
 }
 
 export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[], { run, served, here, there, copyOf, movedOf }: RenameOptions): Promise<SettledRenames> {
@@ -88,14 +99,12 @@ export async function settleRenames({ pairs, taken }: Renames, clashes: Clash[],
       leave(pair.here);
       // Another file that the server has at that place stays, and the page is set aside like any that clashes with one.
       if (!here.has(pair.there)) out.files.push({ ...other, at: pair.there });
-      if (mine.oid !== base.oid) copy(pair.there, mine, out.moved, movedOf(pair.here));
+      if (!await holds(run, other, mine)) copy(pair.there, mine, out.moved, movedOf(pair.here));
       return;
     }
-    const both = await joined(run, [mine, base, other]);
-    // Lines of both may not parse as JSON.
-    const lines = both ?? (/\.json$/i.test(pair.here) ? null : await joined(run, [mine, base, other], ['--ours']));
+    const both = await joined(run, mine, base, other);
     leave(pair.there);
-    out.files.push({ ...(lines ?? mine), at: pair.here });
+    out.files.push({ ...(both ?? mine), at: pair.here });
     if (!both) copy(served(pair.here) ? pair.here : pair.there, other, out.copies, copyOf(pair.there));
   };
   for (const pair of pairs) await settlePair(pair);

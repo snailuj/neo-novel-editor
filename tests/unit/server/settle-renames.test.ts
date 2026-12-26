@@ -10,7 +10,11 @@ import { write } from './vault.ts';
 const HERE = 'lore/here.html', THERE = 'lore/there.html', OUT = '_deprecated/a.html';
 const early = (who: string) => LINES.replace('one', `one ${who}`);
 const late = (who: string) => LINES.replace('eight', `eight ${who}`);
-const both = LINES.replace('one', 'one phone').replace('eight', 'eight laptop');
+const above = (words: string, who: string) => words.replace('one', `${who}\none`);
+const below8 = (words: string, who: string) => words.replace('eight\n', `eight\n${who}\n`);
+/** Two pages made from one form are alike enough for git to take the second for the first, renamed. */
+const sheet = (words: string) => ['<!doctype html>', '<meta charset="utf-8">', '<meta name="type" content="lore">', '<meta name="setting" content="made-up/harbour">', ...['Looks', 'Voice', 'Wants', 'Fears'].flatMap((part) => [`<h2>${part}</h2>`, `<p>${words}</p>`]), ''].join('\n');
+const OLD = sheet('old'), FRESH = sheet('new');
 /** The last line but two is far enough from the comment that git would join a change there. */
 const json = (text: string, last = 'old') => JSON.stringify({ comments: [{ id: 'c1', text }], pad: [...Array.from({ length: 40 }, (_, i) => `pad ${i}`), last] }, null, 1);
 const MARKS = '.neo/marks/lore/a.json', MARKS_HERE = '.neo/marks/lore/here.json', MARKS_THERE = '.neo/marks/lore/there.json';
@@ -19,6 +23,7 @@ const save = (l: Lib, rel: string, words: string) => {
   const version = l.tree.version(rel);
   return l.tree.put(rel, Buffer.from(words), { ...(version === null ? NEW : { ifMatch: version }), device: 'phone' });
 };
+const remove = (l: Lib, rel: string) => l.tree.remove(rel, l.tree.version(rel)!, 'phone');
 const rename = (l: Lib, from: string, to: string) => l.tree.move(from, to, l.tree.version(from)!, 'phone');
 
 interface Case {
@@ -37,7 +42,40 @@ const CASES: Record<string, Case> = {
   'to another name each': { device: (l) => rename(l, 'lore/a.html', HERE), laptop: { 'lore/a.html': null, [THERE]: LINES }, left: { [HERE]: LINES }, says: KEPT },
   'to another name each, with changes apart': {
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, early('phone')); },
-    laptop: { 'lore/a.html': null, [THERE]: late('laptop') }, left: { [HERE]: both }, says: KEPT,
+    laptop: { 'lore/a.html': null, [THERE]: late('laptop') },
+    left: { [HERE]: early('phone'), 'Conflicts/lore/there (from GitHub x).html': late('laptop') }, says: KEPT,
+  },
+  'to another name each, with lines added apart': {
+    device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, above(LINES, 'phone')); },
+    laptop: { 'lore/a.html': null, [THERE]: below8(LINES, 'laptop') }, left: { [HERE]: below8(above(LINES, 'phone'), 'laptop') }, says: KEPT,
+  },
+  'there, and taken for a new one that the device made from the same form after deleting it': {
+    seed: { 'lore/a.html': OLD },
+    device: async (l) => { await remove(l, 'lore/a.html'); await save(l, HERE, FRESH); },
+    laptop: { 'lore/a.html': null, [THERE]: OLD },
+    left: { [HERE]: FRESH, 'Conflicts/lore/there (from GitHub x).html': OLD }, says: KEPT,
+  },
+  'there with a line added, and taken for a new one that the device made from the same form after deleting it': {
+    seed: { 'lore/a.html': OLD },
+    device: async (l) => { await remove(l, 'lore/a.html'); await save(l, HERE, FRESH); },
+    laptop: { 'lore/a.html': null, [THERE]: `${OLD}laptop\n` },
+    left: { [HERE]: FRESH, 'Conflicts/lore/there (from GitHub x).html': `${OLD}laptop\n` }, says: KEPT,
+  },
+  'here, and taken for a new one made there from the same form after deleting it': {
+    seed: { 'lore/a.html': OLD },
+    device: (l) => rename(l, 'lore/a.html', HERE), laptop: { 'lore/a.html': null, [THERE]: FRESH },
+    left: { [HERE]: OLD, 'Conflicts/lore/there (from GitHub x).html': FRESH }, says: KEPT,
+  },
+  'here with a line added, and taken for a new one made there from the same form after deleting it': {
+    seed: { 'lore/a.html': OLD },
+    device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, `${OLD}phone\n`); },
+    laptop: { 'lore/a.html': null, [THERE]: FRESH },
+    left: { [HERE]: `${OLD}phone\n`, 'Conflicts/lore/there (from GitHub x).html': FRESH }, says: KEPT,
+  },
+  'here, and taken for a new one made there from the same form, off the list, after deleting it': {
+    seed: { 'lore/a.html': OLD },
+    device: (l) => rename(l, 'lore/a.html', HERE), laptop: { 'lore/a.html': null, [OUT]: FRESH },
+    left: { [OUT]: FRESH, 'Conflicts/lore/here (moved on GitHub x).html': OLD }, says: MOVED,
   },
   'to another name each, with the same line changed': {
     device: async (l) => { await rename(l, 'lore/a.html', HERE); await save(l, HERE, by('phone')); },
