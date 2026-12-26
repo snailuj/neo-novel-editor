@@ -232,3 +232,32 @@ test('nothing runs off the side at any width NEO opens at, at any Interface size
     }
   });
 });
+
+/** What of these runs out of the window, sideways. */
+const outside = (page, selector, edge) => page.evaluate(([selector, edge]) => [...document.querySelectorAll(selector)]
+  .filter((el) => el.checkVisibility())
+  .filter((el) => { const r = el.getBoundingClientRect(); return r.left < -0.5 || r.right > edge + 0.5; })
+  .map((el) => `${el.id || el.dataset.tab || el.tagName} ends at ${Math.round(el.getBoundingClientRect().right)}`), [selector, edge]);
+
+test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s bar stay inside the window', async () => {
+  await onVault(async (vault) => {
+    const { page } = vault;
+    await size(vault, 700, 800);
+    await expect(page.locator('html.ui-zoomed')).toHaveCount(1);
+    await placeButton(page, 'books').click();
+    await expect.poll(() => showing(page)).toBe('books');
+    const HEADER = '#shelf-header :is(h1, #places button, #author-chip, #import-btn, #add-shelf-btn)';
+    await expect(page.locator(HEADER)).toHaveCount(6);
+    expect(await outside(page, HEADER, 700)).toEqual([]);
+    const over = await page.evaluate((selector) => {
+      const parts = [...document.querySelectorAll(selector)].map((el) => [el.id || el.textContent, el.getBoundingClientRect()]);
+      return parts.flatMap(([a, p], i) => parts.slice(i + 1)
+        .filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => `${a} over ${b}`));
+    }, HEADER);
+    expect(over).toEqual([]);
+    await seedBook(page);
+    await expect.poll(() => showing(page)).toBe('book');
+    // the bar's own margin, 14px at 150%, is kept after the word counter
+    expect(await outside(page, '#bottombar > *, #tabs .tab, #counters > *', 700 - 14 * 1.5)).toEqual([]);
+  }, { library: { uiZoom: 1.5 } });
+});
