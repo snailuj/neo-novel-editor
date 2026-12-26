@@ -1,8 +1,11 @@
-import { describe, expect, it } from './kit.ts';
+import { afterEach, describe, expect, it } from './kit.ts';
+import { history, undo } from '@codemirror/commands';
 import { backspace, deleteForward, deleteRange, insertText, softBreak, splitBlock, type Edit } from '../../../src/note-editor/edits.ts';
 import { parseModel, type Model } from '../../../src/note-editor/model.ts';
 import { applyChanges } from '../../../src/note-editor/patch.ts';
+import { reveal } from '../../../src/note-editor/state.ts';
 import { marked, withCursor } from './marked.ts';
+import { inCell, mount, press, select, type as typed } from './mount.ts';
 
 const run = (input: string, op: (model: Model, from: number, to: number) => Edit): string => {
   const { source, from, to } = marked(input);
@@ -182,6 +185,23 @@ describe("Backspace and Delete", () => {
     expect(back('<ul>\n<li><input type="checkbox"> |b</li>\n</ul>')).toBe("<p>|b</p>");
   });
 
+  it("move the last nested item out with what follows its list, losing nothing", () => {
+    const nested = (item: string, tail: string) => `<ul>\n<li>a\n<ul>\n${item}\n</ul>\n${tail}</li>\n<li>z</li>\n</ul>`;
+    const moved = "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul></li>\n<li>|";
+    const rest = "</li>\n<li>z</li>\n</ul>";
+    expect(back(nested("<li>b</li>\n<li>|c</li>", "<p>d</p>\n"))).toBe(`${moved}c\n<p>d</p>\n${rest}`);
+    expect(enter(nested("<li>b</li>\n<li>|</li>", "<p>d</p>\n"))).toBe(`${moved}\n<p>d</p>\n${rest}`);
+    // text of the item's own and text after the list keep a line each
+    expect(back(nested("<li>b</li>\n<li>|c</li>", "d"))).toBe(`${moved}c<br>\nd${rest}`);
+    expect(back(nested("<li>b</li>\n<li>|c<hr></li>", "d"))).toBe(`${moved}c<hr>\nd${rest}`);
+    expect(back(nested("<li>|c</li>", "d"))).toBe(`<ul>\n<li>a\n</li>\n\n<li>|c<br>\nd${rest}`);
+    expect(back(nested("<li>b</li>\n<li>|c<ul><li>x</li></ul></li>", "d"))).toBe(`${moved}c<ul><li>x</li></ul>\nd${rest}`);
+    // tags left implied
+    expect(back("<ol><li>a<ul><li>b</li><li>|c</li></ol>")).toBe("<ol><li>a<ul><li>b</li></ul></li>\n<li>|c</li></ol>");
+    expect(back("<ul><li>a<ul><li>b<li>|c</ul>d</ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c<br>d</li></ul>");
+    expect(back("<ul><li>a<ul><li>b<li>|c</ul></ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c</li></ul>");
+  });
+
   it("remove a rule or table before joining across it", () => {
     expect(back("<p>a</p>\n<hr>\n<p>|b</p>")).toBe("<p>a</p>\n<p>|b</p>");
     expect(forward("<p>a|</p>\n<table></table>\n<p>b</p>")).toBe("<p>a|</p>\n<p>b</p>");
@@ -190,5 +210,237 @@ describe("Backspace and Delete", () => {
   it("remove an empty paragraph rather than the block before it", () => {
     expect(back("<p>a</p>\n<hr>\n<p>|</p>")).toBe("<p>a|</p>\n<hr>");
     expect(forward("<p>|</p>\n<h1>b</h1>")).toBe("<h1>|b</h1>");
+  });
+});
+
+describe("a new line over a selection", () => {
+  afterEach(() => {
+    document.body.textContent = "";
+  });
+
+  type Door = (editor: ReturnType<typeof mount>) => void;
+  const enterKey: Door = (editor) => press(editor, "Enter");
+  const shiftEnter: Door = (editor) => press(editor, "Enter", { shiftKey: true });
+  /** The browser's own editing, which the filter redoes. */
+  const inserted = (text: string): Door => (editor) => {
+    const { from, to } = editor.view.state.selection.main;
+    editor.view.dispatch({ changes: { from, to, insert: text }, userEvent: "input.type" });
+  };
+
+  /** Goes through a live editor with the selection drawn both ways; one undo must put back text and selection. */
+  function over(input: string, door: Door = enterKey): string {
+    const { source, from, to } = marked(input);
+    const results = [[from, to], [to, from]].map(([anchor, head]) => {
+      const editor = mount(source, { extensions: [history()] });
+      select(editor, anchor!, head);
+      door(editor);
+      const out = withCursor(editor.getDoc(), editor.view.state.selection.main.head);
+      undo(editor.view);
+      const back = editor.view.state.selection.main;
+      expect([editor.getDoc(), back.anchor, back.head]).toEqual([source, anchor, head]);
+      editor.destroy();
+      return out;
+    });
+    expect(results[1], "drawn backwards").toBe(results[0]);
+    return results[0]!;
+  }
+
+  const SMALLEST = "<ul>\n<li>a</li>\n</ul>\n<hr>\n|<h2>b</h2>|\n<hr>";
+  const SMALLEST_OUT = "<ul>\n<li>a</li>\n</ul>\n<hr>\n<p>|</p>\n<hr>";
+
+  it("stands where a heading between two rules was, and leaves the list above alone", () => {
+    expect(over(SMALLEST)).toBe(SMALLEST_OUT);
+  });
+
+  it("is the same through the browser's own Enter and through Shift-Enter", () => {
+    expect(over(SMALLEST, inserted("\n"))).toBe(SMALLEST_OUT);
+    expect(over(SMALLEST, shiftEnter)).toBe(SMALLEST_OUT);
+  });
+
+  it("takes a typed letter too, not the text above", () => {
+    expect(over("<ul>\n<li>a</li>\n</ul>\n|<h2>b</h2>|\n<hr>", inserted("x"))).toBe("<ul>\n<li>a</li>\n</ul>\n<p>x|</p>\n<hr>");
+  });
+
+  it("replaces several headings and rules at once", () => {
+    expect(over("<ul>\n<li>a</li>\n</ul>\n<hr>\n|<h2>b</h2>\n<hr>\n<h3>c</h3>\n<hr>\n<h2>d</h2>|\n<hr>\n<p>e</p>")).toBe(
+      "<ul>\n<li>a</li>\n</ul>\n<hr>\n<p>|</p>\n<hr>\n<p>e</p>",
+    );
+  });
+
+  it("works at the start and at the end of the note", () => {
+    expect(over("<body>\n|<h2>b</h2>\n<hr>|\n<p>c</p>\n</body>")).toBe("<body>\n<p>|</p>\n<p>c</p>\n</body>");
+    expect(over("<body>\n<ul>\n<li>a</li>\n</ul>\n<hr>\n|<h2>b</h2>\n<hr>|\n</body>")).toBe(
+      "<body>\n<ul>\n<li>a</li>\n</ul>\n<hr>\n<p>|</p>\n</body>",
+    );
+  });
+
+  it("goes between two tables, and between a list and a rule", () => {
+    expect(over("<p>a</p>\n<table></table>\n|<h2>b</h2>|\n<table></table>")).toBe("<p>a</p>\n<table></table>\n<p>|</p>\n<table></table>");
+    expect(over("<ul>\n<li>a</li>\n</ul>\n|<h2>b</h2>|\n<hr>")).toBe("<ul>\n<li>a</li>\n</ul>\n<p>|</p>\n<hr>");
+  });
+
+  it("stays inside the blockquote the selection was in", () => {
+    expect(over("<blockquote>\n<p>a</p>\n<hr>\n|<h2>b</h2>|\n<hr>\n</blockquote>")).toBe(
+      "<blockquote>\n<p>a</p>\n<hr>\n<p>|</p>\n<hr>\n</blockquote>",
+    );
+  });
+
+  it("goes on from the text left when one end of the selection is in it", () => {
+    expect(over("<hr>\n|<h2>b</h2>\n<p>c|d</p>")).toBe("<hr>\n<p></p>\n<p>|d</p>");
+    expect(over("<p>a|b</p>\n<h2>c</h2>|\n<hr>")).toBe("<p>a</p>\n<p>|</p>\n<hr>");
+  });
+
+  it("has a source line of its own when the selection takes in the line break before or after it", () => {
+    for (const door of [enterKey, inserted("x")]) {
+      const line = door === enterKey ? "<p>|</p>" : "<p>x|</p>";
+      for (const picked of ["|<h2>b</h2>\n|", "\n|<h2>b</h2>|\n", "|\n<h2>b</h2>|\n", "|\n<h2>b</h2>\n|", "|\n|", "|\n  <h2>b</h2>\n\n|"]) {
+        const lead = picked.startsWith("\n") || picked.startsWith("|\n") ? "" : "\n";
+        const out = over(`<p>a</p>\n<hr>${lead}${picked}<hr>\n<p>c</p>`, door).split("\n").map((text) => text.trim()).filter(Boolean);
+        expect(out, picked).toEqual(["<p>a</p>", "<hr>", line, "<hr>", "<p>c</p>"]);
+      }
+      expect(over("<p>a</p>\n|<ul>\n<li>b</li>\n</ul>\n|<p>c</p>", door)).toBe(`<p>a</p>\n${line}\n<p>c</p>`);
+      expect(over("<p>a</p>\n<ul>\n|<li>b</li>\n|</ul>\n<p>c</p>", door)).toBe(`<p>a</p>\n${line}\n<p>c</p>`);
+    }
+    // a file laid out without line breaks gets none
+    expect(over("<hr>|<h2>b</h2>|<hr>")).toBe("<hr><p>|</p><hr>");
+  });
+
+  it("is the block itself where its text, on lines of its own, was all selected", () => {
+    expect(over("<p>|\none two\n|</p>\n<p>c</p>")).toBe("<p>\n|\n</p>\n<p>c</p>");
+    expect(over("<ul>\n<li>|\none\n|</li>\n</ul>", inserted("x"))).toBe("<ul>\n<li>\nx|\n</li>\n</ul>");
+  });
+
+  it("is an item where the list keeps others", () => {
+    expect(over("<ul>\n<li>a</li>\n|<li>b</li>|\n<li>c</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>c</li>\n</ul>");
+  });
+
+  it("is an item when only the first one goes, or only the last and what follows the list", () => {
+    expect(over("<ul>\n|<li>a</li>|\n<li>b</li>\n</ul>")).toBe("<ul>\n<li>|</li>\n<li>b</li>\n</ul>");
+    expect(over("<ul>\n<li>a</li>\n|<li>b</li>\n</ul>\n<h2>c</h2>|\n<hr>")).toBe("<ul>\n<li>a</li>\n<li>|</li></ul>\n<hr>");
+  });
+
+  it("keeps a format picked for the next letter", () => {
+    const wrap = { before: "<strong>", after: "</strong>" };
+    expect(run("<p>a</p>\n|<h2>b</h2>|\n<hr>", (m, from, to) => insertText(m, from, to, "x", wrap))).toBe(
+      "<p>a</p>\n<p><strong>x|</strong></p>\n<hr>",
+    );
+  });
+
+  it("is a paragraph where the whole of a list went, and does not join the lists beside it", () => {
+    expect(over("<p>a</p>\n<ul>\n|<li>b</li>|\n</ul>\n<p>c</p>")).toBe("<p>a</p>\n<p>|</p>\n<p>c</p>");
+    expect(over("<p>a</p>\n<ul>\n|<li>b</li>|\n</ul>\n<p>c</p>", inserted("x"))).toBe("<p>a</p>\n<p>x|</p>\n<p>c</p>");
+    expect(over("<ol>\n<li>a</li>\n</ol>\n<ul>\n|<li>b</li>|\n</ul>\n<ol>\n<li>c</li>\n</ol>")).toBe(
+      "<ol>\n<li>a</li>\n</ol>\n<p>|</p>\n<ol>\n<li>c</li>\n</ol>",
+    );
+  });
+
+  it("leaves the list after the selection a list of its own, which Backspace joins to the one before", () => {
+    const lists = "<ul>\n<li>a|</li>\n</ul>\n<ul>\n<li>b|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>";
+    expect(over(lists)).toBe("<ul>\n<li>a</li>\n<li>|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
+    // a phone's Enter, which comes with no key
+    expect(over(lists, inserted("\n"))).toBe(over(lists));
+    expect(over(lists, inserted("x"))).toBe("<ul>\n<li>ax|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
+    expect(over(lists, (editor) => press(editor, "Backspace"))).toBe("<ul>\n<li>a|</li>\n<li>c</li>\n</ul>");
+  });
+
+  it("leaves Backspace taking only what was selected", () => {
+    expect(over(SMALLEST, (editor) => press(editor, "Backspace"))).toBe("<ul>\n<li>a</li>\n</ul>\n<hr>\n|\n<hr>");
+  });
+
+  /** The browser asks before it puts a letter in; the letter goes in as CodeMirror would put it if nobody takes it. */
+  const asks = (editor: ReturnType<typeof mount>, init: InputEventInit = {}): boolean =>
+    !editor.view.contentDOM.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true, cancelable: true, ...init }));
+
+  const composes = (editor: ReturnType<typeof mount>): boolean =>
+    editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+  it("takes a letter from the browser where an end of the selection is outside the text", () => {
+    const takes: Door = (editor) => { expect(asks(editor)).toBe(true); };
+    expect(over("<hr>\n|<h2>b</h2>|\n<hr>\n<p>c</p>", takes)).toBe("<hr>\n<p>x|</p>\n<hr>\n<p>c</p>");
+    expect(over("<p>a|b</p>|\n<hr>\n<p>c</p>", takes)).toBe("<p>ax|</p>\n<hr>\n<p>c</p>");
+    expect(over("<hr>\n|<p>b|c</p>", takes)).toBe("<hr>\n<p>x|c</p>");
+  });
+
+  it("takes a whole word typed, a letter at a time", () => {
+    /** A letter nobody takes goes in at the caret, as CodeMirror puts it. */
+    const word: Door = (editor) => [..."hello"].forEach((data) => { if (!asks(editor, { data })) typed(editor, data); });
+    const picks: [string, string][] = [
+      ["<ul>\n<li>|one two\n|<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>", "<ul>\n<li>hello|\n<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>"],
+      ["<ul>\n<li>one |two\n<ul>\n<li>in</li>\n</ul>|\n</li>\n</ul>", "<ul>\n<li>one hello|\n</li>\n</ul>"],
+      ["<p>\n|one two\n|</p>\n<p>end</p>", "<p>\nhello|\n</p>\n<p>end</p>"],
+      ["<p>|\none two\n|</p>\n<p>end</p>", "<p>\nhello|\n</p>\n<p>end</p>"],
+      ["<blockquote>quoted |words\n|</blockquote>\n<hr>", "<blockquote>quoted hello|\n</blockquote>\n<hr>"],
+      ["<hr>|\nloose text\n|<hr>\n<p>end</p>", "<hr>\nhello|\n<hr>\n<p>end</p>"],
+      ["|one two\n|", "hello|\n"],
+      ["|<title>T</title>\none two\n|", "<title>T</title>\nhello|\n"],
+      ["<hr>\n|<h2>b</h2>|\n<hr>", "<hr>\n<p>hello|</p>\n<hr>"],
+      ["<hr>\n|<p>hard\n|wrapped</p>", "<hr>\n<p>hello|wrapped</p>"],
+    ];
+    for (const [input, output] of picks) expect(over(input, word), input).toBe(output);
+  });
+
+  it("leaves the browser every other letter, a composed one and a corrected word", () => {
+    const leaves = (input: string, init?: InputEventInit, options = {}): void => {
+      const { source, from, to } = marked(input);
+      const editor = mount(source, options);
+      select(editor, from, to);
+      expect(asks(editor, init), input).toBe(false);
+      expect(editor.getDoc()).toBe(source);
+      editor.destroy();
+    };
+    const RULE = "<hr>\n|<h2>b</h2>|\n<hr>";
+    leaves("<p>a|b|c</p>\n<hr>");
+    leaves("<p>a|b</p>\n<hr>\n<p>c|d</p>");
+    leaves("<p>ab|</p>\n<hr>");
+    leaves(RULE, { inputType: "insertCompositionText", isComposing: true, cancelable: false });
+    leaves(RULE, { isComposing: true });
+    leaves(RULE, { cancelable: false });
+    leaves(RULE, { inputType: "insertReplacementText", data: "word" });
+    leaves(RULE, {}, { readOnly: true });
+    leaves(RULE, {}, { mode: "source" });
+  });
+
+  it("leaves a cell and a block shown as its source to the browser", () => {
+    const before = "<body>\n<table>\n<tr><td>a<!--b--></td></tr>\n</table>\n</body>";
+    const table = mount(before);
+    select(table, before.indexOf("a<!--"));
+    const cell = inCell(table);
+    select(cell, 0, cell.view.state.doc.length);
+    expect(asks(cell as typeof table)).toBe(false);
+    table.destroy();
+
+    const editor = mount("<hr>\n<table></table>\n<hr>");
+    editor.view.dispatch({ effects: reveal.of({ from: 5, to: 20 }), selection: { anchor: 5, head: 12 } });
+    expect(asks(editor)).toBe(false);
+    composes(editor);
+    expect(editor.getDoc()).toBe("<hr>\n<table></table>\n<hr>");
+    editor.destroy();
+  });
+
+  it("is there before the first letter of a composed word, and goes with it in one undo", () => {
+    const word: Door = (editor) => {
+      composes(editor);
+      const { head } = editor.view.state.selection.main;
+      editor.view.dispatch({ changes: { from: head, insert: "é" }, selection: { anchor: head + 1 }, userEvent: "input.type.compose.start" });
+    };
+    expect(over("<ul>\n<li>a</li>\n</ul>\n|<h2>b</h2>\n<hr>|\n<p>c</p>", word)).toBe("<ul>\n<li>a</li>\n</ul>\n<p>é|</p>\n<p>c</p>");
+    expect(over("<p>|\none two\n|</p>\n<p>c</p>", word)).toBe("<p>é|\n\n</p>\n<p>c</p>");
+  });
+
+  it("is not there for a composed word that has an end of the selection in text", () => {
+    for (const input of ["<p>\n|one two\n|</p>\n<p>c</p>", "<p>a|</p>\n<hr>|\n<p>c</p>", "<ul>\n|<li>|a</li>\n</ul>"]) {
+      const { source, from, to } = marked(input);
+      const editor = mount(source);
+      select(editor, from, to);
+      composes(editor);
+      const { main } = editor.view.state.selection;
+      expect([editor.getDoc(), main.from, main.to]).toEqual([source, from, to]);
+      editor.destroy();
+    }
+  });
+
+  it("changes nothing for Enter with nothing selected", () => {
+    expect(over("<ul>\n<li>a|</li>\n</ul>\n<hr>\n<h2>b</h2>\n<hr>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n</ul>\n<hr>\n<h2>b</h2>\n<hr>");
+    expect(over("<ul>\n<li>a</li>|\n<li>b</li>\n</ul>")).toBe("<ul>\n<li>a</li>\n<li>|</li>\n<li>b</li>\n</ul>");
   });
 });

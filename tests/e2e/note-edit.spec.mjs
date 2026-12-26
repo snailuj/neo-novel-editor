@@ -261,3 +261,83 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await expect.poll(() => pageAuthors(library, 'lore/Quay.html')[0], { timeout: 10_000 }).toBe('Ada Author');
   });
 });
+
+// Rule: a key over a selection replaces what the editor has selected, though the browser can
+// show no end of a selection beside a rule and puts its own in the next line. One undo gives
+// back the text and the selection. `[` and `]` are the ends, and `|` is what goes in.
+const RULED = [
+  ['a heading between two rules', '<p>Before.</p>\n<hr>\n[<h2>Middle</h2>]\n<hr>\n<p>After one.</p>', '<p>Before.</p>\n<hr>\n<p>|</p>\n<hr>\n<p>After one.</p>'],
+  ['two headings and the rule between', '<p>Before.</p>\n<hr>\n[<h2>One</h2>\n<hr>\n<h2>Two</h2>]\n<hr>\n<p>After one.</p>', '<p>Before.</p>\n<hr>\n<p>|</p>\n<hr>\n<p>After one.</p>'],
+  ['the end of a paragraph and its tag', '<p>Before[ this.</p>]\n<hr>\n<p>After one.</p>', '<p>Before|</p>\n<hr>\n<p>After one.</p>'],
+  ['a rule and the tag before it', '<p>Before.[</p>\n<hr>]\n<p>After one.</p>', '<p>Before.|</p>\n<p>After one.</p>'],
+  ['a tag alone', '<ul>\n<li>One[</li>]\n</ul>\n<hr>\n<p>After one.</p>', '<ul>\n<li>One|</li>\n</ul>\n<hr>\n<p>After one.</p>'],
+];
+const compose = async (page, ...texts) => {
+  const ime = await page.context().newCDPSession(page);
+  for (const text of texts) await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await ime.send('Input.insertText', { text: texts.at(-1) });
+};
+// Shapes that three clicks or Ctrl+A select with an end outside the text, though no block beside is taken.
+const WHOLE = [
+  ['a list item with a list in it', '<ul>\n<li>[one two\n]<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>', '<ul>\n<li>|\n<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>'],
+  ['a list item and the list in it', '<ul>\n<li>one [two\n<ul>\n<li>in</li>\n</ul>]\n</li>\n</ul>', '<ul>\n<li>one |\n</li>\n</ul>'],
+  ['a paragraph on lines of its own', '<p>\n[one two\n]</p>\n<p>end</p>', '<p>\n|\n</p>\n<p>end</p>'],
+  ['a quote on lines of its own', '<blockquote>\n[one two\n]</blockquote>\n<hr>\n<p>end</p>', '<blockquote>\n|\n</blockquote>\n<hr>\n<p>end</p>'],
+  ['words with no tag, before a rule', '<p>top</p>\n[one two\n]<hr>\n<p>end</p>', '<p>top</p>\n|\n<hr>\n<p>end</p>'],
+];
+
+/** Opens each note, selects what is marked, acts, and undoes that once. */
+async function replaces(shapes, put, act, note = (body) => `<!doctype html>\n<title>Rule</title>\n<body>\n${body}\n</body>\n`) {
+  const names = shapes.map((_, i) => `lore/Rule ${i}.html`);
+  const extra = Object.fromEntries(shapes.map(([, marked], i) => [names[i], note(marked.replace(/[[\]]/g, ''))]));
+  await withNote(async ({ page, library }) => {
+    for (const [i, [what, marked, after]] of shapes.entries()) {
+      const source = extra[names[i]];
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), names[i]);
+      await expect(page.locator('.hoard-wiki-title')).toHaveText(`Rule ${i}`);
+      await edit(page);
+      const range = { anchor: note(marked).indexOf('['), head: note(marked).indexOf(']') - 1 };
+      // no mouse or key makes these ends for certain, so the editor is told them
+      const view = await page.evaluateHandle((at) => document.querySelector(at).cmTile.view, EDITOR);
+      const selected = () => view.evaluate(({ state }) => ({ anchor: state.selection.main.anchor, head: state.selection.main.head }));
+      await view.evaluate((v, selection) => v.dispatch({ selection }), range);
+      await act(page);
+      await expect.poll(() => pageFile(library, names[i]), what).toBe(note(after.replace('|', put)));
+      await page.keyboard.press('Control+z');
+      await expect.poll(() => pageFile(library, names[i]), what).toBe(source);
+      expect(await selected(), what).toEqual(range);
+    }
+  }, { extra });
+}
+
+test('a word typed over a selection with an end outside the text replaces that and nothing else', async () => {
+  await replaces([...RULED, ...WHOLE], 'hello', (page) => page.keyboard.type('hello'));
+});
+
+// The browser puts a composed word in itself. Where an end of the selection is in text, it does so over its own.
+for (const [how, put, texts] of [['a dead key and its letter', 'é', ['´', 'é']], ['a word composed', '潮が', ['し', 'しお', '潮が']]]) {
+  test(`${how} over whole blocks beside a rule replaces those and nothing after them`, async () => {
+    await replaces(RULED.slice(0, 2), put, (page) => compose(page, ...texts));
+  });
+}
+
+test('a word typed over what three clicks or Ctrl+A select replaces that and nothing else', async () => {
+  const head = '<!doctype html>\n<title>Picked</title>\n';
+  const extra = {
+    'lore/Nested.html': `${head}<ul>\n<li>one two\n<ul>\n<li>in</li>\n</ul>\n</li>\n</ul>\n`,
+    'lore/Bare.html': `${head}one two\n`,
+  };
+  await withNote(async ({ page, library }) => {
+    for (const [title, pick] of [['Nested', (line) => line.click({ clickCount: 3 })], ['Bare', () => page.keyboard.press('Control+a')]]) {
+      const name = `lore/${title}.html`;
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), name);
+      await expect(page.locator('.hoard-wiki-title')).toHaveText(title);
+      await edit(page);
+      await pick(page.locator('.hoard-note-editor .cm-line', { hasText: 'one two' }));
+      await page.keyboard.type('hello');
+      await expect.poll(() => pageFile(library, name)).toBe(extra[name].replace('one two', 'hello'));
+      await page.keyboard.press('Control+z');
+      await expect.poll(() => pageFile(library, name)).toBe(extra[name]);
+    }
+  }, { extra });
+});
