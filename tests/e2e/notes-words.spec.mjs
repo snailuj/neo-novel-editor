@@ -612,3 +612,38 @@ test('a comment on another page is sent while one is still being sent, and each 
     await vault.fixture.close();
   }
 });
+
+test('undo and redo in the comment box bring back no words written about another page, nor ones sent or cancelled', async () => {
+  const vault = await launchVault();
+  try {
+    const { page } = vault;
+    const box = page.locator(COMPOSER);
+    const undone = async () => {
+      const seen = new Set();
+      for (const press of ['z', 'z', 'z', 'z', 'y', 'y', 'y', 'y']) {
+        await page.keyboard.press(`Control+${press}`);
+        seen.add(await box.inputValue());
+      }
+      return [...seen];
+    };
+    await openNote(page, 'Ada Vell', 'Wiki');
+    await unfold(page, 'Lore');
+    await commentOn(page, 'Alpha');
+    await row(page, 'The old wall').click();
+    await showsPage(page, 'The old wall');
+    await commentOn(page, 'Bee');
+    expect(await undone()).toEqual(['', 'Bee']);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await commentOn(page, 'Cee');
+    expect(await undone()).toEqual(['', 'Cee']);
+    await page.keyboard.press('Control+Enter');
+    await expect(page.locator(CARDS)).toHaveCount(1);
+    await commentOn(page, 'Dee');
+    expect(await undone()).toEqual(['', 'Dee']);
+    await row(page, 'Ada Vell').click();
+    await showsPage(page, 'Ada Vell');
+    await expect(box).toHaveValue('Alpha');
+  } finally {
+    await vault.fixture.close();
+  }
+});

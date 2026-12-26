@@ -28,6 +28,7 @@ import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts
 import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import type { NotesParts } from '../wiki/notes-parts.ts';
+import { lift } from '../wiki/page-undo.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Place } from '../wiki/places.ts';
@@ -571,6 +572,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     suggester.hidden = true;
     changeText.value = '';
     whyText.value = '';
+    // the engine could bring these words back in whatever is written in the boxes next
+    for (const box of [composer, suggester]) {
+      const at = document.activeElement;
+      if (at instanceof HTMLElement && box.contains(at)) at.blur();
+      lift(box);
+    }
   };
 
   // The selection in the page, as one paragraph's span, or why there is none.
