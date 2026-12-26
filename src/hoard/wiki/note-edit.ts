@@ -179,11 +179,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     aside.setAttribute('aria-label', mode.hidden ? 'Words you typed that were not saved' : 'Words you typed before NEO closed');
     const words = page && beside.get(page.id);
     aside.hidden = !words;
-    if (asideWords.textContent !== (words ?? '')) {
+    const other = asideWords.textContent !== (words ?? '');
+    if (other) {
       asideWords.textContent = words ?? '';
       removing(false);
     }
     text.textContent = session ? `${whose} It saves as you type. Type [[ to link to another note.` : whose;
+    if (other && words) inView();
   }
 
   /** The second step of removing the words beside a note, or back from it. */
@@ -200,6 +202,17 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
       : 'NEO closed as this note was being saved, and the note was changed somewhere else since. This is what you typed last. Some of it may be in the note already. Copy what you need.';
   }
   removing(false);
+
+  /**
+   * The words beside a note scrolled to: its buttons first, where there is not room for all of it.
+   * Not from under a writer who is typing. Done at once, so that a page opened at a place in it
+   * goes there after.
+   */
+  function inView() {
+    if (document.activeElement?.closest('.hoard-note-editor, textarea')) return;
+    aside.scrollIntoView({ block: 'nearest' });
+    (remove.hidden ? removeNow : remove).scrollIntoView({ block: 'nearest' });
+  }
 
   // ---- links --------------------------------------------------------------------------
   const pageAt = (href: string): string | null => {
@@ -442,8 +455,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   toggle.addEventListener('click', () => { if (session) done(); else open(); });
   mine.addEventListener('click', () => { choose(true); });
   theirs.addEventListener('click', () => { choose(false); });
-  remove.addEventListener('click', () => { removing(true); keepThem.focus(); });
-  keepThem.addEventListener('click', () => { removing(false); remove.focus(); });
+  remove.addEventListener('click', () => { removing(true); keepThem.focus(); inView(); });
+  keepThem.addEventListener('click', () => { removing(false); remove.focus(); inView(); });
   removeNow.addEventListener('click', () => {
     const page = o.page();
     if (page) beside.drop(page.id);
