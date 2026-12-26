@@ -5,22 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  busy:
-    runs-on: windows-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: New-Item -ItemType Directory -Force D:\neo-temp | Out-Null; Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, OnAccessProtectionEnabled | Format-List
-      - run: node busy.mjs D:\neo-temp
   repeat:
     strategy:
       fail-fast: false
       matrix:
         head: [f2a56941, 1163be19]
-        part: [a, b]
+        part: [a, b, c]
     name: repeat ${{ matrix.head }} ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 25
@@ -40,6 +30,8 @@ jobs:
         with:
           node-version: 24
       - run: git checkout -q ${{ matrix.head }}; npm ci --ignore-scripts; npm run gen
+        working-directory: app
+      - run: node ../own/slow-nudge.mjs
         working-directory: app
       - run: node ../own/repeat.mjs
         working-directory: app
