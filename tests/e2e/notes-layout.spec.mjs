@@ -1,0 +1,199 @@
+import { test, expect } from '@playwright/test';
+import { rm } from 'node:fs/promises';
+import { seedBook } from '../support/electron-profile.mjs';
+import { EDITOR, LONG, PAGE, VAULT, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+
+// The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
+// pointer and by key, within its limits, and is where it was left when NEO is next opened; each side
+// scrolls by itself, and the note comes back where the writer was in it; the keyboard is always
+// somewhere the writer can see, and every control shows without the pointer on it.
+
+const NOTES = { ...VAULT, 'lore/Coast/Long note.html': LONG };
+for (let i = 1; i <= 40; i++) NOTES[`inbox/Thought ${String(i).padStart(2, '0')}.html`] = `<p>Thought ${i}.</p>`;
+
+async function onVault(run, options = {}) {
+  const vault = await launchVault({ notes: NOTES, ...options });
+  try {
+    await size(vault, 1440, 900);
+    await expect(row(vault.page, 'Lore')).toBeVisible();
+    await run(vault);
+  } finally {
+    await vault.fixture.close();
+  }
+}
+async function size({ app, page }, width, height) {
+  await app.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0].setContentSize(w, h); }, [width, height]);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+}
+const boxOf = (page, selector) => page.locator(selector).evaluate((el) => {
+  const { left, right, width } = el.getBoundingClientRect();
+  return { left, right, width };
+});
+const listWidth = async (page) => (await boxOf(page, '#notes-left')).width;
+async function dragEdge(page, to) {
+  const { x, y, width, height } = await page.locator('#notes-edge').boundingBox();
+  const from = x + width / 2;
+  await page.mouse.move(from, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move((from + to) / 2, y + height / 2, { steps: 4 });
+  await page.mouse.move(to, y + height / 2, { steps: 4 });
+  await page.mouse.up();
+}
+
+test('the edge drags between its limits, takes the keys, and is where it was left next time', async () => {
+  let vault = await launchVault({ notes: NOTES });
+  try {
+    let { page } = vault;
+    await size(vault, 1440, 900);
+    const edge = page.locator('#notes-edge');
+    const value = () => edge.getAttribute('aria-valuenow').then(Number);
+    expect(await listWidth(page)).toBe(344);
+    const middle = await edge.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; });
+    await dragEdge(page, middle + 60);
+    expect(await listWidth(page)).toBe(404);
+    expect(await value()).toBe(404);
+    await dragEdge(page, 1300);
+    expect(await listWidth(page), 'no wider than 480').toBe(480);
+    await dragEdge(page, 20);
+    expect(await listWidth(page), 'no narrower than 300').toBe(300);
+    // the keys, from the edge the Tab key reaches
+    await edge.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Shift+ArrowRight');
+    expect(await listWidth(page)).toBe(380);
+    await page.keyboard.press('Enter');
+    expect(await listWidth(page), 'the usual width').toBe(344);
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    expect(await listWidth(page)).toBe(464);
+    // a window too narrow for that keeps the note its 400, and gives the width back after
+    await size(vault, 800, 700);
+    await expect.poll(() => listWidth(page)).toBe(400);
+    await size(vault, 1440, 900);
+    await expect.poll(() => listWidth(page)).toBe(464);
+    await vault.fixture.close({ remove: false });
+    vault = await launchVault({ profile: vault.profile });
+    ({ page } = vault);
+    await size(vault, 1440, 900);
+    await expect.poll(() => listWidth(page)).toBe(464);
+    await page.locator('#notes-edge').dblclick();
+    expect(await listWidth(page)).toBe(344);
+  } finally {
+    await vault.fixture.close().catch(() => {});
+    await rm(vault.profile, { recursive: true, force: true });
+  }
+});
+
+test('each side scrolls by itself, and the note comes back where the writer was in it', async () => {
+  await onVault(async ({ page }) => {
+    await openNote(page, 'Long note', 'Lore', 'Coast');
+    await unfold(page, 'Inbox');
+    const tops = () => page.evaluate(() => ({
+      list: document.querySelector('#notes-list .hoard-tree-body').scrollTop,
+      note: document.querySelector('#notes-page .hoard-col-scroll').scrollTop,
+      window: document.scrollingElement.scrollTop + document.getElementById('notes-view').scrollTop,
+    }));
+    const [list, note] = [await page.locator('#notes-list .hoard-tree-body').boundingBox(), await page.locator('#notes-page .hoard-col-scroll').boundingBox()];
+    const start = await tops();
+    await page.mouse.move(list.x + 100, list.y + 200);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(async () => (await tops()).list).toBeGreaterThan(start.list);
+    expect((await tops()).note).toBe(start.note);
+    const listAt = (await tops()).list;
+    await page.mouse.move(note.x + 300, note.y + 300);
+    await page.mouse.wheel(0, 900);
+    await expect.poll(async () => (await tops()).note).toBeGreaterThan(500);
+    await page.waitForTimeout(300);
+    const at = await tops();
+    expect(at).toMatchObject({ list: listAt, window: 0 });
+    // to the shelf and back
+    await placeButton(page, 'books').click();
+    await placeButton(page, 'notes').click();
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Long note');
+    await page.waitForTimeout(500);
+    expect(await tops()).toEqual(at);
+    // into a book, where the column shows nothing, and back
+    await seedBook(page, '<p>A line of the book.</p>');
+    await page.locator('#back-to-shelf').click();
+    await placeButton(page, 'notes').click();
+    await expect.poll(async () => (await tops()).note).toBe(at.note);
+  });
+});
+
+test('F6 goes between the list and the note, and Esc in the note goes to its row, closing nothing', async () => {
+  await onVault(async ({ page }) => {
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await expect(row(page, 'Tide tables'), 'a note opened from a row leaves the keyboard there').toBeFocused();
+    const side = () => page.evaluate(() => ['notes-left', 'notes-page'].find((id) => document.getElementById(id).contains(document.activeElement)));
+    await page.keyboard.press('F6');
+    expect(await side()).toBe('notes-page');
+    await page.keyboard.press('F6');
+    await expect(row(page, 'Tide tables')).toBeFocused();
+    await page.keyboard.press('Shift+F6');
+    expect(await side()).toBe('notes-page');
+    await editAt(page, 'floods twice a day');
+    await page.keyboard.press('F6');
+    await expect(row(page, 'Tide tables')).toBeFocused();
+    await page.keyboard.press('F6');
+    await expect(page.locator(EDITOR), 'back at the caret').toBeFocused();
+    // Esc ends the editing, then goes to the row
+    await page.keyboard.press('Escape');
+    await expect(page.locator(EDITOR)).toBeHidden();
+    await expect.poll(side).toBe('notes-page');
+    await page.keyboard.press('Escape');
+    await expect(row(page, 'Tide tables')).toBeFocused();
+    await page.keyboard.press('Escape');
+    expect(await showing(page)).toBe('notes');
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Tide tables');
+  });
+});
+
+test('every control of the screen shows without the pointer on it, has a name, and is 44px to press', async () => {
+  await onVault(async ({ page }) => {
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    // with a comment, whose card has controls of its own
+    await page.locator(`${PAGE} .hoard-wiki-page > p`).first().dblclick({ position: { x: 30, y: 10 } });
+    await page.getByRole('button', { name: 'Comment on selection' }).click();
+    await page.keyboard.type('Ask about the moon');
+    await page.keyboard.press('Control+Enter');
+    await expect(page.locator(`${PAGE} .hoard-mark`)).toHaveCount(1);
+    await page.mouse.move(5, 5);
+    await page.evaluate(() => document.activeElement.blur());
+    const faults = await page.evaluate(() => {
+      const shown = (el) => el.checkVisibility() && el.getBoundingClientRect().width > 0;
+      const clear = (el) => { let o = 1; for (let at = el; at; at = at.parentElement) o *= Number(getComputedStyle(at).opacity); return o; };
+      // a link in the words takes the height of its line, and Back is pale while there is nothing behind
+      const controls = [...document.querySelectorAll('#notes-view :is(button, input, textarea, [role=separator])')]
+        .filter((el) => shown(el) && !el.disabled && !el.closest('.hoard-wiki-page'));
+      if (controls.length < 12) return [`only ${controls.length} controls found`];
+      return controls.flatMap((el) => {
+        const name = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent.trim() || el.title;
+        const { width, height } = el.getBoundingClientRect();
+        const after = getComputedStyle(el, '::after');
+        const reach = after.content !== 'none' && after.position === 'absolute' ? Math.max(height, parseFloat(after.height) || 0) : height;
+        return [!name && 'no name', clear(el) < 0.99 && `opacity ${clear(el)}`, (reach < 44 || width < 24) && `${Math.round(width)}x${Math.round(reach)}`]
+          .filter(Boolean).map((fault) => `${name || el.className}: ${fault}`);
+      });
+    });
+    expect(faults).toEqual([]);
+  });
+});
+
+test('nothing runs off the side at any width NEO opens at, at any Interface size', async () => {
+  await onVault(async (vault) => {
+    const { page } = vault;
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    for (const [width, zoom] of [[1440, 1], [1024, 1], [700, 1], [1440, 2], [1024, 2], [700, 1.5], [1440, 3]]) {
+      await size(vault, width, 800);
+      await page.evaluate((zoom) => { document.documentElement.style.setProperty('--ui-zoom', String(zoom)); }, zoom);
+      await page.waitForTimeout(100);
+      const over = await page.evaluate(() => ['#notes-view', '#notes-list .hoard-tree-body', '#notes-page .hoard-col-scroll', '#notes-top']
+        .filter((q) => { const el = document.querySelector(q); return el.scrollWidth > el.clientWidth + 1; }));
+      expect(over, `${width} at ${zoom}`).toEqual([]);
+      const [left, right] = [await boxOf(page, '#notes-left'), await boxOf(page, '#notes-page')];
+      expect(Math.round(left.left), `${width} at ${zoom}`).toBe(0);
+      expect(Math.round(right.left)).toBe(Math.round(left.right));
+      expect(Math.round(right.right)).toBe(width);
+    }
+  });
+});

@@ -108,3 +108,44 @@ test('a book open keeps the notes in the split column, and each place keeps its 
     await expect(row(page, 'Tide tables')).toHaveAttribute('aria-current', 'page');
   });
 });
+
+test('the first run\'s questions wait until the writer first chooses Books', async () => {
+  await onVault(async ({ page }) => {
+    await expect.poll(() => showing(page)).toBe('notes');
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await expect(page.locator('#firstrun')).toBeHidden();
+    await placeButton(page, 'books').click();
+    await expect(page.locator('#firstrun')).toBeVisible();
+    await expect(page.locator('#firstrun')).toContainText(/name/i);
+  }, { library: null });
+});
+
+// Rule: with no plugin to fill the screen, NEO is as it was: the shelf, no switch, and the first
+// run's questions at once, whatever this device used last.
+const WITHOUT = { 'there is no plugin': false, 'the plugin does not load': 'gone.js' };
+for (const [why, script] of Object.entries(WITHOUT)) {
+  test(`when ${why} NEO opens on the shelf with no switch`, async () => {
+    await onVault(async ({ app, page }) => {
+      await expect.poll(() => showing(page)).toBe('notes');
+      await app.evaluate(({ ipcMain }, script) => {
+        const [real] = ipcMain.listeners('plugins:list');
+        ipcMain.removeAllListeners('plugins:list');
+        ipcMain.on('plugins:list', (e) => {
+          const asked = { sender: e.sender };
+          real(asked);
+          e.returnValue = script ? asked.returnValue.map((plugin) => ({ ...plugin, rendererUrl: plugin.rendererUrl.replace(/[^/]+$/, script) })) : [];
+        });
+      }, script);
+      await page.evaluate(() => { localStorage.setItem('neo.place', 'notes'); });
+      await page.reload();
+      await expect.poll(() => showing(page)).toBe('books');
+      await expect(page.locator('#places')).toBeHidden();
+      await expect(page.locator('#firstrun')).toBeVisible();
+      expect(await page.evaluate(() => typeof window.hoard)).toBe('undefined');
+      // F6 is the shelf's
+      await page.evaluate(() => { document.getElementById('firstrun').hidden = true; });
+      await page.keyboard.press('F6');
+      expect(await page.evaluate(() => document.getElementById('bookshelf-view').contains(document.activeElement))).toBe(true);
+    }, { library: null });
+  });
+}

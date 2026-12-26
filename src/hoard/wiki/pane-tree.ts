@@ -624,10 +624,11 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     refresh,
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */
     markShown(id: string | null) {
+      const moved = id !== shownId; // the same page drawn again leaves the list as the writer has it
       shownId = id;
-      if (id) reveal(id);
+      if (id && moved) reveal(id);
       draw();
-      if (id && shown()) rowButton(id)?.scrollIntoView({ block: 'nearest' });
+      if (id && moved && shown()) rowButton(id)?.scrollIntoView({ block: 'nearest' });
     },
     /** The tab shown with the focus on a row: a folder's opened, a page's, else the first. */
     async reveal(key: string | null) {

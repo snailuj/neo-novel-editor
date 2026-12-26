@@ -286,11 +286,12 @@ body.light .hoard-tree-error { color: var(--red); }
 #notes-page .hoard-col-actions { margin-inline-end: -14px; }
 /* a card's controls show without the pointer on it */
 #notes-page .hoard-pane-marks .hoard-mark :is(.hoard-label, .hoard-reply, .s-actions) { opacity: 1; }
+#notes-page .sticky textarea { min-block-size: 44px; }
 #notes-list .hoard-tree { --g: 42px; display: flex; flex-direction: column; block-size: 100%; }
 #notes-list .hoard-tree-body { flex: 1; min-block-size: 0; overflow-y: auto; padding-block: 6px 20px; }
-#notes-list .hoard-tree-filter { order: -1; padding-inline: 60px 16px; font-size: 13px; color: var(--hoard-row); }
+#notes-list .hoard-tree-filter { order: -1; flex-wrap: wrap; padding-inline: var(--notes-indent, 60px) 16px; font-size: 13px; color: var(--hoard-row); }
 #notes-list .hoard-tree-filter-input { min-block-size: 44px; padding-inline: 10px; border-radius: 6px; }
-#notes-list .hoard-tree-head { padding: 8px 16px 12px 60px; border-block-end: 1px solid var(--hoard-line); }
+#notes-list .hoard-tree-head { padding-block: 8px 12px; padding-inline: var(--notes-indent, 60px) 16px; border-block-end: 1px solid var(--hoard-line); }
 #notes-list .hoard-tree-refresh { display: none; }
 #notes-list .hoard-tree-new { flex: 1; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
 #notes-list .hoard-tree-new:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
