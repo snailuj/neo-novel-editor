@@ -8,9 +8,8 @@
 // and the Edit menu's Undo and Redo, change only text the keyboard is in, or the page while the
 // keyboard is on the side that shows it. The engine says what it is about to change: the undo's
 // beforeinput is sent there.
-//   Asked for on the page's side, a change of the page's goes ahead, and its line is brought into view
-//   if the keyboard was not in the text (on Back, say). A change made elsewhere stays, and the writer
-//   is told so.
+//   Asked for on the page's side, a change of the page's goes ahead, and its line is brought into view.
+//   A change made elsewhere stays, and the writer is told so.
 //   Asked for in the notes' other parts (notes-parts.ts: the list of pages, its filter, rows and menus,
 //   the page menu, the divider, the Notes screen's edge and its Books | Notes switch), only the letters
 //   typed in that same field go. Any other change stays, and the writer is told where it was made.
@@ -57,7 +56,7 @@ function inWindow(element: Element): boolean {
 }
 
 /** Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, by the letter, as NEO reads them. */
-const asksUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase());
+export const asksUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase());
 
 /** Taken out of the document and put back as it stood, which drops what the engine could undo in it. */
 export function lift(element: HTMLElement) {
@@ -69,21 +68,31 @@ export function lift(element: HTMLElement) {
   for (const { e, top, left } of scrolled) e.scrollTo({ top, left, behavior: 'instant' });
 }
 
-/** The line a note's editor has its caret in, which it keeps to itself while the keyboard is elsewhere. */
+/** Where the caret is on the screen. A note's editor keeps its own to itself while the keyboard is elsewhere. */
+const caretAt = (editor: EditorView | null) => (editor ? editor.coordsAtPos(editor.state.selection.main.head) : getSelection()?.getRangeAt(0).getBoundingClientRect() ?? null);
+
+/** The line a note's editor has its caret in. */
 function editorLine(editor: EditorView): Element | undefined {
   // of no height, on the line's foot, after the last of its words
-  const caret = editor.coordsAtPos(editor.state.selection.main.head);
+  const caret = caretAt(editor);
   return caret ? [...editor.contentDOM.querySelectorAll('.cm-line')].find((line) => line.getBoundingClientRect().bottom >= caret.top) : undefined;
 }
 
+/** Whether a line too long to be seen whole is where its caret can be seen, so that it is best left there. */
+function longInSight(line: Element, editor: EditorView | null): boolean {
+  if (line.getBoundingClientRect().height < innerHeight / 2) return false;
+  const caret = caretAt(editor);
+  return !!caret && line.contains(document.elementFromPoint(caret.left, (caret.top + caret.bottom) / 2));
+}
+
 /** The line an undo has just changed, brought into view. */
-function showChange(target: Element) {
+export function showChange(target: Element) {
   // an editor scrolls to it itself in the next frame, but only to the caret's own place, and stops under the toolbar
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const editor = EditorView.findFromDOM(target as HTMLElement);
     const at = isBox(target) ? target : editor ? editorLine(editor) : getSelection()?.focusNode;
     const line = at instanceof Element ? at : at?.parentElement;
-    if (line && target.contains(line)) line.scrollIntoView({ block: 'nearest' });
+    if (line && target.contains(line) && !longInSight(line.closest('p') ?? line, editor)) line.scrollIntoView({ block: 'nearest' });
   }));
 }
 
@@ -151,7 +160,7 @@ export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOption
     const does = ruling(at, target);
     if (does === 'goes') {
       unsay();
-      if (pane.place.page.contains(at) && !target.contains(at)) showChange(target);
+      if (pane.place.page.contains(at)) showChange(target);
       return;
     }
     e.preventDefault();

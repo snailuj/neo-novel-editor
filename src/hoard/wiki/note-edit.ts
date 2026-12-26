@@ -20,6 +20,7 @@ import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-edi
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { linesAdded, merge, pickUp, standing } from './note-merge.ts';
+import { asksUndo, showChange } from './page-undo.ts';
 import type { ShownPage } from './pane.ts';
 
 /** What became of a save: written, the file's own text where another change stands in the way, or why not. */
@@ -522,6 +523,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     e.preventDefault();
     e.stopPropagation();
     if (!taken) done();
+    // its own history, which sends no beforeinput
+    else if (asksUndo(e)) showChange(session.editor.view.contentDOM);
   }, true);
 
   /** The pane drew a page, or none: the same note takes in what the file now holds; another ends the editing. */

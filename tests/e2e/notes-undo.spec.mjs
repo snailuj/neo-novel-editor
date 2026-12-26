@@ -251,3 +251,53 @@ test('what is said on the note is in sight on a long one, and goes with the next
     await expect(said).toHaveText('');
   });
 });
+
+for (const [name, kind] of Object.entries(KINDS)) {
+  test(`with the keyboard in the text of ${name}, scrolled away, undo and redo bring the changed line into view`, async () => {
+    await onNotes(async (at) => {
+      const { page, library } = at;
+      await kind.open(page);
+      const line = kind.line(page);
+      for (const what of ['undo', 'redo']) {
+        for (const ask of Object.values(ASKS[what])) {
+          await typeIn(page, line, ' Kelpword');
+          await expect.poll(() => onDisk(library, kind.id)).toContain('Kelpword');
+          if (what === 'redo') {
+            await page.keyboard.press('Control+z');
+            await expect(line).toHaveText('Line 1 of the wall.');
+          }
+          await wheelDown(page, line);
+          await ask(at);
+          await expect(line).toHaveText(`Line 1 of the wall.${what === 'redo' ? ' Kelpword' : ''}`);
+          await expect.poll(() => uncovered(line), 'the line can be read').toBe(true);
+          if (what === 'redo') await page.keyboard.press('Control+z');
+          await expect(line).toHaveText('Line 1 of the wall.');
+          await expect.poll(() => onDisk(library, kind.id)).not.toContain('Kelpword');
+        }
+      }
+    });
+  });
+}
+
+test('a paragraph longer than the window stays where it is as an undo in sight changes it', async () => {
+  const vault = await launchVault({ notes: { ...VAULT, [ADA]: `<p data-block="b1">${'Ada keeps the harbour lamp. '.repeat(400)}End.</p>` } });
+  try {
+    const { page } = vault;
+    await openNote(page, 'Ada Vell', 'Wiki');
+    const { x, y } = await page.locator('#notes-page').boundingBox();
+    await page.mouse.move(x + 300, y + 400);
+    await page.mouse.wheel(0, 1500);
+    await page.waitForTimeout(300);
+    await page.mouse.click(x + 300, y + 400);
+    await page.keyboard.type('Kelpword');
+    const scrolled = () => page.locator(`${PAGE} .hoard-col-scroll`).evaluate((el) => Math.round(el.scrollTop));
+    const was = await scrolled();
+    expect(was).toBeGreaterThan(1000);
+    await page.keyboard.press('Control+z');
+    await expect(page.locator(LINES)).not.toContainText('Kelpword');
+    await page.waitForTimeout(200);
+    expect(Math.abs(await scrolled() - was)).toBeLessThan(40);
+  } finally {
+    await vault.fixture.close();
+  }
+});
