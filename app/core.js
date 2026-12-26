@@ -117,10 +117,13 @@ const tk = (s) => s;
 // them in the current language; a name the writer chose shows as written.
 // The Notes tab reads Book notes, because Notes is the vault's own screen
 // (notes-screen.js); the name kept in book.json stays Notes, as other copies
-// of NEO write it.
+// of NEO write it. A writer who typed Notes themselves keeps it: renaming a tab
+// is the one thing that writes library.tabDefaults. A later rename of the tab in
+// another book replaces that record, and book.json alone cannot tell the two apart.
 const tabName = (kind) => {
   const n = (book && book.tabNames && book.tabNames[kind]) || (kind === 'notes' ? 'Notes' : kind === 'outline' ? 'Outline' : kind);
-  return n === 'Notes' ? t('Book notes') : n === 'Outline' ? t(n) : n;
+  if (n === 'Notes') return library.tabDefaults && library.tabDefaults.notes === 'Notes' ? n : t('Book notes');
+  return n === 'Outline' ? t(n) : n;
 };
 
 // What each entry in the Chapters pane is. Every entry is a chapter unless

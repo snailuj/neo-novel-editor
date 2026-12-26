@@ -68,3 +68,11 @@ test('each menu message either acts on the whole app or is the open book\'s, whi
   assert.deepEqual([...answered].filter((type) => N.forWholeApp(type) === BOOKS_ONLY.includes(type)), []);
   assert.deepEqual(BOOKS_ONLY.filter((type) => !answered.has(type)), []);
 });
+
+test('a language that names the Notes tab names Book notes too', () => {
+  const dir = path.join(__dirname, '..', 'locales');
+  const named = fs.readdirSync(dir).filter((f) => f !== '_template.json')
+    .map((f) => [f, JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))]).filter(([, d]) => d.Notes);
+  assert.ok(named.length > 10, `${named.length} languages name the Notes tab`);
+  assert.deepEqual(named.filter(([, d]) => !d['Book notes']).map(([f]) => f), []);
+});

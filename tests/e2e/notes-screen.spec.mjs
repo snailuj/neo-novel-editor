@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
-import { EDITOR, LAMPS, LINES, PAGE, TIDES, VAULT, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+import { EDITOR, LAMPS, LINES, PAGE, TIDES, VAULT, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
 
 // The Notes screen (notes-screen.js), filled by the hoard plugin's one tree and one page, with a
 // real pointer and real keys. Rules: NEO shows one place at a time, the one used last on this
@@ -149,3 +150,40 @@ for (const [why, script] of Object.entries(WITHOUT)) {
     }, { library: null });
   });
 }
+
+// Rule: the tab for a book's own notes is named in the writer's language while it has its default
+// name, and a name the writer gave it, Notes too, shows as they wrote it.
+test('the Book notes tab is in the writer\'s language, and a tab they name Notes keeps that name', async () => {
+  const { profile } = await vaultProfile();
+  await mkdir(path.join(profile, 'userData'), { recursive: true });
+  await writeFile(path.join(profile, 'userData', 'settings.json'), JSON.stringify({ uiLanguage: 'de' }));
+  let vault = await launchVault({ profile });
+  let page;
+  const tab = () => page.locator('.tab[data-tab="notes"]');
+  /** NEO started again, so that it reads the library anew, and the book opened from the shelf. */
+  async function openAgain() {
+    await vault.fixture.close({ remove: false });
+    vault = await launchVault({ profile });
+    ({ page } = vault);
+    await page.locator('.book').first().click();
+    await expect.poll(() => showing(page)).toBe('book');
+  }
+  try {
+    ({ page } = vault);
+    await placeButton(page, 'books').click();
+    await seedBook(page);
+    await openAgain();
+    await expect(tab()).toHaveText('Buchnotizen');
+    await tab().dblclick();
+    // the tab's own clicks give the keyboard to the page after the question is up, so it is clicked
+    await page.locator('.modal-backdrop input:visible').click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Notes');
+    await page.keyboard.press('Enter');
+    await expect(tab()).toHaveText('Notes');
+    await openAgain();
+    await expect(tab()).toHaveText('Notes');
+  } finally {
+    await vault.fixture.close();
+  }
+});
