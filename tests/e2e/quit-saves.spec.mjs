@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { LINES, PAGE, TIDES, EDITOR, answers, editAt, launchVault, note, onDisk, openNote, placeButton, showing } from '../support/notes-vault.mjs';
 
 // Rule: NEO closed, or its window loaded again, with a save on its way and more typed since keeps
@@ -54,8 +56,8 @@ const ENDS = {
 };
 
 /** `first` with a save on its way, then what NEO shows of the page after `end`. */
-async function across({ slow, end, id = ADA, begin, first, second, then }) {
-  let vault = await launchVault({ notes: NOTES });
+async function across({ slow, end, id = ADA, notes = NOTES, begin, first, second, then }) {
+  let vault = await launchVault({ notes });
   try {
     await begin(vault);
     await SLOW[slow].on(vault.app);
@@ -159,6 +161,101 @@ for (const [slow, end] of TIMES) {
           const has = async () => (await page.locator(EDITOR).isVisible() ? page.evaluate(() => window.hoard.paneMarks.state().note.text) : onDisk(library, TIDES));
           await expect.poll(has).toBe(wanted);
           await expect(page.locator(BESIDE)).toBeHidden();
+        },
+      });
+    });
+  }
+}
+
+// ---- comments, suggestions and answers ----------------------------------------------------
+const CARDS = `${PAGE} .hoard-pane-marks .hoard-mark`;
+const COMPOSER = `${PAGE} .hoard-pane-composer:not([hidden]) textarea`;
+const LIBRARIANS = '.neo/pages/wiki/Ada Vell.html.json';
+const OWNED = JSON.stringify({ version: 1, source: { path: '/synthetic/ada.md', name: 'Ada Vell', sha256: 'a'.repeat(64) }, frontmatter: { type: 'lore' }, imported: '2026-10-16T09:00:00.000Z' });
+const marksOf = (library) => {
+  const file = path.join(library, '.neo', 'marks', 'wiki', 'Ada Vell.html.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).marks : [];
+};
+const pickWord = (page) => page.locator(LINES).first().dblclick({ position: { x: 45, y: 10 } });
+const openComment = async (page) => {
+  await pickWord(page);
+  await page.locator(`${PAGE} .hoard-pane-add`).click();
+};
+const SENDS = {
+  'a comment': {
+    write: async (page) => { await openComment(page); await page.keyboard.type('Check the hours.'); },
+    key: 'Control+Enter',
+    box: COMPOSER,
+    stored: (library) => marksOf(library).filter((m) => m.thread[0]?.body === 'Check the hours.').length,
+    words: 'Check the hours.',
+    left: ' Soon.',
+  },
+  'an answer': {
+    before: async (page) => {
+      await openComment(page);
+      await page.keyboard.type('First.');
+      await page.keyboard.press('Control+Enter');
+      await expect(page.locator(CARDS)).toHaveCount(1);
+    },
+    write: async (page) => { await page.locator(`${CARDS} textarea.hoard-reply`).click(); await page.keyboard.type('Check the hours.'); },
+    key: 'Control+Enter',
+    box: `${CARDS} textarea.hoard-reply`,
+    stored: (library) => marksOf(library)[0].thread.filter((e) => e.body === 'Check the hours.').length,
+    words: 'Check the hours.',
+    left: ' Soon.',
+  },
+  'a suggestion': {
+    write: async (page) => {
+      await expect(page.locator(`${PAGE} .hoard-pane-suggest`)).toBeVisible();
+      await pickWord(page);
+      await page.locator(`${PAGE} .hoard-pane-suggest`).click();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('[[Harbourmaster]]');
+    },
+    key: 'Enter',
+    box: `${PAGE} #hoard-pane-suggest-text`,
+    stored: (library) => marksOf(library).filter((m) => m.proposed === '[[Harbourmaster]]').length,
+    words: '[[Harbourmaster]]',
+    // a suggestion changed since is another whole one
+    left: '[[Harbourmaster]] Soon.',
+  },
+};
+const SENT = ['written, its answer slow', 'not begun'].flatMap((slow) => ['', ' Soon.'].flatMap((more) => [false, true].map((twin) => [slow, more, twin])));
+for (const [kind, { before, write, key, box, stored, words, left }] of Object.entries(SENDS)) {
+  for (const [slow, more, twin] of SENT) {
+    test(`NEO quits with ${kind}${twin ? ' like one already there' : ''} ${slow}${more && ', and more in its box since'}`, async () => {
+      await across({
+        slow,
+        end: 'NEO quits',
+        notes: { ...NOTES, ...(kind === 'a suggestion' ? { [LIBRARIANS]: OWNED } : {}) },
+        begin: async ({ page, library }) => {
+          await openNote(page, 'Ada Vell', 'Wiki');
+          await before?.(page);
+          if (!twin) return;
+          // one that reads the same was saved before
+          await write(page);
+          await page.keyboard.press(key);
+          await expect.poll(() => stored(library)).toBe(1);
+          await expect(page.getByRole('button', { name: 'Sending…' })).toHaveCount(0);
+        },
+        first: async ({ page }) => {
+          await write(page);
+          await page.keyboard.press(key);
+          await expect(page.locator(PAGE).getByRole('button', { name: 'Sending…' })).toHaveCount(1);
+        },
+        second: async ({ page, library }) => {
+          if (more) await page.keyboard.type(more);
+          await expect.poll(() => stored(library)).toBe(Number(SLOW[slow].made) + Number(twin));
+        },
+        then: async ({ page, library }) => {
+          expect(stored(library)).toBe(Number(SLOW[slow].made) + Number(twin));
+          await openNote(page, 'Ada Vell', 'Wiki');
+          const cards = marksOf(library).length;
+          await expect(page.locator(CARDS)).toHaveCount(cards);
+          const waits = SLOW[slow].made ? more && left : words + more;
+          if (waits) await expect(page.locator(box).first()).toHaveValue(waits);
+          else if (kind === 'an answer') await expect(page.locator(box)).toHaveValue('');
+          else await expect(page.locator(COMPOSER)).toHaveCount(0);
         },
       });
     });

@@ -38,7 +38,7 @@ import { isSuggestion } from './model.ts';
 import { changeNote } from './note-change.ts';
 import { aim, isSwap, pageLetters, swapIn } from './swap.ts';
 import { startTypedCards, type TypedChange } from './typed-cards.ts';
-import { since, unsentReplies, unsentWords } from './unsent.ts';
+import { unsentReplies, unsentWords, type Asking } from './unsent.ts';
 import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
@@ -272,6 +272,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       marks = read;
       unreadable = false;
       heard = forPage.id;
+      letGoOfFound();
       if (!again.hidden) alert.textContent = status.textContent = '';
     } catch (err) {
       if (!wanted()) return;
@@ -284,6 +285,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     redraw();
   };
   again.addEventListener('click', () => { load(); });
+
+  /** Words sent as NEO closed go from their boxes where the page's file has them. */
+  function letGoOfFound() {
+    if (page && !isSending(page.id) && unsent.found(page.id, marks)) stopComposing();
+    for (const mark of marks) if (!isSending(mark.id)) replies.found(mark);
+  }
 
   // ---- what a card's controls do ---------------------------------------------------
   /** The page's marks as the file now holds them, once it has answered. */
@@ -300,8 +307,15 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     const typed = replies.get(id);
     const body = typed.trim();
     if (!body) return;
-    const answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as { marks: Mark[] };
-    replies.keep(id, since(replies.get(id), typed));
+    replies.sending(id, typed, marks.find((m) => m.id === id)?.thread ?? []);
+    let answer: { marks: Mark[] };
+    try {
+      answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as typeof answer;
+    } catch (err) {
+      replies.unsent(id);
+      throw err;
+    }
+    replies.sent(id, typed);
     took(forPage, answer, 'Reply added.');
   }
 
@@ -656,17 +670,20 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   // What is in the page's box sent. By the page's id: a writer who left and came back meanwhile has
   // the same page, shown anew, and its box, which holds it until the answer comes.
-  async function sendNew(request: { kind: Mark['kind']; body?: string; proposed?: string }) {
+  async function sendNew(request: Asking) {
     if (!page || !composing) return;
     const from = page;
     const { anchor } = composing;
     await once(from.id, async (at) => {
       const typed = unsent.keep();
+      // with its marks not read yet, one just like it could be an old one
+      if (heard === from.id) unsent.sending(from.id, request, typed, marks);
       const isComment = request.kind === 'comment';
       let answer: { id: string; marks: Mark[] };
       try {
         answer = await neo.invoke('marks.add', { page: from.id, ...request, anchor }) as typeof answer;
       } catch (err) {
+        unsent.unsent(at.key);
         failed({ ...from, id: at.key }, `Your ${isComment ? 'comment' : 'suggestion'} was not saved`, reason(err), composing?.anchor === anchor ? `It is still in the box; ${isComment ? 'add' : 'suggest'} it again.` : 'Try again.');
         return;
       }
