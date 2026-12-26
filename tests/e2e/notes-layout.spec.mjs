@@ -249,13 +249,18 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
     await expect.poll(() => showing(page)).toBe('books');
     const HEADER = '#shelf-header :is(h1, #places button, #author-chip, #import-btn, #add-shelf-btn)';
     await expect(page.locator(HEADER)).toHaveCount(6);
-    expect(await outside(page, HEADER, 700)).toEqual([]);
-    const over = await page.evaluate((selector) => {
-      const parts = [...document.querySelectorAll(selector)].map((el) => [el.id || el.textContent, el.getBoundingClientRect()]);
-      return parts.flatMap(([a, p], i) => parts.slice(i + 1)
-        .filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => `${a} over ${b}`));
-    }, HEADER);
-    expect(over).toEqual([]);
+    const top = (selector) => page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    expect(await top('#import-btn'), 'the buttons keep one line').toBe(await top('#add-shelf-btn'));
+    for (const zoom of [3, 2, 1.5]) { // ending at the size the bar is looked at in
+      await page.evaluate((zoom) => { document.documentElement.style.setProperty('--ui-zoom', String(zoom)); }, zoom);
+      expect(await outside(page, HEADER, 700), `${zoom}`).toEqual([]);
+      const over = await page.evaluate((selector) => {
+        const parts = [...document.querySelectorAll(selector)].map((el) => [el.id || el.textContent, el.getBoundingClientRect()]);
+        return parts.flatMap(([a, p], i) => parts.slice(i + 1)
+          .filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => `${a} over ${b}`));
+      }, HEADER);
+      expect(over, `${zoom}`).toEqual([]);
+    }
     await seedBook(page);
     await expect.poll(() => showing(page)).toBe('book');
     // the bar's own margin, 14px at 150%, is kept after the word counter
