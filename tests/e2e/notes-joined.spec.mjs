@@ -13,7 +13,7 @@ import { ADA, LINES, PAGE, VAULT, answers, editAt, launchVault, note, onDisk, op
 // - what a card can do is in sight before the pointer comes to it.
 
 const QUILL = (n) => Array.from({ length: n }, (_, i) => `<p>Line ${i} goes on {author="Quill" date="2026-11-02"++words ${i}++} here.</p>`).join('\n');
-const NOTES = { ...VAULT, 'lore/Ebb.html': note('Ebb', QUILL(3)), 'lore/Wells.html': note('Wells', QUILL(2)) };
+const NOTES = { ...VAULT, 'lore/Ebb.html': note('Ebb', QUILL(3)), 'lore/Wells.html': note('Wells', QUILL(2)), 'wiki/Reeds.html': '<p data-block="r1">Reeds by the wall.</p>' };
 const SIDE = '#notes-page';
 const BOOK = '#chapters .chapter-body';
 const status = `${PAGE} .hoard-pane-marks > .hoard-status`;
@@ -324,8 +324,8 @@ test('an answer half typed waits in its box past another page, the shelf, a book
     await openNote(page, 'Ada Vell', 'Wiki');
     await comment(page, 'The old one.');
     // with the keyboard in the box, another page is shown without the last one's cards
-    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'writing/First pages.html');
-    await expect(title(page)).toHaveText('First pages');
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'wiki/Reeds.html');
+    await expect(title(page)).toHaveText('Reeds');
     await expect(cards(page)).toHaveCount(0);
     expect(await keyboardIn(page)).toBe(true);
     await placeButton(page, 'books').click();
