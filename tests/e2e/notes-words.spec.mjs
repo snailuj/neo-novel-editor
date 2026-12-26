@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
-import { ADA, EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
+import { ADA, EDITOR, PAGE, TIDES, VAULT, answers, editAt, holding, launchVault, onDisk, openNote, placeButton, release, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
 
 // Rule: whatever takes the writer off a note on the Notes screen, however soon after the last key,
 // every letter typed is in that note's file, once, and in no other. If the file cannot be written,
@@ -289,3 +290,75 @@ for (const [way, leave] of Object.entries(LEAVING)) {
     }
   });
 }
+
+// Rule: a comment or an answer whose send is slow is on its card as soon as it is saved, also
+// where the writer left the note and came back meanwhile; and it is on no other note.
+const CARDS = `${PAGE} .hoard-pane-marks .hoard-mark`;
+const marksOfTides = (library) => JSON.parse(readFileSync(path.join(library, '.neo', 'marks', ...TIDES.split('/')) + '.json', 'utf8')).marks;
+async function comment(page, words) {
+  await page.locator(`${PAGE} .hoard-wiki-page > p`).first().dblclick({ position: { x: 45, y: 10 } });
+  await page.locator(`${PAGE} .hoard-pane-add`).click();
+  await page.keyboard.type(words);
+  await page.keyboard.press('Control+Enter');
+}
+async function awayAndBack(page) {
+  await unfold(page, 'Lore');
+  await row(page, 'The old wall').click();
+  await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The old wall');
+  await row(page, 'Tide tables').click();
+  await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Tide tables');
+}
+
+test('a comment whose send is slow has its card once it is saved, though the writer left the note and came back', async () => {
+  const vault = await launchVault();
+  try {
+    const { app, page, library } = vault;
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await answers(app, { 'marks.add': 'hold' });
+    await comment(page, 'Check the hours.');
+    await expect.poll(() => holding(app)).toBe(1);
+    await awayAndBack(page);
+    await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-empty`)).toBeVisible(); // the list has been read
+    await release(app);
+    await expect(page.locator(CARDS)).toHaveCount(1);
+    await expect(page.locator(`${CARDS} .hoard-body`)).toHaveText(['Check the hours.']);
+    await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-empty`)).toBeHidden();
+    await expect(page.locator('#hoard-pane-compose-text')).toBeHidden();
+    expect(marksOfTides(library).map((m) => m.thread.map((e) => e.body))).toEqual([['Check the hours.']]);
+    // answered while another note is shown, it is not that note's
+    await comment(page, 'And the ebb.');
+    await expect.poll(() => holding(app)).toBe(1);
+    await row(page, 'The old wall').click();
+    await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('The old wall');
+    await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-empty`)).toBeVisible();
+    await release(app);
+    await expect.poll(() => marksOfTides(library).length).toBe(2);
+    await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-status`)).toHaveText('Comment added.');
+    await expect(page.locator(CARDS)).toHaveCount(0);
+  } finally {
+    await vault.fixture.close();
+  }
+});
+
+test('an answer whose send is slow is on its card once it is saved, though the writer left the note and came back', async () => {
+  const vault = await launchVault();
+  try {
+    const { app, page, library } = vault;
+    await openNote(page, 'Tide tables', 'Lore', 'Coast');
+    await comment(page, 'Check the hours.');
+    await expect(page.locator(CARDS)).toHaveCount(1);
+    await answers(app, { 'marks.reply': 'hold' });
+    await page.locator(`${CARDS} textarea.hoard-reply`).click();
+    await page.keyboard.type('Done at noon.');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => holding(app)).toBe(1);
+    await awayAndBack(page);
+    await expect(page.locator(`${CARDS} .hoard-body`)).toHaveText(['Check the hours.']);
+    await release(app);
+    await expect(page.locator(`${CARDS} .hoard-body`)).toHaveText(['Check the hours.', 'Done at noon.']);
+    await expect(page.locator(`${CARDS} textarea.hoard-reply`)).toHaveValue('');
+    expect(marksOfTides(library)[0].thread.map((e) => e.body)).toEqual(['Check the hours.', 'Done at noon.']);
+  } finally {
+    await vault.fixture.close();
+  }
+});

@@ -627,7 +627,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     try {
       const answer = await neo.invoke('marks.add', { page: forPage.id, kind: 'comment', anchor: composing.anchor, body }) as { marks: Mark[] };
       doneComposing(forPage.id);
-      if (page === forPage) { generation++; marks = answer.marks; }
+      // by its id: a writer who left and came back meanwhile has the same page, shown anew
+      if (page?.id === forPage.id) { generation++; marks = answer.marks; }
       status.textContent = 'Comment added.';
       redraw();
     } catch (err) {

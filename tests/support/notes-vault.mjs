@@ -94,8 +94,8 @@ export async function editAt(page, words) {
 export const onDisk = (library, id) => readFileSync(path.join(library, ...id.split('/')), 'utf8');
 
 /**
- * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail', or
- * 'hang', which never answers. The others go through.
+ * What becomes of the window's calls to the plugin's main half from now on, by channel: 'fail',
+ * 'hang', which never answers, or 'hold', which is made once `release` is called. The others go through.
  */
 export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
   const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
@@ -104,8 +104,13 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
     // held on to, for Electron answers an invoke whose promise is garbage
     if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
+    if (how[channel] === 'hold') return new Promise((resolve) => { (globalThis.__held ??= []).push(() => resolve(real(e, id, channel, payload))); });
     return real(e, id, channel, payload);
   });
 }, how);
+/** The calls held so far, made. */
+export const release = (app) => app.evaluate(() => { for (const make of globalThis.__held.splice(0)) make(); });
+/** How many calls wait to be made. */
+export const holding = (app) => app.evaluate(() => globalThis.__held?.length ?? 0);
 /** Every file of the vault as it is on disk, by its id. */
 export const vaultOnDisk = (library, notes = VAULT) => Object.fromEntries(Object.keys(notes).map((id) => [id, onDisk(library, id)]));
