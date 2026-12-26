@@ -87,6 +87,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   // a list read that started before the file last answered is dropped
   let generation = 0;
   const busy = new Set<string>();
+  // replies typed and not sent, by their mark: a card drawn again has its own in its box
+  const replies = new Map<string, string>();
+  // the page whose cards are in the list
+  let listed: string | null = null;
 
   const section = el('div', 'hoard-pane-marks');
   const head = el('div', 'hoard-pane-marks-head');
@@ -154,6 +158,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   const card = (mark: Mark, stale: boolean): HTMLDivElement => {
     const root = el('div', 'sticky hoard-mark');
     root.dataset.mark = mark.id;
+    // the keyboard's place once a choice has drawn the card again
+    root.tabIndex = -1;
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', label(mark));
     const closed = mark.state !== 'open' && mark.state !== 'flagged';
     root.classList.toggle('stale', stale);
     root.classList.toggle('resolved', closed);
@@ -172,50 +180,62 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     const replyLabel = el('label', 'hoard-label', 'Answer (Ctrl+Enter sends it)');
     replyLabel.htmlFor = reply.id;
     const actions = el('div', 's-actions');
-    const replyButton = button('', 'Reply');
-    const send = () => act(mark.id, async (id) => {
-      const body = reply.value.trim();
-      if (!body) return null;
-      return neo.invoke('marks.reply', { page: id, markId: mark.id, body });
-    }, 'Reply added.', 'Your reply was not saved');
-    replyButton.addEventListener('click', send);
-    reply.addEventListener('keydown', (e) => { if (submitKey(e)) { claim(e); send(); } });
-    actions.append(replyButton);
-    const stateTo = (state: MarkState, text: string, done: string) => {
+    reply.value = replies.get(mark.id) ?? '';
+    reply.dataset.action = 'reply';
+    reply.addEventListener('input', () => keepReply(mark.id, reply.value));
+    const act = (text: string, run?: () => Promise<void>) => {
       const b = button('', text);
       b.dataset.action = text;
-      b.addEventListener('click', () => act(mark.id, (id) => neo.invoke('marks.state', { page: id, markId: mark.id, state }), done, 'It was not changed'));
-      actions.append(el('span', 's-sep', '·'), b);
+      b.setAttribute('aria-disabled', String(busy.has(mark.id)));
+      b.addEventListener('click', () => { press(mark.id, run); });
+      if (actions.childElementCount) actions.append(el('span', 's-sep', '·'));
+      actions.append(b);
     };
-    if (!isSuggestion(mark.kind)) stateTo(mark.state === 'resolved' ? 'open' : 'resolved', mark.state === 'resolved' ? 'Reopen' : 'Resolve', 'Done.');
-    for (const action of flow.cardActions(mark, page!.id)) {
-      const b = button('', action.label);
-      b.dataset.action = action.label;
-      b.addEventListener('click', () => once(mark.id, action.run));
-      actions.append(el('span', 's-sep', '·'), b);
+    act('Reply');
+    reply.addEventListener('keydown', (e) => { if (submitKey(e)) { claim(e); press(mark.id); } });
+    if (!isSuggestion(mark.kind)) {
+      const state = mark.state === 'resolved' ? 'open' : 'resolved';
+      act(state === 'open' ? 'Reopen' : 'Resolve', () => stateTo(mark.id, state));
     }
-    for (const b of actions.querySelectorAll('button')) b.disabled = busy.has(mark.id);
+    for (const action of flow.cardActions(mark, page!.id)) act(action.label, action.run);
     root.append(replyLabel, reply, actions);
     return root;
   };
 
-  // A redraw rebuilds the cards, so it waits while the writer is typing in one.
-  const render = () => {
+  const cardOf = (id: string | undefined) => (id ? list.querySelector<HTMLElement>(`[data-mark="${CSS.escape(id)}"]`) : null);
+
+  /** The cards drawn again by `draw`, with the keyboard on the same control as before, or on its card where that has gone. */
+  const keepingKeys = (draw: () => void) => {
+    const at = document.activeElement;
+    const held = at instanceof HTMLElement && list.contains(at) ? at : null;
+    const caret = held instanceof HTMLTextAreaElement ? [held.selectionStart, held.selectionEnd] as const : null;
+    draw();
+    if (!held) return;
+    const now = cardOf(held.closest<HTMLElement>('.hoard-mark')?.dataset.mark);
+    const to = now?.querySelector<HTMLElement>(`[data-action="${held.dataset.action ?? ''}"]`) ?? now;
+    to?.focus({ preventScroll: true });
+    if (caret && to instanceof HTMLTextAreaElement) to.setSelectionRange(...caret);
+  };
+
+  // A redraw rebuilds the cards, so it waits while the writer is typing in one, but for what
+  // they asked for there, and for another page.
+  const render = (asked = false) => {
     section.hidden = !page;
-    if (!page) { list.replaceChildren(); return; }
-    if (list.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'TEXTAREA') return;
+    if (!page) { list.replaceChildren(); listed = null; return; }
+    if (!asked && listed === page.id && list.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'TEXTAREA') return;
+    listed = page.id;
     const d = drawn;
     const ordered = d ? orderForList(marks, d) : marks;
-    list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false)));
+    keepingKeys(() => list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false))));
     empty.hidden = ordered.length > 0;
     alert.textContent = unreadable ? 'This page\'s comments file could not be read, so it is left untouched. neo-errors.log names the file; fix or remove it, then open the page again.' : alert.textContent;
     addButton.disabled = unreadable;
   };
 
-  const redraw = () => {
+  const redraw = (asked = false) => {
     drawn = page ? drawChapter(page.id, marks, { paragraphs, letters: lettersNow }) : null;
     paint();
-    render();
+    render(asked);
   };
 
   const load = async () => {
@@ -236,40 +256,62 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     redraw();
   };
 
-  // Runs one action on a mark, once at a time, and takes the file's answer.
-  async function act(id: string, run: (page: string) => Promise<unknown>, done: string, failed: string) {
-    if (!page || busy.has(id)) return;
-    const forPage = page;
-    busy.add(id);
-    render();
+  // ---- what a card's controls do ---------------------------------------------------
+  function keepReply(id: string, words: string) {
+    if (words) replies.set(id, words);
+    else replies.delete(id);
+  }
+
+  /** The page's marks as the file now holds them, once it has answered. */
+  function took(forPage: string, answer: { marks: Mark[] }, done: string) {
+    if (page?.id !== forPage) return;
+    generation++;
+    marks = answer.marks;
+    alert.textContent = '';
+    status.textContent = done;
+  }
+
+  /** The reply in a card's box sent, if there is one; what is typed meanwhile stays there. */
+  async function sendReply(forPage: string, id: string) {
+    const typed = replies.get(id) ?? '';
+    const body = typed.trim();
+    if (!body) return;
+    const answer = await neo.invoke('marks.reply', { page: forPage, markId: id, body }) as { marks: Mark[] };
+    const now = replies.get(id) ?? '';
+    keepReply(id, now.startsWith(typed) ? now.slice(typed.length) : now);
+    took(forPage, answer, 'Reply added.');
+  }
+
+  async function stateTo(id: string, state: MarkState) {
+    if (!page) return;
+    const forPage = page.id;
     try {
-      const answer = await run(forPage.id) as { marks: Mark[] } | null;
-      if (answer && page === forPage) {
-        generation++;
-        marks = answer.marks;
-        alert.textContent = '';
-        status.textContent = done;
-      }
+      took(forPage, await neo.invoke('marks.state', { page: forPage, markId: id, state }) as { marks: Mark[] }, 'Done.');
     } catch (err) {
-      alert.textContent = `${failed}: ${message(err)}. The list now shows the page's comments as the file holds them.`;
+      alert.textContent = `It was not changed: ${message(err)}. The list now shows the page's comments as the file holds them.`;
       await load();
-    } finally {
-      busy.delete(id);
-      (document.activeElement as HTMLElement | null)?.blur?.();
-      redraw();
     }
   }
 
-  // Runs a card's action once at a time.
-  async function once(id: string, run: () => Promise<void>) {
-    if (busy.has(id)) return;
+  // One control of a card, once at a time. The reply in the card's box goes first, and while
+  // it cannot be saved it stays there and nothing else is done.
+  async function press(id: string, run?: () => Promise<void>) {
+    if (!page || busy.has(id)) return;
     busy.add(id);
-    render();
+    for (const b of cardOf(id)?.querySelectorAll('button') ?? []) b.setAttribute('aria-disabled', 'true');
+    let sent = false;
     try {
-      await run();
+      await sendReply(page.id, id);
+      sent = true;
+      await run?.();
+    } catch (err) {
+      const why = `${message(err)}. ${sent ? 'Try again.' : `It is still in its box${run ? ', and nothing else was done' : ''}; try again.`}`;
+      alert.textContent = `${sent ? 'It was not changed' : 'Your reply was not saved'}: ${why}`;
+      await load();
     } finally {
       busy.delete(id);
-      render();
+      redraw(true);
+      if (list.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
     }
   }
 
@@ -655,6 +697,9 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     readAgain = false;
     if (!samePage) {
       ownerKnown = false;
+      // the last page's cards are not drawn under this one while its own are read
+      marks = [];
+      drawn = null;
       // the last page's warning goes before this one gives its own
       alert.textContent = '';
     }
