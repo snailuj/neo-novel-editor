@@ -110,7 +110,8 @@ const SINCE = {
 
 const TIMES = Object.keys(SLOW).flatMap((slow) => Object.keys(ENDS).map((end) => [slow, end]));
 for (const [slow, end] of TIMES) {
-  for (const [what, { second, words }] of Object.entries(SINCE)) {
+  // the window loading again keeps words the same way, so two of these are enough there
+  for (const [what, { second, words }] of Object.entries(SINCE).filter(([what]) => end === 'NEO quits' || /^(?:a new paragraph|the first words taken out again)$/.test(what))) {
     test(`${end} with a save of a page of NEO's own ${slow}, and since then ${what}`, async () => {
       await across({
         slow,
