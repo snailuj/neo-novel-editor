@@ -82,8 +82,10 @@ export async function openNote(page, title, ...folders) {
 }
 /** The note's editor opened, the caret at the end of the line holding `words`. */
 export async function editAt(page, words) {
-  if (!await page.locator(EDITOR).isVisible()) await page.locator(PAGE).getByRole('button', { name: 'Edit this note' }).click();
-  await expect(page.locator(EDITOR)).toBeFocused();
+  if (!await page.locator(EDITOR).isVisible()) {
+    await page.locator(PAGE).getByRole('button', { name: 'Edit this note' }).click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+  }
   await page.locator(`${EDITOR} .cm-line`, { hasText: words }).last().click();
   await page.keyboard.press('End');
 }
