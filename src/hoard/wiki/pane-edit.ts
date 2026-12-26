@@ -86,6 +86,13 @@ function openingOf(element: Element): string | null {
   return element.tagName === 'SPAN' && INLINE.has(tagName(tag).toUpperCase()) ? null : tag;
 }
 
+/** The plain spans holding nothing no longer stand for the page's tags. */
+function dropEmptyCopies(body: Element): void {
+  for (const span of body.querySelectorAll(`span[${TAG_SOURCE}]`)) {
+    if (!span.textContent && !span.querySelector(`[${CHIP_SOURCE}]`)) span.removeAttribute(TAG_SOURCE);
+  }
+}
+
 /** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
 export function innerHtml(node: Node): string {
   let out = '';
@@ -494,6 +501,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
+    // Enter beside tagged words leaves an empty copy of their tag, which the words typed
+    // next would take on with nothing to show it
+    if (kind === 'insertParagraph') dropEmptyCopies(body);
     if (!suggesting()) {
       const ls = lines();
       const moved = ls.length !== prev.length || ls.some((line, i) => prev[i]!.line !== line);

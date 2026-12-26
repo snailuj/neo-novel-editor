@@ -171,3 +171,14 @@ test('Ctrl+B and Ctrl+I take bold and italic off a tag written with attributes, 
     await expect.poll(() => file()).toBe('<p data-block="b1">the keeper<b class="k"> bold</b>, bonsoir <span class="s">here</span></p>');
   }, '<p data-block="b1">the <b class="k">keeper bold</b>, <i lang="fr">bonsoir</i> <span class="s">here</span></p>');
 });
+
+// The engine carries an empty copy of the tag at the caret into the new paragraph.
+test('words typed in the paragraph Enter makes after marked-up words are not put in their tag unseen', async () => {
+  await withPane(async ({ page, file, caret }) => {
+    await caret('two', 'end');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('after');
+    await expect.poll(() => file().replace(/data-block="[0-9a-f]{6}"/, 'data-block="new"'))
+      .toBe('<p data-block="a">one <sup class="n">two</sup></p><p data-block="new">after</p>');
+  }, '<p data-block="a">one <sup class="n">two</sup></p>');
+});
