@@ -269,7 +269,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   };
 
   // ---- saving -------------------------------------------------------------------------
-  const keep = (at: Session) => kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent });
+  const nothingToSave = (at: Session) => at.conflict === null && at.sent === undefined && at.editor.getDoc() === at.base;
+  // words taken out again after their save failed are not kept from then
+  const keep = (at: Session) => (nothingToSave(at) ? kept.drop(at.id) : kept.keep(at.id, { base: at.base, typed: at.editor.getDoc(), sent: at.sent }));
   // NEO is closing: each save's words are kept before it goes, as its answer may never come
   let leaving = false;
 
@@ -367,7 +369,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     // a rename or move under way gives the note its new id first
     await pane.held();
     const sent = at.editor.getDoc();
-    if (sent === at.base) return;
+    if (sent === at.base) {
+      keep(at);
+      return;
+    }
     at.sent = sent;
     if (leaving) keep(at);
     const saved = await o.save(at.id, at.base, sent);
@@ -506,10 +511,10 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
   window.addEventListener('beforeunload', () => {
-    // words taken out again are still in the save on its way
-    if (!session || (session.editor.getDoc() === session.base && session.sent === undefined)) return;
-    leaving = true;
+    if (!session) return;
     keep(session);
+    if (nothingToSave(session)) return;
+    leaving = true;
     flush().finally(() => { leaving = false; });
   });
   pane.beforeLeave(() => (session ? flush() : saving));

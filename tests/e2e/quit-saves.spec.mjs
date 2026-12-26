@@ -220,6 +220,30 @@ for (const [how, { fails, file, kept }] of Object.entries(ENDED)) {
   });
 }
 
+for (const pause of [false, true]) {
+  test(`words taken out of a note again after their save failed are not in it when NEO opens again${pause ? ', a while after' : ''}`, async () => {
+    let vault = await launchVault({ notes: NOTES });
+    try {
+      await openNote(vault.page, 'Tide tables', 'Lore', 'Coast');
+      await editAt(vault.page, 'The harbour.');
+      await answers(vault.app, { 'pages.edit': 'fail' });
+      await vault.page.keyboard.type(' She waits.');
+      await expect(vault.page.locator(`${PAGE} .hoard-pane-marks > .hoard-alert`)).toContainText('was not saved');
+      await keys(vault.page, ...Array(' She waits.'.length).fill('Backspace'));
+      if (pause) await saveStarts(vault.page);
+      vault = await ENDS['NEO quits'](vault);
+      await placeButton(vault.page, 'notes').click();
+      await openNote(vault.page, 'Tide tables', 'Lore', 'Coast');
+      await saveStarts(vault.page);
+      expect(onDisk(vault.library, TIDES)).toBe(NOTES[TIDES]);
+      await expect(vault.page.locator(EDITOR)).toBeHidden();
+    } finally {
+      await vault.fixture.close().catch(() => {});
+      await rm(vault.profile, { recursive: true, force: true });
+    }
+  });
+}
+
 // ---- comments, suggestions and answers ----------------------------------------------------
 const CARDS = `${PAGE} .hoard-pane-marks .hoard-mark`;
 const COMPOSER = `${PAGE} .hoard-pane-composer:not([hidden]) textarea`;
