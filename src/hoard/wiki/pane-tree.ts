@@ -14,6 +14,7 @@ import { claim } from '../keys.ts';
 import { renamePage, type PagesWindow } from '../pages/window.ts';
 import { titleOf, type Tree } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import {
   allFolders, buildTree, CLOSED, explain, filterPages, folderOf, foldersIn, judge, madeHtml, place, rowLabel, rowName,
   sharedReads, step, visibleRows, type Ask, type Editor, type EditorEvent, type Folder, type Listed, type Row,
@@ -46,9 +47,6 @@ export interface TreeHost {
   /** That the list did not read, and why. */
   unread(why: string): string;
 }
-
-// how long the list may take to read before that is said
-const SLOW_MS = 3_000;
 
 type Neo = PagesWindow & Pick<NeoApiV7, 'on'>;
 
@@ -264,6 +262,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
         stack.push(sub);
       }
     }
+    list.hidden = !listedOnce; // with nothing read, no tree is drawn as empty
     empty.hidden = !listedOnce || entries.length > 0;
     empty.textContent = host.none();
     none.hidden = !listedOnce || !entries.length || rows.length > 0;
@@ -297,11 +296,11 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     stale = false;
     // what the last change said stays through a read nobody asked for
     if (asked || !againButton.hidden) alert.textContent = status.textContent = '';
-    if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
-    againButton.hidden = true;
     dropVanished();
     dispatch({ type: 'listed' });
     draw();
+    if (document.activeElement === againButton) (rowButton(active) ?? filter).focus();
+    againButton.hidden = true;
   };
   // a field on a page the list no longer has goes, and the alert says why
   const dropVanished = () => {
@@ -322,11 +321,10 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     const asked = !quiet || !listedOnce;
     if (asked) status.textContent = 'Reading pages…';
     refreshButton.setAttribute('aria-disabled', 'true');
-    const slow = setTimeout(() => {
-      if (mine === generation) offerAgain(status, t('The list is taking a while to read.'));
-    }, SLOW_MS);
     try {
-      const listed = (await neo.invoke('pages.list')) as Listed[];
+      const listed = await sayingWhenSlow(neo.invoke('pages.list'), () => {
+        if (mine === generation) offerAgain(status, t('The list is taking a while to read.'));
+      }) as Listed[];
       if (mine === generation) take(listed, asked);
     } catch (err) {
       if (mine !== generation) return;
@@ -334,7 +332,6 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
       offerAgain(alert, host.unread(why(err)));
       console.warn('hoard: pages tree: the list did not read', err);
     } finally {
-      clearTimeout(slow);
       if (mine === generation) refreshButton.setAttribute('aria-disabled', 'false');
     }
   };

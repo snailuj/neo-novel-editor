@@ -35,6 +35,7 @@ import { drawTyped } from '../marks/typed-lines.ts';
 import { titleOf } from '../pages/identity.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { linksIn } from './links.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { besideBook, onNotesScreen, type Place } from './places.ts';
@@ -52,9 +53,6 @@ interface Resolver {
   from: string;
   get(target: string): string | undefined;
 }
-
-// how long a page may take to open before that is said
-const SLOW_MS = 3_000;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -414,14 +412,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     againButton.hidden = false;
   };
   // readAgain, saying so once it has taken a while
-  const readSaying: typeof readAgain = async (id, wanted) => {
+  const readSaying: typeof readAgain = (id, wanted) => {
     againButton.hidden = true;
-    const slow = setTimeout(() => { if (wanted()) stuck(t('“{title}” is taking a while to open.', { title: titleOf(id) })); }, SLOW_MS);
-    try {
-      return await readAgain(id, wanted);
-    } finally {
-      clearTimeout(slow);
-    }
+    return sayingWhenSlow(readAgain(id, wanted), () => { if (wanted()) stuck(t('“{title}” is taking a while to open.', { title: titleOf(id) })); });
   };
 
   // The focus to the title of the page just drawn, when what had it went with the page before.

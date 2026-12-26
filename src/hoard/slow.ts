@@ -1,0 +1,12 @@
+/** How long an answer may take before the writer is told that it is slow. */
+const SLOW_MS = 3_000;
+
+/** What `work` gives; `late` is told once if it has not come by then. A call to the main half may never answer. */
+export async function sayingWhenSlow<T>(work: Promise<T>, late: () => void): Promise<T> {
+  const timer = setTimeout(late, SLOW_MS);
+  try {
+    return await work;
+  } finally {
+    clearTimeout(timer);
+  }
+}

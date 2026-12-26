@@ -22,6 +22,7 @@ import type { Settled } from '../../librarian/typed-marks.ts';
 import { paragraphHtml } from '../html.ts';
 import { claim, submitKey } from '../keys.ts';
 import { reviewFlow } from '../review/flow.ts';
+import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
 import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
@@ -131,7 +132,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   suggester.hidden = true;
   const list = el('div', 'hoard-list');
   const empty = el('p', 'stickies-empty hoard-empty', 'No comments on this page. Select some of its words, then choose Comment on selection.');
-  section.append(head, alert, status, composer, suggester, list, empty);
+  // the page whose comments have been read: until its own have, nothing says that it has none
+  let heard: string | null = null;
+  const again = button('hoard-again', 'Try again');
+  again.hidden = true;
+  section.append(head, alert, status, again, composer, suggester, list, empty);
+  section.tabIndex = -1;
   section.hidden = true;
   pane.root.append(section);
 
@@ -207,7 +213,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     const d = drawn;
     const ordered = d ? orderForList(marks, d) : marks;
     list.replaceChildren(...ordered.map((m) => card(m, d ? d.stale.includes(m.id) : false)));
-    empty.hidden = ordered.length > 0;
+    empty.hidden = ordered.length > 0 || heard !== page.id;
     alert.textContent = unreadable ? 'This page\'s comments file could not be read, so it is left untouched. neo-errors.log names the file; fix or remove it, then open the page again.' : alert.textContent;
     addButton.disabled = unreadable;
   };
@@ -222,19 +228,32 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     const asked = ++generation;
     if (!page) { marks = []; redraw(); return; }
     const forPage = page;
+    const wanted = () => page === forPage && asked === generation;
+    if (heard !== forPage.id) marks = [];
     try {
-      const listed = await neo.invoke('marks.list', { page: forPage.id }) as Mark[];
-      if (page !== forPage || asked !== generation) return;
+      const listed = await sayingWhenSlow(neo.invoke('marks.list', { page: forPage.id }), () => {
+        if (!wanted()) return;
+        status.textContent = 'The comments are taking a while to read.';
+        again.hidden = false;
+      }) as Mark[];
+      if (!wanted()) return;
       marks = listed;
       unreadable = false;
+      heard = forPage.id;
+      if (!again.hidden) alert.textContent = status.textContent = '';
+      if (document.activeElement === again) section.focus({ preventScroll: true });
     } catch (err) {
-      if (page !== forPage || asked !== generation) return;
+      if (!wanted()) return;
       console.warn('hoard: pane marks: the page\'s comments did not read', err);
       marks = [];
       unreadable = true;
+      heard = null;
+      status.textContent = '';
     }
+    again.hidden = !unreadable;
     redraw();
   };
+  again.addEventListener('click', () => { load(); });
 
   // Runs one action on a mark, once at a time, and takes the file's answer.
   async function act(id: string, run: (page: string) => Promise<unknown>, done: string, failed: string) {
