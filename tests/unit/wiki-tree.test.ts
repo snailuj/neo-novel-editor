@@ -320,5 +320,8 @@ test('a row is named for a screen reader with its page count', () => {
   const rows = visibleRows(roots, allFolders(roots));
   assert.deepEqual(rows.map(rowName), ['Wiki', 'Places', 'Coast', 'Gull Rock', 'Harbour', 'Inland', 'Sources']);
   assert.deepEqual(rows.map(rowLabel), ['Wiki, 3 pages', 'Places, 3 pages', 'Coast, 2 pages', 'Gull Rock', 'Harbour', 'Inland', 'Sources, 0 pages']);
+  // every tree of a notes vault too, not only the two that are always there
+  const vault = buildTree(['lore/Quay.html', 'projects/Tide.html', 'writing/Storm.html', 'inbox/Scrap.html', 'wiki/A.html'].map(page));
+  assert.deepEqual(visibleRows(vault, new Set()).map(rowName).sort(), ['Inbox', 'Lore', 'Projects', 'Sources', 'Wiki', 'Writing']);
   assert.equal(rowLabel(visibleRows(buildTree([page('wiki/A.html')]), new Set())[0]!), 'Wiki, 1 page');
 });
