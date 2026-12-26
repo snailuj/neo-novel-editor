@@ -28,12 +28,12 @@ const KINDS = {
   'one of NEO\'s own pages': {
     id: LONG_PAGE,
     open: (page) => openNote(page, 'Sea wall', 'Wiki'),
-    line: (page) => page.locator(LINES).nth(1),
+    line: (page, i = 1) => page.locator(LINES).nth(i),
   },
   'a note in its editor': {
     id: LONG_NOTE,
     open: async (page) => { await openNote(page, 'Harbour', 'Lore'); await editAt(page, /^Line 1 of/); },
-    line: (page) => page.locator(`${EDITOR} .cm-line`, { hasText: /^Line 1 of/ }),
+    line: (page, i = 1) => page.locator(`${EDITOR} .cm-line`, { hasText: new RegExp(`^Line ${i} of`) }),
   },
 };
 const menu = (page) => page.locator('.pop-menu');
@@ -157,7 +157,14 @@ for (const [name, kind] of Object.entries(KINDS)) {
       await typeIn(page, line, ' Kelpword');
       await expect.poll(() => onDisk(library, kind.id)).toContain('Kelpword');
       await wheelDown(page, line);
+      // a change after it, further down, is taken back first, and leaves the caret there
+      const later = kind.line(page, 30);
+      await typeIn(page, later, ' Rope');
       await page.locator(`${PAGE} .hoard-col-actions`).focus();
+      await page.keyboard.press('Control+z');
+      await expect(later).toHaveText('Line 30 of the wall.');
+      await page.waitForTimeout(200);
+      await expect(line).not.toBeInViewport();
       await page.keyboard.press('Control+z');
       await expect(line).toHaveText('Line 1 of the wall.');
       await expect.poll(() => uncovered(line), 'the line can be read, and not from under the toolbar').toBe(true);

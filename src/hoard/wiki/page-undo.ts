@@ -68,8 +68,10 @@ export function lift(element: HTMLElement) {
   for (const { e, top, left } of scrolled) e.scrollTo({ top, left, behavior: 'instant' });
 }
 
-/** The line an undo has just changed, brought into view. (A note's editor does so itself.) */
+/** The line an undo has just changed, brought into view. */
 function showChange(target: Element) {
+  // a note's editor does so itself, and leaves the window's caret where it was until it has the keyboard
+  if (target.closest('.hoard-note-editor')) return;
   requestAnimationFrame(() => {
     const at = isBox(target) ? target : getSelection()?.focusNode;
     const line = at instanceof Element ? at : at?.parentElement;
