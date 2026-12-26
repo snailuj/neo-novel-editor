@@ -268,7 +268,7 @@ test('words the next page was slow to take over from are not kept once the file 
       const handlers = ipcMain._invokeHandlers;
       const real = handlers.get('plugin:invoke');
       handlers.set('plugin:invoke', async (e, id, channel, payload) => {
-        if (channel === 'pages.read') await new Promise((done) => { setTimeout(done, 1500); });
+        if (channel === 'pages.read') await new Promise((resolve) => { setTimeout(resolve, 1500); });
         return real(e, id, channel, payload);
       });
     });
