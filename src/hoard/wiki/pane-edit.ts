@@ -20,7 +20,8 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
-import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
+import { TAG_SOURCE } from './pane-inline.ts';
+import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
@@ -76,24 +77,32 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
-/** A line's words, NEO's inline formatting and its locked chips as the page stores them; anything else flattens to its words. */
-function innerHtml(node: Node): string {
+/** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
+export function innerHtml(node: Node): string {
   let out = '';
+  // the last thing written is a break of the engine's own
+  let placeholder = false;
   for (const child of node.childNodes) {
+    const was = out.length;
+    let engines = false;
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
     else if (child instanceof Element) {
-      const source = child.classList.contains(CHIP) ? child.getAttribute(CHIP_SOURCE) : null;
+      const source = child.getAttribute(CHIP_SOURCE);
+      const tag = child.getAttribute(TAG_SOURCE);
       if (source !== null) out += source;
-      else if (child.tagName === 'BR') out += '<br>';
-      else if (INLINE.has(child.tagName)) {
-        const tag = child.tagName.toLowerCase();
+      else if (child.tagName === 'BR') {
+        out += tag ?? '<br>';
+        engines = tag === null;
+      } else if (tag !== null || INLINE.has(child.tagName)) {
+        const open = tag ?? `<${child.tagName.toLowerCase()}>`;
         const inner = innerHtml(child);
-        if (inner) out += `<${tag}>${inner}</${tag}>`;
+        if (inner) out += `${open}${inner}</${/^<([^\s/>]+)/.exec(open)![1]}>`;
       } else out += innerHtml(child);
     }
+    if (out.length > was) placeholder = engines;
   }
   // a break behind words is the engine's placeholder
-  return out !== '<br>' ? out.replace(/<br>$/, '') : out;
+  return placeholder && out !== '<br>' ? out.slice(0, -'<br>'.length) : out;
 }
 
 /** The opening tag of a block the pane made, from what the pane shows of it; its ids are put in when it is written. */
