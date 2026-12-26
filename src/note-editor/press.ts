@@ -1,7 +1,7 @@
 // One press does one thing. What it does can take the keyboard to another place, or bring
 // something else under the pointer, so the rest of the press goes nowhere, wherever it lands.
 
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 
 /** Whether a key types a letter or a sign, and is not held with one that gives an order. */
 export const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
@@ -33,3 +33,53 @@ export function dropRest({ dom }: EditorView, again = 0): void {
   };
   for (const type of PARTS) window?.addEventListener(type, drop, true);
 }
+
+/** How far a hand strays, in pixels, while it holds a button or clicks it again. */
+const STRAY = 4;
+const near = (a: MouseEvent, b: MouseEvent): boolean => Math.abs(a.clientX - b.clientX) <= STRAY && Math.abs(a.clientY - b.clientY) <= STRAY;
+
+/** Another press on the text, at the caret that the press before it left, wherever that is now. */
+function pressAtCaret(view: EditorView, { detail }: MouseEvent): void {
+  const { from, empty, assoc } = view.state.selection.main;
+  const side = empty && assoc < 0 ? -1 : 1;
+  // CodeMirror keeps the selection's lines drawn, so it has a place also when it has left the screen
+  const at = view.coordsAtPos(from, side)!;
+  const View = view.dom.ownerDocument.defaultView!;
+  const where = { clientX: at.left + side, clientY: (at.top + at.bottom) / 2 };
+  view.contentDOM.dispatchEvent(new View.MouseEvent("mousedown", { bubbles: true, cancelable: true, detail, ...where }));
+}
+
+/**
+ * A press on the text can shut what is open as HTML above it, and move the words from under the
+ * pointer. So until the next press elsewhere, a hand that strays while it holds the button starts
+ * no drag, and the rest of a double or triple click goes to the text, at the caret.
+ */
+function keepToFirst(view: EditorView, first: MouseEvent): void {
+  const window = view.dom.ownerDocument.defaultView!;
+  const parts = ["mousedown", "mousemove", "click"] as const;
+  let dragged = false;
+  const rest = (event: MouseEvent): void => {
+    const { type, detail } = event;
+    // untrusted is the press that pressAtCaret makes
+    if (!event.isTrusted) return;
+    if (type === "mousemove") {
+      dragged ||= !near(first, event);
+      if (!dragged) event.stopImmediatePropagation();
+    } else if (!view.dom.isConnected || (type === "mousedown" && (detail < 2 || !near(first, event)))) {
+      for (const part of parts) window.removeEventListener(part, rest, true);
+    } else if (detail > 1) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (type === "mousedown") pressAtCaret(view, event);
+    }
+  };
+  for (const part of parts) window.addEventListener(part, rest, true);
+}
+
+/** Watches each press that begins on the note's text, not on what stands in for markup. */
+export const heldPress = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (event.detail === 1 && !event.button && !event.shiftKey) keepToFirst(view, event);
+    return false;
+  },
+});
