@@ -587,7 +587,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
       if (body) request.body = body;
       const answer = await neo.invoke('marks.add', request) as { id: string; marks: Mark[] };
       doneComposing(forPage.id);
-      if (page !== forPage) return;
+      // by its id, as a comment's
+      if (page?.id !== forPage.id) return;
       generation++;
       marks = answer.marks;
       redraw();
