@@ -175,10 +175,109 @@ const sized = async (app, page, width) => {
   await page.waitForFunction((width) => innerWidth === width, width);
 };
 
+// Waits until the column, the book and the panes have stopped sliding.
+const still = (page) => page.waitForFunction(() => ['split-column', 'paper-scroll', 'nav-pane', 'side-pane']
+  .every((id) => document.getElementById(id).getAnimations().length === 0));
+
+// The boxes the Find bar and the column are judged by, and every control of either that the
+// pointer cannot reach at its middle or near one of its corners.
+const findAndColumn = (page) => page.evaluate(() => {
+  const box = (sel) => {
+    const { left, right, top, bottom } = document.querySelector(sel).getBoundingClientRect();
+    return { left, right, top, bottom };
+  };
+  const unreachable = (sel) => [...document.querySelectorAll(sel)].filter((el) => el.getClientRects().length).filter((el) => {
+    const r = el.getBoundingClientRect();
+    const xs = [r.left + 3, r.left + r.width / 2, r.right - 3];
+    const ys = [r.top + 3, r.top + r.height / 2, r.bottom - 3];
+    return xs.some((x) => ys.some((y) => !el.contains(document.elementFromPoint(x, y))));
+  }).map((el) => el.id || el.getAttribute('aria-label') || el.textContent);
+  return {
+    find: box('#searchbar'), column: box('#split-column'), divider: box('#split-divider'), toolbar: box('.hoard-col-bar'),
+    nav: box('#nav-pane'),
+    overlay: document.querySelector('#editor-view').classList.contains('split-overlay'),
+    findCovered: unreachable('#searchbar input, #searchbar button'),
+    columnCovered: unreachable('.hoard-col-bar button'),
+    // one row: no control of the bar starts below another's end
+    rows: [...document.querySelectorAll('#searchbar input, #searchbar button')].map((el) => el.getBoundingClientRect())
+      .some((a, _, all) => all.some((b) => a.top >= b.bottom)) ? 'wrapped' : 'one',
+    toolbarButtons: document.querySelectorAll('.hoard-col-bar button').length,
+  };
+});
+
 const clickAt = async (page, locator) => {
   const r = await locator.boundingBox();
   await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
 };
+
+// Rule: the Find bar is the book's. Beside the column it lies over the book's side and covers
+// nothing of the column; over an overlaid column it leaves the column's toolbar free.
+test('the Find bar covers nothing in a docked column, nor the toolbar of one laid over the book', async () => {
+  const { app, page, close } = await started();
+  try {
+    for (const id of ['wiki/People/Gull.html', 'wiki/Places/Coast/Harbour.html']) await page.evaluate((id) => window.hoard.wiki.pane.open(id), id);
+    const title = page.locator('#split-column .hoard-wiki-title');
+    await expect(title).toHaveText('Harbour');
+    const cases = [
+      { width: 1440, zoom: 1, nav: false, overlay: false },
+      { width: 1440, zoom: 1, nav: true, overlay: false },
+      { width: 1600, zoom: 1.5, nav: true, overlay: false },
+      { width: 1024, zoom: 1, nav: false, overlay: false },
+      // the narrowest the book's side gets beside the column
+      { width: 960, zoom: 1, nav: false, overlay: false },
+      { width: 1024, zoom: 1.5, nav: false, overlay: true },
+      { width: 800, zoom: 1, nav: false, overlay: true },
+    ];
+    for (const c of cases) {
+      const label = `${c.width} wide, interface ${c.zoom}, left pane ${c.nav ? 'pinned' : 'floating'}`;
+      await sized(app, page, c.width);
+      await page.evaluate(({ zoom, nav }) => {
+        document.documentElement.style.setProperty('--ui-zoom', String(zoom));
+        pinPane('nav', nav);
+        document.querySelector('#nav-pane').classList.toggle('open', nav);
+        openSearch();
+      }, c);
+      await columnSettled(page);
+      await still(page);
+      await page.waitForTimeout(100);
+      const m = await findAndColumn(page);
+      expect(m.overlay, label).toBe(c.overlay);
+      expect(m.toolbarButtons, label).toBeGreaterThanOrEqual(4);
+      expect(m.findCovered, `${label}: the Find bar's own controls`).toEqual([]);
+      expect(m.columnCovered, `${label}: the column's toolbar`).toEqual([]);
+      if (c.overlay) {
+        expect(m.find.top, label).toBeGreaterThanOrEqual(m.toolbar.bottom);
+      } else {
+        // the pane asked for is docked, not floating out of sight
+        if (c.nav) expect(m.nav.right, `${label}: the left pane is docked`).toBeGreaterThan(240);
+        const bookLeft = c.nav ? m.nav.right : 0;
+        expect(m.find.right, `${label}: clear of the column and its divider`).toBeLessThanOrEqual(m.divider.left);
+        expect(m.find.left, `${label}: clear of the left pane`).toBeGreaterThanOrEqual(bookLeft);
+        expect(Math.abs((m.find.left + m.find.right) / 2 - (bookLeft + m.column.left) / 2), `${label}: centred over the book's side`).toBeLessThanOrEqual(1);
+        // at a larger interface the bar is too long for the narrowest sides, and wraps
+        if (c.zoom === 1) expect(m.rows, `${label}: the fields give up width before the bar wraps`).toBe('one');
+      }
+
+      await clickAt(page, page.locator('.hoard-wiki-back'));
+      await expect(title, label).toHaveText('Gull');
+      await clickAt(page, page.locator('.hoard-wiki-forward'));
+      await expect(title, label).toHaveText('Harbour');
+      await clickAt(page, page.locator('.hoard-col-actions'));
+      await expect(page.locator('.pop-menu'), label).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.pop-menu'), label).toHaveCount(0);
+      await page.evaluate(() => closeSearch());
+    }
+
+    // with no column beside the book the bar stays where it was: in the middle of the window
+    await page.evaluate(() => { document.documentElement.style.setProperty('--ui-zoom', '1'); NeoSplit.close(); openSearch(); });
+    await sized(app, page, 1440);
+    await still(page);
+    const bar = await page.locator('#searchbar').boundingBox();
+    expect(Math.abs(bar.x + bar.width / 2 - 720)).toBeLessThanOrEqual(1);
+    expect(Math.round(bar.y)).toBe(34);
+  } finally { await close(); }
+});
 
 const activeClass = (page) => page.evaluate(() => document.activeElement.className);
 

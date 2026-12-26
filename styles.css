@@ -1540,6 +1540,17 @@ body.light .nav-tab:hover, body.light .nav-tab[aria-selected="true"] { color: #1
 #split-divider:focus-visible { outline: 2px solid var(--accent); box-shadow: inset 0 0 0 2px var(--bg); }
 /* While the column is open the right pane wakes on the column's outer strip, not on the page */
 #editor-view.split-open #side-hotzone { width: calc(20px * var(--ui-zoom)); z-index: 66; }
+/* The Find bar is the book's. Beside the column it is centred over the book's side; where that
+   side is narrower than the bar, its fields give up width first and then it wraps. Over an
+   overlaid column it drops below the column's toolbar (the 28px drag strip, then 44px of buttons). The bar is zoomed by --ui-zoom, so
+   lengths already measured on screen are divided by it. */
+#editor-view.split-open:not(.split-overlay) #searchbar {
+  left: calc(50% + (var(--dock-left) - var(--dock-right)) / 2 / var(--ui-zoom));
+  width: max-content; max-width: calc(100% - (var(--dock-left) + var(--dock-right)) / var(--ui-zoom) - 32px);
+  flex-wrap: wrap; justify-content: center;
+}
+#editor-view.split-open:not(.split-overlay) #searchbar input { flex: 1 1 100px; min-width: 0; }
+#editor-view.split-overlay #searchbar { top: calc(28px / var(--ui-zoom) + 48px); }
 @media (prefers-reduced-motion: no-preference) {
   #split-column { transition: transform 0.18s ease, visibility 0s linear 0.18s; }
   #editor-view.split-open #split-column { transition: transform 0.18s ease; }
