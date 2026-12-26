@@ -21,6 +21,7 @@
 // record, so after an undo or redo they are worked out again from the lines as they are.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 import type { Place } from './places.ts';
@@ -31,6 +32,8 @@ declare function cleanPasteHtml(html: string, dashes?: unknown): string;
 interface Pane {
   readonly place: Place;
   seen(): boolean;
+  parts: NotesParts;
+  listStatus: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   beforeLeave(fn: () => Promise<void>): void;
@@ -59,6 +62,8 @@ export interface PaneEditOptions {
   reload(): Promise<void>;
   tell(text: string): void;
   warn(text: string): void;
+  /** Where tell says it. */
+  status: HTMLElement;
 }
 
 const SAVE_AFTER = 800;
@@ -522,7 +527,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ place: () => pane.place, bookOpen: () => !!neo.book(), root: pane.root, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ pane, bookOpen: () => !!neo.book(), redraw: o.redraw, pageStatus: o.status });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';

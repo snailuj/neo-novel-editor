@@ -40,13 +40,11 @@ import { titleIndex } from '../pages/titles.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { linksIn } from './links.ts';
+import { notesMenu, notesParts } from './notes-parts.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
-
-// NEO's own small menu (app/core.js), a global of the window: resolves with the value chosen, or null
-declare function popMenu(x: number, y: number, items: ({ label: string; value: string; disabled?: boolean } | '-')[], o?: { from?: Element | null }): Promise<string | null>;
 
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the column's editing and marks see it. */
@@ -551,7 +549,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const id = stored?.id;
     if (!id) return;
     const box = actionsButton.getBoundingClientRect();
-    const choice = await popMenu(box.left, box.bottom, [
+    const choice = await notesMenu(box.left, box.bottom, [
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
       '-',
@@ -613,6 +611,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     get place() { return at; },
     /** Whether what is said on the page now is there for the writer: not while it goes to its other place, nor under another of NEO's screens. */
     seen: () => !leavingPlace && root.checkVisibility(),
+    /** The rest of the notes, where they stand now: the tree of pages, what is beside the page, and their menus. */
+    parts: notesParts(() => at),
+    /** Where the tree says things. */
+    listStatus: tree.status,
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,

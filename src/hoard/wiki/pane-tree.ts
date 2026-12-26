@@ -15,13 +15,11 @@ import { renamePage, type PagesWindow } from '../pages/window.ts';
 import { titleOf, type Tree } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
+import { notesMenu } from './notes-parts.ts';
 import {
   allFolders, buildTree, CLOSED, explain, filterPages, folderOf, foldersIn, judge, madeHtml, place, rowLabel, rowName,
   sharedReads, step, visibleRows, type Ask, type Editor, type EditorEvent, type Folder, type Listed, type Row,
 } from './tree.ts';
-
-// NEO's own small menu (app/core.js), a global of the window: resolves with the value chosen, or null
-declare function popMenu(x: number, y: number, items: { label: string; value: string }[], o?: { from?: Element | null }): Promise<string | null>;
 
 export interface TreeHost {
   /** The page shown in the column. */
@@ -471,7 +469,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     const r = rows.find((row) => row.key === b.dataset['key']);
     if (!r) return;
     setActive(r.key);
-    const choice = await popMenu(x, y, r.kind === 'page'
+    const choice = await notesMenu(x, y, r.kind === 'page'
       ? [{ label: t('Open'), value: 'open' }, { label: t('Rename page…'), value: 'rename' }, { label: t('Move page…'), value: 'move' }]
       : [{ label: t('New page here'), value: 'new' }], { from: b });
     if (choice === null && !element.contains(document.activeElement)) return;
@@ -622,6 +620,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   return {
     element,
     refresh,
+    status,
     /** The stored page the column shows, marked on its row, its folders opened so the row is there when Pages shows. */
     markShown(id: string | null) {
       const moved = id !== shownId; // the same page drawn again leaves the list as the writer has it

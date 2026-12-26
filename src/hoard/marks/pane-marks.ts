@@ -26,6 +26,7 @@ import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
 import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
+import type { NotesParts } from '../wiki/notes-parts.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Place } from '../wiki/places.ts';
@@ -41,6 +42,8 @@ import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 interface Pane {
   readonly place: Place;
   seen(): boolean;
+  parts: NotesParts;
+  listStatus: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   shown(): ShownPage | null;
@@ -701,6 +704,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     reload: () => pane.reload(),
     tell: (text) => { status.textContent = text; },
     warn: (text) => { alert.textContent = text; },
+    status,
   });
 
   const notes = startNoteEdit(neo, pane, {

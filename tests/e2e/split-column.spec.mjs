@@ -343,7 +343,7 @@ test('the divider is a focusable vertical separator with a name, a value and a 4
 test('the wheel over the column never scrolls the manuscript', async () => {
   const { app, page, close } = await start();
   try {
-    await setWindow(app, page, 1800); // wide enough for a margin beside the page that is not a hover zone
+    await setWindow(app, page, 1800); // wide enough for a margin beside the page
     await pin(page, {});
     await openColumn(page);
     const m = await measure(page);
@@ -351,7 +351,9 @@ test('the wheel over the column never scrolls the manuscript', async () => {
     expect(await page.evaluate(() => { const s = document.querySelector('#paper-scroll'); return s.scrollHeight > s.clientHeight + 200; })).toBe(true);
     // the baseline: over the book's margin the wheel does scroll it
     expect(m.paper.left).toBeGreaterThan(120);
-    await page.mouse.move(m.paper.left / 2, 300);
+    // close to the page: nearer the window's edge the pointer opens the chapters pane
+    await page.mouse.move(m.paper.left - 8, 300);
+    expect(await page.evaluate((x) => document.elementFromPoint(x, 300).id, m.paper.left - 8)).toBe('editor-view');
     await page.mouse.wheel(0, 300);
     await expect.poll(top).toBeGreaterThan(100);
     const scrolled = await top();

@@ -208,6 +208,8 @@ body.light .hoard-tree { --hoard-row: #4a463f; --hoard-row-hi: #1c1a17; --hoard-
 }
 .hoard-tree :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hoard-tree .hoard-alert, .hoard-tree .hoard-status, .hoard-tree-empty { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
+/* in sight however far down the list the writer is */
+.hoard-tree .hoard-tree-status { position: sticky; inset-block-start: 0; z-index: 4; margin: 0; padding: 4px 14px 8px 18px; background: var(--pane); }
 .hoard-tree-empty { font-size: 12px; color: var(--muted); }
 /* --tree-in and --tree-out: where the rows start and end, which the Notes screen sets for itself */
 .hoard-tree-list, .hoard-tree-sub { list-style: none; margin: 0; padding: 0; }
