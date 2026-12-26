@@ -53,6 +53,8 @@ export interface Journal {
   seen(p: string, version: string, by: 'pull' | 'send', seq?: number): void;
   /** The version lines of each path read when the journal was opened, oldest first. */
   versions(): Map<string, SeenVersion[]>;
+  /** Has the pending delete of `p` wait for `after` instead. */
+  waitFor(p: string, after: string): void;
   /** Records that the pending delete of `p` is about to go out. */
   asking(p: string, seq: number | null): void;
   /** Records a save about to go out. */
@@ -145,6 +147,12 @@ export function openJournal(file: string, log: Log, { beforeCompact }: { beforeC
       const id = next;
       next += 1;
       line(JSON.stringify({ ver: p, version, id, by, seq } satisfies Ver), false);
+    },
+    waitFor(p, after) {
+      const entry = entries.get(p);
+      if (!entry) return;
+      entry.after = after;
+      line(JSON.stringify(entry), false);
     },
     asking(p, seq) {
       const entry = entries.get(p);

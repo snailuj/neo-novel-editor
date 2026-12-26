@@ -121,6 +121,10 @@ export interface LibraryStore {
   deleteChapter(bookId: string, chapterId: string, seen?: string[]): Promise<true>;
   /** Words not confirmed saved, kept in a new file in the library's Unsaved folder: its path, or null when the chapter file already holds them. */
   keepUnsaved(bookId: string, chapterId: string, html: string): Promise<string | null>;
+  /** The same for a list beside the book: its path, or null when the list's file lacks no words of `data`. */
+  keepUnsavedList(bookId: string, name: string, data: Json): Promise<string | null>;
+  /** Removes a copy this process kept and no longer needs; false, and logged, for any other file. */
+  dropUnsaved(file: string): Promise<boolean>;
 
   /** A notes or outline page; null when the book has no such page yet. Throws unreadable, cloud_only. */
   readAux(bookId: string, name: string): Promise<string | null>;

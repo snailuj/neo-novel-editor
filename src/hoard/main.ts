@@ -1,7 +1,7 @@
 // hoard's main half, which plugins-main.js starts once NEO's window is up. It answers the
 // window half's health check (ping), and keeps the library's history in git: every
 // landed write feeds the checkpoints, the window asks for one on a chapter switch or a
-// book closing, and quitting makes one last commit. It keeps the writer's marks in
+// book closing, and quitting waits for the pages being saved and makes one last commit. It keeps the writer's marks in
 // sidecars under .neo/, which the history commits with the chapters, imports hoard's
 // Markdown pages as page files, searches the library's files, and reads each
 // chapter the writer leaves for wiki pages it names (companion/), and carries changes
@@ -79,19 +79,29 @@ function startHistory(host: NeoMainHost): GitLayer {
   host.handle('git.blame', (payload) => layer.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));
   host.handle('git.status', () => layer.status());
   host.handle('git.keep-history', () => keepHistory(host, layer));
+  return layer;
+}
 
-  // One last commit before NEO quits, at most five seconds; whatever it misses is on
-  // disk and committed at the next start.
+const CLOSE_WITHIN = 5_000;
+
+// Before NEO quits, the page saves the closing window sent land, and then one last commit is
+// made. Each has at most five seconds: whatever the commit misses is on disk and committed
+// at the next start, and a note's words are kept by the window until its save answers.
+function finishBeforeQuit(host: NeoMainHost, layer: GitLayer, pages: PageStore): void {
+  const landed = async () => {
+    const late = new Promise<void>((resolve) => { setTimeout(resolve, CLOSE_WITHIN); });
+    await Promise.race([pages.settled(), late]);
+    if (pages.busy) host.log('error', 'pages: a save was still running when NEO quit');
+  };
   let closed = false;
   app.on('will-quit', (event) => {
-    if (closed || layer.status().state !== 'tracked') return;
+    if (closed || (!pages.busy && layer.status().state !== 'tracked')) return;
     event.preventDefault();
-    layer.close(5_000).finally(() => {
+    landed().then(() => layer.close(CLOSE_WITHIN)).finally(() => {
       closed = true;
       app.quit();
     });
   });
-  return layer;
 }
 
 // Search: the library's files are read in a worker process, started on the first
@@ -141,6 +151,7 @@ export function activate(host: NeoMainHost): void {
   const opened = layer.open().catch((err: unknown) => host.log('error', 'git.open failed', String(err)));
   const { store: pages } = startPages(host, layer, opened);
   pageHolder.store = pages;
+  finishBeforeQuit(host, layer, pages);
   // Every stored-page save, whoever makes it, is announced here and nowhere else.
   signalPageChanges(pages, gate, pairs, host.log.bind(host));
   startReview(host, marks, { layer, pages });

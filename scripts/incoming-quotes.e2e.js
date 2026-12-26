@@ -60,6 +60,8 @@ async function main() {
         const previous = clipboard.availableFormats().map((format) => [format, clipboard.readBuffer(format)]);
         try {
           clipboard.writeText("'You aren't,' she replied.");
+          // On Linux a paste in the same moment as the copy can hand the page an empty text
+          await tick();
           wc.pasteAndMatchStyle();
           const until = Date.now() + 3000;
           while (!(await js("document.querySelector('.chapter-body').textContent")) && Date.now() < until) await tick();

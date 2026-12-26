@@ -39,8 +39,9 @@ export async function paneSettled(page) {
 /**
  * A tracked library holding wiki/Vell.html (html), the librarian's when librarian is set,
  * launched with a book open beside the pane showing the page once its first commit is in.
+ * With `tracked` false the library has no history, and nothing waits on git.
  */
-export async function pageBeside(html, { librarian = false, extra = {}, userAgent } = {}) {
+export async function pageBeside(html, { librarian = false, extra = {}, userAgent, tracked = true } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'neo-test-'));
   const library = path.join(profile, 'documents', 'NEO Library');
   await mkdir(path.join(library, 'wiki'), { recursive: true });
@@ -62,15 +63,15 @@ export async function pageBeside(html, { librarian = false, extra = {}, userAgen
       version: 1, source: { path: '/synthetic/vell.md', name: 'Vell', sha256: 'a'.repeat(64) }, frontmatter: { type: 'lore' }, imported: '2026-10-16T09:00:00.000Z',
     }));
   }
-  execFileSync('git', ['init', '-q'], { cwd: library });
+  if (tracked) execFileSync('git', ['init', '-q'], { cwd: library });
   const fixture = await launchProfile(profile, { userAgent });
   try {
     const { page } = fixture;
     await page.waitForFunction(() => !!window.hoard);
-    await expect.poll(() => page.evaluate(() => window.hoard.gitStatus().then((s) => s.state))).toBe('tracked');
+    await expect.poll(() => page.evaluate(() => window.hoard.gitStatus().then((s) => s.state))).toBe(tracked ? 'tracked' : 'untracked');
     await seedBook(page, BOOK_HTML);
     // the setup's own writes are in history before the pane changes anything
-    await expect.poll(() => pageAuthors(library).length, { timeout: 10_000 }).toBeGreaterThan(0);
+    if (tracked) await expect.poll(() => pageAuthors(library).length, { timeout: 10_000 }).toBeGreaterThan(0);
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), VELL);
     await expect(page.locator('.hoard-wiki-page > p').first()).toBeVisible();
     await paneSettled(page);

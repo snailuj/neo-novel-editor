@@ -24,6 +24,7 @@ import { PageHistory } from './history.ts';
 import { openOutside } from '../web-link.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import { startPagesTree } from './pane-tree.ts';
+import { selectAgain, selectionIn } from './points.ts';
 import type { Listed } from './tree.ts';
 
 interface StoredRead { id: string; title: string; html: string }
@@ -107,6 +108,9 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
   const status = el('p', 'hoard-status hoard-wiki-status');
   status.setAttribute('role', 'status');
   const body = el('div', 'hoard-wiki-page');
+  // counts the writer's changes to the lines shown
+  let typed = 0;
+  body.addEventListener('input', () => { typed++; });
   const empty = el('p', 'hoard-wiki-empty', 'Ctrl+click a [[link]] in your writing, or put the caret in one and choose Plugins > Follow Link, to look its page up here. Or open Pages above and pick one.');
   const tree = startPagesTree(neo, {
     open: (id) => open(id),
@@ -294,6 +298,38 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     body.replaceChildren(...lines);
   };
 
+  // The page to show and the list its links are read against, or null when another page has
+  // been asked for or it did not read. What the writer types while they are read is not in
+  // them, so it is saved and they are read again, before anything is drawn over it.
+  const readAgain = async (id: string, wanted: () => boolean): Promise<{ page: StoredRead | null; library: Listed[] } | null> => {
+    for (;;) {
+      const before = typed;
+      await beforeLeaving();
+      if (!wanted()) return null;
+      try {
+        // read for each page drawn, so its links reach the library as it is now; this showing's
+        // own list, so one read earlier and answered later never decides them
+        const library = await readList();
+        const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
+        if (!wanted()) return null;
+        if (typed === before) return { page, library };
+      } catch (err) {
+        if (wanted()) status.textContent = `The page could not be read: ${err instanceof Error ? err.message : String(err)}`;
+        return null;
+      }
+    }
+  };
+
+  // The focus to the page just drawn, unless the writer has it somewhere of their own.
+  const focusTitle = () => {
+    // a page opened from the tree leaves the focus on its row, and a writer gone back to the
+    // book while the page was read stays there; a link drawn over falls to the body
+    const here = document.activeElement;
+    // and one typing in a note's editor or in a comment's box, which the page shown again
+    // leaves open, stays there
+    if (!here || here === document.body || (root.contains(here) && !tree.element.contains(here) && !here.closest('.hoard-note-editor, textarea'))) title.focus();
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
     const id = history.current;
@@ -305,21 +341,11 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     if (hadFocus && !root.contains(document.activeElement)) title.focus();
     if (!id) return;
     const mine = ++asked;
-    await beforeLeaving();
-    if (mine !== asked) return;
-    let page: StoredRead | null;
-    // read for each page drawn, so its links reach the library as it is now; this showing's
-    // own list, so one read earlier and answered later never decides them
-    let library: Listed[];
-    try {
-      library = await readList();
-      page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
-    } catch (err) {
-      if (mine !== asked) return;
-      status.textContent = `The page could not be read: ${err instanceof Error ? err.message : String(err)}`;
-      return;
-    }
-    if (mine !== asked) return;
+    const got = await readAgain(id, () => mine === asked);
+    if (!got) return;
+    const { page, library } = got;
+    // the page the writer is typing in, drawn again: the caret goes back where it was
+    const caret = !at && stored?.id === id ? selectionIn(body) : null;
     stored = page ? { id, title: page.title, html: page.html } : null;
     where.textContent = stored ? id.split('/').slice(0, -1).join(' / ') : '';
     if (!page) {
@@ -334,12 +360,8 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
     tree.markShown(stored?.id ?? null);
     refreshNav();
-    // a page opened from the tree leaves the focus on its row, and a writer gone back to the
-    // book while the page was read stays there; a link drawn over falls to the body
-    const here = document.activeElement;
-    // and one typing in a note's editor, which the page shown again leaves open, stays there
-    const inPane = !here || here === document.body || (root.contains(here) && !tree.element.contains(here) && !here.closest('.hoard-note-editor'));
-    if (hadFocus && inPane) title.focus();
+    if (caret) selectAgain(body, caret);
+    else if (hadFocus) focusTitle();
   };
 
   /** A stored page shown, and with at the words there marked and scrolled to. */

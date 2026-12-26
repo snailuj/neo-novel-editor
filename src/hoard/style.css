@@ -185,12 +185,22 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-wiki-pane:hover .hoard-pane-direct, .hoard-pane-direct:focus-visible { opacity: 1; }
 .hoard-pane-direct:hover { color: var(--accent); }
 /* An ordinary HTML note's editor (wiki/note-edit.ts), in the pane's own colours. */
-.hoard-note-mode button {
+.hoard-note-mode button, .hoard-note-beside button {
   background: none; border: 1px solid var(--muted); border-radius: 4px; color: inherit; font-size: 12px;
   padding-inline: 12px; min-block-size: 44px; min-inline-size: 44px;
 }
-.hoard-note-mode button:hover { border-color: var(--accent); color: var(--accent); }
-.hoard-note-mode button[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+.hoard-note-mode button:hover, .hoard-note-beside button:hover { border-color: var(--accent); color: var(--accent); }
+.hoard-note-mode button[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
+/* Words typed before NEO closed that the note may lack, shown with it until they are removed. */
+.hoard-note-beside {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 12px; padding: 8px 12px;
+  border: 1px solid var(--muted); border-radius: 4px;
+}
+.hoard-note-beside-words {
+  flex: 1 1 100%; max-block-size: 12em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 13px; user-select: text; cursor: text;
+}
+.hoard-note-beside-words:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hoard-note-editor {
   --hne-text: currentColor; --hne-muted: var(--muted); --hne-accent: var(--accent); --hne-on-accent: var(--bg);
   --hne-border: color-mix(in srgb, var(--muted) 45%, transparent); --hne-tooltip-bg: var(--pane);
