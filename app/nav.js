@@ -441,8 +441,7 @@ const navTabs = (() => {
       };
     },
     // where F6 lands: the first row of the view's own list, or the selected tab of a plugin's
-    isOwnSelected: () => selectedTab() === tabs[0],
-    focusSelected: () => selectedTab().button.focus()
+    isOwnSelected: () => selectedTab() === tabs[0]
   };
 })();
 
