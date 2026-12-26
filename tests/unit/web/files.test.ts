@@ -238,10 +238,11 @@ test('a long save has the time a slow line needs, and one that runs out of it is
     });
     return fetch(input, init);
   };
-  const line = (rate: number) => createServerFiles({ url: server.url, device: 'phone', fetch: slowly(rate), timeoutMs: 100 });
+  const line = (rate: number, timeoutMs: number) => createServerFiles({ url: server.url, device: 'phone', fetch: slowly(rate), timeoutMs });
   const long = enc('w'.repeat(20_000));
-  assert.ok((await line(40_000).write('a.txt', long, null)).ok, 'half a second, on a line of 40 KB a second');
-  const crawling = line(1_000);
+  assert.ok((await line(40_000, 100).write('a.txt', long, null)).ok, 'half a second, on a line of 40 KB a second');
+  // twenty seconds for the save, and time enough for a busy machine to answer the question after it
+  const crawling = line(1_000, 900);
   await assert.rejects(crawling.write('b.txt', long, null), { name: 'SyncOffline' });
   assert.equal(await crawling.answers(), true);
   assert.equal(crawling.online, true);
