@@ -477,6 +477,36 @@ test('over random words and places beside links, what is composed reads as it wo
   });
 });
 
+// Rule: a newer file taken in while a word is composed beside a link moves neither the word nor
+// what the input method knows of it, so the word is there once, on its own side of the link.
+const ROUND = { 'changed above and below': ['Top new.', 'End new.'], 'moved between the others': ['End.', 'Top.'] };
+for (const [how, [above, below]] of Object.entries(ROUND)) {
+  test(`a word composed beside a link stays whole when its paragraph is ${how} elsewhere`, async () => {
+    const paragraphs = (...lines) => quay(lines.join('</p>\n<p>'));
+    const beside = (words) => `By ${ALONG}${words} now`;
+    await withNote(async ({ page, library }) => {
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), QUAY);
+      await expect(page.locator(LINES)).toHaveCount(3);
+      await edit(page);
+      await page.locator(EDITOR).focus();
+      await page.keyboard.press('Control+Home');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Home');
+      for (let i = 0; i < BY_THE_WALL; i++) await page.keyboard.press('ArrowRight');
+      const cdp = await page.context().newCDPSession(page);
+      const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      await compose('n');
+      await compose('ni');
+      await writeFile(path.join(library, ...QUAY.split('/')), paragraphs(above, beside(''), below));
+      await expect(page.locator(EDITOR).locator('.cm-line').first()).toHaveText(above);
+      await compose('ni h');
+      await cdp.send('Input.insertText', { text: '\u4f60\u597d' });
+      await page.keyboard.type('!');
+      await expect.poll(() => pageFile(library, QUAY)).toBe(paragraphs(above, beside('\u4f60\u597d!'), below));
+    }, { extra: { [QUAY]: paragraphs('Top.', beside(''), 'End.') } });
+  });
+}
+
 // Chrome on Android, where CodeMirror takes text in through an EditContext: the keyboard sees
 // the note's source, and no composition is told of on the page. Text goes where it is sent there.
 const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';

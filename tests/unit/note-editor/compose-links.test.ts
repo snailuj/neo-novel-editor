@@ -193,6 +193,37 @@ describe("what happens while text beside a link is composed, or before it is set
     });
   }
 
+  // The caret's own line is the same in both; what is round it, or where it stands, is not.
+  const LINE = `<li>‹[[Quay]]s› now</li>`;
+  const ROUND: [string, string, string][] = [
+    ["on both sides of it", `<ul>\n<li>One</li>\n${LINE}\n<li>End</li>\n</ul>`, `<ul>\n<li>One new</li>\n${LINE}\n<li>End new</li>\n</ul>`],
+    ["that moves its line", `<ul>\n<li>One</li>\n${LINE}\n<li>End</li>\n</ul>`, `<ul>\n<li>End</li>\n${LINE}\n<li>One</li>\n</ul>`],
+    ["that adds a line like it above", `<ul>\n${LINE}\n</ul>`, `<ul>\n<li>[[Tar]]</li>\n${LINE}\n</ul>`],
+    ["that adds a line like it below", `<ul>\n${LINE}\n</ul>`, `<ul>\n${LINE}\n<li>[[Quay]]s then</li>\n</ul>`],
+  ];
+  for (const [where, was, becomes] of ROUND) {
+    it(`a change made elsewhere ${where} is taken in round it, and it is still settled once`, async () => {
+      const bare = (text: string) => text.replace(/[‹›]/g, "");
+      const editor = mount(bare(was));
+      const marks = [was.indexOf("‹"), was.indexOf("›") - 1] as const;
+      await composeThrough(editor, ["Quay", "Quays"], marks, (step) => {
+        if (step) return;
+        const { head } = editor.view.state.selection.main;
+        const doc = editor.getDoc();
+        const from = was.indexOf("<li>‹");
+        const line = doc.slice(from, doc.indexOf("\n", from));
+        const next = becomes.replace(LINE, () => line);
+        const at = next.indexOf(line) + head - from;
+        editor.update(next, { anchor: at, head: at });
+        expect(editor.getDoc()).toBe(next);
+        expect(editor.view.state.selection.main.head).toBe(at);
+      });
+      expect(editor.getDoc()).toBe(bare(becomes));
+      type(editor, "x");
+      expect(shown(editor)).toContain("Quaysx now");
+    });
+  }
+
   it("a change made elsewhere that takes the word out has the last word", async () => {
     const { editor, done } = start(`by ${PART} now`, ["Quai"], (now) => now.update("<p>by now</p>"));
     await done;

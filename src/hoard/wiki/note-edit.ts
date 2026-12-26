@@ -76,12 +76,9 @@ const button = (className: string, text: string) => {
 /** The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too. */
 function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
   const was = getDoc();
-  const { anchor, head } = view.state.selection.main;
-  const [from, to] = [followed(anchor, was, text), followed(head, was, text)];
-  update(text);
-  const now = view.state.selection.main;
-  if (from === null || to === null || (from === now.anchor && to === now.head)) return;
-  view.dispatch({ selection: { anchor: from, head: to } });
+  const { main } = view.state.selection;
+  const [anchor, head] = [followed(main.anchor, was, text), followed(main.head, was, text)];
+  update(text, anchor === null || head === null ? null : { anchor, head });
 }
 
 /** Pages whose titles hold the words, those that start with them first. */
