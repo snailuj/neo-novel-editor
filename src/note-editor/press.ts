@@ -39,39 +39,49 @@ export function dropRest({ dom }: EditorView, again = 0): void {
 const STRAY = 4;
 const near = (a: MouseEvent, b: MouseEvent): boolean => Math.abs(a.clientX - b.clientX) <= STRAY && Math.abs(a.clientY - b.clientY) <= STRAY;
 
-/** Another press on the text, at the caret that the press before it left, wherever that is now. */
+/** Whether what is selected is no longer where the button was pressed. While it is, the press needs no help. */
+function moved(view: EditorView, { clientX: x, clientY: y }: MouseEvent): boolean {
+  const { from, to } = view.state.selection.main;
+  const pos = view.posAtCoords({ x, y }, false);
+  return pos < from || pos > to;
+}
+
+/** Another press on the letter that the press before it left the caret at, wherever that is now. */
 function pressAtCaret(view: EditorView, { detail }: MouseEvent): void {
   const { from, assoc } = view.state.selection.main;
   const side = assoc < 0 ? -1 : 1;
-  // CodeMirror keeps the selection's lines drawn, so it has a place also when it has left the screen
-  const at = view.coordsAtPos(from, side)!;
+  // CodeMirror keeps the selection's lines drawn, so the caret has a place also off the screen
+  const caret = view.coordsAtPos(from, side);
+  if (!caret) return;
+  // in right-to-left text the letter is on the other side; one written as an entity, `&amp;`, has no place of its own
+  const letter = view.coordsForChar(side < 0 ? from - 1 : from);
+  const clientX = letter ? (letter.left + letter.right) / 2 : caret.left + side;
   const View = view.dom.ownerDocument.defaultView!;
-  const where = { clientX: at.left + side, clientY: (at.top + at.bottom) / 2 };
-  view.contentDOM.dispatchEvent(new View.MouseEvent("mousedown", { bubbles: true, cancelable: true, detail, ...where }));
+  view.contentDOM.dispatchEvent(new View.MouseEvent("mousedown", { bubbles: true, cancelable: true, detail, clientX, clientY: (caret.top + caret.bottom) / 2 }));
 }
 
 /**
  * A press on the text can shut what is open as HTML above it, and move the words from under the
- * pointer. So until the next press elsewhere, a hand that strays while it holds the button starts
- * no drag, and the rest of a double or triple click goes to the text, at the caret.
+ * pointer. While they are gone from there, a hand that strays as it holds the button starts no
+ * drag, and the rest of a double or triple click goes to the text, at the caret. The first click
+ * goes on as ever, as the rest of the app may wait for one.
  */
 function keepToFirst(view: EditorView, first: MouseEvent): void {
   const window = view.dom.ownerDocument.defaultView!;
   const parts = ["mousedown", "mousemove", "click"] as const;
-  let dragged = false;
+  // a hand strays from its latest press, which can be some way from the first
+  let last = first;
   const rest = (event: MouseEvent): void => {
-    const { type, detail } = event;
     // untrusted is the press that pressAtCaret makes
     if (!event.isTrusted) return;
-    if (type === "mousemove") {
-      dragged ||= !near(first, event);
-      if (!dragged) event.stopImmediatePropagation();
-    } else if (!view.dom.isConnected || (type === "mousedown" && (detail < 2 || !near(first, event)))) {
+    if (event.type === "mousedown") last = event;
+    // a press elsewhere is no part of this one, and one on a note since closed goes to what is there now
+    if (!view.dom.isConnected || (last === event && (event.detail < 2 || !near(first, event)))) {
       for (const part of parts) window.removeEventListener(part, rest, true);
-    } else if (detail > 1) {
+    } else if (event.detail !== 1 && near(last, event) && moved(view, last)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (type === "mousedown") pressAtCaret(view, event);
+      if (last === event) pressAtCaret(view, event);
     }
   };
   for (const part of parts) window.addEventListener(part, rest, true);

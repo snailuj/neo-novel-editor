@@ -162,6 +162,70 @@ test('a table that comes under the pointer gets no click from the double one, so
   });
 });
 
+test('under HTML that shuts, a second press that lands and strays a little way off keeps to its word', async () => {
+  const doc = note(TABLE);
+  await withNote(doc, async ({ page, file }) => {
+    await showHtml(page);
+    const { x, y } = await aim(page, 'foxtrot');
+    await page.evaluate(() => document.addEventListener('click', ({ detail }) => { window.clicks = [...window.clicks ?? [], detail]; }));
+    await page.mouse.move(x, y);
+    await press(page);
+    // 5 pixels from the first press, and 2 from its own
+    await page.mouse.move(x + 3, y);
+    await press(page, 2, 5, { x, y });
+    await typeAndUndo(page, file, doc, doc.replace('foxtrot', 'Zed'), 'a second press that strays');
+    expect(await page.evaluate(() => window.clicks), 'the first click goes on to the app').toEqual([1]);
+  });
+});
+
+test('over HTML that shuts, a double tap by touch takes its word', async () => {
+  const doc = note(TABLE);
+  await withNote(doc, async ({ page, file }) => {
+    await showHtml(page);
+    const { x, y } = await aim(page, 'bravo');
+    const touch = await page.context().newCDPSession(page);
+    for (let tap = 0; tap < 2; tap += 1) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await expect(page.locator(`${EDITOR} .hne-source-block`)).toHaveCount(0);
+    await typeAndUndo(page, file, doc, doc.replace('bravo', 'Zed'), 'a double tap');
+  });
+});
+
+test('over HTML that shuts, a drag of under 4 pixels takes the narrow letter it crossed', async () => {
+  const doc = note(TABLE);
+  await withNote(doc, async ({ page, file }) => {
+    await showHtml(page);
+    const { left, y } = await aim(page, ',');
+    await page.mouse.move(left - 0.6, y);
+    await press(page, 1, 3.4, { x: left, y });
+    await expect(page.locator(`${EDITOR} .hne-source-block`)).toHaveCount(0);
+    await typeAndUndo(page, file, doc, doc.replace(',', 'Zed'), 'a short drag');
+  });
+});
+
+for (const [where, near] of [['over', 'charlie'], ['under', 'romeo']]) {
+  test(`${where} HTML that shuts, a double click on either edge of a right-to-left word or a sign takes it`, async () => {
+    const word = '\u05e9\u05dc\u05d5\u05dd';
+    const doc = note(TABLE).replace(near, `${near} &amp; so ${word} on`);
+    await withNote(doc, async ({ page, file }) => {
+      for (const [shown, written] of [[word, word], ['&', '&amp;']]) {
+        for (const edge of ['left', 'right']) {
+          const why = `the ${edge} of ${shown}`;
+          await showHtml(page);
+          const at = await aim(page, shown);
+          await page.mouse.dblclick(at[edge], at.y);
+          await page.keyboard.press('Delete');
+          await expect.poll(file, why).toBe(doc.replace(written, ''));
+          await page.keyboard.press('Control+z');
+          await expect.poll(file, why).toBe(doc);
+        }
+      }
+    });
+  });
+}
+
 test('after the HTML has shut, a double click at the end of a word takes it, and one held and dragged takes whole words', async () => {
   const doc = note(TABLE);
   await withNote(doc, async ({ page, file }) => {
