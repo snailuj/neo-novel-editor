@@ -249,6 +249,28 @@ describe('the strip, for a keyboard', () => {
     expect(buttons(editor).every((b) => b.tagName === 'BUTTON' && (b.getAttribute('aria-label') ?? b.textContent)!.length > 5)).toBe(true);
   });
 
+  it('gives the keyboard back to the cell for a letter, before it is typed, and for no key that is not one', () => {
+    const editor = mount(NOTE);
+    const down = (name: string, mods: KeyboardEventInit = {}) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...mods }));
+    enter(editor, 1, 1);
+    click(button(editor, DOTS));
+    const all = buttons(editor).length;
+    const letters = ['t', 'T', '7', '.', 'é', 'Dead', 'Process'];
+    for (const [i, name] of Array.from({ length: all + 1 }, (_, n) => letters.map((letter) => [n, letter] as const)).flat()) {
+      if (button(editor, DOTS).getAttribute('aria-expanded') !== 'true') click(button(editor, DOTS));
+      const from = [...buttons(editor), strip(editor)][i]!;
+      for (const [other, mods] of [[' ', {}], ['Shift', {}], ['ArrowDown', {}], ['F5', {}], ['t', { ctrlKey: true }], ['t', { altKey: true }], ['t', { metaKey: true }]] as const) {
+        from.focus();
+        down(other, mods);
+        expect([other, mods, document.activeElement === from]).toEqual([other, mods, true]);
+      }
+      // the browser types it where the keyboard is then, unless it is told not to
+      expect([name, down(name), where(editor)]).toEqual([name, true, '1,1']);
+    }
+    expect(editor.getDoc()).toBe(NOTE);
+  });
+
   it('keeps the keyboard when the button that had it goes, for no other button to be pressed, and Esc gives it back', () => {
     const editor = mount(note(HEAD, MON, TUE));
     enter(editor, 1, 0);

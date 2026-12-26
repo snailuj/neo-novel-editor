@@ -3,6 +3,9 @@
 
 import type { EditorView } from '@codemirror/view';
 
+/** Whether a key types a letter or a sign, and is not held with one that gives an order. */
+export const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
+
 const PARTS = ["keydown", "keyup", "mousedown", "mouseup", "click", "dblclick"] as const;
 
 /**

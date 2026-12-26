@@ -29,7 +29,7 @@ import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
-import { dropRest } from './press.ts';
+import { dropRest, printed } from './press.ts';
 import { modelField, rawChanges, reshape, throughCell, trusted } from './state.ts';
 import { cellsOf, fillCell, leaveStrip, openMore, say, seated, showActs, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
@@ -113,8 +113,6 @@ const historyOf = (note: EditorView): Extension => [
 
 /** A pause this long, in milliseconds, and the next key is no longer of the word before it. */
 const PAUSE = 1000;
-
-const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
 
 /** Whether a key can be of the word that was being composed. */
 const ofWord = (event: KeyboardEvent): boolean =>

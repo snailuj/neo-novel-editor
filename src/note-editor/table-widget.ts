@@ -9,7 +9,7 @@ import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
 import { linkAt } from './links.ts';
 import type { Elem, Range } from './model.ts';
-import { dropRest } from './press.ts';
+import { dropRest, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField } from './state.ts';
@@ -157,8 +157,10 @@ export class TableWidget extends WidgetType {
       if (detail === 0 || target === more) strip.scrollIntoView({ block: "nearest" });
     });
     strip.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
+      const { key } = event;
+      if (key === "Escape") event.preventDefault();
+      // a letter, or a key that begins one, is typed where the keyboard is by then
+      else if (key === " " || !(printed(event) || /^(Dead|Process)$/.test(key))) return;
       leaveStrip(view, box);
     });
     return strip;

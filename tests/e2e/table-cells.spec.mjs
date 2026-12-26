@@ -635,6 +635,27 @@ test('a key pressed again does nothing once its button has gone, and the button 
   });
 });
 
+test('a letter typed after a key has pressed a button goes in the cell, and so do those after it, spaces too', async () => {
+  await withNote(HOURS, async ({ page, file }) => {
+    for (const key of ['Enter', 'Space']) {
+      for (const [name, words, after] of ONCE) {
+        await page.locator(`${EDITOR} td`, { hasText: words }).click();
+        await page.keyboard.press('End');
+        if (!(await inStrip(page, name).isVisible())) await inStrip(page, 'More for this table').click();
+        await inStrip(page, name).focus();
+        await page.keyboard.press(key);
+        await page.keyboard.type('the tern (7)');
+        await expect.poll(file, `${name}, ${key}`).toBe(after.replace('|', 'the tern (7)'));
+        for (let i = 0; i < 9 && file() !== PLAIN; i++) {
+          await page.keyboard.press('Control+z');
+          await page.waitForTimeout(i < 2 ? 0 : 900);
+        }
+        await expect.poll(file).toBe(PLAIN);
+      }
+    }
+  });
+});
+
 test('a word being composed stays in its cell when a button is pressed, and the next one goes in the new cell', async () => {
   await withNote(NOTE, async ({ page, file }) => {
     await cell(page, 1, 1).click();
