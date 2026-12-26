@@ -22,11 +22,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a feature. The product is 
 |---|---|
 | `main.js` | Window, menus, every filesystem operation, import parsing, PDF, backups |
 | `preload.js` | The entire renderer API, `window.neo` |
-| `index.html` | Two views: `#bookshelf-view` and `#editor-view`. CSP is `script-src 'self'` |
+| `index.html` | Three views, one shown at a time: `#bookshelf-view`, `#notes-view` and `#editor-view`. CSP is `script-src 'self'` |
 | `app/*.js` | The whole UI (the window), one file per area, loaded in order by `index.html` and Pocket's page (`scripts/app-files.js` holds the order). They share one global scope, as one file did |
 | `styles.css` | All styling. Tokens are CSS variables at the top |
 | `covers.js` | Shelf covers in the window: seeded canvas art plus real title type. `window.NeoCovers` |
 | `split-column.js` | The page column beside the manuscript, which a plugin fills (`plugins.js`, API 7). `window.NeoSplit`. Pocket does not load it |
+| `notes-screen.js` | The Notes screen: the list and the note shown with no book open, which a plugin fills (`plugins.js`, API 7), and the Books and Notes switch. `window.NeoNotes`. A command that acts on a book does nothing while it shows: ask `notesShowing()`. Pocket does not load it |
 | `art.js` | Painted covers in the main process. OpenAI only. Title and author are never sent to the image model |
 | `i18n.js` | `t()` / `tk()`, shared by main and the window. English source text is the key |
 | `spell-worker.js` | Hunspell WASM, forked with `utilityProcess`. Messages: `load`, `check`, `suggest`, `add` |

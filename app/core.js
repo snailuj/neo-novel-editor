@@ -347,6 +347,9 @@ const $ = (sel) => document.querySelector(sel);
 // The page column (split-column.js) holds a plugin's own editor. A key or action that acts on the
 // book does nothing to the book while the caret is there, so each of them asks this first.
 const inPageColumn = (node) => !!(window.NeoSplit && NeoSplit.contains && NeoSplit.contains(node));
+// The vault's notes show, with no book open (notes-screen.js): what acts on a book, or on the shelf,
+// asks this first and does nothing. Pocket has no such screen.
+const notesShowing = () => !!$('#notes-view') && !$('#notes-view').hidden;
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 // The counters change as the writer types. Swapping their text node (what

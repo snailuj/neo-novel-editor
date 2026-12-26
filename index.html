@@ -15,6 +15,11 @@
   <div id="bookshelf-view">
     <header id="shelf-header">
       <h1>NEO</h1>
+      <!-- Books or notes (notes-screen.js): it moves to #notes-top while the notes show -->
+      <nav id="places" data-i18n-label="Books or notes" hidden>
+        <button type="button" data-place="books" data-i18n>Books</button>
+        <button type="button" data-place="notes" data-i18n>Notes</button>
+      </nav>
       <div class="shelf-header-right">
         <span id="author-chip" data-i18n-title title="Click to change your author name" role="button" tabindex="0"></span>
         <button id="import-btn" data-i18n-title title="Import .docx, .txt, or .md manuscripts"><span aria-hidden="true">&#8681;</span> <span data-i18n>Import</span></button>
@@ -22,6 +27,18 @@
       </div>
     </header>
     <div id="shelves" role="main"></div>
+  </div>
+
+  <!-- ======================= NOTES ======================= -->
+  <!-- The notes with no book open (notes-screen.js): a plugin fills #notes-list and #notes-page -->
+  <div id="notes-view" hidden>
+    <section id="notes-left" data-i18n-label="Your notes">
+      <header id="notes-top"><h1>NEO</h1></header>
+      <div id="notes-list" tabindex="-1"></div>
+      <div id="notes-status" role="status"></div>
+      <div id="notes-edge" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="Resize the list" data-i18n-title title="Drag to resize. Double-click for the usual width."><span class="split-grip" aria-hidden="true"></span></div>
+    </section>
+    <main id="notes-page" tabindex="-1" data-i18n-label="Note"></main>
   </div>
 
   <!-- ======================= FIRST RUN ======================= -->
@@ -163,6 +180,7 @@
   <script src="manuscript.js"></script>
   <script src="plugins.js"></script>
   <script src="split-column.js"></script>
+  <script src="notes-screen.js"></script>
   <script src="app/core.js"></script>
   <script src="app/shelf.js"></script>
   <script src="app/editor.js"></script>

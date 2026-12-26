@@ -98,6 +98,8 @@ document.addEventListener('mouseup', () => {
   if (!el || el === document.body || el.matches(':focus-visible') || el.closest('.modal-backdrop')) return;
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
   else if (el.matches('#split-column button')) pageColumn.element.focus({ preventScroll: true });
+  // on the Notes screen the same, so the note's own keys go on working; a row of the list keeps it
+  else if (el.matches('#notes-page button')) $('#notes-page').focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row
@@ -231,6 +233,7 @@ document.addEventListener('keydown', (e) => {
   if ($('#editor-view').hidden) {
     if (!regionKey(e)) return;
     e.preventDefault();
+    if (notesShowing()) { NeoNotes.step(e.shiftKey); return; }
     const at = SHELF_REGIONS.findIndex((r) => r.box().contains(document.activeElement));
     SHELF_REGIONS[at < 0 ? 0 : (at + 1) % SHELF_REGIONS.length].enter();
     return;
@@ -403,6 +406,12 @@ function applyLook() {
 // the page column keeps the reader's place as it opens, closes and resizes, and gives the keyboard
 // back to the page when it goes (split-column.js)
 if (window.NeoSplit && NeoSplit.attach) NeoSplit.attach({ focusBook: focusPage, keepPlace: keepReadingPlace });
+
+// The shelf comes back as the library now is, and the menu bar follows which of the two shows
+if (window.NeoNotes) {
+  NeoNotes.on('open', spReportState);
+  NeoNotes.on('close', () => { spReportState(); if (!book) refreshFromDisk(); });
+}
 
 // Plugins (plugins.js) come last, once all of NEO is defined. Getters,
 // because book, chapterHTML and currentTab are reassigned. book is handed

@@ -45,8 +45,11 @@ async function loadLibrary() {
   await setupFeatures();
   if (window.neo.writingStyleState) window.neo.writingStyleState(library.writingStyle);
   const existing = !!library.firstRunDone;
+  const onShelves = library.shelves ? library.shelves.reduce((n, s) => n + s.bookIds.length, 0) : 0;
+  if (window.NeoNotes) NeoNotes.start(onShelves);
   if (!existing) {
-    showFirstRun();
+    // the questions are about books, so on the Notes screen they wait for the shelf
+    if (window.NeoNotes) NeoNotes.onShelf(showFirstRun); else showFirstRun();
   }
   renderShelves();
   whatsNewAtLaunch(existing);
@@ -1751,7 +1754,7 @@ async function undoShelfMove() {
   return true;
 }
 document.addEventListener('keydown', (e) => {
-  if (!$('#editor-view').hidden || !lastShelfMove) return;
+  if (!shelfShowing() || !lastShelfMove) return;
   const undoKey = e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z');
   if (!undoKey) return;
   if (document.querySelector('.modal-backdrop:not([hidden])')) return;
