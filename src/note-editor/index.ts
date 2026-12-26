@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, standardKeymap } from '@codemirr
 import { html } from '@codemirror/lang-html';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { Compartment, EditorSelection, EditorState, Prec, Transaction, type ChangeSpec, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { clipboard } from './clipboard.ts';
 import { activeCommands, runCommand } from './commands.ts';
@@ -13,7 +13,9 @@ import { editFilter } from './filter.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
 import { liveKeys } from './keymap.ts';
 import { links, linkState } from './links.ts';
+import { shownIn } from './phone.ts';
 import { shortcuts } from './shortcuts.ts';
+import { difference, differenceRound } from './patch.ts';
 import { modelField, pending, revealed, trusted } from './state.ts';
 import { theme } from './theme.ts';
 
@@ -35,13 +37,22 @@ export interface EditorOptions {
   extensions?: Extension[];
 }
 
+export interface Caret {
+  anchor: number;
+  head: number;
+}
+
 export interface HtmlEditor {
   view: EditorView;
   getDoc(): string;
   /** Opens another note: a new history, the cursor at its first text. */
   setDoc(doc: string): void;
-  /** Takes in a change made to this note's file elsewhere, keeping the cursor and the undo history. */
-  update(doc: string): void;
+  /**
+   * Takes in a change made to this note's file elsewhere, keeping the cursor and the undo history.
+   * `caret` is where the text at the cursor stands in `doc`, when that is known: the cursor goes
+   * there, and the text round it is not touched, so that a word still being composed goes on.
+   */
+  update(doc: string, caret?: Caret | null): void;
   getMode(): Mode;
   setMode(mode: Mode): void;
   setReadOnly(on: boolean): void;
@@ -90,20 +101,10 @@ function firstText(state: EditorState): number {
   return state.field(modelField, false)?.runs[0]?.from ?? 0;
 }
 
-/** The one span where two texts differ. */
-function difference(was: string, now: string): ChangeSpec | null {
-  if (was === now) return null;
-  const most = Math.min(was.length, now.length);
-  let from = 0;
-  while (from < most && was[from] === now[from]) from++;
-  let tail = 0;
-  while (tail < most - from && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-  return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
-}
-
 export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): HtmlEditor {
   let mode: Mode = options.mode ?? "live";
   let readOnly = options.readOnly ?? false;
+  const shown: { view: EditorView | null } = { view: null };
   const modes = new Compartment();
   const locks = new Compartment();
 
@@ -117,6 +118,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         drawSelection(),
         EditorView.lineWrapping,
         noteHost.of(options.host),
+        shownIn.of(shown),
         theme,
         linkState,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
@@ -134,6 +136,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
   };
 
   const view = new EditorView({ state: newState(options.doc), parent });
+  shown.view = view;
 
   return {
     view,
@@ -142,9 +145,14 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       // A new state, so undo cannot reach back into the previous note.
       view.setState(newState(doc));
     },
-    update(doc) {
-      const changes = difference(view.state.sliceDoc(), doc);
-      if (changes) view.dispatch({ changes, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
+    update(doc, caret) {
+      const { state } = view;
+      const [was, { main }] = [state.sliceDoc(), state.selection];
+      if (was === doc) return;
+      const changes = state.changes(caret ? differenceRound(was, doc, main.head, caret.head) : difference(was, doc)!);
+      const goes = main.map(changes);
+      const selection = caret && (goes.anchor !== caret.anchor || goes.head !== caret.head) ? caret : undefined;
+      view.dispatch({ changes, selection, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
     },
     getMode: () => mode,
     setMode(next) {

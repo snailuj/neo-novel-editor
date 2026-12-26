@@ -46,7 +46,7 @@ describe("pasting plain text", () => {
 
   it("turns a web address pasted over words into a link", () => {
     expect(pasted("<p>see |this| now</p>", { text: "https://example.org/a?b=1&c=2" })).toBe(
-      '<p>see <a href="https://example.org/a?b=1&amp;c=2">this|</a> now</p>',
+      '<p>see <a href="https://example.org/a?b=1&amp;c=2">this</a>| now</p>',
     );
   });
 });

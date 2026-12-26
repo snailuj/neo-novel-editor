@@ -17,6 +17,8 @@
 import { runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type NoteHost } from '../../note-editor/index.ts';
+import { openOutside } from '../web-link.ts';
+import { resolverOf, type Resolver } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
@@ -74,12 +76,9 @@ const button = (className: string, text: string) => {
 /** The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too. */
 function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
   const was = getDoc();
-  const { anchor, head } = view.state.selection.main;
-  const [from, to] = [followed(anchor, was, text), followed(head, was, text)];
-  update(text);
-  const now = view.state.selection.main;
-  if (from === null || to === null || (from === now.anchor && to === now.head)) return;
-  view.dispatch({ selection: { anchor: from, head: to } });
+  const { main } = view.state.selection;
+  const [anchor, head] = [followed(main.anchor, was, text), followed(main.head, was, text)];
+  update(text, anchor === null || head === null ? null : { anchor, head });
 }
 
 /** Pages whose titles hold the words, those that start with them first. */
@@ -115,6 +114,53 @@ function keptWords<T>(name: string) {
     ids: () => [...drafts.keys()],
     keep(id: string, draft: T) { drafts.set(id, draft); write(); },
     drop(id: string) { if (drafts.delete(id)) write(); },
+  };
+}
+
+const NO_NOTE = 'There is no note at that link yet.';
+
+type NoteLinks = Pick<NoteHost, 'linkExists' | 'openLink' | 'nameExists' | 'openName'>;
+
+/** Where a note's links lead: an `<a>` by its address, a typed [[name]] as the reading view takes it. */
+export function noteLinks(o: {
+  from(): string | null;
+  pages(): readonly Listed[];
+  open(id: string): void;
+  tell(text: string): void;
+  /** A link that is not to a note. */
+  outside(href: string): void;
+}): NoteLinks {
+  // indexed once for each list read, not for each link drawn
+  let index: { of: readonly Listed[]; to: Resolver } | null = null;
+  const named = (name: string) => {
+    const list = o.pages();
+    if (index?.of !== list) index = { of: list, to: resolverOf(list) };
+    return index.to.get(name);
+  };
+  // no address is followed or checked until the editor has its note
+  const pageAt = (href: string): string | null => {
+    const from = o.from();
+    const to = from === null ? null : noteHref(href);
+    return to ? pathFrom(from!, to.file) : null;
+  };
+  const linkExists = (href: string) => {
+    const id = pageAt(href);
+    return id === null || o.pages().some((page) => page.id === id);
+  };
+  return {
+    linkExists,
+    openLink: (href) => {
+      const id = pageAt(href);
+      if (!id) o.outside(href);
+      else if (!linkExists(href)) o.tell(NO_NOTE);
+      else o.open(id);
+    },
+    nameExists: (name) => named(name) !== undefined,
+    openName: (name) => {
+      const id = named(name);
+      if (id) o.open(id);
+      else o.tell(NO_NOTE);
+    },
   };
 }
 
@@ -197,23 +243,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   removing(false);
 
   // ---- links --------------------------------------------------------------------------
-  const pageAt = (href: string): string | null => {
-    const to = session && noteHref(href);
-    return to ? pathFrom(session!.id, to.file) : null;
-  };
   const host: NoteHost = {
     // as in the pane's lines, nothing in a note is loaded
     resourceUrl: () => null,
-    linkExists: (href) => {
-      const id = pageAt(href);
-      return id === null || pages.some((page) => page.id === id);
-    },
-    openLink: (href) => {
-      const id = pageAt(href);
-      if (!id) o.tell(`NEO opens links to your own notes only. This one goes to ${href}`);
-      else if (!host.linkExists(href)) o.tell('There is no note at that link yet.');
-      else pane.open(id).catch((err: unknown) => { o.warn(`The note could not be opened: ${String(err)}. Try the link again.`); });
-    },
+    ...noteLinks({
+      from: () => session?.id ?? null,
+      pages: () => pages,
+      open: (id) => { pane.open(id).catch((err: unknown) => { o.warn(`The note could not be opened: ${String(err)}. Try the link again.`); }); },
+      tell: o.tell,
+      outside: (href) => { openOutside(neo, href, o.tell); },
+    }),
     suggestNotes: async (query) => {
       const from = session?.id ?? '';
       return matching((await readPages()).filter((page) => page.id !== from), query)

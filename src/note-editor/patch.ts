@@ -19,6 +19,37 @@ export function applyChanges(source: string, changes: readonly Change[]): string
   return out + source.slice(done);
 }
 
+/** How many characters two texts start with alike, up to `most`. */
+function sameStart(a: string, b: string, most: number): number {
+  let n = 0;
+  while (n < most && a[n] === b[n]) n++;
+  return n;
+}
+
+/** How many characters two texts end with alike, up to `most`. */
+function sameEnd(a: string, b: string, most: number): number {
+  let n = 0;
+  while (n < most && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  return n;
+}
+
+/** The one span where two texts differ: of the places that give the same text the last, or the first when `early`. */
+export function difference(was: string, now: string, early = false): Change | null {
+  if (was === now) return null;
+  const most = Math.min(was.length, now.length);
+  const lead = early ? 0 : sameStart(was, now, most);
+  const tail = sameEnd(was, now, most - lead);
+  const from = early ? sameStart(was, now, most - tail) : lead;
+  return { from, to: was.length - tail, insert: now.slice(from, now.length - tail) };
+}
+
+/** Where two texts differ on each side of a place at `at` in the first and `to` in the second, each as far from it as can be. */
+export function differenceRound(was: string, now: string, at: number, to: number): Change[] {
+  const before = difference(was.slice(0, at), now.slice(0, to), true);
+  const after = difference(was.slice(at), now.slice(to));
+  return [...(before ? [before] : []), ...(after ? [{ ...after, from: after.from + at, to: after.to + at }] : [])];
+}
+
 export class Patch {
   private readonly cuts: Range[] = [];
   private readonly adds: { at: number; text: string }[] = [];

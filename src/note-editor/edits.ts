@@ -2,12 +2,13 @@
 // Each returns deletions and insertions that leave tags balanced by
 // construction: a tag is only removed together with its partner.
 
-import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, removeClose, removeElem, removeOpen, rename } from './markup.ts';
+import { closeTag, ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, removeClose, removeElem, removeOpen, rename } from './markup.ts';
 import { chain } from './chain.ts';
 import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
-import { isBlank, nextUnit, openAt, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
+import { isBareWiki } from './wiki.ts';
+import { isBlank, nextUnit, openAt, outsideLink, overStart, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
 
 export interface Edit {
   changes: Change[];
@@ -113,7 +114,8 @@ function join(model: Model, patch: Patch, from: number, to: number, first: Run, 
   const before = first.inlines.find((e) => e.role === "inline" && e.to === first.to && e.from < from && e.closeFrom >= from);
   let tailAt = first.to;
   // Two neighbouring <em>s with the same open tag are one <em>.
-  if (before && open[0] && openTag(model, before) === openTag(model, open[0])) {
+  // Two [[Name]]s open alike and are still two links.
+  if (before && !isBareWiki(before) && open[0] && openTag(model, before) === openTag(model, open[0])) {
     patch.delete(before.closeFrom, before.to);
     open = open.slice(1);
     // Inside that element, so it is not taken for empty and removed.
@@ -197,17 +199,25 @@ export interface Wrap {
   after: string;
 }
 
-/** Puts ready-made inline markup where the selection is. */
-export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }): Edit {
+/**
+ * Puts ready-made inline markup where the selection is. The edge of a link means just
+ * outside it, for a cursor and for either end of a selection, unless it goes `exactly` there.
+ */
+export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }, exactly = false): Edit {
   let span = spanOf(model, a, b);
+  if (span.from !== span.to && !exactly) {
+    const from = overStart(model, span.from, span.to);
+    span = spanOf(model, from, Math.max(from, span.to));
+  }
   if (span.from === span.to) {
-    const to = landing(model, span.from);
+    const place = landing(model, span.from);
+    const to = exactly ? place : outsideLink(model, place);
     span = spanOf(model, to, to);
   } else if (!span.first && !span.last) {
     // Nothing at either end survives to type into, so find a place afterwards.
     const cleared = deleteRange(model, span.from, span.to);
     const next = parseModel(applyChanges(model.source, cleared.changes));
-    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap));
+    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap, exactly));
   }
   const patch = new Patch(model.source);
   const where = span.cursor;
@@ -222,13 +232,14 @@ export function insertMarkup(model: Model, a: number, b: number, html: string, w
   return at(patch, where, before.length + html.length);
 }
 
-export function insertText(model: Model, a: number, b: number, text: string, wrap?: Wrap): Edit {
-  return text ? insertMarkup(model, a, b, escapeText(text), wrap) : deleteRange(model, a, b);
+export function insertText(model: Model, a: number, b: number, text: string, wrap?: Wrap, exactly = false): Edit {
+  return text ? insertMarkup(model, a, b, escapeText(text), wrap, exactly) : deleteRange(model, a, b);
 }
 
 /** Moves a split point out of the edges of inline elements, so no half is empty. */
 export function splitPoint(model: Model, run: Run, pos: number): number {
-  let out = pos;
+  // Cut in two, [[Name]] would name two other notes.
+  let out = run.inlines.find((e) => isBareWiki(e) && e.openTo < pos && pos < e.closeFrom)?.to ?? pos;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.closeFrom === out && x.to > out)); ) out = e.to;
   if (out !== pos) return out;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.openTo === out)); ) out = e.from;
@@ -315,7 +326,7 @@ function splitAt(model: Model, run: Run, pos: number): Edit {
   }
   const split = splitPoint(model, run, pos);
   const open = openAt(run, split);
-  const closers = open.map((e) => `</${e.tag}>`).reverse().join("");
+  const closers = open.map(closeTag).reverse().join("");
   const openers = open.map((e) => openWithoutId(model, e)).join("");
   const insert = `${closers}</${b.tag}>${nl}${next.open}${openers}`;
   patch.insert(split, insert);

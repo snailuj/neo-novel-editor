@@ -3,12 +3,13 @@
 
 import { chain } from './chain.ts';
 import { containerAt, deleteRange, insertMarkup, landing, splitPoint, type Edit } from './edits.ts';
-import { escapeText, lineBreak, openTag, openWithoutId, removeElem } from './markup.ts';
-import { isBare, parseModel, type Model, type Run } from './model.ts';
+import { closeTag, escapeText, lineBreak, openTag, openWithoutId, removeElem } from './markup.ts';
+import { isBare, parseModel, type Elem, type Model, type Run } from './model.ts';
 import { applyChanges, Patch } from './patch.ts';
 import { decodeEntity } from './render.ts';
 import { textBlocks, write, type Block } from './sanitise.ts';
 import { nextUnit, openAt, prevUnit, runAt, snap } from './units.ts';
+import { isBareWiki } from './wiki.ts';
 
 /** How far before the end of some markup the cursor goes: inside its last tags. */
 const tail = (html: string): number => /(?:\s*<\/[^>]+>)*$/.exec(html)![0].length;
@@ -52,7 +53,7 @@ function splitter(model: Model, run: Run, pos: number): { at: number; close: str
   const around = openAt(run, at);
   return {
     at,
-    close: around.map((e) => `</${e.tag}>`).reverse().join(""),
+    close: around.map(closeTag).reverse().join(""),
     open: around.map((e) => openWithoutId(model, e)).join(""),
   };
 }
@@ -153,15 +154,34 @@ interface Copied {
   html: string;
 }
 
+/** [[Name]]s only some of whose letters lie in [a, b]: a part of a name is not that link. */
+const partNames = (run: Run, a: number, b: number): Elem[] =>
+  run.inlines.filter((e) => isBareWiki(e) && e.openTo < b && a < e.closeFrom && (a > e.openTo || b < e.closeFrom));
+
+/** The source from a to b, without the brackets of those names. */
+function without(source: string, a: number, b: number, names: Elem[]): string {
+  let out = "";
+  let at = a;
+  for (const e of names) {
+    for (const [from, to] of [[e.from, e.openTo], [e.closeFrom, e.to]] as const) {
+      if (to <= at || from >= b) continue;
+      out += source.slice(at, Math.max(at, from));
+      at = Math.min(b, to);
+    }
+  }
+  return out + source.slice(at, b);
+}
+
 function copiedRuns(model: Model, from: number, to: number): Copied[] {
   const out: Copied[] = [];
   for (const run of model.runs) {
     const a = Math.max(from, run.from);
     const b = Math.min(to, run.to);
     if (b <= a) continue;
-    const before = openAt(run, a).filter((e) => e.from < a).map((e) => openTag(model, e)).join("");
-    const after = openAt(run, b).filter((e) => e.to > b).map((e) => `</${e.tag}>`).reverse().join("");
-    const html = before + model.source.slice(a, b) + after;
+    const part = partNames(run, a, b);
+    const before = openAt(run, a).filter((e) => e.from < a && !part.includes(e)).map((e) => openTag(model, e)).join("");
+    const after = openAt(run, b).filter((e) => e.to > b && !part.includes(e)).map(closeTag).reverse().join("");
+    const html = before + without(model.source, a, b, part) + after;
     if (words(html) !== "") out.push({ run, html });
   }
   return out;

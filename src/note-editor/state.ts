@@ -1,6 +1,7 @@
 // State shared by the drawing and the editing halves of live mode.
 
 import { Annotation, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state';
+import { extent } from './chain.ts';
 import { typedInPlace } from './incremental.ts';
 import { parseModel, type Model, type Range } from './model.ts';
 
@@ -55,3 +56,47 @@ export function inSource(state: EditorState): boolean {
   const { from, to } = state.selection.main;
   return !!open && from >= open.from && to <= open.to;
 }
+
+/** What was where text is composed beside a link, to be put back as that is settled (compose.ts). */
+export interface Stood extends Range {
+  /** The source that stood there. */
+  source: string;
+  /** The words composed over, counted from its start. */
+  words: Range;
+  /** The caret was held in a link (mend.ts), or a writer selected the words, and for what. */
+  hold: { all: boolean } | null;
+}
+
+/** Text an input method is still rewriting. */
+export interface Composed extends Range {
+  /** Beside a link the text is let be until it is done, and settled then. */
+  stood: Stood | null;
+}
+
+export const setComposed = StateEffect.define<Composed | null>();
+
+export const composing = (tr: Transaction): boolean => tr.isUserEvent("input.type.compose");
+
+/** True when a change from `from` to `to` is one more to the text being composed. */
+export const goesOn = (was: Composed | null, tr: Transaction, from: number, to: number): boolean =>
+  was !== null && composing(tr) && was.from <= from && to <= was.to;
+
+function movedAlong(was: Composed, tr: Transaction): Composed {
+  const along = <R extends Range>(range: R): R => ({ ...range, from: tr.changes.mapPos(range.from, -1), to: tr.changes.mapPos(range.to, 1) });
+  return along({ ...was, stood: was.stood && along(was.stood) });
+}
+
+export const composed: StateField<Composed | null> = StateField.define<Composed | null>({
+  create: () => null,
+  update(was, tr) {
+    for (const effect of tr.effects) if (effect.is(setComposed)) return effect.value;
+    const { from, to } = tr.state.selection.main;
+    // No one says when text that is not to be settled is done: leaving it, or any other edit, ends it.
+    if (!tr.docChanged) return was && (was.stood || (was.from <= from && to <= was.to)) ? was : null;
+    const { before, after } = extent(tr.changes);
+    if (was && goesOn(was, tr, before.from, before.to)) return movedAlong(was, tr);
+    if (composing(tr)) return { ...after, stood: null };
+    // A change elsewhere leaves it be. One to the text itself, such as an undo, has the last word.
+    return was?.stood && !tr.changes.touchesRange(was.stood.from, was.stood.to) ? movedAlong(was, tr) : null;
+  },
+});

@@ -7,10 +7,11 @@ import { EditorView, keymap } from '@codemirror/view';
 import { sound } from './filter.ts';
 import { noteHost, type NoteRef } from './host.ts';
 import { escapeAttr, escapeText } from './markup.ts';
-import { addMark, enclosing, MARKS } from './marks.ts';
+import { addMark, enclosing, linkAtCursor, MARKS } from './marks.ts';
 import { Patch } from './patch.ts';
 import { modelField, trusted } from './state.ts';
 import { runAt, snap } from './units.ts';
+import { WIKI } from './wiki.ts';
 
 const setTarget = StateEffect.define<{ from: number; to: number }>();
 
@@ -93,31 +94,44 @@ export function startLink(view: EditorView, from: number, to: number): boolean {
   return startCompletion(view);
 }
 
-const linkAt = (node: EventTarget | null): string | null => {
+/** Where a link leads: the address written in an <a>, or the name typed in [[ ]]. */
+interface Target {
+  href: string | null;
+  name: string | null;
+}
+
+function openTarget(view: EditorView, { href, name }: Target, newTab: boolean): boolean {
+  const host = view.state.facet(noteHost);
+  if (name !== null) host.openName(name, newTab);
+  else if (href !== null) host.openLink(href, newTab);
+  else return false;
+  return true;
+}
+
+const linkAt = (node: EventTarget | null): Element | null => {
   const from = node instanceof Element ? node : (node as Node | null)?.parentElement;
-  return from?.closest("[data-href]")?.getAttribute("data-href") ?? null;
+  return from?.closest("[data-href], [data-name]") ?? null;
 };
 
 /** A press opens the link, as in reading; one that ends a drag has selected its words instead. */
 function follow(event: MouseEvent, view: EditorView): boolean {
-  const href = linkAt(event.target);
+  const link = linkAt(event.target);
   const modified = event.ctrlKey || event.metaKey || event.button === 1;
-  if (href === null || event.button > 1 || (!modified && !view.state.selection.main.empty)) return false;
+  if (!link || event.button > 1 || (!modified && !view.state.selection.main.empty)) return false;
   event.preventDefault();
-  view.state.facet(noteHost).openLink(href, modified);
-  return true;
+  return openTarget(view, { href: link.getAttribute("data-href"), name: link.getAttribute("data-name") }, modified);
 }
 
 /** Opens the link the cursor is in. */
 function followAtCursor(view: EditorView): boolean {
-  const { head } = view.state.selection.main;
+  const { head, empty } = view.state.selection.main;
   const model = view.state.field(modelField, false);
   const run = model && runAt(model, head);
-  const link = run && enclosing(run, head, MARKS.link);
-  const href = link?.attrs["href"];
-  if (href === undefined) return false;
-  view.state.facet(noteHost).openLink(href, false);
-  return true;
+  const link = run && (empty ? linkAtCursor(run, head) : enclosing(run, head, MARKS.link));
+  if (!link) return false;
+  // An <a> can have a name attribute of its own, which is no note's.
+  const target = link.tag === WIKI ? { href: null, name: link.attrs["name"]! } : { href: link.attrs["href"] ?? null, name: null };
+  return openTarget(view, target, false);
 }
 
 /** Always present, in HTML view too, so a list still being fetched when the view changes finds its state. */

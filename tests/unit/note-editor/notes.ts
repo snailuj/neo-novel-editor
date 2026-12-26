@@ -25,6 +25,12 @@ export const NOTES: [string, string][] = [
       `<blockquote>\n<p>quoted one</p>\n<p>quoted two</p>\n</blockquote>\n<hr>\n<table>\n<tr><td>cell</td></tr>\n</table>\n<pre>\nif a &lt; b:\n    go()</pre>\n<!-- kept -->\n<figure><img src="x.png" alt="x"><figcaption>caption</figcaption></figure>\n<div class="note"><p>inside div</p></div>\n<blockquote>bare quote</blockquote>`,
     ),
   ],
+  [
+    "typed",
+    wrap(
+      `<p>see [[Keeper]] and [[Nobody|the <em>old</em> man]], [x[Mid]] ![[Embed]] then more</p>\n<ul>\n<li>[[Salt &amp; Road]][[Keeper]]</li>\n<li><strong>by [[Keeper|him]]</strong></li>\n</ul>\n<p>[[Keeper]]</p>\n<p>[[Nobody]]</p>`,
+    ),
+  ],
   ["terse", `<body><h1>T</h1><p></p><p>a</p><ul><li></li><li>b</li></ul><p><em>c</em></p></body>`],
   ["windows", wrap(`<h3>Lines</h3>\n<p>first\nsecond</p>\n<p>third</p>`).replaceAll("\n", "\r\n")],
   ["bare", `<body>\nloose words <strong>here</strong>\n<p>then a paragraph</p>\nand more\n</body>\n`],
