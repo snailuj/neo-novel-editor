@@ -96,8 +96,6 @@ export const CHIP = 'hoard-wiki-chip';
 export const CHIP_SOURCE = 'data-hoard-source';
 // the CSS highlight on words a search found on the page shown
 const FOUND = 'hoard-wiki-found';
-// on the page while it goes from one place to the other
-const MOVING = 'hoard-moving';
 
 const NOTE_CLASS: Partial<Record<NoteBlock['kind'], string>> = { li: 'wiki-li', quote: 'wiki-quote', code: 'wiki-code', cell: 'wiki-table' };
 
@@ -126,6 +124,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   const onNotes = onNotesScreen(notes);
   // where the page and its tree stand now
   let at = beside;
+  // on its way there, until the page left has gone
+  let leavingPlace = false;
   // the page drawn, if any
   let stored: StoredRead | null = null;
   let asked = 0;
@@ -459,7 +459,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     if (place === at) return;
     at.scroll = scroller.scrollTop;
     at = place;
-    frame.classList.add(MOVING);
+    leavingPlace = true;
+    frame.classList.add('hoard-moving');
     status.textContent = '';
     againButton.hidden = true;
     place.page.append(frame);
@@ -470,11 +471,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     try {
       const { current } = place.trail;
       await showNothing();
+      if (at === place) leavingPlace = false;
       if (at !== place || place.trail.current !== current) return;
       await showCurrent();
       if (at === place && stored?.id === current) scroller.scrollTop = place.scroll;
     } finally {
-      if (at === place) frame.classList.remove(MOVING);
+      if (at === place) {
+        leavingPlace = false;
+        frame.classList.remove('hoard-moving');
+      }
     }
   };
 
@@ -607,7 +612,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     /** Where the page stands now: read it each time, as the page moves. */
     get place() { return at; },
     /** Whether what is said on the page now is there for the writer: not while it goes to its other place, nor under another of NEO's screens. */
-    seen: () => !frame.classList.contains(MOVING) && root.checkVisibility(),
+    seen: () => !leavingPlace && root.checkVisibility(),
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,

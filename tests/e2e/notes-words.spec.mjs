@@ -156,27 +156,32 @@ for (const [reason, { stop, file }] of Object.entries(REASONS)) {
   }
 }
 
-test('words refused as a book opens over the notes are told of on the page beside the book', async () => {
-  await onNotes(async (vault) => {
-    const { page, library } = vault;
-    // the book has a page of its own beside it
-    await WAYS['opens a book from the shelf'](vault);
-    await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'lore/The old wall.html');
-    await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
-    await page.locator('#back-to-shelf').click();
-    await placeButton(page, 'notes').click();
-    await KINDS['a page of NEO\'s own'].start(page);
-    await writeFile(path.join(library, ...ADA.split('/')), THEIRS);
-    await page.keyboard.type(TYPED);
-    // opened from the notes themselves, as a plugin or a search does
-    await page.evaluate(() => openBook(library.shelves[0].bookIds[0]));
-    await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
-    const said = page.locator('#split-body .hoard-pane-marks > .hoard-alert');
-    await expect(said).toBeVisible();
-    await expect(said).toContainText('Your change to “Ada Vell” was not saved');
-    await expect(said).toContainText(MINE);
+for (const [reason, { stop }] of Object.entries(REASONS)) {
+  test(`words ${reason} as a book opens over the notes are told of on the page beside the book, once`, async () => {
+    await onNotes(async (vault) => {
+      const { page } = vault;
+      // the book has a page of its own beside it
+      await WAYS['opens a book from the shelf'](vault);
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'lore/The old wall.html');
+      await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
+      await page.locator('#back-to-shelf').click();
+      await placeButton(page, 'notes').click();
+      await KINDS['a page of NEO\'s own'].start(page);
+      await stop(vault);
+      await page.keyboard.type(TYPED);
+      // opened from the notes themselves, as a plugin or a search does
+      await page.evaluate(() => openBook(library.shelves[0].bookIds[0]));
+      await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('The old wall');
+      const said = page.locator('#split-body .hoard-pane-marks > .hoard-alert');
+      await expect(said).toBeVisible();
+      await expect(said).toContainText('Your change to “Ada Vell” was not saved');
+      await expect(said).toContainText(MINE);
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'writing/First pages.html');
+      await expect(page.locator('#split-body .hoard-wiki-title')).toHaveText('First pages');
+      await expect(said).toHaveText('');
+    });
   });
-});
+}
 
 test('words refused on the page beside a book stand with it on the notes, once the book is closed', async () => {
   await onNotes(async (vault) => {
