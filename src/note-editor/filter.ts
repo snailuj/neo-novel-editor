@@ -35,7 +35,7 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
     const fresh = newLineOver(model, from, to);
     if (fresh) return fresh;
     if (from === to) return splitBlock(model, from);
-    const cleared = deleteRange(model, from, to);
+    const cleared = deleteRange(model, from, to, true);
     const next = model.read(applyChanges(model.source, cleared.changes));
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }

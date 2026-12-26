@@ -315,6 +315,8 @@ describe("a new line over a selection", () => {
   it("leaves the list after the selection a list of its own, which Backspace joins to the one before", () => {
     const lists = "<ul>\n<li>a|</li>\n</ul>\n<ul>\n<li>b|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>";
     expect(over(lists)).toBe("<ul>\n<li>a</li>\n<li>|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
+    // a phone's Enter, which comes with no key
+    expect(over(lists, inserted("\n"))).toBe(over(lists));
     expect(over(lists, inserted("x"))).toBe("<ul>\n<li>ax|</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>");
     expect(over(lists, (editor) => press(editor, "Backspace"))).toBe("<ul>\n<li>a|</li>\n<li>c</li>\n</ul>");
   });
