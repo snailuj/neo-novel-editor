@@ -20,6 +20,7 @@
 // record, so after an undo or redo they are worked out again from the lines as they are.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -28,6 +29,8 @@ declare function cleanPasteHtml(html: string, dashes?: unknown): string;
 
 interface Pane {
   column: HTMLElement;
+  parts: NotesParts;
+  tellInList(text: string): void;
   root: HTMLDivElement;
   body: HTMLDivElement;
   beforeLeave(fn: () => Promise<void>): void;
@@ -511,7 +514,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ column: pane.column, root: pane.root, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ ...pane, redraw: o.redraw, tell: o.tell });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';

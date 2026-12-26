@@ -37,12 +37,10 @@ import { titleIndex } from '../pages/titles.ts';
 import { t } from '../say.ts';
 import { PageHistory } from './history.ts';
 import { linksIn } from './links.ts';
+import { notesMenu, notesParts } from './notes-parts.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { selectAgain, selectionIn } from './points.ts';
 import { rowName, type Listed, type Row } from './tree.ts';
-
-// NEO's own small menu (app/core.js), a global of the window: resolves with the value chosen, or null
-declare function popMenu(x: number, y: number, items: ({ label: string; value: string; disabled?: boolean } | '-')[], o?: { from?: Element | null }): Promise<string | null>;
 
 interface StoredRead { id: string; title: string; html: string }
 /** The page shown, as the column's editing and marks see it. */
@@ -465,7 +463,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const id = stored?.id;
     if (!id) return;
     const box = actionsButton.getBoundingClientRect();
-    const choice = await popMenu(box.left, box.bottom, [
+    const choice = await notesMenu(box.left, box.bottom, [
       { label: t('Rename page…'), value: 'rename' },
       { label: t('Move page…'), value: 'move' },
       '-',
@@ -503,6 +501,9 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     reload: () => showCurrent(),
     /** The column itself, which holds the keyboard after a click on one of its buttons. */
     column: column.element,
+    /** The rest of the notes: the Pages tab, the divider and their menus. */
+    parts: notesParts({ column: column.element, list: pagesTab.element }),
+    tellInList: (text: string) => { tree.tell(text); },
     /** What the column shows, its toolbar too, and the element holding the page's lines, one per paragraph in order. */
     root,
     body,

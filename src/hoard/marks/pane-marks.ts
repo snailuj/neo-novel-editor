@@ -25,6 +25,7 @@ import { reviewFlow } from '../review/flow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
 import { startNoteEdit, type NoteSaved } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
+import type { NotesParts } from '../wiki/notes-parts.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
@@ -37,6 +38,8 @@ import { drawChapter, label, NAMES, orderForList, type Drawn } from './view.ts';
 
 interface Pane {
   column: HTMLElement;
+  parts: NotesParts;
+  tellInList(text: string): void;
   root: HTMLDivElement;
   body: HTMLDivElement;
   shown(): ShownPage | null;
