@@ -179,3 +179,108 @@ test('the line being typed stays where it is when its words are kept above the p
     await expect(page.getByRole('button', { name: 'Remove these words' })).toBeInViewport();
   }, { [LONG]: lines('') });
 });
+
+// Rule: every line the writer added or changed that the file did not get is kept, however many like it
+// the page has, and none is kept that the file did get.
+const TWINS = '<p data-block="b1">The harbour.</p><p data-block="b2">* * *</p><p data-block="b3">Its keeper rows.</p>';
+const LINES_KEPT = ['Its keeper rows. Kelp.', '* * *', 'The harbour.'];
+const typeTwins = async (page) => {
+  await caretAt(page, 'rows.');
+  await page.keyboard.type(' Kelp.');
+  for (const line of LINES_KEPT.slice(1)) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(line);
+  }
+};
+const words = (page) => page.locator(keptWords).evaluate((el) => el.textContent.split('\n').filter(Boolean));
+const quitNow = async (fixture) => {
+  const gone = fixture.app.waitForEvent('close');
+  await fixture.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
+  await gone;
+};
+const TOLD = {
+  'on the page': async ({ page }) => { await expect(page.locator(paneAlert)).toContainText('was not saved'); return page; },
+  'after Back': async ({ page }) => { await page.locator('.hoard-wiki-back').click(); await expect(title(page)).toHaveText('Other'); await expect(page.locator(paneAlert)).toContainText(LINES_KEPT.map((w) => `“${w}”`).join(' ')); return page; },
+  'after a quit': async (at) => {
+    await quitNow(at.fixture);
+    at.fixture = await launchProfile(at.profile);
+    await at.fixture.page.waitForFunction(() => !!window.hoard);
+    await at.fixture.page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
+    return at.fixture.page;
+  },
+};
+const TWIN_STOPS = {
+  'the changed line changed elsewhere': { stop: ({ library }) => writeFile(path.join(library, ...VELL.split('/')), TWINS.replace('keeper', 'old keeper')), file: TWINS.replace('keeper', 'old keeper') },
+  'the disk full': { stop: ({ fixture }) => fullDisk(fixture, true), file: TWINS },
+};
+for (const [reason, { stop, file }] of Object.entries(TWIN_STOPS)) {
+  for (const [when, told] of Object.entries(TOLD)) {
+    test(`with ${reason}, lines that read as others on the page are all kept, ${when}`, async () => {
+      await beside(async (at) => {
+        await writeFile(path.join(at.library, ...VELL.split('/')), TWINS);
+        await open(at.page, OTHER);
+        await open(at.page, VELL);
+        await expect(at.page.locator(LINES)).toHaveCount(3);
+        await expect(at.page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
+        await stop(at);
+        await typeTwins(at.page);
+        const page = await told(at);
+        expect(pageFile(at.library)).toBe(file);
+        await open(page, OTHER);
+        await open(page, VELL);
+        await expect(page.locator(KEPT)).toBeVisible();
+        expect(await words(page)).toEqual(LINES_KEPT);
+        // and again, no more of them
+        await open(page, OTHER);
+        await open(page, VELL);
+        expect(await words(page)).toEqual(LINES_KEPT);
+      });
+    });
+  }
+}
+
+test('of lines typed one after another, those the file got are not kept, though one refused reads the same', async () => {
+  await beside(async ({ fixture, page, library }) => {
+    await caretAt(page, 'dawn.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('* * *');
+    await expect.poll(() => pageFile(library)).toContain('* * *');
+    const got = pageFile(library);
+    await fullDisk(fixture, true);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Rope.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('* * *');
+    await open(page, OTHER);
+    await open(page, VELL);
+    expect(await words(page)).toEqual(['Rope.', '* * *']);
+    expect(pageFile(library)).toBe(got);
+  });
+});
+
+test('words the next page was slow to take over from are not kept once the file has them', async () => {
+  await beside(async ({ fixture, page, library }) => {
+    await fullDisk(fixture, true);
+    await caretAt(page, 'dawn.');
+    await page.keyboard.type(' Twice.');
+    // refused as the next page is asked for, which is slow to come
+    await fixture.app.evaluate(({ ipcMain }) => {
+      const handlers = ipcMain._invokeHandlers;
+      const real = handlers.get('plugin:invoke');
+      handlers.set('plugin:invoke', async (e, id, channel, payload) => {
+        if (channel === 'pages.read') await new Promise((done) => { setTimeout(done, 1500); });
+        return real(e, id, channel, payload);
+      });
+    });
+    const opened = open(page, OTHER);
+    await page.waitForTimeout(400);
+    await fullDisk(fixture, false);
+    await page.keyboard.type(' Thrice.');
+    await opened;
+    await expect(title(page)).toHaveText('Other');
+    expect(pageFile(library)).toBe(TEXT.replace('dawn.', 'dawn. Twice. Thrice.'));
+    await open(page, VELL);
+    await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper rows at dawn. Twice. Thrice.');
+    await expect(page.locator(KEPT)).toBeHidden();
+  });
+});

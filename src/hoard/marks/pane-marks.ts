@@ -691,7 +691,10 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
     suggest: (typed) => suggestChange(typed),
     inLines: () => inLines,
     saveBlocks,
-    keepBeside: (id, words) => notes.keepBeside(id, words),
+    keepTyped: (id, words, now, refused = false) => {
+      const sent = words.length && !refused ? patchBlocks(inLines, now) : null;
+      notes.keepTyped(id, sent === null ? { words } : { words, was: inLines, sent });
+    },
     redraw: () => redraw(),
     settle: async () => {
       if (readAgain) {
