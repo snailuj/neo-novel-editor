@@ -115,9 +115,12 @@ const tk = (s) => s;
 
 // The Notes and Outline tabs keep their default names in English and show
 // them in the current language; a name the writer chose shows as written.
+// The Notes tab reads Book notes, because Notes is the vault's own screen
+// (notes-screen.js); the name kept in book.json stays Notes, as other copies
+// of NEO write it.
 const tabName = (kind) => {
   const n = (book && book.tabNames && book.tabNames[kind]) || (kind === 'notes' ? 'Notes' : kind === 'outline' ? 'Outline' : kind);
-  return n === 'Notes' || n === 'Outline' ? t(n) : n;
+  return n === 'Notes' ? t('Book notes') : n === 'Outline' ? t(n) : n;
 };
 
 // What each entry in the Chapters pane is. Every entry is a chapter unless

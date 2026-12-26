@@ -180,7 +180,7 @@ test('Chapters keeps working in a script and on the Notes tab, and names that vi
       chapters: getComputedStyle(document.querySelector('#nav-list')).display,
       own: !document.querySelector('#nav-own').hidden,
     }));
-    expect(notes).toEqual({ label: ['Notes'], notes: 'block', chapters: 'none', own: true });
+    expect(notes).toEqual({ label: ['Book notes'], notes: 'block', chapters: 'none', own: true });
     await page.evaluate(() => switchTab('manuscript'));
     expect(await chapterRows(page)).toEqual(['Synthetic book']);
   } finally { await close(); }
