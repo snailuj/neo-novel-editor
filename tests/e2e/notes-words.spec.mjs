@@ -280,6 +280,7 @@ for (const [way, leave] of Object.entries(LEAVING)) {
       await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Ada Vell');
       await expect.poll(() => onDisk(library, ADA)).toBe(VAULT[ADA].replace('lamp.', `lamp.${TYPED}`));
       await expect(direct).toHaveText('Edit directly');
+      await expect(page.locator(`${PAGE} .hoard-pane-marks .hoard-status`), 'and is not said to go on').toHaveText('');
       // and the page takes suggestions again
       await page.locator(`${PAGE} .hoard-wiki-page > p`).click();
       await page.keyboard.press('End');

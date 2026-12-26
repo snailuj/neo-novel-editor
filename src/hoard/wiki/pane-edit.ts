@@ -71,6 +71,7 @@ export interface PaneEditOptions {
 
 const SAVE_AFTER = 800;
 const STRUCTURE = 'A page here keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
+const UNTIL_LEFT = 'Editing this page directly until you leave it or close NEO.';
 const SUGGEST_STRUCTURE = 'On the librarian\'s page, typing suggests a change to words within one paragraph. To make, join or format paragraphs, choose Edit directly.';
 const LIBRARIANS = 'This is the librarian\'s page: select words and type to suggest a change, or choose Edit directly.';
 // what direct editing never takes
@@ -247,6 +248,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     if (staying && (staying.left || staying.id !== page?.id)) {
       direct.delete(staying.id);
       staying = null;
+      if (o.status.textContent === UNTIL_LEFT) o.tell('');
     }
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
@@ -579,8 +581,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     else direct.delete(page.id);
     staying = on && !neo.book() ? { id: page.id, left: false } : null;
     refresh();
-    const until = staying ? 'you leave it or close NEO' : 'the book closes';
-    o.tell(on ? `Editing this page directly until ${until}.` : 'Suggesting on this page again.');
+    o.tell(!on ? 'Suggesting on this page again.' : staying ? UNTIL_LEFT : 'Editing this page directly until the book closes.');
   });
 
   neo.on('book-open', () => { refresh(); });
