@@ -1884,6 +1884,15 @@ describe('the window half', () => {
     assert.equal(neo.api1.highlight, undefined);
   });
 
+  test('a nav key makes a pane a tab of the left-hand pane from API 7 on: API 1 and 2 ignore it as they do any other key', () => {
+    const { neo, added } = bothApis();
+    for (const v of [1, 2]) {
+      const before = added.length;
+      assert.ok(neo[`api${v}`].addPane({ id: `old${v}`, title: 'Old', nav: true }).element, `API ${v}`);
+      assert.ok(added.slice(before).some((el) => el.className === 'tab'), `API ${v}: a tab beside Notes, Outline and Darlings`);
+    }
+  });
+
   test('API 3 adds hold; a plugin written for API 2 is handed none of it', () => {
     const host = windowHalf([
       { id: 'two', apiVersion: 2, rendererUrl: 'plugins/two/renderer.js', styleUrl: null },

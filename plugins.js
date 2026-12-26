@@ -941,23 +941,31 @@
   const PANE_ID = /^[a-z][a-z0-9-]{0,31}$/;
   const PANE_KEYS = ['id', 'title', 'side'];
   const PANE_KEYS_V7 = [...PANE_KEYS, 'nav'];
-  function addPane(entry, spec, apiVersion) {
-    const { id, title, side, nav } = spec || {};
+  function checkPane(entry, spec, apiVersion) {
+    const { id, title } = spec || {};
     if (typeof id !== 'string' || !PANE_ID.test(id)) throw new TypeError(`a pane's id is a lower-case name such as "notes-index", not ${text(id)}`);
     if (typeof title !== 'string' || !title.trim()) throw new TypeError(`pane ${id} needs a title`);
     if (entry.panes.has(id)) throw new TypeError(`pane ${id} is added already`);
     // API 1 and 2 took any other keys and ignored them, and still do
-    const v3 = apiVersion >= 3;
-    if (v3) {
-      const odd = Object.keys(spec).find((key) => !(apiVersion >= 7 ? PANE_KEYS_V7 : PANE_KEYS).includes(key));
-      if (odd !== undefined) throw new TypeError(`pane ${id} takes ${apiVersion >= 7 ? 'id, title, side and nav' : 'id, title and side'}, not ${text(odd)}`);
-      if (side !== undefined && typeof side !== 'boolean') throw new TypeError(`pane ${id}'s side is true or false, not ${shown(side)}`);
-    }
+    if (apiVersion >= 3) checkPlace(spec, apiVersion);
+  }
+  // where a pane goes: its side (API 3) and nav (API 7), and no other key
+  function checkPlace(spec, apiVersion) {
+    const { id, side, nav } = spec;
+    const odd = Object.keys(spec).find((key) => !(apiVersion >= 7 ? PANE_KEYS_V7 : PANE_KEYS).includes(key));
+    if (odd !== undefined) throw new TypeError(`pane ${id} takes ${apiVersion >= 7 ? 'id, title, side and nav' : 'id, title and side'}, not ${text(odd)}`);
+    if (side !== undefined && typeof side !== 'boolean') throw new TypeError(`pane ${id}'s side is true or false, not ${shown(side)}`);
     // API 7: nav: true makes the pane a tab of the left-hand pane, beside Chapters
     if (apiVersion >= 7) {
       if (nav !== undefined && typeof nav !== 'boolean') throw new TypeError(`pane ${id}'s nav is true or false, not ${shown(nav)}`);
       if (nav && side) throw new TypeError(`pane ${id} is either a nav tab or a side section, not both`);
     }
+  }
+  function addPane(entry, spec, apiVersion) {
+    checkPane(entry, spec, apiVersion);
+    const { id, title, side } = spec;
+    const v3 = apiVersion >= 3;
+    const nav = apiVersion >= 7 && spec.nav; // an older plugin's nav is a key it was always free to pass
     const element = document.createElement('div');
     const pane = { name: `plugin:${entry.id}:${id}`, title, element, tab: null, section: null, nav: null };
     const show = () => showPane(entry, pane);

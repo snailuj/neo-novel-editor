@@ -68,6 +68,10 @@ const ACTION: Record<Ask['op'], { label: string; busy: string }> = {
 // a note's heading is the writer's words, so a rename leaves it and says so
 const headingLeft = (done: { headingLeft: boolean }, was: string) => (done.headingLeft ? ` The heading in the note still reads “${was}”; edit the note to change it.` : '');
 
+// Shift+F10 or the Menu key, as every row menu in NEO opens from the keyboard
+const asksMenu = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey);
+const modified = (e: KeyboardEvent) => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+
 export function startPagesTree(neo: Neo, host: TreeHost) {
   let entries: Listed[] = [];
   let roots: Folder[] = buildTree([]);
@@ -206,6 +210,30 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     else if (row.nextElementSibling !== form) row.after(form);
   };
 
+  // a row of the list: the whole row is the button, with a chevron's slot, the name in two
+  // lines at most, a count
+  const rowItem = (r: Row) => {
+    const li = el('li', `hoard-tree-item hoard-tree-${r.kind}${r.parent === null ? ' hoard-tree-root' : ''}`);
+    li.dataset['key'] = r.key;
+    const name = button('hoard-tree-name', '');
+    name.dataset['key'] = r.key;
+    name.style.setProperty('--depth', String(r.depth));
+    name.tabIndex = r.key === active ? 0 : -1;
+    name.title = rowName(r);
+    const chevron = el('span', 'hoard-tree-chevron');
+    chevron.setAttribute('aria-hidden', 'true');
+    name.append(chevron, el('span', 'hoard-tree-label', rowName(r)));
+    if (r.kind === 'folder') {
+      name.setAttribute('aria-expanded', String(r.open));
+      name.setAttribute('aria-label', rowLabel(r));
+      const count = el('span', 'hoard-tree-count', String(r.count));
+      count.setAttribute('aria-hidden', 'true');
+      name.append(count);
+    } else if (r.key === shownId) name.setAttribute('aria-current', 'page');
+    li.append(name);
+    return li;
+  };
+
   const draw = () => {
     const hadFocus = element.contains(document.activeElement);
     const focusedKey = (document.activeElement as HTMLElement | null)?.closest?.('li')?.dataset['key'] ?? null;
@@ -218,25 +246,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     list.replaceChildren();
     for (const r of rows) {
       while (stack.length > r.depth + 1) stack.pop();
-      const li = el('li', `hoard-tree-item hoard-tree-${r.kind}${r.parent === null ? ' hoard-tree-root' : ''}`);
-      li.dataset['key'] = r.key;
-      // the whole row is the button: a chevron's slot, the name in two lines at most, a count
-      const name = button('hoard-tree-name', '');
-      name.dataset['key'] = r.key;
-      name.style.setProperty('--depth', String(r.depth));
-      name.tabIndex = r.key === active ? 0 : -1;
-      name.title = rowName(r);
-      const chevron = el('span', 'hoard-tree-chevron');
-      chevron.setAttribute('aria-hidden', 'true');
-      name.append(chevron, el('span', 'hoard-tree-label', rowName(r)));
-      if (r.kind === 'folder') {
-        name.setAttribute('aria-expanded', String(r.open));
-        name.setAttribute('aria-label', rowLabel(r));
-        const count = el('span', 'hoard-tree-count', String(r.count));
-        count.setAttribute('aria-hidden', 'true');
-        name.append(count);
-      } else if (r.key === shownId) name.setAttribute('aria-current', 'page');
-      li.append(name);
+      const li = rowItem(r);
       stack[stack.length - 1]!.append(li);
       items.push(li);
       if (r.kind === 'folder' && r.open) {
@@ -371,6 +381,21 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     if (ask.op === 'new' && host.moves() === moves) await host.open(to);
   };
 
+  /** What an event did to the field, said in the status line and the log. */
+  const tell = (was: Editor, next: ReturnType<typeof step>) => {
+    if (next.effect === 'busy') status.textContent = 'Finish or cancel the open field first.';
+    if (next.effect === 'folder-gone' && was.state !== 'closed' && was.ask.op === 'new' && editor.state === 'open' && editor.ask.op === 'new') {
+      status.textContent = `The folder ${place(was.ask.tree, was.ask.folder)} is no longer there. It may have been moved or removed outside NEO. The new page will go in ${place(editor.ask.tree, editor.ask.folder)}.`;
+      console.info('hoard: pages tree: folder gone', { from: place(was.ask.tree, was.ask.folder), to: place(editor.ask.tree, editor.ask.folder) });
+    }
+    const v = next.verdict;
+    if (was.state !== 'closed' && v?.kind === 'refused') console.warn('hoard: pages tree: refused', { op: was.ask.op, code: v.code, message: v.message });
+    if (was.state !== 'closed' && v?.kind === 'same') {
+      const name = was.ask.op === 'new' ? was.ask.value : titleOf(was.ask.id);
+      status.textContent = was.ask.op === 'move' ? `“${name}” is already in that folder.` : `“${name}” keeps its title.`;
+    }
+  };
+
   /** One event through the table; the focus moves only when it is in the tab, or when asked to. */
   function dispatch(e: EditorEvent, take = false) {
     const focus = take || focusInPane();
@@ -392,19 +417,9 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
     } else {
       drawEditor();
     }
-    if (next.effect === 'busy') status.textContent = 'Finish or cancel the open field first.';
-    if (refolded && was.state !== 'closed' && was.ask.op === 'new' && editor.state === 'open' && editor.ask.op === 'new') {
-      status.textContent = `The folder ${place(was.ask.tree, was.ask.folder)} is no longer there. It may have been moved or removed outside NEO. The new page will go in ${place(editor.ask.tree, editor.ask.folder)}.`;
-      console.info('hoard: pages tree: folder gone', { from: place(was.ask.tree, was.ask.folder), to: place(editor.ask.tree, editor.ask.folder) });
-    }
-    const v = next.verdict;
-    if (was.state !== 'closed' && v?.kind === 'refused') console.warn('hoard: pages tree: refused', { op: was.ask.op, code: v.code, message: v.message });
-    if (was.state !== 'closed' && v?.kind === 'same') {
-      const name = was.ask.op === 'new' ? was.ask.value : titleOf(was.ask.id);
-      status.textContent = was.ask.op === 'move' ? `“${name}” is already in that folder.` : `“${name}” keeps its title.`;
-    }
-    if (was.state !== 'closed' && next.effect === 'send' && v?.kind === 'send') {
-      settle(was.ask, v).catch((err: unknown) => console.warn('hoard: pages tree: a change did not settle', err));
+    tell(was, next);
+    if (was.state !== 'closed' && next.effect === 'send' && next.verdict?.kind === 'send') {
+      settle(was.ask, next.verdict).catch((err: unknown) => console.warn('hoard: pages tree: a change did not settle', err));
     }
     if (!focus) return;
     if (next.effect === 'focus-field' || next.effect === 'busy') {
@@ -505,12 +520,12 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   list.addEventListener('keydown', (e) => {
     const b = e.target as HTMLButtonElement;
     if (!b.classList.contains('hoard-tree-name')) return;
-    if ((e.key === 'F10' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) || e.key === 'ContextMenu') {
+    if (asksMenu(e)) {
       e.preventDefault();
       rowMenu(b, 0, 0).catch((err: unknown) => console.warn('hoard: pages tree: a row menu failed', err));
       return;
     }
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (modified(e)) return;
     const at = rows.findIndex((r) => r.key === b.dataset['key']);
     const r = rows[at];
     if (!r) return;

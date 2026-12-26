@@ -156,6 +156,10 @@ function extraRoots() {
     .map((dir) => path.resolve(appRoot, dir));
 }
 
+// NEO_BUNDLED_PLUGINS=0 is for development too: a spec of NEO's own plugin surfaces runs its
+// fixture plugins without the ones the app carries
+const carried = (bundled) => (host.app.isPackaged || process.env.NEO_BUNDLED_PLUGINS !== '0' ? [bundled] : []);
+
 function discover() {
   if (found) return found;
   const { appRoot } = host;
@@ -168,12 +172,9 @@ function discover() {
     return found;
   }
   const bundled = path.join(appRoot, 'plugins');
-  // NEO_BUNDLED_PLUGINS=0 is for development too: a spec of NEO's own plugin surfaces runs its
-  // fixture plugins without the ones the app carries
-  const carried = host.app.isPackaged || process.env.NEO_BUNDLED_PLUGINS !== '0';
   const byId = new Map();
   const list = [];
-  for (const root of [...(carried ? [bundled] : []), ...extraRoots()]) {
+  for (const root of [...carried(bundled), ...extraRoots()]) {
     // path.relative compares without regard to case on Windows
     const rel = path.relative(appRoot, root);
     if (outsideApp(rel)) { skip(root, 'skipped: outside the app folder'); continue; }
