@@ -41,6 +41,7 @@ import { t, why } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { linksIn } from './links.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
+import { lift } from './page-undo.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
@@ -481,6 +482,15 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     }
   };
 
+  // What stays of the page on the lines as this one is drawn over it. The page the writer is typing
+  // in, drawn again, gets its caret back where it was; another page's changes leave the engine's
+  // history, for an undo or a redo would put their words in this one.
+  const drawingOver = (id: string) => {
+    if (stored?.id === id) return selectionIn(body);
+    lift(body);
+    return null;
+  };
+
   // Shows the trail's current page, once it has read; a later request wins.
   const showCurrent = async () => {
     const id = at.trail.current;
@@ -497,8 +507,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const got = await readSaying(id, () => mine === asked);
     if (!got) return;
     const { page, library } = got;
-    // the page the writer is typing in, drawn again: the caret goes back where it was
-    const caret = !words && stored?.id === id ? selectionIn(body) : null;
+    const was = drawingOver(id);
+    const caret = words ? null : was;
     stored = page ? { id, title: page.title, html: page.html } : null;
     drawCrumbs(stored ? id : null);
     let found: Element | undefined;

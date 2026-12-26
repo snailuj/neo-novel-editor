@@ -298,6 +298,43 @@ test('NEO\'s own undo and redo, of a cut in the book, are not reached from any o
   });
 });
 
+test('on a long page, what is said in the column is in sight, over its foot, until the next change', async () => {
+  await beside(async ({ page }) => {
+    const said = page.locator(SAYS.column);
+    await inBook(page, ' Later');
+    await page.locator('.hoard-wiki-title').click();
+    await page.keyboard.press('Control+z');
+    await expect(said).toContainText(`${SAID.undo} outside this page`);
+    await expect(said).toBeInViewport({ ratio: 1 });
+    // what is said there later is in its own place
+    await typeIn(page, page.locator(LINES).first(), ' Twice.');
+    await expect(said).toHaveText('');
+    await expect(said).not.toHaveClass(/hoard-in-sight/);
+  }, { [VELL]: PAGES['a wiki page'].long });
+});
+
+test('an undo from a button of the column shows its line clear of the toolbar', async () => {
+  for (const kind of Object.values(PAGES)) {
+    await beside(async (at) => {
+      const { page, library } = at;
+      await kind.begin(page);
+      const line = page.locator(`${LINES}, .hoard-note-editor .cm-line`, { hasText: /^Line 1 of/ }).filter({ visible: true });
+      await line.scrollIntoViewIfNeeded();
+      await typeIn(page, line, ' Twice.');
+      await expect.poll(() => pageFile(library, kind.id)).toContain('Twice.');
+      await page.evaluate(() => { document.querySelector('.hoard-col-scroll').scrollTop = 900; });
+      await expect(line).not.toBeInViewport();
+      await page.locator('.hoard-col-actions').focus();
+      await page.keyboard.press('Control+z');
+      await expect(line).toHaveText('Line 1 of the wall.');
+      await expect.poll(() => line.evaluate((el) => {
+        const { left, top } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(left + 5, top + 1));
+      })).toBe(true);
+    }, { [kind.id]: kind.long });
+  }
+});
+
 test('far down a long list, what is said is in sight', async () => {
   const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`wiki/Page ${String(i).padStart(2, '0')}.html`, '<p>A page.</p>']));
   await beside(async ({ page }) => {

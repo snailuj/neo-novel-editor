@@ -129,7 +129,8 @@ test('an undo in the filter, or with the shelf over the notes, neither changes t
     await watchLifts(page);
     await page.locator('#notes-list .hoard-tree-filter-input').click();
     await page.keyboard.press('Control+z');
-    await expect(page.locator(status)).toContainText('Nothing was undone');
+    // told where the writer is
+    await expect(page.locator('#notes-list .hoard-tree-status')).toContainText('Nothing was undone');
     await placeButton(page, 'books').click();
     await page.evaluate(() => { document.activeElement.blur(); });
     await page.keyboard.press('Control+z');

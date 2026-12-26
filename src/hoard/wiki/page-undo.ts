@@ -58,8 +58,8 @@ function inWindow(element: Element): boolean {
 /** Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, by the letter, as NEO reads them. */
 const asksUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase());
 
-/** Taken out of the document and put back as it stood. */
-function lift(element: HTMLElement) {
+/** Taken out of the document and put back as it stood, which drops what the engine could undo in it. */
+export function lift(element: HTMLElement) {
   const scrolled = [...element.querySelectorAll('*')].filter((e) => e.scrollTop || e.scrollLeft)
     .map((e) => ({ e, top: e.scrollTop, left: e.scrollLeft }));
   const { parentNode, nextSibling } = element;
@@ -77,6 +77,9 @@ function showChange(target: Element) {
   });
 }
 
+/** On a line of words from here, which are kept in sight however far down the page is read (style.css). */
+const IN_SIGHT = 'hoard-in-sight';
+
 export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOptions) {
   const { root, parts } = pane;
 
@@ -87,6 +90,22 @@ export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOption
     parts.fields().forEach(lift);
     // the marks' ranges went with the lines
     redraw();
+  }
+
+  // what was last said, and where: it stands until the next change
+  let said: { line: HTMLElement; words: string } | null = null;
+  function say(line: HTMLElement, words: string) {
+    unsay();
+    line.textContent = words;
+    line.classList.add(IN_SIGHT);
+    said = { line, words };
+  }
+  function unsay() {
+    if (!said) return;
+    said.line.classList.remove(IN_SIGHT);
+    // words put there since are not from here
+    if (said.line.textContent === said.words) said.line.textContent = '';
+    said = null;
   }
 
   /** Where a change was made, as the writer would look for it with the keyboard at `at`, and how to get it back. */
@@ -114,12 +133,14 @@ export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOption
   }
 
   window.addEventListener('beforeinput', (e) => {
+    if (!e.inputType.startsWith('history')) unsay();
     if (!e.inputType.startsWith('history') || !(e.target instanceof Element)) return;
     const { target } = e;
     const at = document.activeElement;
     const undo = e.inputType === 'historyUndo';
     const does = ruling(at, target);
     if (does === 'goes') {
+      unsay();
       if (pane.place.page.contains(at) && !target.contains(at)) showChange(target);
       return;
     }
@@ -132,7 +153,7 @@ export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOption
     }
     const line = parts.inList(parts.keyboard()) ? pane.listStatus : pageStatus;
     if (line === pageStatus && !pane.seen()) return;
-    line.textContent = `${undo ? 'Nothing was undone: the last change' : 'Nothing was put back: the last change undone'} was made ${where(at, target, undo)}`;
+    say(line, `${undo ? 'Nothing was undone: the last change' : 'Nothing was put back: the last change undone'} was made ${where(at, target, undo)}`);
   }, true);
 
   window.addEventListener('keydown', (e) => {

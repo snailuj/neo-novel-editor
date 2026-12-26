@@ -109,13 +109,14 @@
   --pc-accent: var(--accent);
   --pc-mark: color-mix(in srgb, var(--accent) 30%, transparent);
   --muted: var(--pc-muted);
-  display: flex; flex-direction: column; block-size: 100%;
+  position: relative; display: flex; flex-direction: column; block-size: 100%;
   padding-block-start: calc(28px / var(--ui-zoom, 1));
   color: var(--ink);
 }
 /* white paper in NEO's dark room: its gold is too pale for words on white */
 body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
-.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; padding-inline: 32px 24px; }
+/* what is scrolled to stops short of the toolbar (.hoard-col-bar), and not under it */
+.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
 .hoard-col-inner { max-inline-size: 38em; margin-inline: auto; padding-block-end: 64px; font-size: 15px; }
 .hoard-col-bar {
   position: sticky; inset-block-start: 0; z-index: 2;
@@ -293,6 +294,8 @@ body.light .hoard-tree-error { color: var(--red); }
 #notes-list .hoard-tree { --tree-in: calc(var(--notes-indent) - 18px); --tree-out: 5px; display: flex; flex-direction: column; block-size: 100%; }
 /* what the list says starts where the names do, past the arrow */
 #notes-list .hoard-tree :is(.hoard-alert, .hoard-status, .hoard-again, .hoard-tree-empty) { margin-inline-start: var(--notes-indent); }
+/* its own ground covers the rows it stands over, from edge to edge */
+#notes-list .hoard-tree .hoard-tree-status { margin-inline: 0; padding-inline: var(--notes-indent) var(--tree-out); }
 #notes-list .hoard-tree-body { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-block: 6px 20px; }
 #notes-list .hoard-tree-filter { flex-wrap: wrap; padding-inline: var(--notes-indent) 16px; font-size: 13px; color: var(--hoard-row); }
 #notes-list .hoard-tree-filter-input { min-block-size: 44px; padding-inline: 10px; border-radius: 6px; }
@@ -363,6 +366,11 @@ body.light .hoard-tree-error { color: var(--red); }
 }
 .hoard-pane-add:hover, .hoard-pane-suggest:hover { color: var(--pc-accent); }
 .hoard-pane-marks .hoard-alert, .hoard-pane-marks .hoard-status { margin-inline: 0; }
+/* what an undo says (wiki/page-undo.ts), over the foot of the column until the next change: its place is under a long page's text */
+.hoard-pane-marks > .hoard-in-sight {
+  position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3; margin: 0; padding-block: 10px 12px; padding-inline: max(32px, (100% - 575px) / 2);
+  background: var(--paper); border-block-start: 1px solid var(--pc-rule);
+}
 .hoard-pane-composer { cursor: default; }
 .hoard-pane-marks .s-actions button { min-block-size: 44px; min-inline-size: 44px; }
 :is(#split-body, #notes-page) .sticky:is(.hoard-mark, .hoard-pane-composer) {
