@@ -17,7 +17,8 @@
 // leaves and comments on the wiki pages its new words name (companion/window.ts). Ripple
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
 // the notes that have suggestions typed in them, whose cards are in the column
-// (marks/typed-cards.ts).
+// (marks/typed-cards.ts). With no book open, the same list and page fill the Notes screen
+// (wiki/places.ts).
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
 import { startMarks } from './marks/window.ts';

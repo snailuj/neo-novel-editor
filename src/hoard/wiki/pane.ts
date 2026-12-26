@@ -8,6 +8,9 @@
 // is followed. The Pages tree (wiki/pane-tree.ts) lists the stored pages on a tab of the left
 // pane, to open, make, rename and move; the trail follows a rename.
 //
+// The same page and tree also stand on the Notes screen, with no book open: the two places, and
+// what differs between them, are in wiki/places.ts, and stand() moves from one to the other.
+//
 // Suggestions typed in an ordinary HTML note are drawn as suggestions (marks/typed-lines.ts).
 //
 // The column reads a page through the main half, from its file, so it shows the page as last
