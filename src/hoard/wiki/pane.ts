@@ -19,6 +19,7 @@
 // It never takes the focus from the manuscript: only a click or a key inside the pane moves
 // the focus, and then it stays in the pane.
 import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
+import { heldWhole, numbered, TAG_SOURCE, type Source } from './pane-inline.ts';
 import { drawTyped } from '../marks/typed-lines.ts';
 import { titleIndex } from '../pages/titles.ts';
 import { PageHistory } from './history.ts';
@@ -72,13 +73,13 @@ function noteLine(b: NoteBlock, i: number, all: readonly NoteBlock[]): string {
   return `<p class="${cls}"${callout}${list}>${b.inner}</p>`;
 }
 
-/** The page's paragraphs, one for each the main side counts (html.ts). */
-function pageBlocks(page: string): HTMLTemplateElement {
-  const html = isHtmlNote(page) ? noteBlocks(page).map(noteLine).join('') : page;
+/** The page's paragraphs, one for each the main side counts (html.ts), and where each element's bytes are. */
+function pageBlocks(page: string) {
+  const marked = numbered(isHtmlNote(page) ? noteBlocks(page).map(noteLine).join('') : page);
   // read inertly: nothing in it runs or loads
   const inert = document.createElement('template');
-  inert.innerHTML = html;
-  return inert;
+  inert.innerHTML = marked.html;
+  return { paragraphs: [...inert.content.querySelectorAll('p')], sourceOf: marked.sourceOf };
 }
 
 export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
@@ -184,8 +185,6 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
   // and says what it is through its label and the stylesheet.
   const chipOf = (source: Element): HTMLElement => {
     const chip = el('span', CHIP);
-    chip.contentEditable = 'false';
-    chip.setAttribute(CHIP_SOURCE, source.outerHTML);
     if (source.tagName === 'A') {
       chip.classList.add('hoard-wiki-chip-link');
       chip.textContent = source.textContent;
@@ -201,25 +200,56 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     return chip;
   };
 
-  const copyInline = (from: Node, to: Node, pages: Resolver, inCode: boolean) => {
+  // A piece typed around but not in, which a save writes as the page had it.
+  const onePiece = (node: HTMLElement, source: string) => {
+    node.contentEditable = 'false';
+    node.setAttribute(CHIP_SOURCE, source);
+    return node;
+  };
+
+  // NEO's formatting as its own element, anything else as a plain span, each with the
+  // page's tag where the element's own would not say it, so a save can write it back
+  // (pane-inline.ts). No attribute of the page's is put on either.
+  const standIn = (from: Element, source: Source): HTMLElement => {
+    const kept = document.createElement(INLINE.has(from.tagName) ? from.localName : 'span');
+    if (source.open !== `<${kept.localName}>`) kept.setAttribute(TAG_SOURCE, source.open);
+    return kept;
+  };
+
+  // A break is locked as a chip is: the engine joins two paragraphs only up to a <br> it
+  // may edit, and would take that one with it. A paragraph's only break is NEO's empty
+  // line, which is not drawn.
+  const breakOf = (from: Element, source: Source) => {
+    const emptyLine = source.whole === '<br>' && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
+    return emptyLine ? null : onePiece(el('br'), source.whole);
+  };
+
+  type SourceOf = (element: Element) => Source;
+
+  // What the pane draws for one element of a page's line.
+  const drawn = (child: Element, pages: Resolver, sourceOf: SourceOf, inCode: boolean): HTMLElement | null => {
+    const source = sourceOf(child);
+    if (child.tagName === 'BR') return breakOf(child, source);
+    const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
+    if (note) return onePiece(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages), source.whole);
+    if (child.tagName === 'A' || child.tagName === 'IMG') return onePiece(chipOf(child), source.whole);
+    if (heldWhole(child)) return onePiece(el('span', '', child.textContent ?? ''), source.whole);
+    const kept = standIn(child, source);
+    copyInline(child, kept, pages, sourceOf, inCode || child.tagName === 'CODE');
+    return kept;
+  };
+
+  const copyInline = (from: Node, to: Node, pages: Resolver, sourceOf: SourceOf, inCode: boolean) => {
     for (const child of from.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         const text = child.textContent ?? '';
         if (inCode) to.appendChild(document.createTextNode(text));
         else for (const node of linked(text, pages)) to.appendChild(node);
+      } else if (child.nodeType === Node.COMMENT_NODE) {
+        to.appendChild(onePiece(el('span'), `<!--${child.textContent}-->`));
       } else if (child instanceof Element) {
-        const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
-        if (note) {
-          to.appendChild(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages));
-        } else if (child.tagName === 'A' || child.tagName === 'IMG') {
-          to.appendChild(chipOf(child));
-        } else if (INLINE.has(child.tagName)) {
-          const kept = document.createElement(child.tagName.toLowerCase());
-          copyInline(child, kept, pages, inCode || child.tagName === 'CODE');
-          to.appendChild(kept);
-        } else {
-          copyInline(child, to, pages, inCode);
-        }
+        const node = drawn(child, pages, sourceOf, inCode);
+        if (node) to.appendChild(node);
       }
     }
   };
@@ -282,14 +312,15 @@ export function startWikiPane(neo: NeoApiV5, o: { changed: () => void }) {
     resolver = pages;
     title.textContent = page.title;
     CSS.highlights?.delete(FOUND);
-    const lines = [...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
+    const { paragraphs, sourceOf } = pageBlocks(page.html);
+    const lines = paragraphs.map((source) => {
       const line = el('p', 'hoard-wiki-line');
       for (const name of source.classList) if (BLOCK_CLASS.test(name)) line.classList.add(name);
       for (const key of BLOCK_DATA) {
         const value = source.getAttribute(`data-${key}`);
         if (value !== null) line.setAttribute(`data-${key}`, value);
       }
-      copyInline(source, line, pages, line.classList.contains('wiki-code'));
+      copyInline(source, line, pages, sourceOf, line.classList.contains('wiki-code'));
       return line;
     });
     if (isHtmlNote(page.html)) drawTyped(lines, page.html);

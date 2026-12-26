@@ -20,7 +20,8 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
-import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
+import { TAG_SOURCE, tagName } from './pane-inline.ts';
+import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
@@ -76,24 +77,41 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
-/** A line's words, NEO's inline formatting and its locked chips as the page stores them; anything else flattens to its words. */
-function innerHtml(node: Node): string {
+// The opening tag an element's words are written in, or null for the words alone. The
+// engine takes formatting off a tag with attributes by making it a span, which still
+// carries that tag.
+function openingOf(element: Element): string | null {
+  const tag = element.getAttribute(TAG_SOURCE);
+  if (tag === null) return INLINE.has(element.tagName) ? `<${element.tagName.toLowerCase()}>` : null;
+  return element.tagName === 'SPAN' && INLINE.has(tagName(tag).toUpperCase()) ? null : tag;
+}
+
+/** The plain spans holding nothing no longer stand for the page's tags. */
+function dropEmptyCopies(body: Element): void {
+  for (const span of body.querySelectorAll(`span[${TAG_SOURCE}]`)) {
+    if (!span.textContent && !span.querySelector(`[${CHIP_SOURCE}]`)) span.removeAttribute(TAG_SOURCE);
+  }
+}
+
+/** A line as the page stores it: its words, and each element's markup as written (pane-inline.ts); what the engine added of its own is left for its words. */
+export function innerHtml(node: Node): string {
   let out = '';
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) out += escapeText(child.textContent ?? '');
     else if (child instanceof Element) {
-      const source = child.classList.contains(CHIP) ? child.getAttribute(CHIP_SOURCE) : null;
+      const source = child.getAttribute(CHIP_SOURCE);
       if (source !== null) out += source;
-      else if (child.tagName === 'BR') out += '<br>';
-      else if (INLINE.has(child.tagName)) {
-        const tag = child.tagName.toLowerCase();
+      else {
+        // a <br> with no source holds nothing and writes nothing: it is the engine's
+        // placeholder, and an empty line gets its own when the block is written
+        const open = openingOf(child);
         const inner = innerHtml(child);
-        if (inner) out += `<${tag}>${inner}</${tag}>`;
-      } else out += innerHtml(child);
+        if (open === null) out += inner;
+        else if (inner) out += `${open}${inner}</${tagName(open)}>`;
+      }
     }
   }
-  // a break behind words is the engine's placeholder
-  return out !== '<br>' ? out.replace(/<br>$/, '') : out;
+  return out;
 }
 
 /** The opening tag of a block the pane made, from what the pane shows of it; its ids are put in when it is written. */
@@ -479,6 +497,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
+    // Enter beside tagged words leaves an empty copy of their tag, which the words typed
+    // next would take on with nothing to show it
+    if (kind === 'insertParagraph') dropEmptyCopies(body);
     if (!suggesting()) {
       const ls = lines();
       const moved = ls.length !== prev.length || ls.some((line, i) => prev[i]!.line !== line);
