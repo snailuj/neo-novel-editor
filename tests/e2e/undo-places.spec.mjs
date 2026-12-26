@@ -347,3 +347,34 @@ test('far down a long list, what is said is in sight', async () => {
     await expect(page.locator(SAYS.list)).toBeInViewport({ ratio: 1 });
   }, {}, many);
 });
+
+// A press on a row leaves the keyboard on nothing, and the left pane closes once the pointer has left it.
+for (const [what, asks] of Object.entries(ASKS)) {
+  test(`after a row is pressed and the left pane has closed, ${what} says on the page where the change was made`, async () => {
+    await beside(async (at) => {
+      const { page, library } = at;
+      const line = page.locator(LINES).last();
+      await line.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' Kelpword');
+      await expect.poll(() => pageFile(library)).toContain('Kelpword');
+      if (what === 'redo') {
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => pageFile(library)).not.toContain('Kelpword');
+      }
+      const file = pageFile(library);
+      for (const [by, ask] of Object.entries(asks)) {
+        await goTo(page, PLACES['a press on a row']);
+        await leave(page);
+        await expect(page.locator('.hoard-tree')).not.toBeInViewport();
+        await ask(at);
+        const said = page.locator(SAYS.column);
+        await expect(said, by).toContainText(`${SAID[what]} on the page.`);
+        await expect(said, by).toBeInViewport({ ratio: 1 });
+        await expect(page.locator(SAYS.list), 'in one place').toHaveText('');
+      }
+      await page.waitForTimeout(1000);
+      expect(pageFile(library)).toBe(file);
+    });
+  });
+}
