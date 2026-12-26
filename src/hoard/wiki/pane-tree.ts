@@ -116,7 +116,7 @@ export function startPagesTree(neo: Neo, host: TreeHost) {
   const empty = el('p', 'hoard-tree-empty');
   const none = el('p', 'hoard-tree-empty');
   bodyEl.append(status, alert, againButton, list, empty, none);
-  element.append(head, filterLabel, bodyEl);
+  element.append(filterLabel, head, bodyEl);
 
   // ---- the row editor: one form, moved to the row it works on -------------------------
   const form = el('form', 'hoard-tree-editor');

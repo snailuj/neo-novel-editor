@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { rm } from 'node:fs/promises';
 import { seedBook } from '../support/electron-profile.mjs';
+import { pagesTab } from '../support/library-pages.mjs';
 import { EDITOR, LONG, PAGE, VAULT, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // The Notes screen's shape and its keyboard. Rules: the edge between the list and the note moves by
@@ -260,4 +261,30 @@ test('at 700 wide and 150% Interface size the shelf\'s header and the book\'s ba
     // the bar's own margin, 14px at 150%, is kept after the word counter
     expect(await outside(page, '#bottombar > *, #tabs .tab, #counters > *', 700 - 14 * 1.5)).toEqual([]);
   }, { library: { uiZoom: 1.5 } });
+});
+
+/** The filter and New page of the list shown: Tab goes between them in the order they are drawn, the filter first. */
+async function filterThenNew(page, list) {
+  const filter = page.locator(`${list} .hoard-tree-filter-input`);
+  const newPage = page.locator(`${list} .hoard-tree-new`);
+  expect((await filter.boundingBox()).y).toBeLessThan((await newPage.boundingBox()).y);
+  await filter.click();
+  await page.keyboard.press('Tab');
+  await expect(newPage).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(filter).toBeFocused();
+}
+
+test('Tab reaches the filter and then New page, as they are drawn, on Notes and beside a book', async () => {
+  await onVault(async (vault) => {
+    const { page } = vault;
+    await placeButton(page, 'notes').click();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#notes-list .hoard-tree-filter-input')).toBeFocused();
+    await filterThenNew(page, '#notes-list');
+    await placeButton(page, 'books').click();
+    await seedBook(page);
+    await pagesTab(page);
+    await filterThenNew(page, '#nav-pane');
+  });
 });
