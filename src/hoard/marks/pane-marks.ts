@@ -197,7 +197,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     reply.value = replies.get(mark.id);
     reply.dataset.action = 'reply';
     reply.addEventListener('input', () => replies.keep(mark.id, reply.value));
-    const act = (text: string, run?: () => Promise<void>) => {
+    const act = (text: string, run?: (from: ShownPage) => Promise<void>) => {
       const b = button('', text);
       b.dataset.action = text;
       b.addEventListener('click', () => { press(mark.id, run); });
@@ -208,7 +208,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     reply.addEventListener('keydown', (e) => { if (submitKey(e)) { claim(e); press(mark.id); } });
     if (!isSuggestion(mark.kind)) {
       const state = mark.state === 'resolved' ? 'open' : 'resolved';
-      act(state === 'open' ? 'Reopen' : 'Resolve', () => stateTo(mark.id, state));
+      act(state === 'open' ? 'Reopen' : 'Resolve', (from) => stateTo(from, mark.id, state));
     }
     for (const action of flow.cardActions(mark, page!.id)) act(action.label, action.run);
     root.append(replyLabel, reply, actions);
@@ -319,13 +319,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     took(forPage, answer, 'Reply added.');
   }
 
-  async function stateTo(id: string, state: MarkState) {
-    if (!page) return;
-    const forPage = page.id;
+  /** `from`: the page the mark is on, which may have been left while its answer was sent. */
+  async function stateTo(from: ShownPage, id: string, state: MarkState) {
     try {
-      took(forPage, await neo.invoke('marks.state', { page: forPage, markId: id, state }) as { marks: Mark[] }, 'Done.');
+      took(from.id, await neo.invoke('marks.state', { page: from.id, markId: id, state }) as { marks: Mark[] }, 'Done.');
     } catch (err) {
-      alert.textContent = `It was not changed: ${message(err)}. The list now shows the page's comments as the file holds them.`;
+      failed(from, 'It was not changed', reason(err), 'The list now shows the page\'s comments as the file holds them.');
       await load();
     }
   }
@@ -368,7 +367,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
 
   // A control of a card. The reply in the card's box goes first, and while it cannot be saved it
   // stays there and nothing else is done.
-  async function press(id: string, run?: () => Promise<void>) {
+  async function press(id: string, run?: (from: ShownPage) => Promise<void>) {
     if (!page) return;
     const from = page;
     const done = await once(id, async () => {
@@ -376,7 +375,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
       try {
         await sendReply(from.id, id);
         sent = true;
-        await run?.();
+        await run?.(from);
       } catch (err) {
         failed(from, sent ? 'It was not changed' : 'Your reply was not saved', reason(err), sent ? 'Try again.' : `It is still in its box${run ? ', and nothing else was done' : ''}; try again.`);
         await load();

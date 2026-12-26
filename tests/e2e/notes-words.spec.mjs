@@ -591,6 +591,37 @@ for (const [kind, { channel, begin, box, button, key, stored, once, left }] of O
   });
 }
 
+for (const [how, answer] of Object.entries({ saved: {}, refused: { 'marks.state': 'fail' } })) {
+  test(`Resolve pressed with an answer that is slow to be sent is done on its own page, though another shows, and ${how}`, async () => {
+    const vault = await launchVault();
+    try {
+      const { app, page, library } = vault;
+      await openNote(page, 'Ada Vell', 'Wiki');
+      await unfold(page, 'Lore');
+      await SENDS.reply.begin(page);
+      await answers(app, { 'marks.reply': 'hold' });
+      await page.locator(CARDS).getByRole('button', { name: 'Resolve', exact: true }).click();
+      await expect.poll(() => holding(app)).toBe(1);
+      await row(page, 'The old wall').click();
+      await showsPage(page, 'The old wall');
+      await answers(app, answer);
+      await release(app);
+      await expect.poll(() => marksOf(library, ADA)[0].thread.length).toBe(2);
+      const alert = page.locator(`${ANYWHERE} > .hoard-alert`);
+      if (how === 'saved') {
+        await expect.poll(() => marksOf(library, ADA)[0].state).toBe('resolved');
+        await page.waitForTimeout(300);
+        await expect(alert).toHaveText('');
+      } else {
+        await expect(alert).toHaveText('It was not changed on “Ada Vell”: the disk could not be reached. Open that page to try again.');
+        expect(marksOf(library, ADA)[0].state).toBe('open');
+      }
+    } finally {
+      await vault.fixture.close();
+    }
+  });
+}
+
 test('a comment on another page is sent while one is still being sent, and each is on its own page', async () => {
   const vault = await launchVault();
   try {
