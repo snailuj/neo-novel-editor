@@ -648,7 +648,8 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
    */
   async function takenOf(p: string, sent: Bytes, current: string | null, { ifMatch: base, saveId }: Known): Promise<Bytes> {
     if (!isMarksPath(p) || base === undefined || current === sent.version) return sent;
-    const page = async (at: string) => { await catchUp([at]); return readLocked(at); };
+    // One that is not served, say behind a link, is one the server does not have.
+    const page = async (at: string) => { if (!serves(at)) return null; await catchUp([at]); return readLocked(at); };
     const kept = await keepUnread(p, sent.bytes, await git.readBlob(base), page);
     if (kept === sent.bytes) return sent;
     const taken = { bytes: kept, version: await git.hashBytes(kept) };

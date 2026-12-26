@@ -2,12 +2,19 @@
 // file it was sent for, a clash writes its cards nowhere a new file may not go, and a card is
 // closed over no chapter that is reached by a link. Each refusal has its twin that goes through.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
+import { createServer } from '../../../server/http.ts';
+import { openOps } from '../../../server/ops.ts';
+import type { Mark } from '../../../src/generated/hoard-marks-v1.js';
+import { anchorAt } from '../../../src/hoard/marks/anchor.ts';
+import { newMark, transition } from '../../../src/hoard/marks/model.ts';
 import { git, openWithHistory } from './history-support.ts';
-import { tempHoard, type Hoard } from './hoard.ts';
+import { captureLog, tempHoard, type Hoard } from './hoard.ts';
+import { opDone } from './ops-support.ts';
+import { clientFor } from './support.ts';
 import { write } from './vault.ts';
 
 const P = 'lore/q.html';
@@ -75,5 +82,46 @@ for (const other of [false, true]) {
     const out = await put(l, MINE, base, 's1').then(() => 'in', (e: { code: string }) => e.code);
     assert.deepEqual([out, l.tree.version(MARKS) !== null, l.tree.version('.neo/sync-report.json') !== null], other ? ['stale', false, false] : ['in', true, true]);
     assert.ok((await wordsOf(l, P)).includes('LAPTOP'));
+  });
+}
+
+const CHAPTER = 'book-1/chapters/c1.html';
+const SIDE = '.neo/book-1/chapters/c1.json';
+const [ASKS, HAS] = [page('Two, mine.'), page('Two.')];
+const card: Mark = {
+  ...newMark({ id: 'm-card1', kind: 'substitution', anchor: anchorAt(['Two.'], { pIdx: 0, off: 0, len: 0 }), proposed: 'Two, mine.', who: 'author', at: '2026-12-24T00:00:00.000Z' }),
+  swap: { page: ['<p>Two.</p>'], card: ['<p>Two, mine.</p>'] },
+};
+const sidecar = (mark: Mark) => `${JSON.stringify({ version: 1, marks: [mark] })}\n`;
+
+/** A book whose chapter reads as its card asks: as a plain file, or behind a link to a file that is not served. */
+async function withChapter(t: T, linked: boolean): Promise<{ h: Hoard; l: Lib }> {
+  const h = cloneOf(t, '', { 'book-1/book.json': '{"id":"book-1","chapters":["c1"]}', [CHAPTER]: linked ? HAS : ASKS, [SIDE]: sidecar(card), '_deprecated/hidden/c1.html': ASKS });
+  const l = await serving(t, h, ['lore']);
+  if (linked) {
+    const dir = path.join(h.repo, 'book-1', 'chapters');
+    rmSync(dir, { recursive: true });
+    symlinkSync(path.join(h.repo, '_deprecated', 'hidden'), dir, 'junction');
+    assert.equal(readFileSync(path.join(h.repo, CHAPTER), 'utf8'), ASKS, 'the case is reached: the link leads to the words');
+  }
+  return { h, l };
+}
+for (const linked of [false, true]) {
+  const what = linked ? 'stays open while its chapter is reached by a link' : 'is closed over a chapter that has its words';
+  test(`a card ${what}, sent in the marks file`, async (t) => {
+    const { l } = await withChapter(t, linked);
+    const closed = transition(card, 'accepted', 'author', '2026-12-25T00:00:00.000Z', 'c1');
+    await l.tree.put(SIDE, Buffer.from(sidecar(closed)), { ifMatch: l.tree.version(SIDE)!, device: 'phone', saveId: 's1' });
+    assert.equal(JSON.parse(await wordsOf(l, SIDE)).marks[0].state, linked ? 'open' : 'accepted');
+  });
+  test(`a card ${what}, asked of the librarian`, async (t) => {
+    const { h, l } = await withChapter(t, linked);
+    const { log } = captureLog();
+    const ops = await openOps(l, { log, state: h.state });
+    const server = createServer(l.tree, { log, ops, gate: l.history.gate, history: l.history });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await ops.close(); });
+    const { status, json } = await opDone(clientFor(server, 'phone'), 'marks.state', { bookId: 'book-1', chId: 'c1', markId: 'm-card1', state: 'accepted', on: 'c1' });
+    assert.deepEqual([status, json.result?.unread ?? false, json.result?.marks[0].state], [200, linked, linked ? 'open' : 'accepted'], JSON.stringify(json));
   });
 }

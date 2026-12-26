@@ -260,11 +260,11 @@ export class MarkStore {
     }));
   }
 
-  /** The page a mark was read on, as its file has it; nothing for one that has no file. */
+  /** The page a mark was read on, as its file has it; nothing for one that has no file, or that the library does not serve. */
   #pageText(target: MarkTarget, on: string): string {
-    const library = this.#o.library();
-    const file = isPage(target) ? path.join(library, ...idOf(parseId(target.page)).split('/')) : path.join(library, oneName(target.bookId, 'bookId'), 'chapters', `${oneName(on, 'chId')}.html`);
-    return existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const page = isPage(target) ? idOf(parseId(target.page)) : `${oneName(target.bookId, 'bookId')}/chapters/${oneName(on, 'chId')}.html`;
+    const file = path.join(this.#o.library(), ...page.split('/'));
+    return this.#o.serves?.(page) !== false && existsSync(file) ? readFileSync(file, 'utf8') : '';
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {

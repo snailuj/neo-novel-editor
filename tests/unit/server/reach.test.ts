@@ -335,7 +335,7 @@ const ROUTES: Record<string, (w: World) => Promise<void>> = {
   async '/v1/files/'({ call, aims, lib }) {
     const raw = [...aims.map(filePath), ...aims.map((p) => `/v1/files/${encodeURIComponent(p)}`), `/v1/files/lore/%2e%2e/%2e%2e/wiki/${NAME}.html`];
     for (const url of raw) {
-      for (const [method, headers] of [['GET', {}], ['PUT', quoted(blobId(TRUTH))], ['PUT', { 'If-None-Match': '*' }], ['DELETE', quoted(blobId(TRUTH))]] as const) {
+      for (const [method, headers] of [['GET', {}], ['PUT', quoted(blobId(TRUTH))], ['PUT', { 'If-None-Match': '*' }], ['PUT', { ...quoted(blobId(TRUTH)), 'Idempotency-Key': 'save-1' }], ['PUT', { 'If-None-Match': '*', 'Idempotency-Key': 'save-2' }], ['DELETE', quoted(blobId(TRUTH))]] as const) {
         assert.match(String((await call(method, url, { headers, ...(method === 'PUT' ? { body: 'new words' } : {}) })).status), /^40[03]$/, `${method} ${url}`);
       }
     }
