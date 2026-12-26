@@ -15,8 +15,8 @@ export interface Unsent {
 }
 
 /** `now`: the page shown and what is being written about it, if anything is. */
-export function unsentWords(boxes: readonly HTMLTextAreaElement[], now: () => (Omit<Unsent, 'typed'> & { page: string }) | null) {
-  const kept = keptWords<Unsent>('hoard-unsent');
+export function unsentWords(vault: string, boxes: readonly HTMLTextAreaElement[], now: () => (Omit<Unsent, 'typed'> & { page: string }) | null) {
+  const kept = keptWords<Unsent>('hoard-unsent', vault);
   const keep = () => {
     const at = now();
     if (!at) return;
@@ -44,8 +44,8 @@ export function unsentWords(boxes: readonly HTMLTextAreaElement[], now: () => (O
 }
 
 /** The answer in each card's box, by its mark's id, which a page renamed keeps. */
-export function unsentReplies() {
-  const kept = keptWords<string>('hoard-unsent-replies');
+export function unsentReplies(vault: string) {
+  const kept = keptWords<string>('hoard-unsent-replies', vault);
   return {
     get: (mark: string) => kept.get(mark) ?? '',
     keep(mark: string, words: string) {

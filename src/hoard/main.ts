@@ -31,6 +31,7 @@ import type { PageStore } from './pages/store.ts';
 import { startReview } from './review/main.ts';
 import { startRipple } from './ripple/main.ts';
 import { SearchClient, type WorkerProcess } from './search/client.ts';
+import { vaultName } from './vault.ts';
 import { startWiki } from './wiki/start.ts';
 
 function ping(payload: unknown): HoardPingV1 {
@@ -138,6 +139,7 @@ async function keepHistory(host: NeoMainHost, layer: GitLayer) {
 
 export function activate(host: NeoMainHost): void {
   host.handle('ping', ping);
+  host.handle('vault', () => vaultName(path.join(host.paths.userData, 'hoard', 'vaults.json'), host.paths.library()));
   const layer = startHistory(host);
   const gate = startGate(host, layer);
   const pairs = new LibrarianPairs({ layer, library: () => host.paths.library(), log: host.log.bind(host) });

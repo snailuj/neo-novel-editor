@@ -80,7 +80,7 @@ const clip = (text: string, n = 140) => (text.length > n ? `${text.slice(0, n - 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const oneLine = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
 
-export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
+export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pages: () => Pages; saved?: (change: PageSaved) => void; typedChanged?: () => void }) {
   let page: ShownPage | null = null;
   let marks: Mark[] = [];
   let unreadable = false;
@@ -95,7 +95,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   let generation = 0;
   const busy = new Set<string>();
   // a card drawn again has its own reply in its box
-  const replies = unsentReplies();
+  const replies = unsentReplies(o.vault);
   // the page whose comments have been read: the cards in the list are its, and until its own have
   // been read nothing says that the page shown has none
   let heard: string | null = null;
@@ -510,7 +510,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   });
 
   // ---- commenting on and suggesting for a selection ---------------------------------
-  const unsent = unsentWords([composerText, changeText, whyText], () => (page && composing
+  const unsent = unsentWords(o.vault, [composerText, changeText, whyText], () => (page && composing
     ? { page: page.id, ...composing, quote: (composing.kind === 'comment' ? composerQuote : suggesterQuote).textContent ?? '' }
     : null));
   // What is half written about the page shown, back in its box
@@ -712,6 +712,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { pages: () => Page
   });
 
   const notes = startNoteEdit(neo, pane, {
+    vault: o.vault,
     page: () => page,
     isLibrarians: (id) => librarians.has(id),
     save: saveNote,

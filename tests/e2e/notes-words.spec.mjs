@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { cp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
 import { ADA, EDITOR, LINES, PAGE, TIDES, VAULT, answers, editAt, holding, launchVault, onDisk, openNote, placeButton, release, row, showing, unfold, vaultOnDisk } from '../support/notes-vault.mjs';
@@ -404,4 +404,47 @@ test('an answer whose send is slow is on its card once it is saved, though the w
   } finally {
     await vault.fixture.close();
   }
+});
+
+// Rule: what is kept of a note of one vault is never offered in another that has a note of the same name,
+// and is there when the first vault is opened again.
+test('words kept in one vault are not in another with the same pages, and are there when it is opened again', async () => {
+  await onNotes(async (vault) => {
+    const { app, library, profile } = vault;
+    let { page } = vault;
+    const two = path.join(profile, 'documents', 'Second Vault');
+    const settings = path.join(profile, 'userData', 'settings.json');
+    const inVault = async (dir) => {
+      await gone(vault.app, () => vault.app.evaluate(({ app }) => { setImmediate(() => app.quit()); }));
+      await writeFile(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, 'utf8')), libraryDir: dir }));
+      page = await vault.again();
+      if (await showing(page) !== 'notes') await placeButton(page, 'notes').click();
+    };
+    await cp(library, two, { recursive: true });
+    // a comment half written, words a note's save refused, and words refused in a page of NEO's own
+    const kept = async (there) => {
+      await openNote(page, 'The old wall', 'Lore');
+      await expect(page.locator(COMPOSER)).toBeVisible({ visible: there });
+      if (there) await expect(page.locator(COMPOSER)).toHaveValue('Ask about the moon');
+      await openNote(page, 'Tide tables', 'Lore', 'Coast');
+      await expect(page.locator(EDITOR)).toBeVisible({ visible: there });
+      if (there) await expect(page.locator(EDITOR)).toContainText(`twice a day.${TYPED}`);
+      await openNote(page, 'Ada Vell', 'Wiki');
+      await expect(page.locator(`${PAGE} .hoard-note-beside`)).toBeVisible({ visible: there });
+      if (there) await expect(page.locator(`${PAGE} .hoard-note-beside [role=textbox]`)).toHaveText(MINE);
+    };
+    await openNote(page, 'The old wall', 'Lore');
+    await page.locator(LINES, { hasText: 'Nobody knows' }).dblclick({ position: { x: 30, y: 10 } });
+    await page.getByRole('button', { name: 'Comment on selection' }).click();
+    await page.keyboard.type('Ask about the moon');
+    await answers(app, { 'pages.edit': 'fail' });
+    await KINDS['a note'].start(page);
+    await page.keyboard.type(TYPED);
+    await KINDS['a page of NEO\'s own'].start(page);
+    await page.keyboard.type(TYPED);
+    await inVault(two);
+    await kept(false);
+    await inVault(library);
+    await kept(true);
+  });
 });

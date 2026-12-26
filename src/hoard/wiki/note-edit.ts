@@ -34,6 +34,8 @@ interface Pane {
 }
 
 export interface NoteEditOptions {
+  /** The library's name, which words are kept under (vault.ts). */
+  vault: string;
   page(): ShownPage | null;
   isLibrarians(id: string): boolean;
   /** The note written as the writer's, from what it was to what it is. */
@@ -102,22 +104,29 @@ export function landed(was: string, sent: string, file: string): boolean {
 }
 const isIn = ({ was, sent }: Typed, file: string) => was !== undefined && sent !== undefined && landed(was, sent, file);
 
-/** Words of a note's that are not in its file, by the note's id, kept on this computer past a restart. */
-export function keptWords<T>(name: string) {
-  let drafts = new Map<string, T>();
-  try {
-    drafts = new Map(Object.entries(JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, T>));
-  } catch (err) {
-    console.warn('hoard: page column: the unsaved words kept from before did not read', err);
-  }
+/** Words of a note's that are not in its file, by the note's id, kept on this computer for one library past a restart. */
+export function keptWords<T>(name: string, vault: string) {
+  const own = `${name} ${vault}`;
+  const read = (key: string): [string, T][] => {
+    try {
+      return Object.entries(JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, T>);
+    } catch (err) {
+      console.warn('hoard: page column: the unsaved words kept from before did not read', err);
+      return [];
+    }
+  };
+  // those under the bare name were kept before a library had one of its own
+  const drafts = new Map<string, T>([...read(own), ...read(name)]);
   const write = () => {
     try {
-      if (drafts.size) localStorage.setItem(name, JSON.stringify(Object.fromEntries(drafts)));
-      else localStorage.removeItem(name);
+      if (drafts.size) localStorage.setItem(own, JSON.stringify(Object.fromEntries(drafts)));
+      else localStorage.removeItem(own);
+      localStorage.removeItem(name);
     } catch (err) {
       console.warn('hoard: page column: unsaved words are kept only until NEO closes', err);
     }
   };
+  if (localStorage.getItem(name) !== null) write();
   return {
     get: (id: string) => drafts.get(id),
     ids: () => [...drafts.keys()],
@@ -134,11 +143,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
   let pages: Listed[] = [];
-  const kept = keptWords<Draft>('hoard-note-drafts');
+  const kept = keptWords<Draft>('hoard-note-drafts', o.vault);
   /** Lines typed that a note may lack, as they read. */
-  const beside = keptWords<string>('hoard-note-beside');
+  const beside = keptWords<string>('hoard-note-beside', o.vault);
   /** What was typed in one of NEO's own pages since it was drawn, until its file is known to have it or it is drawn again. */
-  const typedIn = keptWords<Typed>('hoard-page-typed');
+  const typedIn = keptWords<Typed>('hoard-page-typed', o.vault);
 
   const mode = document.createElement('div');
   mode.className = 'hoard-note-mode';

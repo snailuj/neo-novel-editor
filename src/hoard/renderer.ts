@@ -39,6 +39,12 @@ NeoPlugins.register({
       throw new Error(`hoard's main half answered ping ${JSON.stringify(sent)} with ${JSON.stringify(answer)}`);
     }
 
+    // words not saved yet are kept under the library's name (vault.ts); without it they are still kept
+    const vault = await neo.invoke('vault').catch((err: unknown) => {
+      console.warn('hoard: the library\'s name on this computer did not read', err);
+      return 'unnamed';
+    }) as string;
+
     let chapter: string | null = null;
     const checkpoint = async (reason: 'chapter-switch' | 'book-close') => { await neo.invoke('git.checkpoint', { reason }); };
     neo.on('selection', ({ place }) => {
@@ -63,6 +69,7 @@ NeoPlugins.register({
     const search = startSearch(neo, { open: (id, at) => wiki.pane.open(id, at) });
     const companion = startCompanion(neo, { marks, pages: () => neo.invoke('pages.list') as Promise<Listed[]> });
     const paneMarks = startPaneMarks(neo, wiki.pane, {
+      vault,
       pages: wiki.links,
       saved: (change) => companion.pageSaved(change, () => { paneMarks.reload(); }),
       typedChanged: () => { ripple.drawNotes(); },
