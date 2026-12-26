@@ -278,7 +278,8 @@ body.light .hoard-tree-error { color: var(--red); }
   border-radius: 6px; font-size: 13px; color: var(--pc-accent, var(--accent)); cursor: pointer;
 }
 .hoard-tree .hoard-again { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
-.hoard-moving .hoard-col-inner { visibility: hidden; }
+/* what is still of the other place's page is out of sight; why it is slow to change is not */
+.hoard-moving .hoard-col-inner > :not(.hoard-wiki-status, .hoard-again) { visibility: hidden; }
 #notes-page .hoard-col-scroll { padding-inline: 32px 21px; scrollbar-gutter: stable; }
 #notes-page .hoard-col-inner { max-inline-size: 578px; }
 #notes-page .hoard-wiki-title { font-size: 22px; }

@@ -455,6 +455,8 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     at.scroll = scroller.scrollTop;
     at = place;
     frame.classList.add('hoard-moving');
+    status.textContent = '';
+    againButton.hidden = true;
     place.page.append(frame);
     place.list.append(tree.element);
     closeButton.hidden = showPagesButton.hidden = !place.closePage;
