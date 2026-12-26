@@ -179,6 +179,7 @@ test('misnested, unclosed and stray tags are written as the browser read them, n
     ['x <svg><b>word</b></svg> <sup>end</sup>', 'x <b>word</b> end'],
     ['x <b class="k">one <i>two</b> three</i> end', 'x <b>one <i>two</i></b><i> three</i> end'],
     ['x <span class="q">one end', 'x one end'],
+    ['x <b class="k"><a href="u">one</b></a> end', 'x <b><a href="u">one</a></b> end'],
     ['x </b></span> <sup>end</sup>', 'x  end'],
     ['x <span class="q"/>one end', 'x one end'],
     // a table ends the paragraph
