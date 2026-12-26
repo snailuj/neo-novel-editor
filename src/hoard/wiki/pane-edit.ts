@@ -18,9 +18,9 @@
 // The ids are set as attributes after the browser's edit, which the undo stack does not
 // record, so after an undo or redo they are worked out again from the lines as they are.
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
-import { TAG_SOURCE, tagName } from './pane-inline.ts';
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import { TAG_SOURCE, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
