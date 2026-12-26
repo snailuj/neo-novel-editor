@@ -3,6 +3,7 @@
 import { EditorView, WidgetType } from '@codemirror/view';
 import { noteHost } from './host.ts';
 import type { Elem, Model } from './model.ts';
+import { onPress } from './press.ts';
 import { decodeEntity, renderInert } from './render.ts';
 import { reveal, trusted } from './state.ts';
 
@@ -215,10 +216,7 @@ export class BlockWidget extends WidgetType {
     button.type = "button";
     button.className = "hne-block-edit";
     button.textContent = "Edit HTML";
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      showSource(view, view.posAtDOM(box), this.source.length);
-    });
+    onPress(button, () => showSource(view, view.posAtDOM(box), this.source.length));
     box.appendChild(renderInert(document, this.source, view.state.facet(noteHost)));
     return box;
   }

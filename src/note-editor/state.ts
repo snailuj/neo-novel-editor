@@ -10,6 +10,9 @@ export const trusted = Annotation.define<boolean>();
 /** Marks an edit as made through one table cell, by where that cell's content starts, or -1 once that place is gone. */
 export const throughCell = StateEffect.define<number>({ map: (start, changes) => (start < 0 ? -1 : (changes.mapPos(start, -1, MapMode.TrackDel) ?? -1)) });
 
+/** Marks an edit that puts in or takes out a table's row or column, or takes the table out, with what is said of it. */
+export const reshape = StateEffect.define<string>();
+
 /** One stretch a transaction replaced, and what with. */
 export interface Raw extends Range {
   text: string;

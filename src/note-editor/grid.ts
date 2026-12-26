@@ -8,14 +8,22 @@ import { isBlockTag, type Elem, type Model, type Range } from './model.ts';
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
 
-/** One cell. The range is what lies between its tags, counted from the table's start. */
-export interface Cell extends Range {
+/** A row or a cell, counted from the table's start: what lies between its tags, and where the tags themselves start and end. With no end tag it ends where its content does. */
+export interface Tagged extends Range {
+  start: number;
+  end: number;
+}
+
+/** One cell. */
+export interface Cell extends Tagged {
   index: number;
   tag: string;
   row: number;
   col: number;
   rowSpan: number;
   colSpan: number;
+  /** Would also cover a row put in under the last one it covers. */
+  grows: boolean;
   /** In the headings: the thead, or a first row of nothing but th. */
   heading: boolean;
   /** Holds paragraphs, a list or another table, not one run of words. */
@@ -25,7 +33,10 @@ export interface Cell extends Range {
 }
 
 export interface Grid {
+  source: string;
   cells: Cell[];
+  /** Each row, or null for one the source has no tag for. */
+  rows: (Tagged | null)[];
   /** Which cell covers each place, by row and column. */
   at: number[][];
 }
@@ -51,11 +62,11 @@ function groupsOf(table: P5Element): { head: boolean; rows: P5Element[] }[] {
     .map((group) => ({ head: group.tagName === "thead", rows: elements(group).filter((c) => c.tagName === "tr") }));
 }
 
-/** Where a cell's content is, or null where the source does not say. */
-function contentOf(node: P5Element): Range | null {
+/** Where a row or cell is, or null where the source does not say. */
+function placeOf(node: P5Element): Tagged | null {
   const loc = node.sourceCodeLocation;
   if (!loc?.startTag) return null;
-  return { from: loc.startTag.endOffset, to: loc.endTag?.startOffset ?? loc.endOffset };
+  return { start: loc.startOffset, from: loc.startTag.endOffset, to: loc.endTag?.startOffset ?? loc.endOffset, end: loc.endOffset };
 }
 
 interface Reading extends Grid {
@@ -67,18 +78,20 @@ function addRow(grid: Reading, tr: P5Element, row: number, rowsLeft: number, inH
   const cells = elements(tr).filter((c) => c.tagName === "td" || c.tagName === "th");
   const covered = (grid.at[row] ??= []);
   const heading = inHead || (row === 0 && cells.length > 0 && cells.every((c) => c.tagName === "th"));
+  grid.rows.push(placeOf(tr));
   let col = 0;
   for (const node of cells) {
-    const range = contentOf(node);
+    const range = placeOf(node);
     if (!range || range.from < (grid.cells.at(-1)?.to ?? 0) || range.to < range.from) {
       grid.plain = false;
       return;
     }
     while (covered[col] !== undefined) col++;
     const index = grid.cells.length;
+    const down = span(node, "rowspan", Infinity);
     const cell: Cell = {
       ...range, index, tag: node.tagName, row, col, heading,
-      rowSpan: span(node, "rowspan", rowsLeft), colSpan: span(node, "colspan", 1000),
+      rowSpan: Math.min(down, rowsLeft), grows: down > rowsLeft, colSpan: span(node, "colspan", 1000),
       blocks: holdsBlocks(node), text: textOf(node).replace(/\s+/g, " ").trim(),
     };
     grid.cells.push(cell);
@@ -95,12 +108,12 @@ function read(source: string): Grid | null {
   if (!table || !("tagName" in table) || table.tagName !== "table") return null;
   const loc = table.sourceCodeLocation;
   if (loc?.startOffset !== 0 || loc.endTag?.endOffset !== source.length) return null;
-  const grid: Reading = { cells: [], at: [], plain: true };
+  const grid: Reading = { source, cells: [], rows: [], at: [], plain: true };
   let row = 0;
   for (const { head, rows } of groupsOf(table)) {
     for (const [i, tr] of rows.entries()) addRow(grid, tr, row++, rows.length - i, head);
   }
-  return grid.plain && grid.cells.length ? { cells: grid.cells, at: grid.at } : null;
+  return grid.plain && grid.cells.length ? { source, cells: grid.cells, rows: grid.rows, at: grid.at } : null;
 }
 
 // The same source is asked about many times for one keystroke: by the guard, the drawing
@@ -130,13 +143,16 @@ const OPEN = "<table><tr><td>";
  * tell. Reading a thousand rows takes longer than a letter may, so the cell is read alone:
  * what opens and closes within a cell changes nothing outside it.
  */
-function retyped(grid: Grid, { index }: { index: number }, content: string): Grid | null {
+function retyped(grid: Grid, { index }: { index: number }, source: string, content: string): Grid | null {
   const own = grid.cells[index];
   const alone = own && read(`${OPEN}${content}</td></tr></table>`)?.cells;
   if (alone?.length !== 1 || own!.blocks || alone[0]!.blocks || alone[0]!.from !== OPEN.length || alone[0]!.to !== OPEN.length + content.length) return null;
   const moved = own!.from + content.length - own!.to;
-  const cells = grid.cells.map((c) => (c.index < index ? c : { ...c, ...(c === own ? { text: alone[0]!.text } : { from: c.from + moved }), to: c.to + moved }));
-  return { cells, at: grid.at };
+  // what holds the words only ends later, and what comes after them starts later too
+  const shift = <T extends Tagged>(t: T): T => ({ ...t, ...(t.start > own!.start && { start: t.start + moved, from: t.from + moved }), to: t.to + moved, end: t.end + moved });
+  const cells = grid.cells.map((c) => (c.index < index ? c : { ...shift(c), ...(c === own && { text: alone[0]!.text }) }));
+  const rows = grid.rows.map((r) => (!r || r.end < own!.end ? r : shift(r)));
+  return { source, cells, rows, at: grid.at };
 }
 
 /** The cell covering a row at a column, or the last one before it in a short row. */
@@ -167,7 +183,7 @@ export function sameTable(before: string, after: string, cell: Range & { index: 
   const end = after.length - (before.length - cell.to);
   if (end < cell.from || after.slice(0, cell.from) !== before.slice(0, cell.from) || after.slice(end) !== before.slice(cell.to)) return false;
   const was = readGrid(before);
-  const quick = was && !known.has(after) && retyped(was, cell, after.slice(cell.from, end));
+  const quick = was && !known.has(after) && retyped(was, cell, after, after.slice(cell.from, end));
   if (quick) {
     keep(after, quick);
     return true;
