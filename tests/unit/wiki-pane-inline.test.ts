@@ -125,7 +125,8 @@ test('400 made-up paragraphs are written back byte for byte, before and after wo
   });
 });
 
-test('a suggestion applied to any of those paragraphs changes its words and keeps every tag as written', () => {
+test('a suggestion applied to any of those paragraphs changes its words and no other node', () => {
+  const asRead = (html: string) => new window.DOMParser().parseFromString(html, 'text/html').body.innerHTML;
   const rand = seeded(20261226);
   for (let i = 0; i < 400; i++) {
     const m = paragraph(rand);
@@ -135,7 +136,7 @@ test('a suggestion applied to any of those paragraphs changes its words and keep
     const word = m.typeable[Math.floor(rand() * m.typeable.length)]!;
     const page = `<p class='x' data-block="p1">${m.html}</p>`;
     const changed = editPage(page, { pIdx: 0, off: words.indexOf(word), len: word.length }, word, `${word}Z`);
-    assert.equal(changed, page.replace(word, `${word}Z`), `paragraph ${i} with ${word} replaced`);
+    assert.equal(changed, asRead(page.replace(word, `${word}Z`)), `paragraph ${i} with ${word} replaced`);
   }
 });
 
@@ -168,4 +169,30 @@ test('a break of the engine\'s own is left out wherever it is, a written one kep
   // an empty paragraph's break is the engine's, so words typed into it have none behind them
   alone!.prepend(window.document.createTextNode('new'));
   assert.equal(innerHtml(alone!), 'new');
+});
+
+// Rule: a paragraph whose tags the browser reads otherwise than they stand in the file is
+// drawn and written by its words, NEO's formatting and its links alone, each word once.
+test('misnested, unclosed and stray tags are written as the browser read them, no word twice and none lost', async () => {
+  for (const [inner, want] of [
+    ['<a href="1.html">foo<a href="2.html">bar</a> baz</a> <sup>end</sup>', 'foobar baz end'],
+    ['x <svg><b>word</b></svg> <sup>end</sup>', 'x <b>word</b> end'],
+    ['x <b class="k">one <i>two</b> three</i> end', 'x <b>one <i>two</i></b><i> three</i> end'],
+    ['x <span class="q">one end', 'x one end'],
+    ['x </b></span> <sup>end</sup>', 'x  end'],
+    ['x <span class="q"/>one end', 'x one end'],
+    // a table ends the paragraph
+    ['x <table>foo</table> <sup>end</sup>', 'x '],
+    ['x <b "a="0">one</b> "q>two</b> end', 'x <b>one</b> "q&gt;two end'],
+    ['x <span data-hoard-at="0">one</span> <span "y data-hoard-at="0">two</span> end', 'x one two end'],
+    ['x <!-- a --!> b <sup>end</sup>', 'x  b end'],
+    ['x <?php a ?> <sup>end</sup>', 'x  end'],
+    ['x <iframe><b>in</b></iframe> <sup>end</sup>', 'x &lt;b&gt;in&lt;/b&gt; end'],
+  ] as const) {
+    const [line] = await drawn(`<p>${inner}</p>`);
+    assert.equal(innerHtml(line!), want, inner);
+  }
+  // and the paragraph beside one keeps its own
+  const [, beside] = await drawn('<p>x <span>one</p><p>two <sup class="n">1</sup><br/>three</p>');
+  assert.equal(innerHtml(beside!), 'two <sup class="n">1</sup><br/>three');
 });

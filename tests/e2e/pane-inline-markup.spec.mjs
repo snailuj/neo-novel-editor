@@ -27,6 +27,20 @@ async function withPane(fn, html = B0 + B1 + B2, options = {}) {
   }
 }
 
+/** Each page shown in turn in one window, and fn run on it. */
+async function onEachPage(pages, fn) {
+  const extra = { ...EXTRA, ...Object.fromEntries(pages.map((html, i) => [`wiki/S${i}.html`, html])) };
+  await withPane(async ({ page, library, caret }) => {
+    for (const i of pages.keys()) {
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), `wiki/S${i}.html`);
+      // whose the page is has been read, so typing is an edit
+      await expect(page.locator('.hoard-wiki-title')).toHaveText(`S${i}`);
+      await expect(page.locator('.hoard-wiki-page')).toHaveAttribute('contenteditable', 'true');
+      await fn({ page, caret, file: () => pageFile(library, `wiki/S${i}.html`) }, i);
+    }
+  }, B1, { extra, tracked: false });
+}
+
 test('one letter typed at a paragraph\'s end keeps every tag in it', async () => {
   await withPane(async ({ page, file, caret }) => {
     await caret(' end.', 'end');
@@ -150,15 +164,15 @@ test('script, event attributes, style and javascript links are inert in the pane
   }, `<p data-block="b1">${words}</p>`);
 });
 
-test('a suggestion accepted on the librarian\'s page changes its words and keeps every tag as written', async () => {
-  const odd = "Ada<br/>rows <span class='place'>at dawn</span> in the <a href='Harbour.html'>harbour</a> to the west.";
+test('a suggestion accepted on the librarian\'s page changes the word after a break and keeps the break and every tag', async () => {
+  const words = 'Ada<br>rows <span class="place">at dawn</span> in the <a href="Harbour.html">harbour</a>.';
   await withPane(async ({ page, file, select }) => {
-    await select('west');
+    await select('rows');
     await page.locator('.hoard-pane-suggest').click({ force: true });
-    await page.locator('#hoard-pane-suggest-text').fill('east');
+    await page.locator('#hoard-pane-suggest-text').fill('sails');
     await page.locator('#hoard-pane-suggest-text').press('Enter');
-    await expect.poll(() => file()).toBe(`<p class='x' data-block="b1">${odd.replace('west', 'east')}</p>`);
-  }, `<p class='x' data-block="b1">${odd}</p>`, { librarian: true });
+    await expect.poll(() => file()).toBe(`<p data-block="b1">${words.replace('rows', 'sails')}</p>`);
+  }, `<p data-block="b1">${words}</p>`, { librarian: true });
 });
 
 // The engine takes formatting off a tag with attributes by making it a plain span.
@@ -195,4 +209,184 @@ test('Enter just before a line break, or just after one, writes no break of the 
       await expect.poll(() => made(file)).toBe(want);
     }, '<p data-block="a">three<br/>four</p>');
   }
+});
+
+// ---- the keys that move and select -----------------------------------------------------
+// Rule: the caret goes through a paragraph's lines as through any text's, one line at a
+// time and to that line's ends, whatever stands on them.
+
+const ABOVE = '<p data-block="m1">pre one</p><p data-block="m2">pre two</p>';
+const BELOW = '<p data-block="n1">post one</p><p data-block="n2">post two</p>';
+const LIGHT = '<a href="Harbour.html">light</a>';
+const between = (inner) => `${ABOVE}<p data-block="b1">${inner}</p>${BELOW}`;
+// each paragraph as its lines, the breaks between them being the file's
+const SHAPES = [
+  ['aa bb', 'cc dd'], ['aa bb', '', 'cc dd'], ['aa bb', '', '', 'cc dd'], ['', 'aa bb'],
+  ['aa bb', LIGHT, 'cc dd'], ['aa bb', LIGHT, LIGHT, 'cc dd'], ['aa bb', '[[Harbour]]', 'cc dd'],
+  ['aa bb', '<a href="https://example.com/">web</a>', 'cc dd'], ['aa bb', '<img src="x.png" alt="pic">', 'cc dd'],
+  ['aa bb', '<sup class="n">1</sup>', 'cc dd'], ['aa <mark>bb</mark>', '<!-- c -->cc', '<span id="x"></span>dd'],
+];
+const PLACE = () => {
+  const sel = getSelection();
+  const line = (sel.focusNode.closest ? sel.focusNode : sel.focusNode.parentElement).closest('p');
+  const before = document.createRange();
+  before.setStart(line, 0);
+  before.setEnd(sel.focusNode, sel.focusOffset);
+  return `${line.dataset.block}:${before.cloneContents().querySelectorAll('br').length}`;
+};
+
+test('Down and Up stop on every line of a paragraph with breaks, links and unseen pieces, once and in order', async () => {
+  await onEachPage(SHAPES.map((lines) => between(lines.join('<br>'))), async ({ page, caret }, n) => {
+    const lines = SHAPES[n];
+    const want = ['m2:0', ...lines.map((_, i) => `b1:${i}`), 'n1:0'];
+    const walk = async (key) => {
+      const seen = [await page.evaluate(PLACE)];
+      for (let i = 1; i < want.length; i++) {
+        await page.keyboard.press(key);
+        seen.push(await page.evaluate(PLACE));
+      }
+      return seen;
+    };
+    await caret('pre two', 'start');
+    expect(await walk('ArrowDown'), `Down through ${lines.join('<br>')}`).toEqual(want);
+    await caret('post one', 'start');
+    expect(await walk('ArrowUp'), `Up through ${lines.join('<br>')}`).toEqual(want.toReversed());
+  });
+});
+
+test('Home and End reach the ends of the line the caret is on, and Shift+Down and Shift+Up then Delete take no other paragraph', async () => {
+  await onEachPage(SHAPES.map((lines) => between(lines.join('<br>'))), async ({ page, file, caret }, n) => {
+    const lines = SHAPES[n];
+    // a link or an image alone on a line has the caret behind it, Home or End
+    const typed = lines.map((line) => (/^(?:<a|<img|\[\[)/.test(line) ? `${line}HE` : `H${line}E`));
+    await caret('pre two', 'start');
+    for (let i = 0; i < lines.length; i++) {
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Home');
+      await page.keyboard.type('H');
+      await page.keyboard.press('End');
+      await page.keyboard.type('E');
+    }
+    // an unseen piece at a line's start may be on either side of the letter
+    const unseen = (text) => text.replace(/H(<!-- c -->|<span id="x"><\/span>)/g, '$1H');
+    await expect.poll(async () => unseen(file())).toBe(unseen(between(typed.join('<br>'))));
+
+    for (const [words, key, whole] of [['pre two', 'ArrowDown', BELOW], ['post one', 'ArrowUp', '<p data-block="m1">pre one</p>']]) {
+      await caret(words, 'start');
+      await page.keyboard.press(key);
+      for (let i = 1; i < lines.length; i++) {
+        await page.keyboard.press(`Shift+${key}`);
+        expect((await page.evaluate(PLACE)).startsWith('b1:'), `${key} ${i} in ${lines.join('<br>')}`).toBe(true);
+      }
+      await page.keyboard.press('Delete');
+      await page.keyboard.type('Z');
+      await expect.poll(file).toContain('Z');
+      expect(file()).toContain(whole);
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+z');
+    }
+  });
+});
+
+// Rule: Backspace, Delete and Enter beside a piece do to the words what they do without it.
+test('Backspace, Delete and Enter beside a break take the break, and beside an unseen piece a letter', async () => {
+  const made = (file) => file().replace(/data-block="(?!b1|m|n)[0-9a-f]{6}"/, 'data-block="new"');
+  const unseen = ['<!-- c -->', '<span id="x"></span>', '<wbr>'];
+  const cases = [
+    ['aa<br>cc', 'cc', 'start', 'Backspace', 'aacc'],
+    ['aa<br>cc', 'aa', 'end', 'Delete', 'aacc'],
+    ['aa<br><br>cc', 'cc', 'start', 'Backspace', 'aa<br>cc'],
+    ['aa<br><br>cc', 'aa', 'end', 'Delete', 'aa<br>cc'],
+    ['aa<br>cc', 'aa', 'end', 'Enter', 'aa</p><p data-block="new"><br>cc'],
+    ['aa<br>', 'aa', 'end', 'Enter', 'aa<br></p><p data-block="new"><br>'],
+    ...unseen.flatMap((piece) => [
+      [`aa${piece}cc`, 'cc', 'start', 'Backspace', 'acc'],
+      [`aa${piece}cc`, 'aa', 'end', 'Delete', 'aac'],
+    ]),
+  ];
+  await onEachPage(cases.map(([inner]) => between(inner)), async ({ page, file, caret }, n) => {
+    const [inner, words, at, key, want] = cases[n];
+    await caret(words, at);
+    await page.keyboard.press(key);
+    // the engine may take an unseen piece along with the letter
+    await expect.poll(() => unseen.reduce((html, piece) => html.replace(piece, ''), made(file)), `${key} at the ${at} of ${words} in ${inner}`).toBe(between(want));
+  });
+});
+
+test('Enter before a paragraph\'s first words leaves its block id with them, past an unseen piece too', async () => {
+  await onEachPage(['', '<!-- c -->', '<span id="x"></span>'].map((piece) => between(`${piece}words`)), async ({ page, file, caret }) => {
+    await caret('words', 'start');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => file()).toMatch(/<p data-block="[0-9a-f]{6}"><br><\/p><p data-block="b1">[^/]*(?:<\/span>)?words<\/p>/);
+  });
+});
+
+test('words typed before a paragraph\'s first marked-up words and after its last stay outside their tag, which nothing shows', async () => {
+  for (const tag of ['sup', 'mark']) {
+    await withPane(async ({ page, file, caret }) => {
+      await caret(`lamp${tag}`, 'end');
+      await page.keyboard.type(' burns');
+      await caret(`oil${tag}`, 'start');
+      await page.keyboard.type('In ');
+      await expect.poll(() => file()).toBe(between(`In <${tag}>oil${tag}</${tag}> the <${tag}>lamp${tag}</${tag}> burns`));
+    }, between(`<${tag}>oil${tag}</${tag}> the <${tag}>lamp${tag}</${tag}>`), { tracked: false });
+  }
+});
+
+test('an edit that puts the words back as they were leaves the paragraph\'s bytes', async () => {
+  const inner = 'aa <sup class="n">word</sup> <b class="k">bold</b> zz';
+  await withPane(async ({ page, file, caret, select }) => {
+    await caret('wo');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Backspace');
+    await select('bold');
+    await page.keyboard.press('Control+x');
+    await page.keyboard.press('Control+v');
+    await caret('post one', 'end');
+    await page.keyboard.type('!');
+    await expect.poll(() => file()).toBe(between(inner).replace('post one', 'post one!'));
+  }, between(inner), { tracked: false });
+});
+
+test('words copied across a break are pasted into one paragraph', async () => {
+  await withPane(async ({ page, file, caret }) => {
+    await caret('bb', 'start');
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Shift+End');
+    await page.keyboard.press('Control+c');
+    await caret('post one', 'end');
+    await page.keyboard.press('Control+v');
+    await expect.poll(() => file()).toBe(between('bb<br>cc').replace('post one', 'post onebbcc'));
+  }, between('bb<br>cc'), { tracked: false });
+});
+
+test('a join and a selection across paragraphs keep every break that is not selected', async () => {
+  await withPane(async ({ page, file, caret }) => {
+    await caret('dd', 'start');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => file()).toBe('<p data-block="a" data-alias="b">aa<br>bbdd<br>ee<br><br>ff</p><p data-block="c">gg<br>hh<br>ii</p>');
+    await caret('ff', 'end');
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Shift+Home');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Delete');
+    await expect.poll(() => file()).toBe('<p data-block="a" data-alias="b c">aa<br>bbdd<br>ee<br><br>ffg<br>hh<br>ii</p>');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => file()).toBe('<p data-block="a">aa<br>bb</p><p data-block="b">dd<br>ee<br><br>ff</p><p data-block="c">gg<br>hh<br>ii</p>');
+    // the breaks are the caret's to pass again
+    await caret('ee', 'start');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.type('Q');
+    await expect.poll(() => file()).toContain('ee<br>Q<br>ff');
+  }, '<p data-block="a">aa<br>bb</p><p data-block="b">dd<br>ee<br><br>ff</p><p data-block="c">gg<br>hh<br>ii</p>', { tracked: false });
+});
+
+test('Backspace at a paragraph\'s start joins it to one that ends in a link, an image or marked-up words, and takes none of them', async () => {
+  const lasts = [LIGHT, '<a href="https://example.com/">web</a>', '<img src="x.png" alt="pic">', '<sup class="n">1</sup>'];
+  await onEachPage(lasts.map((last) => between(`aa ${last}`)), async ({ page, file, caret }, n) => {
+    await caret('post one', 'start');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => file()).toBe(`${ABOVE}<p data-block="b1" data-alias="n1">aa ${lasts[n]}post one</p><p data-block="n2">post two</p>`);
+  });
 });

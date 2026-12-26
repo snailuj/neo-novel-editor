@@ -107,6 +107,8 @@
   text-decoration: underline; cursor: pointer; text-align: start;
 }
 .hoard-marks .hoard-wiki-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* on a line of its own a locked link that is a box keeps Home and End on that line, as a button does */
+.hoard-wiki-missing, .hoard-wiki-chip-link { display: inline-block; }
 .hoard-wiki-missing { color: var(--muted); text-decoration: underline dotted; }
 /* A real link or image on a page in the pane: one locked piece of the text, kept as written.
    A border and a label mark it, not colour alone; an image has no words, so its label is

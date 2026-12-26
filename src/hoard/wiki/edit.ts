@@ -1,13 +1,11 @@
 // A wiki page's HTML with one change made, worked out in the window on a detached copy of
-// the page (DOMParser runs no script and loads nothing), so the browser's own parser
-// shapes it and its tags are written back as the page spells them (pane-inline.ts).
-// Paragraphs and offsets count as the host
+// the page (DOMParser runs no script and loads nothing), so the browser's own parser and
+// serialiser, which NEO saves with, shape it. Paragraphs and offsets count as the host
 // counts them: every <p> in the page, and each one's textContent. Only the changed
 // paragraph's bytes change; the rest of the file is kept as it was, so a page that came
 // in from an import keeps its own bytes but for the one paragraph.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { paragraphHtml, replaceInner } from '../html.ts';
-import { innerAsWritten, numbered } from './pane-inline.ts';
 
 export interface Spot { pIdx: number; off: number; len: number }
 
@@ -44,18 +42,15 @@ export function editPage(html: string, at: Spot, expected: string, text: string)
   const words = inner[at.pIdx];
   if (words === undefined) return null;
   // a note's block is read on its own; NEO's page whole
-  const marked = numbered(note ? `<p>${words}</p>` : html);
-  const doc = new DOMParser().parseFromString(`<!doctype html><body>${marked.html}`, 'text/html');
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${note ? `<p>${words}</p>` : html}`, 'text/html');
   const ps = doc.body.querySelectorAll('p');
   const p = ps[note ? 0 : at.pIdx];
   // the bytes' paragraphs must be the parsed ones, one for one, to splice one back in
   if (!p || ps.length !== (note ? 1 : inner.length)) return null;
-  const was = new Map([...p.querySelectorAll('*')].map((e) => [e, e.outerHTML]));
   if (!changeWords(p, at, expected, text)) return null;
-  const changed = innerAsWritten(p, marked.sourceOf, was);
-  if (note) return replaceInner(html, at.pIdx, changed);
+  if (note) return replaceInner(html, at.pIdx, p.innerHTML);
   let n = -1;
-  return html.replace(P, (whole) => (++n === at.pIdx ? `${marked.sourceOf(p).open}${changed}</p>` : whole));
+  return html.replace(P, (whole) => (++n === at.pIdx ? p.outerHTML : whole));
 }
 
 // The range's words made to read text; an element the change empties goes.
