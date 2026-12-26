@@ -390,13 +390,14 @@ test('a save on its way as NEO quits is waited for, history or none', async () =
   }, { tracked: false });
 });
 
-// Rule: words of one of NEO's own pages saved as NEO quit are not said to be unsaved once the save
-// is known to have been made, whatever becomes of their paragraph before the page is opened.
+// Rule: a line typed in one of NEO's own pages as NEO quit is offered when the page is next opened if
+// that very line is not in it by then, whatever else of its save is.
 const OWN = '<p data-block="b1">The wall.</p><p data-block="b2">* * *</p><p data-block="b3">Its keeper rows.</p>';
 const OWN_SINCE = {
-  'added to': { since: (html) => html.replace('Kelp.', 'Kelp. And ropes.'), kept: false },
-  'with a line made then changed, and the other as it was': { since: (html) => html.replace('rows. Kelp.', 'sails at noon.'), kept: false },
-  'taken back out': { since: () => OWN, kept: true },
+  'added to': { since: (html) => html.replace('Kelp.', 'Kelp. And ropes.'), kept: 'Its keeper rows. Kelp.' },
+  'with a line made then changed, and the other as it was': { since: (html) => html.replace('rows. Kelp.', 'sails at noon.'), kept: 'Its keeper rows. Kelp.' },
+  'taken back out': { since: () => OWN, kept: 'Its keeper rows. Kelp. * * *' },
+  'left as it was': { since: (html) => html.replace('The wall.', 'The old wall.'), kept: '' },
 };
 for (const [how, { since, kept }] of Object.entries(OWN_SINCE)) {
   test(`words saved in one of NEO's own pages as NEO quit, their paragraph ${how} since, are ${kept ? 'offered' : 'not offered'}`, async () => {
@@ -416,8 +417,8 @@ for (const [how, { since, kept }] of Object.entries(OWN_SINCE)) {
       await page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
       await openPage(page, id);
       await expect(page.locator(PAGE)).toBeVisible();
-      await expect(page.locator(PAGE)).toContainText('The wall.');
-      if (kept) await expect(page.locator(`${BESIDE}-words`)).toHaveText('Its keeper rows. Kelp. * * *');
+      await expect(page.locator(PAGE)).toContainText('wall.');
+      if (kept) await expect(page.locator(`${BESIDE}-words`)).toHaveText(kept);
       else await expect(page.locator(BESIDE)).toBeHidden();
     }, { tracked: false, extra: { [id]: OWN } });
   });

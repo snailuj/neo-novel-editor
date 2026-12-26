@@ -4,10 +4,9 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { LINES, PAGE, TIDES, EDITOR, answers, editAt, launchVault, note, onDisk, openNote, placeButton, showing } from '../support/notes-vault.mjs';
 
-// Rule: NEO closed, or its window loaded again, with a save on its way and more typed since keeps
-// the two apart. The words of that save are let go once they are seen in the file, and what no save
-// had yet stays until it is there itself or has been shown to the writer. None is offered that the
-// file has.
+// Rule: NEO closed, or its window loaded again, with a save on its way or failed and more typed since:
+// each line as the writer left it is in the file, or is offered until it is there or the writer closes
+// that. None is let go for another of its save that is there, and none is offered that the file has.
 
 const ADA = 'wiki/Ada Vell.html';
 const TEXT = '<p data-block="b1">The harbour.</p><p data-block="b2">Its keeper rows.</p><p data-block="b3">Night falls.</p>';
@@ -213,6 +212,51 @@ for (const [how, { fails, file, kept }] of Object.entries(ENDED)) {
       await openNote(vault.page, 'Ada Vell', 'Wiki');
       await expect(vault.page.locator(BESIDE)).toBeVisible();
       expect((await vault.page.locator(BESIDE).textContent()).split('\n').sort()).toEqual(kept);
+    } finally {
+      await vault.fixture.close().catch(() => {});
+      await rm(vault.profile, { recursive: true, force: true });
+    }
+  });
+}
+
+// A save that did not go through, its words then taken out again, and others typed: these are what the
+// writer is to have. `hang`: NEO never hears of the save.
+const LEAVES = {
+  ...ENDS,
+  'the writer goes to another page': async (vault) => { await openNote(vault.page, 'The quay', 'Wiki'); return vault; },
+};
+const TAKEN = {
+  'taken out letter by letter': (page) => keys(page, ...Array(' She waits.'.length).fill('Backspace')),
+  'undone': async (page) => { await keys(page, 'Control+z'); await expect(page.locator(LINES).first()).toHaveText('The harbour.'); await keys(page, 'End'); },
+};
+const THEN = {
+  'a new paragraph typed': { type: async (page) => { await page.keyboard.press('Enter'); await page.keyboard.type('Nobody comes.'); }, kept: ['Nobody comes.'] },
+  'another paragraph typed in': { type: async (page) => { await lineEnd(page, 2); await page.keyboard.type(' Late.'); }, kept: ['Night falls. Late.'] },
+  'the same words typed again, with a save between': { type: async (page) => { await saveStarts(page); await page.keyboard.type(' She waits.'); }, kept: ['The harbour. She waits.'] },
+};
+const FAILED = [
+  ...Object.keys(LEAVES).flatMap((end) => Object.keys(THEN).map((then) => ['fail', end, 'taken out letter by letter', then])),
+  ['fail', 'NEO quits', 'undone', 'a new paragraph typed'],
+  // a page waits for a save that hangs, so there is only the quit
+  ...Object.keys(THEN).map((then) => ['hang', 'NEO quits', 'taken out letter by letter', then]),
+];
+for (const [how, end, taken, then] of FAILED) {
+  test(`${end} after a save that ${how}s, its words ${taken}, ${then}`, async () => {
+    let vault = await launchVault({ notes: { ...NOTES, 'wiki/The quay.html': '<p>Another.</p>' } });
+    try {
+      await openNote(vault.page, 'Ada Vell', 'Wiki');
+      await lineEnd(vault.page, 0);
+      await answers(vault.app, { 'pages.edit': how });
+      await vault.page.keyboard.type(' She waits.');
+      await saveStarts(vault.page);
+      await TAKEN[taken](vault.page);
+      await THEN[then].type(vault.page);
+      vault = await LEAVES[end](vault, () => true);
+      expect(onDisk(vault.library, ADA)).toBe(TEXT);
+      if (await showing(vault.page) !== 'notes') await placeButton(vault.page, 'notes').click();
+      await openNote(vault.page, 'Ada Vell', 'Wiki');
+      await expect(vault.page.locator(BESIDE)).toBeVisible();
+      expect((await vault.page.locator(BESIDE).textContent()).split('\n')).toEqual(THEN[then].kept);
     } finally {
       await vault.fixture.close().catch(() => {});
       await rm(vault.profile, { recursive: true, force: true });

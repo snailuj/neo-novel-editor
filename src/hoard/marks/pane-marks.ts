@@ -674,7 +674,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     if (composing?.kind === 'comment' && body) await sendNew({ kind: 'comment', body });
   }
 
-  // What is in the page's box sent. By the page's id, not what is shown: a writer who left and came back meanwhile has
+  // What is in the page's box sent. By the page's id: a writer who left and came back meanwhile has
   // the same page, shown anew, and its box, which holds it until the answer comes.
   async function sendNew(request: Asking) {
     if (!page || !composing) return;
@@ -752,22 +752,14 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     suggest: (typed) => suggestChange(typed),
     inLines: () => inLines,
     saveBlocks,
-    keepTyped: (id, saves) => {
-      let was = inLines;
-      notes.keepTyped(id, !saves.some(({ words }) => words.length) ? [] : saves.map(({ words, now, refused }) => {
-        const before = was;
-        const sent = patchBlocks(inLines, now);
-        was = sent ?? was;
-        return refused || sent === null ? { words } : { words, was: before, sent };
-      }));
-    },
+    keepTyped: (id, lines, refused) => notes.keepTyped(id, lines, refused),
     redraw: () => redraw(),
-    settle: async () => {
+    settle: async (lines) => {
+      notes.saved(lines);
       if (readAgain) {
         readAgain = false;
         await pane.reload();
       } else {
-        notes.refresh(false);
         redraw();
       }
     },

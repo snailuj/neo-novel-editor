@@ -73,7 +73,7 @@ for (const [reason, { stop, file }] of Object.entries(REASONS)) {
 
         await open(page, VELL);
         await expect(page.locator(keptWords)).toHaveText(MINE);
-        await expect(page.locator(KEPT)).toContainText('could not be saved');
+        await expect(page.locator(KEPT)).toContainText('NEO cannot find it in the page\'s file');
         await page.getByRole('button', { name: 'Remove these words' }).click();
         await page.getByRole('button', { name: 'Remove them for good' }).click();
         await expect(page.locator(KEPT)).toBeHidden();
@@ -125,6 +125,27 @@ test('words a full disk kept out stay in the page to be saved again, and leave w
     await open(page, OTHER);
     expect(pageFile(library)).toBe(TEXT.replace('west.', 'west. Always.'));
     await expect(page.locator(paneAlert)).toHaveText('');
+  });
+});
+
+test('words above a page stay as the writer comes and goes, and are let go once they are in the page after all', async () => {
+  await beside(async (at) => {
+    const { page, library } = at;
+    await REASONS['the same paragraph changed elsewhere'].stop(at);
+    await caretAt(page, 'dawn.');
+    await page.keyboard.type(' Twice.');
+    for (let i = 0; i < 2; i++) {
+      await expect(page.locator(keptWords)).toHaveText(MINE);
+      await open(page, OTHER);
+      await expect(page.locator(KEPT)).toBeHidden();
+      await open(page, VELL);
+    }
+    await expect(page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
+    await caretAt(page, 'dusk.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(MINE);
+    await expect.poll(() => pageFile(library)).toContain(MINE);
+    await expect(page.locator(KEPT)).toBeHidden();
   });
 });
 

@@ -21,6 +21,7 @@
 // record, so after an undo or redo they are worked out again from the lines as they are.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import type { TypedLine } from './note-edit.ts';
 import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
@@ -52,12 +53,12 @@ export interface PaneEditOptions {
   suggest(typed: string): void;
   /** The page's blocks as the pane shows them written as the writer's; resolves with why not, or null once they are. */
   saveBlocks(id: string, now: NowBlock[]): Promise<string | null>;
-  /** The words of the page shown that its file is not known to have, in place of those kept for it since it was drawn; none lets them go. */
-  keepTyped(id: string, saves: TypedSave[]): void;
+  /** The lines of the page shown that its file is not known to have, in place of those kept for it since it was drawn. `refused`: a save of them just was. */
+  keepTyped(id: string, lines: TypedLine[], refused: boolean): void;
   /** The marks drawn again on the lines as they are. */
   redraw(): void;
-  /** After a round of saves: the marks drawn again, or the page read again where it must be. */
-  settle(): Promise<void>;
+  /** After a save that was made, with the lines it had that the file was not known to have: the marks drawn again, or the page read again where it must be. */
+  settle(lines: TypedLine[]): Promise<void>;
   /** The page shown again as saved. */
   reload(): Promise<void>;
   tell(text: string): void;
@@ -65,9 +66,6 @@ export interface PaneEditOptions {
   /** Where tell says it. */
   status: HTMLElement;
 }
-
-/** The words one save took up, or the next one would, and the page's blocks as it has them. `refused`: the file is known not to have them. */
-export interface TypedSave { words: string[]; now: NowBlock[]; refused: boolean }
 
 const SAVE_AFTER = 800;
 const STRUCTURE = 'A page here keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
@@ -185,9 +183,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
   let settling = false;
   // the writer typed since the last round of saves read the lines
   let fresh = false;
-  // the lines as each save sent them whose answer is not known, oldest first: a page may be put
-  // away with any of these in its file, and with none of what was typed since
-  let unanswered: Read[] = [];
+  // each line's words as each save sent them that is not known to have been made or not: the file
+  // may have any of these
+  let unanswered: Map<Element, string>[] = [];
   // why the last save did not finish: what it was of is still in the lines
   let unfinished: string | null = null;
   // words given back that the writer has not been told of
@@ -336,9 +334,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
 
   /** The words of a page that its file will not have, kept with it before its lines go. */
   function giveBack(page: ShownPage, why: string, refused: boolean) {
-    const at = remember(page, refused);
+    untold = { page, why, words: remember(page, refused).map(({ text }) => text) };
     if (refused) unanswered = [];
-    untold = { page, why, words: at.typed };
   }
 
   /** Said once the pane shows a page, as another page shown wipes the last one's warnings. */
@@ -370,12 +367,19 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
       }
       return { key: null, id, alias, open: was?.open ?? openTag(line), inner: serials[i]!, touched: true };
     });
-    // the words of each line made or changed, however many other lines read the same
-    const changed = ls.map((line, i) => now[i]!.key === null || base.get(line)!.serial !== serials[i]);
-    const typed = ls.filter((_line, i) => changed[i]).map((line) => line.textContent ?? '').filter(Boolean);
-    return { ls, serials, now, changed, typed, same: now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched) };
+    return { ls, serials, now, same: now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched) };
   }
-  type Read = ReturnType<typeof read>;
+
+  /** The lines of a read whose words the file may not have: made or changed since it was last known to be saved, or sent otherwise since. */
+  function unsure({ ls, serials, now }: ReturnType<typeof read>): TypedLine[] {
+    const known = ls.map((line, i) => now[i]!.key !== null && base.get(line)!.serial === serials[i] && unanswered.every((sent) => sent.get(line) === serials[i]));
+    const words = ls.map((line) => line.textContent ?? '');
+    // one that reads like others is in the file once it has them all
+    const alike = new Map<string, number>();
+    const count = (text: string) => alike.set(text, (alike.get(text) ?? 0) + 1).get(text)!;
+    words.filter((_text, i) => known[i]).forEach(count);
+    return words.filter((text, i) => !known[i] && text.trim()).map((text) => ({ text, of: count(text) }));
+  }
 
   async function saveRound() {
     // a rename or move under way gives the page its new id first
@@ -384,8 +388,12 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     if (!page) return;
     fresh = false;
     const at = read();
-    if (at.same) return;
-    unanswered.push(at);
+    if (at.same) {
+      remember(page);
+      return;
+    }
+    const sent = unsure(at);
+    unanswered.push(new Map(at.ls.map((line, i) => [line, at.serials[i]!])));
     const putBack = async (why: string) => {
       giveBack(page, why, true);
       await ending(() => o.reload());
@@ -406,24 +414,14 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     rebase(at.ls, at.serials, o.inLines());
     unanswered = [];
     remember(page);
-    await ending(() => o.settle());
+    await ending(() => o.settle(sent));
   }
 
-  /**
-   * The answer to a save may never come, so what the page's file is not known to have is kept as well:
-   * each line with the first save that sent it as it reads now, and those that none did by themselves.
-   */
-  function remember(page: ShownPage, refused = false): Read {
-    const at = read();
-    const saves = [...unanswered, at];
-    const sent = saves.map(({ ls, serials }) => new Map(ls.map((line, i) => [line, serials[i]])));
-    const words = saves.map((): string[] => []);
-    at.ls.forEach((line, i) => {
-      const n = sent.findIndex((lines) => lines.get(line) === at.serials[i]);
-      if ((n > 0 || at.changed[i]) && line.textContent) words[n]!.push(line.textContent);
-    });
-    o.keepTyped(page.id, saves.map(({ now }, n) => ({ words: words[n]!, now, refused: refused && n < unanswered.length })));
-    return at;
+  /** The answer to a save may never come, so the lines the file is not known to have are kept as well. */
+  function remember(page: ShownPage, refused = false): TypedLine[] {
+    const lines = unsure(read());
+    o.keepTyped(page.id, lines, refused);
+    return lines;
   }
 
   /** What was typed, saved now; resolves once every round started is done. */
