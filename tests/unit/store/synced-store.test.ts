@@ -263,6 +263,43 @@ for (const what of ['chapter', 'list, dropped by the window', 'list, dropped by 
   });
 }
 
+// Windows refuses to show a deleted file while another program still has it open, so the scan after the delete cannot tell.
+test('the server keeps an Unsaved/ copy until it has the chapter, also when the disk says only later that the copy is gone here', async (t) => {
+  const { startServer, tempHoard } = await import('../server/support.ts');
+  const { createRemote } = await import('../../../src/store/sync/remote.ts');
+  const { client } = await startServer(t, tempHoard(t));
+  const { sync, store } = synced();
+  const real = createRemote({ url: client.url, device: 'a' });
+  sync.setRemote(real);
+  await store.open();
+  const book = await store.createBook({ title: 'Drop' });
+  await store.writeChapter(book.id, 'c1', '<p>one</p>', '');
+  await sync.tick();
+  const where = (await store.keepUnsaved(book.id, 'c1', '<p>one two</p>'))!;
+  await sync.tick();
+  const copy = `Unsaved/${path.basename(where)}`;
+  assert.ok(await real.get(copy), 'baseline: the copy reached the server');
+
+  const chapter = `${book.id}/chapters/c1.html`;
+  sync.setRemote({ ...real, put: async (p: string, bytes: Uint8Array, base: string | null) => (p === chapter ? { ok: false as const, status: 429, code: 'unknown' } : real.put(p, bytes, base)) });
+  const stat = fs.statSync;
+  let refused = 0;
+  const busy = t.mock.method(fs, 'statSync', ((file: never, ...rest: never[]) => {
+    if (String(file) === where && !fs.existsSync(where)) { refused += 1; throw Object.assign(new Error('operation not permitted, stat'), { code: 'EPERM' }); }
+    return stat(file, ...rest);
+  }) as typeof fs.statSync);
+  await store.writeChapter(book.id, 'c1', '<p>one two</p>', '<p>one</p>');
+  assert.ok(refused > 0 && !fs.existsSync(where), 'the copy went, and the disk would not say so');
+  busy.mock.restore();
+  await sync.tick();
+  assert.ok(await real.get(copy), 'the server keeps the copy while the chapter waits');
+  sync.setRemote(real);
+  await sync.tick();
+  assert.equal(await real.get(copy), null, 'and lets it go once it has the chapter');
+  assert.deepEqual(sync.pending(), []);
+  await sync.stop();
+});
+
 // Rule: the server keeps an Unsaved/ copy until it has the chapter that holds the same words.
 for (const ending of ['accepted', 'clash'] as const) {
   test(`the server's Unsaved/ copy waits for its chapter, across a restart, and ${ending === 'clash' ? 'stays when the chapter clashes' : 'goes once the chapter is accepted'}`, async (t) => {

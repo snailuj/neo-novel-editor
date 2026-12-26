@@ -452,10 +452,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** Journals the delete of a file that a read did not find; false when it is there, or may be. */
   const wentAway = (p: string, err: unknown): boolean => isGone(err) && checkOne(p);
 
+  /** What the delete of a file has to wait for, while the disk will not say that the file is gone: the scan that finds out may know of no reason to wait. */
+  const goesAfter = new Map<string, string>();
+
   function noteDelete(p: string, known: FileState | undefined, after?: string): void {
     if (!known || known.hash === null) return;
     // after a crash that lost the index, the delete may be in the journal already, with what it waits for
-    if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after);
+    if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after ?? goesAfter.get(p));
+    goesAfter.delete(p);
     known.hash = null;
     known.stamp = '';
     trace('sync journal', `delete ${p}`);
@@ -604,7 +608,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function notSeen(p: string, after?: string): void {
     const to = after ?? (fs.existsSync(localPath(root, p)) ? undefined : movedTo(p));
     const isNew = files[p].version === null;
-    checkOne(p, to);
+    if (!checkOne(p, to) && to !== undefined) goesAfter.set(p, to);
     if (isNew && to !== undefined) follow(p, to);
   }
 
