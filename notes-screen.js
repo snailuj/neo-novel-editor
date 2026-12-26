@@ -140,6 +140,8 @@
     filled = on;
     if (!on) settled = false; // whatever was chosen, there is only the shelf
     start();
+    // the writer is on the shelf now: a plugin that fills the screen late adds the switch and moves nobody
+    if (!on) settled = true;
     dress();
   }
 

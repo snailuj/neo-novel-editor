@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { seedBook } from '../support/electron-profile.mjs';
-import { EDITOR, LAMPS, LINES, PAGE, TIDES, VAULT, editAt, launchVault, onDisk, openNote, placeButton, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
+import { EDITOR, LAMPS, LINES, PAGE, TIDES, VAULT, answers, editAt, holding, launchVault, onDisk, openNote, placeButton, release, row, showing, unfold, vaultProfile } from '../support/notes-vault.mjs';
 
 // The Notes screen (notes-screen.js), filled by the hoard plugin's one tree and one page, with a
 // real pointer and real keys. Rules: NEO shows one place at a time, the one used last on this
@@ -186,4 +186,24 @@ test('the Book notes tab is in the writer\'s language, and a tab they name Notes
   } finally {
     await vault.fixture.close();
   }
+});
+
+// Rule: once NEO has given up waiting and shown the shelf, a plugin that fills the Notes screen
+// after all adds the switch and moves nobody.
+test('a plugin that fills the Notes screen after NEO has given up leaves the writer on the shelf', async () => {
+  await onVault(async ({ app, page }) => {
+    await expect.poll(() => showing(page)).toBe('notes');
+    // the window again, its plugin's first call held: NEO waits on the Notes screen, then gives up
+    await answers(app, { ping: 'hold' });
+    await page.reload();
+    await expect.poll(() => holding(app)).toBe(1);
+    await expect.poll(() => showing(page)).toBe('notes');
+    await expect.poll(() => showing(page), { timeout: 20_000 }).toBe('books');
+    await expect(page.locator('#places')).toBeHidden();
+    await release(app);
+    await expect(placeButton(page, 'books')).toHaveAttribute('aria-current', 'page');
+    expect(await showing(page)).toBe('books');
+    await placeButton(page, 'notes').click();
+    await expect(row(page, 'Lore')).toBeVisible();
+  });
 });
