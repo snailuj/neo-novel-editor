@@ -81,7 +81,7 @@ const lineEnd = async (page, n) => {
 };
 /**
  * What was typed while the first save was on its way. `words`: each line the writer is to have
- * somewhere, and how often; `gone`: a line replaced by one of those. `unmade`: the same where the first save is not made.
+ * somewhere, and how often.
  */
 const SINCE = {
   'a new paragraph': {
@@ -103,13 +103,12 @@ const SINCE = {
   'the first words taken out again': {
     second: async (page) => { for (let i = 0; i < ' She waits.'.length; i++) await page.keyboard.press('Backspace'); },
     words: { 'The harbour.': 1 },
-    // nothing was changed in the end
-    unmade: { 'The harbour.': 1 },
   },
 };
 
-for (const slow of Object.keys(SLOW)) for (const end of Object.keys(ENDS)) {
-  for (const [what, { second, words, unmade = words }] of Object.entries(SINCE)) {
+const TIMES = Object.keys(SLOW).flatMap((slow) => Object.keys(ENDS).map((end) => [slow, end]));
+for (const [slow, end] of TIMES) {
+  for (const [what, { second, words }] of Object.entries(SINCE)) {
     test(`${end} with a save of a page of NEO's own ${slow}, and since then ${what}`, async () => {
       await across({
         slow,
@@ -128,7 +127,7 @@ for (const slow of Object.keys(SLOW)) for (const end of Object.keys(ENDS)) {
           const file = [...onDisk(library, ADA).matchAll(/<p[^>]*>(.*?)<\/p>/g)].map((m) => m[1]);
           expect(file.includes('The harbour.')).toBe(!SLOW[slow].made || what === 'the first words taken out again' && file[0] === 'The harbour.');
           const kept = await page.locator(BESIDE).isVisible() ? (await page.locator(BESIDE).textContent()).split('\n') : [];
-          for (const [line, times] of Object.entries(SLOW[slow].made ? words : unmade)) {
+          for (const [line, times] of Object.entries(words)) {
             expect([line, countOf([...file, ...kept], line)], JSON.stringify({ file, kept })).toEqual([line, times]);
           }
           // and nothing else: no line of the first save's is offered that has been typed on
@@ -138,7 +137,7 @@ for (const slow of Object.keys(SLOW)) for (const end of Object.keys(ENDS)) {
     });
   }
 
-  for (const what of ['typed on']) {
+  for (const what of ['typed on', 'the first words taken out again']) {
     test(`${end} with a save of a note ${slow}, and since then ${what}`, async () => {
       const TIDE = NOTES[TIDES];
       const wanted = what === 'typed on' ? TIDE.replace('harbour.', 'harbour. She waits. Alone.').replace('falls.', 'falls. Late.') : TIDE;

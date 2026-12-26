@@ -504,7 +504,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // NEO is closing, or the window is: the save goes now, but its answer may never come, so
   // the words are kept as well. A save that does answer drops them.
   window.addEventListener('beforeunload', () => {
-    if (!session || session.editor.getDoc() === session.base) return;
+    // words taken out again are still in the save on its way
+    if (!session || (session.editor.getDoc() === session.base && session.sent === undefined)) return;
     leaving = true;
     keep(session);
     flush().finally(() => { leaving = false; });
