@@ -15,6 +15,7 @@ import { heldUncrossed } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { differences } from './patch.ts';
+import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 
@@ -55,7 +56,7 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-const page: Extension = [live, cells, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
+const page: Extension = [live, cells, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
 
 /** The page's own colours, so HTML view reads as well in the dark as live mode does. */
 const markup = HighlightStyle.define([
