@@ -394,10 +394,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
       await putBack(why);
       return;
     }
-    if (o.page()?.id !== page.id) {
-      o.keepTyped(page.id, [], []);
-      return;
-    }
+    if (o.page()?.id !== page.id) return;
     // what was saved is what the lines read when the round began, not what they read now
     rebase(at.ls, at.serials, o.inLines());
     remember(page);

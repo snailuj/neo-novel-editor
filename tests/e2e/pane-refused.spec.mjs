@@ -183,7 +183,7 @@ test('the line being typed stays where it is when its words are kept above the p
 // Rule: every line the writer added or changed that the file did not get is kept, however many like it
 // the page has, and none is kept that the file did get.
 const TWINS = '<p data-block="b1">The harbour.</p><p data-block="b2">* * *</p><p data-block="b3">Its keeper rows.</p>';
-const LINES_KEPT = ['Its keeper rows. Kelp.', '* * *', 'The harbour.'];
+const LINES_KEPT = ['Its keeper rows. Kelp.', '* * *', 'The harbour.', '* * *'];
 const typeTwins = async (page) => {
   await caretAt(page, 'rows.');
   await page.keyboard.type(' Kelp.');
@@ -258,29 +258,32 @@ test('of lines typed one after another, those the file got are not kept, though 
   });
 });
 
-test('words the next page was slow to take over from are not kept once the file has them', async () => {
-  await beside(async ({ fixture, page, library }) => {
-    await fullDisk(fixture, true);
-    await caretAt(page, 'dawn.');
-    await page.keyboard.type(' Twice.');
-    // refused as the next page is asked for, which is slow to come
-    await fixture.app.evaluate(({ ipcMain }) => {
-      const handlers = ipcMain._invokeHandlers;
-      const real = handlers.get('plugin:invoke');
-      handlers.set('plugin:invoke', async (e, id, channel, payload) => {
-        if (channel === 'pages.read') await new Promise((resolve) => { setTimeout(resolve, 1500); });
-        return real(e, id, channel, payload);
+for (const [since, taken] of Object.entries({ 'has them': false, 'had them, though another device took them out again': true })) {
+  test(`words the next page was slow to take over from are not kept once the file ${since}`, async () => {
+    await beside(async ({ fixture, page, library }) => {
+      await fullDisk(fixture, true);
+      await caretAt(page, 'dawn.');
+      await page.keyboard.type(' Twice.');
+      // refused as the next page is asked for, which is slow to come
+      await fixture.app.evaluate(({ ipcMain }) => {
+        const handlers = ipcMain._invokeHandlers;
+        const real = handlers.get('plugin:invoke');
+        handlers.set('plugin:invoke', async (e, id, channel, payload) => {
+          if (channel === 'pages.read') await new Promise((resolve) => { setTimeout(resolve, 1500); });
+          return real(e, id, channel, payload);
+        });
       });
+      const opened = open(page, OTHER);
+      await page.waitForTimeout(400);
+      await fullDisk(fixture, false);
+      await page.keyboard.type(' Thrice.');
+      await opened;
+      await expect(title(page)).toHaveText('Other');
+      expect(pageFile(library)).toBe(TEXT.replace('dawn.', 'dawn. Twice. Thrice.'));
+      if (taken) await writeFile(path.join(library, ...VELL.split('/')), TEXT);
+      await open(page, VELL);
+      await expect(page.locator(LINES).nth(1)).toHaveText(`Its keeper rows at dawn.${taken ? '' : ' Twice. Thrice.'}`);
+      await expect(page.locator(KEPT)).toBeHidden();
     });
-    const opened = open(page, OTHER);
-    await page.waitForTimeout(400);
-    await fullDisk(fixture, false);
-    await page.keyboard.type(' Thrice.');
-    await opened;
-    await expect(title(page)).toHaveText('Other');
-    expect(pageFile(library)).toBe(TEXT.replace('dawn.', 'dawn. Twice. Thrice.'));
-    await open(page, VELL);
-    await expect(page.locator(LINES).nth(1)).toHaveText('Its keeper rows at dawn. Twice. Thrice.');
-    await expect(page.locator(KEPT)).toBeHidden();
   });
-});
+}
