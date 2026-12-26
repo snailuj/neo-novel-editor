@@ -157,6 +157,7 @@ const PLACES = {
     begin: async ({ page }) => {
       await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
       await page.getByRole('button', { name: 'Edit this note' }).click();
+      await expect(page.locator('.hoard-note-editor .cm-content')).toBeFocused();
     },
     // not by a click, as the pane may be out of sight
     into: async ({ page }) => {
