@@ -182,7 +182,7 @@ function readableOf(root: string, files: readonly string[], log: Log): string[] 
 }
 
 /**
- * The library's folder in the clone ('' for the clone's top), how /v1/state says what is
+ * The library's folder on the disk and in the clone (`./` for the clone's top), how /v1/state says what is
  * served, that answer again as the scope the saved index is kept for, whether a path is on
  * the list, and whether it may be touched (servedIn).
  */
@@ -190,7 +190,7 @@ function servedBy({ repo, folders, library, serves }: TreeOptions) {
   const libraryName = folders ? '' : checkPath(library.replace(/\/+$/, ''));
   const said = folders ? { library: '', folders: folders.names() } : { library: `${libraryName}/` };
   const libraryDir = path.join(repo, ...libraryName.split('/'));
-  return { libraryDir, said, scope: { said: JSON.stringify(said), listed: folders !== undefined }, isListed: (p: string) => folders?.serves(p) ?? true, serves: serves ?? servedIn(libraryDir, folders) };
+  return { libraryDir, root: folders ? './' : said.library, said, scope: { said: JSON.stringify(said), listed: folders !== undefined }, isListed: (p: string) => folders?.serves(p) ?? true, serves: serves ?? servedIn(libraryDir, folders) };
 }
 
 /** `\\?\D:\x` as `D:\x`, and `\\?\UNC\server\share` as `\\server\share`. Other paths are unchanged. */
@@ -219,7 +219,7 @@ function writing({ log, syncDir, writeFile }: TreeOptions): { sync: SyncDir; wri
 export async function openTree(options: TreeOptions): Promise<Tree> {
   const { repo, state: stateDir, log } = options;
   const { sync, writeBytes } = writing(options);
-  const { libraryDir, said, scope, isListed, serves } = servedBy(options);
+  const { libraryDir, root, said, scope, isListed, serves } = servedBy(options);
   const git = createRepoGit(repo);
   const readBytes = options.readFile ?? ((file: string) => readFile(file));
   const onDisk = (p: string) => path.join(libraryDir, ...p.split('/'));
@@ -283,7 +283,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   /** The library's files, without the marks and details of a page that is not served. */
   const files = async (said: Log, clearTemps: boolean) => (await walk(libraryDir, said, clearTemps, options.folders)).filter((p) => pageOf(p) === null || serves(p));
   const persist = () => saveState(stateDir, { format: options.folders ? 2 : 1, epoch, seq, entries: Object.fromEntries(index), scope: scope.said }, writeBytes);
-  const saves = openSaves(stateDir, writeBytes, sync, log);
+  const saves = openSaves(stateDir, root, writeBytes, sync, log);
 
   // Reconcile the index with the disk: whatever differs was changed while the server was
   // down (or the state folder was lost), and gets a seq like any other change.
