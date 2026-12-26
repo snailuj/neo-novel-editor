@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { LINES, PAGE, TIDES, EDITOR, answers, editAt, launchVault, note, onDisk, openNote, placeButton, showing } from '../support/notes-vault.mjs';
 
@@ -165,6 +165,58 @@ for (const [slow, end] of TIMES) {
       });
     });
   }
+}
+
+// A first save that ended badly before NEO closed, and a second one on its way: `kept` is what is
+// offered after, `file` the page's lines on the disk.
+const ENDED = {
+  'was made, though NEO was told that it was not': {
+    fails: (app) => app.evaluate(({ ipcMain }) => {
+      const real = ipcMain._invokeHandlers.get('plugin:invoke');
+      let first = true;
+      ipcMain._invokeHandlers.set('plugin:invoke', async (e, id, channel, payload) => {
+        if (channel !== 'pages.edit') return real(e, id, channel, payload);
+        if (!first) return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
+        first = false;
+        await real(e, id, channel, payload);
+        throw new Error('the connection was lost');
+      });
+    }),
+    file: ['The harbour. She waits.', 'Its keeper rows.', 'Night falls.'],
+    kept: ['Night falls. Late.'],
+  },
+  'was refused, for its paragraph was changed elsewhere, just as NEO closed': {
+    fails: async (app, library) => {
+      await SLOW['its file slow to read'].on(app);
+      await writeFile(path.join(library, ...ADA.split('/')), TEXT.replace('harbour.', 'quay.'));
+    },
+    file: ['The quay.', 'Its keeper rows.', 'Night falls.'],
+    kept: ['Night falls. Late.', 'The harbour. She waits.'],
+  },
+};
+for (const [how, { fails, file, kept }] of Object.entries(ENDED)) {
+  test(`NEO quits after more was typed since a save that ${how}`, async () => {
+    let vault = await launchVault({ notes: NOTES });
+    try {
+      const { app, page, library } = vault;
+      await openNote(page, 'Ada Vell', 'Wiki');
+      await lineEnd(page, 0);
+      await fails(app, library);
+      await page.keyboard.type(' She waits.');
+      await saveStarts(page);
+      await lineEnd(page, 2);
+      await page.keyboard.type(' Late.');
+      vault = await ENDS['NEO quits'](vault);
+      expect([...onDisk(library, ADA).matchAll(/<p[^>]*>(.*?)<\/p>/g)].map((m) => m[1])).toEqual(file);
+      await placeButton(vault.page, 'notes').click();
+      await openNote(vault.page, 'Ada Vell', 'Wiki');
+      await expect(vault.page.locator(BESIDE)).toBeVisible();
+      expect((await vault.page.locator(BESIDE).textContent()).split('\n').sort()).toEqual(kept);
+    } finally {
+      await vault.fixture.close().catch(() => {});
+      await rm(vault.profile, { recursive: true, force: true });
+    }
+  });
 }
 
 // ---- comments, suggestions and answers ----------------------------------------------------
