@@ -18,9 +18,6 @@
 // data-alias (Join-Keeps-Both-Ids); words joined into an empty block keep their own id.
 // The ids are set as attributes after the browser's edit, which the undo stack does not
 // record, so after an undo or redo they are worked out again from the lines as they are.
-//
-// Words a save could not write are kept with the page (keepBeside) before its lines are drawn
-// from the file again, so nothing the writer typed goes with them.
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
