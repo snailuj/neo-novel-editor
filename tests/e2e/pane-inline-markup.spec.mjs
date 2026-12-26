@@ -360,6 +360,17 @@ test('words copied across a break are pasted into one paragraph', async () => {
   }, between('bb<br>cc'), { tracked: false });
 });
 
+test('a page read again leaves the caret on the line it was on', async () => {
+  await withPane(async ({ page, file, caret }) => {
+    await caret('aa', 'end');
+    await page.keyboard.type('!');
+    await page.keyboard.press('ArrowDown');
+    await page.evaluate(() => window.hoard.wiki.pane.open('wiki/Vell.html'));
+    await page.keyboard.type('Q');
+    await expect.poll(() => file()).toBe(between('aa!<br>Q<br>cc'));
+  }, between('aa<br><br>cc'), { tracked: false });
+});
+
 test('a join and a selection across paragraphs keep every break that is not selected', async () => {
   await withPane(async ({ page, file, caret }) => {
     await caret('dd', 'start');

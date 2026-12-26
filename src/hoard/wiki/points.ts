@@ -28,8 +28,8 @@ export function pointIn(lines: Element[], node: Node, offset: number): Point | n
   return { pIdx, off: before.toString().length };
 }
 
-/** A point and the block its line is ('' for a line with no id), which is told apart when lines come before it. */
-interface End extends Point { block: string }
+/** A point, the line breaks before it in its line, and the block that line is ('' for a line with no id), which is told apart when lines come before it. */
+interface End extends Point { block: string; breaks: number }
 interface Ends { anchor: End; focus: End }
 
 const blockOf = (line: Element | undefined) => line?.getAttribute('data-block') ?? '';
@@ -41,7 +41,12 @@ export function selectionIn(body: HTMLElement): Ends | null {
   const lines = [...body.children];
   const end = (node: Node, offset: number): End | null => {
     const at = pointIn(lines, node, offset);
-    return at && { ...at, block: blockOf(lines[at.pIdx]) };
+    if (!at) return null;
+    const line = lines[at.pIdx]!;
+    const here = document.createRange();
+    here.setStart(node, offset);
+    const breaks = [...line.querySelectorAll('br')].filter((br) => here.comparePoint(br, 0) < 0).length;
+    return { ...at, breaks, block: blockOf(line) };
   };
   const anchor = end(sel.anchorNode, sel.anchorOffset);
   const focus = end(sel.focusNode, sel.focusOffset);
@@ -51,11 +56,14 @@ export function selectionIn(body: HTMLElement): Ends | null {
 /** The selection put back on the lines as they now are; at a line's end where it is shorter. */
 export function selectAgain(body: HTMLElement, at: Ends) {
   const lines = [...body.children];
-  const end = ({ pIdx, off, block }: End): [Node, number] | null => {
+  const end = ({ pIdx, off, block, breaks }: End): [Node, number] | null => {
     const same = blockOf(lines[pIdx]) === block ? undefined : lines.find((line) => blockOf(line) === block);
     const line = same ?? lines[pIdx];
     if (!line) return null;
     const range = rangeIn(line, off, 0);
+    // the offset ends one line and starts the next: past the break between, as it was
+    const br = breaks ? line.querySelectorAll('br')[breaks - 1] : undefined;
+    if (br && range && range.comparePoint(br, 0) > 0) range.setStartAfter(br);
     return range ? [range.startContainer, range.startOffset] : [line, line.childNodes.length];
   };
   const anchor = end(at.anchor);
