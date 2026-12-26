@@ -532,7 +532,10 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
   const readLocked = async (p: string): Promise<Buffer | null> => ((index.get(p)?.version ?? null) === null ? null : whileLocked(() => bytesAt(p)));
 
   /** True when `p` is live, or could be made beside what is. */
-  const hasRoom = (p: string): boolean => Boolean(index.get(p)?.version) || conflict(p) === null;
+  const hasRoom = async (p: string): Promise<boolean> => Boolean(index.get(p)?.version) || refuseClash(p).then(() => true, (e: unknown) => {
+    if (e instanceof ApiError) return false; // the caller logs why the save is refused
+    throw e;
+  });
 
   /** Adds to the sync report; the caller holds the queue. */
   async function report(entry: ReportEntry): Promise<void> {
@@ -586,7 +589,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       // An answered one stays on the list: the writer may open it again.
       waiting = cards.map((m) => m.id).filter((id) => !merged.settled.includes(id));
       if (merged.suggestions.length > 0 || merged.settled.length > 0) {
-        if (marksPath === null || !hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
+        if (marksPath === null || !await hasRoom(marksPath)) throw refuse('no marks sidecar for this file');
         const added = addSuggestions(old, merged, { path: p, ...by, head: await git.head(), at });
         if (added === null) throw refuse('the marks sidecar would not read as the schema says');
         if (added.bytes !== old) marks = { path: marksPath, bytes: added.bytes };
@@ -603,7 +606,7 @@ export async function openTree(options: TreeOptions): Promise<Tree> {
       bytes = Buffer.from(merged.text, 'utf8');
       kept = merged.kept;
     }
-    if (kept.length > 0 && !hasRoom(REPORT_PATH)) throw refuse('there is no room for the sync report');
+    if (kept.length > 0 && !await hasRoom(REPORT_PATH)) throw refuse('there is no room for the sync report');
     // Working it out takes longer than a plain write does, so an edit made outside the tree meanwhile is looked for.
     await lookAgain();
     if (marks !== null) await writeLocked(marks.path, marks.bytes, await git.hashBytes(marks.bytes), 'merge.marks', by.device, changedMeanwhile);

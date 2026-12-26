@@ -2,6 +2,7 @@
 // file it was sent for, a clash writes its cards nowhere a new file may not go, and a card is
 // closed over no chapter that is reached by a link. Each refusal has its twin that goes through.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { listFolders } from '../../../server/folders.ts';
@@ -55,5 +56,24 @@ for (const { name, from, folders, top, known } of RESTARTS) {
     // told that the save is in, a device puts the server's file in place of its own, or deletes it
     const held = `${await wordsOf(next, P)}${await wordsOf(next, MARKS)}`;
     assert.ok(again === 'stale' || held.includes('PHONE'), `the words are refused or here: ${JSON.stringify(again)}`);
+  });
+}
+
+/** Another device's words are in, on the same paragraph, so the next save on `base` clashes. */
+async function beforeClash(l: Lib): Promise<string> {
+  const base = l.tree.version(P)!;
+  await l.tree.put(P, Buffer.from(page('one two LAPTOP four', 'five six seven eight')), { ifMatch: base, device: 'laptop', saveId: 'l1' });
+  return base;
+}
+for (const other of [false, true]) {
+  test(`a clash ${other ? 'is refused, with no card or report made, once the clone\'s top holds .neo in another case' : 'makes its card where the clone\'s top holds no other .neo'}`, async (t) => {
+    const h = cloneOf(t, '', { [P]: WAS });
+    const l = await serving(t, h, ['lore']);
+    const base = await beforeClash(l);
+    assert.equal(existsSync(path.join(h.repo, '.neo')), false, 'the case is reached: nothing is kept there yet');
+    if (other) write(h.repo, '.NEO/theirs.txt', 'theirs\n');
+    const out = await put(l, MINE, base, 's1').then(() => 'in', (e: { code: string }) => e.code);
+    assert.deepEqual([out, l.tree.version(MARKS) !== null, l.tree.version('.neo/sync-report.json') !== null], other ? ['stale', false, false] : ['in', true, true]);
+    assert.ok((await wordsOf(l, P)).includes('LAPTOP'));
   });
 }
