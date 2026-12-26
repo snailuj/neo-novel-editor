@@ -25,11 +25,9 @@ ${block}
 </body>
 `;
 
-const linked = (words) => `<a href="../wiki/Vell.html">${words}</a>`;
-
 /** What can be open as HTML above the words, each moving them as it shuts. */
 const BLOCKS = {
-  'a table with its HTML on one line': `<table><tr><th>Day</th><th>High</th></tr>${['Monday', 'Tuesday'].map((day) => `<tr><td>${linked(day)}</td><td>${linked('noon tide')}</td></tr>`).join('')}</table>`,
+  'a table with its HTML on one line': '<table><tr><th>Day</th><th>High</th></tr><tr><td>Monday</td><td>early</td></tr><tr><td>Tuesday</td><td>noon</td></tr></table>',
   'a table with a line per tag': '<table>\n<thead>\n<tr>\n<th>Day</th>\n<th>High</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Monday</td>\n<td>early</td>\n</tr>\n<tr>\n<td>Tuesday</td>\n<td>noon</td>\n</tr>\n</tbody>\n</table>',
   'a details block': '<details>\n<summary>Harbour</summary>\n<p>Inside the harbour.</p>\n</details>',
 };
@@ -151,6 +149,18 @@ for (const [what, block] of Object.entries(BLOCKS)) {
     });
   });
 }
+
+test('a table that comes under the pointer gets no click from the double one, so no link in it opens', async () => {
+  // short as HTML and tall as drawn
+  const doc = note(`<table><tr><th>Day</th></tr><tr><td><a href="../wiki/Vell.html">${Array(10).fill('harbour wall').join('<br>')}</a></td></tr></table>`);
+  await withNote(doc, async ({ page, file }) => {
+    await showHtml(page);
+    const { x, y } = await aim(page, 'delta');
+    await page.mouse.dblclick(x, y);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('[data-href]'), [x, y])).toBe(true);
+    await typeAndUndo(page, file, doc, doc.replace('delta', 'Zed'), 'the word under the link now');
+  });
+});
 
 test('after the HTML has shut, a double click at the end of a word takes it, and one held and dragged takes whole words', async () => {
   const doc = note(TABLE);

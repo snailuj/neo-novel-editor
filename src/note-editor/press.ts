@@ -40,8 +40,8 @@ const near = (a: MouseEvent, b: MouseEvent): boolean => Math.abs(a.clientX - b.c
 
 /** Another press on the text, at the caret that the press before it left, wherever that is now. */
 function pressAtCaret(view: EditorView, { detail }: MouseEvent): void {
-  const { from, empty, assoc } = view.state.selection.main;
-  const side = empty && assoc < 0 ? -1 : 1;
+  const { from, assoc } = view.state.selection.main;
+  const side = assoc < 0 ? -1 : 1;
   // CodeMirror keeps the selection's lines drawn, so it has a place also when it has left the screen
   const at = view.coordsAtPos(from, side)!;
   const View = view.dom.ownerDocument.defaultView!;
