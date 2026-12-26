@@ -195,7 +195,9 @@ describe("Backspace and Delete", () => {
     expect(back(nested("<li>b</li>\n<li>|c</li>", "d"))).toBe(`${moved}c<br>\nd${rest}`);
     expect(back(nested("<li>b</li>\n<li>|c<hr></li>", "d"))).toBe(`${moved}c<hr>\nd${rest}`);
     expect(back(nested("<li>|c</li>", "d"))).toBe(`<ul>\n<li>a\n</li>\n\n<li>|c<br>\nd${rest}`);
+    expect(back(nested("<li>b</li>\n<li>|c<ul><li>x</li></ul></li>", "d"))).toBe(`${moved}c<ul><li>x</li></ul>\nd${rest}`);
     // tags left implied
+    expect(back("<ol><li>a<ul><li>b</li><li>|c</li></ol>")).toBe("<ol><li>a<ul><li>b</li></ul></li>\n<li>|c</li></ol>");
     expect(back("<ul><li>a<ul><li>b<li>|c</ul>d</ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c<br>d</li></ul>");
     expect(back("<ul><li>a<ul><li>b<li>|c</ul></ul>")).toBe("<ul><li>a<ul><li>b</ul></li>\n<li>|c</li></ul>");
   });
@@ -372,6 +374,7 @@ describe("a new line over a selection", () => {
       ["|one two\n|", "hello|\n"],
       ["|<title>T</title>\none two\n|", "<title>T</title>\nhello|\n"],
       ["<hr>\n|<h2>b</h2>|\n<hr>", "<hr>\n<p>hello|</p>\n<hr>"],
+      ["<hr>\n|<p>hard\n|wrapped</p>", "<hr>\n<p>hello|wrapped</p>"],
     ];
     for (const [input, output] of picks) expect(over(input, word), input).toBe(output);
   });

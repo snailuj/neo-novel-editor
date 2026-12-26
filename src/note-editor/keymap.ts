@@ -144,8 +144,8 @@ function asOne(source: string, { changes, cursor }: Edit, { from, to }: { from: 
 
 /**
  * A word being composed cannot be put in for the browser, so a selection with neither end in
- * text gives way to an empty line before its first letter. An observer, to come before CodeMirror's, which takes one over several
- * lines out and leaves the cursor in the text above.
+ * text gives way to an empty line before its first letter. An observer, to come before
+ * CodeMirror's, which takes one over several lines out and leaves the cursor in the text above.
  */
 const composesOver = EditorView.domEventObservers({
   compositionstart(_event, view) {
