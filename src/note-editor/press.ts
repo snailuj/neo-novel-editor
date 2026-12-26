@@ -2,6 +2,7 @@
 // something else under the pointer, so the rest of the press goes nowhere, wherever it lands.
 
 import { EditorView } from '@codemirror/view';
+import { revealed } from './state.ts';
 
 /** Whether a key types a letter or a sign, and is not held with one that gives an order. */
 export const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
@@ -76,10 +77,10 @@ function keepToFirst(view: EditorView, first: MouseEvent): void {
   for (const part of parts) window.addEventListener(part, rest, true);
 }
 
-/** Watches each press that begins on the note's text, not on what stands in for markup. */
+/** Watches a press on the note's text while a block is open as HTML, which the press may shut. */
 export const heldPress = EditorView.domEventHandlers({
   mousedown(event, view) {
-    if (event.detail === 1 && !event.button && !event.shiftKey) keepToFirst(view, event);
+    if (event.detail === 1 && !event.button && !event.shiftKey && view.state.field(revealed, false)) keepToFirst(view, event);
     return false;
   },
 });
