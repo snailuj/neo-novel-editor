@@ -95,8 +95,8 @@ export function matching(pages: readonly Listed[], query: string): Listed[] {
 /** Words typed from `base`. `sent` is what was sent to be saved of them with no answer yet. */
 interface Draft { base: string; typed: string; sent?: string }
 
-/** Paragraphs typed in one of NEO's own pages. `was` and `sent`: the page before and after the save of them that was not answered; without these it was refused. */
-interface Typed { words: string[]; was?: string; sent?: string }
+/** Paragraphs typed in one of NEO's own pages for one save. `was` and `sent`: the page before and after that save, its answer not known; without these it was refused. */
+export interface Typed { words: string[]; was?: string; sent?: string }
 
 /** Whether the save of a page from `was` to `sent` was made. A page is saved whole, so any one line of it there is enough. */
 export function landed(was: string, sent: string, file: string): boolean {
@@ -147,8 +147,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   const kept = keptWords<Draft>('hoard-note-drafts', o.vault);
   /** Lines typed that a note may lack, as they read. */
   const beside = keptWords<string>('hoard-note-beside', o.vault);
-  /** What was typed in one of NEO's own pages since it was drawn, until its file is known to have it or it is drawn again. */
-  const typedIn = keptWords<Typed>('hoard-page-typed', o.vault);
+  /** What was typed in one of NEO's own pages since it was drawn, save by save, each until the file is known to have it or the page is drawn again. */
+  const typedIn = keptWords<Typed[]>('hoard-page-typed', o.vault);
 
   const mode = document.createElement('div');
   mode.className = 'hoard-note-mode';
@@ -188,8 +188,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** The words to show beside a page: those a save has just been refused among them. */
   function besideNow(id: string): string {
-    const waiting = typedIn.get(id);
-    return [beside.get(id) ?? '', ...(waiting && waiting.sent === undefined ? waiting.words : [])].filter(Boolean).join('\n');
+    const refused = (typedIn.get(id) ?? []).filter((typed) => typed.sent === undefined);
+    return [beside.get(id) ?? '', ...refused.flatMap((typed) => typed.words)].filter(Boolean).join('\n');
   }
 
   /** `follow`: words now beside the page are scrolled to. */
@@ -287,8 +287,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   /** What one of NEO's own pages is not known to have, in place of what was kept since it was drawn. */
-  function keepTyped(id: string, typed: Typed) {
-    if (typed.words.length) typedIn.keep(id, typed);
+  function keepTyped(id: string, saves: Typed[]) {
+    const waiting = saves.filter((typed) => typed.words.length);
+    if (waiting.length) typedIn.keep(id, waiting);
     else typedIn.drop(id);
     // the writer may be typing further down the page
     refresh(false);
@@ -299,7 +300,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const typed = typedIn.get(id);
     if (!typed) return;
     // kept there before it goes from here, as NEO may be closing
-    if (!isIn(typed, html)) putBeside(id, typed.words);
+    putBeside(id, typed.filter((save) => !isIn(save, html)).flatMap((save) => save.words));
     typedIn.drop(id);
   }
 
@@ -407,7 +408,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     for (const id of typedIn.ids()) {
       const file = await neo.invoke('pages.read', { id }) as { html: string } | null;
       const typed = typedIn.get(id);
-      if (file && typed && isIn(typed, file.html)) typedIn.drop(id);
+      if (file && typed) keepTyped(id, typed.filter((save) => !isIn(save, file.html)));
     }
     for (const id of kept.ids()) {
       const file = await neo.invoke('pages.read', { id }) as { html: string } | null;

@@ -729,9 +729,14 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     suggest: (typed) => suggestChange(typed),
     inLines: () => inLines,
     saveBlocks,
-    keepTyped: (id, words, now, refused = false) => {
-      const sent = words.length && !refused ? patchBlocks(inLines, now) : null;
-      notes.keepTyped(id, sent === null ? { words } : { words, was: inLines, sent });
+    keepTyped: (id, saves) => {
+      let was = inLines;
+      notes.keepTyped(id, !saves.some(({ words }) => words.length) ? [] : saves.map(({ words, now, refused }) => {
+        const before = was;
+        const sent = patchBlocks(inLines, now);
+        was = sent ?? was;
+        return refused || sent === null ? { words } : { words, was: before, sent };
+      }));
     },
     redraw: () => redraw(),
     settle: async () => {
