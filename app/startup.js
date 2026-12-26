@@ -97,7 +97,7 @@ document.addEventListener('mouseup', () => {
   const el = document.activeElement;
   if (!el || el === document.body || el.matches(':focus-visible') || el.closest('.modal-backdrop')) return;
   if (el.closest('#bottombar, #nav-pane, #side-pane, #shelf-header, #shelves')) el.blur();
-  else if (el.matches('#split-column button')) $('#split-body').focus({ preventScroll: true });
+  else if (el.matches('#split-column button')) pageColumn.element.focus({ preventScroll: true });
 }, true);
 
 // the tabs: Enter or Space opens one, ← → move along the row
