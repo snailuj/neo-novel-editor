@@ -182,12 +182,14 @@ test('Ctrl+Z and Esc on the Notes screen leave a book moved on the shelf where i
       const [shelf] = library.shelves;
       lastShelfMove = { bookId: shelf.bookIds[0], title: 'Synthetic book', author: 'Another name', shelfId: shelf.id, index: 0, authorId: null, at: Date.now() };
     });
-    await editAt(page, 'floods twice a day');
-    // Esc, the later of the two, ends the editing
-    for (const key of ['Control+z', 'Escape']) {
-      await moved();
-      await changesNothing(vault, key, () => page.keyboard.press(key), (before) => ({ focus: before.focus, note: before.note }));
-      await page.evaluate(() => { lastShelfMove = null; });
+    for (const [spot, go] of Object.entries(SPOTS)) {
+      // Esc ends the editing, or goes to the row, so each starts from the spot again
+      for (const key of ['Control+z', 'Escape']) {
+        await go(page);
+        await moved();
+        await changesNothing(vault, `${key}, ${spot}`, () => page.keyboard.press(key), (before) => ({ focus: before.focus, note: before.note }));
+        await page.evaluate(() => { lastShelfMove = null; });
+      }
     }
   });
 });

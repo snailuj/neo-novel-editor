@@ -101,7 +101,8 @@ export const answers = (app, how) => app.evaluate(({ ipcMain }, how) => {
   const handlers = ipcMain._invokeHandlers; // Electron keeps them in ipcMain's own map
   const real = (globalThis.__real ??= handlers.get('plugin:invoke'));
   handlers.set('plugin:invoke', (e, id, channel, payload) => {
-    if (how[channel] === 'hang') return new Promise(() => {});
+    // held on to, for Electron answers an invoke whose promise is garbage
+    if (how[channel] === 'hang') return new Promise((resolve) => { (globalThis.__hanging ??= []).push(resolve); });
     if (how[channel] === 'fail') throw new Error('the disk could not be reached');
     return real(e, id, channel, payload);
   });
