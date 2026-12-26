@@ -183,7 +183,9 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     await page.keyboard.up('Enter');
     await expect.poll(focused).toEqual(['Accept', 'Insert paragraph, 1 of 7']);
     await card(page, 'Insert paragraph').getByRole('button', { name: /^Accept/ }).click();
-    await expect.poll(focused).toEqual(['Accept', 'Delete, 1 of 6']);
+    // after the pointer it is the next card that has it, not one of its choices
+    const deleteCard = ['sticky hoard-mark hoard-typed-card', 'Delete, 1 of 6'];
+    await expect.poll(focused).toEqual(deleteCard);
     // the second click lands once the next card has taken the first one's place
     const box = await card(page, 'Delete').getByRole('button', { name: /^Accept/ }).boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -191,6 +193,8 @@ test('many are settled in a row from the keyboard, one for each press, and the f
     await page.mouse.up({ clickCount: 2 });
     await page.waitForTimeout(400);
     await expect(page.locator(CARDS)).toHaveCount(6);
+    await expect.poll(focused).toEqual(deleteCard);
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Space');
     // the highlight offers no Accept, so its card takes the focus and says what it is
     await expect.poll(focused).toEqual(['sticky hoard-mark hoard-typed-card', 'Highlight, 1 of 5']);
