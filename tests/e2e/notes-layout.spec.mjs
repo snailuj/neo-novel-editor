@@ -179,6 +179,41 @@ test('every control of the screen shows without the pointer on it, has a name, a
   });
 });
 
+test('NEO, the filter, the button and the folders start on one line, the counts end on another, and nothing lies over anything', async () => {
+  await onVault(async (vault) => {
+    const { page } = vault;
+    await unfold(page, 'Lore', 'Inbox'); // more rows than fit, so the list has a scroll bar
+    for (const [width, zoom] of [[1440, 1], [1024, 1], [700, 1], [1440, 2], [700, 1.5], [1440, 3]]) {
+      const at = `${width} at ${zoom}`;
+      await size(vault, width, 800);
+      await page.evaluate((zoom) => { document.documentElement.style.setProperty('--ui-zoom', String(zoom)); }, zoom);
+      await page.waitForTimeout(100);
+      const starts = await page.evaluate(() => {
+        const left = (q) => document.querySelector(q).getBoundingClientRect().left;
+        const filter = document.querySelector('#notes-list .hoard-tree-filter');
+        return {
+          neo: left('#notes-top h1'),
+          filter: left('#notes-list .hoard-tree-filter') + parseFloat(getComputedStyle(filter).paddingInlineStart) * filter.currentCSSZoom,
+          button: left('#notes-list .hoard-tree-new'),
+          folder: left('#notes-list .hoard-tree-root .hoard-tree-label'),
+        };
+      });
+      for (const [part, left] of Object.entries(starts)) expect(Math.abs(left - starts.neo), `${part}, ${at}`).toBeLessThanOrEqual(1.5);
+      const ends = await page.evaluate(() => [...document.querySelectorAll('#notes-list :is(.hoard-tree-count, .hoard-tree-new)')]
+        .filter((el) => el.checkVisibility()).map((el) => Math.round(el.getBoundingClientRect().right)));
+      expect(ends.length, at).toBeGreaterThan(6);
+      expect(Math.max(...ends) - Math.min(...ends), at).toBeLessThanOrEqual(1);
+      const over = await page.evaluate(() => {
+        const parts = ['#notes-top h1', '#places', '#notes-list .hoard-tree-filter-input', '#notes-list .hoard-tree-new', '#notes-list .hoard-tree-body']
+          .map((q) => [q, document.querySelector(q).getBoundingClientRect()]);
+        return parts.flatMap(([a, p], i) => parts.slice(i + 1)
+          .filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => `${a} over ${b}`));
+      });
+      expect(over, at).toEqual([]);
+    }
+  });
+});
+
 test('nothing runs off the side at any width NEO opens at, at any Interface size', async () => {
   await onVault(async (vault) => {
     const { page } = vault;
