@@ -297,10 +297,10 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     }
   };
 
-  // The words at a place on the page drawn, marked and scrolled to.
+  // The words at a place on the page drawn, marked. Gives the line they are in.
   const markAt = (at: { pIdx: number; off: number; len: number }) => {
     const line = body.children[at.pIdx];
-    if (!line) return;
+    if (!line) return undefined;
     const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let seen = 0;
@@ -318,7 +318,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
       }
       seen += n;
     }
-    line.scrollIntoView({ block: 'center' });
+    return line;
   };
 
   const readList = async () => (await neo.invoke('pages.list')) as Listed[];
@@ -421,6 +421,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     const caret = !at && stored?.id === id ? selectionIn(body) : null;
     stored = page ? { id, title: page.title, html: page.html } : null;
     drawCrumbs(stored ? id : null);
+    let found: Element | undefined;
     if (!page) {
       title.textContent = '';
       body.replaceChildren();
@@ -428,9 +429,11 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     } else {
       status.textContent = '';
       render(page, resolverOf(library, id));
-      if (at) markAt(at);
+      if (at) found = markAt(at);
     }
     for (const fn of shownListeners) fn(stored ? { ...stored } : null);
+    // last, as what is shown with a page may scroll to itself
+    found?.scrollIntoView({ block: 'center' });
     tree.markShown(stored?.id ?? null);
     refreshNav();
     if (caret) selectAgain(body, caret);

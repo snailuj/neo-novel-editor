@@ -229,6 +229,95 @@ test('words beside a note stay past a move, a restart and more typing, until the
   });
 });
 
+// Rule: words beside a note, and what can be done with them, are in view when the note is
+// opened and at each step after, whatever the size of the window.
+for (const [size, { width, height, zoom, lines }] of Object.entries({
+  'an ordinary window': { width: 1280, height: 800, zoom: 1, lines: 1 },
+  'the smallest window, with many words': { width: 700, height: 600, zoom: 1, lines: 40 },
+  'the smallest window, made larger to read': { width: 700, height: 600, zoom: 1.5, lines: 40 },
+})) {
+  test(`the buttons of words beside a note are in view when it is opened and as they are used: ${size}`, async () => {
+    const { fixture, page } = await pageBeside(VELL_HTML, { extra: { [NOTE]: HARBOUR.replace('</body>', `${'<p>More of the note.</p>\n'.repeat(40)}</body>`) } });
+    try {
+      const words = Array.from({ length: lines }, (_, n) => `The wall is old, ${n}.`).join('\n');
+      await page.evaluate(([id, words]) => localStorage.setItem('hoard-note-beside', JSON.stringify({ [id]: words })), [NOTE, words]);
+      await page.reload();
+      await page.waitForFunction(() => !!window.hoard);
+      await fixture.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [width, height]);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await page.evaluate(async (zoom) => {
+        document.documentElement.style.setProperty('--ui-zoom', zoom);
+        await openBook((await neo.readLibrary()).shelves[0].bookIds[0]);
+      }, zoom);
+      await openPage(page, NOTE);
+      await expect(page.locator(BESIDE)).toBeVisible();
+      const remove = page.getByRole('button', { name: 'Remove these words' });
+      const whole = { ratio: 0.99 };
+      await expect(remove).toBeInViewport(whole);
+      // some of the words as well, not the buttons alone
+      await expect(page.locator(`${BESIDE}-words`)).toBeInViewport();
+      // a click would scroll to what it is made on
+      await remove.evaluate((button) => button.click());
+      await expect(page.getByRole('button', { name: 'Leave them here' })).toBeInViewport(whole);
+      await expect(page.getByRole('button', { name: 'Remove them for good' })).toBeInViewport(whole);
+      await page.getByRole('button', { name: 'Leave them here' }).evaluate((button) => button.click());
+      await expect(remove).toBeInViewport(whole);
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
+// Rule: that box never takes the pane from where the writer has it: a place the note was
+// opened at, or the line being typed in.
+const LONG = HARBOUR.replace('</body>', `${Array.from({ length: 60 }, (_, n) => `<p>Line ${n} of the note.</p>\n`).join('')}<p>The {++long ++}end.</p>\n</body>`);
+/** A long note, opened by `run`, with `stored` put in this window's store before NEO starts. */
+async function longNote(stored, run) {
+  const beside = await pageBeside(VELL_HTML, { extra: { [NOTE]: LONG } });
+  const { fixture, page } = beside;
+  try {
+    await page.evaluate(([name, value]) => localStorage.setItem(name, JSON.stringify({ 'lore/Harbour.html': value })), stored);
+    await page.reload();
+    await page.waitForFunction(() => !!window.hoard);
+    await page.evaluate(async () => { await openBook((await neo.readLibrary()).shelves[0].bookIds[0]); });
+    await openPage(page, 'wiki/Vell.html');
+    await columnSettled(page);
+    await run(beside);
+  } finally {
+    await fixture.close();
+  }
+}
+const OPENED = {
+  'at words found in it': { open: (page) => page.evaluate((id) => window.hoard.wiki.pane.open(id, { pIdx: 50, off: 0, len: 7 }), NOTE), sees: 'Line 48 of the note.' },
+  'at its first suggestion': { open: (page) => page.evaluate((id) => window.hoard.paneMarks.openSuggestions(id), NOTE), sees: 'end.' },
+};
+for (const [how, { open, sees }] of Object.entries(OPENED)) {
+  test(`a note opened ${how} is shown there, though words are kept beside it`, async () => {
+    await longNote(['hoard-note-beside', 'The wall is old. It leans.'], async ({ page }) => {
+      await open(page);
+      await expect(page.locator(`${BESIDE}-words`)).toHaveText('The wall is old. It leans.');
+      await page.waitForTimeout(500);
+      await expect(page.locator(`${PAGE} > p`, { hasText: sees })).toBeInViewport();
+    });
+  });
+}
+test('words put beside a note while the writer types in it leave the line typed in where it is', async () => {
+  const typed = LONG.replace('old.', `old.${TYPED}`);
+  await longNote(['hoard-note-drafts', { base: LONG, sent: typed, typed }], async ({ page, library }) => {
+    await openPage(page, NOTE);
+    await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, conflict: true });
+    const line = page.locator('.hoard-note-editor .cm-line', { hasText: 'Line 45 of' });
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' More');
+    await writeFile(path.join(library, ...NOTE.split('/')), LONG.replace('The wall is old.', 'The fence is new. It leant.'));
+    await page.evaluate(() => window.hoard.wiki.pane.reload());
+    await expect(page.locator(`${BESIDE}-words`)).toContainText('It leans.');
+    await page.waitForTimeout(500);
+    await expect(line).toBeInViewport();
+  });
+});
+
 for (const [where, seen] of Object.entries({ 'before the pane has seen it': false, 'and the pane has shown it': true })) {
   test(`words put back never go over a change made to their line while the question is open, ${where}`, async () => {
     await sentThenChanged(HARBOUR, async ({ page, library }) => {

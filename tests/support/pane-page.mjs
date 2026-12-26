@@ -119,5 +119,7 @@ export const blocksOf = (html) => [...html.matchAll(/<p([^>]*)>([\s\S]*?)<\/p>/g
 ]);
 
 export const paneAlert = '.hoard-pane-marks .hoard-alert';
+/** Words a page's file does not have, kept with it until they are removed. */
+export const keptWords = '.hoard-note-beside [role=textbox]';
 export const PAGE = '.hoard-wiki-page';
 export const LINES = '.hoard-wiki-page > p';

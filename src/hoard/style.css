@@ -293,7 +293,7 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-note-mode button { margin-block-start: 8px; }
 .hoard-note-mode button:hover, .hoard-note-beside button:hover { border-color: var(--pc-accent); color: var(--pc-accent); }
 .hoard-note-mode button[hidden], .hoard-note-beside button[hidden], .hoard-note-beside[hidden], .hoard-note-editor[hidden], .hoard-wiki-page[hidden] { display: none; }
-/* Words typed before NEO closed that the note may lack, shown with it until they are removed. */
+/* Words typed that the note or page may lack, shown with it until they are removed. */
 .hoard-note-beside {
   display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 12px; padding: 8px 12px;
   border: 1px solid var(--pc-muted); border-radius: 4px;
