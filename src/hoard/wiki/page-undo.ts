@@ -168,8 +168,8 @@ export function keepUndoApart({ pane, bookOpen, redraw, pageStatus }: UndoOption
       document.execCommand(undo ? 'undo' : 'redo');
       return;
     }
-    // a row pressed in the left pane keeps the keyboard's place after the pane has closed
-    const line = parts.inList(parts.keyboard()) && inWindow(pane.place.side) ? pane.listStatus : pageStatus;
+    // the left pane comes out for the keyboard, but a row only pressed there keeps its place after the pane has closed
+    const line = parts.inList(parts.keyboard()) && (parts.inList(document.activeElement) || inWindow(pane.place.side)) ? pane.listStatus : pageStatus;
     if (line === pageStatus && !pane.seen()) return;
     say(line, `${undo ? 'Nothing was undone: the last change' : 'Nothing was put back: the last change undone'} was made ${where(at, target, undo)}`);
   }, true);
