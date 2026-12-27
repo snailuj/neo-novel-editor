@@ -1,5 +1,5 @@
-// Whether a book holds what was picked from its page: every character that is not white
-// space, in order. It reads the raw page again in its own way and shares no reading with
+// Whether a book holds what was picked from its page: the same words, in order, parted
+// where the page parts them. It reads the raw page again in its own way and shares no reading with
 // page.ts or draft.ts, so a mistake there cannot hide itself here. Pure.
 import { attr, decode, ENTITIES, markup, type Markup } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
@@ -50,6 +50,8 @@ const HELD_BACK = /\uE006([^\uE002]*)\uE002([^\uE007]*)\uE007/g;
 const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)*$/;
 
 const strip = (text: string) => text.replace(/[ \t\n\r\f]+/g, '');
+/** The words, one space between any two. */
+const fold = (text: string) => text.replace(/[ \t\n\r\f]+/g, ' ').replace(/^ | $/g, '');
 
 // An entity `decode` does not know stays as written in a chapter's HTML, where a browser
 // still reads it. Its & is marked on both sides, so one escaped a second time on the way
@@ -72,8 +74,8 @@ function takeMarker(reading: Reading): string {
   if (!item || item.marked) return '';
   item.marked = true;
   const lists = reading.stack.slice(0, at).filter((o) => o.tag === 'ul' || o.tag === 'ol');
-  if (lists.at(-1)?.tag === 'ol') return `${item.number}.${item.box}`;
-  return item.box || (lists.length > 1 ? '\u25e6' : '\u2022');
+  if (lists.at(-1)?.tag === 'ol') return `${item.number}. ${item.box} `;
+  return `${item.box || (lists.length > 1 ? '\u25e6' : '\u2022')} `;
 }
 
 function endLine(reading: Reading): void {
@@ -239,14 +241,14 @@ function noteChars(items: readonly Item[], id: string, refIds: ReadonlySet<strin
       break;
     }
   }
-  return strip(lines.join(''));
+  return fold(lines.join(' '));
 }
 
 interface Expected {
   row: Row;
   kind: 'part' | 'unnumbered' | 'chapter';
   title: string;
-  /** Every character in order, a footnote marker as \uE000. */
+  /** Every word in order, a footnote marker as \uE000. */
   main: string;
   /** How many characters that are no flag's stand before each scene break. */
   breaks: number[];
@@ -263,13 +265,13 @@ function addLine(out: Expected, item: Item, notes: Notes, plain: number): number
     out.notes.push(noteChars(notes.items, id, notes.refIds));
     return '\uE000';
   });
-  const chars = strip(item.marker + words(text));
-  out.main += flag ? unmarked(chars) : chars;
-  return flag ? plain : plain + chars.length;
+  const line = item.marker + words(text);
+  out.main += `${flag ? unmarked(line) : line}\n`;
+  return flag ? plain : plain + strip(line).length;
 }
 
 function expectedOf(row: Row, notes: Notes): Expected {
-  const title = row.head ? strip(words(row.head.text)) : '';
+  const title = row.head ? fold(words(row.head.text)) : '';
   const out: Expected = { row, kind: row.part ? 'part' : row.head ? 'chapter' : 'unnumbered', title: row.part ? '' : unmarked(title), main: row.part ? title : '', breaks: [], notes: [] };
   if (row.part) return out;
   let plain = 0;
@@ -279,6 +281,7 @@ function expectedOf(row: Row, notes: Notes): Expected {
     if (item.kind === 'break') breaks.add(plain);
     else plain = addLine(out, item, notes, plain);
   }
+  out.main = fold(out.main);
   out.breaks = [...breaks].filter((at) => at > 0 && at < plain);
   return out;
 }
@@ -308,22 +311,24 @@ function held(html: string, stickies: ReadonlyMap<string, string>): Held {
   for (const [, isBreak, inner] of html.matchAll(PARAGRAPH)) {
     if (isBreak) {
       if (inner === '***') out.breaks.push(plain);
-      else out.main += strip(inner!);
+      else out.main += `${inner}\n`;
       continue;
     }
     for (const [, sid, note, text, stray] of inner!.matchAll(PIECE)) {
       if (sid !== undefined) {
         out.sids.push(sid);
-        out.main += strip(stickies.get(sid) ?? '\uFFFD');
+        out.main += `\n${stickies.get(sid) ?? '\uFFFD'}\n`;
       }
-      const chars = note !== undefined ? '\uE000' : strip(read(text ?? stray ?? ''));
-      if (note !== undefined) out.notes.push(strip(read(note)));
-      out.main += chars;
-      plain += chars.length;
+      const line = note !== undefined ? '\uE000' : read(text ?? stray ?? '');
+      if (note !== undefined) out.notes.push(fold(read(note)));
+      out.main += line;
+      plain += strip(line).length;
     }
+    out.main += '\n';
   }
   const outside = html.replace(PARAGRAPH, '');
-  if (outside) out.main += `\uFFFD${strip(outside)}`;
+  if (outside) out.main += `\uFFFD${outside}`;
+  out.main = fold(out.main);
   return out;
 }
 
@@ -341,7 +346,7 @@ function chapterDiffers(want: Expected, id: string, draft: BookDraft, stickies: 
   const filed = got.sids.every((sid) => draft.stickies.some((s) => s.id === sid && s.chapterId === id && !s.resolved));
   const compare: [string, string][] = [
     [want.kind, draft.meta.chapterKinds[id] ?? 'chapter'],
-    [want.title, strip(draft.meta.chapterTitles[id] ?? '')],
+    [want.title, fold(draft.meta.chapterTitles[id] ?? '')],
     [want.main, got.main],
     [want.breaks.join(','), got.breaks.join(',')],
     [want.notes.join('\n'), got.notes.join('\n')],

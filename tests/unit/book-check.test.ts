@@ -66,6 +66,12 @@ const breaks: [string, (draft: BookDraft) => void][] = [
     d.chapters[id] = d.chapters[id]!.replace(/(<p>(?:<span[^>]*>\u2691<\/span>)?The tide turned\.<\/p>)(<p>.*?<\/p>)/, '$2$1');
   }],
   ['one altered character', edit('Last words.', 'Last wards.')],
+  ['two words joined', edit('Last words.', 'Lastwords.')],
+  ['a word split', edit('Last words.', 'Last wo rds.')],
+  ["a flag's words joined", (d) => { d.stickies.find((s) => s.text === 'the loft')!.text = 'theloft'; }],
+  ["a footnote's words joined", edit('the harbour clerk', 'the harbourclerk')],
+  ["a chapter title's words joined", (d) => { (d.meta.chapterTitles[holding(d, 'The tide')] = 'Lowwater'); }],
+  ["a bullet joined to its item", edit('\u2022 rope', '\u2022rope')],
   ['a dropped full stop', edit('Last words.', 'Last words')],
   ['a dropped no-break space', edit('&nbsp;still', ' still')],
   ['a missing sticky', (d) => { d.stickies.shift(); }],
