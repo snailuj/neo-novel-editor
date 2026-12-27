@@ -1,7 +1,7 @@
 // A wiki page's attachments: the images and PDFs a Markdown page embeds or links. Each
 // one is copied byte for byte into the attachments folder of a folder of the library (sources or wiki), so nothing the
 // page shows is left behind in the old vault. NEO draws no image in a chapter, so the
-// page keeps its embed as written until the wiki pane draws attachments.
+// page keeps its embed as written until the page column draws attachments.
 //
 // An attachment is found as Obsidian finds it: the path from the vault's root, then
 // from the page's folder, then by its name anywhere in the vault outside dot-folders.
@@ -54,15 +54,10 @@ export function attachmentsIn(markdown: string): string[] {
 /** Finds a page's attachments inside one vault; the vault is walked once, when first needed. */
 export class AttachmentFinder {
   readonly #root: string;
-  readonly #further: AttachmentFinder[];
-  readonly #mayRead: (file: string) => boolean;
   #byName: Map<string, string> | null = null;
 
-  /** A file `mayRead` says no to is not there. */
-  constructor(vaultRoot: string, further: readonly string[] = [], mayRead: (file: string) => boolean = () => true) {
+  constructor(vaultRoot: string) {
     this.#root = path.resolve(vaultRoot);
-    this.#further = further.map((dir) => new AttachmentFinder(dir, [], mayRead));
-    this.#mayRead = mayRead;
   }
 
   #inside(file: string): boolean {
@@ -72,7 +67,7 @@ export class AttachmentFinder {
 
   #isFile(file: string): boolean {
     try {
-      return this.#mayRead(file) && statSync(file).isFile();
+      return statSync(file).isFile();
     } catch {
       return false;
     }
@@ -94,7 +89,7 @@ export class AttachmentFinder {
         if (e.name.startsWith('.')) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) walk(full);
-        else if (e.isFile() && KINDS.test(e.name) && !byName.has(e.name.toLowerCase()) && this.#mayRead(full)) byName.set(e.name.toLowerCase(), full);
+        else if (e.isFile() && KINDS.test(e.name) && !byName.has(e.name.toLowerCase())) byName.set(e.name.toLowerCase(), full);
       }
     };
     walk(this.#root);
@@ -104,13 +99,7 @@ export class AttachmentFinder {
 
   /** The file a page's target names, or null when the vault has none. */
   find(target: string, page: string): string | null {
-    const found = this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
-    if (found) return found;
-    for (const other of this.#further) {
-      const there = other.#own(target, [other.#root]);
-      if (there) return there;
-    }
-    return null;
+    return this.#own(target, [this.#root, path.dirname(path.resolve(page))]);
   }
 
   #own(target: string, bases: string[]): string | null {

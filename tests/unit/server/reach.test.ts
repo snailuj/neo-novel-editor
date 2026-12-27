@@ -137,19 +137,13 @@ const FILE_LINKS = Object.keys(linksOf('', '')).filter((p) => !FOLDER_LINKS.incl
 
 interface Said { path: string; json?: unknown }
 
-/** The files outside, and an old vault with links to them. */
-function seedOutside(outside: string, oldVault: string): void {
+/** The files outside. */
+function seedOutside(outside: string): void {
   for (const n of [NAME, HID]) {
     for (const ext of ['html', 'md', 'png']) write(outside, `${n}.${ext}`, TRUTH);
   }
   write(outside, 'book/book.json', JSON.stringify({ id: 'book-2', title: SECRET }));
   write(outside, 'book/chapters/c1.html', TRUTH);
-  mkdirSync(path.join(oldVault, '.obsidian'), { recursive: true });
-  write(oldVault, 'Kept.md', '# Kept\n\nKept words.\n');
-  write(oldVault, 'Shot.md', `# Shot\n\n![[${NAME}.png]]\n`);
-  symlinkSync(path.join(outside, `${NAME}.md`), path.join(oldVault, 'Linked.md'));
-  symlinkSync(outside, path.join(oldVault, 'dir'), 'junction');
-  symlinkSync(path.join(outside, `${NAME}.png`), path.join(oldVault, `${NAME}.png`));
 }
 
 /** The links of a world: by hand, only those that lead to folders. */
@@ -196,11 +190,11 @@ function seedClone(top: string, base: string, mode: Mode): void {
 const servedIn = (mode: Mode, p: string) => (mode === 'a list' ? !/^(\.\.|wiki|inbox|_meta|\.neo.(marks|pages).(wiki|inbox))\b/.test(p) : p.startsWith('library'));
 
 /** Starts the server on the clone; for a list, with the names given. */
-function starter(mode: Mode, { repo, state, log, uv, oldVault }: { repo: string; state: string; log: ReturnType<typeof captureLog>['log']; uv: ReturnType<typeof fakeUv>['uv']; oldVault: string }) {
+function starter(mode: Mode, { repo, state, log, uv }: { repo: string; state: string; log: ReturnType<typeof captureLog>['log']; uv: ReturnType<typeof fakeUv>['uv'] }) {
   const embed = { device: 'cpu', cache: '', load: async () => async (texts: string[]) => texts.map(() => [1, 0]) };
   return async (names: string[]): Promise<Started> => {
     const library = await openLibrary({ repo, ...(mode === 'a list' ? { library: '', folders: listFolders(names) } : { library: 'library' }), state, log, author: null, librarian: LIBRARIAN, idleSeconds: 60, syncSeconds: 300, uv, clock: fakeClock().clock });
-    const ops = await openOps(library, { log, state, oldVault, embed });
+    const ops = await openOps(library, { log, state, embed });
     const hoard = await openHoardTools({ repo, state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv });
     const server = createServer(library.tree, { log, ops, hoard, gate: library.history.gate, history: library.history });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -211,10 +205,10 @@ function starter(mode: Mode, { repo, state, log, uv, oldVault }: { repo: string;
 
 async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival: Arrival) {
   const root = tempDir(t, 'neo-reach-');
-  const [remote, other, repo, outside, oldVault] = ['remote.git', 'other', 'repo', 'outside', 'old'].map((n) => path.join(root, n)) as [string, string, string, string, string];
+  const [remote, other, repo, outside] = ['remote.git', 'other', 'repo', 'outside'].map((n) => path.join(root, n)) as [string, string, string, string];
   const base = mode === 'a list' ? '' : 'library/';
 
-  seedOutside(outside, oldVault);
+  seedOutside(outside);
 
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
   // git for Windows writes a link as a file holding its target unless it is told to make links
@@ -248,7 +242,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
   const { lines, log } = captureLog();
   const fake = fakeUv(t);
   const state = path.join(root, 'state');
-  const start = starter(mode, { repo, state, log, uv: fake.uv, oldVault });
+  const start = starter(mode, { repo, state, log, uv: fake.uv });
   const old = mode === 'a list' ? await keptAnswers(start) : null;
   const { library, ops, client, stop } = await start(FOLDERS);
   t.after(stop);
@@ -272,7 +266,7 @@ async function world(t: { after(fn: () => unknown): void }, mode: Mode, arrival:
         else if (!servedIn(mode, path.relative(repo, file))) found[file] = readFileSync(file, 'utf8');
       }
     };
-    [outside, oldVault, repo].forEach(walk);
+    [outside, repo].forEach(walk);
     return found;
   };
   let was = unserved();
@@ -421,7 +415,6 @@ const TREES = ['wiki', 'lore', 'projects', 'sources', 'writing', 'inbox'];
 const target = (p: string) => { const c = /^(book-[^/]*)\/chapters\/(.*)\.html$/.exec(p); return c ? { bookId: c[1], chId: c[2] } : { page: p }; };
 /** `p` as a tree and a path in it: a path out of every tree is given from lore. */
 const inTree = (p: string) => { const [tree, ...rest] = p.split('/'); return TREES.includes(tree!) ? { tree, path: rest.join('/') } : { tree: 'lore', path: `../${p}` }; };
-const list = (...rows: string[]) => ({ name: 'list.txt', text: rows.join('\n') });
 const MARKED = { page: 'lore/Marked.html' };
 const CHANGED = OPEN.replace('slow', 'quick');
 
@@ -470,21 +463,10 @@ const CHANNELS: Record<string, { aim?: (p: string) => unknown[]; good: unknown; 
   'ripple.ask': { aim: (p) => [{ page: p }], good: { page: 'lore/Ref.html' }, got: (r) => assert.equal(r.made, true) },
   'ripple.decide': { aim: (p) => (p === 'lore/FileLink.html' ? [0, 1] : p === `wiki/${NAME}.html` ? [3, 4, 5, 6] : []).map((n) => ({ id: `r-00000000000${n}`, decision: 'apply' })), good: { id: 'r-000000000002', decision: 'reject' }, got: (r) => assert.equal(r.proposal.status, 'rejected') },
   'ripple.overview': { good: null, got: (r) => assert.ok(r.brief) },
-  'wiki.import': {
-    aim: (p) => [
-      ...['.html', '.md'].flatMap((ext) => [false, true].map((apply) => ({ list: list(`library/${p}`.replace(/\.\w+$/, ext), p.replace(/\.\w+$/, ext), 'to: wiki', p.replace(/\.\w+$/, ext)), from: 'hoard', apply }))),
-      { list: list(`images from: ${p}`, 'Linked.md', `dir/${NAME}.md`, `../outside/${NAME}.md`, `..\\outside\\${NAME}.md`, `dir\\${NAME}.md`, 'to: wiki', 'Shot.md'), from: 'old-vault', apply: false },
-    ],
-    good: { list: list('images from: @old-vault/dir', 'Kept.md', 'Shot.md', 'Linked.md', `dir/${NAME}.md`), from: 'old-vault', apply: true },
-    got: (r, { lib }) => {
-      assert.deepEqual([r.applied, r.left.length], [true, 2], JSON.stringify(r));
-      assert.match(readFileSync(path.join(lib, 'sources/Kept.html'), 'utf8'), /Kept words/);
-    },
-  },
 };
 
 /** Payload fields that name no file. */
-const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'from', 'apply', 'withdrawn', 'shown', 'since']);
+const PLAIN = new Set(['n', 'reason', 'before', 'after', 'kind', 'anchor', 'body', 'proposed', 'markId', 'state', 'html', 'as', 'quiet', 'caret', 'decision', 'tell', 'withdrawn', 'shown', 'since']);
 
 test('every route of the server, every hoard tool route and every payload field that can name a file has a row', () => {
   const code = (text: string) => text.replace(/^\s*(\/\/|\/?\*).*$/gm, '');
@@ -496,7 +478,7 @@ test('every route of the server, every hoard tool route and every payload field 
   assert.deepEqual([...new Set(literals)].filter((l) => !['/v1', '/v1/', '/v1/hoard'].includes(l)).sort(), Object.keys(ROUTES).sort());
   assert.deepEqual(Object.keys(TAKES), Object.keys(ROUTES));
   for (const [channel, { aim }] of Object.entries(CHANNELS)) {
-    const schema = new URL(`../../../schemas/ipc/hoard-${channel === 'wiki.import' ? 'wiki-import-list' : channel.replace('.', '-')}-v1.json`, import.meta.url);
+    const schema = new URL(`../../../schemas/ipc/hoard-${channel.replace('.', '-')}-v1.json`, import.meta.url);
     if (!existsSync(schema)) continue;
     const aimed = new Set(['lore/FileLink.html', 'book-2/chapters/c1.html'].flatMap((p) => (aim?.(p) ?? []).flatMap((payload) => Object.keys(payload as object))));
     const fields = Object.keys(JSON.parse(readFileSync(schema, 'utf8')).properties);

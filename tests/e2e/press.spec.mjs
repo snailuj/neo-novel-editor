@@ -1,10 +1,14 @@
 import { test, expect } from '@playwright/test';
-import { LINES, pageBeside, pageFile, paneSettled } from '../support/pane-page.mjs';
+import { LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
 
 // Presses on the text of an HTML note (src/note-editor/press.ts), with a real pointer. A
 // press can shut what is open as HTML above it, and move the text
 // from under the pointer. A double click still picks out the word that was under it at the
 // first press, a triple click that word's paragraph, and a single click puts the caret there.
+//
+// In a column scrolled to its end, CodeMirror holds the end of the note where it is as the HTML
+// shuts, so the words under the HTML stay under the pointer. A note as short as these is scrolled
+// to its end by the first scroll there is, so a test of words that move has the column at its top.
 
 const NOTE = 'lore/Bell tides.html';
 const EDITOR = '.hoard-note-editor';
@@ -64,14 +68,30 @@ const spot = (page, word, show = false) => page.evaluate(({ word, show }) => {
 }, { word, show });
 
 /** A word brought on screen, where the pointer can be put on it once it has come to rest. */
-async function aim(page, word) {
+async function aim(page, word, show = true) {
   let at;
   await expect(async () => {
-    at = await spot(page, word, true);
+    at = await spot(page, word, show);
     await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
     expect(await spot(page, word)).toEqual(at);
   }).toPass();
   expect(at.y > 0 && at.y < await page.evaluate(() => innerHeight), `${word} is in the window`).toBe(true);
+  return at;
+}
+
+const SCROLLER = '.hoard-col-scroll';
+/** Has the column at its top for every word `aim` is asked for after, in a window tall enough for all of the note. */
+async function atTop(page) {
+  const screen = await page.context().newCDPSession(page);
+  await screen.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await page.waitForFunction(() => innerHeight === 1100);
+  await paneSettled(page);
+}
+/** A word aimed at with the column at its top. */
+async function aimAtTop(page, word) {
+  await page.evaluate((scroller) => { document.querySelector(scroller).scrollTop = 0; }, SCROLLER);
+  const at = await aim(page, word, false);
+  expect(await page.evaluate((scroller) => document.querySelector(scroller).scrollTop, SCROLLER)).toBe(0);
   return at;
 }
 
@@ -127,11 +147,12 @@ for (const [what, block] of Object.entries(BLOCKS)) {
     test.setTimeout(90_000);
     const doc = note(block);
     await withNote(doc, async ({ page, file }) => {
+      await atTop(page);
       for (const [gesture, make] of Object.entries(GESTURES)) {
         for (const word of ['delta', 'romeo']) {
           const why = `${gesture} on ${word}`;
           await showHtml(page);
-          const before = await aim(page, word);
+          const before = await aimAtTop(page, word);
           await make(page, before);
           // the HTML has shut, and the word is no longer under the pointer
           await expect(page.locator(`${EDITOR} .hne-source-block`), why).toHaveCount(0);
@@ -155,12 +176,30 @@ for (const [what, block] of Object.entries(BLOCKS)) {
   });
 }
 
+test('under HTML that shuts, in a column scrolled to its end, the words stay under the pointer', async () => {
+  const doc = note(TABLE);
+  await withNote(doc, async ({ page, file }) => {
+    for (const [gesture, make] of Object.entries(GESTURES)) {
+      await showHtml(page);
+      const before = await aim(page, 'whiskey');
+      const left = await page.evaluate((scroller) => { const at = document.querySelector(scroller); return [at.scrollTop, at.scrollHeight - at.clientHeight - at.scrollTop]; }, SCROLLER);
+      expect(left[0], 'it is scrolled').toBeGreaterThan(0);
+      expect(left[1], 'to its end').toBeLessThan(2);
+      await make(page, before);
+      await expect(page.locator(`${EDITOR} .hne-source-block`), gesture).toHaveCount(0);
+      expect(Math.abs((await spot(page, 'whiskey')).y - before.y), gesture).toBeLessThan(2);
+      await typeAndUndo(page, file, doc, typed(doc, gesture, 'whiskey'), gesture);
+    }
+  });
+});
+
 test('a table that comes under the pointer gets no click from the double one, so no link in it opens', async () => {
   // short as HTML and tall as drawn
   const doc = note(`<table><tr><th>Day</th></tr><tr><td><a href="../wiki/Vell.html">${Array(10).fill('harbour wall').join('<br>')}</a></td></tr></table>`);
   await withNote(doc, async ({ page, file }) => {
+    await atTop(page);
     await showHtml(page);
-    const { x, y } = await aim(page, 'delta');
+    const { x, y } = await aimAtTop(page, 'delta');
     await page.mouse.dblclick(x, y);
     expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('[data-href]'), [x, y])).toBe(true);
     await typeAndUndo(page, file, doc, doc.replace('delta', 'Zed'), 'the word under the link now');
@@ -170,11 +209,13 @@ test('a table that comes under the pointer gets no click from the double one, so
 test('under HTML that shuts, a second press that lands and strays a little way off keeps to its word', async () => {
   const doc = note(TABLE);
   await withNote(doc, async ({ page, file }) => {
+    await atTop(page);
     await showHtml(page);
-    const { x, y } = await aim(page, 'foxtrot');
+    const { x, y } = await aimAtTop(page, 'foxtrot');
     await page.evaluate(() => document.addEventListener('click', ({ detail }) => { window.clicks = [...window.clicks ?? [], detail]; }));
     await page.mouse.move(x, y);
     await press(page);
+    expect(Math.abs((await spot(page, 'foxtrot')).y - y), 'the word has left the pointer').toBeGreaterThan(10);
     // 5 pixels from the first press, and 2 from its own
     await page.mouse.move(x + 3, y);
     await press(page, 2, 5, { x, y });
@@ -215,12 +256,16 @@ for (const [where, near] of [['over', 'charlie'], ['under', 'romeo']]) {
     const word = '\u05e9\u05dc\u05d5\u05dd';
     const doc = note(TABLE).replace(near, `${near} &amp; so ${word} on`);
     await withNote(doc, async ({ page, file }) => {
+      await atTop(page);
       for (const [shown, written] of [[word, word], ['&', '&amp;']]) {
         for (const edge of ['left', 'right']) {
           const why = `the ${edge} of ${shown}`;
           await showHtml(page);
-          const at = await aim(page, shown);
+          const at = await aimAtTop(page, shown);
+          const under = (await spot(page, 'uniform')).y;
           await page.mouse.dblclick(at[edge], at.y);
+          const by = Math.abs((await spot(page, 'uniform')).y - under);
+          expect(by > 10, `${why}: the words under the HTML moved ${by}`).toBe(true);
           await page.keyboard.press('Delete');
           await expect.poll(file, why).toBe(doc.replace(written, ''));
           await page.keyboard.press('Control+z');
@@ -234,14 +279,16 @@ for (const [where, near] of [['over', 'charlie'], ['under', 'romeo']]) {
 test('after the HTML has shut, a double click at the end of a word takes it, and one held and dragged takes whole words', async () => {
   const doc = note(TABLE);
   await withNote(doc, async ({ page, file }) => {
+    await atTop(page);
     await showHtml(page);
-    const { right, y } = await aim(page, 'lima');
+    const { right, y } = await aimAtTop(page, 'lima');
     await page.mouse.dblclick(right, y);
+    expect(Math.abs((await spot(page, 'lima')).y - y), 'the word has left the pointer').toBeGreaterThan(10);
     await typeAndUndo(page, file, doc, doc.replace('lima', 'Zed'), 'the end of a word');
 
     for (const [from, to, expected] of [['kilo', 'mike', doc.replace('kilo lima mike', 'Zed')], ['mike', 'kilo', doc.replace('kilo lima mike', 'Zed')]]) {
       await showHtml(page);
-      const { x, y } = await aim(page, from);
+      const { x, y } = await aimAtTop(page, from);
       await page.mouse.move(x, y);
       await press(page);
       await page.mouse.down({ clickCount: 2 });
@@ -258,8 +305,9 @@ test('with nothing open, clicks, a drag, Shift+click, the other button and a pre
   const doc = note(TABLE).replace('<p>Last.</p>', `<p>Last.</p>\n${'<p>ebb and flow and ebb and flow.</p>\n'.repeat(40)}`.trimEnd());
   await withNote(doc, async ({ page, file }) => {
     for (const [gesture, make] of Object.entries(GESTURES)) {
-      await make(page, await aim(page, 'romeo'));
-      await typeAndUndo(page, file, doc, typed(doc, gesture, 'romeo'), gesture);
+      // a wide first letter: 2 pixels across a narrow one take it, as anywhere
+      await make(page, await aim(page, 'whiskey'));
+      await typeAndUndo(page, file, doc, typed(doc, gesture, 'whiskey'), gesture);
     }
     const across = doc.replace('echo foxtrot golf', 'Zed');
     const ends = async () => [await aim(page, 'echo'), await spot(page, 'golf')];

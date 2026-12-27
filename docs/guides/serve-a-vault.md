@@ -40,9 +40,7 @@ On Windows a junction is a link too, and the rules above hold for it. Git differ
 
 To serve pages that a link leads to, put the pages themselves in the served folder.
 
-The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page, or on a card that would change one, stays in its log, unlisted and undecided, until the page is served again. Ripple's cards name their target by its title. So under a list it also leaves out a card whose target it cannot find among the served pages, or whose words that page no longer has. Import List leaves out a page bound for a tree that is not listed and says why.
-
-Import List reads new pages from the old vault (`--old-vault`) only, and follows no link there. A page of the clone is left out with a reason: it is in the library already, or the server does not serve it. That holds too when the clone lies inside the old vault. The server does not look for hoard's manifest, so it does not say that a page is in hoard already, as the app on your own disk does.
+The librarian's commands take a page outside the list for one that is not there. They do not list it, read it, link to it, mark it or write it, and renaming a page leaves links in unlisted files as they are. A command that names such a page gets the same answer as for a missing page, or is refused (409 `refused`, and `not_served` for `git.blame` and `git.credit`). Ripple's waiting work on such a page, or on a card that would change one, stays in its log, unlisted and undecided, until the page is served again. Ripple's cards name their target by its title. So under a list it also leaves out a card whose target it cannot find among the served pages, or whose words that page no longer has.
 
 `/v1/hoard/projects` answers while `projects` is listed, and is refused (403 `not_served`) otherwise.
 
@@ -118,4 +116,4 @@ An older version of the server did not record what its saved state was made from
 
 For a library kept in one folder of a repository, keep using `--library` (default `library`). Giving both `--library` and `--folders` is an error.
 
-Nothing outside that folder is served. The rules above for links, for Import List and for what is told of other files are the same. The project pages at `/v1/hoard/projects` are refused, as `projects/` lies outside the library folder. To serve them, use `--folders`.
+Nothing outside that folder is served. The rules above for links and for what is told of other files are the same. The project pages at `/v1/hoard/projects` are refused, as `projects/` lies outside the library folder. To serve them, use `--folders`.

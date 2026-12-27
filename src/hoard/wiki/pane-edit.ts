@@ -1,4 +1,4 @@
-// Editing in the Wiki pane: the stored page shown beside the book is edited in place, on
+// Editing in the page column: the stored page shown beside the book is edited in place, on
 // the browser's own editing (contenteditable), so the writer can put a fact right in their
 // world-building without leaving their place in the manuscript. Enter splits a paragraph,
 // Backspace and Delete join two, Ctrl+B and Ctrl+I format, a paste comes in through NEO's
@@ -10,7 +10,8 @@
 // blocks by their data-block ids (wiki/edit.ts patchBlocks), so a block the writer did not
 // touch keeps its bytes. On the librarian's pages a keystroke opens the pane's suggest
 // composer instead, as it does in the book, until the writer chooses Edit directly, which
-// lasts for that page until the open book closes.
+// lasts for that page until the open book closes; with no book open (the Notes screen), until
+// the writer leaves the page or closes NEO.
 //
 // Block ids are what citations ([[Page#^id]]) point at. A split leaves the id with the
 // words the browser keeps, and the new block gets a fresh six-hex id never used on the page
@@ -18,21 +19,26 @@
 // data-alias (Join-Keeps-Both-Ids); words joined into an empty block keep their own id.
 // The ids are set as attributes after the browser's edit, which the undo stack does not
 // record, so after an undo or redo they are worked out again from the lines as they are.
-// While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import type { TypedLine } from './note-edit.ts';
+import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
+import type { Place } from './places.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
 
 interface Pane {
+  readonly place: Place;
+  seen(): boolean;
+  parts: NotesParts;
+  listStatus: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
-  wide(on: boolean): void;
 }
 
 export interface PaneEditOptions {
@@ -47,20 +53,23 @@ export interface PaneEditOptions {
   suggest(typed: string): void;
   /** The page's blocks as the pane shows them written as the writer's; resolves with why not, or null once they are. */
   saveBlocks(id: string, now: NowBlock[]): Promise<string | null>;
-  /** Words of a page's that its file does not have, shown with it until the writer removes them. */
-  keepBeside(id: string, words: string[]): void;
+  /** The lines of the page shown that its file is not known to have, in place of those kept for it since it was drawn. `refused`: a save of them just was. */
+  keepTyped(id: string, lines: TypedLine[], refused: boolean): void;
   /** The marks drawn again on the lines as they are. */
   redraw(): void;
-  /** After a round of saves: the marks drawn again, or the page read again where it must be. */
-  settle(): Promise<void>;
+  /** After a save that was made, with the lines it had that the file was not known to have: the marks drawn again, or the page read again where it must be. */
+  settle(lines: TypedLine[]): Promise<void>;
   /** The page shown again as saved. */
   reload(): Promise<void>;
   tell(text: string): void;
   warn(text: string): void;
+  /** Where tell says it. */
+  status: HTMLElement;
 }
 
 const SAVE_AFTER = 800;
-const STRUCTURE = 'A page in the pane keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
+const STRUCTURE = 'A page here keeps paragraphs, bold and italic. Line breaks inside a paragraph, lists and dropped content are not taken: press Enter for a new paragraph, or paste instead of dropping.';
+const UNTIL_LEFT = 'Editing this page directly until you leave it or close NEO.';
 const SUGGEST_STRUCTURE = 'On the librarian\'s page, typing suggests a change to words within one paragraph. To make, join or format paragraphs, choose Edit directly.';
 const LIBRARIANS = 'This is the librarian\'s page: select words and type to suggest a change, or choose Edit directly.';
 // what direct editing never takes
@@ -146,10 +155,12 @@ function allowed(html: string): string {
   return walk(inert.content);
 }
 
-export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEditOptions) {
+export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o: PaneEditOptions) {
   const { body } = pane;
   // the librarian's pages the writer chose to edit directly, until the open book closes
   const direct = new Set<string>();
+  // the one of them chosen with no book open, which lasts only while the writer stays on it
+  let staying: { id: string; left: boolean } | null = null;
   // what each line was when last saved or shown: its block's key and opening tag in the
   // stored page, and what the pane writes of it. A line the pane made has no entry until it
   // is saved. Keys are the stored page's, so a native undo that brings back a line removed
@@ -172,6 +183,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   let settling = false;
   // the writer typed since the last round of saves read the lines
   let fresh = false;
+  // each line's words as each save sent them that is not known to have been made or not: the file
+  // may have any of these
+  let unanswered: Map<Element, string>[] = [];
   // why the last save did not finish: what it was of is still in the lines
   let unfinished: string | null = null;
   // words given back that the writer has not been told of
@@ -205,7 +219,6 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     const on = editable();
     body.contentEditable = on ? 'true' : 'false';
     body.setAttribute('aria-label', on ? 'Page text, editable' : 'Page text');
-    if (!on && !isNote() && body.contains(document.activeElement)) pane.wide(false);
     mode.hidden = !on || !page || !o.isLibrarians(page.id);
     if (mode.hidden || !page) return;
     const isDirect = direct.has(page.id);
@@ -232,8 +245,15 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     timer = null;
     fresh = false;
     const page = o.page();
+    // here, and not as they go: what was typed there has been saved by the time a page is drawn
+    if (staying && (staying.left || staying.id !== page?.id)) {
+      direct.delete(staying.id);
+      staying = null;
+      if (o.status.textContent === UNTIL_LEFT) o.tell('');
+    }
     if (page) for (const id of idsIn(page.html)) usedOn(page.id).add(id);
     rebase(lines(), lines().map(innerHtml), page ? page.html : '');
+    unanswered = [];
     unfinished = null;
     snapshot();
     refresh();
@@ -313,30 +333,24 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   }
 
   /** The words of a page that its file will not have, kept with it before its lines go. */
-  function giveBack(page: ShownPage, why: string, words: string[]) {
-    o.keepBeside(page.id, words);
-    untold = { page, why, words };
+  function giveBack(page: ShownPage, why: string, refused: boolean) {
+    untold = { page, why, words: remember(page, refused).map(({ text }) => text) };
+    if (refused) unanswered = [];
   }
 
   /** Said once the pane shows a page, as another page shown wipes the last one's warnings. */
   function tellBack() {
     if (!untold) return;
     const { page, why, words } = untold;
-    untold = null;
+    // said again on the next page shown where the writer has not seen it
+    if (pane.seen()) untold = null;
     const here = o.page()?.id === page.id;
     const kept = here ? 'What you typed is kept above the page.' : `What you typed there: ${words.map((w) => `“${w}”`).join(' ')}`;
     o.warn(`Your change to “${page.title}” was not saved: ${why}.${words.length ? ` ${kept}` : ''}`);
   }
 
-  /** The lines that do not read as last saved. */
-  const unsaved = () => lines().filter((line) => base.get(line)?.serial !== innerHtml(line)).map((line) => line.textContent ?? '').filter(Boolean);
-
-  async function saveRound() {
-    // a rename or move under way gives the page its new id first
-    await pane.held();
-    const page = o.page();
-    if (!page) return;
-    fresh = false;
+  /** The lines as they are now, against the page as last saved. */
+  function read() {
     const ls = lines();
     const serials = ls.map(innerHtml);
     const stored = blockKeys(o.inLines());
@@ -353,27 +367,61 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
       }
       return { key: null, id, alias, open: was?.open ?? openTag(line), inner: serials[i]!, touched: true };
     });
-    if (now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched)) return;
-    const putBack = async (why: string, words: string[]) => {
-      giveBack(page, why, words);
+    return { ls, serials, now, same: now.length === stored.length && now.every((b, i) => b.key === stored[i] && !b.touched) };
+  }
+
+  /** The lines of a read whose words the file may not have: made or changed since it was last known to be saved, or sent otherwise since. */
+  function unsure({ ls, serials, now }: ReturnType<typeof read>): TypedLine[] {
+    const known = ls.map((line, i) => now[i]!.key !== null && base.get(line)!.serial === serials[i] && unanswered.every((sent) => sent.get(line) === serials[i]));
+    const words = ls.map((line) => line.textContent ?? '');
+    // one that reads like others is in the file once it has them all
+    const alike = new Map<string, number>();
+    const count = (text: string) => alike.set(text, (alike.get(text) ?? 0) + 1).get(text)!;
+    words.filter((_text, i) => known[i]).forEach(count);
+    return words.filter((text, i) => !known[i] && text.trim()).map((text) => ({ text, of: count(text) }));
+  }
+
+  async function saveRound() {
+    // a rename or move under way gives the page its new id first
+    await pane.held();
+    const page = o.page();
+    if (!page) return;
+    fresh = false;
+    const at = read();
+    if (at.same) {
+      remember(page);
+      return;
+    }
+    const sent = unsure(at);
+    unanswered.push(new Map(at.ls.map((line, i) => [line, at.serials[i]!])));
+    const putBack = async (why: string) => {
+      giveBack(page, why, true);
       await ending(() => o.reload());
       // the page could not be read again
       tellBack();
     };
-    const typed = ls.filter((_, i) => now[i]!.touched).map((line) => line.textContent ?? '').filter(Boolean);
     if (suggesting() || o.cannotWrite()) {
-      await putBack(o.cannotWrite() ?? 'it is the librarian\'s, so a change is suggested', typed);
+      await putBack(o.cannotWrite() ?? 'it is the librarian\'s, so a change is suggested');
       return;
     }
-    const why = await o.saveBlocks(page.id, now);
+    const why = await o.saveBlocks(page.id, at.now);
     if (why) {
-      await putBack(why, typed);
+      await putBack(why);
       return;
     }
     if (o.page()?.id !== page.id) return;
     // what was saved is what the lines read when the round began, not what they read now
-    rebase(ls, serials, o.inLines());
-    await ending(() => o.settle());
+    rebase(at.ls, at.serials, o.inLines());
+    unanswered = [];
+    remember(page);
+    await ending(() => o.settle(sent));
+  }
+
+  /** The answer to a save may never come, so the lines the file is not known to have are kept as well. */
+  function remember(page: ShownPage, refused = false): TypedLine[] {
+    const lines = unsure(read());
+    o.keepTyped(page.id, lines, refused);
+    return lines;
   }
 
   /** What was typed, saved now; resolves once every round started is done. */
@@ -382,9 +430,9 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     timer = null;
     unfinished = null;
     saving = saving.then(saveRound).catch((err: unknown) => {
-      console.warn('hoard: wiki pane: a save did not finish', err);
+      console.warn('hoard: page column: a save did not finish', err);
       unfinished = err instanceof Error ? err.message : String(err);
-      o.warn(`Your change was not saved: ${unfinished}. It is still in the pane; type again to retry.`);
+      o.warn(`Your change was not saved: ${unfinished}. It is still on the page; type again to retry.`);
     });
     return saving;
   }
@@ -397,7 +445,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     else await saving;
     const page = o.page();
     if (unfinished === null || !page) return;
-    giveBack(page, unfinished, unsaved());
+    giveBack(page, unfinished, false);
     unfinished = null;
   });
 
@@ -513,7 +561,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (chord) e.stopPropagation();
   }, true);
 
-  keepUndoApart({ root: pane.root, redraw: o.redraw, tell: o.tell });
+  keepUndoApart({ pane, bookOpen: () => !!neo.book(), redraw: o.redraw, pageStatus: o.status });
 
   body.addEventListener('input', (e) => {
     const kind = (e as InputEvent).inputType ?? '';
@@ -531,30 +579,27 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { flush(); }, SAVE_AFTER);
   });
-  // wider once the writer types, not on the click that puts the caret in: a pane that
-  // grew under a press would move a link from under the pointer before it lets go
-  body.addEventListener('keydown', () => { if (editable()) pane.wide(true); });
   body.addEventListener('focusout', () => { if (timer) flush(); });
-  pane.root.addEventListener('focusout', (e) => {
-    if (!isNote() && (!(e.relatedTarget instanceof Node) || !pane.root.contains(e.relatedTarget))) pane.wide(false);
-  });
   window.addEventListener('blur', () => { if (timer) flush(); });
   window.addEventListener('beforeunload', () => {
     const page = o.page();
-    if (unfinished !== null && page) o.keepBeside(page.id, unsaved());
+    if (page && !isNote()) remember(page);
     if (timer) flush();
   });
 
   directButton.addEventListener('click', () => {
     const page = o.page();
     if (!page) return;
-    if (direct.has(page.id)) direct.delete(page.id);
-    else direct.add(page.id);
+    const on = !direct.has(page.id);
+    if (on) direct.add(page.id);
+    else direct.delete(page.id);
+    staying = on && !neo.book() ? { id: page.id, left: false } : null;
     refresh();
-    o.tell(direct.has(page.id) ? 'Editing this page directly until the book closes.' : 'Suggesting on this page again.');
+    o.tell(!on ? 'Suggesting on this page again.' : staying ? UNTIL_LEFT : 'Editing this page directly until the book closes.');
   });
 
   neo.on('book-open', () => { refresh(); });
+  neo.on('notes-close', () => { if (staying) staying.left = true; });
   neo.on('book-close', () => {
     direct.clear();
     const done = timer ? flush() : saving;
@@ -565,6 +610,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   /** The page renamed or moved: what the pane keeps by its id follows it. */
   function renamed(from: string, to: string) {
     if (direct.delete(from)) direct.add(to);
+    if (staying?.id === from) staying.id = to;
     const ids = used.get(from);
     if (ids) { used.delete(from); used.set(to, ids); }
   }

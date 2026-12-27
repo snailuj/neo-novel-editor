@@ -23,8 +23,6 @@ export interface Config {
   idleSeconds: number;
   /** Seconds between pulls and pushes; 0 turns the sync off. */
   syncSeconds: number;
-  /** The old vault's checkout, which Import List may read from; null when the server has none. */
-  oldVault: string | null;
   /** Where Ripple's meaning model runs: cpu, or dml or cuda where the machine has them. */
   embedDevice: string;
   /** The built phone page's folder. */
@@ -159,14 +157,6 @@ async function checkFolders(repo: string, state: string): Promise<void> {
   }
 }
 
-/** The librarian ops' options: the old vault and the meaning model's device. */
-async function opsOptions(flags: { 'old-vault'?: string; 'embed-device'?: string }, env: Record<string, string | undefined>): Promise<Pick<Config, 'oldVault' | 'embedDevice'>> {
-  const oldVaultArg = flags['old-vault'] ?? env.NEO_SERVER_OLD_VAULT;
-  const oldVault = oldVaultArg ? path.resolve(oldVaultArg) : null;
-  if (oldVault && !(await stat(oldVault).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`old vault ${oldVault} is not a folder`);
-  return { oldVault, embedDevice: flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu' };
-}
-
 export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
   let flags;
   try {
@@ -175,7 +165,7 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
       options: {
         repo: { type: 'string' }, library: { type: 'string' }, folders: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
         author: { type: 'string' }, librarian: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
-        'old-vault': { type: 'string' }, 'embed-device': { type: 'string' },
+        'embed-device': { type: 'string' },
       },
       strict: true,
     }).values;
@@ -192,8 +182,8 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const repo = path.resolve(repoArg);
   const state = path.resolve(stateArg);
   await checkFolders(repo, state);
-  const ops = await opsOptions(flags, env);
+  const embedDevice = flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu';
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
   const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
-  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, ...ops };
+  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice };
 }
