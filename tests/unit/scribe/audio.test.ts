@@ -136,6 +136,46 @@ test('a file read only in part is decoded and said to be damaged', async () => {
   assert.equal((await decode(tool, 'a', at('part.wav'), 1, sound.run)).damage, null, 'nothing went wrong here');
 });
 
+test('a WAV whose header gives no real length is damaged only if less came out of it than it holds', async () => {
+  // what ffmpeg says of every such file, whole or not
+  const said = '[wav @ 0x1] [warning] Packet corrupt (stream = 0, dts = NOPTS).\n[in#0/wav @ 0x1] [warning] corrupt input packet in stream 0\n';
+  const damage = async (stated: number, heard: number, error: ProgramError | null = null) => {
+    // ten seconds at the 32,000 bytes a second that the header gives, and half a sample more
+    await writeFile(at('source.wav'), Buffer.concat([wavHeader(320_000, stated), Buffer.alloc(320_001)]));
+    return (await decode(tool, at('source.wav'), at('part.wav'), 1, ffmpeg(heard, said, error).run)).damage;
+  };
+  for (const stated of [0, 0xFFFFFFFF, 0xFFFFFFFF - 36, 0x7FFFFFFF, 0x7FFFF000, 0x80000000]) {
+    assert.equal(await damage(stated, 10), null, `whole, stated as ${stated}`);
+    assert.deepEqual(await damage(stated, 9), { stated: null }, `short, stated as ${stated}`);
+  }
+  assert.deepEqual(await damage(0, 10, ended(1, said)), { stated: null }, 'ffmpeg gave up');
+  assert.deepEqual(await damage(640_000, 10), { stated: null }, 'a header that gives a length the file does not have');
+});
+
+test('a fault in the pictures of a video is no damage to its sound', async () => {
+  const input = [
+    "[info] Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'a.mp4':", '[info]   Duration: 00:01:40.00, start: 0.000000, bitrate: 111 kb/s',
+    '[info]   Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 320x240 (default)', '[info]   Stream #0:1[0x2](und): Audio: aac (LC), 44100 Hz, mono (default)',
+    '[info] Stream mapping:', '[info]   Stream #0:1 -> #0:0 (aac (native) -> pcm_s16le (native))',
+  ];
+  const before = (...lines: string[]) => [...lines, ...input];
+  const after = (...lines: string[]) => [...input, ...lines];
+  const partial = (stream: number) => `[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] [error] stream ${stream}, offset 0x30: partial file`;
+  const cases: [string, string[], boolean][] = [
+    ['the picture decoder, as ffmpeg first looks the file over', before('[h264 @ 0x1] [error] Invalid NAL unit size (1431655765 > 2970).', '[libdav1d @ 0x1] [error] Error parsing OBU data'), false],
+    ['a packet of the pictures', after('[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] [warning] Packet corrupt (stream = 0, dts = 512).', '[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] [warning] corrupt input packet in stream 0', partial(0)), false],
+    ['the pictures cut off, seen early', before(partial(0)), false],
+    ['the sound decoder', after('[aac @ 0x1] [error] Reserved bit set.'), true],
+    ['a packet of the sound', after('[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] [warning] corrupt input packet in stream 1'), true],
+    ['the sound cut off, seen early', before(partial(1)), true],
+    ['the file itself, seen early', before('[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] [error] Found duplicated MOOV Atom.'), true],
+  ];
+  for (const [what, said, damaged] of cases) {
+    const { damage } = await decode(tool, 'a.mp4', at('part.wav'), 1, ffmpeg(100, said.join('\n')).run);
+    assert.deepEqual(damage, damaged ? { stated: 100_000 } : null, what);
+  }
+});
+
 test('a file with no sound, or that cannot be read, fails with a plain sentence and leaves nothing behind', async () => {
   const refused = (run: RunProgram, match: RegExp) => assert.rejects(decode(tool, 'a', at('never.wav'), 1, run), plain(match));
   await refused(ffmpeg(null, '', ended(234, '[out#0/wav @ 0x1] [error] Output file does not contain any stream\n')).run, /no sound in it/);

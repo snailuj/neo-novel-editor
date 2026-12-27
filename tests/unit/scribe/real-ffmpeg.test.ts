@@ -2,10 +2,12 @@
 // fake one, which notes the start of each WAV it is given.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { decode } from '../../../src/scribe/audio.ts';
 import { parseConfig } from '../../../src/scribe/config.ts';
+import { runProgram } from '../../../src/scribe/exec.ts';
 import { audioReader } from '../../../src/scribe/reader.ts';
 import { watch } from '../../../src/scribe/run.ts';
 import { callsOf, FAKE_WHISPER, folder, logged, sha } from './support.ts';
@@ -66,6 +68,37 @@ test('real ffmpeg: lengths, silences and the pieces cut at them', { skip: missin
       const length = record.plan[i].to - record.plan[i].from;
       assert.ok(Math.abs(bytes / 32 - length) < 100, `piece ${i}: ${bytes} bytes for ${length} ms`);
     }
+  } finally {
+    await dirs.remove();
+  }
+});
+
+test('real ffmpeg: a WAV never told its length, and a video with broken pictures, are not called damaged', { skip: missing && 'ffmpeg is not installed here' }, async () => {
+  const dirs = await folder();
+  try {
+    const at = (name: string) => path.join(dirs.root, name);
+    const damageOf = async (name: string) => (await decode({ program: 'ffmpeg', lead: [] }, at(name), at('work/out.wav'), 1, runProgram)).damage;
+    await mkdir(at('work'));
+    make(...sine(20), '-ar', '44100', at('whole.wav'));
+    const whole = await readFile(at('whole.wav'));
+    const lengthAt = whole.indexOf('data') + 4;
+    for (const stated of [0, 0xFFFFFFFF, 0x7FFFF000]) {
+      const wav = Buffer.from(whole);
+      wav.writeUInt32LE(stated, lengthAt);
+      await writeFile(at('unstated.wav'), wav);
+      assert.equal(await damageOf('unstated.wav'), null, `stated as ${stated}`);
+    }
+    await writeFile(at('cut.wav'), whole.subarray(0, whole.length / 2));
+    assert.deepEqual(await damageOf('cut.wav'), { stated: null });
+
+    make('-f', 'lavfi', '-i', 'testsrc=duration=20:size=352x288', ...sine(20), '-c:v', 'mjpeg', '-c:a', 'aac', at('video.mov'));
+    const video = await readFile(at('video.mov'));
+    const picture = video.indexOf(Buffer.from([0xFF, 0xD8, 0xFF]));
+    video.fill(0x55, picture + 30, picture + 3030);
+    await writeFile(at('video.mov'), video);
+    const said = spawnSync('ffmpeg', ['-loglevel', 'level+info', '-i', at('video.mov'), '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    assert.match(said, /^\[mjpeg @ .*\[(error|fatal)\]/m, 'a picture is broken');
+    assert.equal(await damageOf('video.mov'), null);
   } finally {
     await dirs.remove();
   }

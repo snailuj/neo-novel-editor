@@ -28,8 +28,18 @@ async function chunkAfter(handle: FileHandle, at: number): Promise<{ id: string;
   return bytesRead < 8 ? null : { id: buffer.toString('latin1', 0, 4), size: buffer.readUInt32LE(4) };
 }
 
-/** Null for a file that is not there, or that its writer never finished. */
-export async function readWav(file: string): Promise<Wav | null> {
+interface Data {
+  large: boolean;
+  dataAt: number;
+  /** The bytes of sound the header states. */
+  stated: number;
+  /** The bytes there are after the header. */
+  there: number;
+  bytesPerSecond: number;
+}
+
+/** What the header of a WAV says, or null for a file that is not there or not a WAV. */
+async function dataOf(file: string): Promise<Data | null> {
   let handle: FileHandle;
   try {
     handle = await open(file, 'r');
@@ -41,20 +51,43 @@ export async function readWav(file: string): Promise<Wav | null> {
     const riff = await chunkAfter(handle, 0);
     if (riff?.id !== 'RIFF' && riff?.id !== 'RF64') return null;
     let at = 12;
+    let bytesPerSecond = 0;
     let chunk = await chunkAfter(handle, at);
     while (chunk && chunk.id !== 'data') {
+      if (chunk.id === 'fmt ') bytesPerSecond = (await handle.read(Buffer.alloc(4), 0, 4, at + 16)).buffer.readUInt32LE();
       at += 8 + chunk.size + (chunk.size % 2);
       chunk = await chunkAfter(handle, at);
     }
     if (!chunk) return null;
-    const dataAt = at + 8;
-    const there = (await handle.stat()).size - dataAt;
-    // ffmpeg changes the mark to RF64 as it finishes a file over 4 GB, whose size does not fit the field
-    if (riff.id === 'RF64') return { dataAt, bytes: there };
-    return chunk.size > there || (chunk.size === 0 && there > 0) ? null : { dataAt, bytes: chunk.size };
+    return { large: riff.id === 'RF64', dataAt: at + 8, stated: chunk.size, there: (await handle.stat()).size - at - 8, bytesPerSecond };
   } finally {
     await handle.close();
   }
+}
+
+/** Null for a file that is not there, or that its writer never finished. */
+export async function readWav(file: string): Promise<Wav | null> {
+  const data = await dataOf(file);
+  if (!data) return null;
+  const { large, dataAt, stated, there } = data;
+  // ffmpeg changes the mark to RF64 as it finishes a file over 4 GB, whose size does not fit the field
+  if (large) return { dataAt, bytes: there };
+  return stated > there || (stated === 0 && there > 0) ? null : { dataAt, bytes: stated };
+}
+
+/** What programs put in the header while they do not know the length: nothing, or about the most that fits. */
+const isPlaceholder = (stated: number) => stated === 0 || (stated >= 0x7FFFF000 && stated <= 0x80000000) || stated >= 0xFFFFF000;
+/** Rounding, and a last block that is not full. */
+const SLACK_MS = 100;
+
+/**
+ * Whether a recording is a WAV that was never told its length, and all it holds came out.
+ * ffmpeg calls the end of every such file corrupt, because it expects more.
+ */
+async function isWholeUnstated(original: string, length: number): Promise<boolean> {
+  const data = await dataOf(original);
+  if (!data || data.large || !isPlaceholder(data.stated) || data.bytesPerSecond === 0) return false;
+  return length >= (data.there / data.bytesPerSecond) * 1000 - SLACK_MS;
 }
 
 const NO_SOUND = 'There is no sound in it.';
@@ -68,6 +101,23 @@ const TOLD_TO_STOP = 255;
 
 /** The lines that report a fault. The others may hold what the recording says of itself, such as its title. */
 const faultsIn = (said: string) => said.split(/\r?\n/).filter((line) => /^(\[[^\]]* @ [^\]]*\] )*(\[(error|fatal|panic)\]|\[warning\].*corrupt)/.test(line)).join('\n');
+
+/**
+ * Whether anything went wrong with the sound. The pictures of a video are left out: their
+ * decoder speaks only while ffmpeg first looks the file over, and what a decoder says of
+ * the sound then, it says again when the sound is decoded.
+ */
+function isFaulty(said: string): boolean {
+  const mapping = said.search(/^\[info\] Stream mapping:/m);
+  if (mapping < 0) return faultsIn(said) !== '';
+  const format = /^\[info\] Input #0, (.+), from /m.exec(said)?.[1];
+  const sound = /^\[info\] +Stream #0:(\d+) -> #0:0 /m.exec(said.slice(mapping))?.[1];
+  const early = faultsIn(said.slice(0, mapping)).split('\n').filter((line) => /^\[(error|fatal|panic)\]/.test(line) || line.startsWith(`[${format} @ `) || line.startsWith('[in#'));
+  return [...early, ...faultsIn(said.slice(mapping)).split('\n')].some((line) => {
+    const stream = /\bstream (?:= )?(\d+)/.exec(line)?.[1];
+    return line !== '' && (stream === undefined || sound === undefined || stream === sound);
+  });
+}
 
 /** The length the file claims, unless ffmpeg only guessed it. */
 function statedLength(said: string): number | null {
@@ -112,7 +162,9 @@ export async function decode(ffmpeg: Command, original: string, out: string, siz
       await handle.close();
     }
     await renameRetrying(part, out);
-    return { length: Math.ceil(wav.bytes / BYTES_PER_MS), damage: error || faultsIn(said) ? { stated: statedLength(said) } : null };
+    const length = Math.ceil(wav.bytes / BYTES_PER_MS);
+    const damaged = error !== null || (isFaulty(said) && !await isWholeUnstated(original, length));
+    return { length, damage: damaged ? { stated: statedLength(said) } : null };
   } finally {
     await discard(part);
   }
