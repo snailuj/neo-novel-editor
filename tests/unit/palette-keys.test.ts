@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Command, Place } from '../../src/palette/commands.ts';
-import { answer, fixed, holders, keyed, pressed, refusal, type Here, type OwnKeys } from '../../src/palette/keys.ts';
+import { answer, fixed, keyed, pressed, refusal, wish, type Here, type OwnKeys } from '../../src/palette/keys.ts';
 
 // Rules for the writer's own keys (src/palette/keys.ts):
 // - a press goes by one name on every keyboard: its letter, or its place where it types no letter of ours;
 // - a key that types, edits, or is the computer's own is refused, however it comes: pressed, or from the file;
 // - a command has the key the writer gave it, or none if it was taken off, or the one NEO gives it;
 // - one whose own key no other can have keeps that key, whatever the file says;
+// - a press while a key is being chosen is refused, or names each command that has the key where this
+//   one works, or is the command's already, or is to be had; NEO's own key for it is always to be had;
 // - of a key pressed: the writer's runs its command, one taken away does nothing, and any other is NEO's.
 
 const US: Record<string, string> = { Minus: '-_', Equal: '=+', Comma: ',<', Period: '.>', Slash: '/?', Semicolon: ';:', Quote: '\'"', BracketLeft: '[{', BracketRight: ']}', Backslash: '\\|', Backquote: '`~' };
@@ -110,17 +112,33 @@ test('Undo, Copy and their like keep the key that no other command can have; wha
   assert.equal(keysOf({ quit: null }, true).quit, 'CmdOrCtrl+Q');
 });
 
-test('who has a key: the commands that work where this one does, and never itself', () => {
-  const all = keyed(LIST, { about: 'Alt+B' }, false);
-  const by = (key: string, id: string) => holders(all, key, all.find((c) => c.id === id)!, false).map((c) => c.id);
-  assert.deepEqual(by('CmdOrCtrl+E', 'goals'), ['email', 'code']);
-  assert.deepEqual(by('CmdOrCtrl+E', 'underline'), ['email']);
-  assert.deepEqual(by('CmdOrCtrl+E', 'note bold'), ['code']);
-  assert.deepEqual(by('CmdOrCtrl+E', 'code'), []);
-  assert.deepEqual(by('Alt+B', 'code'), ['about']);
-  assert.deepEqual(by('CmdOrCtrl+Shift+V', 'code'), ['paste plain']);
-  assert.deepEqual(by('CmdOrCtrl+Plus', 'about'), ['larger']);
-  assert.deepEqual(by('Alt+G', 'about'), []);
+test('a press while choosing a key: refused, taken and by whom, the one it has, or free', () => {
+  const choose = (own: OwnKeys, id: string, keys: string, over = {}) => {
+    const all = keyed(LIST, own, false);
+    const to = wish(press(keys, over), all.find((c) => c.id === id)!, all, false);
+    return to && (to.to === 'taken' ? [to.key, ...to.by.map((c) => c.id)] : to.to === 'free' ? to.key : to.to === 'refused' ? to.why : to.to);
+  };
+  assert.equal(choose({}, 'goals', 'Alt+G'), 'Alt+G');
+  assert.equal(choose({}, 'goals', 'Ctrl+,'), 'same');
+  assert.equal(choose({}, 'goals', 'Alt+G', { key: 'Alt' }), null, 'nothing yet');
+  assert.equal(choose({}, 'goals', 'Ctrl+C'), 'Ctrl+C is Copy everywhere in NEO, so it can’t be changed. Choose others.');
+  assert.equal(choose({}, 'goals', 'Ctrl+Alt+E', { key: '€', altGraph: true }), 'AltGr+E is for typing. Choose others.');
+  // all that have it where this one works, and never itself
+  assert.deepEqual(choose({}, 'goals', 'Ctrl+E'), ['CmdOrCtrl+E', 'email', 'code']);
+  assert.deepEqual(choose({}, 'underline', 'Ctrl+E'), ['CmdOrCtrl+E', 'email']);
+  assert.deepEqual(choose({}, 'note bold', 'Ctrl+E'), ['CmdOrCtrl+E', 'code']);
+  assert.deepEqual(choose({ about: 'Alt+B' }, 'code', 'Alt+B'), ['Alt+B', 'about']);
+  assert.equal(choose({ about: 'Alt+B' }, 'about', 'Alt+B'), 'same');
+  assert.deepEqual(choose({}, 'code', 'Ctrl+Shift+V'), ['CmdOrCtrl+Shift+V', 'paste plain']);
+  assert.deepEqual(choose({}, 'about', 'Ctrl+Shift++'), ['CmdOrCtrl+Shift+Plus', 'larger'], 'as the page reads it');
+  assert.deepEqual(choose({}, 'about', 'Ctrl+Shift+7', { key: '/' }), ['CmdOrCtrl+Shift+7', 'help'], 'a German Ctrl+/');
+  assert.equal(choose({}, 'about', 'Ctrl+Shift+7'), 'CmdOrCtrl+Shift+7', 'the twin');
+  // one taken off is free again, and NEO's own can be had back though it types, unless another has it
+  assert.equal(choose({ email: null, code: null }, 'goals', 'Ctrl+E'), 'CmdOrCtrl+E');
+  assert.equal(choose({ flush: 'Alt+F' }, 'flush', 'Shift+Enter'), 'Shift+Enter');
+  assert.match(String(choose({}, 'goals', 'Shift+Enter')), /for typing\. Add Ctrl or Alt\.$/);
+  assert.deepEqual(choose({ goals: 'CmdOrCtrl+U', underline: null }, 'underline', 'Ctrl+U'), ['CmdOrCtrl+U', 'goals']);
+  assert.equal(choose({ larger: null }, 'larger', 'Ctrl+Shift++'), 'CmdOrCtrl-Plus', 'as NEO writes it, so it is NEO\'s again');
 });
 
 test('a key pressed: the writer\'s runs its command, one taken away does nothing, any other is NEO\'s', () => {

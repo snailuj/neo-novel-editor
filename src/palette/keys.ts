@@ -81,7 +81,7 @@ export function refusal(accelerator: string, mac: boolean): string | null {
     ?? (ABOUT.test(key) ? t('{keys} moves you about the window, so it can’t be changed.', { keys }) : null)
     ?? (EDITS.test(key) ? t('{keys} moves the caret or deletes as you type.', { keys }) : null);
   if (reason) return `${reason} ${t('Choose others.')}`;
-  return types(key, mac) ? t('{keys} is for typing. Add {one} or {other}.', { keys, one: mac ? '⌘' : 'Ctrl', other: mac ? '⌃' : 'Alt' }) : null;
+  return types(key, mac) ? `${t('{keys} is for typing.', { keys })} ${t('Add {one} or {other}.', { one: mac ? '⌘' : 'Ctrl', other: mac ? '⌃' : 'Alt' })}` : null;
 }
 
 // ---- which command has which ---------------------------------------------------------------------
@@ -116,9 +116,26 @@ export function keyed(commands: readonly Command[], own: OwnKeys, mac: boolean):
   });
 }
 
-/** The commands that have a key where this one works, itself left out. */
-export const holders = (commands: readonly Keyed[], key: string, of: Command, mac: boolean): Keyed[] =>
-  commands.filter((c) => c.id !== of.id && c.key && same(c.key, key, mac) && meet(c.place, of.place));
+/** What a key pressed for a command comes to: `key` is the one to keep, `by` the commands that have it where this one works. */
+export type Wish = { to: 'same' } | { to: 'refused'; keys: string; why: string } | { to: 'free'; key: string } | { to: 'taken'; key: string; by: Keyed[] };
+export function wish(e: Press, of: Keyed, all: readonly Keyed[], mac: boolean): Wish | null {
+  if (e.getModifierState('AltGraph') && !MODIFIER.test(e.key)) {
+    const keys = `AltGr+${nameOf(e) ?? e.key}`;
+    return { to: 'refused', keys, why: `${t('{keys} is for typing.', { keys })} ${t('Choose others.')}` };
+  }
+  const names = pressed(e, mac);
+  if (!names[0]) return null;
+  const is = (key: string | null) => !!key && names.some((name) => same(name, key, mac));
+  if (is(of.key)) return { to: 'same' };
+  const first = is(of.first) ? of.first : null;
+  const why = first ? null : refusal(names[0], mac);
+  return why ? { to: 'refused', keys: withKeys(names[0], mac), why } : offer(first ?? names[0], of, all, mac, is);
+}
+/** The same for a key that can be had. */
+export function offer(key: string, of: Keyed, all: readonly Keyed[], mac: boolean, is = (other: string | null) => !!other && same(other, key, mac)): Wish {
+  const by = all.filter((c) => c.id !== of.id && is(c.key) && meet(c.place, of.place));
+  return by.length ? { to: 'taken', key, by } : { to: 'free', key };
+}
 
 /** What a key press asks for: the command the writer gave it to; 'dead', nothing at all, where it was taken away; null where it is NEO's, or typing. */
 export function answer(commands: readonly Keyed[], names: readonly string[], here: Here, mac: boolean): Keyed | 'dead' | null {
