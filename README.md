@@ -7,7 +7,9 @@ Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free 
 > [!WARNING]
 > **Neohoard is in alpha. Don't use it for real writing yet.** It has known faults that can lose words you have typed, and some of the fixes are still to come. Try it with a made-up book.
 
-![A chapter on the left and a note called Ferry timetable open beside it. A cell of the note's table is being typed in, and buttons under the table add and remove rows and columns.](docs/readme/beside.png)
+![A film of the notes screen. A new note is made by typing its name. Two hashes and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler. A click follows a link, a row is typed into a table, and Ctrl+P adds another row.](docs/readme/notes.gif)
+
+*The app as it is today, with a made-up library.*
 
 ## Works today
 
@@ -15,16 +17,20 @@ Neohoard is built on [NEO](https://github.com/hughhowey/neo), Hugh Howey's free 
 
 A note opens in a column beside your chapter, so you can check the ferry times without leaving the scene. Drag the edge to give either side more room.
 
-![The notes screen, with folders of notes on the left and the ferry timetable open on the right](docs/readme/notes.png)
+![A chapter on the left and a note called Ferry timetable open beside it. A cell of the note's table is being typed in, and buttons under the table add and remove rows and columns.](docs/readme/beside.png)
 
 Choose **Notes** at the top of the shelf to work on them with no book open. Next time, Neohoard opens on the side you used last.
 
 ### Notes format as you type
 
-A note opens ready to type in. `# ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
+A note opens ready to type in. `## ` becomes a heading, `- ` a list, `[ ] ` a tick box, and `**dusk**` turns bold. It saves as you type.
 
-- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row. When you stop editing, the cells show as a plain list for now.
-- **Link to other notes.** `[[` offers their names. Click a link to open its note. A name with no note yet is paler. Web links open in your browser.
+- **Link as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler until you do. Click a link to open its note. Web links open in your browser.
+- **Type straight into tables.** Tab goes to the next cell, and Tab in the last one starts a new row.
+
+### Every command, two keys away
+
+Press Ctrl+P, type a few letters of what you want, and press Enter. The list has every command in the app, with its key if it has one, so there is nothing to hunt for in the menus. A command that can't run just then is greyed, with the reason.
 
 ### It notices the names
 
@@ -52,7 +58,7 @@ A small mark at the foot of the window says whether your words have reached the 
 
 ![Three phone screens: a cell of the ferry timetable being typed in, a search for the word tide with results from several notes, and Quick note with a thought typed in](docs/readme/phone-today.png)
 
-The same server opens your books and notes in your phone's browser. Read a note, follow its links and write in it. **Search** looks through every note and book, and you can accept or decline the librarian's suggestions. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox.
+The same server opens your books and notes in your phone's browser. Read a note, follow its links and write in it. **Search** looks through every note and book, and you can accept or decline the librarian's suggestions. **Quick note** is a page of its own for a thought or a tick list, saved to your inbox. To link to a note there, type two brackets, `[[`, for now.
 
 Your books and notes need a connection to open. If it drops while you write, your words wait in the browser and go up when it is back.
 
@@ -72,30 +78,23 @@ You also get [all of NEO](docs/neo-readme.md): the bookshelf, outline cards, Dar
 
 ## Coming next
 
-![A film of the notes screen. A new note is made by typing its name. A hash and a space turn into a heading, a dash into a list, stars into bold and square brackets into a tick box, while the outline beside the note fills in. A square bracket and four letters link to the note called Bell signals, and the link is given other words. A link to a note nobody has written is paler, and its name joins a list at the side. Another note is then found by its old name, and times are typed into its table.](docs/readme/notes.gif)
-
-*The finished notes screen, as a working mock. In the app today the quick ways to link and to find a note are still being built.*
-
-The pictures below come from the mock too.
+This picture comes from a working mock, not from the app.
 
 ![A chapter on the left and the book's hub on the right, with the book's stage, word goal and submission, and a table of its pieces with the draft status of each](docs/readme/book-hub.png)
 
 **A hub for each book.** Its stage, word goal, submissions and every piece that belongs to it, open beside the chapter. Change a draft status in the table and the piece's own note changes with it.
 
-![A note with links to the harbour and the boy. A link to the drowned bell, which has no note, is paler and dashed, and the name is in a list called Not written yet. Below, a square bracket and the word bell open a list of notes to link to.](docs/readme/links.png)
-
-**Links as fast as you type.** One `[` and a few letters find the note. Enter links it, or `|` lets you choose the words it shows. You can link to a note you haven't written: the link stays paler, and the name waits in a list until you write it. Links to web pages work the same way.
-
-- **Two keys to anywhere.** Ctrl+O goes to any note or book, Ctrl+P runs any command, and you can set your own keys.
+- **Any note, two keys away.** Ctrl+O will go to any note or book by a few letters of its name, and you will be able to set your own keys.
+- **Notes still to write.** The names you have linked to but not written yet, in one list.
 - **More beside each note:** its properties, an outline and a list of what links here.
 
 ## Added lately
 
+- 27 December 2026: Notes open ready to type in, and look the same while you write.
+- 27 December 2026: Link to a note with `[` and a few letters.
+- 27 December 2026: Ctrl+P runs any command.
+- 27 December 2026: Your books, notes and search in a phone's browser.
 - 27 December 2026: Turn a long page into a book with chapters.
-- 27 December 2026: A notes screen of its own, and notes in a column beside the book.
-- 27 December 2026: Type in tables, and add or remove rows and columns.
-- 27 December 2026: Your books, notes and search in a phone's browser, and Quick note.
-- 27 December 2026: Changes made on two computers are joined, and a mark shows what has reached your server.
 
 ## Try it
 

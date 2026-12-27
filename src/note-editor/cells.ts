@@ -23,6 +23,7 @@ import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wor
 import { chooser, hungFrom } from './chooser.ts';
 import { settle } from './compose.ts';
 import { draftField, setDraft, shifted, type Draft } from './draft.ts';
+import { enterNow } from './enter-now.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
 import { cellGuard, effectsOf } from './guard.ts';
@@ -383,6 +384,7 @@ class Keeper implements PluginValue {
         Prec.highest(keymap.of(cellMoves.map(([key, move]) => ({ key, run: () => move(note) })))),
         historyOf(note),
         drawSelection(),
+        enterNow,
         EditorView.lineWrapping,
         noteHost.of(note.state.facet(noteHost)),
         typedIn.of(shown),
