@@ -24,6 +24,7 @@ const VAULT = {
 <tr><td><a href="Granite.html">quarry stone</a></td><td>inland</td></tr>
 </table>
 <p>The keepers walk it at dusk.</p>`),
+  'lore/Coast/Boxed.html': note('Boxed', `<div>The box holds nine lamps.</div>\n${FILLER}`),
   'lore/Coast/Granite.html': note('Granite', '<p>Grey stone.</p>'),
   'lore/Coast/Long note.html': LONG,
   'lore/Coast/Long wall.html': note('Long wall', `<p>The first words stand at the {${BY}~~top~>head~~} of it.</p>\n${FILLER}\n<p>And the last.</p>`),
@@ -134,6 +135,25 @@ const comment = async (page, words, body) => {
   await page.keyboard.type(body);
   await page.keyboard.press('Control+Enter');
 };
+
+test('a click on commented words in a box shows their card, brought from out of sight', async () => {
+  await besideNote(async ({ page }) => {
+    const card = page.locator(`${MARKS}.active`);
+    await comment(page, 'nine lamps', 'Which?');
+    await expect.poll(() => marked(page, 'hoard-pane-comment')).toEqual(['nine lamps']);
+    // the cards are at the foot of the page
+    await page.locator('.hoard-note-editor .hne-block').scrollIntoViewIfNeeded();
+    await clickOn(page, 'Filler line 2,');
+    await expect(card).toHaveCount(0);
+    await clickOn(page, 'nine lamps');
+    // it stays, whatever the scroll that makes room for it sets off
+    await page.waitForTimeout(400);
+    await expect(card).toHaveCount(1);
+    await expect(card).toBeInViewport();
+    await clickOn(page, 'Filler line 2,');
+    await expect(card).toHaveCount(0);
+  }, 'Boxed');
+});
 
 test('a comment and a suggestion show on their words as those move, and are the same in the file', async () => {
   await besideNote(async ({ page, library }) => {
