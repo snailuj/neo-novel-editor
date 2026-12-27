@@ -127,6 +127,29 @@ test('first run leads to a new book, and what is typed there is on the server an
   expect(errors).toEqual([]);
 });
 
+test('with a keyboard, Ctrl+P lists what the page can do with no menu, runs it where the caret was, and says why the rest can\'t', async () => {
+  const { page, errors } = await phone();
+  await shelf(page);
+  const palette = page.getByRole('dialog', { name: 'Run a command' });
+  const row = (words) => palette.getByRole('option', { name: words });
+  await page.keyboard.press('Control+p');
+  await expect(row('Bold')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.type('bold');
+  await expect(palette.getByText('Open a book first.')).toBeVisible();
+  await shot(page, 'palette');
+  await palette.getByRole('button', { name: 'Close' }).tap();
+  await expect(palette).toHaveCount(0);
+  await newBook(page);
+  await body(page).tap();
+  await page.keyboard.type('The gulls came back');
+  await page.keyboard.press('Control+Shift+ArrowLeft');
+  await page.keyboard.press('Control+p');
+  await page.keyboard.type('bold');
+  await row('Bold').tap();
+  await expect(body(page).locator('b, strong')).toHaveText('back');
+  expect(errors).toEqual([]);
+});
+
 test('a second page editing the same chapter keeps both pages\' words', async () => {
   const first = await phone();
   const id = await newBook(first.page);
