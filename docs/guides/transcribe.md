@@ -10,7 +10,7 @@ The install commands and downloads in this list have not been run.
 
 - Node 22.18 or newer. Scribe needs no `npm install`.
 - ffmpeg, which includes ffprobe. On Windows, `winget install ffmpeg`.
-- whisper.cpp's `whisper-cli`. Its [releases page](https://github.com/ggml-org/whisper.cpp/releases) has Windows builds.
+- whisper.cpp's `whisper-cli`. Its [releases page](https://github.com/ggml-org/whisper.cpp/releases) has Windows builds. With a hint file, scribe needs a build that knows `--carry-initial-prompt`.
 - A model file, such as `ggml-small.en.bin`, from the links in whisper.cpp's [models page](https://github.com/ggml-org/whisper.cpp/tree/master/models).
 
 ## Start it
