@@ -2,7 +2,7 @@
 // the plan's tables "Leaving a draft" and "Undo for each change", and its last two events.
 import { afterEach, describe, expect, it } from './kit.ts';
 import { readDraft } from '../../../src/note-editor/draft.ts';
-import { atCaret, GUILD, IN_LINK, KEEPER, keys, MASTER, NAME, NONE, offered, PLACES, stateOf, WORDS, writeAt, written, type Written } from './link-draft.ts';
+import { atCaret, GUILD, IN_LINK, KEEPER, keys, MASTER, NAME, NONE, offered, PLACES, stateOf, WORDS, write, writeAt, written, type Written } from './link-draft.ts';
 import { cellWithCaret, pressOn, select } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); });
@@ -102,6 +102,7 @@ describe("one undo for each change", () => {
   const UNDONE: [name: string, before: string, pressed: string, change: string, back: string][] = [
     ["opening", "See ^.", "", "[", "See ^."],
     ["opening round selected words", "See ^the <em>one</em>^.", "", "[", "See ^the <em>one</em>^."],
+    ["opening round words that end in a link", "See ^<strong>old [[Tar|qu^ay]]</strong>.", "", "[", "See ^<strong>old [[Tar|qu^ay]]</strong>."],
     ["opening a finished link again", 'See <a  href="Keeper.html">the ^one</a>.', "", "<Mod-k>", 'See <a  href="Keeper.html">the ^one</a>.'],
     ["typing after opening", "a ^.", "", "[Kee", "a ^."],
     ["taking a note", "See ^.", "[kee", "|", "See [kee^."],
@@ -121,12 +122,16 @@ describe("one undo for each change", () => {
         keys(editor, pressed);
         const state = stateOf(editor);
         keys(editor, change);
+        const drafting = () => [NAME, WORDS].includes(stateOf(editor));
+        const changed = [editor.getDoc(), drafting()];
         keys(editor, "<Mod-z>");
         expect(written(editor, place)).toBe(back);
         expect(stateOf(editor)).toBe(state);
         for (let i = 0; i < 8; i++) keys(editor, "<Mod-z>");
         expect(editor.getDoc()).toBe(start);
         expect(stateOf(editor)).toBe(before.includes("<a") ? IN_LINK : NONE);
+        for (let i = 0; i < 8; i++) keys(editor, "<Mod-y>");
+        expect([editor.getDoc(), drafting()]).toEqual(changed);
       });
     }
   }
@@ -153,6 +158,25 @@ describe("one undo for each change", () => {
     keys(editor, "<Mod-k><Escape><Mod-z><Mod-z>");
     expect(written(editor)).toBe(`See ${KEEPER}^.`);
   });
+
+  for (const [where, before, after] of PLACES) {
+    it(`redo brings back a draft made after one in another place, ${where}`, () => {
+      const { editor } = write(`<p>one</p>\n${before}See <strong>old [[Tar|quay]]</strong>.${after}`);
+      const doc = () => editor.getDoc();
+      keys(editor, "[2k");
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      // where the note's own selection starts no caret can rest, so a cell moves it once the draft is back
+      select(editor, doc().indexOf("strong>old"), doc().indexOf("ay]]"));
+      keys(editor, "[");
+      const opened = doc();
+      expect(stateOf(editor)).toBe(NAME);
+      for (let i = 0; i < 4; i++) keys(editor, "<Mod-z>");
+      expect(doc()).not.toContain("[2k");
+      for (let i = 0; i < 4; i++) keys(editor, "<Mod-y>");
+      expect(doc()).toBe(opened);
+      expect(stateOf(editor)).toBe(NAME);
+    });
+  }
 
   it("redo makes the link again", () => {
     const { editor } = writeAt("See ^.");

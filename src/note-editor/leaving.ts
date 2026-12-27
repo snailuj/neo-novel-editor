@@ -3,7 +3,7 @@
 // too: it is there when the cell's small editor has gone.
 
 import type { Extension, TransactionSpec } from '@codemirror/state';
-import { EditorView, ViewPlugin, type PluginValue } from '@codemirror/view';
+import { EditorView, ViewPlugin, type PluginValue, type ViewUpdate } from '@codemirror/view';
 import { editorAtCaret, placeOf } from './cell-state.ts';
 import { leave, take } from './draft-edits.ts';
 import { readDraft, type Reading } from './draft.ts';
@@ -26,12 +26,19 @@ export function leaveDraft(note: EditorView): void {
 class Leaving implements PluginValue {
   /** The button is down on the note. A draft that got shorter then would move the text from under it. */
   private pressing = false;
+  /** Undo or redo has changed the note, and what it brought back is still to be looked at. */
+  private undone = false;
 
   private readonly view: EditorView;
 
   constructor(view: EditorView) {
     this.view = view;
     for (const [type, answer] of this.events) view.dom.ownerDocument.addEventListener(type, answer, true);
+  }
+
+  /** Before the caret's cell answers an undo, which can move the caret once more. */
+  update({ transactions }: ViewUpdate): void {
+    this.undone ||= transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
   }
 
   destroy(): void {
@@ -63,8 +70,9 @@ class Leaving implements PluginValue {
   }
 
   /** The caret has moved, or what is around it. A draft that undo has brought back is returned to, not left again. */
-  check(undone = false): void {
-    const { view } = this;
+  check(): void {
+    const { view, undone } = this;
+    this.undone = false;
     const r = readDraft(view.state);
     if (!r || this.pressing || editorAtCaret(view).compositionStarted) return;
     const strayed = r.part === "words" && !r.draft.chosen?.taken;
@@ -79,7 +87,7 @@ const leaver = ViewPlugin.fromClass(Leaving);
 
 export const leaving: Extension = [
   leaver,
-  EditorView.updateListener.of(({ view, docChanged, selectionSet, transactions }) => {
-    if (docChanged || selectionSet) view.plugin(leaver)?.check(transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo")));
+  EditorView.updateListener.of(({ view, docChanged, selectionSet }) => {
+    if (docChanged || selectionSet) view.plugin(leaver)?.check();
   }),
 ];
