@@ -232,6 +232,11 @@ test('a key NEO gives to a book\'s command and to a note\'s goes from the one it
     await expect.poll(() => noteText(page)).not.toBe(written);
     await page.keyboard.press('Control+z');
     await expect.poll(() => noteText(page)).toBe(written);
+    // nor does the book's own act on a note
+    await give(page, { 'key/bold': 'Alt+B' });
+    await page.keyboard.press('Alt+b');
+    await expect(said(page)).toHaveText('Bold: Open a book first.');
+    expect(await noteText(page)).toBe(written);
     await give(page, { 'note/bold': 'Alt+B' });
     await page.keyboard.press('Control+b');
     expect(await noteText(page)).toBe(written);
