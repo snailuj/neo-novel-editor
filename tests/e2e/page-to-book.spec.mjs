@@ -279,6 +279,34 @@ test('while the window is up no command of the menu is taken, its own among them
   });
 });
 
+test("another window of NEO's keeps this one from coming up under it, and the sync mark's box closes for it", async () => {
+  const vault = await launchVault({ notes: NOTES });
+  const { app, page } = vault;
+  try {
+    await seedBook(page, '<p>A line of the book.</p>');
+    await page.evaluate((id) => window.hoard.wiki.pane.open(id), ROAD);
+    await columnSettled(page);
+    const windows = page.locator('.modal-backdrop:visible');
+    await page.evaluate(() => { showAbout(); });
+    await expect(windows).toHaveCount(1);
+    await command(app);
+    await page.waitForTimeout(400);
+    await expect(taken(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(windows).toHaveCount(0);
+
+    await page.locator('#sync-mark').click();
+    await expect(page.locator('#sync-pop')).toBeVisible();
+    await command(app);
+    await expect(dialog(page).getByLabel('Book title')).toBeFocused();
+    await expect(page.locator('#sync-pop')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(taken(page)).toHaveCount(0);
+  } finally {
+    await vault.close();
+  }
+});
+
 test('a heading level chosen draws its own list with its own ticks, and chosen again changes nothing', async () => {
   await onRoad(async ({ page }) => {
     await openWindow(page, { level: '3' });

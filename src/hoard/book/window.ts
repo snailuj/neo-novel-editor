@@ -436,6 +436,8 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
   o.pane.addAction((page) => (own(page.id) && isHtmlNote(page.html)
     ? { label: t('Turn into book…'), value: 'book', run: (id, from) => { start(id, from).catch((err: unknown) => { log(why(err)); }); } } : null));
   neo.addCommand('turn-into-book', async () => {
+    // one window at a time, as NEO's own are
+    if (document.querySelector('.modal-backdrop:not([hidden])')) return;
     const id = o.pane.seen() ? o.pane.currentPage() : null;
     if (own(id)) return start(id, document.activeElement as HTMLElement | null);
     const first = t('Open a page from your writing folder first.');
