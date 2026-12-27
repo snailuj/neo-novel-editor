@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   caretAt, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, paneSettled, readMarks, selectIn, VELL,
 } from '../support/pane-page.mjs';
+import { mergeHtml } from '../../server/merge/html.ts';
+import { addSuggestions } from '../../server/merge/marks.ts';
 
 // The wiki pane edits and marks a stored page (wiki/Vell.html) beside another book. Rules:
 // a change is made on a copy of the page and only its paragraph's bytes change; on the
@@ -94,6 +96,111 @@ test('a refused change leaves the page as it was', async () => {
     expect(pageFile(library)).toBe(bad);
     expect(pageAuthors(library)).not.toContain('Librarian');
     await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces west.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+// Rule: a clash of whole paragraphs is accepted into the page's file with its formatting,
+// every other byte kept; a page that no longer reads as the card shows is left alone, and
+// the card's paragraphs can be added at its end; a card answered can be opened again.
+test('a clash on a page is accepted whole, opened again, and added where the page has changed', async () => {
+  const page0 = (first, second) => `<p data-block="b1">${first}</p><p data-block="b2">${second}</p><p data-block="b3">Tom&#39;s  boat.</p>\n`;
+  const server = page0('The harbour of Vell faces east.', 'Its keeper rows at noon.');
+  const merged = mergeHtml(
+    Buffer.from(page0('The harbour of Vell faces west.', 'Its keeper rows at dawn.')),
+    Buffer.from(server),
+    Buffer.from(page0('The harbour of <i>Vell</i> faces south.', 'Its keeper rows at dusk &amp; dawn.')),
+  );
+  const made = addSuggestions(null, merged, { path: VELL, id: 'save-1', device: 'laptop', head: null, at: '2026-12-23T09:00:00.000Z' });
+  const { fixture, page, library } = await pageBeside(merged.bytes.toString(), { extra: { '.neo/marks/wiki/Vell.html.json': made.bytes.toString() } });
+  try {
+    const marks = readMarks(library);
+    expect(marks).toHaveLength(2);
+    expect(pageFile(library)).toBe(server);
+    const card = (i) => page.locator(`.hoard-pane-marks .hoard-mark[data-mark="${marks[i].id}"]`);
+    const press = (i, name) => card(i).getByRole('button', { name, exact: true }).click({ force: true });
+    const stateOf = (i) => readMarks(library).find((m) => m.id === marks[i].id).state;
+
+    await press(0, 'Accept');
+    const first = server.replace('The harbour of Vell faces east.', 'The harbour of <i>Vell</i> faces south.');
+    await expect.poll(() => stateOf(0)).toBe('accepted');
+    expect(pageFile(library)).toBe(first);
+    await expect(page.locator(LINES).nth(0)).toHaveText('The harbour of Vell faces south.');
+    await expect(card(0).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+
+    // open again: the page has the card's words, so there is only the card to close
+    await press(0, 'Open again');
+    await expect.poll(() => stateOf(0)).toBe('open');
+    await expect(card(0)).toContainText('The page reads like this already.');
+    await press(0, 'Close card');
+    await expect.poll(() => stateOf(0)).toBe('accepted');
+    expect(pageFile(library)).toBe(first);
+
+    // the writer rewrites the second paragraph, so the other card replaces nothing
+    await caretAt(page, 'Its keeper rows at noon.');
+    await page.keyboard.type(' Or later.');
+    await expect.poll(() => pageFile(library), { timeout: 10_000 }).toContain('at noon. Or later.');
+    const typed = pageFile(library);
+    await expect(card(1)).toContainText('has changed or is no longer there');
+    await expect(card(1).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+    await press(1, 'Add as new paragraph');
+    await expect.poll(() => stateOf(1)).toBe('accepted');
+    const after = pageFile(library);
+    expect(after.startsWith(typed.trimEnd())).toBe(true);
+    await expect(page.locator(LINES)).toHaveText(['The harbour of Vell faces south.', 'Its keeper rows at noon. Or later.', "Tom's  boat.", 'Its keeper rows at dusk & dawn.']);
+    const ids = [...after.matchAll(/data-block="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size, 'no block id twice').toBe(ids.length);
+  } finally {
+    await fixture.close();
+  }
+});
+
+// Rule: a clash in an ordinary HTML note is answered from its cards as on a page of NEO's own,
+// each change is made to the words shown and to no other byte, and the file stays a note.
+test('a clash in an ordinary note is accepted, closed and added from its cards', async () => {
+  const id = 'lore/Harbour.html';
+  const note = (wall, rope, bell) => `<!doctype html>\n<meta charset="utf-8">\n<title>Harbour</title>\n<body>\n<h1>Harbour</h1>\n\n<p>${wall}</p>\n\n<ul>\n<li>${rope}</li>\n<li>Nets &amp; cork</li>\n</ul>\n\n<p>${bell}</p>\n</body>\n`;
+  const server = note('The wall is stone.<br>It leans.', 'Wet rope', 'The bell rings at noon.');
+  const merged = mergeHtml(
+    Buffer.from(note('The wall is timber.', 'Rope', 'The bell rings.')),
+    Buffer.from(server),
+    Buffer.from(note('The wall is <em>brick</em>.<br>It is old.', 'Dry rope', 'The bell rings at dusk.')),
+  );
+  const made = addSuggestions(null, merged, { path: id, id: 'save-1', device: 'laptop', head: null, at: '2026-12-23T09:00:00.000Z' });
+  const { fixture, page, library } = await pageBeside(TEXT, { extra: { [id]: merged.bytes.toString(), [`.neo/marks/${id}.json`]: made.bytes.toString() } });
+  try {
+    await page.evaluate((x) => window.hoard.wiki.pane.open(x), id);
+    const marks = readMarks(library, id);
+    expect(marks).toHaveLength(3);
+    const card = (i) => page.locator(`.hoard-pane-marks .hoard-mark[data-mark="${marks[i].id}"]`);
+    const press = (i, name) => card(i).getByRole('button', { name, exact: true }).click({ force: true });
+    const stateOf = (i) => readMarks(library, id).find((m) => m.id === marks[i].id).state;
+    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeVisible();
+
+    await press(0, 'Accept');
+    await expect.poll(() => stateOf(0)).toBe('accepted');
+    await press(1, 'Accept');
+    await expect.poll(() => stateOf(1)).toBe('accepted');
+    const both = note('The wall is <em>brick</em>.<br>It is old.', 'Dry rope', 'The bell rings at noon.');
+    expect(pageFile(library, id)).toBe(both);
+    await expect(page.locator(LINES)).toHaveText(['Harbour', 'The wall is brick.It is old.', 'Dry rope', 'Nets & cork', 'The bell rings at noon.']);
+
+    // opened again, a card over words that are there is only closed
+    await press(1, 'Open again');
+    await expect(card(1)).toContainText('The page reads like this already.');
+    await press(1, 'Close card');
+    await expect.poll(() => stateOf(1)).toBe('accepted');
+    expect(pageFile(library, id)).toBe(both);
+
+    // the words the last card would replace change in the file, so its own go in at the end
+    const later = both.replace('at noon', 'at one');
+    await writeFile(path.join(library, 'lore', 'Harbour.html'), later);
+    await page.evaluate(() => window.hoard.wiki.pane.reload());
+    await expect(card(2)).toContainText('has changed or is no longer there');
+    await press(2, 'Add as new paragraph');
+    await expect.poll(() => stateOf(2)).toBe('accepted');
+    expect(pageFile(library, id)).toBe(later.replace('</body>', '<p>The bell rings at dusk.</p>\n</body>'));
   } finally {
     await fixture.close();
   }

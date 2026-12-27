@@ -8,7 +8,8 @@ import { harness } from './support.ts';
 
 function synced() {
   const h = harness();
-  const sync = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0 });
+  // the tests send by hand: one that starts by itself could still be under way when a test puts another server in
+  const sync = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, nudgeDelayMs: 60_000 });
   const store = createSyncedStore(h.store, sync);
   const journalLines = () => fs.readFileSync(path.join(h.dir, '.neo-sync', 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).length;
   return { h, sync, store, journalLines };
@@ -293,7 +294,7 @@ for (const ending of ['accepted', 'clash'] as const) {
     assert.ok(await real.get(copy), 'the server keeps the copy while the chapter waits');
     await sync.stop();
 
-    const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, remote: putsOff });
+    const again = createSync({ root: h.dir, log: () => {}, saveDelayMs: 0, nudgeDelayMs: 60_000, remote: putsOff });
     await again.tick();
     assert.ok(await real.get(copy), 'and after a restart');
     let theirs: string | null = null;

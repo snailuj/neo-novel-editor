@@ -6,10 +6,10 @@ import type { Log } from '../types.ts';
 import { blobId } from './blob.ts';
 import { openJournal, type Journal, type OpenSave } from './journal.ts';
 import { chaptersOf, isList, isMerged, listedIn, mergeList, mergeStale, withChapters } from './lists.ts';
-import { besideNote, isNote, secondName, titleKey } from './notes.ts';
+import { besideNote, isNote, noteBeside, secondName, titleKey } from './notes.ts';
 import { holdsMore } from './words.ts';
-import { foldKey, isSynced, localPath, wirePath } from './paths.ts';
-import { SyncOffline, type Change, type PutResult, type Refused, type Remote, type ServerSync } from './remote.ts';
+import { foldKey, inListsCase, isSynced, localPath, readFolders, wirePath } from './paths.ts';
+import { SyncOffline, type Change, type ChangesPage, type PutResult, type Refused, type Remote, type ServerSync } from './remote.ts';
 
 // Keeps the local copy and the server in step (brief: Cache-And-Journal).
 //
@@ -21,6 +21,9 @@ import { SyncOffline, type Change, type PutResult, type Refused, type Remote, ty
 // - A clash (412) keeps the server copy and files the local bytes under .neo-sync/clashes/.
 //   Book lists, Darlings and comments are merged instead (lists.ts), and a new note whose name
 //   another device took meanwhile is kept beside that one under a name of its own (`besideIt`).
+// - A server may serve only the folders it lists. The list is asked for before anything is sent
+//   (`learn`), and gives a name at the top its spelling on a disk that ignores case (`asListed`). A path outside it waits as if this device were offline for it: its file, its index
+//   entry and its journal entries stay as they are until its name is on the list again.
 //
 // The index is saved a moment after it changes rather than on every write: the journal is what
 // must survive a crash, and a stale index heals itself, because the scan journals bytes it does
@@ -51,7 +54,12 @@ interface SyncState { format: 1; epoch: string | null; seq: number; files: Recor
   unlisted?: Record<string, number>;
   /** Chapters a list here names that have no file here, and since which pull; NO_FILE for one with none to wait for. */
   missing?: Record<string, number>;
+  /** What the server last said it serves (paths.ts); none: everything. */
+  folders?: string[];
 }
+
+/** In place of the epoch the index was read at, once the server's list is another. */
+const OTHER_LIST = 'of another list';
 
 /** A push or a pull stops asking after this many failed requests in a row: they are not about one file. */
 export const STOP_AFTER = 3;
@@ -167,6 +175,10 @@ export interface Sync {
    * (another device's words are in it), gives the server the bytes the op left here, so it can merge what was written on them.
    */
   lend(r: Remote, touched: Touched, version: string): Promise<void>;
+  /** Whether `p` waits because the server does not list it. */
+  offList(p: string): boolean;
+  /** Asks the server for its list now. */
+  askList(r: Remote): Promise<void>;
   /** Told, inside the lock, when a note's files are taken over to another name here, before the old ones go. None are listed when only the name the file goes by changes. */
   setOnMoved(fn: ((moved: Moved, from: string, to: string) => void) | null): void;
   /** The server's spelling of `p`, where the disk here takes another one for the same file; `p` itself when it has none. */
@@ -205,6 +217,7 @@ export interface Sync {
    * What it answers is told once what became of the file. It hears nothing while that is open.
    */
   setBeforePut(fn: ((r: Remote, path: string) => Promise<((sent: Sent) => void) | void>) | null): void;
+  /** The paths with something to send; not one the server does not list, which waits for its name. */
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
@@ -219,6 +232,13 @@ export interface Sync {
   /** Keeps the local bytes of `p`, or `text`, aside with a clash record, before a write that replaces part of them. Without `text`, call it inside `write`. */
   keepAside(p: string, why: string, text?: string): void;
 }
+
+/** The stamp of a file just written; an empty one, which has the next scan read it, when the disk will not show it now. */
+function stampAt(file: string): string {
+  try { return stampOf(fs.statSync(file, { bigint: true })); } catch { return ''; }
+}
+/** Whether the disk says there is no such file, or can have none of that name. Any other failure is of the moment: Windows refuses to show a file while another program has it. */
+const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EINVAL'].includes((err as NodeJS.ErrnoException).code ?? '');
 
 export interface SyncOptions {
   /** The clock; tests move it. */
@@ -362,20 +382,27 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
   /** The folders the server has files in, by how a disk that ignores case tells them apart. */
   function serverFolders(): Map<string, string> {
-    return ignoresCase ? foldersOf(Object.keys(files).filter((q) => files[q].version !== null)) : new Map();
+    return ignoresCase ? foldersOf(Object.keys(files).filter((q) => files[q].version !== null && travels(q))) : new Map();
   }
   function foldersOf(paths: string[]): Map<string, string> {
     const out = new Map<string, string>();
     for (const q of paths) for (let i = q.indexOf('/'); i > 0; i = q.indexOf('/', i + 1)) out.set(foldKey(q.slice(0, i)), q.slice(0, i));
     return out;
   }
-  /** `p` in the server's spelling of its folder, or of as much of it as the server has. */
-  function inServersFolder(p: string, folders = serverFolders()): string {
+  /** The path in the server's spelling of its folder, or of as much of it as the server has or lists. */
+  function inServersFolder(here: string, folders = serverFolders()): string {
+    const p = asListed(here);
     for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) {
       const dir = folders.get(foldKey(p.slice(0, i)));
       if (dir !== undefined) return dir + p.slice(i);
     }
     return p;
+  }
+  /** `p` in the folder the server refused it for (`case_clash`), where the disk here takes the two folders for one; `p` itself when the server does not list that one. */
+  function inRefusersFolder(p: string, out: Refused): string {
+    if (!ignoresCase || out.code !== 'case_clash' || out.path === undefined) return p;
+    const there = inServersFolder(p, foldersOf([out.path]));
+    return travels(there) ? there : p;
   }
   /** Takes the file of `p` away here, unless it is known by another name too: then only this name goes. */
   function removeHere(p: string): void {
@@ -405,6 +432,67 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return run;
   }
 
+  // --- what travels: all of the library, or the part of it the server lists
+  const travels = (p: string) => isSynced(p, state.folders);
+  /** `p` with its name at the top spelled as in the server's list, where the disk here takes the two for one. */
+  const asListed = (p: string) => (ignoresCase && state.folders ? inListsCase(p, state.folders) : p);
+  /** The journal's latest entries that can go out now. The delete of a file moved to a name off the list waits with that name. */
+  const sendable = () => [...journal.pending()].filter(([p, e]) => travels(p) && (e.after === undefined || !journal.latest(e.after) || travels(e.after)));
+  /** The epoch the list is from. */
+  let listedAt: string | null = null;
+  /** How many times the list has changed. */
+  let lists = 0;
+  let unreadable = '';
+  /** The names at the top logged as outside the list, with words here that the server does not have. */
+  const told = new Set<string>();
+
+  /** Asks the server what it serves. A list that cannot be read is no reason to send everything: the sync waits, and it is logged once. */
+  async function learn(r: Remote): Promise<void> {
+    const said = await r.state();
+    let folders: string[] | undefined;
+    try { folders = readFolders(said.folders); } catch (err) {
+      const why = (err as Error).message;
+      if (why !== unreadable) log('sync folders', `${why}: nothing is sent or fetched until the server says it another way`);
+      unreadable = why;
+      throw new SyncOffline(why, { whole: true, cause: err });
+    }
+    unreadable = '';
+    await lock(() => {
+      listedAt = said.epoch;
+      if (JSON.stringify(folders) !== JSON.stringify(state.folders)) relist(folders);
+    });
+  }
+
+  /**
+   * Takes another list. What comes off it is left as it is. What was deleted here while its name
+   * was off the list was deleted on this device only, so it is forgotten and comes from the server again.
+   */
+  function relist(folders: string[] | undefined): void {
+    const before = state.folders;
+    state.folders = folders;
+    lists += 1;
+    const cameBack = (p: string) => travels(p) && !isSynced(p, before);
+    // The next pull reads everything, and so fetches these too, also from a server that is back at the
+    // epoch of its old list. Not null: that is a device that never read the library (`besideIt`).
+    if (state.epoch !== null) state.epoch = OTHER_LIST;
+    // a retry could take a file the server's new index has lost for one deleted there
+    state.retry = state.retry?.filter((p) => travels(p) && !cameBack(p));
+    for (const p of Object.keys(files)) if (cameBack(p) && files[p].hash !== null && !fs.existsSync(localPath(root, p))) delete files[p];
+    saveNow();
+    told.clear();
+    // what was found under a spelling the list has another of goes by that one from here on, before anything is sent
+    if (ignoresCase) scanNow(['']);
+    trace('sync folders', `the server serves ${folders ? folders.join(', ') : 'everything'}; ${Object.keys(files).filter((p) => !travels(p)).length} files known here do not travel, ${journal.pending().size - sendable().length} with edits that wait for their name`);
+  }
+
+  /** A page of changes, made under the list this device goes by: a server that started again since may have another. */
+  async function changesPage(r: Remote, since: number): Promise<ChangesPage> {
+    let page = await r.changes(since);
+    if (page.epoch !== listedAt) { await learn(r); page = await r.changes(since); }
+    if (page.epoch !== listedAt) throw new SyncOffline('the server keeps starting again');
+    return page;
+  }
+
   // --- saving the index
   let saveTimer: NodeJS.Timeout | null = null;
   function saveNow(): void {
@@ -419,23 +507,28 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   }
 
   // --- scanning: journal every file whose bytes the index does not know
-  /** Journals `p` if its bytes changed; false when the file is there but could not be read. `after` goes on a delete's entry. */
+  /** Journals the delete of a file that a read did not find; false when it is there, or may be. */
+  const wentAway = (p: string, err: unknown): boolean => isGone(err) && checkOne(p);
+
+  function noteDelete(p: string, known: FileState | undefined, after?: string): void {
+    if (!known || known.hash === null) return;
+    // after a crash that lost the index, the delete may be in the journal already, with what it waits for
+    if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after);
+    known.hash = null;
+    known.stamp = '';
+    trace('sync journal', `delete ${p}`);
+    dirty();
+  }
+
+  /** Journals `p`, which travels, if its bytes changed; false when the file is there but could not be read. `after` goes on a delete's entry. */
   function checkOne(p: string, after?: string): boolean {
     const file = localPath(root, p);
     let st: fs.BigIntStats | undefined;
-    try { st = fs.statSync(file, { bigint: true }); } catch { /* gone */ }
-    const known = files[p];
-    if (!st || !st.isFile()) {
-      if (known && known.hash !== null) {
-        // after a crash that lost the index, the delete may be in the journal already, with what it waits for
-        if (journal.latest(p)?.op !== 'delete') journal.append('delete', p, known.version, after);
-        known.hash = null;
-        known.stamp = '';
-        trace('sync journal', `delete ${p}`);
-        dirty();
-      }
-      return true;
+    try { st = fs.statSync(file, { bigint: true }); } catch (err) {
+      if (!isGone(err)) { trace('sync scan', `could not look at ${p}, looking again on the next scan: ${(err as Error).message}`); return false; }
     }
+    const known = files[p];
+    if (!st || !st.isFile()) { noteDelete(p, known, after); return true; }
     const stamp = stampOf(st);
     if (known && known.hash !== null && known.stamp === stamp && !stamp.endsWith(FRESH)) return true;
     let bytes: Buffer;
@@ -471,15 +564,35 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     dirty();
   }
 
-  function walk(abs: string, out: string[]): void {
+  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not, but for those at a name already logged. */
+  function walk(abs: string, out: string[], left: string[]): void {
     let ents: fs.Dirent[];
     try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
     for (const e of ents) {
       const child = path.join(abs, e.name);
       const p = wirePath(root, child);
-      if (!isSynced(p)) continue;
-      if (e.isDirectory()) walk(child, out);
-      else if (e.isFile()) out.push(p);
+      if (!isSynced(p) || !(e.isDirectory() || e.isFile())) continue;
+      // a folder travels when what is in it does
+      const goes = travels(asListed(e.isDirectory() ? `${p}/_` : p));
+      if (!goes && told.has(topOf(p))) continue;
+      if (e.isDirectory()) walk(child, out, left);
+      else (goes ? out : left).push(p);
+    }
+  }
+  const topOf = (p: string) => (noteBeside(p) ?? p).split('/')[0];
+  /** Whether a file outside the list holds something the server does not. */
+  function onlyHere(p: string): boolean {
+    const known = files[p];
+    return !known?.version || journal.latest(p) !== undefined || !holds(p, known.version);
+  }
+  /** Says once of each name at the top outside the list that there are words in it which stay on this device. */
+  function sayWhatStays(left: string[]): void {
+    const count = new Map<string, number>();
+    for (const p of left) if (onlyHere(p)) count.set(topOf(p), (count.get(topOf(p)) ?? 0) + 1);
+    for (const [top, n] of count) {
+      told.add(top);
+      const like = state.folders!.find((f) => foldKey(f.replace(/\/$/, '')) === foldKey(top));
+      log('sync folders', `${top} is not in the server's list${like ? `, which has ${like} in other capitals` : ''}: ${n} file${n === 1 ? '' : 's'} there with words the server does not have stay${n === 1 ? 's' : ''} on this device`);
     }
   }
 
@@ -489,7 +602,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const known = spellings();
     let folders: Map<string, string> | undefined;
     return found.map((p) => {
-      if (files[p]?.version != null) return p;
+      if (files[p]?.version != null && travels(p)) return p;
       const other = otherName(p, known);
       if (other !== undefined && (!files[p] || files[other].version !== null)) {
         if (files[p] && !held.has(p)) dropName(p, other); // known by both, and this one the server never had
@@ -528,25 +641,29 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   function scanNow(scopes: string[], after?: string): void {
     for (const scope of scopes) {
-      const found: string[] = [];
-      if (scope === '') walk(root, found);
-      else {
-        const abs = localPath(root, scope);
-        let st: fs.Stats | undefined;
-        try { st = fs.statSync(abs); } catch { /* gone */ }
-        if (st?.isDirectory()) walk(abs, found); else if (st?.isFile()) found.push(scope);
-      }
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
-      const seen = new Set(named(found));
-      for (const p of seen) checkOne(p);
-      for (const p of Object.keys(files)) {
-        if (!inScope(p) || seen.has(p) || files[p].hash === null) continue;
-        const to = after ?? (fs.existsSync(localPath(root, p)) ? undefined : movedTo(p));
-        const isNew = files[p].version === null;
-        checkOne(p, to);
-        if (isNew && to !== undefined) follow(p, to);
-      }
+      const seen = new Set(named(filesIn(scope)));
+      for (const p of seen) if (travels(p)) checkOne(p);
+      for (const p of Object.keys(files)) if (travels(p) && inScope(p) && !seen.has(p) && files[p].hash !== null) notSeen(p, after);
     }
+  }
+  /** The files under `scope`, as the disk spells them. */
+  function filesIn(scope: string): string[] {
+    const found: string[] = [];
+    const left: string[] = [];
+    if (scope === '') { walk(root, found, left); sayWhatStays(left); return found; }
+    const abs = localPath(root, scope);
+    let st: fs.Stats | undefined;
+    try { st = fs.statSync(abs); } catch { /* gone */ }
+    if (st?.isDirectory()) walk(abs, found, left); else if (st?.isFile()) found.push(scope);
+    return found;
+  }
+  /** A known file a scan did not come across: deleted or moved, or still there under another spelling. */
+  function notSeen(p: string, after?: string): void {
+    const to = after ?? (fs.existsSync(localPath(root, p)) ? undefined : movedTo(p));
+    const isNew = files[p].version === null;
+    checkOne(p, to);
+    if (isNew && to !== undefined) follow(p, to);
   }
 
   // --- applying the server's side to the local copy
@@ -615,7 +732,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function unsentBytes(): Map<string, Ahead & { bytes: Buffer }> {
     const out = new Map<string, Ahead & { bytes: Buffer }>();
     let size = 0;
-    for (const [p, e] of journal.pending()) {
+    for (const [p, e] of sendable()) {
       if (e.op !== 'put' || e.id <= (held.get(p) ?? 0)) continue;
       let bytes: Buffer;
       try { bytes = fs.readFileSync(localPath(root, p)); } catch { continue; }
@@ -681,7 +798,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     // the line first: a crash between the file and the index still leaves the version behind
     journal.seen(p, got.version, 'pull', got.seq);
     writeFileDurable(file, Buffer.from(got.bytes), platform);
-    files[p] = { version: got.version, hash: got.version, stamp: stampOf(fs.statSync(file, { bigint: true })), seq: got.seq };
+    files[p] = { version: got.version, hash: got.version, stamp: stampAt(file), seq: got.seq };
     trace('sync pull', `wrote ${p}`);
     dirty();
   }
@@ -701,8 +818,9 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   /** Copies the local bytes aside, under .neo-sync/clashes/<time>/<path>; the kept path, if there were bytes. */
   function keepLocal(p: string, at: string): string | undefined {
-    const file = localPath(root, p);
-    return fs.existsSync(file) ? keepBytes(p, at, fs.readFileSync(file)) : undefined;
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) { if (isGone(err)) return undefined; throw err; } // one that may be there is not written over
+    return keepBytes(p, at, bytes);
   }
   function keepBytes(p: string, at: string, bytes: Uint8Array): string {
     const place = (n: number) => path.join(dir, 'clashes', at.replace(/[:.]/g, '-') + (n ? `-${n}` : ''), ...p.split('/'));
@@ -756,7 +874,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     keepBase(p, got.version, got.bytes);
     journal.append('put', p, got.version);
     journal.seen(p, got.version, 'send', got.seq);
-    files[p] = { version: got.version, hash: blobId(merged.bytes), stamp: stampOf(fs.statSync(file, { bigint: true })), seq: got.seq };
+    files[p] = { version: got.version, hash: blobId(merged.bytes), stamp: stampAt(file), seq: got.seq };
     dirty();
     trace('sync push', `${p}: merged with the server's copy, and sending the result`);
     return true;
@@ -791,7 +909,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const list = at && listed(at.list);
     return !!list && list.removed.has(at.id) && !list.ids.has(at.id);
   }
-  const waiting = (p: string) => journal.latest(p) !== undefined || state.retry?.includes(p) === true;
+  const waiting = (p: string) => !travels(p) || journal.latest(p) !== undefined || state.retry?.includes(p) === true;
   /** Words written in chapter `p` outlived its delete, so the list goes without it wrongly. Saved at once: the entry that shows it closes. */
   function outlived(p: string, how: typeof OUTLIVED | typeof REWRITTEN = OUTLIVED): void {
     if (!listedIn(p) || state.unlisted?.[p] === OUTLIVED || state.unlisted?.[p] === how) return;
@@ -805,7 +923,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   function listChapters(): void {
     const before = state.unlisted ?? {};
     // a list another program changed since the scan counts as it is now, or it would end a mark too early
-    for (const list of new Set(Object.keys(before).map((p) => listedIn(p)!.list))) checkOne(list);
+    for (const list of new Set(Object.keys(before).filter(travels).map((p) => listedIn(p)!.list))) checkOne(list);
     const unlisted: Record<string, number> = {};
     const add = new Map<string, string[]>();
     for (const p of Object.keys(files)) {
@@ -906,7 +1024,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         continue;
       }
       const entry = journal.append('put', dest, null);
-      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampOf(fs.statSync(file, { bigint: true })), ...(got ? {} : { renamed: true }) };
+      files[dest] = { version: null, hash: blobId(fs.readFileSync(file)), stamp: stampAt(file), ...(got ? {} : { renamed: true }) };
       moved.set(from, { path: dest, was: latest.id, now: entry.id });
       const h = held.get(from);
       if (h !== undefined) { held.delete(from); held.set(dest, h === latest.id ? entry.id : h); }
@@ -991,7 +1109,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** A refusal the server will give every time; any other 4xx (a proxy's 401, a 429) is retried later. */
   function permanent(out: Refused): boolean {
     if (PERMANENT.has(out.code)) return true;
-    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true, status: out.status, code: out.code });
+    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true, status: out.status, code: out.code, notServed: out.code === 'not_served' });
   }
 
   function settle(): void {
@@ -1020,15 +1138,25 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     });
   }
 
+  /**
+   * A list waits for its chapters. What is kept beside a note waits while the note is new and not on
+   * the server: another may have its name there, and then both go on under a second one (`besideIt`).
+   */
+  function waitsForOther(p: string): boolean {
+    if (isList(p)) return !journal.openSave(p) && waitsForChapter(p);
+    const note = noteBeside(p);
+    return note !== null && files[note]?.version == null && journal.latest(note)?.op === 'put';
+  }
+
   function nextJobOnce(tried: Set<string>): Job | null | 'again' {
     // what failed last time goes last, so a few bad files at the front never keep the rest waiting
-    const pending = [...journal.pending()];
+    const pending = sendable();
     const late = pending.filter(([p]) => unsent.fails(p) > 0).sort(([p], [q]) => unsent.fails(p) - unsent.fails(q));
     for (const [p, entry] of late.length ? [...pending.filter(([p]) => unsent.fails(p) === 0), ...late] : pending) {
       if (tried.has(p) || held.has(p)) continue;
       const known = files[p];
       let gaveUp: OpenSave | undefined;
-      if (isList(p) && !journal.openSave(p) && waitsForChapter(p)) continue;
+      if (waitsForOther(p)) continue;
       // a save with no final answer goes first, as it was: newer typing, or a delete, waits for it
       const open = journal.openSave(p);
       if (open) {
@@ -1064,7 +1192,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
       let bytes: Buffer;
       try { bytes = fs.readFileSync(localPath(root, p)); } catch (err) {
-        if (!fs.existsSync(localPath(root, p))) { checkOne(p); return 'again'; } // gone since its scan: journal the delete and look again
+        if (wentAway(p, err)) return 'again'; // since its scan
         // there but not readable now (locked, a sharing violation): the next push tries again
         log('sync push', `could not read ${p}, trying it again later: ${(err as Error).message}`);
         unsent.miss(p);
@@ -1117,6 +1245,15 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   async function pushNow(r: Remote): Promise<void> {
     const tried = new Set<string>();
     const retried = new Set<string>();
+    let listAsked = false;
+    /** The server does not serve this file. Its list may have changed since the push began; if not, the file goes through a link there, and is no reason to ask for each one like it. */
+    const firstTurnedAway = async (p: string): Promise<boolean> => {
+      if (unsent.fails(p) > 0) return false;
+      const before = lists;
+      if (!listAsked) await learn(r);
+      listAsked = lists === before;
+      return true;
+    };
     for (let inARow = 0; inARow < STOP_AFTER;) {
       const job = await lock(() => nextJob(tried));
       if (!job) break;
@@ -1126,9 +1263,11 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         unsent.done(job.path);
         inARow = 0;
       } catch (err) {
-        if (!(await onlyThisFile(r, err))) throw err;
+        const turnedAway = err instanceof SyncOffline && err.notServed;
+        if (!turnedAway && !(await onlyThisFile(r, err))) throw err;
+        const first = turnedAway && await firstTurnedAway(job.path);
         unsent.add(job.path, err);
-        if (err instanceof SyncOffline) inARow += 1;
+        if (err instanceof SyncOffline && !first) inARow += 1;
         if (inARow === STOP_AFTER) trace('sync push', `${inARow} files in a row refused: the rest wait for the next push`);
       }
     }
@@ -1229,7 +1368,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     try { local = fs.readFileSync(localPath(root, p)); } catch { return; }
     for (const id of mergeList(baseOf(p), got.bytes, local, sent)?.doubted ?? []) {
       const chapter = chapterPath(p, id);
-      const theirs = isSynced(chapter) ? await r.get(chapter) : null;
+      const theirs = travels(chapter) ? await r.get(chapter) : null;
       if (theirs) await lock(() => keepServers(chapter, theirs, 'taken off the list here'));
     }
   }
@@ -1273,7 +1412,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
           }
           if (got || !stale) outcome?.('none');
           // its folder has another spelling there: on this disk the file is in that one as well
-          const there = ignoresCase && out.code === 'case_clash' && out.path !== undefined ? inServersFolder(p, foldersOf([out.path])) : p;
+          const there = inRefusersFolder(p, out);
           if (there !== p && files[p]?.version == null && !held.has(p)) { dropName(p, there); checkOne(there); return false; }
           // refused for its folder's name, another name of its own would be refused too
           const sameName = out.code === 'case_clash' && out.path !== undefined && path.posix.dirname(out.path) === path.posix.dirname(p);
@@ -1369,9 +1508,17 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     return true;
   }
 
+  /** Why `page` cannot go on from what this pull has read, so that everything is read again; null when it can. `epoch`: the one of the pages before it. */
+  function readAgain(page: ChangesPage, full: boolean, since: number, epoch: string | null): string | null {
+    if (!full && page.epoch !== state.epoch) return `the server's index changed (epoch ${state.epoch} to ${page.epoch})`;
+    if (!full && page.seq < since) return `the server is at seq ${page.seq}, behind this device's ${since}`;
+    if (full && epoch !== null && since > 0 && page.epoch !== epoch) return `the server's index changed again (epoch ${epoch} to ${page.epoch})`;
+    return null;
+  }
+
   async function pullNow(r: Remote): Promise<void> {
     // a chapter's delete waits here until its book's list is in, below
-    const again = [...(state.retry ?? [])];
+    const again = (state.retry ?? []).filter(travels);
     refusedInARow = 0;
     const gone = new Set<string>();
     for (const p of again) {
@@ -1387,20 +1534,21 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     let epoch = state.epoch;
     const live = new Set<string>();
     if (full) resyncing();
-    for (;;) {
-      const page = await r.changes(since);
-      const why = !full && page.epoch !== state.epoch ? `the server's index changed (epoch ${state.epoch} to ${page.epoch})`
-        : !full && page.seq < since ? `the server is at seq ${page.seq}, behind this device's ${since}`
-          : full && epoch !== null && since > 0 && page.epoch !== epoch ? `the server's index changed again (epoch ${epoch} to ${page.epoch})`
-            : null;
+    // the list the pages were read under: another can be learned meanwhile, by an op the server turned away
+    let under = lists;
+    for (let reads = 0; ;) {
+      const page = await changesPage(r, since);
+      const why = under === lists ? readAgain(page, full, since, epoch) : 'the server has another list';
       if (why) {
         log('sync pull', `${why}: reading the whole library again`);
-        full = true; since = 0; epoch = null; live.clear();
+        reads += 1;
+        if (reads > STOP_AFTER) throw new SyncOffline('the server keeps starting again');
+        full = true; since = 0; epoch = null; live.clear(); under = lists;
         resyncing();
         continue;
       }
       for (const c of page.changes) {
-        if (!isSynced(c.path)) { trace('sync pull', `skipped ${JSON.stringify(c.path)}: not a path this device syncs`); continue; }
+        if (!travels(c.path)) { trace('sync pull', `skipped ${JSON.stringify(c.path)}: not a path this device syncs`); continue; }
         if (c.version === null) live.delete(c.path); else live.add(c.path);
         if (c.version !== null) gone.delete(c.path);
         else if (listedIn(c.path)) {
@@ -1412,6 +1560,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       }
       await lock(() => { if (journal.due()) journal.compact(); });
       if (resync) { resync = { ...resync, checked: resync.checked + page.changes.length }; changed(); }
+      if (under !== lists) continue;
       epoch = page.epoch;
       since = page.seq;
       if (!full) { state.seq = page.seq; state.epoch = page.epoch; await lock(dirty); }
@@ -1422,7 +1571,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       // lost, or one a different or restored server never had: the two cannot be told apart, so
       // it is sent again as new rather than deleted here.
       await lock(() => {
-        for (const p of Object.keys(files)) {
+        if (under !== lists) return; // since the last page: the next pull reads it all again
+        for (const p of Object.keys(files).filter(travels)) {
           if (files[p].version === null || live.has(p)) continue;
           files[p].version = null;
           if (files[p].hash === null) delete files[p];
@@ -1458,6 +1608,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     lastAttemptAt = new Date(now()).toISOString();
     changed();
     try {
+      await learn(r);
       await fn(r);
       if (online !== true) trace('sync', `connected to ${r.url}`);
       online = true;
@@ -1618,6 +1769,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       log('sync ops', `${p}: the server would not take the copy the newer words were written on (${out.status} ${out.code})`);
       fs.rmSync(aheadFile(made), { force: true });
     },
+    offList: (p) => { open(); return isSynced(p) && !travels(p); },
+    askList: (r) => { open(); return learn(r); },
     setOnMoved(fn) { onMoved = fn; },
     serversName(p) {
       open();
@@ -1652,11 +1805,12 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }),
     setAfterPush(fn) { afterPush = fn; },
     setBeforePut(fn) { beforePut = fn; },
-    pending: () => { open(); return [...journal.pending().keys()]; },
+    pending: () => { open(); return sendable().map(([p]) => p); },
     clashes: readClashes,
     status: () => {
       open();
-      const pending = [...journal.pending().values()];
+      // as pending() does: a file the server does not serve is not waiting to go
+      const pending = sendable().map(([, e]) => e);
       return {
         pending: pending.length, clashes: clashCount, online, lastSync,
         trying: inFlight > 0,
@@ -1683,7 +1837,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     onItsWay: (p) => lock(() => {
       open();
       const at = listedIn(p);
-      if (!remote || !at || files[p]) return false;
+      if (!remote || !at || files[p] || !travels(p)) return false;
       checkOne(at.list);
       return listed(at.list)?.ids.has(at.id) === true && state.missing?.[p] !== NO_FILE;
     }),

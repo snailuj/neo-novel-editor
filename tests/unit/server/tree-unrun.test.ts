@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { tempHoard } from './hoard.ts';
+import { PATIENCE_MS } from './wait.ts';
 
 const TREE = new URL('../../../server/tree.ts', import.meta.url).href;
 const PROGRAM = `
@@ -44,7 +45,7 @@ const PROGRAM = `
 test('Unrun-Steps-Hold-Nothing: after the step ahead of an exclusive job throws, the tree still answers reads, writes and jobs', async (t) => {
   const h = tempHoard(t);
   const { stdout, killed, stderr } = await new Promise<{ stdout: string; stderr: string; killed: boolean }>((resolve) => {
-    execFile(process.execPath, ['--input-type=module', '-e', PROGRAM, h.repo, h.library, h.state], { timeout: 15_000, killSignal: 'SIGKILL' },
+    execFile(process.execPath, ['--input-type=module', '-e', PROGRAM, h.repo, h.library, h.state], { timeout: PATIENCE_MS, killSignal: 'SIGKILL' },
       (err, out, errors) => resolve({ stdout: out, stderr: errors, killed: err?.killed === true }));
   });
   assert.deepEqual(stdout.trim().split('\n'), [

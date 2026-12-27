@@ -1,0 +1,9 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A request for every note's names, version 1. With since, the revision of the names the caller already has, the answer holds no rows when nothing has changed.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "since": { "type": "integer" }
+  }
+}

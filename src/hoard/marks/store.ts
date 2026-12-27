@@ -1,6 +1,6 @@
 // The marks sidecars, on the main side. One file per chapter that has marks, at
 // .neo/<bookId>/chapters/<chId>.json, mirroring the chapter's own path as the spec has
-// it, and one per page (wiki/ or sources/) that has marks, at .neo/marks/<tree>/<path>.json
+// it, and one per page of the library's trees that has marks, at .neo/marks/<tree>/<path>.json
 // with the page's .html kept in the name. A page is named by its id, <tree>/<path>. The window never names a path, a time or an author: it sends ids and words, and
 // this file decides the rest.
 //
@@ -9,14 +9,15 @@
 // crash leaves the old file or the new one. Actions on one file wait for each other.
 // A file that does not read as the schema says is reported and left alone: no action
 // writes over it until someone mends it. Reading never writes.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { HoardMarksV1, Mark, MarkAnchor, MarkKind, MarkState, MarkWho } from '../../generated/hoard-marks-v1.js';
 import { validateHoardMarksV1 } from '../../generated/validators.cjs';
 import { folderLinkProblem, folderLinkText, oneName } from '../files.ts';
-import { marksOf, PageRefused, parseId } from '../pages/identity.ts';
+import { idOf, marksOf, PageRefused, parseId } from '../pages/identity.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
-import { isSuggestion, newMark, reply, transition } from './model.ts';
+import { asksSame, isSuggestion, newMark, reply, transition, type Asked } from './model.ts';
+import { hasSwap } from './swap.ts';
 
 type Level = 'error' | 'warn' | 'info' | 'debug';
 
@@ -65,12 +66,20 @@ interface Body {
 }
 export type AddRequest = MarkTarget & Body;
 export type ReplyRequest = MarkTarget & { markId: string; body: string };
-export type StateRequest = MarkTarget & { markId: string; state: MarkState };
+export type StateRequest = MarkTarget & { markId: string; state: MarkState; shown?: Asked; on?: string };
+/**
+ * Nothing was written when one of these is there. `changed`: the mark asks for other words than
+ * the ones the writer was shown. `unread`: the file of the page named by `on` does not read as
+ * the mark asks.
+ */
+export interface StateAnswer { marks: Mark[]; changed?: true; unread?: true }
 
 export interface Listed {
   chapters: Record<string, Mark[]>;
   /** Chapters whose sidecar is there but does not read; the log says why. */
   unreadable: string[];
+  /** Changes whenever one of the book's marks files does. */
+  stamp: string;
 }
 
 export class MarkFileError extends Error {
@@ -96,6 +105,14 @@ export function pageSidecarPath(library: string, page: string): string {
 const fileOf = (library: string, target: MarkTarget) =>
   isPage(target) ? pageSidecarPath(library, target.page) : sidecarPath(library, target.bookId, target.chId);
 
+function stampOf(dir: string): string {
+  const files = (existsSync(dir) ? readdirSync(dir).sort() : []).flatMap((name) => {
+    const at = name.endsWith('.json') ? statSync(path.join(dir, name), { throwIfNoEntry: false }) : undefined;
+    return at ? [`${name}:${at.ino}:${at.mtimeMs}:${at.size}`] : [];
+  });
+  return files.join('|');
+}
+
 export function randomId(prefix: 'm' | 'e'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -108,10 +125,16 @@ export class MarkStore {
     this.#o = options;
   }
 
+  /** Whether the book's marks files are as they were when a listBook answer took this stamp. */
+  unchangedSince(bookId: string, stamp: string): boolean {
+    return stampOf(chaptersDir(this.#o.library(), bookId)) === stamp;
+  }
+
   /** Every chapter's marks in a book. A page is read with list(). */
   async listBook(bookId: string): Promise<Listed> {
     const dir = chaptersDir(this.#o.library(), bookId);
-    const out: Listed = { chapters: {}, unreadable: [] };
+    const stamp = stampOf(dir); // taken first: a change while the files are read shows in the next stamp
+    const out: Listed = { chapters: {}, unreadable: [], stamp };
     if (!existsSync(dir)) return out;
     for (const name of readdirSync(dir).sort()) {
       if (!name.endsWith('.json')) continue;
@@ -179,8 +202,16 @@ export class MarkStore {
     return this.#change(req, (mark) => this.#reply(mark, { id, who, at: this.#now(), body: req.body }), 'reply');
   }
 
-  async setState(req: StateRequest, who: MarkWho): Promise<{ marks: Mark[] }> {
-    return this.#change(req, (mark) => (mark.state === req.state ? mark : transition(mark, req.state, who, this.#now())), `state:${req.state}`);
+  async setState(req: StateRequest, who: MarkWho): Promise<StateAnswer> {
+    const { shown, on } = req;
+    let why: 'changed' | 'unread' | null = null;
+    const answer = await this.#change(req, (mark) => {
+      why = null; // the change is made again when the file was written meanwhile
+      if (shown !== undefined && !asksSame(mark, shown)) why = 'changed';
+      else if (on !== undefined && !hasSwap(this.#pageText(req, on), mark)) why = 'unread';
+      return why || mark.state === req.state ? mark : transition(mark, req.state, who, this.#now(), on);
+    }, `state:${req.state}`);
+    return why ? { ...answer, [why]: true } : answer;
   }
 
   /**
@@ -213,6 +244,13 @@ export class MarkStore {
       await this.#write(file, marks, { action, id: req.markId }, raw);
       return { marks };
     }));
+  }
+
+  /** The page a mark was read on, as its file has it; nothing for one that has no file. */
+  #pageText(target: MarkTarget, on: string): string {
+    const library = this.#o.library();
+    const file = isPage(target) ? path.join(library, ...idOf(parseId(target.page)).split('/')) : path.join(library, oneName(target.bookId, 'bookId'), 'chapters', `${oneName(on, 'chId')}.html`);
+    return existsSync(file) ? readFileSync(file, 'utf8') : '';
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {

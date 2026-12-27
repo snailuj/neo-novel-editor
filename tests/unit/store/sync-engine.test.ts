@@ -895,7 +895,7 @@ test('an edit after a crash that lost a send\'s reply goes up with no clash', as
   assert.deepEqual(await serverFiles(client), { 'c.html': 'three' });
 });
 
-// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a stale answer is a clash whatever version it names.
+// Rule: a version names bytes, not a moment. The server holding bytes this device once sent does not show that no other device wrote in between, so a stale save goes up as a change to the version it was made on, whatever the server has.
 test('words another device restored to an earlier send of this device are not taken out by a stale save', async (t) => {
   const { client } = await startServer(t, tempHoard(t));
   const a = device(t, client.url);
@@ -909,9 +909,8 @@ test('words another device restored to an earlier send of this device are not ta
   await b.sync.tick();
   await a.write('c.html', '<p>one</p><p>mine</p>');
   await a.sync.tick();
-  assert.equal((await serverFiles(client))['c.html'], '<p>one restored</p>');
-  const kept = a.sync.clashes().map((c) => fs.readFileSync(path.join(a.root, ...c.kept!.split('/')), 'utf8'));
-  assert.deepEqual(kept, ['<p>one</p><p>mine</p>']);
+  assert.equal((await serverFiles(client))['c.html'], '<p>one restored</p><p>mine</p>', 'the server merges the two');
+  assert.deepEqual(a.sync.clashes(), []);
 });
 
 test('an edit after a crash between a pull\'s write and its version line goes up with no clash', async (t) => {

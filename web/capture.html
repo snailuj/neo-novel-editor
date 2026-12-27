@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- resizes-content: the on-screen keyboard shrinks the page, so Save stays above it; capture.ts does the same where a browser does not -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="light dark" />
+  <!-- --bg of each colour set in capture.css: a meta tag cannot read a variable -->
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#efede8" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191919" />
+  <title>Quick note in Neohoard</title>
+  <link rel="manifest" href="capture.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/capture-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Quick note" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="stylesheet" href="capture.css" />
+</head>
+<body>
+  <div id="scroll">
+    <header>
+      <h1 id="name">Quick note</h1>
+      <button id="back" type="button" hidden>Back</button>
+      <a href="/">Open Neohoard</a>
+    </header>
+
+    <main id="writing">
+      <form id="compose">
+        <label id="ask" for="text">What's on your mind?</label>
+        <div id="sheet">
+          <div id="margin" aria-hidden="true"></div>
+          <textarea id="text" rows="1" dir="auto" autocomplete="off" autofocus aria-describedby="about"></textarea>
+        </div>
+        <p id="about"></p>
+      </form>
+      <section aria-labelledby="recent-name">
+        <h2 id="recent-name">Recent</h2>
+        <ul id="recent" role="list"></ul>
+        <p id="recent-about">Looking for your recent notes&hellip;</p>
+      </section>
+    </main>
+
+    <main id="reading" hidden>
+      <h1 id="title" tabindex="-1" dir="auto"></h1>
+      <p id="count" dir="auto"></p>
+      <ul id="lines" role="list"></ul>
+      <div id="words"></div>
+      <p id="reading-about"></p>
+    </main>
+  </div>
+
+  <div id="dock">
+    <p id="wrong" role="alert"></p>
+    <p id="said" role="status"></p>
+    <div id="more" hidden><span id="more-about"></span> <button id="more-open" type="button"></button></div>
+    <div id="dock-writing">
+      <label id="switch"><input id="as-list" type="checkbox" role="switch" /> Tick list</label>
+      <button id="save" type="submit" form="compose" class="main">Save note</button>
+    </div>
+    <form id="dock-adding" hidden>
+      <label for="item">Add an item</label>
+      <input id="item" type="text" dir="auto" autocomplete="off" enterkeyhint="done" />
+      <button type="submit" class="main">Add item</button>
+    </form>
+  </div>
+  <script src="capture.js"></script>
+</body>
+</html>
