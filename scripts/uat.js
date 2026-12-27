@@ -15,6 +15,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { productName } = require('../package.json'); // names the settings folder
 
 const MARKER = '.neo-uat';
 // left out of a vault's copy; the vault's .git only when .obsidian marks its top
@@ -121,10 +122,10 @@ function main() {
 
   // where the real NEO keeps its settings, and so its library
   const userData = process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'NEO')
+    ? path.join(os.homedir(), 'Library', 'Application Support', productName)
     : process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'NEO')
-      : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'NEO');
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), productName)
+      : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), productName);
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')); } catch { /* none yet */ }
   const realLibrary = settings.libraryDir || path.join(os.homedir(), 'Documents', 'NEO Library');

@@ -1,6 +1,6 @@
 {
-  "name": "neo",
-  "productName": "NEO",
+  "name": "neohoard",
+  "productName": "Neohoard",
   "version": "2.0.0",
   "description": "A word processor for authors. Distraction-free by default.",
   "homepage": "https://github.com/hughhowey/neo",
@@ -60,8 +60,8 @@
   "build": {
     "beforeBuild": "tools/before-build.cjs",
     "afterPack": "tools/after-pack.cjs",
-    "appId": "com.hughhowey.neo",
-    "productName": "NEO",
+    "appId": "io.github.snailuj.neohoard",
+    "productName": "Neohoard",
     "publish": {
       "provider": "github",
       "owner": "snailuj",
