@@ -32,6 +32,8 @@ const extra = {
 };
 const EDITOR = '.hoard-note-editor .cm-content';
 const file = (library) => pageFile(library, NOTE);
+/** The notes on offer for a link being typed. */
+const offered = (page) => page.getByRole('listbox', { name: 'Notes to link to' });
 const editing = (page) => page.getByRole('button', { name: 'Done' });
 
 async function withNote(run, options = {}) {
@@ -99,18 +101,18 @@ test('the editor\'s own keys work beside an open book, and Esc ends the editing'
     await page.keyboard.press('Control+z');
     await page.keyboard.press('Control+z');
     await expect.poll(() => file(library)).toBe(HARBOUR);
-    // a note picked after [[ is a real link
+    // Esc closes the list of notes and leaves the note open; a note picked from it is a real link
     await caretAfter(page, 'Boats');
-    await page.keyboard.type(' [[tide');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Tide Works');
+    await page.keyboard.type(' [tide');
+    await expect(offered(page).getByRole('option', { selected: true })).toContainText('Tide Works');
     await page.keyboard.press('Escape');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toHaveCount(0);
+    await expect(offered(page)).toHaveCount(0);
     await expect(editing(page)).toBeVisible();
-    await page.keyboard.type(' ');
-    await page.keyboard.press('Backspace');
-    await page.keyboard.press('Control+Space');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Tide Works');
-    await page.waitForTimeout(150);
+    await expect.poll(() => file(library)).toBe(HARBOUR.replace('Boats', 'Boats tide'));
+    for (let i = 0; i < 'tide'.length; i++) await page.keyboard.press('Backspace');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('tide');
+    await expect(offered(page).getByRole('option', { selected: true })).toContainText('Tide Works');
     await page.keyboard.press('Enter');
     await expect.poll(() => file(library)).toContain('<li>Boats <a href="../projects/Tide%20Works.html">Tide Works</a></li>');
     await page.keyboard.press('Escape');
@@ -230,9 +232,8 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await edit(page);
     await page.locator(`${EDITOR} .cm-line`).last().click();
     await page.keyboard.type('It smells of ');
-    await page.keyboard.type('[[harb');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('Harbour');
-    await page.waitForTimeout(150);
+    await page.keyboard.type('[harb');
+    await expect(offered(page).getByRole('option', { selected: true })).toContainText('Harbour');
     await page.keyboard.press('Enter');
     const made = () => pageFile(library, 'lore/Salt & Tar.html');
     await expect.poll(made).toMatch(/^<!doctype html>\n<meta charset="utf-8">\n<title>Salt &amp; Tar<\/title>\n<meta name="created" content="\d{4}-\d\d-\d\d">\n<body>\n<h1>Salt &amp; Tar<\/h1>\n<p>It smells of <a href="Harbour\.html">Harbour<\/a><\/p>\n<\/body>\n$/);

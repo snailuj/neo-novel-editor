@@ -16,7 +16,7 @@ import { Patch } from './patch.ts';
 import { textOf } from './render.ts';
 import { modelField, pending, trusted } from './state.ts';
 import { isLink, nextUnit, openAt, outsideLink, runAfter, runAt, runBefore, snap } from './units.ts';
-import { isBareWiki, WIKI } from './wiki.ts';
+import { WIKI } from './wiki.ts';
 
 const ends = setDraft.of(null);
 /** A step of its own, so that one undo takes back just this. */

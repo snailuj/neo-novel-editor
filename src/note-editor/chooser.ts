@@ -231,20 +231,25 @@ const hung = (view: EditorView, dom: HTMLElement, draw: () => void): TooltipView
   },
 });
 
-/** The part of the window that nothing round the note cuts off, in which all that hangs has to stay. */
+/** How far what hangs stays from the edges of its room, in pixels. */
+const MARGIN = 8;
+
+/** The part of the window that nothing round the note cuts off, its scroll bars left out. All that hangs has to stay in it. */
 function roomRound(view: EditorView): Rect {
   const { documentElement, defaultView } = view.dom.ownerDocument;
   const room = { left: 0, top: 0, right: documentElement.clientWidth, bottom: documentElement.clientHeight };
   const note = view.dom.parentElement?.closest(".hne-editor") ?? view.dom;
   for (let el = note.parentElement; el && el !== documentElement; el = el.parentElement) {
     if (defaultView!.getComputedStyle(el).overflowY === "visible") continue;
-    const { left, top, right, bottom } = el.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const scale = box.width / el.offsetWidth || 1;
+    const [left, top] = [box.left + el.clientLeft * scale, box.top + el.clientTop * scale];
     room.left = Math.max(room.left, left);
     room.top = Math.max(room.top, top);
-    room.right = Math.min(room.right, right);
-    room.bottom = Math.min(room.bottom, bottom);
+    room.right = Math.min(room.right, left + el.clientWidth * scale);
+    room.bottom = Math.min(room.bottom, top + el.clientHeight * scale);
   }
-  return room;
+  return { left: room.left + MARGIN, top: room.top + MARGIN, right: room.right - MARGIN, bottom: room.bottom - MARGIN };
 }
 
 const SAID = { "aria-autocomplete": "list", "aria-haspopup": "listbox", "aria-controls": LIST };

@@ -1,0 +1,59 @@
+// What a writer needs to be able to read and hit, measured on the page as it is drawn.
+
+/** Texts under `root` that stand out from what is painted behind them by less than 4.5 to 1, and how many were looked at. */
+export const contrast = (page, root) => page.evaluate((selector) => {
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (color) => {
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+  const light = (color) => {
+    const [r, g, b] = color.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const paint = (el) => rgba(getComputedStyle(el).backgroundColor);
+  /** An editor's selection lies over what is behind the editor, and under the text's own tints. */
+  const selection = (content, box) => [...content.parentElement.querySelectorAll(':scope > .cm-selectionLayer .cm-selectionBackground')].find((el) => {
+    const at = el.getBoundingClientRect();
+    // they meet at a fraction of a pixel where one ends and the other starts
+    return Math.min(at.right, box.right) - Math.max(at.left, box.left) > 1 && Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top) > 1;
+  });
+  const behind = (el, box) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      layers.push(paint(e));
+      if (layers.at(-1)[3] === 1) break;
+      const chosen = e.classList.contains('cm-content') && selection(e, box);
+      if (chosen) layers.push(paint(chosen));
+    }
+    return layers.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255, 1]);
+  };
+  const faint = [];
+  let seen = 0;
+  for (const at of document.querySelectorAll(selector)) {
+    const texts = document.createTreeWalker(at, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const { data, parentElement: el } = texts.currentNode;
+      if (!data.replace(/\u200b/g, '').trim() || !el.checkVisibility({ visibilityProperty: true })) continue;
+      const range = document.createRange();
+      range.selectNodeContents(texts.currentNode);
+      let under = behind(el, range.getBoundingClientRect());
+      // the browser's own selection, where the editor has not hidden it, lies over the tints
+      if (getSelection().containsNode(texts.currentNode, true)) under = over(rgba(getComputedStyle(el, '::selection').backgroundColor), under);
+      const [a, b] = [light(over(rgba(getComputedStyle(el).color), under)), light(under)].sort((x, y) => y - x);
+      seen += 1;
+      if ((a + 0.05) / (b + 0.05) < 4.5) faint.push(`${((a + 0.05) / (b + 0.05)).toFixed(2)} "${data.trim()}"`);
+    }
+  }
+  return { faint, seen };
+}, root);
+
+/** Buttons and rows under `root` that are less than 44 pixels either way, by the page's own measure. */
+export const small = (page, root) => page.evaluate((selector) => [...document.querySelectorAll(selector)]
+  .flatMap((at) => [...at.querySelectorAll('button, [role=option]')])
+  .filter((el) => el.checkVisibility({ visibilityProperty: true }) && (el.offsetHeight < 44 || el.offsetWidth < 44))
+  .map((el) => `${el.textContent} ${el.offsetWidth}x${el.offsetHeight}`), root);

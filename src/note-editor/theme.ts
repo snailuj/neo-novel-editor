@@ -130,9 +130,12 @@ export const theme = EditorView.baseTheme({
   "&.hne-source .cm-scroller": { fontFamily: mono },
   ".cm-content": { caretColor: text },
   ".cm-cursor": { borderLeftColor: text },
+  // to CodeMirror a cell is a box in the note's text, where the browser's selection shows over the one it draws
+  "&.hne-cell .cm-content:focus .cm-line::selection, &.hne-cell .cm-content:focus .cm-line ::selection": { backgroundColor: "transparent !important" },
   // CodeMirror's own is a light one, whatever the page is
   "&light.cm-editor .cm-selectionBackground, &light.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "var(--hne-selection, #d7d4f0)" },
-  ".cm-tooltip": { color: text, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", border: `1px solid ${border}`, borderRadius: "6px", overflow: "hidden" },
+  // two classes each, to come before CodeMirror's own whichever of the two a page loads last
+  ".cm-tooltip.hne-hanging, .cm-tooltip.cm-tooltip-autocomplete": { color: text, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", border: `1px solid ${border}`, borderRadius: "6px", overflow: "hidden" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit", maxHeight: "16em" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "0.4em 0.8em", color: text },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { color: "var(--hne-on-accent, #fff)", backgroundColor: accent },

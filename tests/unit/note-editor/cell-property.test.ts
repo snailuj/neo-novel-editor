@@ -85,7 +85,10 @@ function sparing(e: HtmlEditor, act: () => void): void {
 }
 const RESHAPE: Step = ['reshape', 14, (e, r) => {
   // the press on the way to the button settles a link being typed
-  if (readDraft(e.view.state)) return void document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  if (readDraft(e.view.state)) {
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    return;
+  }
   const { rows } = cellWithCaret(e)!.closest('table')!;
   // a table does not grow for ever
   const act = r.pick(ACTS.filter((a) => /^remove/.test(a) || (/^row/.test(a) ? rows.length < 7 : rows[0]!.cells.length < 6)));
