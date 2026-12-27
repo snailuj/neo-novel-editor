@@ -3,7 +3,8 @@
 import { EditorView, WidgetType } from '@codemirror/view';
 import { noteHost } from './host.ts';
 import type { Elem, Model } from './model.ts';
-import { decodeEntity, renderInert } from './render.ts';
+import { onPress } from './press.ts';
+import { decodeEntity, drawWords, renderInert } from './render.ts';
 import { reveal, trusted } from './state.ts';
 
 export class HeadWidget extends WidgetType {
@@ -179,6 +180,14 @@ export class CheckboxWidget extends WidgetType {
   }
 }
 
+/** Swaps a block for its lines of HTML, which take the caret where it stands in them. */
+export function showSource(view: EditorView, from: number, length: number): void {
+  const { head } = view.state.selection.main;
+  const inside = from < head && head < from + length;
+  view.dispatch({ effects: reveal.of({ from, to: from + length }), selection: { anchor: inside ? head : from }, scrollIntoView: true });
+  view.focus();
+}
+
 export class BlockWidget extends WidgetType {
   readonly source: string;
   readonly tag: string;
@@ -207,13 +216,13 @@ export class BlockWidget extends WidgetType {
     button.type = "button";
     button.className = "hne-block-edit";
     button.textContent = "Edit HTML";
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      const from = view.posAtDOM(box);
-      view.dispatch({ effects: reveal.of({ from, to: from + this.source.length }), selection: { anchor: from } });
-      view.focus();
-    });
-    box.appendChild(renderInert(document, this.source, view.state.facet(noteHost)));
+    onPress(button, () => showSource(view, view.posAtDOM(box), this.source.length));
+    const words = drawWords(view, this.source);
+    for (const link of words.querySelectorAll<HTMLElement>("[data-href]")) {
+      link.tabIndex = 0;
+      link.setAttribute("role", "link");
+    }
+    box.appendChild(words);
     return box;
   }
 

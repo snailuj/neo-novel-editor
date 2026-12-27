@@ -9,6 +9,8 @@
 //   as a new paragraph begun inside one, is not made, and the writer is told;
 // - One-Press-One-Letter: the caret passes hidden signs with the letter beside them, and never
 //   stands in one;
+// - A-Cell-Is-No-Different: the words of a table's cell are held to the same, in the cell's own
+//   editor (note-editor/cells.ts), and drawn the same while no caret is in it;
 // - in the raw HTML, and in a table's own HTML, all of it is text like the rest.
 import { ChangeSet, EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type Extension, type Range, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
@@ -17,14 +19,15 @@ import { partsOf, settleTyped, typedMarks, typedWords, type Part, type TypedMark
 import { chain, changeList } from '../../note-editor/chain.ts';
 import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
-import { parseModel, type Elem, type Model } from '../../note-editor/model.ts';
+import type { Elem, Model } from '../../note-editor/model.ts';
+import { dressing, inCells, outOfSight } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
 import { applyChanges, type Change } from '../../note-editor/patch.ts';
 import { sanitise, textBlocks } from '../../note-editor/sanitise.ts';
-import { inSource, modelField, trusted } from '../../note-editor/state.ts';
+import { inSource, modelField, reshape, throughCell, trusted } from '../../note-editor/state.ts';
 import { GapWidget, TextWidget } from '../../note-editor/widgets.ts';
 import { linksIn } from '../wiki/links.ts';
-import type { Span } from './note-places.ts';
+import { lettersOf, readText, type Span } from './note-places.ts';
 
 export const PARTS: Record<Part, { tagName: 'span' | 'del' | 'ins' | 'mark'; class: string }> = {
   sign: { tagName: 'span', class: 'hoard-typed hoard-typed-sign' },
@@ -50,7 +53,8 @@ interface Shown {
 
 const NONE: Shown = { marks: [], signs: [], deco: Decoration.none, words: Decoration.none, atomic: RangeSet.empty, first: 0, headed: 0 };
 const hidden = Decoration.replace({});
-const apart = Decoration.replace({ widget: new TextWidget('', 'hoard-typed-apart') });
+const APART = 'hoard-typed-apart';
+const apart = Decoration.replace({ widget: new TextWidget('', APART) });
 
 /** The page's title, which the page says above the note. */
 export const titled = StateEffect.define<string>();
@@ -86,17 +90,58 @@ function addedLines(model: Model, mark: TypedMark): Range<Decoration>[] {
 
 const shownParts = (model: Model, mark: TypedMark) => partsOf(model.source, mark).filter(({ span }) => span[0] < span[1]);
 
-/** A suggestion's signs out of sight. Words that stand for others, and a comment on them, keep clear of what they follow. */
+/** Whether a sign parts two of a suggestion's words: those that stand for others, and a comment on them, keep clear of what they follow. */
+const parts = (mark: TypedMark, end: number) => (end === mark.now?.[0] && !!mark.was) || end === mark.note?.[0];
+
+/** A suggestion's signs out of sight. */
 const typedSigns = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part === 'sign')
-  .map(({ span }) => ((span[1] === mark.now?.[0] && mark.was) || span[1] === mark.note?.[0] ? apart : hidden).range(...span));
+  .map(({ span }) => (parts(mark, span[1]) ? apart : hidden).range(...span));
 
 const typedParts = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part !== 'sign')
   .map(({ part, span }) => Decoration.mark({ ...PARTS[part], inclusive: true }).range(...span));
 
+const linkAttributes = (target: string) => ({ class: 'hne-link', 'data-href': `[[${decode(target)}]]` });
+
 function typedLinks({ source, runs }: Model): Range<Decoration>[] {
   if (!source.includes('[[')) return [];
   return runs.filter((run) => !run.pre).flatMap((run) => linksIn([source.slice(run.from, run.to)]).map(({ off, len, target }) => Decoration
-    .mark({ class: 'hne-link', attributes: { 'data-href': `[[${decode(target)}]]` } }).range(run.from + off, run.from + off + len)));
+    .mark({ attributes: linkAttributes(target) }).range(run.from + off, run.from + off + len)));
+}
+
+/** Wraps the letters from `off` to `end` of some words, each stretch of text in a wrapper of its own. */
+function wrap(words: Node, off: number, end: number, tagName: string, attributes: Record<string, string>): HTMLElement[] {
+  const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
+  const out: HTMLElement[] = [];
+  let at = 0;
+  for (const node of nodes) {
+    const size = node.data.length;
+    const [from, to] = [Math.max(off - at, 0), Math.min(end - at, size)];
+    at += size;
+    if (from >= to) continue;
+    if (to < size) node.splitText(to);
+    const own = from ? node.splitText(from) : node;
+    const around = document.createElement(tagName);
+    for (const [name, value] of Object.entries(attributes)) around.setAttribute(name, value);
+    own.replaceWith(around);
+    around.append(own);
+    out.push(around);
+  }
+  return out;
+}
+
+/** The suggestions and links typed in words that no editor draws, drawn as in the text. */
+function dress(words: Node, source: string): void {
+  const off = (byte: number) => lettersOf(source.slice(0, byte), readText).length;
+  if (source.includes('[[')) for (const link of linksIn([source])) wrap(words, off(link.off), off(link.off + link.len), 'span', linkAttributes(link.target));
+  for (const { mark, part, span } of typedMarks(source).flatMap((mark) => partsOf(source, mark).map((p) => ({ mark, ...p })))) {
+    const [first] = wrap(words, off(span[0]), off(span[1]), PARTS[part].tagName, { class: PARTS[part].class });
+    if (part !== 'sign' || !parts(mark, span[1])) continue;
+    const gap = document.createElement('span');
+    gap.className = APART;
+    first?.before(gap);
+  }
 }
 
 /** The lines of each callout; the first says its kind. */
@@ -155,7 +200,8 @@ export const shownField = StateField.define<Shown>({
     const live = isLive(tr.state);
     if (!tr.docChanged && !retitled && live === isLive(tr.startState)) return was;
     // a line begun or emptied is drawn from another place
-    const sameLines = live && isLive(tr.startState) && tr.state.field(modelField).edited;
+    const next = live && isLive(tr.startState) && tr.state.field(modelField);
+    const sameLines = next && (next.edited ?? next.editedTable);
     if (sameLines && !retitled && isPlain(tr, was)) return moved(was, tr);
     // a heading the writer is typing does not go from under the caret as it comes to say the title
     return read(tr.state, !!was.first || retitled || !tr.docChanged || !isTyping(tr));
@@ -220,7 +266,7 @@ function keptOut(tr: Transaction, shown: Shown, model: Model): Transaction | rea
   return start === anchor && end === head ? tr : [tr, { selection: EditorSelection.single(start, end), sequential: true }];
 }
 
-const afterEdit = (model: Model, edit: Edit) => parseModel(applyChanges(model.source, edit.changes));
+const afterEdit = (model: Model, edit: Edit) => model.read(applyChanges(model.source, edit.changes));
 
 /** The stretch deleted but for the signs of each suggestion it takes only a part of. */
 function deletedAround(model: Model, { marks, signs }: Shown, all: Span): Edit {
@@ -311,6 +357,8 @@ function guard(tr: Transaction, tell: (why: Refused) => void): Transaction | Tra
   const shown = tr.startState.field(shownField, false);
   const model = tr.startState.field(modelField, false);
   if (!shown || !model || !(shown.marks.length || shown.first)) return tr;
+  // done in a cell, where it was held to this, or to a whole row or column
+  if (tr.effects.some((e) => e.is(throughCell) || e.is(reshape))) return tr;
   if (!tr.docChanged) return tr.selection ? keptOut(tr, shown, model) : tr;
   return isTyping(tr) && !inSource(tr.startState) ? guardEdit(tr, model, shown, tell) : tr;
 }
@@ -346,12 +394,17 @@ function toCopy(model: Model, sel: Span, asRead: boolean): { model: Model; sel: 
     .flatMap((m) => partsOf(model.source, m)).flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to, insert: '' }] : []));
   if (!signs.length) return { model, sel };
   const gone = ChangeSet.of(signs, model.source.length);
-  return { model: parseModel(applyChanges(model.source, signs)), sel: { from: gone.mapPos(sel.from), to: gone.mapPos(sel.to) } };
+  return { model: model.read(applyChanges(model.source, signs)), sel: { from: gone.mapPos(sel.from), to: gone.mapPos(sel.to) } };
 }
 
 /** `title`: what the page is called. `tell`: an edit was not made, and why. */
-export const noteSigns = (title: string, tell: (why: Refused) => void): Extension => [
-  titleField.init(() => title), shownField, copying.of(toCopy), Prec.high(EditorState.transactionFilter.of((tr) => guard(tr, tell))),
+export function noteSigns(title: string, tell: (why: Refused) => void): Extension {
+  const signs = signsOf(tell);
+  return [titleField.init(() => title), signs, inCells.of([titleField, signs]), dressing.of(dress)];
+}
+
+const signsOf = (tell: (why: Refused) => void): Extension => [
+  shownField, outOfSight.of((state) => state.field(shownField, false)?.signs ?? []), copying.of(toCopy), Prec.high(EditorState.transactionFilter.of((tr) => guard(tr, tell))),
   Prec.highest([
     keymap.of([{ key: 'Enter', run: (view) => clearFirst(view, true, tell), shift: (view) => clearFirst(view, false, tell) }]),
     // an address pasted over words makes a link of them

@@ -3,7 +3,8 @@
 // so nothing in it can run or fetch.
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import { isMissing, type NoteHost } from './host.ts';
+import type { EditorView } from '@codemirror/view';
+import { dressing, isMissing, noteHost, type NoteHost } from './host.ts';
 import { safeHref } from './sanitise.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
@@ -94,6 +95,13 @@ function build(document: Document, node: P5Node, host: NoteHost, out: Node): voi
 export function renderInert(document: Document, source: string, host: NoteHost): DocumentFragment {
   const out = document.createDocumentFragment();
   for (const node of parseFragment(source).childNodes) build(document, node, host, out);
+  return out;
+}
+
+/** The same with what the page makes of the words. */
+export function drawWords({ dom, state }: EditorView, source: string): DocumentFragment {
+  const out = renderInert(dom.ownerDocument, source, state.facet(noteHost));
+  for (const dress of state.facet(dressing)) dress(out, source);
   return out;
 }
 

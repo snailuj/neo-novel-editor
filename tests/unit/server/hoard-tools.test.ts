@@ -10,9 +10,11 @@ import { openHoardTools } from '../../../server/hoard.ts';
 import { fakeUv } from './fake-uv.ts';
 import { tempHoard } from './hoard.ts';
 import { startServer, type Client, type Reply } from './support.ts';
+import { PATIENCE_MS, until } from './wait.ts';
 
 // Every test has a deadline, so a request that waits on a tool fails the test instead of hanging the run.
-const test = (name: string, fn: (t: TestContext) => Promise<void>) => plainTest(name, { timeout: 10_000 }, fn);
+// It is past the limit of one wait, so that a wait that runs out fails by name.
+const test = (name: string, fn: (t: TestContext) => Promise<void>) => plainTest(name, { timeout: 2 * PATIENCE_MS }, fn);
 
 const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo }).toString();
 const blob = (repo: string, text: string) => execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { cwd: repo, input: text }).toString().trim();
@@ -70,13 +72,11 @@ const post = (client: Client, tool: string) => client.call('POST', `/v1/hoard/li
 const job = (client: Client, id: string) => client.call('GET', `/v1/hoard/librarian/jobs/${id}`);
 
 /** Polls the job until it leaves `running`, so a job that never finishes fails the test instead of hanging it. */
-async function finished(client: Client, id: string): Promise<Reply> {
-  for (let i = 0; i < 500; i++) {
+function finished(client: Client, id: string): Promise<Reply> {
+  return until(async () => {
     const r = await job(client, id);
-    if (r.json.state !== 'running') return r;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return assert.fail(`job ${id} never finished`);
+    return r.json.state !== 'running' && r;
+  }, `the end of job ${id}`, { every: 20 });
 }
 
 test('a librarian job answers 202 while the tool still runs, is polled to done, and ran with the redirected environment', async (t) => {

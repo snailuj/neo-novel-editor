@@ -4,15 +4,17 @@
 // alone, and are drawn again after each change, scroll or press. Between two readings of the
 // comments the places move along with what is typed.
 //
-// A table, or another piece the editor shows whole, is drawn by itself out of the editor's
-// reach: its words are found by their letters, and its suggestions and links are dressed here.
+// A table's cell and a block shown whole are drawn out of the editor's reach, and their words
+// are found by their letters; the cell with the caret has an editor of its own, and is asked.
 import { StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, keymap } from '@codemirror/view';
-import { partsOf, typedMarks } from '../../librarian/typed-marks.ts';
+import { editorAtCaret, gridOf } from '../../note-editor/cell-state.ts';
+import { inCells } from '../../note-editor/host.ts';
 import { modelField } from '../../note-editor/state.ts';
+import { cellsOf, seated } from '../../note-editor/table-widget.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
 import { byteAt, lettersOf, readText, spanOf, type Span } from './note-places.ts';
-import { PARTS, shownField, wordsOf } from './note-signs.ts';
+import { shownField, wordsOf } from './note-signs.ts';
 import { NAMES } from './view.ts';
 
 /** What a card is about: a comment or kept suggestion, by its id, or one typed in the note, by its turn. */
@@ -37,22 +39,34 @@ const placedField = StateField.define<readonly Placed[]>({
 
 const letters = (html: string) => lettersOf(html, readText);
 
-/** The piece shown whole that holds these bytes, with how many letters of its own controls come before its first. */
-function boxOf(view: EditorView, { from, to }: Span): { box: HTMLElement; source: string; from: number; lead: number } | null {
-  const block = view.state.field(modelField, false)?.blocks.find((b) => b.from <= from && to <= b.to);
-  const box = block && [...view.contentDOM.querySelectorAll<HTMLElement>('.hne-block')].find((b) => view.posAtDOM(b) === block.from);
-  if (!box) return null;
-  const source = view.state.sliceDoc(block.from, block.to);
-  return { box, source, from: block.from, lead: Math.max(0, box.textContent.length - letters(source).length) };
+/** What the note's own editor does not draw: a cell of a table, or a block shown whole. */
+interface Piece {
+  el: HTMLElement;
+  source: string;
+  /** Where its source begins in the note. */
+  from: number;
+  inTable: boolean;
+  /** The editor in it, and where in the note what that holds begins. */
+  typed: { view: EditorView; from: number } | null;
 }
 
-/** Bytes of the note as a range of what is on screen, or null while they are not. */
-function onScreen(view: EditorView, span: Span): Range | null {
-  const at = boxOf(view, span);
-  if (at) {
-    const words = view.state.sliceDoc(span.from, span.to);
-    return rangeIn(at.box, at.lead + letters(at.source.slice(0, span.from - at.from)).length, letters(words).length);
-  }
+/** The piece that holds these bytes, while it is on screen. */
+function pieceOf(view: EditorView, { from, to }: Span): Piece | null {
+  const model = view.state.field(modelField, false);
+  const block = model?.blocks.find((b) => b.from <= from && to <= b.to);
+  const box = block && [...view.contentDOM.querySelectorAll<HTMLElement>('.hne-block, .hne-table')].find((b) => view.posAtDOM(b) === block.from);
+  if (!box) return null;
+  const grid = box.matches('.hne-table') ? gridOf(model!, block) : null;
+  if (!grid) return { el: box.lastElementChild as HTMLElement, source: view.state.sliceDoc(block.from, block.to), from: block.from, inTable: false, typed: null };
+  const cell = grid.cells.find((c) => block.from + c.from <= from && to <= block.from + c.to);
+  const el = cell && cellsOf(box)[cell.index];
+  if (!el) return null;
+  const seat = seated.get(box);
+  return { el, source: view.state.sliceDoc(block.from + cell.from, block.from + cell.to), from: block.from + cell.from, inTable: true, typed: seat?.cell === el ? seat.typed() : null };
+}
+
+/** A stretch of what an editor holds, as a range of what it has on screen. */
+function drawnIn(view: EditorView, span: Span): Range | null {
   const from = Math.max(span.from, view.viewport.from);
   const to = Math.min(span.to, view.viewport.to);
   if (from >= to) return null;
@@ -63,43 +77,12 @@ function onScreen(view: EditorView, span: Span): Range | null {
   return range;
 }
 
-/** Wraps len characters of the line's text from off, each stretch of text in a wrapper of its own. */
-function wrap(line: Element, off: number, len: number, wrapper: () => HTMLElement): void {
-  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
-  let at = 0;
-  for (const node of nodes) {
-    const size = node.data.length;
-    const [from, to] = [Math.max(off - at, 0), Math.min(off + len - at, size)];
-    at += size;
-    if (from >= to) continue;
-    if (to < size) node.splitText(to);
-    const words = from ? node.splitText(from) : node;
-    const around = wrapper();
-    words.replaceWith(around);
-    around.append(words);
-  }
-}
-
-/** Suggestions typed in a piece shown whole, drawn as in the text, and its links given to the keyboard. */
-function dress(view: EditorView, box: HTMLElement): void {
-  box.dataset['dressed'] = '';
-  for (const link of box.querySelectorAll<HTMLElement>('[data-href]')) {
-    link.tabIndex = 0;
-    link.setAttribute('role', 'link');
-  }
-  const from = view.posAtDOM(box);
-  const at = boxOf(view, { from, to: from + 1 });
-  if (!at?.source.includes('{')) return;
-  const off = (byte: number) => at.lead + letters(at.source.slice(0, byte)).length;
-  for (const { part, span } of typedMarks(at.source).flatMap((mark) => partsOf(at.source, mark))) {
-    wrap(box, off(span[0]), off(span[1]) - off(span[0]), () => {
-      const around = document.createElement(PARTS[part].tagName);
-      around.className = PARTS[part].class;
-      return around;
-    });
-  }
+/** Bytes of the note as a range of what is on screen, or null while they are not. */
+function onScreen(view: EditorView, span: Span): Range | null {
+  const at = pieceOf(view, span);
+  if (!at) return drawnIn(view, span);
+  if (at.typed) return drawnIn(at.typed.view, { from: span.from - at.typed.from, to: span.to - at.typed.from });
+  return rangeIn(at.el, letters(at.source.slice(0, span.from - at.from)).length, letters(view.state.sliceDoc(span.from, span.to)).length);
 }
 
 /** The card of the words the caret is in. Words selected are for a new comment, so no card stands over its button. */
@@ -136,10 +119,12 @@ export function noteWords(o: NoteWordsOptions) {
   let chosen: Chosen | null = null;
   // where the last press began, for one that ends elsewhere was a drag
   let began = { x: 0, y: 0 };
+  let note: EditorView | null = null;
+  // words selected in a block shown whole, which are no selection of the editor's
+  let picked: Span | null = null;
 
   function paint(view: EditorView) {
     if (!CSS.highlights) return;
-    for (const box of view.contentDOM.querySelectorAll<HTMLElement>('.hne-block:not([data-dressed])')) dress(view, box);
     const at = chosen && spanFor(view.state, chosen);
     const words = Map.groupBy([...view.state.field(placedField), ...(at ? [{ ...at, name: 'active' }] : [])], (p) => p.name);
     for (const name of ALL) {
@@ -155,11 +140,12 @@ export function noteWords(o: NoteWordsOptions) {
     o.chose(next);
   }
 
-  /** A press in a piece shown whole, which the editor does not hear. */
+  /** A press on words that no editor draws, which none hears. */
   function pressed(view: EditorView, e: MouseEvent) {
-    const box = (e.target as Element).closest<HTMLElement>('.hne-block');
-    if (!box) return;
-    const link = (e.target as Element).closest('[data-href]');
+    const target = e.target as Element;
+    const el = target.closest('.hne-block > :last-child, .hne-cell-read');
+    if (!el) return;
+    const link = target.closest('.hne-block [data-href]');
     if (link && Math.hypot(e.clientX - began.x, e.clientY - began.y) < DRAG) {
       e.preventDefault();
       o.open(link.getAttribute('data-href')!);
@@ -168,34 +154,83 @@ export function noteWords(o: NoteWordsOptions) {
     const caret = document.caretRangeFromPoint(e.clientX, e.clientY);
     const here = (s: Span) => { const words = onScreen(view, s); return !!caret && !!words && words.isPointInRange(caret.startContainer, caret.startOffset); };
     const mark = view.state.field(placedField).find((p) => p.id && here(p));
-    const typed = view.state.field(shownField).marks.findIndex((m) => boxOf(view, m)?.box === box && here(m));
+    const typed = view.state.field(shownField).marks.findIndex((m) => pieceOf(view, m)?.el === el && here(m));
     choose(mark ? { mark: mark.id } : typed === -1 ? null : { typed });
     paint(view);
   }
+
+  /** The words of a block shown whole that a press has selected, by their bytes. */
+  function pickedIn(view: EditorView): Span | null {
+    const sel = getSelection();
+    const box = sel && !sel.isCollapsed && sel.anchorNode?.parentElement?.closest<HTMLElement>('.hne-block');
+    const start = box && view.contentDOM.contains(box) ? view.posAtDOM(box) : null;
+    const at = start === null ? null : pieceOf(view, { from: start, to: start + 1 });
+    if (!at) return null;
+    const range = sel!.getRangeAt(0);
+    const [from, to] = [pointIn([at.el], range.startContainer, range.startOffset), pointIn([at.el], range.endContainer, range.endOffset)];
+    return from && to && { from: at.from + byteAt(at.source, from.off, false, readText), to: at.from + byteAt(at.source, to.off, true, readText) };
+  }
+
+  /**
+   * A press on the words of a block shown whole. The caret comes to the block, so that nothing
+   * elsewhere is still selected, and the drag is followed here: as the keyboard comes, the editor
+   * puts the browser's selection back where the caret is, which would end a drag of the browser's.
+   */
+  function pick(view: EditorView, box: HTMLElement, e: MouseEvent) {
+    const start = document.caretRangeFromPoint(e.clientX, e.clientY);
+    const drag = ({ clientX, clientY }: MouseEvent) => {
+      const end = document.caretRangeFromPoint(clientX, clientY);
+      if (start && end) getSelection()?.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset);
+    };
+    // a word or a line chosen by clicking again is the browser's to find
+    if (e.detail < 2) {
+      e.preventDefault();
+      view.contentDOM.focus({ preventScroll: true });
+      view.dispatch({ selection: { anchor: view.posAtDOM(box) } });
+      window.addEventListener('mousemove', drag);
+    }
+    window.addEventListener('mouseup', () => {
+      window.removeEventListener('mousemove', drag);
+      picked = pickedIn(view);
+    }, { once: true, capture: true });
+  }
+
+  /** The caret came to a place, in the text or in a cell. */
+  const came = EditorView.domEventObservers({ focus: () => { if (note) choose(chosenAt(note.state)); } });
+  const toLink = keymap.of([{ key: 'Mod-Enter', run(view) {
+    const href = typedLinkAt(view.state);
+    if (href) o.open(href);
+    return !!href || o.toCard();
+  } }]);
 
   const extension: Extension = [
     placedField,
     EditorView.updateListener.of(({ view, transactions }) => {
       const moved = transactions.some((tr) => tr.docChanged || tr.selection || tr.effects.length);
-      if (moved && (view.hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(chosenAt(view.state));
+      if (transactions.some((tr) => tr.docChanged)) picked = null;
+      if (moved && (editorAtCaret(view).hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(chosenAt(view.state));
       else if (chosen && !spanFor(view.state, chosen)) choose(null);
       paint(view);
     }),
-    EditorView.domEventObservers({ focus: (_e, view) => { choose(chosenAt(view.state)); } }),
-    keymap.of([{ key: 'Mod-Enter', run(view) {
-      const href = typedLinkAt(view.state);
-      if (href) o.open(href);
-      return !!href || o.toCard();
-    } }]),
+    came,
+    toLink,
+    inCells.of([came, toLink]),
   ];
 
   return {
     extension,
     /** Hears what the editor does not, once it is on the page. */
     started(view: EditorView) {
-      view.contentDOM.addEventListener('mousedown', ({ clientX: x, clientY: y }) => { began = { x, y }; });
+      note = view;
+      view.contentDOM.addEventListener('mousedown', (e) => {
+        began = { x: e.clientX, y: e.clientY };
+        picked = null;
+        const box = (e.target as Element).closest<HTMLElement>('.hne-block > :last-child')?.parentElement;
+        if (box && !e.button) pick(view, box, e);
+      });
       view.contentDOM.addEventListener('click', (e) => { pressed(view, e); });
       view.contentDOM.addEventListener('keydown', (e) => {
+        if (!e.ctrlKey && !e.metaKey) picked = null;
         const link = e.key === 'Enter' && (e.target as Element).closest('.hne-block [data-href]');
         if (link) o.open(link.getAttribute('data-href')!);
       });
@@ -215,21 +250,18 @@ export function noteWords(o: NoteWordsOptions) {
     show(view: EditorView, card: Chosen) {
       const span = spanFor(view.state, card);
       if (!span) return;
-      if (!boxOf(view, span)) view.dispatch({ selection: { anchor: span.from, head: span.to }, userEvent: 'select.card' });
+      picked = null;
+      if (pieceOf(view, span)?.inTable !== false) view.dispatch({ selection: { anchor: span.from, head: span.to }, userEvent: 'select.card' });
       choose(card);
       bring(view, span);
     },
-    /** The bytes the writer has selected: the editor's selection, or words of a piece it shows whole. */
+    /** The bytes the writer has selected, in the text, in a cell or in a block shown whole. */
     selected(view: EditorView): Span {
-      const sel = getSelection();
-      const box = sel?.anchorNode?.parentElement?.closest<HTMLElement>('.hne-block');
-      const at = box && sel && !sel.isCollapsed && view.contentDOM.contains(box) ? boxOf(view, { from: view.posAtDOM(box), to: view.posAtDOM(box) + 1 }) : null;
-      if (!at) return wordsOf(view.state, view.state.selection.main);
-      const range = sel!.getRangeAt(0);
-      const [start, end] = [pointIn([at.box], range.startContainer, range.startOffset), pointIn([at.box], range.endContainer, range.endOffset)];
-      if (!start || !end) return view.state.selection.main;
-      const byte = (off: number, isEnd: boolean) => at.from + byteAt(at.source, off - at.lead, isEnd, readText);
-      return { from: byte(start.off, false), to: byte(end.off, true) };
+      if (picked) return picked;
+      const cell = pieceOf(view, view.state.selection.main)?.typed;
+      if (!cell) return wordsOf(view.state, view.state.selection.main);
+      const { from, to } = wordsOf(cell.view.state, cell.view.state.selection.main);
+      return { from: cell.from + from, to: cell.from + to };
     },
     /** The editor has gone. */
     clear() {
@@ -240,7 +272,6 @@ export function noteWords(o: NoteWordsOptions) {
 
   function bring(view: EditorView, span: Span) {
     view.dispatch({ effects: EditorView.scrollIntoView(span.from, { y: 'center' }) });
-    const at = boxOf(view, span);
-    if (at) onScreen(view, span)?.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+    if (pieceOf(view, span)) onScreen(view, span)?.startContainer.parentElement?.scrollIntoView({ block: 'center' });
   }
 }

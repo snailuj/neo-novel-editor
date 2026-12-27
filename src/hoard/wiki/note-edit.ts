@@ -33,6 +33,7 @@
 import { closeCompletion } from '@codemirror/autocomplete';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
+import { editorAtCaret } from '../../note-editor/cell-state.ts';
 import { createHtmlEditor, type HtmlEditor, type Mode, type NoteHost } from '../../note-editor/index.ts';
 import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
@@ -635,6 +636,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return !!(at instanceof Element ? at : at?.parentElement)?.closest('.hne-source, .hne-source-block');
   };
 
+  /** Whether Esc has something to do in the note: a list of names to close, or a table to leave for the text. */
+  function escHere(view: EditorView, target: Node): boolean {
+    if (view.dom.querySelector('.cm-tooltip-autocomplete')) return true;
+    // a list still being looked for, as after any letter, is none to close
+    closeCompletion(editorAtCaret(view));
+    return !!target.parentElement?.closest('.hne-table');
+  }
+
   // The window's own chords act on the open book (undo of its structure, placeholder, bold
   // by its rules), so the editor takes the ones it knows first, from the window. Esc closes
   // the editor's list of notes; otherwise it is NEO's, which puts the writer back on the
@@ -649,11 +658,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     }
     const chord = (e.metaKey || (e.ctrlKey && !MAC)) && !/^(?:Arrow|Home|End|Page)/.test(e.key);
     if (e.key !== 'Escape' && !chord) return;
-    // a list still being looked for, as after any letter, is none to close
-    if (e.key === 'Escape' && !session.editor.view.dom.querySelector('.cm-tooltip-autocomplete')) {
-      closeCompletion(session.editor.view);
-      return;
-    }
+    if (e.key === 'Escape' && !escHere(session.editor.view, e.target)) return;
     if (!runScopeHandlers(session.editor.view, e, 'editor')) return;
     e.preventDefault();
     e.stopPropagation();

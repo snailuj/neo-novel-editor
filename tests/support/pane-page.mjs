@@ -127,12 +127,12 @@ export const LINES = '.hoard-wiki-page > p';
 /** An ordinary HTML note's text, in the editor it opens in. */
 export const NOTE = '.hoard-note-editor .cm-content';
 /** Its lines, and each cell of a table in it. The first heading is not one where it only says the title. */
-export const NOTE_LINES = '.hoard-note-editor :is(.cm-line, .hne-block :is(td, th))';
+export const NOTE_LINES = '.hoard-note-editor :is(.cm-line, :is(.hne-block, .hne-table) :is(td, th))';
 
 /** Where the words of a note are on the screen, from their first letter to their last. */
 export const wordsAt = (page, words) => page.evaluate(({ words, NOTE }) => {
   const shown = [...document.querySelectorAll(NOTE)].find((el) => el.getBoundingClientRect().height);
-  for (const line of shown.querySelectorAll('.cm-line, .hne-block')) {
+  for (const line of shown.querySelectorAll('.cm-line, .hne-block, .hne-table :is(td, th)')) {
     const nodes = [];
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.parentElement.getClientRects().length) nodes.push(node);

@@ -71,6 +71,12 @@ describe("pasting rich text", () => {
     expect(pasted("<p>a |z</p>", { html: "<p><strong>b</strong> </p>" })).toBe("<p>a <strong>b</strong>|z</p>");
   });
 
+  it("puts no link inside a link", () => {
+    const html = '<a href="keeper.html">the <b>keeper</b></a>';
+    expect(pasted('<p><a href="k.html">see |now</a></p>', { html })).toBe('<p><a href="k.html">see the <strong>keeper</strong>|now</a></p>');
+    expect(pasted('<p><a href="k.html">see</a> |now</p>', { html })).toBe('<p><a href="k.html">see</a> <a href="keeper.html">the <strong>keeper</strong></a>|now</p>');
+  });
+
   it("never puts a block between list items", () => {
     const editor = open("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     editor.view.dispatch({ selection: { anchor: "<ul>\n<li>a</li>".length } });
@@ -160,4 +166,20 @@ describe("copying a table", () => {
     expect(pasted("<p>y</p>\n<p>|</p>\n<p>z</p>", { html: '<table onclick="x()"><colgroup><col></colgroup><tbody><tr><td style="color:red" onclick="x()"><p>a</p><p><a href="javascript:x()">b</a></p><script>x()</script></td></tr></tbody></table>' }))
       .toBe("<p>y</p><table>\n<tr><td>a<br>b</td></tr>\n</table>\n<p>|z</p>");
   });
+});
+
+// Rule: whatever a note shows whole goes with the text it is selected among, so a cut loses none of it.
+describe("copying what is shown whole", () => {
+  for (const [what, html, words] of [
+    ["a rule", "<hr>", ""],
+    ["a div", '<div class="note">set <em>apart</em></div>', "set apart"],
+    ["details", "<details><summary>More</summary><p>held back</p></details>", "More held back"],
+  ] as const) {
+    it(`takes ${what} where it stands, as HTML and as its words`, () => {
+      const editor = open(`<p>a|b</p>\n${html}\n<p>c|d</p>`);
+      const got = copy(editor, "cut");
+      expect(got["text/html"]).toBe(`<p>b</p>\n${html}\n<p>c</p>`);
+      expect(got["text/plain"]!.split(/\s+/)).toEqual(["b", ...words.split(" ").filter(Boolean), "c"]);
+    });
+  }
 });

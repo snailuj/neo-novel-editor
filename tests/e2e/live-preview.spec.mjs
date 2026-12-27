@@ -302,12 +302,12 @@ test('Comment, Reply and Resolve a moment after typing keep what was typed', asy
 
 // ---- links ---------------------------------------------------------------------------------
 const LINKS = {
-  'a link': { words: 'grey stone', inText: true },
-  'words typed as [[a link]]': { words: 'Granite', inText: true },
-  'a link in a table': { words: 'quarry stone', inText: false },
+  'a link': { words: 'grey stone' },
+  'words typed as [[a link]]': { words: 'Granite' },
+  'a link in a table': { words: 'quarry stone', inCell: true },
 };
 const shownNote = (page) => page.evaluate(() => window.hoard.wiki.pane.currentPage());
-for (const [what, { words, inText }] of Object.entries(LINKS)) {
+for (const [what, { words, inCell }] of Object.entries(LINKS)) {
   test(`${what} is followed by a click, and from the keyboard, and dragging over it only selects its words`, async () => {
     await besideNote(async ({ page, library, open }) => {
       await dragOver(page, words);
@@ -317,14 +317,15 @@ for (const [what, { words, inText }] of Object.entries(LINKS)) {
       await expect.poll(() => shownNote(page)).toBe('lore/Coast/Granite.html');
       await open('Sea wall');
       await expect(lineWith(page, 'The wall is')).toBeVisible();
-      if (inText) {
+      if (!inCell) {
         await clickOn(page, words === 'Granite' ? ' is hard' : ', and');
         await page.keyboard.press('Home');
         for (let i = 0; i < 'It was mended with gr'.length + (words === 'Granite' ? ' stone, and Gra'.length + 2 : 0); i++) await page.keyboard.press('ArrowRight');
         await page.keyboard.press('Control+Enter');
       } else {
-        await page.getByRole('link', { name: words }).focus();
-        await page.keyboard.press('Enter');
+        await clickOn(page, 'inland');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Control+Enter');
       }
       await expect.poll(() => shownNote(page)).toBe('lore/Coast/Granite.html');
       expect(pageFile(library, WALL)).toBe(VAULT[WALL]);
@@ -388,7 +389,11 @@ test('HTML is put in as typed, its quotes and dashes too, in the raw HTML and in
     const one = VAULT[WALL].replace('at dusk.</p>', `at dusk.</p>${typed}`);
     await expect.poll(() => pageFile(library, WALL)).toBe(one);
     await page.keyboard.press('Control+Shift+H');
+    await clickOn(page, 'inland');
+    await page.getByRole('button', { name: 'More for this table' }).click();
     await page.getByRole('button', { name: 'Edit HTML' }).click();
+    // the caret stays in its cell's line of the HTML
+    await page.locator('.hne-source-block', { hasText: '<table>' }).click();
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.type(' title="It\'s -- so"');
@@ -414,7 +419,7 @@ test('Esc goes from the text to the note\'s row and closes nothing, and Tab leav
     await expect(page.locator(EDITOR)).toContainText('<h1>Sea wall</h1>');
     await page.getByRole('button', { name: 'Show live preview' }).click();
     await clickOn(page, 'keepers');
-    // past the table's own controls, its link and Edit HTML, and out
+    // past the table's own controls, and out
     const inText = () => page.evaluate(() => !!document.activeElement.closest('.cm-content'));
     for (const key of ['Tab', 'Shift+Tab']) {
       const seen = [];
