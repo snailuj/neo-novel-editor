@@ -10,14 +10,22 @@ import type { Log } from './log.ts';
 
 export interface Entry { version: string | null; seq: number }
 /** `epoch` names one life of the index: a client that sees a different one must resync from 0. */
-export interface PersistedState { format: 1; epoch: string; seq: number; entries: Record<string, Entry> }
+export interface PersistedState {
+  /**
+   * 2 for the index of a list, which a server from before lists sets aside as one it cannot
+   * read: it would take the index for its library folder's and tell every device of deletes.
+   */
+  format: 1 | 2; epoch: string; seq: number; entries: Record<string, Entry>;
+  /** What the index was built for, the library's name and any list; absent in one saved before this was recorded. */
+  scope?: string;
+}
 
 const FILE = 'state.json';
 
 function valid(x: unknown): x is PersistedState {
   if (typeof x !== 'object' || x === null) return false;
   const s = x as Partial<PersistedState>;
-  if (s.format !== 1 || typeof s.epoch !== 'string' || s.epoch === '' || !Number.isInteger(s.seq) || (s.seq as number) < 0) return false;
+  if ((s.format !== 1 && s.format !== 2) || typeof s.epoch !== 'string' || s.epoch === '' || !Number.isInteger(s.seq) || (s.seq as number) < 0) return false;
   if (typeof s.entries !== 'object' || s.entries === null) return false;
   return Object.values(s.entries).every((e) => (
     typeof e === 'object' && e !== null && Number.isInteger(e.seq) && e.seq >= 0 && e.seq <= (s.seq as number)
@@ -41,6 +49,23 @@ export async function loadState(dir: string, log: Log): Promise<PersistedState |
   const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
   await rename(file, aside);
   log('warn', 'state.corrupt', { file, movedTo: aside });
+  return null;
+}
+
+/** What a start serves: the library's name and any list as one text, and whether there is a list. */
+export interface Scope { said: string; listed: boolean }
+
+/** Whether what was kept under the scope `kept` holds for `now`. What was kept without one was one folder's. */
+export const sameScope = (kept: string | undefined, now: Scope): boolean => kept === now.said || (kept === undefined && !now.listed);
+
+/**
+ * The saved state when it was built for what this start serves, else null, which starts a new
+ * epoch with an empty index: carried over, whatever is no longer served would reach every
+ * device as a delete.
+ */
+export function builtFor(saved: PersistedState | null, scope: Scope, log: Log): PersistedState | null {
+  if (saved === null || sameScope(saved.scope, scope)) return saved;
+  log('warn', 'state.folders_changed', { was: saved.scope ?? 'one folder', now: scope.said });
   return null;
 }
 

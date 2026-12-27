@@ -4,14 +4,15 @@
 // none. The librarian's is set through the environment, which outranks any config.
 // Between staging and committing, the gate (gate.ts) judges what was staged: a librarian
 // edit with a finding is refused, and any other commit goes ahead with its findings logged.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type Finding, type Gate, GateRefused } from './gate.ts';
+import { linkOn } from './links.ts';
 import { withOwnIndex } from './own-index.ts';
 import type { HoardCheck } from '../hoard-check.ts';
-import { blobPath, excludeSpec, IGNORED, ignoreSpecs, libraryNames, literalSpec, toRepo, wholeSpec, type LibraryRepo, type RepoLike } from './pathspec.ts';
+import { blobPath, commitSpecs, excludeSpec, IGNORED, ignoreSpecs, isPart, libraryNames, literalSpec, logLeftOut, specsHolding, toRepo, type LibraryRepo, type RepoLike } from './pathspec.ts';
 import { GitError, type Git, type GitLog } from './runner.ts';
 import { dropLines, keepsLog, newLine, stageLine, type LogEntry } from './vault-log.ts';
 
@@ -136,11 +137,12 @@ export const stoppedOperation = (top: string): Operation | undefined => find(top
  * and the library's writes with it; so a revert is refused in a larger repository too. A
  * rebase is left out: git makes a partial commit during one, and history.ts refuses it.
  */
-function commitsWhole({ top, prefix }: LibraryRepo, paths: readonly string[] | undefined): boolean {
+function commitsWhole(repo: LibraryRepo, paths: readonly string[] | undefined): boolean {
+  const { top } = repo;
   const operation = find(top, UNCOMMITTED);
   if (!operation) return false;
   const whole = operation !== 'revert';
-  if (prefix !== '' || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
+  if (isPart(repo) || (whole && paths)) throw new Error(`A ${operation} is in progress in ${top}, so nothing is staged or committed until it is finished or aborted.`);
   return whole;
 }
 
@@ -196,6 +198,37 @@ async function commitChecked(git: Git, repo: LibraryRepo, names: readonly string
   }
 }
 
+/** Whether a commit of the whole library would take the page at `rel`: not one the list does not serve, one git ignores, or one below a folder with a repository of its own. */
+export async function canCommit(git: Git, repo: LibraryRepo, rel: string): Promise<boolean> {
+  const { all } = await commitSpecs(git, repo, ignoreSpecs(repo, IGNORED), [rel]);
+  return all.length > 0;
+}
+
+/** A page renamed, or a file kept for it: where it was and where it is, relative to the library. */
+export interface Moved { from: string; to: string }
+
+/**
+ * Stages each of a rename's files, the page and its sidecar and marks, under its new name
+ * where git tracked the old one and the clone's ignore file names the new. The commit takes
+ * no file that is ignored and not tracked, so it would hold the file's deletion alone, and
+ * every other clone would lose it. A name the history leaves out by a rule of its own stays
+ * out. Once staged the file is tracked, so the next commit takes it if this rename's fails.
+ */
+export async function keepTracked(git: Git, repo: LibraryRepo, moved: readonly Moved[] = [], log: GitLog): Promise<void> {
+  const list = async (...args: string[]) => (await git.run(repo.top, ['ls-files', '-z', '--full-name', ...args])).stdout;
+  for (const { from, to } of moved) {
+    const spec = literalSpec(repo, to);
+    try {
+      if (await list('--deleted', '--', literalSpec(repo, from)) === '') continue;
+      if (await list('--others', '--ignored', '--exclude-standard', '--', ...ignoreSpecs(repo, IGNORED), spec) !== `${blobPath(repo, to)}\0`) continue;
+      await git.run(repo.top, ['add', '-f', '--', spec]);
+      log('info', 'git.rename_kept: the ignore file names the new place of a renamed page, or of a file kept for it, and it stays in the history', { from, to });
+    } catch (err) {
+      log('error', 'git.rename_kept: a renamed page, or a file kept for it, could not be staged under its new name; where the ignore file names it, the history holds only its deletion', { from, to, message: String(err) });
+    }
+  }
+}
+
 /** Stores `text` as git would for an add of `name` (from the clone's top), and returns its blob. */
 async function blobOf(git: Git, top: string, name: string, text: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'neo-text-'));
@@ -233,6 +266,33 @@ export async function checkText(git: Git, where: RepoLike, rel: string, text: st
 }
 
 /**
+ * What a commit must leave out for something else having taken its place on disk: a file that
+ * is a folder now, and a folder with committed files that is a link now. `git commit` with
+ * pathspecs reads each staged name again from the disk. It takes the folder for a repository
+ * of its own and fails whole, and it reads the files through the link, wherever that leads.
+ * `linked` are the links nothing was staged beyond.
+ */
+function replaced(repo: LibraryRepo, staged: readonly string[], linked: readonly string[], log?: GitLog): string[] {
+  const names = [...linked, ...staged.flatMap((rel) => {
+    const link = linkOn(repo.library, rel);
+    if (link !== null) return link === rel ? [] : [link];
+    const file = path.join(repo.library, rel);
+    // a submodule is a folder too, and git takes it; existsSync is false below a file, where lstat throws
+    return existsSync(file) && lstatSync(file).isDirectory() && !existsSync(path.join(file, '.git')) ? [rel] : [];
+  })];
+  const unique = [...new Set(names)].sort();
+  logLeftOut(repo, 'git.replaced_left_out: a folder has taken the place of a committed file, or git finds files beyond a link, so neither is committed until one is renamed', unique, log);
+  return unique;
+}
+
+/** Takes back what a commit of a whole repository staged beyond the links in `gone`: its add names no file, and Git for Windows takes a junction for the folder it leads to. */
+async function unstageLinked(git: Git, repo: LibraryRepo, gone: readonly string[], paths: readonly string[] | undefined): Promise<void> {
+  if (isPart(repo) || paths) return;
+  const links = gone.filter((place) => linkOn(repo.library, place) === place);
+  if (links.length) await git.run(repo.library, ['reset', '-q', '--', ...links.map((place) => literalSpec(repo, place))]);
+}
+
+/**
  * Stages and commits every change, or those of options.paths; null when nothing changed.
  * Add, diff and commit all carry the same pathspecs, rooted at the top of the work tree
  * under the library's prefix, so a file staged outside the library by anyone else is never
@@ -251,18 +311,18 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
   // outside every commit but a librarian edit's, so the writer is never credited with them.
   const blocking = options.reason === 'librarian-after';
   const held = gate && !blocking ? gate.held() : [];
-  const only = options.paths ? options.paths.map((p) => literalSpec(repo, p)) : [wholeSpec(repo)];
-  const scope = [
-    '--', ...only,
-    ...ignoreSpecs(repo, IGNORED),
-    ...leftOut.map((b) => excludeSpec(repo, b)),
-    ...held.map((p) => excludeSpec(repo, p)),
-    ...(options.exclude ?? []).map((p) => excludeSpec(repo, p)),
-  ];
-  await git.run(library, ['add', '-A', ...scope]);
+  const out = [...ignoreSpecs(repo, IGNORED), ...[...leftOut, ...held, ...(options.exclude ?? [])].map((p) => excludeSpec(repo, p))];
+  const { excludes, linked, ...only } = await commitSpecs(git, repo, out, options.paths, options.log);
+  if (!only.all.length) return null;
+  const scope = [...excludes, ...only.all];
+  for (const { args, input } of only.add) await git.run(repo.top, args, { input });
   const taken = whole ? [] : scope;
-  const { stdout: staged } = await git.run(library, ['diff', '--cached', '--no-renames', '--name-only', '-z', ...taken]);
-  const names = libraryNames(repo, staged.split('\0').filter(Boolean), options.log);
+  // both names of a rename, since a place left out may be either
+  const { stdout } = await git.run(library, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...taken]);
+  const staged = libraryNames(repo, stdout.split('\0').filter(Boolean), options.log);
+  const gone = whole ? [] : replaced(repo, staged, linked, options.log);
+  await unstageLinked(git, repo, gone, options.paths);
+  const names = staged.filter((rel) => !gone.some((place) => rel === place || rel.startsWith(`${place}/`)));
   if (!names.length) return null;
   // A failure here must not take the place of the refusal: whoever asked puts the page back on that.
   const unstage = () => git.run(library, ['reset', '-q', '--', ...names.map((p) => literalSpec(repo, p))]).catch((err: unknown) => {
@@ -283,7 +343,11 @@ export async function commitAll(git: Git, where: RepoLike, options: CommitOption
       if (err instanceof GateRefused) await unstage();
       throw err;
     }
-  } else await gitCommit(git, repo, options, identityEnv(options.who, options), taken);
+  } else {
+    // with the first exclude alone, git 2.43's commit still took what lies below a place where file and folder had changed
+    const besides = gone.flatMap((place) => [excludeSpec(repo, place), excludeSpec(repo, `${place}/`)]);
+    await gitCommit(git, repo, options, identityEnv(options.who, options), ['--', ...besides, ...specsHolding(repo, taken, staged)]);
+  }
   const { stdout: head } = await git.run(library, ['rev-parse', 'HEAD']);
   return { commit: head.trim(), files: names.length, leftOut };
 }
