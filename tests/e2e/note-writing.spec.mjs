@@ -265,3 +265,60 @@ test('Esc leaves the text however soon after a letter it is pressed, and closes 
     expect(await inText()).toBe(false);
   });
 });
+
+// Line ends: a line selected by its keys is the words shown, from the first letter to the last.
+const LINE_ENDS = [
+  ['Plain words stand here.', '<p>Plain words stand here.</p>'],
+  ['A heading here', '<h2>A heading here</h2>'],
+  ['A list item here', '<ul>\n<li>A list item here</li>\n</ul>'],
+  ['Bold starts this one.', '<p><strong>Bold</strong> starts this one.</p>'],
+  ['Linked starts this one.', '<p><a href="Wall.html">Linked</a> starts this one.</p>'],
+  ['Both of the ends', '<p><em><strong>Both</strong></em> of the <em>ends</em></p>'],
+  ['It ends in bold', '<p>It ends in <strong>bold</strong></p>'],
+  ['It ends in a link', '<p>It ends in <a href="Wall.html">a link</a></p>'],
+];
+VAULT['lore/Line ends.html'] = note('Line ends', LINE_ENDS.map(([, html]) => html).join('\n'));
+
+test('a line selected with Home and End starts at its first shown letter, and takes no markup of another line', async () => {
+  await using('Line ends', async ({ page, file, copied }) => {
+    const view = await page.evaluateHandle((at) => document.querySelector(at).cmTile.view, EDITOR);
+    const selected = () => view.evaluate(({ state }) => {
+      const { from, to } = state.selection.main;
+      return { from, source: state.sliceDoc(from, to) };
+    });
+    const line = (words) => page.locator(EDITOR).locator('.cm-line', { hasText: words });
+    /** The writer's own click near the far end of a line, and then the keys. */
+    const keys = async (words, ...presses) => {
+      const box = await line(words).boundingBox();
+      await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2);
+      for (const key of presses) await page.keyboard.press(key);
+    };
+    const doc = await view.evaluate(({ state }) => state.sliceDoc());
+    const shown = ({ from, source }) => ({ from, words: source.replace(/<\/?(?:a|strong|em)\b[^>]*>/g, '') });
+    for (const [words, html] of LINE_ENDS) {
+      // the first letter is the one after the tags that open the line
+      const first = doc.indexOf(html) + html.indexOf(words.split(' ')[0]);
+      const whole = { from: first, words };
+      for (const presses of [['End', 'Shift+Home'], ['Home', 'Shift+End']]) {
+        await keys(words, ...presses);
+        expect(shown(await selected()), `${presses.join(' ')} on ${words}`).toEqual(whole);
+      }
+      await keys(words, 'Home', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Shift+Home');
+      expect(await selected(), `Shift+Home from the middle of ${words}`).toEqual({ from: first, source: words.slice(0, 3) });
+      // and back again from the far end of a selection, on the same line
+      await keys(words, 'Home', 'Shift+End', 'Shift+Home');
+      const back = await selected();
+      expect(back.source, `Shift+End then Shift+Home on ${words}`).toBe('');
+      expect(back.from > first - html.length && back.from <= first, `Shift+End then Shift+Home stays on ${words}`).toBe(true);
+    }
+    await keys('Plain words', 'End', 'Shift+Home', 'Control+x');
+    await expect.poll(async () => (await copied()).text).toBe('Plain words stand here.');
+    await expect.poll(file).toBe(VAULT['lore/Line ends.html'].replace('<p>Plain words stand here.</p>', '<p></p>'));
+    // the tags a line opens with go with all of their words, and leave none of themselves behind
+    const emptied = VAULT['lore/Line ends.html'].replace('<p>Plain words stand here.</p>', '<p></p>');
+    for (const [words, left] of [['Bold starts', emptied.replace('<strong>Bold</strong> starts this one.', '')], ['Linked starts', emptied.replace('<strong>Bold</strong> starts this one.', '').replace('<a href="Wall.html">Linked</a> starts this one.', '')]]) {
+      await keys(words, 'End', 'Shift+Home', 'Control+x');
+      await expect.poll(file, `${words}, cut`).toBe(left);
+    }
+  });
+});
