@@ -6,8 +6,6 @@ name: Tests on a Mac
 on:
   schedule:
     - cron: '20 15 * * 0' # early Monday in New Zealand
-  push: # temporary, this branch only
-    branches: [claude/project-thread-xp5kly]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +16,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Four parts, because one Mac is too slow for the whole, and because GitHub may hand out only
+  # some of them. An Intel Mac, because no other kind turned up in December 2026.
   mac:
     strategy:
       fail-fast: false
       matrix:
-        tests: [straight a, straight b, file]
-    name: part 2 (${{ matrix.tests }})
+        tests: [quick and end-to-end, unit 1 of 3, unit 2 of 3, unit 3 of 3]
+    name: mac (${{ matrix.tests }})
     runs-on: macos-26-intel
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,14 +33,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run gen
-      - if: ${{ matrix.tests != 'file' }}
-        timeout-minutes: 22
-        run: node --test --test-shard=2/3 "tests/unit/**/*.test.ts"
-      - if: ${{ matrix.tests == 'file' }}
-        timeout-minutes: 22
+      - name: Quick tests
+        if: ${{ startsWith(matrix.tests, 'quick') }}
+        run: npm test
+      # one kind of test failing does not hide the next
+      - name: End-to-end tests
+        if: ${{ !cancelled() && startsWith(matrix.tests, 'quick') }}
+        run: npm run test:e2e
+      # npm run test:unit, one third of its files in each part. The step has a limit of its own,
+      # because a job stopped at its limit leaves no log.
+      - name: Unit tests
+        if: ${{ startsWith(matrix.tests, 'unit') }}
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.tests }}
         run: |
-          code=0
-          node --test --test-shard=2/3 "tests/unit/**/*.test.ts" > "$RUNNER_TEMP/tests.log" 2>&1 || code=$?
-          grep -E "✖|^ℹ" "$RUNNER_TEMP/tests.log" || true
-          exit $code
+          npm run gen
+          node --test --test-shard="$(echo "$PART" | cut -d' ' -f2)/3" "tests/unit/**/*.test.ts"
