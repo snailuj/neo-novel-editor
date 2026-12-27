@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import { ConfigError, parseConfig } from '../../../src/scribe/config.ts';
+import { logged } from './support.ts';
 
 let root: string;
+let log: ReturnType<typeof logged>;
 beforeEach(async () => {
+  log = logged();
   root = await mkdtemp(path.join(tmpdir(), 'scribe-config-'));
   await mkdir(path.join(root, 'drop'));
   await mkdir(path.join(root, 'store'));
@@ -18,7 +23,7 @@ const at = (name: string) => path.join(root, name);
 const usual = () => ['--drop', at('drop'), '--store', at('store'), '--model', at('model.bin')];
 
 test('the three required options give a config with the defaults', async () => {
-  const config = await parseConfig(usual());
+  const config = await parseConfig(usual(), log.log);
   assert.deepEqual(config, {
     drop: at('drop'), store: at('store'), model: at('model.bin'),
     whisper: { program: 'whisper-cli', lead: [] }, ffmpeg: { program: 'ffmpeg', lead: [] },
@@ -32,7 +37,7 @@ test('every option is read', async () => {
   const config = await parseConfig([
     ...usual(), '--whisper', at('w'), '--ffmpeg', at('fm'), '--hint-file', at('hint.txt'),
     '--language', 'mi', '--threads', '3', '--vad-model', at('vad.bin'), '--every', '15', '--once',
-  ]);
+  ], log.log);
   assert.equal(config.whisper.program, at('w'));
   assert.equal(config.ffmpeg.program, at('fm'));
   assert.equal(config.hint, 'Names: Oriel Vantablum, Kessendry.');
@@ -44,7 +49,7 @@ test('every option is read', async () => {
 });
 
 const refuses = async (argv: string[], message: RegExp) => {
-  await assert.rejects(parseConfig(argv), (e: unknown) => {
+  await assert.rejects(parseConfig(argv, log.log), (e: unknown) => {
     assert.ok(e instanceof ConfigError, `a ConfigError, not ${String(e)}`);
     assert.match(e.message, message);
     return true;
@@ -78,7 +83,7 @@ test('a store inside the drop folder, or the reverse, is refused', async () => {
   await refuses(pair('drop', 'drop'), /inside/);
   // a folder that only shares a prefix is beside it, not inside it
   await mkdir(at('drop-store'));
-  await parseConfig(pair('drop', 'drop-store'));
+  await parseConfig(pair('drop', 'drop-store'), log.log);
 });
 
 test('a store reached through a link into the drop folder is refused', async (t) => {
@@ -90,6 +95,28 @@ test('a store reached through a link into the drop folder is refused', async (t)
     return;
   }
   await refuses(['--drop', at('drop'), '--store', at('linked'), '--model', at('model.bin')], /inside/);
+});
+
+test('a drop folder whose real path cannot be told is used by the path given, with a warning', async () => {
+  const real = fs.promises.realpath as (file: string) => Promise<string>;
+  mock.method(fs.promises, 'realpath', async (file: string) => {
+    if (file.startsWith(at('drop'))) throw Object.assign(new Error(`EISDIR: illegal operation, realpath '${file}'`), { code: 'EISDIR', syscall: 'realpath' });
+    return real(file);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await parseConfig(usual(), log.log)).drop, at('drop'));
+    const [line] = log.lines.map((l) => JSON.parse(l));
+    assert.deepEqual([log.lines.length, line.level, line.msg, line.error], [1, 'warn', 'drop.no-real-path', 'EISDIR (realpath)']);
+    await mkdir(at('drop/inside'));
+    await refuses(['--drop', at('drop'), '--store', at('drop/inside'), '--model', at('model.bin')], /inside/);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  log = logged();
+  await parseConfig(usual(), log.log);
+  assert.deepEqual(log.lines, [], 'no warning where the real path is told');
 });
 
 test('numbers that are not whole and positive, and unknown options, are refused', async () => {

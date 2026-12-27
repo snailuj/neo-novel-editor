@@ -3,6 +3,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import type { Log } from '../../server/log.ts';
+import { logText } from './failure.ts';
 
 /** A program and the arguments that always lead. Only tests lead with any, to run a script with node. */
 export interface Command { program: string; lead: readonly string[] }
@@ -77,9 +79,21 @@ const within = (child: string, parent: string) => {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
-async function apart(drop: string, store: string): Promise<void> {
-  const [a, b] = await Promise.all([realpath(drop), realpath(store)]);
-  if (within(a, b) || within(b, a)) throw new ConfigError('--drop and --store must not be one folder, nor one inside the other');
+/** Some sync programs' drives cannot tell a real path. The path given still works there. */
+async function realOr(flag: string, given: string, log: Log): Promise<string> {
+  try {
+    return await realpath(given);
+  } catch (e) {
+    log('warn', `${flag}.no-real-path`, { error: logText(e) });
+    return given;
+  }
+}
+
+async function apart(drop: string, store: string, log: Log): Promise<void> {
+  const a = await realOr('drop', drop, log);
+  const b = await realOr('store', store, log);
+  // where only one has a real path, the two paths as given are the ones that compare
+  if ([[a, b], [drop, store]].some(([one, two]) => within(one, two) || within(two, one))) throw new ConfigError('--drop and --store must not be one folder, nor one inside the other');
 }
 
 async function hintFrom(file: string | undefined): Promise<string | null> {
@@ -88,11 +102,11 @@ async function hintFrom(file: string | undefined): Promise<string | null> {
   return text.split(/\s+/).filter(Boolean).join(' ') || null;
 }
 
-export async function parseConfig(argv: readonly string[]): Promise<Config> {
+export async function parseConfig(argv: readonly string[], log: Log): Promise<Config> {
   const flags = flagsOf(argv);
   const drop = await needed('--drop', flags.drop, 'folder');
   const store = await needed('--store', flags.store, 'folder');
-  await apart(drop, store);
+  await apart(drop, store, log);
   const vad = flags['vad-model'];
   return {
     drop,

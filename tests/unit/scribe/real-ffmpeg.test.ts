@@ -34,7 +34,7 @@ test('real ffmpeg: lengths, silences and the pieces cut at them', { skip: missin
     make(...quiet(700), ...sine(700), '-filter_complex', 'concat=n=2:v=0:a=1', '-c:a', 'aac', '-f', 'adts', path.join(dirs.drop, 'raw.aac'));
     const original = await readFile(long);
 
-    const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once']), whisper: FAKE_WHISPER };
+    const config = { ...await parseConfig(['--drop', dirs.drop, '--store', dirs.store, '--model', dirs.model, '--once'], logged().log), whisper: FAKE_WHISPER };
     let clock = 0;
     const log = logged();
     const code = await watch(config, { now: () => clock, sleep: async (ms) => { clock += ms; }, log: log.log, readers: [audioReader], signal: new AbortController().signal });

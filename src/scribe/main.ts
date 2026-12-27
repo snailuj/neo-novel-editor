@@ -18,7 +18,7 @@ const sleep = async (ms: number, signal: AbortSignal) => {
 };
 
 async function main(): Promise<number> {
-  const config = await parseConfig(process.argv.slice(2));
+  const config = await parseConfig(process.argv.slice(2), log);
   const stop = new AbortController();
   for (const name of ['SIGINT', 'SIGTERM'] as const) {
     process.on(name, () => {
