@@ -325,7 +325,7 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
       }
       const { made } = saved;
       o.made().catch((err: unknown) => { log(why(err)); });
-      if (!made.shelved) tellMade(dialog, made.id, [t('The book was made, but it isn’t on a shelf. File > Reshelve a Book… puts it there. If your File menu doesn’t have it, turn on “Pen names and bound shelves” in Options first.')]);
+      if (!made.shelved) tellMade(dialog, made.id, [t('The book was made, but it isn’t on a shelf. Open it, then File > Reshelve a Book… puts it there. If your File menu doesn’t have it, turn on “Pen names and bound shelves” in Options first.')]);
       else if (!await openBook(dialog, made.id)) tellMade(dialog, made.id, [t('The book was made and is on your shelf, but NEO couldn’t open it.')]);
       return '';
     };

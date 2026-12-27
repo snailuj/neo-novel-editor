@@ -493,7 +493,7 @@ test('a book that is made but not put on a shelf is made once, and the window of
     await openWindow(page);
     await breakChannel(app, 'library:write', 'no room on the disk');
     await makeButton(page).click();
-    await expect(alert(page)).toHaveText('The book was made, but it isn’t on a shelf. File > Reshelve a Book… puts it there. '
+    await expect(alert(page)).toHaveText('The book was made, but it isn’t on a shelf. Open it, then File > Reshelve a Book… puts it there. '
       + 'If your File menu doesn’t have it, turn on “Pen names and bound shelves” in Options first.');
     // as NEO itself names them: the menu's item comes and goes with that option
     const said = await alert(page).textContent();
