@@ -188,6 +188,11 @@ async function route(tree: Tree, { hoard, ops, gate, history }: Pick<HttpOptions
 }
 
 const isApi = (pathname: string) => pathname === '/v1' || pathname.startsWith('/v1/');
+const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.startsWith('/v1/waiting/');
+
+async function waitingRoute(): Promise<Reply> {
+  throw new ApiError('not_served', 404, 'this server has no scribe store; start it with --scribe-store');
+}
 
 /** The page's own errors, so they can be read here: a phone's browser has no console to hand. */
 async function pageLog(log: Log, req: IncomingMessage, method: string): Promise<Reply> {
@@ -211,6 +216,7 @@ function dispatch(tree: Tree, options: HttpOptions, req: IncomingMessage, limit:
   }
   if (web && toPage) return web.answer(method, pathname, req.headers);
   if (pathname === '/v1/log') return pageLog(log, req, method);
+  if (isWaiting(pathname)) return waitingRoute();
   return route(tree, options, req, limit);
 }
 
