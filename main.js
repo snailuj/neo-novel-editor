@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const { Buffer } = require('buffer');
 const plugins = require('./plugins-main.js');
+const { named, commandsOf } = require('./menu-commands.js');
 const store = require('./src/store/index.ts');
 
 // settings.json and secrets.json live in the app's own data folder, not in a library, so
@@ -2033,7 +2034,19 @@ ipcMain.handle('spell:learn', async (_e, word) => {
 // ---------------------------------------------------------------------------
 // Application menu — Help and Format live here, out of the writing room
 // ---------------------------------------------------------------------------
+// The command palette runs an item by its id, and is answered with what the item had to say to the
+// window, so it knows whether that worked: `answers` holds it while the item's click runs.
+let menuCommands = [];
+let answers = null;
+ipcMain.on('menu:commands', (e) => { e.returnValue = menuCommands.map(({ run: _, ...command }) => command); });
+ipcMain.handle('menu:run', (e, id) => {
+  const command = menuCommands.find((c) => c.id === id && c.enabled);
+  if (!command) throw new Error(`the menu has no ${id} now`);
+  answers = [];
+  try { command.run(BrowserWindow.fromWebContents(e.sender)); return answers; } finally { answers = null; }
+});
 function sendToWindow(msg) {
+  if (answers) { answers.push(msg); return; }
   const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   if (w) w.webContents.send('menu', msg);
 }
@@ -2225,7 +2238,8 @@ function greyBookItems(template) {
     : menu));
 }
 
-function buildMenu() {
+// The menu's items, in the words `t` gives them (the command palette's ids are the English ones)
+function menuTemplate(t) {
   const isMac = process.platform === 'darwin';
   const isWin = process.platform === 'win32';
   // macOS and Windows name faces that ship with the OS. Linux has none of
@@ -2254,7 +2268,7 @@ function buildMenu() {
       setImmediate(() => { try { buildMenu(); } catch (err) { logError('menu', err); } });
     }
   });
-  const template = [
+  return [
     // appMenu exists only on macOS — including it on Windows throws,
     // which is exactly what kept NEO from ever opening a window there
     ...(isMac ? [{
@@ -2584,7 +2598,14 @@ function buildMenu() {
       ]
     }
   ];
-  const menu = Menu.buildFromTemplate(featureTemplate(greyBookItems(template), featuresState));
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = named(menuTemplate(t), menuTemplate((words) => words), BOOK_ITEMS);
+  const shown = featureTemplate(greyBookItems(template), featuresState);
+  const menu = Menu.buildFromTemplate(shown);
+  menuCommands = commandsOf(shown, menu, { app, Menu });
   editMenuState.edit = null; // the old menu bar is going: forget its Edit menu first
   Menu.setApplicationMenu(menu);
   if (isMac) {

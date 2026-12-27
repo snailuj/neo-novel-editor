@@ -237,7 +237,7 @@ function menuItems(send, label = 'Plugins') {
   const submenu = [];
   for (const m of discover()) {
     for (const c of m.commands || []) {
-      submenu.push({ label: c.title, click: () => send({ type: 'plugin-command', plugin: m.id, command: c.id }) });
+      submenu.push({ id: `plugin:${m.id}.${c.id}`, label: c.title, click: () => send({ type: 'plugin-command', plugin: m.id, command: c.id }) });
     }
   }
   return submenu.length ? [{ label, submenu }] : [];

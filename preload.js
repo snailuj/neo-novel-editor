@@ -100,5 +100,9 @@ contextBridge.exposeInMainWorld('neo', {
   setUiLanguage: (code) => ipcRenderer.send('i18n:set', code),
   setPressHold: (on) => ipcRenderer.send('pressHold:set', on),
   viewState: (st) => ipcRenderer.send('view:state', st),
+  // the menu's items as commands, for the command palette (menu-commands.js). Running one answers with
+  // the messages its click would have sent to onMenu
+  menuCommands: () => ipcRenderer.sendSync('menu:commands'),
+  runMenuCommand: (id) => ipcRenderer.invoke('menu:run', id),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, msg) => cb(msg))
 });
