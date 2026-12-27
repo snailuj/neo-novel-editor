@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pagesTab, rowMenu } from '../support/library-pages.mjs';
 import { LINES, PAGE, pageAuthors, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
 
-// Typing in an ordinary HTML note in the pane (wiki/note-edit.ts), with real keys. Rules:
+// Typing in an ordinary HTML note in the page column (wiki/note-edit.ts), with real keys. Rules:
 // only the bytes the writer changed change; opening and closing writes nothing; the change
 // is the writer's in the history, on the librarian's note too; a change made to the file
 // elsewhere is merged in when it is in another place and waits for the writer when it is
@@ -63,10 +64,16 @@ test('typing changes only the words typed, as the writer\'s; opening and closing
     await expect(page.locator(LINES).nth(1)).toHaveText('The wall is timber & old.');
     expect(file(library)).toBe(HARBOUR);
     expect(await page.evaluate(() => window.hoard.paneMarks.state().note.pending)).toBe(false);
-    // the pane is still there under the pointer, and narrows once the pointer has gone
-    await expect(page.locator('#side-pane')).toHaveClass(/open/);
+    // the column is as wide as it was while the note was typed in, and stays once the pointer
+    // has gone; the pane on the right was never opened
+    const wide = () => page.locator('#split-column').evaluate((c) => c.getBoundingClientRect().width);
+    const before = await wide();
+    await edit(page);
+    expect(await wide()).toBe(before);
+    await editing(page).click();
     await page.mouse.move(400, 400);
-    await expect(page.locator('#side-pane')).not.toHaveClass(/wide/);
+    await expect(page.locator('#editor-view')).toHaveClass(/split-open/);
+    await expect(page.locator('#side-pane')).not.toHaveClass(/open|wide/);
     await page.evaluate(() => window.hoard.wiki.pane.open('lore/Harbour.html'));
 
     await edit(page);
@@ -218,9 +225,8 @@ test('a comment follows its line while the note is typed in, and the page shown 
 
 test('a note is made, renamed and moved from the tree while it is typed in, and links to it follow', async () => {
   await withNote(async ({ page, library }) => {
-    const tree = page.locator('.hoard-tree');
+    const tree = await pagesTab(page);
     const tide = () => pageFile(library, 'projects/Tide Works.html');
-    await tree.getByRole('button', { name: 'Pages' }).click();
     // made in the folder the writer is in, as an ordinary note, and typed in at once
     await tree.locator('.hoard-tree-name[data-key="lore"]').click();
     await tree.getByRole('button', { name: 'New page' }).click();
@@ -241,7 +247,7 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await edit(page);
     await caretAfter(page, 'Ropes');
     await page.keyboard.type(' too');
-    await tree.getByRole('button', { name: 'Rename Harbour' }).click();
+    await rowMenu(page, 'Harbour', 'Rename page…');
     await tree.getByLabel('New title for “Harbour”').fill('Quay');
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('status')).toContainText('Renamed “Harbour” to “Quay”. Changed 1 link in 1 file. The heading in the note still reads “Harbour”');
@@ -252,7 +258,7 @@ test('a note is made, renamed and moved from the tree while it is typed in, and 
     await caretAfter(page, 'Ropes');
     await page.keyboard.type('!');
     await expect.poll(() => pageFile(library, 'lore/Quay.html')).toBe(renamed.replace('Ropes too', 'Ropes too!'));
-    await tree.getByRole('button', { name: 'Move Salt & Tar' }).click();
+    await rowMenu(page, 'Salt & Tar', 'Move page…');
     await tree.getByLabel('Folder in lore to move “Salt & Tar” to').fill('Smells/Old');
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('status')).toContainText('Moved “Salt & Tar”');
