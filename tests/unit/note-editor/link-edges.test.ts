@@ -445,3 +445,15 @@ describe("the link just before the cursor is still the one the link commands act
     expect(editor.getDoc()).toContain(`${LINK}road</a>`);
   });
 });
+
+describe("typing over a selection that ends a link and reaches into the next list", () => {
+  for (const words of ["Quay", `${LINK}Quay</a>`, "[[Sea|Quay]]"]) {
+    it(`leaves the list after it a list of its own: ${words}`, () => {
+      const lists = (item: string) => `<ul>\n<li>${item}</li>\n</ul>\n<ul>\n<li>b</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>`;
+      const editor = mount(lists(words));
+      select(editor, editor.getDoc().indexOf("ay"), editor.getDoc().indexOf("b</li>") + 1);
+      type(editor, "x");
+      expect(editor.getDoc()).toBe(lists(words.replace("ay", "x")).replace("<ul>\n<li>b</li>\n</ul>\n", ""));
+    });
+  }
+});

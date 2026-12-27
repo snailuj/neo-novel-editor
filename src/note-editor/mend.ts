@@ -121,7 +121,7 @@ export function typedOverEnd(model: Model, from: number, to: number, text: strin
   const run = runAt(model, from);
   const link = run && openAt(run, from).find(isLink);
   if (!link || to < link.closeFrom || linkEdge(model, from)?.end || linkOfWords(model, from, to)) return null;
-  const cleared = deleteRange(model, from, to);
+  const cleared = deleteRange(model, from, to, true);
   const next = model.read(applyChanges(model.source, cleared.changes));
   if (!linkEdge(next, cleared.cursor)?.end) return null;
   return chain(model, cleared, heldText(next, { at: cleared.cursor, all: false }, text));
