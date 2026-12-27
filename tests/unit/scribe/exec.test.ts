@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -111,4 +111,25 @@ test('a child that ends just before this program is told to stop was stopped wit
 // Node throws at once, rather than reporting later, for a .cmd file on Windows or a zero byte in an argument.
 test('a start that node refuses outright is also a fault of the setup', async () => {
   await fails(runProgram(node, ['0', 'a zero \0 byte'], long), 'missing');
+});
+
+test('a program is given its input on stdin and runs in the folder named', async () => {
+  const script = 'let got = ""; process.stdin.setEncoding("utf8").on("data", (d) => { got += d; }).on("end", () => process.stdout.write(JSON.stringify([got, process.cwd()])))';
+  const input = `${'a line\n'.repeat(200_000)}the end`;
+  const out = await runProgram(node, [script], { ...long, input, cwd: dir });
+  assert.deepEqual(JSON.parse(out.stdout), [input, await realpath(dir)]);
+});
+
+test('a program that ends without reading its input is judged by how it ended', async () => {
+  const input = 'x'.repeat(5 * 1024 * 1024);
+  await runProgram(node, ['process.exit(0)'], { ...long, input });
+  await fails(runProgram(node, ['process.exit(4)'], { ...long, input }), 'failed');
+});
+
+test('a failure carries what was printed on stdout, outside the message', async () => {
+  const e = await fails(runProgram(node, ['process.stdout.write("private words"); process.exitCode = 1'], long), 'failed');
+  assert.equal(e.stdout, 'private words');
+  assert.doesNotMatch(e.message, /private/);
+  const late = await fails(runProgram(node, ['process.stdout.write("said so far"); setInterval(() => {}, 1000)'], { timeoutMs: 3000 }), 'timeout');
+  assert.equal(late.stdout, 'said so far');
 });

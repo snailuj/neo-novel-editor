@@ -20,6 +20,10 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Whisper prints the words on stdout, which nothing here has a use for. */
   discardStdout?: boolean;
+  /** Written to the program's stdin, which is then closed. */
+  input?: string;
+  /** The folder it runs in. */
+  cwd?: string;
 }
 export interface Outcome { stdout: string; stderr: string }
 export type RunProgram = (command: Command, args: readonly string[], options: RunOptions) => Promise<Outcome>;
@@ -34,7 +38,9 @@ export class ProgramError extends Error {
   readonly tail: string;
   /** All it said on stderr, to be searched and never logged. */
   readonly said: string;
-  constructor(fault: ProgramFault, program: string, detail: string, code: number | null = null, tail = '', said = tail) {
+  /** What it printed before it failed, to be searched and never logged. */
+  readonly stdout: string;
+  constructor(fault: ProgramFault, program: string, detail: string, code: number | null = null, tail = '', said = tail, stdout = '') {
     super(`${program} ${detail}${tail ? `: ${tail}` : ''}`);
     this.name = 'ProgramError';
     this.fault = fault;
@@ -42,10 +48,11 @@ export class ProgramError extends Error {
     this.code = code;
     this.tail = tail;
     this.said = said;
+    this.stdout = stdout;
   }
 }
 
-interface Ending { startError: Error | null; killed: 'timeout' | 'stopped' | null; code: number | null; signal: string | null; stderr: string }
+interface Ending { startError: Error | null; killed: 'timeout' | 'stopped' | null; code: number | null; signal: string | null; stderr: string; stdout?: string }
 
 /** What it said, with only the name of each file it was given: the folders are nobody's business in the log. */
 function withoutFolders(text: string, args: readonly string[]): string {
@@ -55,12 +62,12 @@ function withoutFolders(text: string, args: readonly string[]): string {
 function errorFor(name: string, end: Ending): ProgramError | null {
   if (end.startError) return new ProgramError('missing', name, `could not be started (${(end.startError as NodeJS.ErrnoException).code})`);
   if (end.killed === 'stopped') return new ProgramError('stopped', name, 'was stopped');
-  if (end.killed === 'timeout') return new ProgramError('timeout', name, 'took longer than its time limit');
+  if (end.killed === 'timeout') return new ProgramError('timeout', name, 'took longer than its time limit', null, '', '', end.stdout);
   if (end.code === 0) return null;
-  return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL), end.stderr);
+  return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL), end.stderr, end.stdout);
 }
 
-export const runProgram: RunProgram = (command, args, { timeoutMs, signal, discardStdout }) => new Promise((resolve, reject) => {
+export const runProgram: RunProgram = (command, args, { timeoutMs, signal, discardStdout, input, cwd }) => new Promise((resolve, reject) => {
   const name = path.basename(command.program);
   if (signal?.aborted) {
     reject(new ProgramError('stopped', name, 'was not started'));
@@ -68,7 +75,7 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
   }
   let child: ChildProcess;
   try {
-    child = spawn(command.program, [...command.lead, ...args], { stdio: ['ignore', discardStdout ? 'ignore' : 'pipe', 'pipe'], windowsHide: true });
+    child = spawn(command.program, [...command.lead, ...args], { cwd, stdio: [input === undefined ? 'ignore' : 'pipe', discardStdout ? 'ignore' : 'pipe', 'pipe'], windowsHide: true });
   } catch (e) {
     reject(errorFor(name, { startError: e as Error, killed: null, code: null, signal: null, stderr: '' })!);
     return;
@@ -77,6 +84,9 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
   for (const stream of ['stdout', 'stderr'] as const) {
     child[stream]?.setEncoding('utf8').on('data', (text: string) => { said[stream] = (said[stream] + text).slice(-KEPT); });
   }
+  // a program may end without reading all of its input, and then how it ends says why
+  child.stdin?.on('error', (e: NodeJS.ErrnoException) => { said.stderr += `\n[stdin not all read: ${e.code}]`; });
+  child.stdin?.end(input);
   let startError: Error | null = null;
   let killed: Ending['killed'] = null;
   const kill = (why: 'timeout' | 'stopped') => {
@@ -94,7 +104,7 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
     clearTimeout(timer);
     const settle = () => {
       signal?.removeEventListener('abort', onStop);
-      const error = errorFor(name, { startError, killed, code, signal: ended, stderr: withoutFolders(said.stderr, args) });
+      const error = errorFor(name, { startError, killed, code, signal: ended, stderr: withoutFolders(said.stderr, args), stdout: said.stdout });
       if (error) reject(error);
       else resolve(said);
     };
