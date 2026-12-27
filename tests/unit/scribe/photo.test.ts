@@ -464,6 +464,7 @@ test('claude out of reach is waited for, five minutes and doubling to six hours,
   assert.deepEqual([item.state, item.tries, item.photo], ['waiting', 0, null]);
   assert.deepEqual(await listing(), ['page.jpg'], 'no note within the day');
   assert.deepEqual(events('claude.waiting').map(({ reason }) => reason), ['Claude\'s usage limit has been reached, or the account has no credit left.']);
+  assert.deepEqual(events('claude.still-waiting').map(({ nextTryMs }) => nextTryMs / MINUTE), [10, 20, 40, 80, 160, 320, 360, 360, 360], 'each try in vain says when the next is');
   assert.equal(events('claude.back').length, 0);
   assert.equal(events('item.try-failed').length, 0);
 });

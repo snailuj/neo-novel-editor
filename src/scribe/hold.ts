@@ -28,11 +28,13 @@ export class Hold {
   get held(): boolean { return this.#now() < this.#until; }
 
   failed(fault: Unavailable, sha256: string): void {
-    if (this.#delay === 0) {
-      this.#since = this.#now();
-      this.#log('warn', 'claude.waiting', { reason: fault.plain, then: 'photos wait and are tried again later; recordings go on', detail: fault.message });
-    }
-    this.#delay = this.#delay === 0 ? FIRST : Math.min(this.#delay * 2, MOST);
+    const first = this.#delay === 0;
+    if (first) this.#since = this.#now();
+    this.#delay = first ? FIRST : Math.min(this.#delay * 2, MOST);
+    const why = { reason: fault.plain, detail: fault.message, nextTryMs: this.#delay };
+    if (first) this.#log('warn', 'claude.waiting', { ...why, then: 'photos wait and are tried again later; recordings go on' });
+    // or a long wait looks like a program that has stopped
+    else this.#log('info', 'claude.still-waiting', { ...why, waitedMs: this.#now() - this.#since });
     this.#until = this.#now() + this.#delay;
     this.plain = fault.plain;
     this.blamed = sha256;
