@@ -19,6 +19,7 @@ import { chain, changeList } from '../../note-editor/chain.ts';
 import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import type { Elem, Model } from '../../note-editor/model.ts';
+import { draftField, setDraft } from '../../note-editor/draft.ts';
 import { dressing, inCells, linkLook, outOfSight, type NoteHost } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
 import { lineBreak } from '../../note-editor/markup.ts';
@@ -321,6 +322,16 @@ function cuts(tr: Transaction, { marks, signs }: Shown, raw: readonly Change[]):
   return strays(now) > strays(was) || (tagged && stuckAt(now, put) > stuckAt(was, raw));
 }
 
+/** Whether an edit begins a link round words with a part of a suggestion in them, or of its words, which the link would cut in two once it is finished. */
+function linksPart(tr: Transaction): boolean {
+  const draft = tr.effects.find((e) => e.is(setDraft))?.value;
+  if (draft?.origin.kind !== 'words' || tr.startState.field(draftField, false)) return false;
+  const { doc } = tr.startState;
+  const [now, { from, to }] = [tr.newDoc.toString(), draft];
+  const link = `<a href="">${now.slice(draft.bar! + 1, to)}</a>`;
+  return stuckAt(now.slice(0, from) + link + now.slice(to), [{ from, to: from + link.length }]) > stuckAt(doc.toString(), [tr.startState.selection.main]);
+}
+
 /** Why an edit was not made: it would cut a suggestion in two, or format it so that it could not be settled, or change the heading that is not shown. */
 export type Refused = 'split' | 'format' | 'title';
 
@@ -343,6 +354,11 @@ function guardEdit(tr: Transaction, model: Model, shown: Shown, tell: (why: Refu
   const caret = edit?.cursor ?? tr.newSelection.main.head;
   if (caret < shown.headed || (edit?.changes ?? raw).some((c) => c.from < shown.headed)) return offTitle(tr, model, shown, tell);
   if (edit) return edit.changes.length ? spec(edit, tr) : [];
+  if (linksPart(tr)) {
+    tell('format');
+    // what the writer types on is a note's name, and goes in place of no words
+    return { selection: { anchor: tr.startState.selection.main.to } };
+  }
   if (!cuts(tr, shown, raw)) return tr;
   tell(tr.isUserEvent('input.format') || tr.isUserEvent('input.complete') ? 'format' : 'split');
   return [];
