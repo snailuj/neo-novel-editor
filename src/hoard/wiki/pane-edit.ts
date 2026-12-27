@@ -385,7 +385,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     // a rename or move under way gives the page its new id first
     await pane.held();
     const page = o.page();
-    if (!page) return;
+    // an ordinary note has its own editor, and none of its lines were typed here
+    if (!page || isNote()) return;
     fresh = false;
     const at = read();
     if (at.same) {

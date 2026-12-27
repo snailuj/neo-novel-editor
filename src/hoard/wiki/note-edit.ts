@@ -595,6 +595,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     flush,
     keepTyped,
     saved,
+    /** Whether words in the editor are not in the file, now that a save has been tried. */
+    unsaved: () => !!session && !nothingToSave(session),
     editing: () => !!session,
     /** For tests and the console. */
     state: () => ({ editing: session?.id ?? null, conflict: typeof session?.conflict === 'string', pending: !!timer, kept: kept.ids(), text: session?.editor.getDoc() ?? null, beside: besideNow(o.page()?.id ?? '') || null }),
