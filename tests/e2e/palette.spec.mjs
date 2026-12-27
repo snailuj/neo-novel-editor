@@ -230,10 +230,11 @@ test('NEO\'s own keys: each one in the shortcuts window is in the palette, or is
     await page.keyboard.press('Escape');
     const keys = await page.evaluate(() => bookShortcutSections().flatMap((s) => s.rows.map((r) => ({ keys: [r[0]].flat(), does: r[1] }))));
     // moving about by the keyboard, a second key for the same thing, and what typing itself does
-    const HANDS = new Set(['F6']);
+    const HANDS = new Set(['F6', 'Ctrl+P']);
     const missing = keys.filter(({ keys }) => keys.some((k) => /^(?:Ctrl|Shift)\+(?!Tab)/.test(k)) && !keys.some((k) => inPalette.has(k) || HANDS.has(k)));
     expect(keys.length).toBeGreaterThan(20);
     expect(missing).toEqual([]);
+    expect(keys).toContainEqual({ keys: ['Ctrl+P'], does: 'Run a command' });
   } finally {
     await fixture.close();
   }

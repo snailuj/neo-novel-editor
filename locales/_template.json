@@ -324,6 +324,7 @@
   "Every book gets a cover on the shelf: an abstract with the title set in type. With an OpenAI key, NEO can also read a story once it passes {n} words and paint a cover from the text. Paintings stay on your shelf — exports never include them.": "",
   "Every book in your library is already on a shelf": "",
   "Every chapter is the same as now": "",
+  "Every command NEO has: type a few letters, then Enter.": "",
   "Export": "",
   "Export “{title}”": "",
   "Export Chapter…": "",
