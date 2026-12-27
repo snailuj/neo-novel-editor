@@ -2405,7 +2405,7 @@ function sidePaneForTab(name) {
   const dar = name === 'darlings' && !!book && snapsCan() && !IS_POCKET; // (Pocket's own list: later)
   $('#editor-view').classList.toggle('darlings-tab', dar);
   if (dar) { snapList(); $('#side-pane').classList.add('open'); }
-  else if (was && $('#side-pane').dataset.pinned !== '1') $('#side-pane').classList.remove('open');
+  else if (was && !pinnedOpen($('#side-pane'))) $('#side-pane').classList.remove('open');
 }
 
 // ---- the note walks ahead ----
