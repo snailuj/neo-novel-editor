@@ -66,7 +66,7 @@ interface Long { check(payload: unknown): void; long(payload: unknown): boolean;
 /** Channels that change nothing: a key on one is ignored, since keeping its answer would only cost room. */
 const READS: ReadonlySet<string> = new Set([
   'ping', 'git.status', 'git.blame', 'git.findings', 'marks.list', 'pages.list', 'pages.read', 'pages.typed', 'review.owners', 'companion.state',
-  'ripple.overview',
+  'ripple.overview', 'pages.names', 'pages.backlinks', 'pages.dead-names',
 ]);
 
 const asData = (data: unknown): Record<string, unknown> | undefined =>
