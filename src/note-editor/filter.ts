@@ -6,11 +6,11 @@ import { EditorSelection, EditorState, Transaction, type TransactionSpec } from 
 import { defects } from './balance.ts';
 import { chain } from './chain.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
-import { parseModel, type Model } from './model.ts';
+import type { Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
-import { modelField, pending, revealed, trusted } from './state.ts';
+import { modelField, pending, rawChanges, revealed, trusted, type Raw } from './state.ts';
 import { nextUnit } from './units.ts';
 
 /** True when a range removes only markup, so the eye would see nothing go. */
@@ -34,23 +34,11 @@ function route(model: Model, from: number, to: number, text: string, tr: Transac
   if (text === "\n" && !tr.isUserEvent("input.paste")) {
     if (from === to) return splitBlock(model, from);
     const cleared = deleteRange(model, from, to);
-    const next = parseModel(applyChanges(model.source, cleared.changes));
+    const next = model.read(applyChanges(model.source, cleared.changes));
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
   if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);
   return insertText(model, from, to, text, pendingWrap(model, from, tr.startState.field(pending)));
-}
-
-interface Raw {
-  from: number;
-  to: number;
-  text: string;
-}
-
-function rawChanges(tr: Transaction): Raw[] {
-  const out: Raw[] = [];
-  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, text: insert.sliceString(0, insert.length, "\n") }));
-  return out;
 }
 
 /** Several changes at once (a drag that moves text) are redone last first. */
@@ -60,7 +48,7 @@ function reroute(model: Model, raw: Raw[], tr: Transaction): Edit {
   for (const change of raw.reverse()) {
     const next = route(current, change.from, change.to, change.text, tr);
     edit = chain(model, edit, next);
-    current = parseModel(applyChanges(model.source, edit.changes));
+    current = model.read(applyChanges(model.source, edit.changes));
   }
   return edit;
 }
