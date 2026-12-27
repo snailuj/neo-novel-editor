@@ -1,4 +1,4 @@
-// The plugin API, versions 1 to 4, as types. plugins.js implements the window half
+// The plugin API, versions 1 to 7, as types. plugins.js implements the window half
 // (what activate(neo) receives) and plugins-main.js the main half (what a manifest's
 // `main` entry's activate(host) receives); this file follows them.
 
@@ -43,6 +43,12 @@ interface NeoEvents {
   selection: { readonly place: Readonly<NeoPlace> | null };
   /** The chapters were drawn anew; the host has already rebuilt every highlight. */
   rendered: { readonly bookId: string };
+  /** API 7: the page column opened, or closed by the writer or by a plugin. */
+  'column-open': Record<string, never>;
+  'column-close': Record<string, never>;
+  /** API 7: the Notes screen came into view, or gave way to the shelf or a book. */
+  'notes-open': Record<string, never>;
+  'notes-close': Record<string, never>;
 }
 
 type NeoEventName = keyof NeoEvents;
@@ -246,6 +252,85 @@ interface NeoApiV5 extends NeoApiV4 {
   addPane(pane: { id: string; title: string; side?: boolean }): NeoPaneV5;
 }
 
+/** Paragraphs of a chapter on the page: count of them, from pIdx on, or with a count of 0 the point before pIdx. */
+interface NeoParagraphs {
+  chId: string;
+  pIdx: number;
+  count: number;
+}
+
+/** What activate(neo) receives for API 6: API 5, with whole paragraphs read and replaced. */
+interface NeoApiV6 extends NeoApiV5 {
+  /**
+   * The HTML inside each paragraph of a chapter of the open book, indexed as chapter()'s
+   * paragraphs are; null for a chapter that is not in the open book.
+   */
+  paragraphHTML(chId: string): string[] | null;
+  /**
+   * Puts whole paragraphs in the place of others through the editor, so one undo of the
+   * writer's takes all of it back, and NEO saves it as it saves typing. With a count of 0
+   * they go in before pIdx (at the end, for the number of paragraphs there are); with an
+   * empty list the others go, and leave an empty line where no paragraph is beside them. The
+   * selection, focus and scroll stay, but for an end in a paragraph that went, which goes
+   * to the first that came. expected is what paragraphHTML gave for the count
+   * paragraphs. Each string of paragraphs is one <p>, cleaned to what NEO's own chapters
+   * hold: other elements lose their tags and keep their words.
+   * Refused as replace is, with nothing changed: missing also when something that is not a
+   * paragraph, such as a heading, stands between the paragraphs, and stale when one of
+   * them holds other HTML than expected. Rejects with TypeError for arguments that are
+   * not these, or with nothing to take out and nothing to put in.
+   */
+  replaceParagraphs(at: NeoParagraphs, expected: readonly string[], paragraphs: readonly string[]): Promise<NeoReplaceResult>;
+  /**
+   * Writes a chapter of the open book to its file now, as the page has it, and not when
+   * NEO's own timer comes round. Resolves once the file holds it; rejects when it could not be
+   * written (NEO tries again by itself) or the chapter is not in the open book.
+   */
+  saveChapter(chId: string): Promise<void>;
+}
+
+/**
+ * The page column (API 7): the host's one region beside the manuscript, full height, with a
+ * divider the writer drags. Every call of column() hands back the same element. Taking it makes
+ * the column's shortcut (Ctrl+Backslash, View > Page Column) work; a plugin that fails gives it back,
+ * closed and emptied.
+ */
+interface NeoColumn {
+  readonly element: HTMLDivElement;
+  /** Opens the column; true once it is open, false once the plugin failed to activate. */
+  open(): boolean;
+  /** Closes it; the keyboard goes back to the book's caret if it was in the column. */
+  close(): void;
+  isOpen(): boolean;
+  /** Told each time it closes, whoever closed it. Returns the unsubscribe. */
+  onClose(fn: (detail: Record<string, never>) => void): () => void;
+  /** Told when its width changes while it is open. Returns the unsubscribe. */
+  onResize(fn: (detail: { readonly width: number }) => void): () => void;
+}
+
+/**
+ * The Notes screen (API 7): the host's one region that shows with no book open, a list on the left
+ * and a page on the right. Every call of notes() hands back the same two elements. Taking it makes the
+ * Books | Notes switch show; a plugin that fails gives it back, emptied.
+ */
+interface NeoNotesScreen {
+  readonly list: HTMLDivElement;
+  readonly page: HTMLElement;
+  /** Whether it shows now: 'notes-open' and 'notes-close' tell when that changes. */
+  isOpen(): boolean;
+}
+
+/** What activate(neo) receives for API 7: API 6, with nav tabs, the page column and the Notes screen. */
+interface NeoApiV7 extends NeoApiV6 {
+  /**
+   * As API 5's addPane, and with nav: true a tab of the left-hand pane, beside Chapters, whose
+   * show() opens that pane on the tab. A pane is a nav tab or a side section, not both.
+   */
+  addPane(pane: { id: string; title: string; side?: boolean; nav?: boolean }): NeoPaneV5;
+  column(): NeoColumn;
+  notes(): NeoNotesScreen;
+}
+
 interface NeoPluginBase {
   /** The id in the plugin's plugin.json. */
   id: string;
@@ -288,10 +373,20 @@ interface NeoPluginV5 extends NeoPluginBase {
   activate(neo: NeoApiV5): void | Promise<void>;
 }
 
-type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5;
+interface NeoPluginV6 extends NeoPluginBase {
+  apiVersion: 6;
+  activate(neo: NeoApiV6): void | Promise<void>;
+}
+
+interface NeoPluginV7 extends NeoPluginBase {
+  apiVersion: 7;
+  activate(neo: NeoApiV7): void | Promise<void>;
+}
+
+type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7;
 
 declare const NeoPlugins: {
-  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5)[];
+  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7)[];
   register(plugin: NeoPlugin): void;
   /**
    * true when a value is a place: an object with chId a non-empty string, pIdx, off and

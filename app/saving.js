@@ -312,6 +312,8 @@ function saveRefused(bookId, chId, err) {
   if (refusedTold[key]) return;
   refusedTold[key] = true;
   window.neo.logError('save refused: ' + key + ': ' + (err && err.stack || err));
+  // the phone page's status line says where unsent words are; the toast would name folders it has not got
+  if (window.neo.tellsUnsent) return;
   toast(t('“{name}” could not be saved. NEO keeps trying. If you close the book or quit first, its words are kept in an Unsaved folder: in your library, or in NEO’s own folder if the library cannot take them.', { name: chapterName(chId) }), 10000);
 }
 // The copies this window has had made in Unsaved, by book and chapter: each one's
@@ -448,6 +450,14 @@ function persistChapter(chId, html, after) {
     writing[chId]--;
     if (chapterChain[key] === p) delete chapterChain[key];
   });
+}
+
+// The chapter as the page has it now, on disk once this resolves: what waits for
+// its timer is written at once, and a write under way is waited for.
+function saveChapterNow(chId) {
+  if (!book || chapterHTML[chId] === undefined) return Promise.resolve();
+  if (chapterHTML[chId] !== savedHTML[chId]) return persistChapter(chId);
+  return chapterChain[book.id + '/' + chId] || Promise.resolve();
 }
 
 // Is the copy on disk worth a chapter of its own? Only when it holds a word

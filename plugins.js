@@ -3,7 +3,9 @@
 // and stylesheet. The script calls NeoPlugins.register, and its activate(neo)
 // is handed these calls (apiFor):
 //   on(event, fn)             book-open, book-close, chapter-change,
-//                             chapter-saved, selection and rendered;
+//                             chapter-saved, selection and rendered; and
+//                             column-open and column-close, as the page
+//                             column opens and closes (API 7);
 //                             chapter-saved carries html, the text the
 //                             write put in the file, and previous, what
 //                             the file held before it as this window knew
@@ -11,9 +13,12 @@
 //   book(), chapter(chId)     copies of the open book and of a chapter
 //   addPane({ id, title })    a tab of its own beside Notes; for API 3,
 //                             with side: true, a section of the right-hand
-//                             pane beside the manuscript instead
+//                             pane beside the manuscript instead; for API 7,
+//                             with nav: true, a tab of the left-hand pane
+//                             beside Chapters
 //   addCommand(id, run)       the handler for a command in the Plugins menu
-//   status(text)              a quiet line among the counters
+//   status(text)              a quiet line among the counters, or at the
+//                             foot of the list on the Notes screen
 //   invoke(channel, payload)  a call to its own main half (plugins-main.js)
 // and, for a plugin written for API 2:
 //   where()                   where the writer is, as a place (see where)
@@ -31,6 +36,22 @@
 // and, for a plugin written for API 5, on each side section addPane makes:
 //   wide(on)                  the right-hand pane made wider while on, for
 //                             work in the section (see wide)
+// and, for a plugin written for API 6:
+//   paragraphHTML(chId)       the HTML inside each paragraph of a chapter
+//   replaceParagraphs(at, expected, paragraphs)
+//                             whole paragraphs put in place of others, or in
+//                             between two, as one edit (see replaceParagraphs)
+//   saveChapter(chId)         a chapter written to its file now, not when NEO's
+//                             own timer comes round
+// and, for a plugin written for API 7:
+//   column()                  the page column, beside the manuscript: one
+//                             host-owned region, so every call gives the same
+//                             element. { element, open(), close(), isOpen(),
+//                             onClose(fn), onResize(fn) } (see column)
+//   notes()                   the Notes screen's two sides, shown with no book
+//                             open: { list, page, isOpen() } (see notesOf).
+//                             It opens and closes with notes-open and
+//                             notes-close
 // None of them writes a file: replace edits the page as typing does, and a
 // chapter reaches the disk through persistChapter alone. That is no wall.
 // A plugin's script runs in NEO's page, where window.neo, NEO's own way to
@@ -46,8 +67,10 @@
 'use strict';
 
 (() => {
-  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5]);
-  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered'];
+  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
+  // column-open and column-close come from the page column (see column), notes-open and
+  // notes-close from the Notes screen, and all four are API 7's
+  const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close', 'notes-open', 'notes-close'];
 
   // One entry per plugin that registered: { id, listeners, panes, commands,
   // highlights, status, told, disposed }. listeners maps an event name to a
@@ -445,6 +468,8 @@
   // edit throws. edit returns what it changed, { p, off, len, text }: len
   // units at off in paragraph p now read text. The writer's ends later in
   // p move with the words after it; null, for nothing changed, moves none.
+  // An edit that puts new paragraphs in the place of others returns
+  // { spotOf }, which says where an end in one of the old ones goes.
   function withWriterCaret(edit) {
     const sel = getSelection();
     const scroller = document.getElementById('paper-scroll');
@@ -466,6 +491,8 @@
       change = edit();
     } finally {
       const back = ({ node, offset, spot }) => {
+        const instead = spot && change && change.spotOf ? change.spotOf(spot) : null;
+        if (instead) return pointIn(instead.p, instead.off) || [instead.p, 0];
         if (!spot || !spot.p.isConnected) return [node, offset];
         const here = change && spot.p === change.p;
         const off = here ? moved(change, spot.off) : spot.off;
@@ -550,6 +577,122 @@
           log(entry.id, `replace was undone: the paragraph read ${shown(got)} where ${shown(want)} was meant`);
         } else if (got !== was) {
           log(entry.id, `replace was refused, and nothing undone: the paragraph read ${shown(got)} where ${shown(was)} was`);
+        }
+        return null;
+      });
+    } finally {
+      if (lifted) body.contentEditable = 'false';
+    }
+    return change ? { ok: true } : refused('blocked');
+  }
+
+  // What a paragraph may hold: the elements NEO's own chapters are made of,
+  // with the attributes they carry. Anything else in the HTML a plugin gives
+  // loses its tags and keeps its words, or goes whole where it holds none to
+  // read. null for HTML that is not one paragraph.
+  const INLINE = new Set(['B', 'I', 'EM', 'STRONG', 'U', 'S', 'STRIKE', 'SUB', 'SUP', 'BR', 'SPAN']);
+  const ATTRIBUTE = /^(?:class|style|dir|lang|contenteditable|data-[a-z0-9-]+)$/;
+  function cleanParagraph(html) {
+    const holder = document.createElement('template'); // parsed, never run or loaded
+    holder.innerHTML = html;
+    const p = holder.content.firstElementChild;
+    if (!p || p.tagName !== 'P' || holder.content.childElementCount !== 1 || holder.content.textContent.trim() !== p.textContent.trim()) return null;
+    for (const el of p.querySelectorAll('script, style, template, iframe, object, embed, noscript')) el.remove();
+    for (const el of [p, ...p.querySelectorAll('*')]) {
+      if (el !== p && !INLINE.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
+      for (const { name } of [...el.attributes]) if (!ATTRIBUTE.test(name)) el.removeAttribute(name);
+    }
+    if (!p.firstChild) p.append(document.createElement('br')); // an empty line, as NEO writes one
+    return p.outerHTML;
+  }
+
+  // the HTML inside each paragraph of a chapter, indexed as a place's pIdx
+  // counts them and read where readChapter reads their text
+  function paragraphHTML(chId) {
+    const root = rootOf(chId);
+    return root && [...root.querySelectorAll('p')].map((p) => p.innerHTML);
+  }
+
+  // The chapter's words are in its file once this resolves. A write that failed
+  // rejects, and NEO tries it again as it does any other.
+  async function saveChapter(entry, chId) {
+    if (typeof chId !== 'string' || !chId) throw madeFor(entry.id, new TypeError(`saveChapter takes a chapter's id, not ${shown(chId)}`));
+    const open = openedBook();
+    if (entry.disposed || !open || !open.chapterOrder.includes(chId)) throw madeFor(entry.id, new Error(`saveChapter: ${chId} is not in the open book`));
+    try {
+      await get.saveChapter(chId);
+    } catch (err) {
+      throw madeFor(entry.id, err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  // Whole paragraphs put in the place of count others, from pIdx on, through
+  // the editor, so the engine's undo takes all of it back at once; with a
+  // count of 0 they go in before pIdx, and with none to put in the others go.
+  // Refused as replace refuses, with nothing changed: stale when what is
+  // inside the count paragraphs is not `expected`, missing when they are not
+  // on the page or something that is not a paragraph stands between them.
+  async function replaceParagraphs(entry, at, expected, paragraphs) {
+    const bad = (message) => madeFor(entry.id, new TypeError(message));
+    const whole = (n) => Number.isInteger(n) && n >= 0;
+    if (!at || typeof at.chId !== 'string' || !at.chId || !whole(at.pIdx) || !whole(at.count)) throw bad(`replaceParagraphs takes { chId, pIdx, count } with whole numbers, not ${shown(at)}`);
+    if (!Array.isArray(expected) || expected.length !== at.count || expected.some((html) => typeof html !== 'string')) throw bad(`replaceParagraphs takes the HTML inside each of the ${at.count} paragraphs as expected, not ${shown(expected)}`);
+    const wanted = Array.isArray(paragraphs) ? paragraphs.map((html) => (typeof html === 'string' ? cleanParagraph(html) : null)) : [null];
+    if (wanted.includes(null)) throw bad(`replaceParagraphs puts in <p> elements, one to a string, not ${shown(paragraphs)}`);
+    if (at.count === 0 && wanted.length === 0) throw bad('replaceParagraphs was given nothing to take out and nothing to put in');
+    const refused = (reason) => ({ ok: false, reason });
+    if (entry.disposed) return refused('blocked');
+    if (composing) return refused('busy');
+    if (closing || !openedBook() || get.currentTab() !== 'manuscript') return refused('hidden');
+    const body = openedBook().chapterOrder.includes(at.chId) ? bodyOf(at.chId) : null;
+    const all = body ? [...body.querySelectorAll('p')] : [];
+    if (at.pIdx + at.count > all.length || all.length === 0) return refused('missing');
+    const follows = (a, b) => a && b && a.nextElementSibling === b;
+    const old = all.slice(at.pIdx, at.pIdx + at.count);
+    if (old.some((p, i) => i > 0 && !follows(old[i - 1], p))) return refused('missing');
+    if (old.some((p, i) => p.innerHTML !== expected[i])) return refused('stale');
+    // The editor replaces what is inside a selection, so where paragraphs
+    // only come or only go, one beside them is written again as it is.
+    let kept = null;
+    if (at.count === 0 || wanted.length === 0) {
+      const [before, after] = [all[at.pIdx - 1], all[at.pIdx + at.count]];
+      if (before && (at.count === 0 || follows(before, old[0]))) { kept = { p: before, i: 0 }; old.unshift(before); wanted.unshift(before.outerHTML); }
+      else if (after && (at.count === 0 || follows(old[old.length - 1], after))) { kept = { p: after, i: wanted.length }; old.push(after); wanted.push(after.outerHTML); }
+      else wanted.push('<p><br></p>');
+    }
+    const lifted = isHeld(at.chId) && !body.isContentEditable;
+    if ((!body.isContentEditable && !lifted) || old.some((p) => p.classList.contains('ghost'))) return refused('blocked');
+    const first = all.indexOf(old[0]);
+    const read = (p) => [p.getAttribute('class') || '', p.innerHTML].join('\n');
+    const readHTML = (html) => { const t = document.createElement('template'); t.innerHTML = html; return read(t.content.firstElementChild); };
+    const want = [...all.slice(0, first).map(read), ...wanted.map(readHTML), ...all.slice(first + old.length).map(read)];
+    const was = body.innerHTML;
+    if (lifted) body.contentEditable = 'true';
+    let change = null;
+    try {
+      change = withWriterCaret(() => {
+        body.focus({ preventScroll: true });
+        const range = document.createRange();
+        range.setStart(old[0], 0);
+        range.setEnd(old[old.length - 1], old[old.length - 1].childNodes.length);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        // as in replace: NEO's filters on typing can refuse it
+        const asked = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: null });
+        const inserted = body.dispatchEvent(asked) && document.execCommand('insertHTML', false, wanted.join(''));
+        const now = [...body.querySelectorAll('p')];
+        if (now.length === want.length && now.every((p, i) => read(p) === want[i])) {
+          const spots = (spot) => {
+            if (!old.includes(spot.p)) return null;
+            if (kept && spot.p === kept.p) return { p: now[first + kept.i], off: spot.off };
+            return { p: now[Math.min(first + (kept && kept.i === 0 ? 1 : 0), now.length - 1)], off: 0 };
+          };
+          return { spotOf: spots };
+        }
+        if (inserted && body.innerHTML !== was) {
+          document.execCommand('undo');
+          log(entry.id, `replaceParagraphs was undone: ${now.length} paragraphs came out where ${want.length} were meant, or one of them reads otherwise`);
         }
         return null;
       });
@@ -777,16 +920,19 @@
   // a chapter heals its text (stray no-break spaces, old placeholder marks),
   // and NEO holds the old HTML until the writer types there.
   function readChapter(chId) {
+    const root = rootOf(chId);
+    return root && { id: chId, html: get.chapterHTML(chId), paragraphs: [...root.querySelectorAll('p')].map((p) => p.textContent) };
+  }
+
+  // what holds a chapter's paragraphs: its body on the page, or its HTML
+  // read aside; null for a chapter not in the open book
+  function rootOf(chId) {
     const book = openedBook();
     const html = book && book.chapterOrder.includes(chId) ? get.chapterHTML(chId) : undefined;
     if (typeof html !== 'string') return null;
-    let root = bodyOf(chId);
-    if (!root) {
-      const inert = document.createElement('template'); // parsed, never run or loaded
-      inert.innerHTML = html;
-      root = inert.content;
-    }
-    return { id: chId, html, paragraphs: [...root.querySelectorAll('p')].map((p) => p.textContent) };
+    const inert = document.createElement('template'); // parsed, never run or loaded
+    inert.innerHTML = bodyOf(chId) ? '' : html;
+    return bodyOf(chId) || inert.content;
   }
 
   // A pane is a plugin's own tab beside Notes, Outline and Darlings, named
@@ -800,25 +946,42 @@
   // one set of ids.
   const PANE_ID = /^[a-z][a-z0-9-]{0,31}$/;
   const PANE_KEYS = ['id', 'title', 'side'];
-  function addPane(entry, spec, apiVersion) {
-    const { id, title, side } = spec || {};
+  const PANE_KEYS_V7 = [...PANE_KEYS, 'nav'];
+  function checkPane(entry, spec, apiVersion) {
+    const { id, title } = spec || {};
     if (typeof id !== 'string' || !PANE_ID.test(id)) throw new TypeError(`a pane's id is a lower-case name such as "notes-index", not ${text(id)}`);
     if (typeof title !== 'string' || !title.trim()) throw new TypeError(`pane ${id} needs a title`);
     if (entry.panes.has(id)) throw new TypeError(`pane ${id} is added already`);
     // API 1 and 2 took any other keys and ignored them, and still do
-    const v3 = apiVersion >= 3;
-    if (v3) {
-      const odd = Object.keys(spec).find((key) => !PANE_KEYS.includes(key));
-      if (odd !== undefined) throw new TypeError(`pane ${id} takes id, title and side, not ${text(odd)}`);
-      if (side !== undefined && typeof side !== 'boolean') throw new TypeError(`pane ${id}'s side is true or false, not ${shown(side)}`);
+    if (apiVersion >= 3) checkPlace(spec, apiVersion);
+  }
+  // where a pane goes: its side (API 3) and nav (API 7), and no other key
+  function checkPlace(spec, apiVersion) {
+    const { id, side, nav } = spec;
+    const odd = Object.keys(spec).find((key) => !(apiVersion >= 7 ? PANE_KEYS_V7 : PANE_KEYS).includes(key));
+    if (odd !== undefined) throw new TypeError(`pane ${id} takes ${apiVersion >= 7 ? 'id, title, side and nav' : 'id, title and side'}, not ${text(odd)}`);
+    if (side !== undefined && typeof side !== 'boolean') throw new TypeError(`pane ${id}'s side is true or false, not ${shown(side)}`);
+    // API 7: nav: true makes the pane a tab of the left-hand pane, beside Chapters
+    if (apiVersion >= 7) {
+      if (nav !== undefined && typeof nav !== 'boolean') throw new TypeError(`pane ${id}'s nav is true or false, not ${shown(nav)}`);
+      if (nav && side) throw new TypeError(`pane ${id} is either a nav tab or a side section, not both`);
     }
+  }
+  function addPane(entry, spec, apiVersion) {
+    checkPane(entry, spec, apiVersion);
+    const { id, title, side } = spec;
+    const v3 = apiVersion >= 3;
+    const nav = apiVersion >= 7 && spec.nav; // an older plugin's nav is a key it was always free to pass
     const element = document.createElement('div');
-    const pane = { name: `plugin:${entry.id}:${id}`, title, element, tab: null, section: null };
+    const pane = { name: `plugin:${entry.id}:${id}`, title, element, tab: null, section: null, nav: null };
     const show = () => showPane(entry, pane);
     const made = apiVersion >= 5 ? Object.freeze({ element, show, wide: (on) => wide(entry, pane, on) })
       : v3 ? Object.freeze({ element, show }) : Object.freeze({ element });
     if (entry.disposed) return made;
-    if (v3 && side) {
+    if (nav) {
+      element.className = 'plugin-nav-body';
+      pane.nav = get.navTabs.add({ id: `${entry.id}-${id}`, label: title, panel: element });
+    } else if (v3 && side) {
       const section = document.createElement('section');
       section.className = 'plugin-side';
       section.dataset.plugin = entry.id;
@@ -862,11 +1025,17 @@
   // switched to, and a section's pane opened with the section scrolled into
   // view. A section is shown only where styles.css shows it, so on the
   // Notes, Outline and Darlings tabs nothing moves and the answer is false;
-  // so too with no book open, or once the plugin is disposed.
+  // so too with no book open, or once the plugin is disposed. A nav tab
+  // (API 7) opens the left-hand pane and selects the tab.
   function showPane(entry, pane) {
     if (entry.disposed || !openedBook()) return false;
     if (pane.tab) {
       get.switchTab(pane.name);
+      return true;
+    }
+    if (pane.nav) {
+      document.getElementById('nav-pane').classList.add('open');
+      pane.nav.select();
       return true;
     }
     if (getComputedStyle(pane.section).display === 'none') return false;
@@ -945,7 +1114,7 @@
       slot = entry.status = document.createElement('div');
       slot.className = 'plugin-status';
       slot.dataset.plugin = entry.id;
-      document.getElementById('counters').appendChild(slot);
+      statusPlace().appendChild(slot);
     }
     // the text node's own text changes, as app.js's setText does for the
     // counters: a new node would end the writer's undo run
@@ -957,6 +1126,10 @@
     }
     slot.hidden = !value;
   }
+
+  // the counters are the book's, so the Notes screen has a line of its own
+  const onNotes = () => !!window.NeoNotes && window.NeoNotes.isOpen();
+  const statusPlace = () => document.getElementById(onNotes() ? 'notes-status' : 'counters');
 
   // what activate(neo) receives: API 1, and where, go, replace and
   // highlight from API 2 on
@@ -978,7 +1151,7 @@
         }
       },
       on(event, fn) {
-        if (!EVENTS.includes(event)) throw new TypeError(`no plugin event is called ${event}`);
+        if (!EVENTS.includes(event) || (apiVersion < 7 && /^(?:column|notes)-/.test(event))) throw new TypeError(`no plugin event is called ${event}`);
         if (typeof fn !== 'function') throw new TypeError(`on('${event}') needs a function`);
         if (entry.disposed) return () => {};
         if (!entry.listeners.has(event)) entry.listeners.set(event, new Set());
@@ -1006,6 +1179,16 @@
     if (apiVersion >= 3) api.hold = (chIds) => hold(entry, chIds);
     // nor opens anything
     if (apiVersion >= 4) api.open = (bookId) => open(entry, bookId);
+    if (apiVersion >= 6) {
+      api.paragraphHTML = paragraphHTML;
+      api.saveChapter = (chId) => saveChapter(entry, chId);
+      api.replaceParagraphs = (at, expected, paragraphs) => replaceParagraphs(entry, at, expected, paragraphs);
+    }
+    // nor takes the page column
+    if (apiVersion >= 7) {
+      api.column = () => columnOf(entry);
+      api.notes = () => notesOf(entry);
+    }
     return Object.freeze(api);
   }
 
@@ -1021,6 +1204,103 @@
       log(entry.id, `open ${bookId} failed: ${err && err.message !== undefined ? err.message : text(err)}`);
       return false;
     });
+  }
+
+  // API 7: the page column, a region of the host's beside the manuscript (split-column.js).
+  // There is one, so every plugin's column() answers with its handle on the same element; a plugin
+  // that takes it makes the column's shortcut work, and gives the column back (closed, emptied)
+  // when it is disposed. onClose and onResize hang off the plugin's entry and go with it.
+  function columnOf(entry) {
+    if (entry.column) return entry.column.handle;
+    const split = window.NeoSplit;
+    if (!split || !split.element) throw new TypeError('this window has no page column');
+    const watch = { closers: new Set(), resizers: new Set() };
+    const listener = (set, name) => (fn) => {
+      if (typeof fn !== 'function') throw new TypeError(`${name} takes a function, not ${shown(fn)}`);
+      if (entry.disposed) return () => {};
+      set.add(fn);
+      return () => { set.delete(fn); };
+    };
+    const handle = Object.freeze({
+      element: split.element,
+      open() {
+        if (entry.disposed) return false;
+        split.open();
+        return split.isOpen();
+      },
+      close() { if (!entry.disposed) split.close(); },
+      isOpen: () => !entry.disposed && split.isOpen(),
+      onClose: listener(watch.closers, 'onClose'),
+      onResize: listener(watch.resizers, 'onResize')
+    });
+    entry.column = { handle, ...watch };
+    if (!entry.disposed) split.setAvailable(true);
+    return handle;
+  }
+
+  // What the column tells the plugins that took it, and every plugin that listens for the events
+  function columnHeard(kind, detail) {
+    for (const entry of registry.values()) {
+      if (entry.disposed || !entry.column) continue;
+      const set = kind === 'close' ? entry.column.closers : entry.column.resizers;
+      for (const fn of [...set]) call(fn, detail, (err) => logFailure(entry.id, fn, err, 'listener', `column-${kind}`));
+    }
+  }
+  function watchColumn() {
+    const split = window.NeoSplit;
+    if (!split || !split.on) return;
+    split.on('open', () => dispatch(listenersOf('column-open'), {}));
+    split.on('close', () => {
+      dispatch(listenersOf('column-close'), {});
+      columnHeard('close', {});
+    });
+    split.on('resize', (detail) => columnHeard('resize', { width: detail.width }));
+  }
+
+  // A disposed plugin that held the column hands it back: when no live plugin holds it, it is
+  // closed, emptied and its shortcut does nothing.
+  function releaseColumn(entry) {
+    if (!entry.column) return;
+    entry.column.closers.clear();
+    entry.column.resizers.clear();
+    if ([...registry.values()].some((e) => e !== entry && !e.disposed && e.column)) return;
+    const split = window.NeoSplit;
+    split.setAvailable(false);
+    split.element.replaceChildren();
+  }
+
+  // API 7: the Notes screen, the host's other region (notes-screen.js), which shows when no book
+  // is open. As with the column there is one, every plugin's notes() answers with it, and a plugin
+  // that takes it makes the Books | Notes switch show until it is disposed.
+  function notesOf(entry) {
+    if (entry.notes) return entry.notes;
+    const notes = window.NeoNotes;
+    if (!notes) throw new TypeError('this window has no Notes screen');
+    entry.notes = Object.freeze({ list: notes.list, page: notes.page, isOpen: () => !entry.disposed && notes.isOpen() });
+    if (!entry.disposed) notes.setFilled(true);
+    return entry.notes;
+  }
+  function watchNotes() {
+    if (!window.NeoNotes) return;
+    for (const kind of ['open', 'close']) {
+      window.NeoNotes.on(kind, () => {
+        for (const entry of registry.values()) if (entry.status) statusPlace().appendChild(entry.status);
+        dispatch(listenersOf(`notes-${kind}`), {});
+      });
+    }
+  }
+  function releaseNotes(entry) {
+    if (!entry.notes || [...registry.values()].some((e) => e !== entry && !e.disposed && e.notes)) return;
+    window.NeoNotes.list.replaceChildren();
+    window.NeoNotes.page.replaceChildren();
+    window.NeoNotes.setFilled(false);
+  }
+  // Tells the Notes screen, which may be waiting for a plugin to fill it, that every one has had its
+  // turn: its script has run, or would not load, and its activate has settled
+  function tellLoaded(turns) {
+    if (!window.NeoNotes) return;
+    Promise.all(turns).then(() => Promise.allSettled([...registry.values()].map((entry) => entry.activated)))
+      .then(() => window.NeoNotes.pluginsLoaded());
   }
 
   function dropStyle(id) {
@@ -1039,6 +1319,10 @@
       markHolds();
     }
     for (const pane of entry.panes.values()) {
+      if (pane.nav) {
+        pane.nav.remove(); // back to Chapters if the writer was on it
+        continue;
+      }
       if (pane.section) {
         pane.section.remove();
         if (wideAsks.delete(pane)) markWide();
@@ -1057,6 +1341,8 @@
       }
     }
     entry.panes.clear();
+    releaseColumn(entry);
+    releaseNotes(entry);
     if (entry.status) entry.status.remove();
     entry.status = null;
     dropStyle(entry.id);
@@ -1105,7 +1391,7 @@
       const book = openedBook();
       if (book && entry.told !== openings) tellOpen([entry], { bookId: book.id });
     };
-    if (result && typeof result.then === 'function') result.then(catchUp, (err) => fail(entry, err));
+    if (result && typeof result.then === 'function') entry.activated = result.then(catchUp, (err) => fail(entry, err));
     else catchUp();
   }
 
@@ -1115,6 +1401,9 @@
   function attach(getters) {
     if (get) return;
     get = getters;
+    watchColumn();
+    watchNotes();
+    const turns = [];
     document.addEventListener('selectionchange', () => {
       if (!heard('selection')) return;
       selectionMoved = true;
@@ -1140,13 +1429,18 @@
       script.src = m.rendererUrl;
       script.async = false;
       scriptIds.set(script.src, m.id);
-      // a plugin whose script will not load never registers
-      script.onerror = () => {
-        dropStyle(m.id);
-        log(m.id, `could not load ${m.rendererUrl}`);
-      };
+      turns.push(new Promise((resolve) => {
+        script.onload = resolve;
+        // a plugin whose script will not load never registers
+        script.onerror = () => {
+          dropStyle(m.id);
+          log(m.id, `could not load ${m.rendererUrl}`);
+          resolve();
+        };
+      }));
       document.body.appendChild(script);
     }
+    tellLoaded(turns);
   }
 
   // The id of the plugin an error comes from, or undefined. An error in a

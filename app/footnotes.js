@@ -343,7 +343,7 @@ function renderStickies() {
       if (e.key !== 'Enter' || e.shiftKey) return; // Shift+Enter: another line in the note
       e.preventDefault();
       const pane = $('#side-pane');
-      if (pane.dataset.autoOpened === '1' && pane.dataset.pinned !== '1') pane.classList.remove('open');
+      if (pane.dataset.autoOpened === '1' && !pinnedOpen(pane)) pane.classList.remove('open');
       pane.dataset.autoOpened = '0';
       returnToMark(s.id);
     });

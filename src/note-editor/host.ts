@@ -21,3 +21,8 @@ export interface NoteHost {
 const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes: () => [] };
 
 export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => values[0] ?? NOWHERE });
+
+/** True for hrefs that name another site or a scheme, which are never "missing notes". */
+const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
+
+export const isMissing = (host: NoteHost, href: string): boolean => !isExternal(href) && !host.linkExists(href);

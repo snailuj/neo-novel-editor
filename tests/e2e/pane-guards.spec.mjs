@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ADA, VAULT, launchVault, openNote } from '../support/notes-vault.mjs';
 import { LINES, PAGE, pageBeside, pageFile, selectIn } from '../support/pane-page.mjs';
 
 // The images of no width that give the caret a place beside a link or an image at a line's
@@ -161,6 +162,26 @@ test('a copy that takes in the title above the page carries no guard, and nor do
       expect(bare(got)).toEqual(NONE);
       expect(await page.locator(GUARDS).count()).toBe(1);
     }, { librarian });
+  }
+});
+
+test('a copy on the Notes screen, with no book open, carries no guard', async () => {
+  const vault = await launchVault({ notes: { ...VAULT, [ADA]: html(`words here ${PIECES['a web link']}`) } });
+  try {
+    const { app, page } = vault;
+    await openNote(page, 'Ada Vell', 'Wiki');
+    await expect(page.locator(PAGE)).toHaveAttribute('contenteditable', 'true');
+    expect(await page.locator(GUARDS).count()).toBe(1);
+    await app.evaluate(({ clipboard }) => clipboard.clear());
+    await selectLines(page, 1);
+    await page.keyboard.press('Control+c');
+    const got = await app.evaluate(({ clipboard }) => ({ html: clipboard.readHTML(), text: clipboard.readText() }));
+    expect(got.text).toBe('words here the web');
+    expect(bare(got)).toEqual(NONE);
+    expect(got.html).toContain('the web');
+    expect(await page.locator(GUARDS).count()).toBe(1);
+  } finally {
+    await vault.fixture.close();
   }
 });
 
