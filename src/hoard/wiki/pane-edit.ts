@@ -21,6 +21,7 @@
 // record, so after an undo or redo they are worked out again from the lines as they are.
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
+import { onLeaving } from './leaving.ts';
 import type { TypedLine } from './note-edit.ts';
 import type { NotesParts } from './notes-parts.ts';
 import { keepUndoApart } from './page-undo.ts';
@@ -385,7 +386,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     // a rename or move under way gives the page its new id first
     await pane.held();
     const page = o.page();
-    if (!page) return;
+    // a note has an editor of its own (note-edit.ts), and its lines here are only read
+    if (!page || isNote()) return;
     fresh = false;
     const at = read();
     if (at.same) {
@@ -581,7 +583,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
   });
   body.addEventListener('focusout', () => { if (timer) flush(); });
   window.addEventListener('blur', () => { if (timer) flush(); });
-  window.addEventListener('beforeunload', () => {
+  onLeaving(() => {
     const page = o.page();
     if (page && !isNote()) remember(page);
     if (timer) flush();

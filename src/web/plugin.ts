@@ -21,6 +21,8 @@ const AGAIN_MS = [1_000, 3_000];
 const PASSING = new Set(['busy', 'rebase_in_progress']);
 /** Built in beside the page by tools/web-www.mjs. */
 const FOLDER = `plugins/${manifest.id}`;
+/** Asked for again in the same words after no answer, each is the one asked for before, which the server may have made. */
+const ONCE = new Set(['marks.add', 'marks.reply', 'pages.create', 'pages.rename']);
 /** They open a window or a folder on the computer NEO runs on, or the server or this page does not do them yet. */
 const DESKTOP_ONLY = ['git.keep-history', 'wiki.import', 'ripple.folder', 'ripple.run', 'search.query'];
 
@@ -37,9 +39,14 @@ export function pluginCalls({ op, t, newKey, wait, openAddress }: PluginDeps) {
     }
   }
 
+  /** The key of each call in ONCE that had no answer, by what it asked. */
+  const unheard = new Map<string, string>();
+
   /** Every send carries one key, so the server makes a change once however many of them it had. */
   async function ask(channel: string, payload: unknown): Promise<unknown> {
-    const key = newKey();
+    const same = ONCE.has(channel) ? `${channel} ${JSON.stringify(payload)}` : null;
+    const key = (same !== null && unheard.get(same)) || newKey();
+    if (same !== null) unheard.set(same, key);
     let answer = await once(channel, payload, key);
     for (const ms of AGAIN_MS) {
       if (answer) break;
@@ -47,6 +54,7 @@ export function pluginCalls({ op, t, newKey, wait, openAddress }: PluginDeps) {
       answer = await once(channel, payload, key);
     }
     if (!answer) throw new Error(t('the server does not answer'));
+    if (same !== null) unheard.delete(same);
     if (!answer.ok) throw new Error(answer.message ?? answer.code);
     return answer.result;
   }

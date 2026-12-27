@@ -154,9 +154,8 @@ Object.assign(win.neo, store, extras, plugin, { readLibrary, tellsUnsent: true }
 function send(): void {
   writes.resend().catch((err) => console.error('waiting words were not sent', err));
 }
-/** The page is going out of sight, and on a phone may never come back. */
+/** The page is going out of sight, and on a phone may never come back. What was typed in a note is the plugin's to keep. */
 function leaving(): void {
-  saveNote();
   if (!appHeld()) return;
   flushAllSaves();
   keepUnsavedWords();

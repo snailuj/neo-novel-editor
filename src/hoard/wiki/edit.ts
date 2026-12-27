@@ -151,18 +151,26 @@ function arrivals(stored: readonly Stored[], then: ReadonlyMap<string, Stored>, 
   return out;
 }
 
+/** A line made in the pane, by the block of the file that it is by now, if a save has put it there; read otherwise there, as the change to that block which it then is. */
+function landed(block: NowBlock, stored: ReadonlyMap<string, Stored>, then: ReadonlyMap<string, Stored>): NowBlock {
+  const there = block.key === null && !then.has(block.id) ? stored.get(block.id) : undefined;
+  return there ? { ...block, key: there.key, touched: there.inner !== block.inner } : block;
+}
+
 /**
  * The page's HTML with the pane's blocks in it, or null when the page's blocks cannot be
  * told apart in its bytes, a stored block the pane touched or removed is not as it was when
- * read from readFrom (another device changed it), or one it holds is not there.
+ * read from readFrom (another device changed it), or one it holds is not there. A line made in the
+ * pane that is in the file already, by a save whose answer never came, is not put in again.
  */
-export function patchBlocks(html: string, now: readonly NowBlock[], readFrom: string = html): string | null {
+export function patchBlocks(html: string, pane: readonly NowBlock[], readFrom: string = html): string | null {
   const stored = readBlocks(html);
   if (stored.length !== paragraphHtml(html).length) return null;
   // anything between the blocks would have no place in the new order
   for (let i = 1; i < stored.length; i++) if (html.slice(stored[i - 1]!.end, stored[i]!.start) !== '') return null;
   const byKey = new Map(stored.map((b) => [b.key, b]));
   const then = new Map(readBlocks(readFrom).map((b) => [b.key, b]));
+  const now = pane.map((b) => landed(b, byKey, then));
   // a place only means the same block while the page is the one the pane read
   const asRead = (at: Stored) => {
     const read = then.get(at.key);
