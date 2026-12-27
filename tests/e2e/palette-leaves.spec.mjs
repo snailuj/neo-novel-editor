@@ -134,6 +134,31 @@ test('the second click of a double click on a row, on Close or beside the palett
   }
 });
 
+test('in a small window and with large type it is all in the window, fills one that is narrow, and shows whole rows', async () => {
+  const vault = await launch('shelf');
+  const { page } = vault;
+  try {
+    for (const [wide, zoom] of [[[1440, 900], 1], [[1440, 900], 2], [[800, 450], 2], [[641, 600], 1.5], [[480, 800], 1], [[480, 800], 2]]) {
+      await width(vault, wide, zoom);
+      await openPalette(page);
+      const seen = await page.evaluate(() => {
+        const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
+        const list = box(document.querySelector('.palette-list'));
+        return { palette: box(document.querySelector('.palette')), rows: [...document.querySelectorAll('.palette-row')].map(box).filter((r) => r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length, sideways: document.querySelector('.palette-list').scrollWidth > document.querySelector('.palette-list').clientWidth };
+      });
+      await page.keyboard.press('Escape');
+      const at = `${wide} at ${zoom}`;
+      const { left, top, right, bottom } = seen.palette;
+      expect([left >= 0, top >= 0, right <= wide[0] + 1, bottom <= wide[1] + 1], at).toEqual([true, true, true, true]);
+      if (wide[0] <= 640) expect([left, top, Math.round(right), Math.round(bottom)], at).toEqual([0, 0, ...wide]);
+      expect(seen.rows, at).toBeGreaterThanOrEqual(wide[1] / zoom < 300 ? 1 : 2);
+      expect(seen.sideways, at).toBe(false);
+    }
+  } finally {
+    await vault.fixture.close();
+  }
+});
+
 // ---- a dialog that comes up while it is open --------------------------------------------------
 const DIALOGS = {
   'a choice to make': [() => { optionModal('Which?', null, [{ label: 'This', value: 'this' }]).then((v) => { window.answer = v; }); }, 'this'],

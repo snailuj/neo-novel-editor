@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { launchProfile } from '../support/electron-profile.mjs';
 import { EDITOR, LINES, launchVault } from '../support/notes-vault.mjs';
 import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, rows, run } from '../support/palette.mjs';
@@ -468,6 +469,19 @@ test('used lately: the last five run, the latest first, there again after a rest
     expect(await again.page.evaluate(() => document.body.classList.contains('light'))).toBe(true);
   } finally {
     await again?.fixture.close();
+  }
+});
+
+test('each command the hoard declares is in the palette once, by its title', async () => {
+  const { commands } = JSON.parse(readFileSync(new URL('../../src/hoard/plugin.json', import.meta.url), 'utf8'));
+  expect(commands.length).toBeGreaterThan(9);
+  const { page, fixture } = await launch('notes');
+  try {
+    await openPalette(page);
+    const words = (await rows(page)).map((row) => row.words);
+    for (const { title } of commands) expect(words.filter((w) => w === title), title).toHaveLength(1);
+  } finally {
+    await fixture.close();
   }
 });
 
