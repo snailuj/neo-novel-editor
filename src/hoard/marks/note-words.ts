@@ -216,7 +216,8 @@ export function noteWords(o: NoteWordsOptions) {
       view.contentDOM.addEventListener('mousedown', (e) => {
         began = { x: e.clientX, y: e.clientY };
         picked = null;
-        const box = (e.target as Element).closest<HTMLElement>('.hne-block > :last-child')?.parentElement;
+        // the room beside its button is the box's too
+        const box = (e.target as Element).closest('button') ? null : (e.target as Element).closest<HTMLElement>('.hne-block');
         if (box && !e.button) pick(view, box, e);
       });
       view.contentDOM.addEventListener('click', (e) => { pressed(view, e); });
