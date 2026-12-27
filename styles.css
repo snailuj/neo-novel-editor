@@ -1583,6 +1583,7 @@ body.light {
   background: var(--accent); color: var(--sync-badge-ink);
   font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
 }
+.sm-badge::before { content: attr(data-n); }
 /* on the shelf, beside the author and the header's buttons */
 .shelf-header-right .sync-mark { block-size: 44px; margin-inline: 0; font-size: 13px; }
 /* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */

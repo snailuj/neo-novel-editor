@@ -67,7 +67,9 @@ function syncMarkDraw() {
     mark.querySelector('use').setAttribute('href', '#sm-i-' + face);
     mark.querySelector('.sm-word').textContent = t(SYNC_FACES[face].word);
     const badge = mark.querySelector('.sm-badge');
-    badge.textContent = unseen ? fmtNum(unseen) : '';
+    // drawn by CSS from data-n: the count is a status beside the label, and the
+    // mark's name (which says it in words) must still contain all its visible text
+    badge.dataset.n = unseen ? fmtNum(unseen) : '';
     badge.hidden = !unseen;
     mark.setAttribute('aria-label', syncMarkName(face, s, unseen));
   }
