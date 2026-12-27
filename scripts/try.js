@@ -18,7 +18,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { productName } = require('../package.json'); // names the settings folder
+const { realSettings } = require('./real-settings.js');
 
 const root = path.join(__dirname, '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -91,13 +91,7 @@ if (lock(root) === lock(appDir) && fs.existsSync(path.join(root, 'node_modules')
 }
 
 // where the real NEO keeps its settings, and so its library
-const userData = process.platform === 'darwin'
-  ? path.join(os.homedir(), 'Library', 'Application Support', productName)
-  : process.platform === 'win32'
-    ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), productName)
-    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), productName);
-let settings = {};
-try { settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')); } catch { /* none yet */ }
+const settings = realSettings();
 const realLibrary = settings.libraryDir || path.join(os.homedir(), 'Documents', 'NEO Library');
 const library = path.join(home, 'NEO Library');
 

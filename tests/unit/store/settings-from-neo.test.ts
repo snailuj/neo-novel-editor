@@ -60,11 +60,46 @@ test('the first open copies every setting and nothing else, and NEO\'s folder is
 });
 
 test('a folder Neohoard has used is left alone, whichever of its settings it has', () => {
-  for (const name of Object.keys(KEPT)) {
-    const c = computer({ own: { [name]: 'its own' } });
+  for (const name of Object.keys(KEPT).filter((n) => n !== 'Local State')) {
+    const own = { [name]: 'its own', 'Local State': 'its own key' };
+    const c = computer({ own });
     assert.equal(bringSettingsFromNeo(c.to).outcome, 'not needed', name);
-    assert.deepEqual(files(c.to), { [name]: 'its own' });
+    assert.deepEqual(files(c.to), sorted(own));
   }
+});
+
+test('a failure too early to be recorded is not forgotten, though Chromium leaves its Local State behind', () => {
+  // On Windows Chromium writes Local State as the app quits, even from the "couldn't copy" message
+  const c = computer();
+  assert.ok(failingAt('openSync', 1, () => assert.equal(bringSettingsFromNeo(c.to).outcome, 'failed')));
+  assert.equal(state(c.to), undefined);
+  put(c.to, { 'Local State': '{"os_crypt":{"encrypted_key":"new"}}' });
+  assert.equal(bringSettingsFromNeo(c.to).outcome, 'copied');
+  assert.deepEqual(settings(c.to), sorted(KEPT));
+});
+
+test('NEO\'s settings that can\'t be read are a failure, never a reason to start afresh', () => {
+  const real = fs.lstatSync;
+  for (const name of ['settings.json', 'Local Storage', 'Unsaved']) {
+    const c = computer();
+    const m = mock.method(fs, 'lstatSync', ((f: string) => {
+      if (f === path.join(c.from, name)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return real(f);
+    }) as never);
+    try { assert.equal(bringSettingsFromNeo(c.to).outcome, 'failed', name); } finally { m.mock.restore(); }
+    assert.deepEqual(settings(c.to), {}, name);
+  }
+});
+
+test('the record says "copying" from before the first setting lands until after the last', () => {
+  const c = computer();
+  const real = fs.copyFileSync;
+  const seen: string[] = [];
+  const m = mock.method(fs, 'copyFileSync', ((from: string, to: string) => { seen.push(state(c.to)); real(from, to); seen.push(state(c.to)); }) as never);
+  try { bringSettingsFromNeo(c.to); } finally { m.mock.restore(); }
+  assert.equal(seen.length, 2 * Object.keys(KEPT).length);
+  assert.deepEqual([...new Set(seen)], ['copying']);
+  assert.equal(state(c.to), 'copied');
 });
 
 test('a copy is made once: later changes in NEO, or settings deleted from Neohoard, bring no second one', () => {
@@ -154,4 +189,20 @@ test('after the writer opens without them, no copy is made', () => {
   assert.equal(bringSettingsFromNeo(c.to).outcome, 'not needed');
   assert.deepEqual(settings(c.to), {});
   assert.equal(state(c.to), 'declined');
+});
+
+test('opening without them opens with none of them, even if the failed copy could not be cleared', () => {
+  const c = computer({ own: { [RECORD]: '{"state":"copying"}', 'settings.json': 'half copied', 'Unsaved/a.html': 'x', 'Local State': 'the key in use' } });
+  declineSettingsFromNeo(c.to);
+  assert.deepEqual(settings(c.to), { 'Local State': 'the key in use' });
+  assert.equal(state(c.to), 'declined');
+});
+
+test('opening without them removes nothing from a folder that was in use', () => {
+  const own = { 'settings.json': 'mine', 'Unsaved/a.html': 'my words' };
+  for (const record of [{}, { [RECORD]: '{"state":"copied"}' }, { [RECORD]: 'not json' }] as Record<string, string>[]) {
+    const c = computer({ own: { ...own, ...record } });
+    declineSettingsFromNeo(c.to);
+    assert.deepEqual(settings(c.to), sorted(own));
+  }
 });

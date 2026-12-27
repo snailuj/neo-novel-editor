@@ -22,13 +22,14 @@ const LIBRARY = path.join(home, 'My Books');
 const DEFAULT = path.join(home, 'NEO Library');
 const RECORD = path.join(NEOHOARD, 'settings-from-NEO.json');
 
-// `answer` is the button pressed if the app asks; `refuse` makes the copy of secrets.json fail
+// `answer` is the button pressed if the app asks; `refuse` names the file the disk refuses to write
 const STEPS = {
   neo: { userData: NEO },
-  quit: { userData: NEOHOARD, refuse: true, answer: 2 },
+  early: { userData: NEOHOARD, refuse: 'settings-from-NEO.json', answer: 2 },
+  quit: { userData: NEOHOARD, refuse: 'secrets.json', answer: 2 },
   brought: { userData: NEOHOARD },
   again: { userData: NEOHOARD },
-  without: { userData: NEOHOARD, refuse: true, answer: 1 },
+  without: { userData: NEOHOARD, refuse: 'secrets.json', answer: 1 },
 };
 
 async function step({ userData, refuse, answer }) {
@@ -41,11 +42,14 @@ async function step({ userData, refuse, answer }) {
   const tell = (more) => fs.writeFileSync(path.join(home, 'said.json'), JSON.stringify({ asked, ...more }));
   const exit = app.exit;
   app.exit = (code) => { tell({ opened: false }); exit.call(app, code); };
-  const copyFile = fs.copyFileSync;
-  fs.copyFileSync = (from, ...rest) => {
-    if (refuse && path.basename(from) === 'secrets.json') throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
-    return copyFile(from, ...rest);
-  };
+  // the record is written under a temporary name first, so its name only starts the same
+  for (const name of refuse ? ['copyFileSync', 'openSync'] : []) {
+    const real = fs[name];
+    fs[name] = (file, ...rest) => {
+      if (path.basename(String(file)).startsWith(refuse)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return real(file, ...rest);
+    };
+  }
   const { BrowserWindow } = require('electron');
   const loadFile = BrowserWindow.prototype.loadFile;
   BrowserWindow.prototype.loadFile = function (file, opts) { return loadFile.call(this, path.resolve(__dirname, '..', file), opts); };
@@ -98,7 +102,12 @@ function main() {
     assert.ok(fs.existsSync(path.join(LIBRARY, 'library.json')));
     before = bytes(NEO);
   });
-  check('a copy the disk refuses is told, and quitting opens nothing', () => {
+  check('a copy that can\'t even begin is told, and leaves no record', () => {
+    const said = launch('early');
+    assert.deepEqual({ ...said, asked: said.asked.length }, { asked: 1, opened: false });
+    assert.equal(fs.existsSync(RECORD), false);
+  });
+  check('it is tried again at the next open. A copy the disk refuses is told, and quitting opens nothing', () => {
     const said = launch('quit');
     assert.equal(said.opened, false);
     assert.equal(said.asked.length, 1);

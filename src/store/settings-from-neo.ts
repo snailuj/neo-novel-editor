@@ -13,8 +13,12 @@ const NEO = 'NEO';
 const NEOHOARD = 'Neohoard';
 
 // What the writer chose or typed. The rest of the folder is Chromium's caches and files the
-// app makes again. `Local State` holds the key that opens secrets.json on Windows.
-const KEPT = ['settings.json', 'secrets.json', 'secrets.json.bak', 'Local State', 'Local Storage', 'Unsaved'];
+// app makes again. `KEY` holds the key that opens secrets.json on Windows. On a Mac, and on
+// Linux with a keyring, the system keeps that key under the app's name, so there the writer
+// probably has to type their API key in again.
+const KEY = 'Local State';
+const WRITERS = ['settings.json', 'secrets.json', 'secrets.json.bak', 'Local Storage', 'Unsaved'];
+const KEPT = [...WRITERS, KEY];
 
 // Says what happened, and tells a copy that was cut short from a folder in use
 const RECORD = 'settings-from-NEO.json';
@@ -35,7 +39,12 @@ function isThere(file: string): boolean {
   }
 }
 
-const keptIn = (dir: string) => KEPT.filter((name) => isThere(path.join(dir, name)));
+const thereIn = (dir: string, names: string[]) => names.filter((name) => isThere(path.join(dir, name)));
+
+// Only for a folder whose record says "copying": all it holds of KEPT came from NEO
+function clear(userData: string, names: string[]): void {
+  for (const name of names) fs.rmSync(path.join(userData, name), { recursive: true, force: true });
+}
 
 function record(userData: string, state: State, more: object): void {
   writeFileDurable(path.join(userData, RECORD), JSON.stringify({ state, at: new Date().toISOString(), ...more }, null, 2) + '\n');
@@ -62,18 +71,17 @@ function copy(from: string, to: string): void {
 }
 
 function copyAll(from: string, userData: string, items: string[]): void {
-  const clear = () => { for (const name of KEPT) fs.rmSync(path.join(userData, name), { recursive: true, force: true }); };
   fs.mkdirSync(userData, { recursive: true });
   record(userData, 'copying', { from });
   // From here until the record says otherwise, all of KEPT here is this copy's own (or an
   // earlier one's, cut short), and safe to remove.
   try {
-    clear();
+    clear(userData, KEPT);
     for (const name of items) copy(path.join(from, name), path.join(userData, name));
     record(userData, 'copied', { from, items });
   } catch (err) {
     // what can't be cleared now, the next launch clears before it copies
-    try { clear(); record(userData, 'copying', { from, error: String(err) }); } catch { /* the first error is the one to tell */ }
+    try { clear(userData, KEPT); record(userData, 'copying', { from, error: String(err) }); } catch { /* the first error is the one to tell */ }
     throw err;
   }
 }
@@ -89,8 +97,10 @@ export function bringSettingsFromNeo(userData: string): SettingsFromNeo {
   try {
     const state = recorded(userData);
     const unfinished = state === 'copying';
-    if (!unfinished && (state !== null || keptIn(userData).length)) return { outcome: 'not needed' };
-    const items = keptIn(from);
+    // KEY alone doesn't make a folder used: on Windows Chromium writes one as the app quits,
+    // even when this failed before it could leave a record. With no secrets it opens nothing.
+    if (!unfinished && (state !== null || thereIn(userData, WRITERS).length)) return { outcome: 'not needed' };
+    const items = thereIn(from, KEPT);
     if (!items.length) {
       if (unfinished) throw new Error(`${from} no longer has any settings in it`);
       return { outcome: 'not needed' };
@@ -107,5 +117,7 @@ export function bringSettingsFromNeo(userData: string): SettingsFromNeo {
  * don't open: the next launch would take the folder for an unfinished copy and clear it.
  */
 export function declineSettingsFromNeo(userData: string): void {
+  // What a failed copy couldn't clear. KEY stays, because Chromium is using it by now.
+  if (recorded(userData) === 'copying') clear(userData, WRITERS);
   record(userData, 'declined', { from: path.join(path.dirname(userData), NEO) });
 }

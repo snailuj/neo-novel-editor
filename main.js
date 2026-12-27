@@ -2875,7 +2875,8 @@ ipcMain.handle('update:openRelease', () => {
 // a trial (npm run try) keeps its settings apart from the real NEO's
 if (TRY_DIR) app.setPath('userData', path.join(TRY_DIR, 'settings'));
 
-// Two copies of NEO editing the same library is how words get eaten
+// Two copies of NEO editing the same library is how words get eaten. The lock is per settings
+// folder, so it doesn't stop upstream NEO, or a Neohoard from before it had its own folder.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
