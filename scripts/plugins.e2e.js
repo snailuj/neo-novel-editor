@@ -4,6 +4,7 @@
 // broken adds the same and throws while it activates; late registers only
 // when asked; missing-script has no script at all; old-api, written for
 // API 1, adds nothing (scripts/plugin-edits.e2e.js reads what it was handed);
+// maker, written for API 8, makes books;
 // and fleeting registers only when scripts/plugin-edits.e2e.js asks.
 // Run with `npm run test:plugins`.
 
@@ -1110,6 +1111,67 @@ test("another device's words are what the save replaced", async () => {
   } finally {
     await owlsOpen();
   }
+});
+
+// what addBook takes: a book of one chapter
+const draftOf = (title, meta = {}) => ({
+  meta: { title, chapterOrder: ['ch-made'], chapterTitles: { 'ch-made': 'One' }, chapterKinds: {}, wordCount: 3, madeFrom: 'writing/Moths.html', ...meta },
+  chapters: { 'ch-made': '<p>Moths at noon.</p>' },
+  stickies: []
+});
+const madeOnDisk = () => fs.readdirSync(LIBRARY).filter((name) => fs.existsSync(path.join(LIBRARY, name, 'book.json')))
+  .map((name) => JSON.parse(fs.readFileSync(path.join(LIBRARY, name, 'book.json'), 'utf8'))).filter((meta) => meta.madeFrom);
+const shelvesOnDisk = () => JSON.parse(fs.readFileSync(path.join(LIBRARY, 'library.json'), 'utf8')).shelves;
+
+test('a book a plugin makes is on the current name\'s first shelf, by that name, with the library\'s tab names', async () => {
+  await js('backToShelf()');
+  await js(`(() => { library.tabDefaults = { notes: 'Scraps' }; const at = library.authors.length; library.authors.push({ id: 'a-wren', name: 'Wren Ash' });
+    library.shelves.push({ id: 'shelf-wren', name: 'Wren', authorId: 'a-wren', bookIds: [${str(other.id)}] }, { id: 'shelf-wren-2', name: 'Later', authorId: 'a-wren', bookIds: [] });
+    window.__before = library.currentAuthorId; library.currentAuthorId = 'a-wren'; renderShelves(); return at; })()`);
+  try {
+    const made = await js(`window.__maker.addBook(${str(draftOf('Moths'))})`);
+    assert.equal(made.shelved, true);
+    const meta = madeOnDisk().find((m) => m.id === made.id);
+    assert.equal(meta.title, 'Moths');
+    assert.equal(meta.author, 'Wren Ash');
+    assert.deepEqual(meta.tabNames, { notes: 'Scraps', outline: 'Outline' });
+    assert.equal(chapterFile(made.id, 'ch-made'), '<p>Moths at noon.</p>');
+    const shelves = shelvesOnDisk();
+    assert.deepEqual(shelves.find((s) => s.id === 'shelf-wren').bookIds, [other.id, made.id], 'last on the first shelf');
+    assert.ok(!shelves.some((s) => s.id !== 'shelf-wren' && s.bookIds.includes(made.id)), 'and on no other');
+    await until(() => js(`!!document.querySelector('#shelves .book[data-book-id="${made.id}"]')`), 'the new book to show on the shelf');
+  } finally {
+    await js(`(async () => { library.currentAuthorId = window.__before; delete library.tabDefaults; await writeLibrary(library); renderShelves(); })()`);
+  }
+});
+
+test('a book the shelf would not take is made once, says so, and Reshelve finds it', async () => {
+  const before = madeOnDisk().length;
+  const { ipcMain } = require('electron');
+  const write = ipcMain._invokeHandlers.get('library:write');
+  ipcMain._invokeHandlers.set('library:write', async () => { throw new Error('no room on the disk'); });
+  let made;
+  try {
+    made = await js(`window.__maker.addBook(${str(draftOf('Beetles'))})`);
+  } finally {
+    ipcMain._invokeHandlers.set('library:write', write);
+  }
+  assert.equal(made.shelved, false);
+  assert.equal(madeOnDisk().length, before + 1);
+  assert.match(await logWith('no room on the disk'), /Beetles|book-/);
+  // what Reshelve lists: the books on no shelf of the library this window holds
+  assert.equal(await js(`library.shelves.some((s) => s.bookIds.includes(${str(made.id)}))`), false);
+  await js('writeLibrary(library)');
+  assert.ok(!shelvesOnDisk().some((s) => s.bookIds.includes(made.id)));
+});
+
+test('a draft the library refuses makes no book and tells the plugin why', async () => {
+  const before = madeOnDisk().length;
+  const shelves = str(shelvesOnDisk());
+  const said = await js(`window.__maker.addBook(${str(draftOf('  '))}).then(() => 'made', (err) => err.message)`);
+  assert.match(said, /could not be made/);
+  assert.equal(madeOnDisk().length, before);
+  assert.equal(str(shelvesOnDisk()), shelves);
 });
 
 test('CSP', async () => {

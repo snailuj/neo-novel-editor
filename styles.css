@@ -1662,7 +1662,7 @@ body.full-screen.focus-mode #bottombar:not(:hover):not(.attn) { opacity: 0; }
 .tab.active { color: var(--accent); background: #232323; }
 .tab.darlings { margin-left: 18px; }
 .tab.drag-over { background: var(--accent); color: var(--bg); }
-#counters { display: flex; gap: 18px; font-size: 12px; color: var(--muted); }
+#counters { display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--muted); }
 #counters span { cursor: pointer; user-select: none; }
 #counters span:hover { color: #ddd; }
 #zoom-control { display: inline-flex; align-items: center; gap: 6px; }
@@ -1671,6 +1671,188 @@ body.full-screen.focus-mode #bottombar:not(:hover):not(.attn) { opacity: 0; }
   cursor: pointer; padding: 0 2px; line-height: 1;
 }
 #zoom-control button:hover, #zoom-control:hover { color: #ddd; }
+
+/* --- Sync mark (app/sync-mark.js; port-plan/plans/sync-state-design.md) ---
+   One small control, last in the bar: shape and word tell the states apart,
+   never colour. It rests and wakes with the bar, except that it keeps full
+   strength while Offline or while something needs a look. Nothing in it
+   moves. */
+:root {
+  --sync-hi: #dddddd;
+  --sync-pop-bg: #262626;
+  --sync-pop-line: #3a3a3a;
+  --sync-pop-text: #dddddd;
+  --sync-pop-muted: #9a9a9a; /* --muted is 4.4:1 on the popover; this is 5.4:1 */
+  --sync-pop-card: #2e2e2e;
+  --sync-pop-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  --sync-badge-ink: #191919;
+  --sync-bar-rest: 0.35; /* the bar's resting fade, as #bottombar has it */
+}
+body.light {
+  --sync-hi: #1c1a17;
+  --sync-pop-bg: #ffffff;
+  --sync-pop-line: #d9d4ca;
+  --sync-pop-text: #2b2926;
+  --sync-pop-muted: #6a665e;
+  --sync-pop-card: #f5f3ef;
+  --sync-pop-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  --sync-badge-ink: #ffffff;
+}
+.sync-icons { position: absolute; }
+.sync-vh { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sync-mark[hidden], .sm-badge[hidden], #sync-pop[hidden] { display: none; }
+/* 40px tall in the bar, 44px to hit (the ::before reaches past it) */
+.sync-mark {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  min-inline-size: 44px; block-size: 40px; padding-inline: 6px; margin-inline: -6px -8px;
+  background: none; border: none; border-radius: 6px; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap;
+}
+.sync-mark::before { content: ''; position: absolute; inset-block: -2px; inset-inline: 0; }
+.sync-mark:hover, .sync-mark[aria-expanded="true"] { color: var(--sync-hi); }
+.sync-mark:focus-visible { outline-offset: -2px; }
+.sm-icon { inline-size: 14px; block-size: 14px; flex: none; }
+/* one icon per face in each mark, the face's own shown (app/sync-mark.js) */
+.sync-mark .sm-icon[data-icon] { display: none; }
+.sync-mark:not([data-face]) .sm-icon[data-icon="offline"],
+.sync-mark[data-face="local"] .sm-icon[data-icon="local"],
+.sync-mark[data-face="checking"] .sm-icon[data-icon="checking"],
+.sync-mark[data-face="insync"] .sm-icon[data-icon="insync"],
+.sync-mark[data-face="waiting"] .sm-icon[data-icon="waiting"],
+.sync-mark[data-face="offline"] .sm-icon[data-icon="offline"],
+.sync-mark[data-face="catchup"] .sm-icon[data-icon="catchup"],
+.sync-mark[data-face="stuck"] .sm-icon[data-icon="stuck"] { display: inline; }
+/* digits on gold, so it reads as a count and not a tint */
+.sm-badge {
+  display: inline-block; min-inline-size: 18px; block-size: 18px; padding-inline: 5px; border-radius: 9px;
+  background: var(--accent); color: var(--sync-badge-ink);
+  font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.sm-badge::before { content: attr(data-n); }
+/* on the shelf, beside the author and the header's buttons: 44px to press, and the block margins keep
+   the header the height its 27px buttons give it, so the Books | Notes switch sits where it does on Notes */
+.shelf-header-right .sync-mark { block-size: 44px; margin-block: -10px; margin-inline: 0; font-size: 13px; }
+/* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */
+body.sync-open #bottombar { opacity: 1; }
+@media (forced-colors: none) {
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) { opacity: 1; }
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) > :not(#counters),
+  body:not(.bright):not(.sync-open) #bottombar.sync-awake:not(:hover):not(.attn):not(:has(:focus-visible)) #counters > :not(.sync-mark) { opacity: var(--sync-bar-rest); }
+}
+@media (forced-colors: active) {
+  .sm-badge { border: 1px solid CanvasText; }
+}
+
+/* the popover: NEO's .pop-menu look, at the body's level so the bar's
+   focus handling (app/startup.js) never closes it */
+/* the kept copy's dialog opens from the panel, so it must sit above it (the panel is 950) */
+.sync-kept-backdrop { z-index: 960; }
+
+#sync-pop {
+  position: fixed; z-index: 950; zoom: var(--ui-zoom, 1);
+  inline-size: min(360px, calc(100vw / var(--ui-zoom, 1) - 16px));
+  max-block-size: calc(min(72vh, 600px) / var(--ui-zoom, 1)); overflow-y: auto;
+  background: var(--sync-pop-bg); color: var(--sync-pop-text);
+  border: 1px solid var(--sync-pop-line); border-radius: 8px; box-shadow: var(--sync-pop-shadow);
+  padding: 14px 16px 0; scroll-padding-block-end: 24px;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; text-align: start;
+}
+/* what goes on below the edge fades out, so a row cut there reads as one to scroll to; at the end it lies under the last row */
+#sync-pop::after {
+  content: ""; display: block; position: sticky; inset-block-end: 0; block-size: 20px; margin-inline: -16px;
+  background: linear-gradient(to top, var(--sync-pop-bg), transparent); pointer-events: none;
+}
+#sync-pop button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+.syp-head { display: flex; align-items: center; gap: 8px; }
+.syp-head .sm-icon { inline-size: 16px; block-size: 16px; color: var(--sync-pop-muted); }
+.syp-title { font-size: 13px; font-weight: 600; color: inherit; margin: 0; }
+/* where the focus lands on opening, not a control: the dialog's name is read, no ring is drawn */
+.syp-title:focus, .syp-title:focus-visible { outline: none; }
+.syp-detail { margin-block-start: 6px; }
+.syp-times, .syp-progress { margin-block-start: 4px; font-size: 12px; color: var(--sync-pop-muted); }
+.syp-bar { margin-block-start: 4px; block-size: 4px; border-radius: 2px; background: var(--sync-pop-line); overflow: hidden; }
+.syp-bar span { display: block; block-size: 100%; background: var(--accent); }
+.syp-act { display: flex; align-items: center; gap: 12px; margin-block-start: 10px; }
+#sync-pop .syp-btn { min-block-size: 44px; padding-inline: 16px; border-radius: 6px; border: 1px solid var(--sync-pop-line); color: var(--sync-pop-text); }
+#sync-pop .syp-btn:hover { border-color: var(--accent); color: var(--accent); }
+#sync-pop .syp-btn.primary { border-color: var(--accent); color: var(--accent); }
+#sync-pop .syp-btn[aria-disabled="true"] { cursor: default; border-color: var(--sync-pop-line); color: var(--sync-pop-muted); }
+.syp-result { margin-block-start: 8px; }
+.syp-result:empty { margin: 0; }
+.syp-sec { margin-block-start: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); }
+.syp-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 24px; }
+.syp-h { font-size: 12px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--sync-pop-muted); margin: 0; }
+#sync-pop .syp-link {
+  min-block-size: 44px; margin-block: -10px; padding-inline: 4px; margin-inline-end: -4px;
+  font-size: 12px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap;
+}
+.syp-list { list-style: none; margin-block-start: 6px; }
+.syp-list li { padding-block: 2px; overflow-wrap: anywhere; }
+.syp-list .syp-more { color: var(--sync-pop-muted); }
+.syp-items { list-style: none; margin-block-start: 8px; display: grid; gap: 8px; }
+.syp-item { background: var(--sync-pop-card); border-radius: 6px; border-inline-start: 3px solid var(--accent); padding: 8px 10px 0; }
+.syp-item.seen { border-inline-start-style: dashed; border-inline-start-color: var(--sync-pop-line); }
+.syp-item-title { font-weight: 600; overflow-wrap: anywhere; }
+.syp-item-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px; font-size: 12px; color: var(--sync-pop-muted); }
+#sync-pop .syp-item-foot .syp-link, #sync-pop .syp-foot .syp-link { margin-block: 0; }
+.syp-pair { display: flex; gap: 12px; }
+.syp-earlier { margin-block-start: 10px; }
+.syp-earlier summary { min-block-size: 44px; display: flex; align-items: center; font-size: 12px; color: var(--sync-pop-muted); cursor: pointer; list-style-position: inside; }
+.syp-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: 44px;
+  margin-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); font-size: 12px; color: var(--sync-pop-muted);
+}
+/* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge. The bar is zoomed
+   by --ui-zoom, so these widths are the bar's own: 700px of bar (its content box) is about a 1090px window at 150% */
+.ui-zoomed .sync-mark { white-space: nowrap; }
+@container (max-width: 700px) {
+  .ui-zoomed #bottombar .sm-word { display: none; }
+}
+/* At Normal size NEO sheds nothing, but a window near its 700px minimum has
+   no room for the mark's word beside a badge: the mark keeps its icon and
+   badge, and its name keeps the words */
+#bottombar { container-type: inline-size; }
+@container (max-width: 760px) {
+  #bottombar #counters { gap: 12px; }
+  #bottombar .sm-word { display: none; }
+}
+/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen, and
+   inside the bar's own end margin (the container is the bar, so the tabs' margins narrow its gaps) */
+@container (max-width: 520px) {
+  /* #tabs and #bottombar lift these over NEO's own shedding rules further down */
+  .ui-zoomed #tabs .tab { padding-inline: 4px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 4px; }
+  .ui-zoomed #bottombar #counters { gap: 8px; }
+  .ui-zoomed #bottombar #tabs { margin-inline: -8px; }
+  .ui-zoomed #bottombar .sync-mark { margin-inline-end: 0; }
+}
+/* under 450px of bar (150% and up at the 700px minimum) the mark still has room for its badge */
+@container (max-width: 450px) {
+  .ui-zoomed #bottombar #tabs { margin-inline: -14px; gap: 2px; }
+  .ui-zoomed #tabs .tab { padding-inline: 2px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 2px; }
+  .ui-zoomed #bottombar #counters { gap: 6px; }
+  .ui-zoomed #bottombar .sync-mark { padding-inline: 2px; margin-inline-start: -2px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #sync-pop:not([hidden]) { animation: sync-pop-in 0.12s ease-out; }
+  @keyframes sync-pop-in { from { opacity: 0; translate: 0 4px; } }
+}
+
+/* the kept copy, read-only, in NEO's own dialog */
+.modal.sync-kept { width: 620px; display: flex; flex-direction: column; }
+.sync-kept .sk-about { font-size: 13px; color: var(--muted); margin-block-end: 12px; }
+.sync-kept .sk-text {
+  flex: 1; min-block-size: 0; overflow-y: auto; padding: 18px 22px; border-radius: 6px;
+  background: var(--paper); color: var(--ink); font-family: var(--body-font); font-size: 15px; line-height: 1.6;
+}
+.sync-kept .sk-text p { margin-block-end: 0.6em; }
+.sync-kept pre.sk-text { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sync-kept .sk-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-block-start: 16px; }
+.sync-kept .sk-buttons button { min-block-size: 44px; min-inline-size: 44px; padding-inline: 16px; }
+.sync-kept .sk-status:empty { display: none; }
+.sync-kept .sk-status { font-size: 13px; margin-block-start: 10px; }
+.sync-kept .btn-quiet { color: var(--sync-pop-muted); }
 
 /* --- Find & replace bar --- */
 #searchbar {

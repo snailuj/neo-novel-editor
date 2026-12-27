@@ -14,19 +14,19 @@ test('links in a block shown whole take the focus, and those in a table\'s cells
 });
 
 // Rule: one press on a link opens it once, whichever part of the note draws it.
-test('a press on a link opens it once: in a cell, by its name in a cell, and in a block shown whole', () => {
+test('a press on a link opens it once: in a cell and in a block shown whole, by address and by name', () => {
   const opened: string[] = [];
-  const words = noteWords({ chose: () => {}, toCard: () => false, open: (href) => opened.push(href) });
-  const { view } = mount('<!doctype html>\n<title>Harbour</title>\n<body>\n<p>a</p>\n<div><a href="Boxed.html">one</a></div>\n<table>\n<tr><td><a href="Cell.html">two</a></td><td>[[Named]]</td></tr>\n</table>\n</body>\n', {
-    host: { ...host, openLink: (href) => opened.push(href) },
+  const words = noteWords({ chose: () => {}, toCard: () => false });
+  const { view } = mount('<!doctype html>\n<title>Harbour</title>\n<body>\n<p>a</p>\n<div><a href="Boxed.html">one</a> and [[Quay|the quay]]</div>\n<table>\n<tr><td><a href="Cell.html">two</a></td><td>[[Named]]</td></tr>\n</table>\n</body>\n', {
+    host: { ...host, openLink: (href) => opened.push(href), openName: (name) => opened.push(`name:${name}`) },
     extensions: [noteSigns('Harbour', () => {}), words.extension],
   });
   words.started(view);
   document.caretRangeFromPoint = () => null;
-  const each = [...view.contentDOM.querySelectorAll('.hne-block [data-href], .hne-table [data-href]')].map((link) => {
+  const each = [...view.contentDOM.querySelectorAll('.hne-block .hne-link, .hne-table .hne-link')].map((link) => {
     opened.length = 0;
     for (const type of ['mousedown', 'mouseup', 'click']) link.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 }));
     return [link.textContent, ...opened];
   });
-  assert.deepEqual(each, [['one', 'Boxed.html'], ['two', 'Cell.html'], ['[[Named]]', '[[Named]]']]);
+  assert.deepEqual(each, [['one', 'Boxed.html'], ['[[Quay|the quay]]', 'name:Quay'], ['two', 'Cell.html'], ['Named', 'name:Named']]);
 });

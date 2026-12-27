@@ -1,8 +1,9 @@
 // Rule: a place counted in the letters of a note's paragraph and the bytes that hold those
 // letters each give the other back, whatever tags and entities stand between them.
+import './note-editor/kit.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { noteTexts, spanOf, spotAt } from '../../src/hoard/marks/note-places.ts';
+import { lettersBefore, noteTexts, spanOf, spotAt } from '../../src/hoard/marks/note-places.ts';
 
 const NOTE = '<!doctype html>\n<title>Tide</title>\n<body>\n<h1>Tide</h1>\n'
   + '<p>The <a href="Wall.html" title="a > b">old <em>wall</em></a> &amp; the tide.</p>\n'
@@ -49,4 +50,13 @@ test('a place between two letters is one place, and words of two paragraphs are 
   assert.equal(spanOf(NOTE, { pIdx: 9, off: 0, len: 1 }), null);
   assert.equal(spanOf(NOTE, { pIdx: 2, off: 2, len: 9 }), null);
   assert.equal(spotAt('<!doctype html><body></body>', 15, 15), 'none');
+});
+
+test('the letters before a byte of a cell are those drawn, so a link typed in it counts by its words alone', () => {
+  const cell = 'At [[Old Quay|the <em>quay</em>]] and [[Tide]] &amp; on';
+  const drawn = 'At the quay and Tide & on';
+  for (const word of ['At', 'the', 'quay', 'and', 'on']) assert.equal(lettersBefore(cell, cell.lastIndexOf(word), true), drawn.lastIndexOf(word), word);
+  // in the midst of its brackets, and where the brackets are drawn
+  assert.equal(lettersBefore(cell, cell.indexOf('Old Quay') + 3, true), 3);
+  assert.equal(lettersBefore(cell, cell.indexOf('on'), false), 'At [[Old Quay|the quay]] and [[Tide]] & '.length);
 });

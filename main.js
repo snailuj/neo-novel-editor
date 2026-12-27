@@ -27,6 +27,7 @@ const { readJSON, writeJSON, writeFileDurable } = jsonFiles;
 let fsStore = null;
 let librarySync = null;
 let libraryOps = null;
+let syncView = null;
 function libraryStore() {
   if (!fsStore || fsStore.root !== LIBRARY_DIR) {
     if (librarySync) librarySync.stop().catch((err) => logError('sync stop', err));
@@ -37,6 +38,12 @@ function libraryStore() {
     const sync = librarySync;
     libraryOps = store.createOpsQueue({ root: LIBRARY_DIR, sync, remote: () => sync.remote(), log: (source, detail) => logError(source, detail) });
     sync.setAfterPush((r) => libraryOps.flush(r));
+    // what the windows show of sync, pushed as it changes
+    syncView?.close();
+    syncView = store.createSyncView({ sync, ops: libraryOps, root: LIBRARY_DIR, server: serverAddress, log: (source, detail) => logError(source, detail) });
+    syncView.subscribe((state) => {
+      for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('sync:changed', state);
+    });
   }
   return fsStore;
 }
@@ -560,7 +567,15 @@ async function fetchLibraryFromICloud() {
 // IPC — the renderer's whole view of the disk
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('sync:status', () => ({ server: serverAddress(), ...libraryStore().sync.status() }));
+// (the engine's own counts, `pending` and `clashes`, go along with the view)
+ipcMain.handle('sync:status', () => ({ ...libraryStore().sync.status(), ...syncView.snapshot() }));
+ipcMain.handle('sync:seen', (_e, ids) => { libraryStore(); syncView.markSeen(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []); });
+ipcMain.handle('sync:unseen', (_e, id) => { libraryStore(); if (typeof id === 'string') syncView.markUnseen(id); });
+ipcMain.handle('sync:try-now', () => libraryStore().sync.tryNow());
+ipcMain.handle('sync:kept-copy', (_e, id) => { libraryStore(); return syncView.keptCopy(String(id)); });
+// what is only on this computer since it first connected: the whole list behind the row with this id, and sending it
+ipcMain.handle('sync:staying', (_e, id) => { libraryStore(); return syncView.staying(String(id)); });
+ipcMain.handle('sync:upload', (_e, id) => { libraryStore(); return syncView.upload(String(id)); });
 // Saves an address only once a hoard API server answers at it: { ok, server } or { ok: false, reason }.
 ipcMain.handle('sync:connect', async (_e, url) => {
   const out = await store.checkServer(url, os.hostname());
@@ -575,6 +590,7 @@ ipcMain.handle('library:read', () => libraryStore().readLibrary());
 ipcMain.handle('library:write', (_e, data) => libraryStore().writeLibrary(data));
 ipcMain.handle('book:create', (_e, meta) => libraryStore().createBook(meta));
 ipcMain.handle('book:duplicate', (_e, bookId, title) => libraryStore().duplicateBook(bookId, title));
+ipcMain.handle('book:make', (_e, draft) => libraryStore().makeBook(draft));
 // every book folder in the library, shelved or not: for File → Reshelve
 ipcMain.handle('library:listBooks', () => libraryStore().listBooks());
 ipcMain.handle('book:readMeta', (_e, bookId) => libraryStore().readBookMeta(bookId));
@@ -2975,6 +2991,14 @@ function openLibrary() {
   libraryStore().open().then(connectLibrary, (err) => logError('library', err));
 }
 
+// A computer that wakes would otherwise show Offline until the next tick.
+function syncAfterSleep() {
+  try {
+    // after a wake the network needs a moment
+    require('electron').powerMonitor.on('resume', () => setTimeout(() => { libraryStore().sync.tick().catch((err) => logError('sync', err)); }, 3000));
+  } catch (err) { logError('sync resume', err); }
+}
+
 // What the library does for itself once NEO is up: ask about NEO Pocket's folder (it may be
 // here already, or arrive while NEO is open), the day's backup, and a look for files iCloud
 // has taken off this Mac
@@ -3035,6 +3059,7 @@ app.whenReady().then(() => {
 
     try { initLanguage(); } catch (err) { logError('language', err); }
     openLibrary();
+    syncAfterSleep();
     if (settingsFromNeo.outcome === 'copied') logError('settings from NEO', `copied from ${settingsFromNeo.from}: ${settingsFromNeo.items.join(', ')}`);
     createWindow();
     // after the window; the main halves start a turn after it has its plugin

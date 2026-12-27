@@ -52,8 +52,12 @@
 //                             open: { list, page, isOpen() } (see notesOf).
 //                             It opens and closes with notes-open and
 //                             notes-close
-// None of them writes a file: replace edits the page as typing does, and a
-// chapter reaches the disk through persistChapter alone. That is no wall.
+// and, for a plugin written for API 8:
+//   addBook(draft)            a whole book made in one step, on the shelf
+//                             that new books go to (see addBook)
+// None of them writes a file of the open book: replace edits the page as
+// typing does, and a chapter reaches the disk through persistChapter alone.
+// That is no wall.
 // A plugin's script runs in NEO's page, where window.neo, NEO's own way to
 // the files (writeChapter among them), is in reach of any script. So NEO
 // trusts a plugin as it trusts its own code, and loads plugins only from
@@ -67,7 +71,7 @@
 'use strict';
 
 (() => {
-  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
+  const API_VERSIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
   // column-open and column-close come from the page column (see column), notes-open and
   // notes-close from the Notes screen, and all four are API 7's
   const EVENTS = ['book-open', 'book-close', 'chapter-change', 'chapter-saved', 'selection', 'rendered', 'column-open', 'column-close', 'notes-open', 'notes-close'];
@@ -1189,6 +1193,8 @@
       api.column = () => columnOf(entry);
       api.notes = () => notesOf(entry);
     }
+    // nor makes a book
+    if (apiVersion >= 8) api.addBook = (draft) => addBook(entry, draft);
     return Object.freeze(api);
   }
 
@@ -1204,6 +1210,22 @@
       log(entry.id, `open ${bookId} failed: ${err && err.message !== undefined ? err.message : text(err)}`);
       return false;
     });
+  }
+
+  // Makes a whole book from a draft (BookDraft, src/store/types.ts), by the
+  // writer's current name, and puts it on that name's first shelf. Resolves
+  // with { id, shelved } once the book is on the disk: shelved is false when
+  // the shelf would not take it, and the book is there all the same, so a
+  // plugin that asks again makes a second one. Rejects when no book was made.
+  async function addBook(entry, draft) {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw madeFor(entry.id, new TypeError(`addBook takes a book, not ${shown(draft)}`));
+    if (entry.disposed) throw madeFor(entry.id, new Error('addBook: the plugin failed to activate'));
+    try {
+      const { id, shelved } = await get.addBook(draft);
+      return { id, shelved };
+    } catch (err) {
+      throw madeFor(entry.id, err instanceof Error ? err : new Error(String(err)));
+    }
   }
 
   // API 7: the page column, a region of the host's beside the manuscript (split-column.js).

@@ -2,13 +2,14 @@
 // clipboard as whole, balanced markup.
 
 import { chain } from './chain.ts';
-import { containerAt, deleteRange, insertMarkup, landing, splitPoint, type Edit } from './edits.ts';
-import { escapeText, lineBreak, openTag, openWithoutId, removeElem } from './markup.ts';
-import { isBare, isCell, type Model, type Run } from './model.ts';
+import { containerAt, deleteRange, insertMarkup, landing, newLineOver, splitPoint, type Edit } from './edits.ts';
+import { closeTag, escapeText, lineBreak, openTag, openWithoutId } from './markup.ts';
+import { isBare, isCell, type Elem, type Model, type Run } from './model.ts';
 import { applyChanges, Patch } from './patch.ts';
 import { decodeEntity } from './render.ts';
 import { textBlocks, write, type Block } from './sanitise.ts';
-import { nextUnit, openAt, prevUnit, runAt, snap } from './units.ts';
+import { isLink, nextUnit, openAt, outsideLink, prevUnit, runAt, snap } from './units.ts';
+import { isBareWiki } from './wiki.ts';
 
 /** How far before the end of some markup the cursor goes: inside its last tags. */
 const tail = (html: string): number => /(?:\s*<\/[^>]+>)*$/.exec(html)![0].length;
@@ -52,7 +53,7 @@ function splitter(model: Model, run: Run, pos: number): { at: number; close: str
   const around = openAt(run, at);
   return {
     at,
-    close: around.map((e) => `</${e.tag}>`).reverse().join(""),
+    close: around.map(closeTag).reverse().join(""),
     open: around.map((e) => openWithoutId(model, e)).join(""),
   };
 }
@@ -76,14 +77,15 @@ function intoBlock(model: Model, run: Run, pos: number, blocks: Block[]): Edit {
   const nl = lineBreak(model, b);
   const atStart = !prevUnit(model, run, pos);
   const atEnd = !nextUnit(model, run, pos);
-  if (!b.closed) patch.insert(b.closeFrom, `</${b.tag}>`);
   const written = (list: Block[]) => list.map(write).join(nl);
   if (atStart && atEnd && b.tag === "p") {
     const html = written(blocks);
-    removeElem(patch, b);
+    // the line breaks round it part what comes in its place
+    patch.delete(b.from, b.to);
     patch.insert(b.from, html);
     return edit(patch, b.from, html.length - tail(html));
   }
+  if (!b.closed) patch.insert(b.closeFrom, `</${b.tag}>`);
   const { head, middle, last } = parts(blocks);
   if (!head && atStart) {
     const above = written(last ? middle : blocks);
@@ -108,7 +110,7 @@ function place(model: Model, aimed: number, blocks: Block[]): Edit {
   const pos = landing(model, aimed);
   const run = runAt(model, pos);
   // A link cannot hold another: a browser would end the first where the second starts.
-  const inLink = !!run && openAt(run, pos).some((e) => e.tag === "a");
+  const inLink = !!run && openAt(run, outsideLink(model, pos)).some(isLink);
   const inline = (html: string) => insertMarkup(model, pos, pos, inLink ? html.replace(/<\/?a\b(?:"[^"]*"|[^">])*>/g, "") : html);
   // Code takes the words and nothing else.
   if (run?.pre) return insertMarkup(model, pos, pos, escapeText(words(blocks.map(write).join("\n"))));
@@ -129,7 +131,7 @@ function place(model: Model, aimed: number, blocks: Block[]): Edit {
 export function insertBlocks(model: Model, from: number, to: number, blocks: Block[]): Edit {
   if (!blocks.length) return { changes: [], cursor: from };
   if (from === to) return place(model, snap(model, from, -1), blocks);
-  const cleared = deleteRange(model, from, to);
+  const cleared = newLineOver(model, from, to) ?? deleteRange(model, from, to, true);
   const next = model.read(applyChanges(model.source, cleared.changes));
   return chain(model, cleared, place(next, cleared.cursor, blocks));
 }
@@ -156,15 +158,34 @@ interface Copied {
   html: string;
 }
 
+/** [[Name]]s only some of whose letters lie in [a, b]: a part of a name is not that link. */
+const partNames = (run: Run, a: number, b: number): Elem[] =>
+  run.inlines.filter((e) => isBareWiki(e) && e.openTo < b && a < e.closeFrom && (a > e.openTo || b < e.closeFrom));
+
+/** The source from a to b, without the brackets of those names. */
+function without(source: string, a: number, b: number, names: Elem[]): string {
+  let out = "";
+  let at = a;
+  for (const e of names) {
+    for (const [from, to] of [[e.from, e.openTo], [e.closeFrom, e.to]] as const) {
+      if (to <= at || from >= b) continue;
+      out += source.slice(at, Math.max(at, from));
+      at = Math.min(b, to);
+    }
+  }
+  return out + source.slice(at, b);
+}
+
 function copiedRuns(model: Model, from: number, to: number): Copied[] {
   const out: Copied[] = [];
   for (const run of model.runs) {
     const a = Math.max(from, run.from);
     const b = Math.min(to, run.to);
     if (b <= a) continue;
-    const before = openAt(run, a).filter((e) => e.from < a).map((e) => openTag(model, e)).join("");
-    const after = openAt(run, b).filter((e) => e.to > b).map((e) => `</${e.tag}>`).reverse().join("");
-    const html = before + model.source.slice(a, b) + after;
+    const part = partNames(run, a, b);
+    const before = openAt(run, a).filter((e) => e.from < a && !part.includes(e)).map((e) => openTag(model, e)).join("");
+    const after = openAt(run, b).filter((e) => e.to > b && !part.includes(e)).map(closeTag).reverse().join("");
+    const html = before + without(model.source, a, b, part) + after;
     if (words(html) !== "") out.push({ run, html });
   }
   return out;

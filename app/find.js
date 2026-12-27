@@ -325,10 +325,7 @@ async function addImportedBooks(results, shelf) {
       title: r.title || r.name
     });
     meta.title = r.title || r.name;
-    meta.tabNames = {
-      notes: (library.tabDefaults && library.tabDefaults.notes) || 'Notes',
-      outline: (library.tabDefaults && library.tabDefaults.outline) || 'Outline'
-    };
+    meta.tabNames = newTabNames();
     let words = 0;
     meta.chapterTitles = {};
     for (const ch of r.chapters) {

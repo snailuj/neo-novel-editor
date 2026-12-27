@@ -4,7 +4,7 @@ import { EditorView, WidgetType } from '@codemirror/view';
 import { noteHost } from './host.ts';
 import type { Elem, Model } from './model.ts';
 import { onPress } from './press.ts';
-import { decodeEntity, drawWords, renderInert } from './render.ts';
+import { decodeEntity, drawBlock, renderInert } from './render.ts';
 import { reveal, trusted } from './state.ts';
 
 export class HeadWidget extends WidgetType {
@@ -217,8 +217,8 @@ export class BlockWidget extends WidgetType {
     button.className = "hne-block-edit";
     button.textContent = "Edit HTML";
     onPress(button, () => showSource(view, view.posAtDOM(box), this.source.length));
-    const words = drawWords(view, this.source);
-    for (const link of words.querySelectorAll<HTMLElement>("[data-href]")) {
+    const words = drawBlock(view, this.source);
+    for (const link of words.querySelectorAll<HTMLElement>("[data-href], [data-name]")) {
       link.tabIndex = 0;
       link.setAttribute("role", "link");
     }

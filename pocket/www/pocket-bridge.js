@@ -207,6 +207,78 @@
     return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   }
 
+  // A draft of a whole book, checked before anything is written (the rules are
+  // src/store/book-draft.ts's, which this page cannot load)
+  const isRecord = (v) => Object.prototype.toString.call(v) === '[object Object]';
+  const isWords = (v) => typeof v === 'string' && v.trim() !== '';
+  function wholeMeta(meta) {
+    const order = meta.chapterOrder;
+    const byChapter = (v) => isRecord(v) && Object.entries(v).every(([id, said]) => order.includes(id) && typeof said === 'string');
+    return Array.isArray(order) && order.length > 0 && new Set(order).size === order.length
+      && isWords(meta.title) && byChapter(meta.chapterTitles) && byChapter(meta.chapterKinds)
+      && (meta.hub === undefined || isWords(meta.hub))
+      && (meta.tabNames === undefined || (isRecord(meta.tabNames) && isWords(meta.tabNames.notes) && isWords(meta.tabNames.outline)));
+  }
+  function checkDraft(draft) {
+    const { meta, chapters, stickies } = draft || {};
+    const whole = isRecord(meta) && wholeMeta(meta) && isRecord(chapters) && Array.isArray(stickies)
+      && meta.chapterOrder.every((id) => /^ch-[a-z0-9-]+$/.test(id) && typeof chapters[id] === 'string')
+      && Object.keys(chapters).length === meta.chapterOrder.length
+      && stickies.every((s) => isRecord(s) && typeof s.id === 'string' && /^s-[a-z0-9-]+$/.test(s.id) && meta.chapterOrder.includes(s.chapterId));
+    if (!whole) throw new Error('[store:unreadable] That book could not be made');
+  }
+
+  // The stage is cleared whole after each book, so books are made one at a time
+  let making = Promise.resolve();
+  function oneAtATime(make) {
+    const made = making.then(make);
+    making = made.catch(() => {}); // told to whoever asked for it
+    return made;
+  }
+
+  async function saveDraft(draft) {
+    await ready;
+    const { meta, chapters, stickies } = draft;
+    const seed = slugify(meta.title);
+    const id = 'book-' + (seed ? seed + '-' : '') + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+    const now = new Date().toISOString();
+    const book = {
+      id,
+      title: meta.title,
+      subtitle: '',
+      author: (meta.author || '').trim() || t('Anonymous'),
+      wordGoal: meta.wordGoal || 0,
+      created: now,
+      modified: now,
+      chapterOrder: meta.chapterOrder,
+      chapterTitles: meta.chapterTitles,
+      chapterKinds: meta.chapterKinds,
+      wordCount: meta.wordCount,
+      madeFrom: meta.madeFrom,
+      ...(meta.hub !== undefined && { hub: meta.hub }),
+      ...(meta.tabNames && { tabNames: meta.tabNames }),
+      coverSeed: Math.floor(Math.random() * 100000),
+      lastPosition: null
+    };
+    const stage = p('.making', id);
+    try {
+      await ensureDir(p(stage, 'chapters'));
+      for (const chId of book.chapterOrder) await writeText(p(stage, 'chapters', chId + '.html'), chapters[chId]);
+      await writeText(p(stage, 'notes.html'), '');
+      await writeText(p(stage, 'outline.html'), '');
+      await writeJSONFile(p(stage, 'darlings.json'), []);
+      await writeJSONFile(p(stage, 'stickies.json'), stickies);
+      await writeJSONFile(p(stage, 'book.json'), book);
+      const from = at(stage);
+      const to = at(id);
+      await FS().rename({ from: from.path, to: to.path, directory: from.directory, toDirectory: to.directory });
+      return book;
+    } finally {
+      // all of .making, so what a killed app left goes too
+      try { await FS().rmdir({ ...at('.making'), recursive: true }); } catch { /* none there */ }
+    }
+  }
+
   // Letter in the Americas and the Philippines, A4 elsewhere (as main.js)
   const LETTER = ['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'GT', 'CR', 'PA', 'DO', 'PR', 'SV', 'HN', 'NI', 'BZ'];
   const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region || ''; } catch { return ''; } })();
@@ -322,6 +394,12 @@
         try { await FS().rmdir({ ...at(id), recursive: true }); } catch { /* nothing made */ }
         throw err;
       }
+    },
+    // a whole book from one draft (desktop's makeBook): written into .making/,
+    // then renamed into the library, so the shelf never shows half of it
+    makeBook: async (draft) => {
+      checkDraft(draft);
+      return oneAtATime(() => saveDraft(draft));
     },
     // the folder moves to "Deleted Books" inside the library, where it can
     // be found and moved back (Files on iOS, any file manager on Android);

@@ -39,7 +39,9 @@ import { readText, spotAt } from '../marks/note-places.ts';
 import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { t } from '../say.ts';
+import { openOutside } from '../web-link.ts';
 import type { Spot } from './edit.ts';
+import { resolverOf, type Resolver } from './links.ts';
 import type { Listed } from './tree.ts';
 import { followed } from './note-lines.ts';
 import { merge, pickUp, standing } from './note-merge.ts';
@@ -62,8 +64,8 @@ interface Pane {
   body: HTMLDivElement;
   /** A link followed: a stored page by its address, or a page by its title. */
   go(target: string, missing: () => void): Promise<void>;
-  /** Whether a link leads to a page, as last read. */
-  leads(target: string): boolean;
+  /** The list the page shown was drawn against. */
+  library(): readonly Listed[];
   noteView(view: NoteView): void;
   beforeLeave(fn: () => Promise<void>): void;
   held(): Promise<void>;
@@ -123,12 +125,9 @@ const button = (className: string, text: string) => {
 /** The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too. */
 function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
   const was = getDoc();
-  const { anchor, head } = view.state.selection.main;
-  const [from, to] = [followed(anchor, was, text), followed(head, was, text)];
-  update(text);
-  const now = view.state.selection.main;
-  if (from === null || to === null || (from === now.anchor && to === now.head)) return;
-  view.dispatch({ selection: { anchor: from, head: to } });
+  const { main } = view.state.selection;
+  const [anchor, head] = [followed(main.anchor, was, text), followed(main.head, was, text)];
+  update(text, anchor === null || head === null ? null : { anchor, head });
 }
 
 /** Pages whose titles hold the words, those that start with them first. */
@@ -189,6 +188,53 @@ export function keptWords<T>(name: string, vault: string) {
   };
 }
 
+const noNote = () => t('There is no note at that link yet.');
+
+type NoteLinks = Pick<NoteHost, 'linkExists' | 'openLink' | 'nameExists' | 'openName'>;
+
+/** Where a note's links lead: an `<a>` by its address, a typed [[name]] as the reading view takes it. */
+export function noteLinks(o: {
+  from(): string | null;
+  pages(): readonly Listed[];
+  open(id: string): void;
+  tell(text: string): void;
+  /** A link that is not to a note. */
+  outside(href: string): void;
+}): NoteLinks {
+  // indexed once for each list read, not for each link drawn
+  let index: { of: readonly Listed[]; to: Resolver } | null = null;
+  const named = (name: string) => {
+    const list = o.pages();
+    if (index?.of !== list) index = { of: list, to: resolverOf(list) };
+    return index.to.get(name);
+  };
+  // no address is followed or checked until the editor has its note
+  const pageAt = (href: string): string | null => {
+    const from = o.from();
+    const to = from === null ? null : noteHref(href);
+    return to ? pathFrom(from!, to.file) : null;
+  };
+  const linkExists = (href: string) => {
+    const id = pageAt(href);
+    return id === null || o.pages().some((page) => page.id === id);
+  };
+  return {
+    linkExists,
+    openLink: (href) => {
+      const id = pageAt(href);
+      if (!id) o.outside(href);
+      else if (!linkExists(href)) o.tell(noNote());
+      else o.open(id);
+    },
+    nameExists: (name) => named(name) !== undefined,
+    openName: (name) => {
+      const id = named(name);
+      if (id) o.open(id);
+      else o.tell(noNote());
+    },
+  };
+}
+
 /** A line of a note as it reads. */
 const asRead = (html: string) => (new DOMParser().parseFromString(html, 'text/html').documentElement.textContent ?? '').trim();
 
@@ -196,7 +242,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   let session: Session | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let saving: Promise<void> = Promise.resolve();
-  let pages: Listed[] = [];
+  let pages: readonly Listed[] = [];
+  let drawnBy: readonly Listed[] = pages;
   const kept = keptWords<Draft>('hoard-note-drafts', o.vault);
   /** Lines typed that a note may lack, as they read. */
   const beside = keptWords<TypedLine[] | string>('hoard-note-beside', o.vault);
@@ -237,8 +284,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   pane.body.after(box);
 
   const readPages = async () => {
-    pages = await neo.invoke('pages.list') as Listed[];
-    return pages;
+    const read = await neo.invoke('pages.list') as Listed[];
+    pages = read;
+    return read;
   };
 
   /** The lines beside a page. They were kept as one text before each was looked for by itself. */
@@ -308,25 +356,17 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   // ---- links --------------------------------------------------------------------------
-  const pageAt = (href: string): string | null => {
-    // the editor asks as it starts too, for the page shown
-    const from = session?.id ?? o.page()?.id;
-    const to = from && noteHref(href);
-    return to ? pathFrom(from, to.file) : null;
-  };
   const host: NoteHost = {
     // as in the pane's lines, nothing in a note is loaded
     resourceUrl: () => null,
-    linkExists: (href) => {
-      const id = pageAt(href);
-      // the pane's list is as old as the page shown, and a note offered since may be newer
-      return id === null || pane.leads(id) || pages.some((page) => page.id === id);
-    },
-    openLink: (href) => {
-      const to = /^\[\[(.*)\]\]$/.exec(href)?.[1] ?? pageAt(href);
-      if (!to) o.tell(t('NEO opens links to your own notes only. This one goes to {href}', { href }));
-      else pane.go(to, () => { o.tell(t('There is no note at that link yet.')); });
-    },
+    ...noteLinks({
+      // the editor asks as it starts too, for the page shown
+      from: () => session?.id ?? o.page()?.id ?? null,
+      pages: () => pages,
+      open: (id) => { pane.go(id, () => { o.tell(noNote()); }); },
+      tell: o.tell,
+      outside: (href) => { openOutside(neo, href, o.tell); },
+    }),
     suggestNotes: async (query) => {
       const from = session?.id ?? '';
       return matching((await readPages()).filter((page) => page.id !== from), query)
@@ -334,7 +374,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     },
   };
 
-  const words = noteWords({ chose: o.chose, toCard: o.toCard, open: (href) => { host.openLink(href, false); } });
+  const words = noteWords({ chose: o.chose, toCard: o.toCard });
 
   // ---- saving -------------------------------------------------------------------------
   const nothingToSave = (at: Session) => at.conflict === null && at.sent === undefined && at.editor.getDoc() === at.base;
@@ -666,6 +706,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function shown() {
     const page = o.page();
     refused = false;
+    // one read since for the writer is newer
+    if (pane.library() !== drawnBy) pages = drawnBy = pane.library();
     if (page) settle(page);
     if (session) words.find(session.editor.view, null);
     if (session && page?.id === session.id) {
@@ -700,8 +742,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     saved,
     /** The note's text as the editor has it, saved or not; null while no note is open. */
     text: () => session?.editor.getDoc() ?? null,
-    /** Whether words in the editor are not in the file, now that a save has been tried. */
-    unsaved: () => !!session && !nothingToSave(session),
+    /** Whether words typed in a note are not in its file, now that a save has been tried: those in the editor, or kept since another page was shown. */
+    unsaved: (id: string) => (session?.id === id ? !nothingToSave(session) : kept.get(id) !== undefined),
     /** The file, just written from outside the editor, now holds this. */
     took(html: string) { if (session?.conflict === null) take(session, session.base, html); },
     place(placed: readonly Placed[]) { if (session) words.place(session.editor.view, placed); },

@@ -22,8 +22,8 @@ const ROOT = path.join(__dirname, '..');
 const STORE_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'store')).filter((f) => f.endsWith('.ts')).map((f) => 'src/store/' + f);
 // src/web/ holds what the phone browser's page adds to Pocket's: its status line, notices and start-up screen
 const WEB_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'web')).filter((f) => f.endsWith('.ts')).map((f) => 'src/web/' + f);
-// the hoard plugin's page column, Notes screen and Pages tab, through NeoI18n (src/hoard/say.ts)
-const COLUMN_FILES = ['split-column.js', 'notes-screen.js', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/note-edit.ts', 'src/hoard/marks/pane-marks.ts', 'src/hoard/wiki/pane-tree.ts', 'src/hoard/wiki/places.ts'];
+// the hoard plugin's page column, Notes screen, Pages tab and the window that makes a book, through NeoI18n (src/hoard/say.ts)
+const COLUMN_FILES = ['split-column.js', 'notes-screen.js', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/note-edit.ts', 'src/hoard/marks/pane-marks.ts', 'src/hoard/wiki/pane-tree.ts', 'src/hoard/wiki/places.ts', 'src/hoard/book/window.ts', 'src/hoard/book/says.ts', 'src/hoard/book/made.ts'];
 const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...COLUMN_FILES, ...STORE_FILES, ...WEB_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
 const HTML_FILES = ['index.html', 'pocket/www/index.html'];
 const LOCALES = path.join(ROOT, 'locales');

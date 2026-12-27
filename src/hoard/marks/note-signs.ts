@@ -1,7 +1,6 @@
 // An ordinary HTML note as its editor shows it, past what the editor knows of itself: the
 // suggestions typed in it are drawn as what they ask for, with the signs and attributes that
-// hold them hidden (typed-marks.ts); a typed [[link]] is followed like any other; a callout
-// says its kind; and a heading that says again what the page's own title says is not shown.
+// hold them hidden (typed-marks.ts); a callout says its kind; and a heading that says again what the page's own title says is not shown.
 //
 // Rules:
 // - A-Suggestion-Stays-Whole: an edit of the writer's leaves each suggestion as one that can
@@ -20,14 +19,14 @@ import { chain, changeList } from '../../note-editor/chain.ts';
 import { copying } from '../../note-editor/clipboard.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import type { Elem, Model } from '../../note-editor/model.ts';
-import { dressing, inCells, outOfSight } from '../../note-editor/host.ts';
+import { dressing, inCells, linkLook, outOfSight, type NoteHost } from '../../note-editor/host.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
 import { applyChanges, type Change } from '../../note-editor/patch.ts';
 import { sanitise, textBlocks } from '../../note-editor/sanitise.ts';
 import { inSource, modelField, reshape, throughCell, trusted } from '../../note-editor/state.ts';
 import { GapWidget, TextWidget } from '../../note-editor/widgets.ts';
 import { linksIn } from '../wiki/links.ts';
-import { lettersOf, readText, type Span } from './note-places.ts';
+import { lettersBefore, type Span } from './note-places.ts';
 
 export const PARTS: Record<Part, { tagName: 'span' | 'del' | 'ins' | 'mark'; class: string }> = {
   sign: { tagName: 'span', class: 'hoard-typed hoard-typed-sign' },
@@ -43,7 +42,7 @@ interface Shown {
   signs: readonly Span[];
   /** What is hidden or said of a line, before what the editor draws. */
   deco: DecorationSet;
-  /** What a suggestion's words and a typed link are drawn as, after it, so that a letter the editor draws for an entity is among them. */
+  /** What a suggestion's words are drawn as, after it, so that a letter the editor draws for an entity is among them. */
   words: DecorationSet;
   atomic: RangeSet<Decoration>;
   /** Where the note goes on after a heading that only says its title, and where that heading ends; 0 when it is shown. */
@@ -100,14 +99,6 @@ const typedSigns = (model: Model, mark: TypedMark): Range<Decoration>[] => shown
 const typedParts = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part !== 'sign')
   .map(({ part, span }) => Decoration.mark({ ...PARTS[part], inclusive: true }).range(...span));
 
-const linkAttributes = (target: string) => ({ class: 'hne-link', 'data-href': `[[${decode(target)}]]` });
-
-function typedLinks({ source, runs }: Model): Range<Decoration>[] {
-  if (!source.includes('[[')) return [];
-  return runs.filter((run) => !run.pre).flatMap((run) => linksIn([source.slice(run.from, run.to)]).map(({ off, len, target }) => Decoration
-    .mark({ attributes: linkAttributes(target) }).range(run.from + off, run.from + off + len)));
-}
-
 /** Wraps the letters from `off` to `end` of some words, each stretch of text in a wrapper of its own. */
 function wrap(words: Node, off: number, end: number, tagName: string, attributes: Record<string, string>): HTMLElement[] {
   const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
@@ -131,10 +122,13 @@ function wrap(words: Node, off: number, end: number, tagName: string, attributes
   return out;
 }
 
-/** The suggestions and links typed in words that no editor draws, drawn as in the text. */
-function dress(words: Node, source: string): void {
-  const off = (byte: number) => lettersOf(source.slice(0, byte), readText).length;
-  if (source.includes('[[')) for (const link of linksIn([source])) wrap(words, off(link.off), off(link.off + link.len), 'span', linkAttributes(link.target));
+/** The suggestions typed in words that no editor draws, drawn as in the text, and with a host the links typed in them. */
+function dress(words: Node, source: string, host: NoteHost | null): void {
+  const off = (byte: number) => lettersBefore(source, byte, !host);
+  for (const { off: at, len, target } of host ? linksIn([source]) : []) {
+    const { class: name, attributes } = linkLook(host!, { name: decode(target) });
+    wrap(words, off(at), off(at + len), 'span', { class: name, ...attributes });
+  }
   for (const { mark, part, span } of typedMarks(source).flatMap((mark) => partsOf(source, mark).map((p) => ({ mark, ...p })))) {
     const [first] = wrap(words, off(span[0]), off(span[1]), PARTS[part].tagName, { class: PARTS[part].class });
     if (part !== 'sign' || !parts(mark, span[1])) continue;
@@ -163,8 +157,8 @@ function read(state: EditorState, titleHides: boolean): Shown {
   const all = typedMarks(model.source).map((mark) => ({ mark, from: mark.start, to: mark.end }));
   const drawn = all.filter((m) => !model.blocks.some((block) => meets(block, m)));
   const first = titleHides ? afterTitle(model, state.field(titleField)) : 0;
-  const [links, lines] = [typedLinks(model), callouts(model)];
-  if (!all.length && !first && !links.length && !lines.length) return NONE;
+  const lines = callouts(model);
+  if (!all.length && !first && !lines.length) return NONE;
   const signs = drawn.flatMap(({ mark }) => partsOf(model.source, mark))
     .flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to }] : []));
   const atomic = signs.map(({ from, to }) => hidden.range(from, to));
@@ -175,7 +169,7 @@ function read(state: EditorState, titleHides: boolean): Shown {
   return {
     marks: all.map(({ from, to }) => ({ from, to })), signs, first, headed: first && model.runs[0]!.block.to,
     deco: Decoration.set([...title, ...lines, ...drawn.flatMap(({ mark }) => [...addedLines(model, mark), ...typedSigns(model, mark)])], true),
-    words: Decoration.set([...links, ...drawn.flatMap(({ mark }) => typedParts(model, mark))], true),
+    words: Decoration.set(drawn.flatMap(({ mark }) => typedParts(model, mark)), true),
     atomic: RangeSet.of([...title, ...atomic], true),
   };
 }

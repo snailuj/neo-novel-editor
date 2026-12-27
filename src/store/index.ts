@@ -12,6 +12,7 @@ export {
 export { bringSettingsFromNeo, declineSettingsFromNeo, type SettingsFromNeo } from './settings-from-neo.ts';
 export { hasBooks, insideFolder, libraryEntries, mergeLibraries, moveLibrary, pocketCloudLibrary, type MoveOptions } from './move.ts';
 export { createSyncedStore, type SyncedStore } from './synced-store.ts';
-export { createSync, SYNC_DIR, type Sync, type SyncStatus, type Clash } from './sync/engine.ts';
+export { createSync, SYNC_DIR, type Sync, type SyncStatus, type SyncError, type Clash } from './sync/engine.ts';
 export { checkServer, createRemote, SyncOffline, type Remote, type ServerCheck } from './sync/remote.ts';
 export { createOpsQueue, OpRefused, QUEUED_CHANNELS, type OpsQueue } from './sync/ops.ts';
+export { createSyncView, type SyncItem, type SyncView, type SyncViewState } from './sync/view.ts';

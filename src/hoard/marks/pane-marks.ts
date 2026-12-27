@@ -33,6 +33,7 @@ import type { NotesParts } from '../wiki/notes-parts.ts';
 import { lift } from '../wiki/page-undo.ts';
 import { startPaneEdit } from '../wiki/pane-edit.ts';
 import type { ShownPage } from '../wiki/pane.ts';
+import type { Listed } from '../wiki/tree.ts';
 import type { Place } from '../wiki/places.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
 import { anchorAt, anchorPoint, locate } from './anchor.ts';
@@ -56,7 +57,7 @@ interface Pane {
   shown(): ShownPage | null;
   open(id: string): Promise<void>;
   go(target: string, missing: () => void): Promise<void>;
-  leads(target: string): boolean;
+  library(): readonly Listed[];
   noteView(view: NoteView): void;
   reload(): Promise<void>;
   took(html: string): void;
@@ -491,7 +492,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   async function rewrite(id: string, change: (html: string) => string | null, as: 'librarian' | 'author'): Promise<string | null> {
     // what is being typed in a note goes first, so the change is made to the note as it stands
     await notes.flush();
-    if (notes.unsaved()) return UNSAVED;
+    if (notes.unsaved(id)) return UNSAVED;
     const why = cannotWrite();
     if (why) return why;
     const shown = page!;
@@ -582,7 +583,7 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
   async function changeTyped(id: string, change: (html: string) => Settled): Promise<TypedChange> {
     // what was typed a moment before goes first, so the change is made to the note as it stands
     await notes.flush();
-    const why = cannotWrite() ?? (page!.id === id ? null : 'another page is shown') ?? (notes.unsaved() ? UNSAVED : null);
+    const why = cannotWrite() ?? (page!.id === id ? null : 'another page is shown') ?? (notes.unsaved(id) ? UNSAVED : null);
     if (why) return { why, moved: false };
     const done = await changeNote<Written>({
       read: async () => (await neo.invoke('pages.read', { id }) as { html: string } | null)?.html ?? null,
@@ -921,6 +922,8 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     editPage,
     /** What was typed in the page, saved now. */
     flush: async () => { await editing.flush(); await notes.flush(); },
+    /** Whether a note has words that are still not in its file after a flush. */
+    unsaved: (id: string) => notes.unsaved(id),
     reload: load,
     /** A note opened with the focus on the first suggestion typed in it. */
     openSuggestions: typed.openAt,

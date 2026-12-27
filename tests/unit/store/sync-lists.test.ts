@@ -340,6 +340,7 @@ async function takenOutUnheard(t: Cleanup, wrap?: (r: Remote) => Remote) {
   const own = { now: () => clock.at };
   const a = faulty(t, client.url, { ...own, ...(wrap ? { remote: wrap(createRemote({ url: client.url, device: 'a' })) } : {}) });
   const b = faulty(t, client.url, own);
+  await settle(a);
   await a.write(BOOK, book(['c1', 'c3']));
   await a.write(chapter('c1'), '<p>c1</p>'); await a.write(chapter('c3'), '<p>c3</p>');
   a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes' });

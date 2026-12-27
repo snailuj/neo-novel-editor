@@ -35,7 +35,7 @@ export const readMarks = (library, id = VELL) => {
  * launched with a book open beside the page column showing the page once its first commit is in.
  * With `tracked` false the library has no history, and nothing waits on git.
  */
-export async function pageBeside(html, { librarian = false, extra = {}, tracked = true } = {}) {
+export async function pageBeside(html, { librarian = false, extra = {}, userAgent, tracked = true } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'neo-test-'));
   const library = path.join(profile, 'documents', 'NEO Library');
   await mkdir(path.join(library, 'wiki'), { recursive: true });
@@ -58,7 +58,7 @@ export async function pageBeside(html, { librarian = false, extra = {}, tracked 
     }));
   }
   if (tracked) execFileSync('git', ['init', '-q'], { cwd: library });
-  const fixture = await launchProfile(profile);
+  const fixture = await launchProfile(profile, { userAgent });
   try {
     const { page } = fixture;
     await page.waitForFunction(() => !!window.hoard);

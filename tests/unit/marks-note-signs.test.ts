@@ -285,7 +285,16 @@ describe('what is typed', () => {
   it('as a link by name can be followed by its name', () => {
     const doc = note('<p>See [[Old Wall|the wall]] now.</p>');
     const { editor } = open(doc);
-    expect([...editor.view.contentDOM.querySelectorAll('[data-href]')].map((a) => [a.textContent, a.getAttribute('data-href')])).toEqual([['[[Old Wall|the wall]]', '[[Old Wall]]']]);
+    expect([...editor.view.contentDOM.querySelectorAll('[data-name]')].map((a) => [a.textContent, a.getAttribute('data-name')])).toEqual([['the wall', 'Old Wall']]);
+  });
+
+  it('in a cell with no caret and in a block shown whole, a suggestion after a link by name is drawn on its own words', () => {
+    const words = 'See [[Old Wall|the {++high ++}wall]] {--here --}now.';
+    const { editor } = open(note(`<p>One.</p>\n<table>\n<tr><td>${words}</td></tr>\n</table>\n<div>${words}</div>`));
+    const typed = (box: string) => [...editor.view.contentDOM.querySelectorAll(`${box} :is(ins, del).hoard-typed`)].map((el) => el.textContent);
+    expect(typed('.hne-table')).toEqual(['high ', 'here ']);
+    expect(typed('.hne-block')).toEqual(['high ', 'here ']);
+    expect([...editor.view.contentDOM.querySelectorAll('.hne-table [data-name]')].map((a) => a.textContent)).toEqual(['the {++high ++}wall']);
   });
 });
 

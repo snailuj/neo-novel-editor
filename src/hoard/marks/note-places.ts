@@ -2,6 +2,8 @@
 // are placed by the letters a reader sees (anchor.ts), and the note's editor works on the
 // file's own text, tags and entities included. Pure, but for readText.
 import { noteBlocks, textOf, unitsOf, type NoteBlock } from '../../librarian/html-note.ts';
+import { parseCell } from '../../note-editor/model.ts';
+import { WIKI } from '../../note-editor/wiki.ts';
 import type { ReadText } from '../../librarian/typed-marks.ts';
 import type { Spot } from '../wiki/edit.ts';
 
@@ -17,6 +19,21 @@ export interface Span { from: number; to: number }
 
 /** A fragment's letters as a page shows them: a line end is one, however the file writes it. */
 export const lettersOf = (html: string, read: ReadText = textOf) => read(html).replace(/\r\n?/g, '\n');
+
+/**
+ * How many letters come before a byte of some source, as it is drawn where no editor is. A table's
+ * cell (`inCell`) has the links typed as [[Name]] in it drawn by their words, without the brackets.
+ */
+export function lettersBefore(source: string, byte: number, inCell: boolean, read: ReadText = readText): number {
+  const links = inCell && source.includes(WIKI) ? parseCell(source).elements.filter((e) => e.tag === WIKI) : [];
+  const drawn: string[] = [];
+  let at = 0;
+  for (const { from, openTo, closeFrom, to } of links) {
+    drawn.push(source.slice(at, Math.min(from, byte)), source.slice(openTo, Math.min(closeFrom, byte)));
+    at = to;
+  }
+  return lettersOf([...drawn, source.slice(at, byte)].join(''), read).length;
+}
 
 // a long note is asked about several times for each change
 let known: { html: string; read: ReadText; blocks: NoteBlock[]; texts: string[] } | null = null;

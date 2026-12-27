@@ -4,6 +4,7 @@ import { blobId } from './blob.ts';
 // Every answer the contract allows comes back as a value; a server that cannot be reached, or
 // that fails in a way a retry may cure (5xx), throws SyncOffline so the caller tries later.
 
+export interface ServerSync { state: string; at: string | null; message: string }
 export interface Change { path: string; version: string | null }
 export interface ChangesPage { epoch: string; seq: number; changes: Change[]; more: boolean }
 /** `path`: for a case_clash, the server's file whose name, or a folder in it, differs by case only. */
@@ -19,8 +20,8 @@ export type OpResult = { ok: true; result: unknown; seq: number } | (Refused & {
 
 export interface Remote {
   readonly url: string;
-  /** `folders`: what the server says it serves (`readFolders`); left out by one that serves everything. */
-  state(): Promise<{ epoch: string; seq: number; folders?: unknown }>;
+  /** `history.sync`: how the server's own backup of the library stands, where it says. `folders`: what the server says it serves (`readFolders`); left out by one that serves everything. */
+  state(): Promise<{ epoch: string; seq: number; history?: { sync: ServerSync }; folders?: unknown }>;
   changes(since: number, limit?: number): Promise<ChangesPage>;
   /** null when the server has no such file. */
   get(p: string): Promise<{ bytes: Uint8Array; version: string } | null>;
@@ -45,16 +46,19 @@ export class SyncOffline extends Error {
   readonly whole: boolean;
   /** The request was turned away, or found nobody to send it to: a save it carried cannot be on the server. */
   readonly refused: boolean;
-  /** The status of an answer to an op that is not the library server's; absent where no answer came. */
+  /** The status of the answer that stopped the request; absent where no answer came. */
   readonly status?: number;
+  /** The server's code in that answer, where it gave one. */
+  readonly code?: string;
   /** The server does not serve this path: it is not in its list, or it goes through a link there. */
   readonly notServed: boolean;
-  constructor(message: string, { whole = false, refused = false, status, notServed = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number; notServed?: boolean } = {}) {
+  constructor(message: string, { whole = false, refused = false, status, code, notServed = false, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number; code?: string; notServed?: boolean } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
     this.status = status;
+    this.code = code;
     this.notServed = notServed;
   }
 }
@@ -90,11 +94,13 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
-    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true });
+    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true, status: 429 });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
       // the library is held as a whole while the server's git is stuck: no other file will do better
-      throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"') });
+      let code: string | undefined;
+      try { code = JSON.parse(text).code; } catch { /* not the library server's own answer */ }
+      throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"'), status: res.status, code });
     }
     return res;
   }
@@ -120,15 +126,17 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     url: base,
     async state() {
       const res = await call('GET', '/v1/state');
-      if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
+      if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`, { status: res.status });
       const body = await json(res);
       // taken for a state, it would say that the server lists nothing, and so serves everything
       if (typeof body?.epoch !== 'string' || !Number.isInteger(body.seq)) throw new SyncOffline(`GET /v1/state: ${NOT_A_STATE}`);
-      return { epoch: body.epoch, seq: body.seq, ...('folders' in body ? { folders: body.folders } : {}) };
+      const sync = body.history?.sync;
+      const history = typeof sync?.state === 'string' ? { sync: { state: sync.state, at: typeof sync.at === 'string' ? sync.at : null, message: String(sync.message ?? '') } } : undefined;
+      return { epoch: body.epoch, seq: body.seq, ...(history ? { history } : {}), ...('folders' in body ? { folders: body.folders } : {}) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
-      if (!ok(res)) throw new SyncOffline(`GET /v1/changes: ${res.status}`);
+      if (!ok(res)) throw new SyncOffline(`GET /v1/changes: ${res.status}`, { status: res.status });
       const body = await json(res);
       return { epoch: String(body.epoch), seq: Number(body.seq), changes: body.changes, more: Boolean(body.more) };
     },
@@ -138,7 +146,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       if (!ok(res)) {
         const { code } = await refused(res);
         if (res.status === 404 && code === 'not_found') return null;
-        throw new SyncOffline(`GET ${p}: ${res.status}`, { notServed: code === 'not_served' });
+        throw new SyncOffline(`GET ${p}: ${res.status}`, { status: res.status, notServed: code === 'not_served' });
       }
       const version = (res.headers.get('etag') ?? '').replace(/^(W\/)?"|"$/g, ''); // a proxy that packs the answer weakens the tag
       const bytes = new Uint8Array(await res.arrayBuffer().catch((err) => { throw new SyncOffline(`GET ${p}: cut off`, { cause: err }); }));
