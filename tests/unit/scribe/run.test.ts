@@ -409,6 +409,23 @@ test('--once does not give up while a file is still settling, however many looks
   assert.equal(run.sleeps(), 15 + 5, 'thirty seconds to settle, and then five looks');
 });
 
+test('--once waits for a file that cannot be read yet, and gives up on one the store cannot take', async () => {
+  await mkdir(path.join(dirs.store, 'items', 'a'.repeat(64), 'record.json'), { recursive: true });
+  await put('memo.wav', 'len=10');
+  let held = 12;
+  // a sync program has listed the file and not fetched it
+  failing('open', (file, flag) => file === path.join(dirs.drop, 'memo.wav') && flag === 'r' && (held -= 1) >= 0, 'EIO');
+  assert.equal(await runOnce(), 1);
+  assert.ok((await listing()).includes('memo.wav.txt'));
+  stopFailing();
+  await fresh();
+  await put('memo.wav', 'len=10');
+  failing('open', (file) => file.endsWith('original.part'), 'ENOSPC');
+  const run = start();
+  assert.equal(await run.done, 1);
+  assert.equal(run.sleeps(), 5);
+});
+
 test('--once goes on when the folder comes back in time', async () => {
   await put('memo.wav', 'len=10');
   let gone = 0;

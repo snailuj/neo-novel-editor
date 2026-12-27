@@ -222,7 +222,7 @@ async function loop(scribe: Scribe): Promise<Upshot> {
     const unrevived = await revive(scribe, look);
     const { worked, stuck } = await pass(scribe, look, touched);
     const waiting = (await store.list()).items.filter((item) => item.state === 'waiting').length;
-    const end = config.once ? ending(worked, look.ripening.size, waiting, stuck + unrevived + (look.names ? 0 : 1)) : null;
+    const end = config.once ? ending(worked, look.ripening.size - look.refused, waiting, stuck + look.refused + unrevived + (look.names ? 0 : 1)) : null;
     if (end === 'gave-up') return { touched, gaveUp: true };
     // work takes long enough for more to have been dropped, so look once more before leaving
     if (end === 'finished' && (!worked || await quiet())) break;

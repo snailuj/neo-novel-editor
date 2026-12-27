@@ -19,6 +19,8 @@ export interface Look {
   present: Present[];
   /** The files not yet taken, those that cannot be read among them. */
   ripening: ReadonlySet<string>;
+  /** How many of those were read well enough, and it is the store that could not take them. */
+  refused: number;
   /** Every file in the folder, or null while the folder itself cannot be read. */
   names: ReadonlySet<string> | null;
 }
@@ -75,8 +77,8 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
     }
   }
 
-  /** `waiting` until it is in the store; `gone` when there is no such file any more. */
-  async function one(name: string, now: number): Promise<Present | 'waiting' | 'gone'> {
+  /** `waiting` until it has been read, `refused` until it is in the store; `gone` when there is no such file any more. */
+  async function one(name: string, now: number): Promise<Present | 'waiting' | 'refused' | 'gone'> {
     const file = path.join(drop, name);
     try {
       const facts = await factsOf(file);
@@ -95,10 +97,11 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
       if (signal.aborted) return 'waiting';
       const called = known(name);
       const last = seen.get(name);
+      const hashed = Boolean(last?.sha256);
       if (last) last.sha256 = null;
       // A file a sync program has not fetched yet fails like this. It is not the recording's fault.
       log('warn', 'file.not-taken', { ...called, error: logText(e) });
-      return 'waiting';
+      return hashed ? 'refused' : 'waiting';
     }
   }
 
@@ -115,17 +118,18 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
   return {
     async look(now) {
       const names = await files();
-      if (!names) return { present: [], ripening: new Set(), names: null };
+      if (!names) return { present: [], ripening: new Set(), refused: 0, names: null };
       const present: Present[] = [];
       const ripening = new Set<string>();
-      const result: Look = { present, ripening, names: new Set(names) };
+      const result: Look = { present, ripening, refused: 0, names: new Set(names) };
       const there = new Set<string>();
       for (const name of names.filter(recording)) {
         if (signal.aborted) return result;
         const got = await one(name, now);
         if (got === 'gone') continue;
         there.add(name);
-        if (got === 'waiting') ripening.add(name);
+        if (got === 'refused') result.refused += 1;
+        if (typeof got === 'string') ripening.add(name);
         else present.push(got);
       }
       for (const name of seen.keys()) if (!there.has(name)) seen.delete(name);
