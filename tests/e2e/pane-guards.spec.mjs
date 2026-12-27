@@ -115,18 +115,34 @@ test('words dragged from a page carry no guard, and the plain words as they stan
       window.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
       window.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); window.__drop = { html: e.dataTransfer.getData('text/html'), text: e.dataTransfer.getData('text/plain') }; }, true);
     });
+    /** What is dropped outside the pane when the selection is dragged by the point of `on`. */
+    const dragged = async (on, x) => {
+      await page.evaluate(() => { window.__drop = null; });
+      const from = await on.boundingBox();
+      await page.mouse.move(from.x + x, from.y + 7);
+      await page.mouse.down();
+      await page.mouse.move(from.x + x + 20, from.y + 12, { steps: 5 });
+      await page.mouse.move(from.x - 300, from.y, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(() => page.evaluate(() => window.__drop?.text)).toContain('the web');
+      return page.evaluate(() => window.__drop);
+    };
     expect(await page.locator(GUARDS).count()).toBe(1);
     await selectLines(page, 1);
-    const from = await page.locator(LINES).nth(1).boundingBox();
-    await page.mouse.move(from.x + 20, from.y + 7);
-    await page.mouse.down();
-    await page.mouse.move(from.x + 40, from.y + 12, { steps: 5 });
-    await page.mouse.move(from.x - 300, from.y, { steps: 8 });
-    await page.mouse.up();
-    await expect.poll(() => page.evaluate(() => window.__drop?.text)).toBe('words here the web');
-    const got = await page.evaluate(() => window.__drop);
+    const got = await dragged(page.locator(LINES).nth(1), 20);
+    expect(got.text).toBe('words here the web');
     expect(bare(got)).toEqual(NONE);
     expect(got.html).toContain('the web');
+    // a selection that starts at the title is dragged by the title, outside the page's body
+    await page.evaluate((lines) => {
+      document.activeElement?.blur();
+      const last = document.querySelectorAll(lines)[1];
+      getSelection().setBaseAndExtent(document.querySelector('.hoard-wiki-title'), 0, last, last.childNodes.length);
+    }, LINES);
+    const titled = await dragged(page.locator('.hoard-wiki-title'), 8);
+    expect(titled.text).toMatch(/^Vell[\s\S]*words here the web$/);
+    expect(bare(titled)).toEqual(NONE);
+    expect(titled.html).toContain('the web');
   });
 });
 
