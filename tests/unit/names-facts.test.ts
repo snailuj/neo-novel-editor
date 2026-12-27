@@ -213,7 +213,8 @@ test('no note of 300 KB takes long to read, however its brackets and spaces fall
     const start = performance.now();
     readNote('wiki/Log.html', html);
     const ms = Math.round(performance.now() - start);
-    // each takes well under 100 ms on a machine at rest
-    assert.ok(ms < 1000, `${what}: ${ms} ms`);
+    // About 100 ms at most on a machine at rest, and 1.1 s was seen on a slow Mac. The reader
+    // this guards against, from before links were read in one pass, takes over two minutes.
+    assert.ok(ms < 10_000, `${what}: ${ms} ms`);
   }
 });

@@ -3,13 +3,13 @@
 // is its own while it does. That its text comes through whole is tested in note-edit.spec.mjs.
 
 import { describe, expect, it, until } from './kit.ts';
-import { acceptCompletion, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 
 const userAgent = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 // CodeMirror and the editor look at the browser once, as they load
 Object.defineProperty(globalThis, "navigator", { value: { userAgent, vendor: "Google Inc.", platform: "Linux armv8l", maxTouchPoints: 5 }, configurable: true });
 const { runScopeHandlers } = await import('@codemirror/view');
+const { acceptCompletion, currentCompletions, startCompletion } = await import('@codemirror/autocomplete');
 const { composeThrough, host, inCell, mount, pressOn, select, tableCell, type } = await import('./mount.ts');
 
 const A = '<a href="k.html">';

@@ -16,8 +16,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Four parts, because one Mac is too slow for the whole, and because GitHub may hand out only
+  # some of them. An Intel Mac, because no other kind turned up in December 2026.
   mac:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [quick and end-to-end, unit 1 of 3, unit 2 of 3, unit 3 of 3]
+    name: mac (${{ matrix.tests }})
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +33,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # one kind of test failing does not hide the next
       - name: Quick tests
+        if: ${{ startsWith(matrix.tests, 'quick') }}
         run: npm test
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm run gen && npm run test:unit
+      # one kind of test failing does not hide the next
       - name: End-to-end tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && startsWith(matrix.tests, 'quick') }}
         run: npm run test:e2e
+      # npm run test:unit, one third of its files in each part. The step has a limit of its own,
+      # because a job stopped at its limit leaves no log.
+      - name: Unit tests
+        if: ${{ startsWith(matrix.tests, 'unit') }}
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.tests }}
+        run: |
+          npm run gen
+          node --test --test-shard="$(echo "$PART" | cut -d' ' -f2)/3" "tests/unit/**/*.test.ts"

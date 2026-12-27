@@ -576,9 +576,7 @@ async function phoneOn(page, stall) {
     },
     async enter() {
       phone.did.push('Enter');
-      // CodeMirror holds an Enter back for a frame, and loses one that text follows within it
       await key('Enter', 13, '\r');
-      await page.waitForTimeout(100 + 2 * stall);
       phone.put('\n');
     },
     /** The page kept busy for `stall` ms at a time while `run` goes on, and all it sent taken in. */
@@ -681,6 +679,31 @@ for (const [where, line] of Object.entries(BESIDE)) {
     });
   }
 }
+
+// typed with no pause at all: the next key comes within the frame the last one is drawn in
+test('on Android, what is typed straight after Enter goes where Enter led', async () => {
+  const wall = '<p>The wall is <strong>timber</strong> &amp; old.</p>';
+  const cases = [
+    ['old.', ['Enter', 'O'], [wall, `${wall}\n<p>One</p>`]],
+    ['old.', ['Enter', 'Enter', 'O'], [wall, `${wall}\n<p></p>\n<p>One</p>`]],
+    ['old.', ['Shift+Enter', 'O'], [wall, wall.replace('</p>', '<br>One</p>')]],
+    ['Ropes', ['Enter', 'O'], ['<li>Ropes</li>', '<li>Ropes</li>\n<li>One</li>']],
+    ['Tide', ['Shift+Enter', 'O'], ['<td>Tide</td>', '<td>Tide<br>One</td>']],
+    ['Tide', ['s', 'Enter', 'O'], ['<td>Tide</td><td>Noon</td></tr>\n<tr><td></td>', '<td>Tides</td><td>Noon</td></tr>\n<tr><td>One</td>']],
+  ];
+  const before = HARBOUR.replace('</tr>\n</table>', '</tr>\n<tr><td></td><td>Six</td></tr>\n</table>');
+  for (const [words, keys, [was, is]] of cases) {
+    await withNote(async ({ page, library }) => {
+      expect(before).toContain(was);
+      expect(await keyboardSees(page)).toContain('timber');
+      await page.locator(EDITOR).first().getByText(words).last().click();
+      await page.keyboard.press('End');
+      for (const key of keys) await page.keyboard.press(key);
+      await page.keyboard.type('ne');
+      await expect.poll(() => file(library), `${keys} after ${words}`).toBe(before.replace(was, is));
+    }, { userAgent: ANDROID, lines: 7, extra: { [NOTE]: before } });
+  }
+});
 
 test('on Android, Enter in the words of a link cuts them where the caret is, and Backspace joins them again', async () => {
   const [address, line] = ['<a href="Harbour.html">', (cut) => `by [[Qu${cut}ay]] and <a href="Harbour.html">old Pier</a> now`];
