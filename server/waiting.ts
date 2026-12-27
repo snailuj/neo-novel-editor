@@ -1,6 +1,7 @@
 // The waiting tray: what scribe has made of the recordings and photos, until the person
 // keeps one as a note. The scribe store is read and never written.
 import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { shortId } from '../src/scribe/store.ts';
 import { numbered } from '../src/web/capture-page.ts';
 import type { WriteDurable } from './durable.ts';
@@ -179,6 +180,9 @@ async function changeOf(tray: Tray, action: string, { key, json, library }: Aske
 }
 
 export async function openWaiting({ store, state, log, now = Date.now, writeFile }: WaitingOptions): Promise<Waiting> {
+  // a share may be mounted later, so a store that is not there yet does not stop the server
+  if (await stat(store).then((found) => found.isDirectory(), () => false)) log('info', 'waiting.open', { store });
+  else log('warn', 'waiting.store_unreachable', { store });
   const tray: Tray = { store: readScribeStore(store, log), marks: openMarks(state, log, writeFile), log, now };
   /** Changes run one at a time, so that two Keeps of one item cannot each make a page. */
   let lane: Promise<unknown> = Promise.resolve();

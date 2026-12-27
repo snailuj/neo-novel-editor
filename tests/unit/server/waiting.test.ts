@@ -12,7 +12,7 @@ import { createServer, type HttpOptions } from '../../../server/http.ts';
 import { openWaiting } from '../../../server/waiting.ts';
 import { openStore, type Item } from '../../../src/scribe/store.ts';
 import { captureLog, openTestTree, tempHoard, type Hoard } from './hoard.ts';
-import { clientFor, type Client } from './support.ts';
+import { clientAt, clientFor, launch, type Client } from './support.ts';
 
 interface Cleanup { after(fn: () => void): void }
 
@@ -184,4 +184,71 @@ test('an id that is no sha256 is 404 and never reaches the file system, and one 
     assert.deepEqual([method, route, reply.status, reply.json.code], [method, route, 404, 'not_found']);
   }
   assert.ok(calls().some((call) => call.includes('ab'.repeat(32))), 'the watch sees what the server reads');
+});
+
+/** Every file and folder under `root`: its bytes, and the times that any write, rename or removal in it would move. */
+function snapshot(root: string): string[] {
+  const names = ['.', ...fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()];
+  return names.map((name) => {
+    const found = fs.statSync(path.join(root, name), { bigint: true });
+    return `${name} ${found.mtimeNs} ${found.ctimeNs} ${found.isFile() ? sha(fs.readFileSync(path.join(root, name))) : 'folder'}`;
+  });
+}
+
+test('no route writes in the scribe store, a damaged record left as it is', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [
+    { name: 'gate.m4a', text: HEARD }, { name: 'quay.m4a', text: 'Words.\n' }, { name: 'torn.m4a' }, { name: 'bare.m4a' },
+  ]);
+  writeFileSync(path.join(dir, 'items', ids[2], 'record.json'), 'torn');
+  // as scribe's own store would see it, this one wants its record made again
+  rmSync(path.join(dir, 'items', ids[3], 'record.json'));
+  const before = snapshot(dir);
+  const { client } = await tray(t, h, dir);
+  const post = (id: string, action: string) => client.call('POST', `/v1/waiting/${id}/${action}`, { body: action === 'keep' ? '{"title":"Gate","text":"Words."}' : undefined, headers: { 'Idempotency-Key': 'k1' } });
+  const statuses = [];
+  for (const id of ids) {
+    statuses.push((await client.call('GET', `/v1/waiting/${id}/original`)).status);
+    for (const action of ['set-aside', 'put-back', 'keep']) statuses.push((await post(id, action)).status);
+  }
+  statuses.push((await client.call('GET', '/v1/waiting')).status);
+  assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200, 200, 200, 422, 422, 422, 422, 404, 404, 404, 404, 200], 'the routes did run');
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('a page of another origin may not set aside, put back or keep', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [{ name: 'gate.m4a', text: HEARD }]);
+  const { client } = await tray(t, h, dir);
+  for (const headers of [{ Origin: 'https://elsewhere.example' }, { 'Sec-Fetch-Site': 'cross-site' }] as Record<string, string>[]) {
+    for (const action of ['set-aside', 'put-back', 'keep']) {
+      const reply = await client.call('POST', `/v1/waiting/${ids[0]}/${action}`, { body: '{"title":"t","text":"x"}', headers: { ...headers, 'Idempotency-Key': 'k1' } });
+      assert.deepEqual([action, reply.status, reply.json.code], [action, 403, 'foreign_origin']);
+    }
+  }
+  assert.deepEqual([fs.existsSync(path.join(h.state, 'waiting')), fs.existsSync(path.join(h.repo, 'library', 'inbox'))], [false, false]);
+});
+
+test('no log line holds a word of a transcript, or the name a recording was dropped under', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [{ name: 'zebrafish memo.m4a', text: 'The zebrafish words.\n\n---\n\nRecording: zebrafish memo.m4a\n' }]);
+  const { client, lines } = await tray(t, h, dir);
+  await client.call('GET', '/v1/waiting');
+  await client.call('GET', `/v1/waiting/${ids[0]}/original`);
+  for (const [action, body] of [['set-aside', ''], ['put-back', ''], ['keep', '{"title":"Plain","text":"The zebrafish words."'], ['keep', '{"title":"Plain","text":"The zebrafish words."}'], ['set-aside', '']]) {
+    await client.call('POST', `/v1/waiting/${ids[0]}/${action}`, { body, headers: { 'Idempotency-Key': 'k1' } });
+  }
+  assert.ok(lines.some((l) => l.msg === 'waiting.kept'), 'the Keep ran and was logged');
+  assert.ok(!JSON.stringify(lines).includes('zebrafish'), JSON.stringify(lines.filter((l) => JSON.stringify(l).includes('zebrafish'))));
+});
+
+test('on the server as it is started, --scribe-store serves the tray and Keep writes into its library', async (t) => {
+  const h = tempHoard(t);
+  const { dir, ids } = await scribeStore(h, [{ name: 'gate.m4a', text: HEARD }]);
+  const client = clientAt(await launch(t, ['--repo', h.repo, '--state', h.state, '--scribe-store', dir, '--idle-seconds', '3600', '--sync-seconds', '0']));
+  assert.deepEqual((await client.call('GET', '/v1/waiting')).json.items.map((i: { id: string }) => i.id), ids);
+  const reply = await client.call('POST', `/v1/waiting/${ids[0]}/keep`, { body: '{"title":"Gate","text":"Words."}', headers: { 'Idempotency-Key': 'k1' } });
+  assert.deepEqual([reply.status, reply.json], [200, { path: 'inbox/Gate.html' }]);
+  assert.match((await client.get('inbox/Gate.html')).body.toString(), /<p>Words\.<\/p>/);
+  assert.equal((await client.changes(0)).json.seq, 1, 'the page went through the tree');
 });
