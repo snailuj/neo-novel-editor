@@ -127,6 +127,8 @@ test("a note's own number and its back link are not part of it, and nothing else
     ['<div id="n"><p>before</p><p>#</p><p>after</p></div>', 'before # after'],
   ];
   for (const [block, words, number] of cases) assert.equal(taken(block, number), `<p>a${fn(words)}</p>`, block);
+  // a back link in words, known by where it leads
+  assert.equal(whole('<p>a<sup id="r"><a href="#n">1</a></sup></p><p id="n">a year passed <a href="#r">back</a></p>'), `<p>a${fn('a year passed')}</p>`);
 });
 
 test('a number that leads to a heading, to nothing with words, or round to itself stays a number', () => {
@@ -169,8 +171,8 @@ test('only picked rows go in, a part only when picked itself, and a refused or u
 test("the default ids are the app's shape and never repeat within a draft, even at one instant", (t) => {
   t.mock.method(Date, 'now', () => 1_700_000_000_000);
   let calls = 0;
-  // each value comes twice in a row
-  t.mock.method(Math, 'random', () => 0.1 + Math.floor(calls++ / 2) / 1000);
+  // each value comes four times in a row, so one kind of id is offered it twice
+  t.mock.method(Math, 'random', () => 0.1 + Math.floor(calls++ / 4) / 1000);
   const page = read('<h2>a</h2><h3>x</h3><p>one</p><h2>b</h2><h3>y</h3><p>two</p><h2>c</h2><p>three</p>');
   const out = draftBook(page, 2, every(page, 2), { madeFrom: 'writing/tin.html' });
   assert.equal(new Set(out.meta.chapterOrder).size, 3);
