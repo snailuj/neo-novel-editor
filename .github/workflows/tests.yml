@@ -69,8 +69,10 @@ jobs:
             files: /notes- undo-places.spec press.spec
           - tests: one open note
             files: /note-
+          - tests: side pane and palette
+            files: /pane- /palette
           - tests: all others
-            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|undo-places.spec|press.spec"
+            files: --grep-invert "two-windows.spec|older-word-loss.spec|quit-saves.spec|table-cells.spec|notes?-[a-z-]+.spec|pane-[a-z-]+.spec|palette[a-z-]*.spec|undo-places.spec|press.spec"
     name: playwright (${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
