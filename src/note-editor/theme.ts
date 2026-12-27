@@ -201,6 +201,8 @@ export const theme = EditorView.baseTheme({
   ".hne-link-missing": { color: muted, textDecoration: "underline dashed 1px" },
   // on another ground than the paper either colour can be too faint
   "mark .hne-link": { color: "inherit" },
+  // a plain <mark> has the browser's black on yellow, and a line below the yellow would be black on a dark paper
+  "mark:not([class]) .hne-link": { textUnderlineOffset: "0.08em" },
   ".hne-link-arrow": { ...arrow, backgroundPosition: arrowAt("right", [0.12, 0.12, 0.14]) },
   ".hne-link-arrow:dir(rtl)": { backgroundPosition: arrowAt("left", [0.24, 0.5, 0.12]) },
   ".hne-hr hr": { border: "none", borderTop: `1px solid ${border}`, margin: "0.75em 6px" },

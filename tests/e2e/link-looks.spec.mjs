@@ -120,6 +120,10 @@ test('beside a suggestion, a comment or a highlight a link keeps its own line in
     // the line of the suggestion stands clear under the link's own
     const gaps = await drawn(page, 'ins').evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el.closest('ins')).textUnderlineOffset) - parseFloat(getComputedStyle(el).textUnderlineOffset)));
     for (const gap of gaps) expect(gap).toBeGreaterThan(3);
+    for (const kept of ['hoard-pane-suggestion', 'hoard-pane-insertion']) {
+      const below = await drawn(page).first().evaluate((el, kept) => parseFloat(getComputedStyle(el, `::highlight(${kept})`).textUnderlineOffset) - parseFloat(getComputedStyle(el).textUnderlineOffset), kept);
+      expect(below, kept).toBeGreaterThan(3);
+    }
     await dragOver(page, 'Talked of: the harbour, ferry tolls, Night Ferry and the tide tables, all four');
     await page.getByRole('button', { name: 'Comment on selection' }).click();
     await page.keyboard.type('Which?');
@@ -135,6 +139,20 @@ test('beside a suggestion, a comment or a highlight a link keeps its own line in
       }
       expect(await drawn(page, 'mark').evaluateAll((els) => els.map((el) => getComputedStyle(el).color)), theme).toEqual(Array(4).fill(plain));
     }
+  });
+});
+
+test('on the colour of a plain <mark> a link has the colour of its words there, and its line does not stand below the colour', async () => {
+  await withQuay(`<p>Here.</p>\n<div><mark>Marked ${ALL}.</mark></div>`, async ({ page }) => {
+    await expect(drawn(page, 'mark')).toHaveCount(4);
+    const found = await drawn(page, 'mark').evaluateAll((els) => els.map((el) => {
+      const [{ color, textUnderlineOffset, textDecorationThickness, font }, mark] = [getComputedStyle(el), el.closest('mark')];
+      const pen = document.createElement('canvas').getContext('2d');
+      pen.font = font;
+      // the colour goes as far down as the font does, which the browser rounds to a pixel
+      return [color === getComputedStyle(mark).color, parseFloat(textUnderlineOffset) + parseFloat(textDecorationThickness) <= pen.measureText('x').fontBoundingBoxDescent + 0.5];
+    }));
+    expect(found).toEqual(Array(4).fill([true, true]));
   });
 });
 
