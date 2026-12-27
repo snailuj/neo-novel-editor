@@ -40,10 +40,26 @@ test('listeners hear writes, the send, and the cycle ending; a throwing one is l
   assert.ok(seen.some(([pending, trying]) => pending === 0 && trying), 'heard the ack while sending');
   assert.deepEqual(seen.at(-1), [0, false], 'heard the cycle end');
   assert.ok(a.logs.some((l) => l.includes('boom')));
+  await a.remove('c.html');
+  seen.length = 0;
+  await a.sync.tick();
+  assert.ok(seen.some(([pending, trying]) => pending === 0 && trying), 'heard the ack of a delete');
   off();
   seen.length = 0;
   await a.write('d.html', 'two');
   assert.deepEqual(seen, []);
+});
+
+test('a cycle that succeeds clears the error of the one before, on the same server', async (t) => {
+  const { client } = await startServer(t, tempHoard(t));
+  const real = createRemote({ url: client.url, device: 'a' });
+  let down = true;
+  const a = device(t, null, { remote: { ...real, changes: async (...args) => { if (down) throw new SyncOffline('down'); return real.changes(...args); } } });
+  await a.sync.tick();
+  assert.equal(a.sync.status().lastError?.message, 'down');
+  down = false;
+  await a.sync.tick();
+  assert.equal(a.sync.status().lastError, null);
 });
 
 test('a clash record reaches listeners', async (t) => {
