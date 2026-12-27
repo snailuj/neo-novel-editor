@@ -933,7 +933,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function close() {
     if (!session) return;
     const { editor, base } = session;
-    if (session.unmade || editor.getSettled() !== base) keep(session);
+    if (editor.getSettled() !== base) keep(session);
     clearTimeout(retry);
     making.saved();
     session = null;
