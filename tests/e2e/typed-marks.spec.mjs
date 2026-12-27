@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LINES, PAGE, pageAuthors, pageBeside, pageFile, readMarks, selectIn } from '../support/pane-page.mjs';
+import { dragOver, marked, NOTE as EDITOR, NOTE_LINES as LINES, pageAuthors, pageBeside, pageFile, readMarks } from '../support/pane-page.mjs';
 
-// Suggestions typed in an ordinary HTML note (marks/typed-lines.ts, marks/typed-cards.ts,
-// ripple/typed-notes.ts), with real keys and clicks. Rules: drawing them changes neither
-// the text of a line nor the file; one settled changes only its own bytes, as the writer's;
+// Suggestions typed in an ordinary HTML note (marks/note-signs.ts, marks/typed-cards.ts,
+// ripple/typed-notes.ts), with real keys and clicks. Rules: drawing them does not change
+// the file; one settled changes only its own bytes, as the writer's;
 // many are settled in a row from the keyboard, one press each; each choice has a way back;
 // a note changed elsewhere is never written over; the notes that have some are listed,
 // each with how many.
@@ -55,25 +55,22 @@ async function withNote(run, options = {}) {
   try {
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), options.open ?? NOTE);
     await expect(page.locator(CARDS)).toHaveCount(options.cards ?? 9);
-    // whose the page is has been read, so a choice can be saved
-    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeVisible();
+    await expect(page.locator(EDITOR)).toBeVisible();
     await run(beside);
   } finally {
     await fixture.close();
   }
 }
 
-test('suggestions are drawn without their signs, and neither a line\'s text nor the file changes', async () => {
+test('suggestions are drawn without their signs, and the file does not change', async () => {
   await withNote(async ({ page, library }) => {
-    expect(await seen(page, 1)).toBe('The wall is timberstone from the Quarry & old. It leans.');
-    expect(await seen(page, 2)).toBe('The bell rings at every tide.');
-    // the text the comments are placed by is the file's, signs and all
-    await expect(page.locator(LINES).nth(2)).toHaveText(`{${BY}++The bell rings at every tide.++}`);
+    expect(await seen(page, 0)).toBe('The wall is timberstone from the Quarry & old. It leans.');
+    expect(await seen(page, 1)).toBe('The bell rings at every tide.');
     await expect(page.locator(`${LINES} del`)).toHaveText(['timber', 'never ']);
-    await expect(page.locator(`${LINES} .hoard-wiki-link`)).toHaveText(['the Quarry', 'weighted']);
-    await expect(page.locator(LINES).nth(2)).toHaveClass(/hoard-typed-added/);
+    await expect(page.locator(`${LINES} .hne-link`)).toHaveText(['the Quarry', 'weighted']);
+    await expect(page.locator(LINES).nth(1)).toHaveClass(/hoard-typed-added/);
     // the line whose suggestion is only a part of it is not drawn as a new one
-    await expect(page.locator(LINES).nth(1)).not.toHaveClass(/hoard-typed-added/);
+    await expect(page.locator(LINES).nth(0)).not.toHaveClass(/hoard-typed-added/);
     await expect(page.locator(`${CARDS} .hoard-quote`)).toHaveText([
       'Replace', 'Insert', 'Insert paragraph', 'Delete', 'Highlight', 'Comment on “above the lamp”', 'Insert list item', 'Insert list item', 'Insert']);
     await expect(card(page, 'Replace').locator('.hoard-typed-change')).toHaveText('timber stone from the Quarry');
@@ -85,12 +82,12 @@ test('suggestions are drawn without their signs, and neither a line\'s text nor 
       await page.screenshot({ path: process.env.TYPED_SHOT });
     }
     // a comment of the app's own, made on that line, sits on the words it was made on
-    await selectIn(page, 'every');
+    await dragOver(page, 'every');
     await page.getByRole('button', { name: 'Comment on selection' }).click();
     await page.locator('#hoard-pane-compose-text').fill('Every one?');
     await page.locator('#hoard-pane-compose-text').press('Control+Enter');
     await expect.poll(() => readMarks(library, NOTE).map((m) => m.anchor.exact)).toEqual(['every']);
-    await expect.poll(() => page.evaluate(() => [...CSS.highlights.get('hoard-pane-comment') ?? []].map(String))).toEqual(['every']);
+    await expect.poll(() => marked(page, 'hoard-pane-comment')).toEqual(['every']);
     expect(file(library)).toBe(HARBOUR);
   });
 });
@@ -112,7 +109,7 @@ test('accept and decline each change only the suggestion\'s own bytes, as the wr
     await expect.poll(() => file(library)).toBe(one);
     await expect(page.locator(CARDS)).toHaveCount(8);
     await expect(status(page)).toHaveText('Accepted. 8 suggestions left.');
-    expect(await seen(page, 1)).toBe('The wall is stone from the Quarry & old. It leans.');
+    expect(await seen(page, 0)).toBe('The wall is stone from the Quarry & old. It leans.');
 
     // a whole paragraph declined goes with its line and one blank line
     await card(page, 'Insert paragraph').getByRole('button', { name: /^Decline/ }).click();
@@ -159,7 +156,7 @@ test('a list item asked for joins the list above it, and a suggestion across ite
 
     // a numbered one is drawn with its number, and starts a list where there is none to join
     await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'lore/Steps.html');
-    await expect(page.locator(LINES).nth(1)).toHaveAttribute('data-n', '1');
+    await expect(page.locator(LINES).nth(1)).toHaveAttribute('data-number', '1');
     expect(await seen(page, 1)).toBe('Cast off');
     await items.getByRole('button', { name: /^Accept/ }).click();
     await expect.poll(() => file(library, 'lore/Steps.html')).toBe('<!doctype html>\n<title>Steps</title>\n<body>\n<p>In order.</p>\n<ol>\n<li>Cast off</li>\n</ol>\n</body>\n');
@@ -244,7 +241,7 @@ test('a note changed elsewhere keeps that change, and one changed in the same pl
     await card(page, 'Delete').getByRole('button', { name: /^Accept/ }).click();
     const settled = grown.replace(`{${BY}--never --}`, '');
     await expect.poll(() => file(library)).toBe(settled);
-    await expect(page.locator(LINES).nth(4)).toHaveText('Boats and barges');
+    await expect(page.locator(LINES).nth(3)).toHaveText('Boats and barges');
 
     const theirs = settled.replace(`{${BY}++The bell rings`, `{${BY}++The gong rings`);
     await elsewhere(theirs);
@@ -293,15 +290,13 @@ test('settling and Undo in a note changed elsewhere touch the suggestion chosen 
   }, { open: id, cards: 2, extra: { [id]: body(one, two, 'The bell rings.') } });
 });
 
-test('the cards stand aside while the note is typed in, and show the words the writer left', async () => {
+test('the cards stay while the note is typed in, and a choice keeps the words the writer just typed', async () => {
   await withNote(async ({ page, library }) => {
-    await page.getByRole('button', { name: 'Edit this note' }).click();
-    await expect(page.locator('.hoard-note-editor .cm-content')).toBeFocused();
-    await expect(page.locator('.hoard-typed-cards')).toBeHidden();
-    await page.locator('.hoard-note-editor .cm-line', { hasText: 'dusk' }).last().click();
+    await page.locator(`${EDITOR} .cm-line`, { hasText: 'dusk' }).last().click();
+    await expect(page.locator(EDITOR)).toBeFocused();
+    await expect(page.locator('.hoard-typed-cards')).toBeVisible();
     await page.keyboard.press('End');
     await page.keyboard.type(' Late.');
-    await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.locator('.hoard-typed-cards')).toBeVisible();
     await card(page, 'Insert').getByRole('button', { name: /^Accept/ }).click();
     await expect.poll(() => file(library, 'projects/Lantern.html')).toBe(LANTERN.replace(`{${BY}++dusk++}.`, 'dusk. Late.'));
@@ -314,7 +309,7 @@ const TALL = `<!doctype html>\n<title>Tall</title>\n<body>\n${
 test('a suggestion settled takes lines out of the note above, and the list stays under the pointer', async () => {
   await withNote(async ({ page, library }) => {
     const top = () => page.locator(CARDS).last().evaluate((c) => c.closest('.hoard-typed-cards').getBoundingClientRect().top);
-    const noteHeight = () => page.locator(PAGE).evaluate((p) => p.getBoundingClientRect().height);
+    const noteHeight = () => page.locator(EDITOR).evaluate((p) => p.getBoundingClientRect().height);
     // Chromium's own scroll anchoring off: it hides the loss in most places, not in all
     await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
     await page.locator(CARDS).nth(4).evaluate((c) => c.scrollIntoView({ block: 'start' }));

@@ -30,16 +30,17 @@ type Opened = ReturnType<typeof open>;
 /** The note without its suggestions: any sign left in it belongs to none. */
 const strays = (doc: string) => typedMarks(doc).reduceRight((text, m) => text.slice(0, m.start) + text.slice(m.end), doc).match(/author=|ripple=|[+~=-]{2}|\{|\}|&gt;&gt;|&lt;&lt;/g) ?? [];
 
-/** The suggestions' words as drawn, a link or bold inside one or not. */
-function drawn(editor: Opened['editor']): string[] {
+/** The suggestions' words as drawn on each line, a link or bold inside one or not. */
+const drawn = (editor: Opened['editor']): string[] => [...editor.view.contentDOM.querySelectorAll('.cm-line')].flatMap((line) => {
   const out: { of: string; text: string }[] = [];
-  for (const p of editor.view.contentDOM.querySelectorAll<HTMLElement>('[data-typed]')) {
-    const of = `${p.tagName} ${p.dataset['typed']}`;
-    if (out.at(-1)?.of === of) out.at(-1)!.text += p.textContent;
-    else out.push({ of, text: p.textContent ?? '' });
+  const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const of = node.parentElement!.closest('.hoard-typed')?.tagName ?? '';
+    if (out.at(-1)?.of === of) out.at(-1)!.text += node.textContent;
+    else out.push({ of, text: node.textContent ?? '' });
   }
-  return out.map(({ of, text }) => `${of.split(' ')[0]} ${text}`);
-}
+  return out.flatMap(({ of, text }) => (of ? [`${of} ${text}`] : []));
+});
 
 /** Letters typed as the browser hands them over, a selection and all. */
 function typeOver({ editor: { view } }: Opened, text: string) {

@@ -10,7 +10,7 @@
 // A mark that cuts through a tag, so that the note's tags would no longer pair up, is
 // refused, and so is one that is no longer where it was read. Offsets are into the file's
 // text, unless they are called a line's. Pure.
-import { decode, markup, noteBlocks, textOf, type Markup } from './html-note.ts';
+import { decode, markup, textOf, type Markup } from './html-note.ts';
 import { marksInWords, paragraphBreaks, type Mark, type MarkKind } from './marks.ts';
 
 export type Span = readonly [from: number, to: number];
@@ -40,17 +40,8 @@ export interface TypedMark {
 export type Unsettled = 'stale' | 'several' | 'formatting' | 'list';
 export type Settled = { html: string } | { why: Unsettled };
 
-/** A run of a mark's text on one line (noteBlocks) of the note, placed by the text the line shows. */
-export interface TypedPiece {
-  /** The mark's place in the list given. */
-  mark: number;
-  line: number;
-  off: number;
-  len: number;
-  text: string;
-  /** Its signs and attributes, the words that stand, the words asked for, highlighted words, or a comment. */
-  part: 'sign' | 'was' | 'now' | 'mark' | 'note';
-}
+/** A stretch of a mark: its signs and attributes, the words that stand, the words asked for, highlighted words, or a comment. */
+export type Part = 'sign' | 'was' | 'now' | 'mark' | 'note';
 
 // ---- reading -----------------------------------------------------------------------------
 
@@ -142,10 +133,10 @@ export function typedMarks(html: string): TypedMark[] {
 // ---- drawing -----------------------------------------------------------------------------
 
 /** The mark's bytes in order, each stretch as what it is. */
-export function partsOf(html: string, mark: TypedMark): { part: TypedPiece['part']; span: Span }[] {
-  const out: { part: TypedPiece['part']; span: Span }[] = [];
+export function partsOf(html: string, mark: TypedMark): { part: Part; span: Span }[] {
+  const out: { part: Part; span: Span }[] = [];
   let at = mark.start;
-  const add = (part: TypedPiece['part'], span: Span | null) => {
+  const add = (part: Part, span: Span | null) => {
     if (!span) return;
     // the `- ` of a paragraph that adds a list item is a sign too: the item has a bullet of its own
     const bullet = mark.of === 'item' && part === 'now' ? ITEM.exec(html.slice(...span))?.[0].length ?? 0 : 0;
@@ -169,31 +160,6 @@ export function typedWords(html: string, mark: TypedMark, read: ReadText = textO
     if (part !== 'sign') said[part === 'mark' ? 'was' : part] = read(html.slice(...span)).trim();
   }
   return said;
-}
-
-/** Where each mark's signs and words stand on the note's lines, in order; the marks are in order too. */
-export function typedPieces(html: string, marks: readonly TypedMark[], read: ReadText = textOf): TypedPiece[] {
-  const pieces: TypedPiece[] = [];
-  const parts = marks.flatMap((mark, n) => partsOf(html, mark).map((p) => ({ ...p, mark: n })));
-  let next = 0;
-  for (const [line, { start, end }] of noteBlocks(html).entries()) {
-    // the line's text is read up to `at`, and comes to `off` characters
-    let [at, off] = [start, 0];
-    for (; next < parts.length; next++) {
-      const { mark, part, span } = parts[next]!;
-      const [from, to] = [Math.max(span[0], start), Math.min(span[1], end)];
-      if (from < to) {
-        off += read(html.slice(at, from)).length;
-        const text = read(html.slice(from, to));
-        if (text) pieces.push({ mark, line, off, len: text.length, text, part });
-        off += text.length;
-        at = to;
-      }
-      // the rest of this one is on a later line
-      if (span[1] > end) break;
-    }
-  }
-  return pieces;
 }
 
 // ---- settling ----------------------------------------------------------------------------

@@ -13,7 +13,7 @@
 import { EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type Extension, type Range, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 import { decode, textOf } from '../../librarian/html-note.ts';
-import { partsOf, typedMarks, typedWords, type TypedMark, type TypedPiece } from '../../librarian/typed-marks.ts';
+import { partsOf, typedMarks, typedWords, type Part, type TypedMark } from '../../librarian/typed-marks.ts';
 import { chain } from '../../note-editor/chain.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import { parseModel, type Elem, type Model } from '../../note-editor/model.ts';
@@ -24,7 +24,7 @@ import { GapWidget, TextWidget } from '../../note-editor/widgets.ts';
 import { linksIn } from '../wiki/links.ts';
 import type { Span } from './note-places.ts';
 
-export const PARTS: Record<TypedPiece['part'], { tagName: 'span' | 'del' | 'ins' | 'mark'; class: string }> = {
+export const PARTS: Record<Part, { tagName: 'span' | 'del' | 'ins' | 'mark'; class: string }> = {
   sign: { tagName: 'span', class: 'hoard-typed hoard-typed-sign' },
   was: { tagName: 'del', class: 'hoard-typed' },
   now: { tagName: 'ins', class: 'hoard-typed' },
@@ -36,13 +36,16 @@ interface Shown {
   /** The suggestions of the note, in order, and their signs. */
   marks: readonly Span[];
   signs: readonly Span[];
+  /** What is hidden or said of a line, before what the editor draws. */
   deco: DecorationSet;
+  /** What a suggestion's words and a typed link are drawn as, after it, so that a letter the editor draws for an entity is among them. */
+  words: DecorationSet;
   atomic: RangeSet<Decoration>;
   /** Where the note goes on after a heading that only says its title; 0 when that is shown. */
   first: number;
 }
 
-const NONE: Shown = { marks: [], signs: [], deco: Decoration.none, atomic: RangeSet.empty, first: 0 };
+const NONE: Shown = { marks: [], signs: [], deco: Decoration.none, words: Decoration.none, atomic: RangeSet.empty, first: 0 };
 const hidden = Decoration.replace({});
 const apart = Decoration.replace({ widget: new TextWidget('', 'hoard-typed-apart') });
 
@@ -81,14 +84,14 @@ function addedLines(model: Model, mark: TypedMark): Range<Decoration>[] {
   });
 }
 
-function typedDeco(model: Model, mark: TypedMark, n: number): Range<Decoration>[] {
-  const parts = partsOf(model.source, mark).filter(({ span }) => span[0] < span[1]);
-  return [...addedLines(model, mark), ...parts.map(({ part, span }) => {
-    // words that stand for others, and a comment on them, keep clear of what they follow
-    if (part === 'sign') return (span[1] === mark.now?.[0] && mark.was) || span[1] === mark.note?.[0] ? apart.range(...span) : hidden.range(...span);
-    return Decoration.mark({ ...PARTS[part], attributes: { 'data-typed': String(n) }, inclusive: true }).range(...span);
-  })];
-}
+const shownParts = (model: Model, mark: TypedMark) => partsOf(model.source, mark).filter(({ span }) => span[0] < span[1]);
+
+/** A suggestion's signs out of sight. Words that stand for others, and a comment on them, keep clear of what they follow. */
+const typedSigns = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part === 'sign')
+  .map(({ span }) => ((span[1] === mark.now?.[0] && mark.was) || span[1] === mark.note?.[0] ? apart : hidden).range(...span));
+
+const typedParts = (model: Model, mark: TypedMark): Range<Decoration>[] => shownParts(model, mark).filter(({ part }) => part !== 'sign')
+  .map(({ part, span }) => Decoration.mark({ ...PARTS[part], inclusive: true }).range(...span));
 
 function typedLinks({ source, runs }: Model): Range<Decoration>[] {
   if (!source.includes('[[')) return [];
@@ -115,15 +118,16 @@ function read(state: EditorState, titleHides: boolean): Shown {
   const all = typedMarks(model.source).map((mark) => ({ mark, from: mark.start, to: mark.end }));
   const drawn = all.filter((m) => !model.blocks.some((block) => meets(block, m)));
   const first = titleHides ? afterTitle(model, state.field(titleField)) : 0;
-  const plain = [...typedLinks(model), ...callouts(model)];
-  if (!all.length && !first && !plain.length) return NONE;
+  const [links, lines] = [typedLinks(model), callouts(model)];
+  if (!all.length && !first && !links.length && !lines.length) return NONE;
   const signs = drawn.flatMap(({ mark }) => partsOf(model.source, mark))
     .flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to }] : []));
   const atomic = signs.map(({ from, to }) => hidden.range(from, to));
   const title = first ? [Decoration.replace({ widget: new GapWidget(), block: true, inclusiveStart: true, inclusiveEnd: model.blocks[0]?.from === first }).range(0, first)] : [];
   return {
     marks: all.map(({ from, to }) => ({ from, to })), signs, first,
-    deco: Decoration.set([...title, ...plain, ...drawn.flatMap(({ mark }) => typedDeco(model, mark, all.findIndex((m) => m.mark === mark)))], true),
+    deco: Decoration.set([...title, ...lines, ...drawn.flatMap(({ mark }) => [...addedLines(model, mark), ...typedSigns(model, mark)])], true),
+    words: Decoration.set([...links, ...drawn.flatMap(({ mark }) => typedParts(model, mark))], true),
     atomic: RangeSet.of([...title, ...atomic], true),
   };
 }
@@ -143,7 +147,7 @@ const isPlain = (tr: Transaction, { signs }: Shown) => changesOf(tr).every(({ fr
 
 function moved(was: Shown, { changes }: Transaction): Shown {
   const move = ({ from, to }: Span) => ({ from: changes.mapPos(from, 1), to: changes.mapPos(to, -1) });
-  return { marks: was.marks.map(move), signs: was.signs.map(move), deco: was.deco.map(changes), atomic: was.atomic.map(changes), first: was.first && changes.mapPos(was.first, -1) };
+  return { marks: was.marks.map(move), signs: was.signs.map(move), deco: was.deco.map(changes), words: was.words.map(changes), atomic: was.atomic.map(changes), first: was.first && changes.mapPos(was.first, -1) };
 }
 
 const isLive = (state: EditorState) => !!state.field(modelField, false);
@@ -162,6 +166,7 @@ export const shownField = StateField.define<Shown>({
   },
   provide: (field) => [
     Prec.highest(EditorView.decorations.from(field, (v) => v.deco)),
+    Prec.lowest(EditorView.decorations.from(field, (v) => v.words)),
     EditorView.atomicRanges.of((view) => view.state.field(field, false)?.atomic ?? RangeSet.empty),
   ],
 });

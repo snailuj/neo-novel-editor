@@ -102,9 +102,11 @@ function dress(view: EditorView, box: HTMLElement): void {
   }
 }
 
+/** The card of the words the caret is in. Words selected are for a new comment, so no card stands over its button. */
 function chosenAt(state: EditorState): Chosen | null {
-  const { from, to } = state.selection.main;
-  const holds = (s: Span) => s.from <= from && to <= s.to && s.from < s.to;
+  const { empty, head } = state.selection.main;
+  if (!empty) return null;
+  const holds = (s: Span) => s.from <= head && head <= s.to && s.from < s.to;
   const [mark] = state.field(placedField).filter((p) => p.id && holds(p)).sort((a, b) => (a.to - a.from) - (b.to - b.from));
   if (mark) return { mark: mark.id };
   const typed = state.field(shownField).marks.findIndex(holds);
@@ -118,7 +120,7 @@ const spanFor = (state: EditorState, chosen: Chosen): Span | undefined => ('mark
 function typedLinkAt(state: EditorState): string | null {
   const { head } = state.selection.main;
   let href: string | null = null;
-  state.field(shownField).deco.between(head, head, (_from, _to, deco: Decoration) => { href ??= (deco.spec as { attributes?: Record<string, string> }).attributes?.['data-href'] ?? null; });
+  state.field(shownField).words.between(head, head, (_from, _to, deco: Decoration) => { href ??= (deco.spec as { attributes?: Record<string, string> }).attributes?.['data-href'] ?? null; });
   return href;
 }
 
@@ -213,8 +215,8 @@ export function noteWords(o: NoteWordsOptions) {
     show(view: EditorView, card: Chosen) {
       const span = spanFor(view.state, card);
       if (!span) return;
-      if (boxOf(view, span)) choose(card);
-      else view.dispatch({ selection: { anchor: span.from, head: span.to }, userEvent: 'select.card' });
+      if (!boxOf(view, span)) view.dispatch({ selection: { anchor: span.from, head: span.to }, userEvent: 'select.card' });
+      choose(card);
       bring(view, span);
     },
     /** The bytes the writer has selected: the editor's selection, or words of a piece it shows whole. */
