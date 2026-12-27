@@ -61,6 +61,19 @@ test('the check and the book read a note, its number and its way back alike', ()
   }
 });
 
+test('a footnote number in code leads to its note, and brackets there are still no link', () => {
+  for (const [tag, end] of [['<p><code>', '</code></p>'], ['<pre>', '</pre>']]) {
+    for (const n of ['[1]', '1', '[*]']) {
+      const page = readPage(note(`${tag}[[x]]<sup><a href="#n1">${n}</a></sup> y[0]${end}<p id="n1">${n} t</p>${tag}z<sup><a href="#none">[2]</a></sup>${end}`), 'x');
+      const draft = make(page, null);
+      assert.equal(missingWords(page, null, ['lead-0'], draft), null, `${tag} ${n}`);
+      assert.match(draft.chapters['ch-1']!, /^<p>\[\[x\]\]<span class="fn"/);
+      draft.chapters['ch-1'] = draft.chapters['ch-1']!.replace('[2]', '2');
+      assert.notEqual(missingWords(page, null, ['lead-0'], draft), null, `${tag} ${n}: the brackets of a number that stays`);
+    }
+  }
+});
+
 test('a note that opens with a rule still loses its number', () => {
   const page = readPage(note('<p>a<sup><a href="#n">1</a></sup></p><div id="n"><hr><p>1. noted</p></div>'), 'x');
   assert.equal(missingWords(page, null, ['lead-0'], make(page, null)), null);

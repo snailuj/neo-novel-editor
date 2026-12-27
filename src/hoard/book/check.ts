@@ -53,6 +53,7 @@ const ATTRS = `(?:[^>"']|"[^"]*"|'[^']*')*`;
 const REF = new RegExp(`<sup\\b${ATTRS}>\\s*<a\\b(${ATTRS})>\\s*([^<]*?)\\s*</a\\s*>\\s*</sup\\s*>`, 'gi');
 const NUMBER = /^\[?(?:\d+|\*+|[†‡§¶])\]?$/;
 const HELD_REF = /\uE001([^\uE002]*)\uE002([^\uE003]*)\uE003/g;
+const CODE_BRACKET = new RegExp(`${HELD_REF.source}|[[\\]]`, 'g');
 // a link within the page, its words held between \uE006 and \uE007
 const HELD_BACK = /\uE006([^\uE006\uE007]*)\uE007/g;
 const ARROW = '[\\^\\u2038\\u23ce\\u2190-\\u21ff\\u2900-\\u297f\\u2b00-\\u2b11\\u2b60-\\u2bb8]';
@@ -117,8 +118,8 @@ function addText(reading: Reading, raw: string): void {
   lines.forEach((line, i) => {
     if (i) endLine(reading);
     const text = read(line);
-    // brackets in code are not a link
-    reading.line += pre || reading.code ? text.replaceAll('[', '\uE004').replaceAll(']', '\uE005') : text;
+    // brackets in code are not a link; a footnote's number keeps its own
+    reading.line += pre || reading.code ? text.replace(CODE_BRACKET, (found) => ({ '[': '\uE004', ']': '\uE005' })[found] ?? found) : text;
   });
 }
 
