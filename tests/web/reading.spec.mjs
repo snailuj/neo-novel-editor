@@ -269,6 +269,33 @@ for (const device of ['Pixel 7', 'iPhone 13']) {
   }
 }
 
+test('Done pressed in the middle of a composed word keeps the word and goes back to reading, with no fault', async () => {
+  for (const device of ['Pixel 7', 'iPhone 13']) {
+    for (const [where, words, cell] of [['a paragraph', 'The last line.', false], ['a table cell', 'whale', true]]) {
+      // the driver's own press moves the focus first; a press from a screen reader or a switch may not
+      for (const [how, press] of [['a tap', (button) => button.tap()], ['a press that moves no focus', (button) => button.evaluate((el) => { el.click(); })]]) {
+        const what = `${device}, ${where}, ${how}`;
+        const { page, context, errors } = await v.phone({ device });
+        await open(page, HARBOUR);
+        const before = v.read(HARBOUR);
+        await edit(page).tap();
+        await tapLine(page, words);
+        await page.keyboard.press('End');
+        await page.keyboard.type(' ');
+        await halfComposed(page, 'lampl');
+        expect(await inText(page), what).toBe(true);
+        await press(done(page));
+        await reads(page, what);
+        await expect.poll(() => v.read(HARBOUR), what).toBe(before.replace(words, `${words} lampl`));
+        await expect(cell ? text(page).locator('td', { hasText: 'whale' }) : text(page), what).toContainText(`${words} lampl`);
+        expect(errors, what).toEqual([]);
+        v.write(HARBOUR, before);
+        await context.close();
+      }
+    }
+  }
+});
+
 test('a page of NEO\'s own is typed in as before, with no button left over from the note before it', async () => {
   const { page } = await v.phone();
   await open(page, HARBOUR);

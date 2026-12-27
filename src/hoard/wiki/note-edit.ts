@@ -394,6 +394,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const at = session;
     if (!at) return;
     at.typing = !at.typing;
+    // a word being composed ends as the focus goes, which the editor cannot take in while it is being locked
+    const { activeElement } = document;
+    if (!at.typing && activeElement instanceof HTMLElement && box.contains(activeElement)) activeElement.blur();
     lock();
     // what was typed is saved as the keyboard leaves the text, as anywhere else
     if (!at.typing) return;
