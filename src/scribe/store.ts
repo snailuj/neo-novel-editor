@@ -43,14 +43,38 @@ export interface Facts { name: string; size: number; modified: number }
 
 export const shortId = (sha256: string) => sha256.slice(0, 12);
 
-export async function hashFile(file: string): Promise<string> {
-  const hash = createHash('sha256');
-  const handle = await open(file, 'r');
+/** Settles as `act` does, or fails as soon as the signal aborts: a read from a drive that never answers cannot itself be called off. */
+function orStop<T>(act: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return act;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Error('stopped while reading'));
+    signal.addEventListener('abort', stop, { once: true });
+    act.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    if (signal.aborted) stop();
+  });
+}
+
+/** Each chunk is good only until the next one is asked for. */
+async function* chunksOf(file: string, signal?: AbortSignal): AsyncGenerator<Buffer> {
+  const handle = await orStop(open(file, 'r'), signal);
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
   try {
-    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
+    for (;;) {
+      const { bytesRead } = await orStop(handle.read(buffer, 0, buffer.length, null), signal);
+      if (bytesRead === 0) return;
+      yield buffer.subarray(0, bytesRead);
+    }
   } finally {
-    await handle.close();
+    const closed = handle.close();
+    // closing waits for the read, which may never end
+    if (signal?.aborted) closed.catch(() => {});
+    else await closed;
   }
+}
+
+export async function hashFile(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of chunksOf(file, signal)) hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -62,18 +86,13 @@ export async function discard(file: string): Promise<void> {
   await whileLocked(() => rm(resolved, { force: true }));
 }
 
-async function copyOut(from: string, to: string): Promise<void> {
-  const source = await open(from, 'r');
+async function copyOut(from: string, to: string, signal?: AbortSignal): Promise<void> {
+  const target = await open(to, 'w');
   try {
-    const target = await open(to, 'w');
-    try {
-      for await (const chunk of source.createReadStream({ autoClose: false })) await target.writeFile(chunk as Buffer);
-      await target.sync();
-    } finally {
-      await target.close();
-    }
+    for await (const chunk of chunksOf(from, signal)) await target.writeFile(chunk);
+    await target.sync();
   } finally {
-    await source.close();
+    await target.close();
   }
 }
 
@@ -216,10 +235,10 @@ export class Store {
    * Takes a dropped file whose contents hash to `sha256`: the copy is in place and checked
    * before there is a record, so an item always has its recording.
    */
-  async keep(source: string, sha256: string, facts: Facts): Promise<Item> {
+  async keep(source: string, sha256: string, facts: Facts, signal?: AbortSignal): Promise<Item> {
     const known = await this.load(sha256);
     const item = known ?? this.#fresh(sha256, path.extname(facts.name).slice(1).toLowerCase(), facts.size, facts.modified);
-    const copied = await this.#copy(source, item);
+    const copied = await this.#copy(source, item, signal);
     const renamed = !item.names.includes(facts.name);
     if (renamed) item.names.push(facts.name);
     if (!known || renamed) await this.save(item);
@@ -227,15 +246,15 @@ export class Store {
     return item;
   }
 
-  async #copy(source: string, item: Item): Promise<boolean> {
+  async #copy(source: string, item: Item, signal?: AbortSignal): Promise<boolean> {
     const target = this.original(item);
     if (await exists(target)) return false;
     const work = this.work(item.sha256);
     await mkdir(work, { recursive: true });
     const part = path.join(work, 'original.part');
     const started = Date.now();
-    await copyOut(source, part);
-    if (await hashFile(part) !== item.sha256) {
+    await copyOut(source, part, signal);
+    if (await hashFile(part, signal) !== item.sha256) {
       await discard(part);
       throw new Error('the copy does not match the file it was taken from');
     }

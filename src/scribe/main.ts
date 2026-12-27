@@ -29,7 +29,15 @@ async function main(): Promise<number> {
   return watch(config, { now: Date.now, sleep, log, readers: [audioReader], signal: stop.signal });
 }
 
-main().then(
+/** Node cannot end, not even by process.exit, while a read that never returns holds one of its threads. */
+function endWithout(ms: number): void {
+  setTimeout(() => {
+    log('warn', 'read.abandoned');
+    process.kill(process.pid, 'SIGKILL');
+  }, ms).unref();
+}
+
+main().finally(() => endWithout(3000)).then(
   (code) => { process.exitCode = code; },
   (e: unknown) => {
     log('error', 'failed', { message: e instanceof Error ? e.message : String(e) });

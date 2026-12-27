@@ -8,6 +8,8 @@ import { hashFile, type Store } from './store.ts';
 
 /** A file must show the same size and time at two looks this far apart. */
 const SETTLED_MS = 30_000;
+/** Nothing else is done while a file is read, so one that takes this long is worth a word. */
+const SLOW_MS = 5 * 60_000;
 
 /** A dropped recording that is in the store. */
 export interface Present { name: string; sha256: string }
@@ -37,7 +39,7 @@ async function factsOf(file: string): Promise<Stats | null> {
   }
 }
 
-export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, hash: (file: string) => Promise<string> = hashFile): Intake {
+export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, signal: AbortSignal, hash: (file: string, signal?: AbortSignal) => Promise<string> = hashFile): Intake {
   const seen = new Map<string, Seen>();
   const warned = new Set<string>();
   // The text and failure notes scribe writes beside a recording.
@@ -54,6 +56,15 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
     return false;
   }
 
+  async function timed<T>(name: string, reading: Promise<T>): Promise<T> {
+    const timer = setTimeout(() => { log('warn', 'file.slow-read', { file: name, minutes: SLOW_MS / 60_000 }); }, SLOW_MS);
+    try {
+      return await reading;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** `waiting` until it is in the store; `gone` when there is no such file any more. */
   async function one(name: string, now: number): Promise<Present | 'waiting' | 'gone'> {
     const file = path.join(drop, name);
@@ -67,10 +78,11 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
         seen.set(name, last);
       }
       if (now - last.since < SETTLED_MS) return 'waiting';
-      last.sha256 ??= await hash(file);
-      await store.keep(file, last.sha256, { name, size, modified: Math.round(mtimeMs) });
+      last.sha256 ??= await timed(name, hash(file, signal));
+      await timed(name, store.keep(file, last.sha256, { name, size, modified: Math.round(mtimeMs) }, signal));
       return { name, sha256: last.sha256 };
     } catch (e) {
+      if (signal.aborted) return 'waiting';
       const last = seen.get(name);
       if (last) last.sha256 = null;
       // A file a sync program has not fetched yet fails like this. It is not the recording's fault.
@@ -96,6 +108,7 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
       const result: Look = { present: [], ripening: 0, names: new Set(names) };
       const there = new Set<string>();
       for (const name of names.filter(recording)) {
+        if (signal.aborted) return result;
         const got = await one(name, now);
         if (got === 'gone') continue;
         there.add(name);

@@ -35,6 +35,42 @@ test('a setup that cannot work ends with 1 and says why', () => {
 // Windows delivers no signal to another process, and cannot run a shell script by path.
 const posix = { skip: process.platform === 'win32' && 'needs POSIX signals and shell scripts' };
 
+test('it ends when told to, though a read of a dropped file never comes back', posix, async () => {
+  await writeFile(path.join(dirs.drop, 'memo.wav'), 'synthetic');
+  const pipe = path.join(dirs.root, 'pipe');
+  assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+  const reached = path.join(dirs.root, 'reached');
+  // opening a pipe that nobody writes to blocks a thread of node's for good, as a drive that never answers does
+  const preload = path.join(dirs.root, 'preload.mjs');
+  await writeFile(preload, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { open } = fs.promises;
+    fs.promises.open = (file, ...rest) => {
+      if (!String(file).endsWith('memo.wav')) return open(file, ...rest);
+      fs.writeFileSync(${JSON.stringify(reached)}, '');
+      return open(${JSON.stringify(pipe)}, 'r');
+    };
+    syncBuiltinESMExports();
+    const now = Date.now;
+    let ahead = 0;
+    Date.now = () => now() + (ahead += 40_000);
+  `);
+  const program = spawn(process.execPath, ['--import', preload, ...usual(), '--every', '1'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  program.stdout.setEncoding('utf8').on('data', (text: string) => { out += text; });
+  const ended = once(program, 'exit');
+  try {
+    while (!existsSync(reached)) await new Promise((resolve) => setTimeout(resolve, 20));
+    program.kill('SIGTERM');
+    const inTime = await Promise.race([ended.then(() => true), new Promise((resolve) => { setTimeout(() => resolve(false), 15_000).unref(); })]);
+    assert.equal(inTime, true);
+    assert.deepEqual(lines(out).map((l) => l.msg), ['watching', 'closing', 'stopped', 'read.abandoned']);
+  } finally {
+    program.kill('SIGKILL');
+  }
+});
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   test(`${signal} kills whisper-cli and ends the program, and the piece is not counted`, posix, async () => {
     const tool = async (name: string, body: string) => {

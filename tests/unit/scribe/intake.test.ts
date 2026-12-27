@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import { createIntake, type Intake } from '../../../src/scribe/intake.ts';
 import { hashFile, openStore, type Store } from '../../../src/scribe/store.ts';
 import { folder, logged, sha } from './support.ts';
@@ -15,14 +15,16 @@ let intake: Intake;
 let hashed: string[];
 let failing: Set<string>;
 let code: string;
+let stop: AbortController;
 beforeEach(async () => {
   dirs = await folder();
   log = logged();
   store = await openStore(dirs.store, log.log, () => 0);
   hashed = [];
+  stop = new AbortController();
   failing = new Set();
   code = 'EIO';
-  intake = createIntake(dirs.drop, SUFFIXES, store, log.log, async (file) => {
+  intake = createIntake(dirs.drop, SUFFIXES, store, log.log, stop.signal, async (file) => {
     hashed.push(path.basename(file));
     if (failing.has(path.basename(file))) throw Object.assign(new Error('not downloaded yet'), { code, syscall: 'open' });
     return hashFile(file);
@@ -91,6 +93,46 @@ test('a file that is there but cannot be found when it is opened is not taken, r
   failing.clear();
   // it had settled already, so it need not wait again
   assert.deepEqual(await look(30_001), [['memo.wav'], 0]);
+});
+
+test('one read that passes five minutes is warned of once, and a quicker one is not', async () => {
+  await put('memo.wav');
+  let finish: (() => void) | null = null;
+  const slow = createIntake(dirs.drop, SUFFIXES, store, log.log, stop.signal, async (file) => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    return hashFile(file);
+  });
+  await slow.look(0);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const taking = slow.look(30_000);
+    while (!finish) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(299_999);
+    assert.deepEqual(log.events(), []);
+    mock.timers.tick(1);
+    assert.deepEqual(log.events(), ['file.slow-read']);
+    mock.timers.tick(900_000);
+    (finish as () => void)();
+    assert.deepEqual(names(await taking), ['memo.wav']);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(log.events().filter((e) => e === 'file.slow-read').length, 1);
+});
+
+test('a look ends when it is told to stop, and that is not logged as trouble with the file', async () => {
+  await put('a.wav');
+  await put('b.wav');
+  const taken: string[] = [];
+  const stuck = createIntake(dirs.drop, SUFFIXES, store, log.log, stop.signal, async (file, signal) => {
+    taken.push(path.basename(file));
+    stop.abort();
+    signal!.throwIfAborted();
+    return '';
+  });
+  await stuck.look(0);
+  await stuck.look(30_000);
+  assert.deepEqual([taken, log.lines], [['a.wav'], []]);
 });
 
 test('each of the suffixes is taken, in any case', async () => {

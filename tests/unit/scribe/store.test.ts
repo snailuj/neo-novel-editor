@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import { discard, hashFile, openStore, type Store } from '../../../src/scribe/store.ts';
 import { folder, logged, sha } from './support.ts';
 
@@ -32,6 +34,37 @@ test('the hash is the sha256 of the contents', async () => {
   const big = Buffer.alloc(5 * 1024 * 1024 + 13, 7);
   await writeFile(path.join(dirs.root, 'big'), big);
   assert.equal(await hashFile(path.join(dirs.root, 'big')), sha(big));
+});
+
+test('a read of a dropped file ends when it is told to stop, though the file system never answers', async () => {
+  const file = await dropped('a.wav');
+  const never = new Promise<never>(() => {});
+  const real = fs.promises.open;
+  let stuck: 'open' | 'read' = 'open';
+  let reached = () => {};
+  mock.method(fs.promises, 'open', async (...args: Parameters<typeof real>) => {
+    if (args[0] !== file) return real(...args);
+    if (stuck === 'read') return { read: () => { reached(); return never; }, close: () => never };
+    reached();
+    return never;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (stuck of ['open', 'read'] as const) {
+      for (const act of [(signal: AbortSignal) => hashFile(file, signal), (signal: AbortSignal) => store.keep(file, sha(AUDIO), { name: 'a.wav', size: 1, modified: 1 }, signal)]) {
+        const stop = new AbortController();
+        const begun = new Promise<void>((resolve) => { reached = resolve; });
+        const run = assert.rejects(act(stop.signal), /stopped/, stuck);
+        await begun;
+        stop.abort();
+        await run;
+      }
+    }
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual((await store.list()).items, []);
 });
 
 test('a recording is copied into the store and recorded, and the dropped file is left as it was', async () => {

@@ -188,7 +188,7 @@ interface Upshot { touched: Set<string>; gaveUp: boolean }
 
 async function loop(scribe: Scribe): Promise<Upshot> {
   const { config, store, readers, log, signal, now, sleep } = scribe;
-  const intake = createIntake(config.drop, readers.flatMap((r) => r.suffixes), store, log);
+  const intake = createIntake(config.drop, readers.flatMap((r) => r.suffixes), store, log, signal);
   const ending = createEnding();
   const touched = new Set<string>();
   const quiet = async () => {
@@ -199,6 +199,7 @@ async function loop(scribe: Scribe): Promise<Upshot> {
   await eachApart(scribe, (await store.list()).items.filter((item) => item.state !== 'waiting'), (item) => store.clearWork(item.sha256));
   while (!signal.aborted) {
     const look = await intake.look(now());
+    if (signal.aborted) break;
     for (const { sha256 } of look.present) touched.add(sha256);
     const unrevived = await revive(scribe, look);
     const { worked, stuck } = await pass(scribe, look.present, touched);
