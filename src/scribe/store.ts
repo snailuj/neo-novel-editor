@@ -1,0 +1,209 @@
+// The store: for each recording, under the sha256 of its contents, a record of the work,
+// the kept copy, the finished text and a work folder. Nothing outside a work folder is
+// ever deleted here.
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from '../../server/durable.ts';
+import type { Log } from '../../server/log.ts';
+import type { Span } from './audio.ts';
+import type { Output } from './result.ts';
+import type { Segment } from './whisper.ts';
+
+export interface Item {
+  sha256: string;
+  /** The kept copy's suffix, from the first name seen. */
+  ext: string;
+  /** Every file name these contents have been dropped under. */
+  names: string[];
+  size: number;
+  /** When the file was last changed, in ms. */
+  modified: number;
+  firstSeen: string;
+  duration: number | null;
+  /** Saved before the first piece runs, and never worked out again. */
+  plan: Span[] | null;
+  /** What was heard in each finished piece, in order, timed from the start of the recording. */
+  finished: Segment[][];
+  tries: number;
+  state: 'waiting' | 'done' | 'failed';
+  /** The sentence for the failure note. */
+  reason: string | null;
+  text: Output | null;
+  note: Output | null;
+}
+
+/** What is known of a dropped file when it is taken. */
+export interface Facts { name: string; size: number; modified: number }
+
+export const shortId = (sha256: string) => sha256.slice(0, 12);
+
+export async function hashFile(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  const handle = await open(file, 'r');
+  try {
+    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
+  } finally {
+    await handle.close();
+  }
+  return hash.digest('hex');
+}
+
+/** The only way scribe deletes: what it is given must sit directly in a folder named `work`. */
+export async function discard(file: string): Promise<void> {
+  const resolved = path.resolve(file);
+  if (path.basename(path.dirname(resolved)) !== 'work') throw new Error(`refusing to delete ${resolved}, which is not in a work folder`);
+  await rm(resolved, { force: true });
+}
+
+async function copyOut(from: string, to: string): Promise<void> {
+  const source = await open(from, 'r');
+  try {
+    const target = await open(to, 'w');
+    try {
+      for await (const chunk of source.createReadStream({ autoClose: false })) await target.writeFile(chunk as Buffer);
+      await target.sync();
+    } finally {
+      await target.close();
+    }
+  } finally {
+    await source.close();
+  }
+}
+
+const exists = (file: string) => lstat(file).then(() => true, (e: NodeJS.ErrnoException) => {
+  if (e.code === 'ENOENT') return false;
+  throw e;
+});
+
+const STATES = ['waiting', 'done', 'failed'];
+const nullOr = (value: unknown, test: (v: unknown) => boolean) => value === null || test(value);
+const isOutput = (v: unknown) => typeof (v as Output | undefined)?.file === 'string' && typeof (v as Output).written === 'boolean';
+
+/** Whether a parsed record has what the work relies on. */
+function isItem(value: unknown, sha256: string): value is Item {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return [
+    v.sha256 === sha256,
+    typeof v.ext === 'string' && /^[a-z0-9]+$/.test(v.ext),
+    Array.isArray(v.names) && v.names.length > 0 && v.names.every((name) => typeof name === 'string'),
+    typeof v.size === 'number' && typeof v.modified === 'number' && typeof v.firstSeen === 'string',
+    nullOr(v.duration, (d) => typeof d === 'number') && nullOr(v.plan, Array.isArray) && Array.isArray(v.finished),
+    typeof v.tries === 'number' && STATES.includes(v.state as string) && nullOr(v.reason, (r) => typeof r === 'string'),
+    nullOr(v.text, isOutput) && nullOr(v.note, isOutput),
+  ].every(Boolean);
+}
+
+export class Store {
+  readonly root: string;
+  readonly #log: Log;
+  readonly #now: () => number;
+  readonly #sync: SyncDir;
+
+  constructor(root: string, log: Log, now: () => number) {
+    this.root = root;
+    this.#log = log;
+    this.#now = now;
+    this.#sync = makeSyncDir(log);
+  }
+
+  dir(sha256: string): string { return path.join(this.root, 'items', sha256); }
+  work(sha256: string): string { return path.join(this.dir(sha256), 'work'); }
+  original(item: Item): string { return path.join(this.dir(item.sha256), `original.${item.ext}`); }
+
+  async load(sha256: string): Promise<Item | null> {
+    const file = path.join(this.dir(sha256), 'record.json');
+    let text: string;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isItem(parsed, sha256)) return parsed;
+    } catch {
+      // the parser's message quotes the record, words and all, so it is not passed on
+    }
+    await this.#setAside(file, sha256);
+    return null;
+  }
+
+  async #setAside(file: string, sha256: string): Promise<void> {
+    let n = 1;
+    const aside = () => path.join(path.dirname(file), `record.unreadable-${n}.json`);
+    while (await exists(aside())) n += 1;
+    await renameRetrying(file, aside());
+    await this.#sync(path.dirname(file));
+    this.#log('error', 'record.unreadable', { id: shortId(sha256), setAside: path.basename(aside()) });
+  }
+
+  /** Oldest first. */
+  async list(): Promise<Item[]> {
+    const entries = await readdir(path.join(this.root, 'items'), { withFileTypes: true });
+    const items: Item[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[0-9a-f]{64}$/.test(entry.name)) continue;
+      const item = await this.load(entry.name);
+      if (item) items.push(item);
+    }
+    return items.sort((a, b) => a.firstSeen.localeCompare(b.firstSeen) || a.sha256.localeCompare(b.sha256));
+  }
+
+  async save(item: Item): Promise<void> {
+    await writeFileDurable(path.join(this.dir(item.sha256), 'record.json'), `${JSON.stringify(item, null, 1)}\n`, this.#sync);
+  }
+
+  /** The finished text, kept here as well as beside the recording. */
+  async saveText(sha256: string, text: string): Promise<void> {
+    await writeFileDurable(path.join(this.dir(sha256), 'text.txt'), text, this.#sync);
+  }
+
+  readText(sha256: string): Promise<string> {
+    return readFile(path.join(this.dir(sha256), 'text.txt'), 'utf8');
+  }
+
+  /**
+   * Takes a dropped file whose contents hash to `sha256`: the copy is in place and checked
+   * before there is a record, so an item always has its recording.
+   */
+  async keep(source: string, sha256: string, facts: Facts): Promise<Item> {
+    const known = await this.load(sha256);
+    const item: Item = known ?? {
+      sha256, ext: path.extname(facts.name).slice(1).toLowerCase(), names: [], size: facts.size, modified: facts.modified,
+      firstSeen: new Date(this.#now()).toISOString(), duration: null, plan: null, finished: [], tries: 0, state: 'waiting', reason: null, text: null, note: null,
+    };
+    const copied = await this.#copy(source, item);
+    const renamed = !item.names.includes(facts.name);
+    if (renamed) item.names.push(facts.name);
+    if (!known || renamed) await this.save(item);
+    if (copied) this.#log('info', 'item.taken', { id: shortId(sha256), bytes: item.size });
+    return item;
+  }
+
+  async #copy(source: string, item: Item): Promise<boolean> {
+    const target = this.original(item);
+    if (await exists(target)) return false;
+    const work = this.work(item.sha256);
+    await mkdir(work, { recursive: true });
+    const part = path.join(work, 'original.part');
+    const started = Date.now();
+    await copyOut(source, part);
+    if (await hashFile(part) !== item.sha256) {
+      await discard(part);
+      throw new Error('the copy does not match the file it was taken from');
+    }
+    await renameRetrying(part, target);
+    await this.#sync(this.dir(item.sha256));
+    this.#log('debug', 'item.copied', { id: shortId(item.sha256), bytes: item.size, ms: Date.now() - started });
+    return true;
+  }
+}
+
+export async function openStore(root: string, log: Log, now: () => number): Promise<Store> {
+  await mkdir(path.join(root, 'items'), { recursive: true });
+  await mkdir(path.join(root, 'work'), { recursive: true });
+  return new Store(root, log, now);
+}

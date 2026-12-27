@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/exec.ts';
@@ -12,7 +12,8 @@ let wav: string;
 let settings: WhisperSettings;
 beforeEach(async () => {
   dirs = await folder();
-  wav = path.join(dirs.root, 'piece-0.wav');
+  await mkdir(path.join(dirs.root, 'work'));
+  wav = path.join(dirs.root, 'work', 'piece-0.wav');
   await writeFile(wav, 'fake audio');
   settings = { whisper: FAKE_WHISPER, model: dirs.model, language: 'en', threads: null, hint: null, vadModel: null };
 });

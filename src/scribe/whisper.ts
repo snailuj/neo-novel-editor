@@ -1,9 +1,10 @@
 // One piece of audio through whisper.cpp's whisper-cli, read back from the JSON it writes.
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { Span } from './audio.ts';
 import type { Config } from './config.ts';
 import { timeLimit, type RunProgram } from './exec.ts';
 import { Failure } from './failure.ts';
+import { discard } from './store.ts';
 
 export interface Segment extends Span { text: string }
 export type WhisperSettings = Pick<Config, 'whisper' | 'model' | 'language' | 'threads' | 'hint' | 'vadModel'>;
@@ -57,7 +58,7 @@ export async function transcribe(settings: WhisperSettings, wav: string, length:
   const base = wav.replace(/\.wav$/, '');
   const json = `${base}.json`;
   // a result left by a run that was stopped must not pass for this one's
-  await rm(json, { force: true });
+  await discard(json);
   await run(settings.whisper, argumentsFor(settings, wav, base), { timeoutMs: timeLimit(length), discardStdout: true });
   const rows = await resultIn(json);
   return rows.map((row) => segmentOf(row, length)).filter((segment) => segment.text !== '');
