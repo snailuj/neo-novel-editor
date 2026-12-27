@@ -6,6 +6,8 @@ name: Tests on a Mac
 on:
   schedule:
     - cron: '20 15 * * 0' # early Monday in New Zealand
+  push: # temporary, this branch only
+    branches: [claude/project-thread-xp5kly]
   workflow_dispatch:
 
 permissions:
