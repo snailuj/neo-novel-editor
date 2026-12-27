@@ -1,9 +1,9 @@
 // The addresses in an ordinary HTML note: every href, src, srcset and poster of its tags and
 // the data of an <object>, changed one at a time. A note's links are relative to its own folder,
 // so a page renamed or moved changes the addresses other notes have for it, and a note
-// moved to another folder changes its own. The words of a link are never changed: they are
-// the writer's. Works on text, as html-note.ts does. Pure.
-import { addressStep, decode, escapeAttr, escapeHtml, openTags } from './html-note.ts';
+// moved to another folder changes its own. The words of a link are the writer's: the one
+// change to them is the one rewordLinks' caller asks for. Works on text, as html-note.ts does. Pure.
+import { addressStep, decode, escapeAttr, escapeHtml, markup, openTags } from './html-note.ts';
 
 const ATTRIBUTE = /([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 const ADDRESSES = new Set(['href', 'src', 'srcset', 'poster']);
@@ -83,12 +83,52 @@ function route(at: string, to: readonly string[]): string {
   return /^[^/]*:/.test(way) ? `./${way}` : way;
 }
 
+const leads = (at: string, file: string, id: string) => stepsTo(at, file).map(undo).join('/') === id;
+
 /** The note at `at` with every address of the page `from` changed to one of `to`. */
 export function readdress(at: string, html: string, from: string, to: string): Readdressed {
   return mapAddresses(html, (address) => {
     const [file, tail] = parts(address);
-    return stepsTo(at, file).map(undo).join('/') === from ? route(at, written(to)) + tail : null;
+    return leads(at, file, from) ? route(at, written(to)) + tail : null;
   });
+}
+
+/** What a link's words become, or null where they stay. */
+export type Reword = (words: string) => string | null;
+
+/** Whether a tag's href, the first one as a browser reads it, leads from the note at `at` to the page `id`. */
+function linksTo(at: string, attrs: string, id: string): boolean {
+  const value = [...attrs.matchAll(ATTRIBUTE)].find((m) => m[1]!.toLowerCase() === 'href')?.[3];
+  if (value === undefined) return false;
+  const address = decode(value[0] === '"' || value[0] === "'" ? value.slice(1, -1) : value);
+  return !FIXED.test(address) && leads(at, parts(address)[0], id);
+}
+
+/**
+ * The note at `at` with the words of each <a> that leads to the page `id` put through
+ * `reword`. Only words that are one run of text: a tag or a comment among them leaves
+ * them, and so does a link in code.
+ */
+export function rewordLinks(at: string, html: string, id: string, reword: Reword): Readdressed {
+  let out = '';
+  let from = 0;
+  let changed = 0;
+  let code = 0;
+  /** Where the words of a link to the page begin, while nothing has come after its <a>. */
+  let open: number | null = null;
+  for (const m of markup(html)) {
+    if (open !== null && m.tag === 'a' && m.closes) {
+      const now = reword(decode(html.slice(open, m.at)));
+      if (now !== null) {
+        out += html.slice(from, open) + escapeHtml(now);
+        from = m.at;
+        changed++;
+      }
+    }
+    if (m.tag === 'code' || m.tag === 'pre') code = Math.max(0, code + (m.closes ? -1 : 1));
+    open = m.tag === 'a' && !m.closes && !code && linksTo(at, m.attrs, id) ? m.end : null;
+  }
+  return { html: out + html.slice(from), changed };
 }
 
 const folderOf = (id: string) => id.slice(0, id.lastIndexOf('/') + 1);

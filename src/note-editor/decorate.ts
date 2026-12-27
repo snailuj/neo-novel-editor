@@ -6,10 +6,10 @@ import { RangeSet, StateField, type EditorState, type Extension, type Range as R
 import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
 import { filledIn } from './filled.ts';
 import { readGrid } from './grid.ts';
-import { linkLook, noteHost, notesSeen, type NoteHost } from './host.ts';
+import { ARROW, linkLook, noteHost, notesSeen, outOfSight, type LinkLook, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
 import { composed, composing, modelField, revealed, showsSource } from './state.ts';
-import { pieces } from './units.ts';
+import { pieces, prevUnit } from './units.ts';
 import { WIKI } from './wiki.ts';
 import { TableWidget } from './table-widget.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
@@ -27,13 +27,16 @@ interface Build {
   source: string;
   host: NoteHost;
   seen: number;
+  /** What the page hides of the text. */
+  away: readonly { from: number; to: number }[];
   deco: Ranged<Decoration>[];
   atomic: Ranged<Decoration>[];
 }
 
 function buildOf(state: EditorState): Build {
   const model = state.field(modelField);
-  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), deco: [], atomic: [] };
+  const away = state.facet(outOfSight).flatMap((spans) => spans(state));
+  return { model, source: model.source, host: state.facet(noteHost), seen: state.field(notesSeen), away, deco: [], atomic: [] };
 }
 
 const hidden = Decoration.replace({});
@@ -47,19 +50,42 @@ function swap(build: Build, from: number, to: number, deco: Decoration): void {
 const MARKS: Record<string, string> = {
   strong: "hne-strong", b: "hne-strong", em: "hne-em", i: "hne-em", code: "hne-code", kbd: "hne-code", samp: "hne-code",
   s: "hne-strike", del: "hne-strike", strike: "hne-strike", u: "hne-underline", ins: "hne-underline", mark: "hne-mark",
-  sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
+  sub: "hne-sub", sup: "hne-sup", small: "hne-small",
 };
 
 /** Inclusive, or a widget at either end of the words, such as a character reference's, would be drawn outside it. */
 const over = (spec: { class: string; attributes?: Record<string, string> }): Decoration => Decoration.mark({ ...spec, inclusive: true });
 
-function markFor(elem: Elem, host: NoteHost): Decoration | null {
-  if (elem.tag === WIKI) return over(linkLook(host, { name: elem.attrs["name"]! }));
-  const name = MARKS[elem.tag];
-  if (!name) return null;
-  if (elem.tag !== "a") return over({ class: name });
+function lookOf(elem: Elem, host: NoteHost): LinkLook | null {
+  if (elem.tag === WIKI) return linkLook(host, { name: elem.attrs["name"]! });
   const href = elem.attrs["href"];
-  return href === undefined ? null : over(linkLook(host, { href }));
+  return elem.tag === "a" && href !== undefined ? linkLook(host, { href }) : null;
+}
+
+/**
+ * The arrow after a link's last word. A line break or a space after that word would put the arrow alone on a
+ * line. It goes on the last stretch that nothing parts, or there would be one for each part.
+ */
+function drawArrow({ model, source, away, deco }: Build, run: Run, link: Elem): void {
+  let last = prevUnit(model, run, link.closeFrom);
+  while (last && last.from >= link.openTo) {
+    const { from, to } = last;
+    const sign = away.find((s) => s.from < to && to <= s.to);
+    if (!sign && !/^(?:\s+|<w?br\b.*)$/is.test(source.slice(from, to))) {
+      const parted = [...run.inlines.flatMap((e) => [e.closeFrom > to ? e.openTo : e.from, e.to]), ...away.map((s) => s.to)].filter((at) => at <= from);
+      deco.push(over({ class: ARROW }).range(Math.max(link.openTo, ...parted), to));
+      return;
+    }
+    last = prevUnit(model, run, sign ? sign.from : from);
+  }
+}
+
+function drawInline(build: Build, run: Run, elem: Elem): void {
+  const look = lookOf(elem, build.host);
+  const name = look?.class ?? MARKS[elem.tag];
+  if (!name) return;
+  build.deco.push(over({ class: name, ...(look && { attributes: look.attributes }) }).range(elem.openTo, elem.closeFrom));
+  if (look?.arrow) drawArrow(build, run, elem);
 }
 
 /** The checkbox holding a position, looked up when it is clicked. */
@@ -149,8 +175,7 @@ function drawRun(build: Build, run: Run): void {
   if (run.task) swap(build, run.task.from, run.from, checkbox(run.task));
   for (const elem of run.inlines) {
     if (elem.role !== "inline" || elem.isVoid || elem.closeFrom <= elem.openTo) continue;
-    const mark = markFor(elem, build.host);
-    if (mark) build.deco.push(mark.range(elem.openTo, elem.closeFrom));
+    drawInline(build, run, elem);
   }
   drawPieces(build, run);
 }

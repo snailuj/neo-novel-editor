@@ -8,6 +8,8 @@ export interface NoteRef {
   /** What to write in this note to link to it. */
   href: string;
   detail?: string;
+  /** There is little in it yet. */
+  started?: boolean;
 }
 
 /** A note found by a name it goes by. */
@@ -66,10 +68,43 @@ export const notesSeen = StateField.define<number>({
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
-/** How a link is drawn, wherever it stands: what it leads to is what a press on it opens. */
-export function linkLook(host: NoteHost, to: { href: string } | { name: string }): { class: string; attributes: Record<string, string> } {
-  const named = "name" in to;
-  const missing = named ? !host.noteNamed(to.name) : !isExternal(to.href) && !host.linkExists(to.href);
-  const title = named ? to.name : to.href;
-  return { class: missing ? "hne-link hne-link-missing" : "hne-link", attributes: { [named ? "data-name" : "data-href"]: title, title } };
+/** What a link leads to, when that is not simply a note with something in it. */
+type Kind = "started" | "missing" | "web";
+
+/** What is said of each, to a screen reader and to a pointer resting on the link. */
+const SAYS: Record<Kind, string> = { started: "only started", missing: "no note yet", web: "web page" };
+
+function kindOf(host: NoteHost, to: { href: string } | { name: string }): Kind | null {
+  if ("href" in to) {
+    if (/^(?:https?:|\/\/)/i.test(to.href)) return "web";
+    if (isExternal(to.href)) return null;
+    if (!host.linkExists(to.href)) return "missing";
+  }
+  const note = "href" in to ? host.noteAt(to.href) : host.noteNamed(to.name);
+  if (!note) return "name" in to ? "missing" : null;
+  return note.started ? "started" : null;
 }
+
+/** On the last thing shown of a link to a page of the web, which an arrow follows. */
+export const ARROW = "hne-link-arrow";
+
+export interface LinkLook {
+  class: string;
+  attributes: Record<string, string>;
+  /** Whether an arrow follows its last word. */
+  arrow: boolean;
+}
+
+/** How a link is drawn, wherever it stands: what it leads to is what a press on it opens. */
+export function linkLook(host: NoteHost, to: { href: string } | { name: string }): LinkLook {
+  const kind = kindOf(host, to);
+  const says = kind && SAYS[kind];
+  return {
+    class: kind ? `hne-link hne-link-${kind}` : "hne-link",
+    attributes: { ...("name" in to ? { "data-name": to.name } : { "data-href": to.href }), role: "link", ...(says && { "aria-description": says, title: says }) },
+    arrow: kind === "web",
+  };
+}
+
+/** What there is to say of a note besides its name. */
+export const factsOf = ({ detail, started }: NoteRef): string => [detail, started && SAYS.started].filter(Boolean).join(", ");

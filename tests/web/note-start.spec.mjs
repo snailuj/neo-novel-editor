@@ -1,0 +1,128 @@
+// Rule: on a phone a link that leads to no note opens an empty one, whose file the server has once
+// something is typed; what the server cannot take is kept in the browser, said and offered on the
+// list, and is in the file once when it can.
+import { expect, test } from '@playwright/test';
+import path from 'node:path';
+import { note, vault } from './support.mjs';
+
+/** Set to a folder to keep a picture of each state. */
+const SHOTS = process.env.PHONE_SHOTS;
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `start-${name}-phone.png`) }); };
+
+const QUAY = 'lore/Quay.html';
+const FERRY = 'inbox/Night Ferry.html';
+const NOTES = { [QUAY]: note('Quay', '<p>The last boat is the [[Night Ferry]] of the week.</p>'), 'inbox/Rope.html': note('Rope', '<p>Rope.</p>', 'inbox') };
+let v;
+const served = async (folders) => { v = await vault(NOTES, folders); return v.phone(); };
+test.afterEach(async () => { await v?.close(); });
+
+const row = (page, key) => page.locator(`#notes-list .hoard-tree-name[data-key="${key}"]`);
+const line = (page) => page.locator('.hoard-note-state');
+const alert = (page) => page.locator('.hoard-note-problem');
+const offer = (page) => page.locator('.hoard-unmade-note:visible');
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const read = (id) => { try { return v.read(id); } catch { return ''; } };
+const wordsOf = (html) => [...html.matchAll(/<p>(.*?)<\/p>/g)].map(([, words]) => words);
+
+async function begin(page) {
+  if (!await row(page, QUAY).isVisible()) await row(page, 'lore').tap();
+  await row(page, QUAY).tap();
+  await page.locator('.hoard-note-editor .hne-link-missing', { hasText: 'Night Ferry' }).tap();
+  await expect(line(page)).toHaveText('This note isn\'t made yet. Nothing is saved until you type, and then it goes in inbox.');
+}
+/** In sight above the text, and tall enough for a thumb. */
+async function inReach(page, ...names) {
+  for (const name of names) {
+    await expect(button(page, name)).toBeInViewport({ ratio: 1 });
+    expect((await button(page, name).boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+}
+
+test('a tap on it opens the note, what is typed is in its file, and Back is the list with the note in it', async () => {
+  const { page, errors } = await served();
+  await begin(page);
+  await shot(page, 'not started');
+  await page.goBack();
+  await expect(page.locator('#notes-left')).toBeVisible();
+  expect(read(FERRY)).toBe('');
+  await expect(offer(page)).toHaveCount(0);
+  await begin(page);
+  await page.keyboard.type('Fog on the water.');
+  await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.');
+  expect(wordsOf(read(FERRY))).toEqual(['Fog on the water.']);
+  await shot(page, 'only started');
+  await page.goBack();
+  await expect(row(page, FERRY)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('with no connection it opens as well, and its words are kept, offered on the list, and made when there is one', async () => {
+  const { context, page } = await served();
+  await row(page, 'lore').tap();
+  await row(page, QUAY).tap();
+  await expect(page.locator('.hoard-note-editor .hne-link-missing')).toBeVisible();
+  await context.setOffline(true);
+  await page.locator('.hoard-note-editor .hne-link-missing').tap();
+  await expect(line(page)).toContainText('Nothing is saved until you type', { timeout: 15_000 });
+  await page.keyboard.type('Fog on the water.');
+  await expect(alert(page)).toHaveText('This note was not made: the server does not answer. Your words are still here.', { timeout: 15_000 });
+  await expect(line(page)).toHaveText('This note isn\'t made yet. What you typed is kept in this browser.');
+  await inReach(page, 'Try again');
+  await shot(page, 'not made');
+  await page.goBack();
+  await expect(offer(page)).toContainText('Night Ferry is not made yet. What you typed is kept.');
+  await inReach(page, 'Open it');
+  await shot(page, 'offered');
+  await context.setOffline(false);
+  await page.reload();
+  await expect(offer(page)).toContainText('Night Ferry is not made yet. What you typed is kept.');
+  await button(page, 'Open it').tap();
+  await expect(line(page)).toHaveText('In inbox, only started: 4 of 40 words.', { timeout: 15_000 });
+  expect(wordsOf(read(FERRY))).toEqual(['Fog on the water.']);
+  await page.goBack();
+  await expect(offer(page)).toHaveCount(0);
+});
+
+test('one whose answer is lost is made once, with what was typed since', async () => {
+  const { page } = await served();
+  await begin(page);
+  let left = 3;
+  await page.route('**/v1/ops/pages.create', async (route) => {
+    if (left-- <= 0) return route.continue();
+    await route.fetch();
+    return route.abort('connectionreset');
+  });
+  await page.keyboard.type('Fog');
+  await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog']);
+  await page.keyboard.type(' on the water.');
+  await expect.poll(() => wordsOf(read(FERRY)), { timeout: 30_000 }).toEqual(['Fog on the water.']);
+  await expect(alert(page)).toBeHidden();
+  await expect(page.locator('.hoard-note-editor .cm-content')).toContainText('Fog on the water.');
+});
+
+test('a folder the server does not share is why it is not made', async () => {
+  const { page } = await served('lore,projects');
+  await begin(page);
+  await page.keyboard.type('Fog');
+  await expect(alert(page)).toHaveText('This note was not made: the server does not share the inbox folder. Your words are still here.', { timeout: 15_000 });
+  expect(read(FERRY)).toBe('');
+});
+
+test('one made somewhere else as the writer types stands beside its file until one of two buttons in reach is pressed', async () => {
+  const { page } = await served();
+  await begin(page);
+  let go;
+  const held = new Promise((resolve) => { go = resolve; });
+  await page.route('**/v1/ops/pages.create', async (route) => { await held; await route.continue(); }, { times: 1 });
+  await page.keyboard.type('Fog on the water.');
+  const theirs = note('Night Ferry', '<p>The ferry sails at dusk.</p>', 'inbox');
+  await page.waitForTimeout(1000);
+  v.write(FERRY, theirs);
+  go();
+  await expect(line(page)).toHaveText('This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.', { timeout: 15_000 });
+  await inReach(page, 'Keep what I typed', 'Use the file\'s text');
+  await shot(page, 'made elsewhere');
+  expect(read(FERRY)).toBe(theirs);
+  await button(page, 'Keep what I typed').tap();
+  await expect.poll(() => wordsOf(read(FERRY)), { timeout: 15_000 }).toEqual(['Fog on the water.']);
+});

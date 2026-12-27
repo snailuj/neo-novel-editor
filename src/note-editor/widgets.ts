@@ -221,10 +221,7 @@ export class BlockWidget extends WidgetType {
     button.textContent = "Edit HTML";
     onPress(button, () => showSource(view, view.posAtDOM(box), this.source.length));
     const words = drawBlock(view, this.source);
-    for (const link of words.querySelectorAll<HTMLElement>("[data-href], [data-name]")) {
-      link.tabIndex = 0;
-      link.setAttribute("role", "link");
-    }
+    for (const link of words.querySelectorAll<HTMLElement>("[data-href], [data-name]")) link.tabIndex = 0;
     box.appendChild(words);
     return box;
   }

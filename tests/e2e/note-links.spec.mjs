@@ -18,7 +18,8 @@ const quay = (body) => note('Quay', body);
 const OTHERS = {
   'lore/Harbour Master.html': note('Harbour Master', '<p>He.</p>', '<meta name="aliases" content="Old Tollen">\n'),
   'lore/The Salt Road.html': note('The Salt Road', '<p>It.</p>'),
-  'lore/Salt Tax.html': note('Salt Tax', '<p>It.</p>'),
+  // the one with something in it, so it is offered before the rest
+  'lore/Salt Tax.html': note('Salt Tax', `<p>${'A coin for each sack, paid at the gate. '.repeat(6)}</p>`),
   'projects/Saltmarsh Chapel.html': note('Saltmarsh Chapel', '<p>It.</p>'),
 };
 const TAX = '<a href="Salt%20Tax.html">Salt Tax</a>';
@@ -115,8 +116,8 @@ test('a click elsewhere leaves a link being typed, and a click on a row finishes
 });
 
 test('a click on a link opens it with the caret in it, on half of its first or last letter too', async () => {
-  // no note has the name, so that opening it says so and leaves the note as it is
-  const link = '[[Drowned Fair|the fair]]';
+  // the name is a file's, so that opening it says so and leaves the note as it is
+  const link = '[[Drowned Fair.png|the fair]]';
   await withQuay(`<p>See ${link} now</p>\n<table>\n<tr><td>When</td><td>${link}</td></tr>\n</table>`, async ({ page, saved }) => {
     for (const drawn of await page.locator('.hoard-note-editor [data-name]').all()) {
       for (const side of ['left', 'right']) {
@@ -124,10 +125,10 @@ test('a click on a link opens it with the caret in it, on half of its first or l
         await expect(strip(page)).toHaveCount(0);
         const { width, height } = await drawn.boundingBox();
         await drawn.click({ position: { x: side === 'left' ? 1 : width - 2, y: height / 2 } });
-        await expect(strip(page), side).toContainText('Leads to Drowned Fair, no note yet');
+        await expect(strip(page), side).toContainText('Leads to Drowned Fair.png, no note yet');
       }
       // it was opened: there is nothing there to show
-      await expect(page.getByText('There is no note at that link yet.')).toBeVisible();
+      await expect(page.getByText('That link names a file, not a note.')).toBeVisible();
     }
     expect(saved()).toContain(`<p>See ${link} now</p>`);
   });

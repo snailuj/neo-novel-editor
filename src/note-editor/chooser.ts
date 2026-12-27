@@ -8,7 +8,7 @@ import { Decoration, EditorView, getTooltip, repositionTooltips, showTooltip, to
 import { outsideCells, placeField } from './cell-state.ts';
 import { currentLink, rowOf, whyNot } from './draft-edits.ts';
 import { describe, draftField, highlighted, leadsTo, readDraft, rowsOf, wordsFor, type Row } from './draft.ts';
-import { noteHost, notesSeen, type NoteHit } from './host.ts';
+import { factsOf, noteHost, notesSeen, type NoteHit } from './host.ts';
 import { choose, openHere, removeHere, startLink } from './links.ts';
 import { held } from './mend.ts';
 import { PHONE } from './phone.ts';
@@ -77,7 +77,8 @@ function fillRow(li: Element, row: Row): void {
   const say = (main: string, side: string) => { name.append(main); detail.append(side); };
   switch (row.kind) {
     case "note": {
-      const { title, alias, ranges, detail: facts = "" } = row.note;
+      const { title, alias, ranges } = row.note;
+      const facts = factsOf(row.note);
       marked(name, title, alias === undefined ? ranges : []);
       if (alias !== undefined) {
         detail.append("Also called ");
@@ -153,8 +154,8 @@ function wordsView(view: EditorView): TooltipView {
 }
 
 /** What there is to say of where a link leads, besides its name. */
-function factsOf(row: Row): string {
-  if (row.kind === "note") return row.note.detail ?? "";
+function restOf(row: Row): string {
+  if (row.kind === "note") return factsOf(row.note);
   if (row.kind === "none") return "no note yet";
   return row.kind === "web" && /^https?:/i.test(row.href) ? "a web page" : "";
 }
@@ -186,7 +187,7 @@ function linkView(view: EditorView): TooltipView {
     const link = currentLink(state);
     if (!link) return;
     const row = rowOf(state, link);
-    const facts = factsOf(row);
+    const facts = restOf(row);
     lead.replaceChildren();
     make(lead, "span", "hne-quiet", "Leads to ");
     lead.append(row.kind === "none" ? row.name : describe(row));
