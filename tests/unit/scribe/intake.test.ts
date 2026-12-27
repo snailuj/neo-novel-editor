@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { createIntake, type Intake } from '../../../src/scribe/intake.ts';
+import { hashFile, openStore, type Store } from '../../../src/scribe/store.ts';
+import { folder, logged, sha } from './support.ts';
+
+const SUFFIXES = ['m4a', 'mp3', 'wav', 'ogg', 'opus', 'aac', 'flac', 'amr', '3gp', 'mp4', 'mov', 'webm'];
+
+let dirs: Awaited<ReturnType<typeof folder>>;
+let log: ReturnType<typeof logged>;
+let store: Store;
+let intake: Intake;
+let hashed: string[];
+let failing: Set<string>;
+beforeEach(async () => {
+  dirs = await folder();
+  log = logged();
+  store = await openStore(dirs.store, log.log, () => 0);
+  hashed = [];
+  failing = new Set();
+  intake = createIntake(dirs.drop, SUFFIXES, store, log.log, async (file) => {
+    hashed.push(path.basename(file));
+    if (failing.has(path.basename(file))) throw Object.assign(new Error('not downloaded yet'), { code: 'EIO' });
+    return hashFile(file);
+  });
+});
+afterEach(() => dirs.remove());
+
+const put = (name: string, content = name) => writeFile(path.join(dirs.drop, name), content);
+const touch = (name: string, seconds: number) => utimes(path.join(dirs.drop, name), seconds, seconds);
+const names = (look: { present: { name: string }[] }) => look.present.map((f) => f.name);
+const look = async (at: number) => { const got = await intake.look(at); return [names(got), got.ripening]; };
+const settled = async () => { await intake.look(0); return intake.look(30_000); };
+
+test('a file is taken at a second look 30 s or more after the first, and not before', async () => {
+  await put('memo.wav');
+  assert.deepEqual(await look(1000), [[], 1]);
+  assert.deepEqual(await look(30_999), [[], 1]);
+  assert.deepEqual(await store.list(), []);
+  assert.deepEqual(await look(31_000), [['memo.wav'], 0]);
+  assert.deepEqual((await store.list()).map((item) => item.sha256), [sha('memo.wav')]);
+});
+
+test('a change of size or of modified time starts the 30 s again', async () => {
+  await put('memo.wav', 'short');
+  await touch('memo.wav', 100);
+  assert.deepEqual(await look(0), [[], 1]);
+  await put('memo.wav', 'longer now');
+  await touch('memo.wav', 100);
+  assert.deepEqual(await look(30_000), [[], 1]);
+  await touch('memo.wav', 200);
+  assert.deepEqual(await look(60_000), [[], 1]);
+  assert.deepEqual(await look(89_999), [[], 1]);
+  assert.deepEqual(await look(90_000), [['memo.wav'], 0]);
+});
+
+test('an unchanged file is hashed once, and a changed one again', async () => {
+  await put('memo.wav');
+  await touch('memo.wav', 100);
+  await settled();
+  await intake.look(60_000);
+  await intake.look(90_000);
+  assert.deepEqual(hashed, ['memo.wav']);
+  await touch('memo.wav', 200);
+  await intake.look(120_000);
+  await intake.look(150_000);
+  assert.deepEqual(hashed, ['memo.wav', 'memo.wav']);
+});
+
+test('a file that cannot be read is logged and tried again at the next look', async () => {
+  await put('memo.wav');
+  await put('other.wav');
+  failing.add('memo.wav');
+  assert.deepEqual(names(await settled()), ['other.wav']);
+  assert.deepEqual(await look(60_000), [['other.wav'], 1]);
+  assert.equal(log.events().filter((e) => e === 'file.not-taken').length, 2);
+  failing.clear();
+  assert.deepEqual(await look(90_000), [['memo.wav', 'other.wav'], 0]);
+  assert.deepEqual((await store.list()).map((item) => item.tries), [0, 0]);
+});
+
+test('each of the suffixes is taken, in any case', async () => {
+  const all = SUFFIXES.map((suffix, i) => `r${i}.${i % 2 ? suffix.toUpperCase() : suffix}`);
+  for (const name of all) await put(name);
+  assert.deepEqual(names(await settled()).sort(), [...all].sort());
+});
+
+test('temporary files, links, folders and our own notes are passed over without a word', async (t) => {
+  for (const name of [
+    '~$memo.wav', '.tmp.memo.wav', '.TMPfile.mp3', 'desktop.ini', 'Desktop.INI', 'a.tmp', 'memo.wav.part', 'memo.wav.crdownload',
+    'memo.wav.txt', 'memo.wav (2).txt', 'Memo.M4A.txt', 'memo.wav.failed.txt', 'memo.wav.failed (3).txt',
+  ]) await put(name);
+  await mkdir(path.join(dirs.drop, 'folder.wav'));
+  await writeFile(path.join(dirs.root, 'outside.wav'), 'outside');
+  try {
+    await symlink(path.join(dirs.root, 'outside.wav'), path.join(dirs.drop, 'linked.wav'));
+  } catch (e) {
+    t.diagnostic(`links cannot be made here: ${(e as NodeJS.ErrnoException).code}`);
+  }
+  assert.deepEqual(await look(0), [[], 0]);
+  assert.deepEqual(await look(30_000), [[], 0]);
+  assert.deepEqual(log.lines, []);
+  assert.deepEqual(hashed, []);
+});
+
+test('each unknown type of file is warned of once', async () => {
+  for (const name of ['one.pdf', 'two.PDF', 'notes.txt', 'memo.failed.txt', 'bare']) await put(name);
+  await settled();
+  await intake.look(60_000);
+  const warned = log.lines.map((line) => JSON.parse(line)).filter((l) => l.msg === 'file.unknown-type');
+  assert.deepEqual(warned.map((l) => [l.level, l.suffix]).sort(), [['warn', ''], ['warn', 'pdf'], ['warn', 'txt']]);
+});
+
+test('a file that goes away is forgotten, and waits again if it comes back', async () => {
+  await put('memo.wav');
+  await touch('memo.wav', 100);
+  await intake.look(0);
+  await rm(path.join(dirs.drop, 'memo.wav'));
+  assert.deepEqual(await look(10_000), [[], 0]);
+  await put('memo.wav');
+  await touch('memo.wav', 100);
+  assert.deepEqual(await look(40_000), [[], 1]);
+});
+
+test('a drop folder that cannot be listed is logged and looked at again', async () => {
+  await rm(dirs.drop, { recursive: true });
+  assert.deepEqual(await look(0), [[], 1]);
+  assert.deepEqual(log.events(), ['drop.unreadable']);
+  await mkdir(dirs.drop);
+  assert.deepEqual(await look(1), [[], 0]);
+});
+
+test('the dropped files are all still there, and nothing else is', async () => {
+  await put('a.wav');
+  await put('b.pdf');
+  await settled();
+  assert.deepEqual((await readdir(dirs.drop)).sort(), ['a.wav', 'b.pdf']);
+});
