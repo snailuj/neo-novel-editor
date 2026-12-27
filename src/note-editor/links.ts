@@ -5,7 +5,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { Prec, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding } from '@codemirror/view';
 import { outsideCells } from './cell-state.ts';
-import { cancel, currentLink, dropSigns, finish, inCode, leave, open, spareBracket, take } from './draft-edits.ts';
+import { cancel, currentLink, dropSigns, finishAsked, inCode, leave, open, spareBracket, take } from './draft-edits.ts';
 import { drafts, highlighted, readDraft, rowKey, rowsOf, setDraft, type Reading, type Row } from './draft.ts';
 import { deleteRange } from './edits.ts';
 import { sound } from './filter.ts';
@@ -162,7 +162,7 @@ export function toName(view: EditorView): true {
 /** Finishes the draft with a row of the list. */
 export function choose(view: EditorView, row: Row): void {
   const r = readDraft(view.state);
-  if (r) send(view, finish(view.state, r, row));
+  if (r) send(view, finishAsked(view.state, r, row));
 }
 
 /** The link command: a draft at the caret, round the selected words, or from the link they are in. Says why where there can be none. */
@@ -222,7 +222,7 @@ const draftKeys: KeyBinding[] = [
   { key: "ArrowUp", run: highlight(-1) },
   { key: "ArrowLeft", run: walkOut(-1) },
   { key: "ArrowRight", run: walkOut(1) },
-  { key: "Enter", run: inDraft((view, r) => send(view, finish(view.state, r))) },
+  { key: "Enter", run: inDraft((view, r) => send(view, finishAsked(view.state, r))) },
   { key: "Tab", run: inDraft((view, r) => send(view, r.part === "name" ? take(view.state, r, "name") : null)) },
   { key: "Escape", run: inDraft((view, r) => send(view, cancel(r))) },
   { key: "Backspace", run: eraseBack, shift: eraseBack },

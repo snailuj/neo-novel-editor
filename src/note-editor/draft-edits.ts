@@ -4,19 +4,20 @@
 import { isolateHistory } from '@codemirror/commands';
 import { StateEffect, StateField, type EditorState, type TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { describe, leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
+import { placeOf } from './cell-state.ts';
+import { describe, leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, stands, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
 import { insertText } from './edits.ts';
 import { noteHost } from './host.ts';
 import { closeTag, escapeAttr, escapeText, openTag, openWithoutId } from './markup.ts';
 import { pendingWrap, wholeNames } from './marks.ts';
 import { held, typedInBrackets } from './mend.ts';
-import { INLINE, type Elem, type Model, type Range, type Run } from './model.ts';
+import { INLINE, parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { addressOf } from './names.ts';
 import { Patch } from './patch.ts';
 import { textOf } from './render.ts';
 import { modelField, pending, trusted } from './state.ts';
 import { isLink, nextUnit, openAt, runAfter, runAt, runBefore, snap } from './units.ts';
-import { WIKI } from './wiki.ts';
+import { readsAs, WIKI } from './wiki.ts';
 
 const ends = setDraft.of(null);
 /** A step of its own, so that one undo takes back just this. */
@@ -49,7 +50,21 @@ function markup(origin: Origin, row: Row, words: string): string {
   return `${was?.href ? was.open.slice(0, was.href.from) + href + was.open.slice(was.href.to) : `<a ${href}>`}${words}</a>`;
 }
 
-/** The finished link in place of the draft, with the caret after it. */
+/** Whether a typed link reads as one where an edit puts it, here and in the reading view: to its name, and with all of its words. */
+function holds(state: EditorState, changes: TransactionSpec["changes"], at: Range, name: string): boolean {
+  const next = state.update({ changes, filter: false }).state;
+  // the note itself does not read the words in a table's cell
+  const cell = placeOf(next, at.from, at.to);
+  const model = cell ? parseCell(next.sliceDoc(cell.from, cell.to)) : next.field(modelField);
+  const [from, to] = [at.from - (cell?.from ?? 0), at.to - (cell?.from ?? 0)];
+  const link = model.elements.find((e) => e.tag === WIKI && e.from === from && e.to === to && e.attrs["name"] === name);
+  const run = link && runAt(model, from);
+  if (!run) return false;
+  const text = (a: number, b: number) => textOf(model.source.slice(a, b));
+  return readsAs(text(run.from, run.to), text(run.from, from).length, text(from, to), name);
+}
+
+/** The finished link in place of the draft, with the caret after it. Null where nothing is chosen, or where it could not be read as that link. */
 export function finish(state: EditorState, r: Reading, row = leadsTo(state, r)): TransactionSpec | null {
   if (!row) return null;
   const { origin } = r.draft;
@@ -57,8 +72,23 @@ export function finish(state: EditorState, r: Reading, row = leadsTo(state, r)):
   if (origin.kind === "link" && origin.key === rowKey(row) && r.words === origin.words) return replace(r, origin.before, origin.before.length);
   // spaces at either end of the words belong to the sentence
   const [, before, given, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(r.words)!;
-  const text = before + markup(origin, row, seen(given!) ? given! : escapeText(wordsFor(row))) + after;
-  return replace(r, text, text.length);
+  const link = markup(origin, row, seen(given!) ? given! : escapeText(wordsFor(row)));
+  const text = before + link + after;
+  const spec = replace(r, text, text.length);
+  const from = r.draft.from + before!.length;
+  return link.startsWith("<") || holds(state, spec.changes, { from, to: from + link.length }, nameOf(row).replace(/[#^].*$/, "").trim()) ? spec : null;
+}
+
+/** The same as a writer asks for it, who is told why when it cannot be had: the draft stays as it is then. */
+export function finishAsked(state: EditorState, r: Reading, row = leadsTo(state, r)): TransactionSpec | null {
+  const spec = finish(state, r, row);
+  if (row && !spec) {
+    const sign = ["]", "[["].find((s) => textOf(r.words).includes(s));
+    state.facet(noteHost).tell?.(sign
+      ? `The words of a link to a note not written yet cannot have a "${sign}" in them. Take it out, or choose a note there is.`
+      : "These words would not read as a link here. Change them, or choose a note there is.");
+  }
+  return spec;
 }
 
 /** Selected words and a finished link go back as they were; what was typed stays, without its signs. */
@@ -82,7 +112,8 @@ export function dropSigns(r: Reading): TransactionSpec {
  */
 export function leave(state: EditorState, r: Reading, side?: -1 | 1): TransactionSpec {
   const { origin, chosen } = r.draft;
-  const spec = chosen?.taken ? finish(state, { ...r, part: "words" })! : origin.kind === "typed" ? { effects: ends } : cancel(r);
+  const done = chosen?.taken ? finish(state, { ...r, part: "words" }) : null;
+  const spec = done ?? (origin.kind === "typed" ? { effects: ends } : chosen?.taken && origin.kind === "words" ? dropSigns(r) : cancel(r));
   if (!spec.changes) return spec;
   const { from, insert } = spec.changes as { from: number; insert: string };
   return { ...spec, scrollIntoView: !!side, selection: side && { anchor: side < 0 ? from : from + insert.length } };
@@ -296,7 +327,7 @@ const NOTHING: Typed = [];
 
 /** "]" where it finishes the draft at once. */
 function finishAtOnce(state: EditorState, r: Reading): Typed {
-  const spec = finish(state, r);
+  const spec = finishAsked(state, r);
   if (!spec || r.draft.marker === 1) return spec ?? NOTHING;
   return { ...spec, effects: [ends, setSpare.of((spec.selection as { anchor: number }).anchor)] };
 }
@@ -306,15 +337,17 @@ function closing(state: EditorState, r: Reading, at: number): Typed | null {
   if (draft.bar !== null || draft.origin.kind !== "typed") return finishAtOnce(state, r);
   const typed = name.replace(/\]$/, "").trim();
   if (draft.marker === 1 || !typed || at !== r.nameTo) return CLOSES;
-  return name.endsWith("]") ? finish(state, r, rowNamed(state, typed)) : null;
+  return name.endsWith("]") ? (finishAsked(state, r, rowNamed(state, typed)) ?? NOTHING) : null;
 }
 
-/** A second bracket straight after the first belongs to it. At a third, the first is left as a plain character. */
-function anotherBracket({ draft }: Reading): TransactionSpec {
+/** A second bracket straight after the first belongs to it. At a third, the first is left as a plain character. None goes before words that would close it. */
+function anotherBracket(state: EditorState, { draft }: Reading): Typed {
   const { from, to, bar, marker, origin } = draft;
   const next: Draft = { ...draft, marker: 2, from: from + marker - 1, bar: bar === null ? null : bar + 1, to: to + 1 };
   const at = marker === 2 && origin.kind === "words" ? from - origin.lead : from;
-  return { changes: { from: at, insert: "[" }, effects: setDraft.of(next), userEvent: "input.type", annotations: trusted.of(true) };
+  const changes = { from: at, insert: "[" };
+  if (origin.kind !== "typed" && !stands(state.update({ changes, filter: false }).state, next)) return NOTHING;
+  return { changes, effects: setDraft.of(next), userEvent: "input.type", annotations: trusted.of(true) };
 }
 
 function typedInName(state: EditorState, r: Reading, { from, to }: Range, text: string): Typed | null {
@@ -327,7 +360,7 @@ function typedInName(state: EditorState, r: Reading, { from, to }: Range, text: 
     case "]": return closing(state, r, from);
     case " ": if (over) return closes; break;
     // no name holds a "[", so what came before was an aside, and the link starts here
-    case "[": return over ? anotherBracket(r) : mine ? openAtCaret(state, { from, to }) : NOTHING;
+    case "[": return over ? anotherBracket(state, r) : mine ? openAtCaret(state, { from, to }) : NOTHING;
   }
   return mine && r.draft.marker === 2 && r.name.endsWith("]") && from === r.nameTo ? CLOSES : null;
 }
@@ -346,14 +379,16 @@ export function typing(state: EditorState, range: Range, text: string): Typed | 
   const { from, to } = range;
   if (!r) return typedInText(state, range, text);
   if (from < r.nameFrom || to > r.draft.to) return null;
-  if (text === "\n") return finish(state, r) ?? NOTHING;
+  if (text === "\n") return finishAsked(state, r) ?? NOTHING;
   if (to <= r.nameTo) return typedInName(state, r, range, text);
   return text === "]" && from > r.nameTo ? finishAtOnce(state, r) : null;
 }
 
-/** Pasted text as it goes in a draft: one line, and in the name none of the signs it cannot hold. Null when it goes nowhere in one. */
+/** Pasted text as it goes in a draft: one line, in the name none of the signs it cannot hold, and in the words behind a "[[" none that would close it. Null when it goes nowhere in one. */
 export function pastedInto(state: EditorState, text: string): string | null {
   const r = readDraft(state);
   if (!r || r.part === "outside") return null;
-  return r.part === "name" ? asName(text, "") : text.replace(/\s+/g, " ");
+  if (r.part === "name") return escapeText(asName(text, ""));
+  const words = escapeText(text.replace(/\s+/g, " "));
+  return r.draft.marker === 2 ? words.replaceAll("]", "&#93;") : words;
 }
