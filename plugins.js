@@ -1091,16 +1091,24 @@
     entry.commands.set(commandId, run);
   }
 
+  // for the command palette: the commands with something bound to them now
+  function commands() {
+    return listed().flatMap((m) => (Array.isArray(m.commands) ? m.commands : [])
+      .filter((c) => c && registry.has(m.id) && registry.get(m.id).commands.has(c.id))
+      .map((c) => ({ plugin: m.id, id: c.id, title: c.title })));
+  }
+
   // onMenu's hook: a click in the Plugins menu. A handler that throws or
-  // rejects is logged, every time, since the writer asked for each run.
-  function runCommand(pluginId, commandId) {
+  // rejects is logged, every time, since the writer asked for each run, and
+  // handed to whoever asked to hear of it.
+  function runCommand(pluginId, commandId, failed = () => {}) {
     const entry = registry.get(pluginId);
     const run = entry && entry.commands.get(commandId);
     if (!run) {
       log(pluginId, `the Plugins menu asked for ${text(commandId)}, and nothing is bound to it`);
       return;
     }
-    call(run, undefined, (err) => log(pluginId, err));
+    call(run, undefined, (err) => { log(pluginId, err); failed(err); });
   }
 
   // A plugin's status: one quiet line among the counters, in a slot of its
@@ -1524,5 +1532,5 @@
 
   // validPlace, for a plugin to check a place before it hands it over
   // held, for app.js to ask when it makes a chapter editable
-  window.NeoPlugins = Object.freeze({ apiVersions: API_VERSIONS, register, emit, attach, showTab, runCommand, validPlace, held: isHeld });
+  window.NeoPlugins = Object.freeze({ apiVersions: API_VERSIONS, register, emit, attach, showTab, runCommand, commands, validPlace, held: isHeld });
 })();

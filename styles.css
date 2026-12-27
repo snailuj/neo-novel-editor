@@ -653,6 +653,55 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 .server-setup .ss-buttons button { min-height: 44px; min-width: 44px; padding-inline: 16px; }
 .server-setup button:focus-visible, .server-setup input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* ==================== COMMAND PALETTE ==================== */
+
+/* Ctrl+P (src/palette/window.ts). One row is chosen, and says so by a tint and a bar at its start; a
+   command that can't run here is in the quieter ink, and its key has no frame. */
+#command-palette { align-items: flex-start; }
+.palette {
+  display: flex; flex-direction: column; width: 680px; max-width: calc(100vw / var(--ui-zoom) - 32px);
+  max-height: calc(100vh / var(--ui-zoom) - 120px); margin-top: 60px; overflow: hidden;
+  background: var(--bg-soft); color: var(--places-ink-hi); border: 1px solid var(--places-line); border-radius: 12px;
+  box-shadow: 0 18px 60px rgba(0,0,0,0.35); zoom: var(--ui-zoom);
+}
+.palette-top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 0; font-size: 13px; color: var(--places-ink); }
+.palette-top label { flex: 1; }
+.palette-top .m-cancel { display: none; min-height: 44px; min-width: 44px; }
+.palette-field {
+  flex: none; height: 44px; margin: 8px 16px 12px; padding: 0 12px; font-size: 16px;
+  background: var(--bg); color: inherit; border: 1px solid var(--places-ink); border-radius: 6px;
+}
+.palette :is(.palette-field, .m-cancel):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.palette-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; border-top: 1px solid var(--places-line); }
+.palette-head { padding: 12px 16px 4px; font-size: 12px; color: var(--places-ink); }
+.palette-row {
+  display: flex; align-items: center; gap: 12px; min-height: 44px; padding-block: 4px; padding-inline: 13px 16px; font-size: 13px; cursor: pointer;
+  border-inline-start: 3px solid transparent;
+}
+.palette-row:hover { background: color-mix(in srgb, var(--places-ink-hi) 5%, transparent); }
+.palette-row[aria-selected="true"] { background: color-mix(in srgb, var(--places-ink-hi) 10%, transparent); border-inline-start-color: var(--accent); }
+.palette-words { min-width: 0; overflow-wrap: anywhere; }
+.palette-words b { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.palette-place { flex: none; font-size: 12px; color: var(--places-ink); }
+.palette kbd {
+  flex: none; font-family: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
+}
+.palette-row kbd { margin-inline-start: auto; padding: 1px 6px; border: 1px solid var(--places-line); border-radius: 4px; }
+.palette-row[aria-disabled="true"] { color: var(--places-ink); cursor: default; }
+.palette-row[aria-disabled="true"] kbd { border-color: transparent; }
+.palette-none { padding: 24px 16px; font-size: 13px; }
+.palette-foot { flex: none; min-height: 37px; padding: 8px 16px; font-size: 12px; color: var(--places-ink); border-top: 1px solid var(--places-line); }
+.palette-why { color: var(--places-ink-hi); }
+.palette-why:empty, .palette-why:not(:empty) + .palette-hints { display: none; }
+.palette-hints kbd { font-weight: 600; color: var(--places-ink-hi); }
+.palette-hints kbd:not(:first-child) { margin-inline-start: 14px; }
+.palette-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 640px) {
+  .palette { width: 100%; max-width: none; height: calc(100% / var(--ui-zoom)); max-height: none; margin: 0; border: none; border-radius: 0; }
+  .palette-top .m-cancel { display: block; }
+  .palette-top kbd, .palette-hints { display: none; }
+}
+
 /* NEO → Options… (File → Options… off the Mac): the features, then the settings */
 .modal.options-modal { width: 540px; padding: 30px 34px 22px; display: flex; flex-direction: column; max-height: calc(88vh / var(--ui-zoom, 1)); overflow: hidden; }
 .options-modal .opt-panel { overflow-y: auto; margin: 0 -10px; padding: 0 10px; outline: none; }

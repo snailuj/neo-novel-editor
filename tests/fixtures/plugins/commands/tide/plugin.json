@@ -1,0 +1,10 @@
+{
+  "id": "tide",
+  "apiVersion": 1,
+  "renderer": "renderer.js",
+  "commands": [
+    { "id": "now", "title": "Tide Now" },
+    { "id": "later", "title": "Tide Later" },
+    { "id": "breaks", "title": "Tide Breaks" }
+  ]
+}
