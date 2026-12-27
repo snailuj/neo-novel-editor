@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -274,7 +275,7 @@ test('a second scribe on one store is refused while the first is running', async
   await put('memo.wav', 'len=10');
   const first = start({}, { once: false });
   const held = path.join(dirs.store, 'work', 'lock');
-  while (!(await readdir(path.dirname(held)).catch(() => [])).includes('lock')) await new Promise((resolve) => setTimeout(resolve, 5));
+  while (!existsSync(held)) await new Promise((resolve) => setTimeout(resolve, 5));
   // the two runs share a process here, so the lock is given to another that is running
   await writeFile(held, String(process.ppid));
   await assert.rejects(runOnce(), (e: unknown) => e instanceof Locked);
