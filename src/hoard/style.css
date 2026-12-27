@@ -116,7 +116,7 @@
 /* white paper in NEO's dark room: its gold is too pale for words on white */
 body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
 /* what is scrolled to stops short of the toolbar (.hoard-col-bar), and not under it */
-.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
+.hoard-col-scroll { flex: 1; min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; padding-inline: 32px 24px; scroll-padding-block-start: 52px; }
 .hoard-col-inner { max-inline-size: 38em; margin-inline: auto; padding-block-end: 64px; font-size: 15px; }
 .hoard-col-bar {
   position: sticky; inset-block-start: 0; z-index: 2;
@@ -289,7 +289,7 @@ body.light .hoard-tree-error { color: var(--red); }
 .hoard-tree .hoard-again { margin-inline: var(--tree-in, 18px) var(--tree-out, 14px); }
 /* what is still of the other place's page is out of sight; why it is slow to change is not */
 .hoard-moving .hoard-col-inner > :not(.hoard-wiki-status, .hoard-again) { visibility: hidden; }
-#notes-page .hoard-col-scroll { padding-inline: 32px 21px; scrollbar-gutter: stable; }
+#notes-page .hoard-col-scroll { padding-inline: 32px 21px; }
 #notes-page .hoard-col-inner { max-inline-size: 578px; }
 #notes-page .hoard-wiki-title { font-size: 22px; }
 #notes-page .hoard-wiki-page, #notes-page .hoard-note-editor { font-size: 17px; }
