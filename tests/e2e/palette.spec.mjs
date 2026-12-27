@@ -319,7 +319,7 @@ test('a note\'s commands: each with a key does what the key does, and a table\'s
         became.push(await noteNow(page));
       }
       // a key with nothing to do is silent, and a command that was asked for by name is not
-      const said = words === 'Plain paragraph' ? 'Plain paragraph did not work: there is nothing here for it to change' : '';
+      const said = words === 'Plain paragraph' ? 'Plain paragraph: There is nothing here for it to change. Put the caret somewhere else.' : '';
       expect(became[1], words).toEqual({ ...became[0], said });
     }
   } finally {
@@ -505,11 +505,11 @@ test('a plugin\'s command is there from the moment it is bound, and one that fai
     await run(page, 'Tide Later');
     await expect.poll(() => page.evaluate(() => window.tide)).toEqual(['later']);
     await run(page, 'Tide Breaks');
-    await expect(page.locator('#hint')).toHaveText('Tide Breaks did not work: the gauge is stuck');
+    await expect(page.locator('#hint')).toHaveText('Tide Breaks did not work: the gauge is stuck. Try again.');
     // NEO's own too, when what the menu asks of the window goes wrong
     await page.evaluate(() => { window.showAbout = () => { throw new Error('the page is stuck'); }; });
     await run(page, 'About NEO');
-    await expect(page.locator('#hint')).toHaveText('About NEO did not work: the page is stuck');
+    await expect(page.locator('#hint')).toHaveText('About NEO did not work: the page is stuck. Try again.');
   } finally {
     await close();
   }
@@ -529,7 +529,7 @@ test('each row is 44px and its words, place and key stand out from it, by day an
           const over = (layers) => { ctx.clearRect(0, 0, 1, 1); for (const c of layers) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
           const light = (rgb) => rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
           const behind = (el) => { const out = []; for (let e = el; e && !e.matches('#command-palette'); e = e.parentElement) out.unshift(getComputedStyle(e).backgroundColor); return out; };
-          const texts = [...document.querySelectorAll('.palette :is(label, .palette-head, .palette-words, .palette-place, kbd, .palette-hints, .palette-why, .palette-field)')].filter((el) => el.checkVisibility());
+          const texts = [...document.querySelectorAll('.palette :is(label, .m-cancel, .palette-head, .palette-words, .palette-place, kbd, .palette-hints, .palette-why, .palette-field)')].filter((el) => el.checkVisibility());
           return {
             heights: Math.min(...[...document.querySelectorAll('.palette-row, .palette-field')].map((el) => el.getBoundingClientRect().height)),
             overflow: [...document.querySelectorAll('.palette-row')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),

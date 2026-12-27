@@ -15,7 +15,7 @@ export interface Command {
   place: Place;
   /** Why it can't run where the writer is, in words; null when it can. */
   blocked: string | null;
-  /** Throws, or rejects, when it could not do its work. */
+  /** Throws, or rejects, when it could not do its work. A string it answers with is told to the writer: that there was nothing to do, say. */
   run(): unknown;
 }
 

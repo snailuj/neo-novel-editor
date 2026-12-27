@@ -78,9 +78,7 @@ const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature |
   return {
     id, words, key, place: 'book',
     blocked: !bookOpen() ? t('Open a book first.') : at === 'words' && !inWords ? t('Put the caret in the book first.') : null,
-    run() {
-      if (!press(key, at === 'words' ? spot.element : null)) throw new Error(t('there is nothing here for it to work on'));
-    },
+    run: () => (press(key, at === 'words' ? spot.element : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
   };
 });
 

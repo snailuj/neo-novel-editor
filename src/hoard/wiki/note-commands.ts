@@ -44,16 +44,16 @@ export const noteCommands = (note: NoteParts): Source => ({ element }) => {
   const place: Place | null = (typing && !raw && editor.view.state.field(placeField, false)) || null;
   const outside = !typing ? t('Put the caret in a note first.') : raw ? t('Show the note\'s live preview first.') : null;
   const make = (id: string, words: string, key: string | null, blocked: string | null, run: () => unknown): Command => ({ id: `note/${id}`, words, key, place: 'note', blocked, run });
-  /** What the editor turned down. */
-  const did = (done: boolean) => { if (!done) throw new Error(t('there is nothing here for it to change')); };
+  /** What is said of one the editor found nothing to do for. */
+  const did = (done: boolean) => (done ? null : t('There is nothing here for it to change. Put the caret somewhere else.'));
 
   return [
     ...names().map(([name, words]) => make(name, words, keyOf(name),
-      outside ?? (place && !IN_A_CELL.has(name) ? t('This works in the text, not in a table.') : null), () => { did(editor!.run(name)); })),
+      outside ?? (place && !IN_A_CELL.has(name) ? t('This works in the text, not in a table.') : null), () => did(editor!.run(name)))),
     // as the strip under a table does, only those with a use in this cell
     ...ACTS.filter(([act]) => !place || offers(place.grid, place.cell, act)).map(([act, short, words = short]) => {
       const bar = place && inTheWay(place, act);
-      return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => { did(alter(editor!.view, act)); });
+      return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => did(alter(editor!.view, act)));
     }),
     make('raw-html', raw ? t('Show live preview') : t('Show raw HTML'), 'CmdOrCtrl+Shift+H', editor ? null : t('Open a note first.'), () => { note.setRaw(!raw); }),
     make('comment', t('Comment on selection'), null, note.comment.offered() ? null : t('Open a note first.'), () => { note.comment.run(); }),

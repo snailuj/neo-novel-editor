@@ -206,9 +206,12 @@ function openPalette(): Open {
     }
     keepLately(command.id);
     close();
-    (async () => { await command.run(); })().catch((err: unknown) => {
+    (async () => {
+      const said = await command.run();
+      if (typeof said === 'string') app.toast?.(`${command.words}: ${said}`, TELL_FOR);
+    })().catch((err: unknown) => {
       app.neo?.logError?.(`palette: ${command.id}: ${err instanceof Error ? err.stack : String(err)}`);
-      app.toast?.(t('{command} did not work: {why}', { command: command.words, why: why(err) }), TELL_FOR);
+      app.toast?.(t('{command} did not work: {why}. Try again.', { command: command.words, why: why(err) }), TELL_FOR);
     });
   }
 
