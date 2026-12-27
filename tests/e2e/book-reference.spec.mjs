@@ -70,6 +70,24 @@ test("a page is refused where a style of an element's own parts words we join, o
   ]) expect(await misreadOf(ordinary), ordinary).toBeNull();
 });
 
+test('a page is refused where an element keeps words out of sight, by `hidden` or by its own style, and not where it keeps none', async () => {
+  for (const out of ['hidden', 'hidden=""', 'hidden="until-found"', 'style="visibility:hidden"', 'style="VISIBILITY: collapse !important"', 'style="display:none"']) {
+    for (const tag of ['p', 'h2', 'blockquote', 'div']) {
+      expect(await misreadOf(`<p>a</p><${tag} ${out}>an old draft</${tag}>`), `${tag} ${out}`).toEqual({ at: 1, shown: 'an old draft', read: '' });
+    }
+    expect(await misreadOf(`<p>a <span ${out}>secret</span> b</p>`), `span ${out}`).toEqual({ at: 1, shown: 'secret b', read: '' });
+    expect(await misreadOf(`<ul><li>a</li><li ${out}>b</li></ul>`), `li ${out}`).toEqual({ at: 1, shown: 'b', read: '' });
+    // no words of the page's are lost with these
+    expect(await misreadOf(`<p>a</p><p ${out}> </p><p>b</p><img src="x" ${out}><p>c</p>`), `nothing in it: ${out}`).toBeNull();
+  }
+  // a second body tag's attributes are the page's own body's
+  expect(await misreadOf('<body hidden><p>a draft</p>')).toEqual({ at: 0, shown: 'a draft', read: '' });
+  expect(await misreadOf('<body class="x"><p>a draft</p>')).toBeNull();
+  for (const ordinary of ['<p data-hidden>a</p>', '<p title="hidden">a</p>', '<p class="hidden">a</p>', '<p style="visibility:visible">a</p>', '<p style="visibility:inherit">a</p>']) {
+    expect(await misreadOf(ordinary), ordinary).toBeNull();
+  }
+});
+
 test("a book's first title is the page's as a browser shows it on a tab", async () => {
   const titleOf = (html) => fixture.page.evaluate((page) => globalThis.bookPages.titleOf(page), `<!doctype html>\n${html}`);
   expect(await titleOf('<title>Notes on <The Sea></title><p>a</p>')).toBe('Notes on <The Sea>');

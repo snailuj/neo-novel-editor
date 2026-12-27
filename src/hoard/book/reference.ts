@@ -14,7 +14,9 @@ export interface BrowserNode {
   readonly childNodes: ArrayLike<BrowserNode>;
   readonly id?: string;
   /** An element's own style; a class is not looked up. */
-  readonly style?: { readonly display: string };
+  readonly style?: { readonly display: string; readonly visibility: string };
+  /** The attribute: true, or 'until-found', for words kept out of sight. */
+  readonly hidden?: boolean | string;
 }
 
 /** The first word the two readings differ at, and each from there. */
@@ -42,11 +44,17 @@ interface Shown {
 
 const isUnread = (node: BrowserNode) => node.nodeName !== 'TITLE' && UNREAD.has(node.nodeName.toLowerCase());
 
+/** Whether an element's own style, or its `hidden`, keeps words of its own out of sight. A word inside that shows itself again is not looked for. */
+function hides(node: BrowserNode): boolean {
+  const { display = '', visibility = '' } = node.style ?? {};
+  return (!!node.hidden || display === 'none' || /^(?:hidden|collapse)$/.test(visibility)) && split(read(node).lines).length > 0;
+}
+
 /** Whether an element's own style makes a browser show its words otherwise than its name says. One that no chapter can hold does not matter. */
 function restyled(node: BrowserNode): boolean {
   const display = node.style?.display ?? '';
   if (unfit(node.nodeName.toLowerCase())) return false;
-  return display === 'none' ? split(read(node).lines).length > 0 : !PARTING.has(node.nodeName) && !IN_LINE.test(display);
+  return hides(node) || (display !== 'none' && !PARTING.has(node.nodeName) && !IN_LINE.test(display));
 }
 
 /** The browser's lines, a bracket in code held as one no link has. */
@@ -108,7 +116,8 @@ export function misread(page: Page, body: BrowserNode): Misreading | null {
   const words = shownWords(shown.lines);
   const found = differ(words, readWords(units)) ?? differ(shown.unread, unreadIn(units));
   if (found) return found;
-  if (shown.styled !== null) return { at: shown.styled, shown: words.slice(Math.min(shown.styled, words.length - 1)).slice(0, 5).join(' '), read: '' };
+  const styled = hides(body) ? 0 : shown.styled;
+  if (styled !== null) return { at: styled, shown: words.slice(Math.min(styled, words.length - 1)).slice(0, 5).join(' '), read: '' };
   // the words a footnote would take with it
   for (const id of noteIds(page)) {
     const apart = differ(shownWords(withId(body, id).flatMap((el) => read(el).lines)), readWords(page.units.filter((u) => u.ids.includes(id))));
