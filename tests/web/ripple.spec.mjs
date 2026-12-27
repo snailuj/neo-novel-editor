@@ -23,7 +23,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await v?.close(); });
 
-const foot = (page, name) => page.locator('#notes-foot').getByRole('button', { name, exact: true });
+const foot = (page, name) => page.locator('#notes-tabs').getByRole('button', { name, exact: true });
 const section = (page) => page.locator('#notes-section');
 const said = (page) => section(page).locator('.hoard-status').first();
 const card = (page) => section(page).locator('.hoard-ripple-card');

@@ -23,7 +23,7 @@ export interface Section { id: string; read(): Promise<unknown> }
 
 export function installSections({ notes, sections }: { notes: NotesScreen; sections: Section[] }) {
   const by = (id: string) => document.getElementById(id)!;
-  const [view, list, place, foot, back] = [by('notes-view'), by('notes-list'), by('notes-section'), by('notes-foot'), by('notes-all')];
+  const [view, list, place, foot, back] = [by('notes-view'), by('notes-list'), by('notes-section'), by('notes-tabs'), by('notes-all')];
   const pane = by('side-pane');
   /** The section lent to the screen. */
   let shown: { id: string; element: HTMLElement; next: Node | null } | null = null;

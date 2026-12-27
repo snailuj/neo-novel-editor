@@ -25,13 +25,13 @@
 #notes-section .plugin-side-body :is(p, li, h4, button, blockquote, .hoard-who) { font-size: 14px; }
 #notes-section .hoard-search-where { font-size: 12px; }
 #notes-section :is(.hoard-status, .hoard-alert) { margin-inline: 0; }
-#notes-foot { display: flex; flex: none; border-block-start: 1px solid var(--notes-line); }
-#notes-foot button {
+#notes-tabs { display: flex; flex: none; border-block-start: 1px solid var(--notes-line); }
+#notes-tabs button {
   flex: 1; min-block-size: 48px; min-inline-size: 44px; padding: 0 8px; background: none; border: 0; border-block-start: 2px solid transparent;
   color: var(--places-ink); font: inherit; font-size: 13px;
 }
-#notes-foot button[aria-current] { border-block-start-color: var(--accent); color: var(--text); font-weight: 600; }
-#notes-foot button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notes-tabs button[aria-current] { border-block-start-color: var(--accent); color: var(--text); font-weight: 600; }
+#notes-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #notes-all [data-back][hidden] { display: none; }
 /* there is no packets folder to open here, and a card has no hover to wait for */
 .hoard-ripple-folder { display: none; }

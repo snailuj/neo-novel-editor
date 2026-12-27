@@ -52,12 +52,17 @@ const desktop = await readFile(path.join(root, 'index.html'), 'utf8');
 index = edit(index, '<h1>Neohoard</h1>', `<h1>Neohoard</h1>\n      ${piece(desktop, '<nav id="places"', '</nav>')}`);
 const all = '<button type="button" id="notes-all"><span aria-hidden="true">&#8249;</span> <span data-back data-i18n>All notes</span><span data-back hidden></span></button>';
 // a section of the plugin's stands over the list when its button at the foot is chosen (src/web/notes-sections.ts)
-const foot = `<div id="notes-section" tabindex="-1" hidden></div>
-      <nav id="notes-foot" data-i18n-label="Notes and what the librarian has for you">
+const place = '<div id="notes-section" tabindex="-1" hidden></div>';
+const tabs = `<nav id="notes-tabs" data-i18n-label="Notes and what the librarian has for you">
         <button type="button" data-section="" aria-current="page" data-i18n>Notes</button>
         <button type="button" data-section="ripple" data-i18n>Ripple</button>
       </nav>`;
-const notes = edit(edit(edit(piece(desktop, '<div id="notes-view"', '</main>\n  </div>'), '<h1>NEO</h1>', '<h1>Neohoard</h1>'), '<main id="notes-page"', `${all}\n    <main id="notes-page"`), '<div id="notes-edge"', `${foot}\n      <div id="notes-edge"`);
+const notes = [
+  ['<h1>NEO</h1>', '<h1>Neohoard</h1>'],
+  ['<div id="notes-foot"', `${place}\n      <div id="notes-foot"`],
+  ['<div id="notes-edge"', `${tabs}\n      <div id="notes-edge"`],
+  ['<main id="notes-page"', `${all}\n    <main id="notes-page"`],
+].reduce((html, [at, now]) => edit(html, at, now), piece(desktop, '<div id="notes-view"', '</main>\n  </div>'));
 index = edit(index, '<!-- ======================= FIRST RUN', `${notes}\n\n  <!-- ======================= FIRST RUN`);
 index = edit(index, '<!-- Bottom bar', `${piece(desktop, '<aside id="split-column"', '</aside>')}\n\n    <!-- Bottom bar`);
 const HOST = ['plugins.js', 'split-column.js', 'notes-screen.js'];
