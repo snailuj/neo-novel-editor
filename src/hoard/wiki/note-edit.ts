@@ -467,6 +467,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const conflicting = typeof at?.conflict === 'string';
     const now = at ? startLine({ ...at, typed: hasWords(at), failed: !!at.failed, twin: conflicting, phone: o.vault === 'server' }) : { state: '', text: '' };
     if (line.textContent !== now.text) line.textContent = now.text;
+    // the room for what it says as a note begins is kept until another is shown, or its first letter would move the text
+    if (now.state === 'empty') line.dataset['room'] = now.text;
+    else if (!at) delete line.dataset['room'];
     if (state !== `${now.state} ${at?.id}`) heard.textContent = now.text;
     state = `${now.state} ${at?.id}`;
     line.hidden = !now.text;

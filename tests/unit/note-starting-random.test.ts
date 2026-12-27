@@ -185,7 +185,9 @@ async function run(seed: number) {
     [3, 'a button', choose],
     [4, 'an offer', async () => { if (neo.button('Open it')) { seen.offered++; await neo.press('Open it'); } }],
   ];
-  const all = does.flatMap(([weight, ...step]) => Array.from({ length: weight }, () => step));
+  // in some runs nobody types a word
+  const quiet = seed % 10 === 0;
+  const all = does.filter(([, name]) => !quiet || !['typed', 'made elsewhere', 'the names wait'].includes(name)).flatMap(([weight, ...step]) => Array.from({ length: weight }, () => step));
 
   hold();
   for (let i = 0; i < STEPS; i++) {

@@ -56,6 +56,29 @@ test('a tap on it opens the note, what is typed is in its file, and Back is the 
   expect(errors).toEqual([]);
 });
 
+test('the first letter typed moves no text', async () => {
+  const { context, page } = await served();
+  await begin(page);
+  const top = () => page.evaluate(() => Math.round(document.querySelector('.hoard-note-editor .cm-line').getBoundingClientRect().top));
+  const before = await top();
+  await page.keyboard.type('F');
+  await expect(line(page)).toHaveText('Making this note in inbox…');
+  expect(await top()).toBe(before);
+  await expect(line(page)).toHaveText('In inbox, only started: 1 of 40 words.');
+  expect(await top()).toBe(before);
+  // with no connection too, once the page has said that there is none
+  await page.goBack();
+  v.remove(FERRY);
+  await page.reload();
+  await begin(page);
+  await context.setOffline(true);
+  await expect(page.locator('#web-net.on')).toBeVisible({ timeout: 15_000 });
+  const offline = await top();
+  await page.keyboard.type('F');
+  await expect(line(page)).toHaveText('Making this note in inbox…');
+  expect(await top()).toBe(offline);
+});
+
 test('with no connection it opens as well, and its words are kept, offered on the list, and made when there is one', async () => {
   const { context, page } = await served();
   await row(page, 'lore').tap();

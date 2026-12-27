@@ -61,6 +61,36 @@ const WAYS = {
   },
 };
 
+// First-Letter-Moves-Nothing: the words stay where they are as the first of them are typed and saved.
+for (const [place, open] of Object.entries(IN_BOTH)) {
+  test(`the first letter typed moves no text, in a wide window or a narrow one, by a long name or a short one, ${place}`, async () => {
+    await open(async ({ page }) => {
+      const names = ['Night Ferry', 'Who holds the lamp? Nobody has said since the tide took the old quay and the keeper with it'];
+      const top = () => page.evaluate(() => {
+        const at = (selector) => document.querySelector(selector).getBoundingClientRect();
+        return [at('.hoard-note-editor .cm-line').top, at('.hoard-note-state').height].map(Math.round);
+      });
+      for (const width of [1280, 1000]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const [i, name] of names.entries()) {
+          await page.evaluate((name) => window.hoard.wiki.pane.start({ title: name }), `${name} ${width}`);
+          await expect(line(page)).toContainText('Nothing is saved until you type');
+          const before = await top();
+          await page.keyboard.type('F');
+          await expect(line(page)).toContainText('Making this note');
+          expect(await top(), `${width} ${i} being made`).toEqual(before);
+          await expect(line(page)).toContainText('only started: 1 of 40 words.');
+          expect(await top(), `${width} ${i} only started`).toEqual(before);
+        }
+      }
+      // the room is that note's own
+      await page.evaluate((id) => window.hoard.wiki.pane.open(id), 'inbox/Rope.html');
+      await expect(line(page)).toContainText('only started: 5 of 40 words.');
+      expect((await top())[1]).toBeLessThan(30);
+    });
+  });
+}
+
 for (const [place, open] of Object.entries(IN_BOTH)) {
   test(`a link with no note opens an empty one to type in, whose file is there once something is, ${place}`, async () => {
     await open(async ({ page, library }) => {
