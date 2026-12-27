@@ -584,6 +584,35 @@ test('the log holds no words, and only the end of what whisper-cli said on stder
   assert.equal((await listing()).filter((n) => n.endsWith('.txt')).length, 2);
 });
 
+test('the log names no dropped file and no path, whatever goes wrong', async () => {
+  const ffmpegSays: RunProgram = async (command, args, options) => {
+    if (command === FFMPEG && (await readFile(inputOf(args), 'utf8')) === 'unreadable') {
+      return runProgram({ program: process.execPath, lead: ['-e', 'console.error(process.argv.slice(1).join(" "), "x".repeat(400)); process.exit(1)', '--'] }, args, options);
+    }
+    return fakeRun(command, args, options);
+  };
+  const steps: [string, Parameters<typeof failing> | null][] = [
+    ['nothing', null],
+    ['reading a dropped file', ['open', (file, flag) => file.endsWith('one.wav') && flag === 'r', 'EIO']],
+    ['listing the folder', ['readdir', (dir) => dir === dirs.drop, 'EIO']],
+    ['writing a text', ['open', (file, flag) => file.endsWith('.txt') && flag === 'wx', 'EACCES']],
+    ['reading a record', ['readFile', (file) => file.endsWith('record.json'), 'EACCES']],
+  ];
+  for (const [what, args] of steps) {
+    await put('Kessendry one.wav', 'len=10');
+    await put('Kessendry two.wav', 'unreadable');
+    await put('Kessendry three.Oriel Vantablum', '');
+    if (args) failing(...args);
+    await runOnce({ run: ffmpegSays });
+    stopFailing();
+    const all = log.lines.join('');
+    assert.ok(log.lines.length > 3, what);
+    assert.doesNotMatch(all, /Kessendry|Vantablum/i, what);
+    assert.equal(all.includes(JSON.stringify(dirs.root).slice(1, -1)), false, `no path after trouble ${what}`);
+    await fresh();
+  }
+});
+
 test('nothing outside a work folder is deleted', async () => {
   const tree = async (dir: string): Promise<string[]> => {
     const all = await readdir(dir, { recursive: true, withFileTypes: true });

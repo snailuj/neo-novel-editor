@@ -160,6 +160,16 @@ test('an ffmpeg that was ended from outside or could not write is a failure, nev
   }
 });
 
+test('what a recording says of itself, such as its title, stays out of the error and out of the decoded sound', async () => {
+  const said = '[info]   Metadata:\n[info]     title           : Kessendry at home\n[aac @ 0x1] [error] Reserved bit set.\n';
+  for (const code of [1, 255, null]) {
+    await assert.rejects(decode(tool, 'a', at('never.wav'), 1, ffmpeg(null, '', ended(code, said)).run), (e: Error) => /Reserved bit/.test(e.message) && !/Kessendry/.test(e.message));
+  }
+  const { run, calls } = ffmpeg(1);
+  await decode(tool, 'a', at('plain.wav'), 1, run);
+  assert.match(calls[0].args.join(' '), /-map_metadata -1/);
+});
+
 test('only a finished WAV is read', async () => {
   const bytes = (n: number, stated?: number) => Buffer.concat([wavHeader(n, stated), Buffer.alloc(n)]);
   const extra = Buffer.from('LIST\x03\0\0\0abc\0', 'latin1');

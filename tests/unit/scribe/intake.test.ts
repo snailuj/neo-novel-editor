@@ -97,22 +97,22 @@ test('a file that is there but cannot be found when it is opened is not taken, r
 
 test('one read that passes five minutes is warned of once, and a quicker one is not', async () => {
   await put('memo.wav');
-  let finish: (() => void) | null = null;
+  const waiting: (() => void)[] = [];
   const slow = createIntake(dirs.drop, SUFFIXES, store, log.log, stop.signal, async (file) => {
-    await new Promise<void>((resolve) => { finish = resolve; });
+    await new Promise<void>((resolve) => { waiting.push(resolve); });
     return hashFile(file);
   });
   await slow.look(0);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const taking = slow.look(30_000);
-    while (!finish) await new Promise((resolve) => setImmediate(resolve));
+    while (waiting.length === 0) await new Promise((resolve) => setImmediate(resolve));
     mock.timers.tick(299_999);
     assert.deepEqual(log.events(), []);
     mock.timers.tick(1);
     assert.deepEqual(log.events(), ['file.slow-read']);
     mock.timers.tick(900_000);
-    (finish as () => void)();
+    waiting[0]();
     assert.deepEqual(names(await taking), ['memo.wav']);
   } finally {
     mock.timers.reset();
@@ -133,6 +133,20 @@ test('a look ends when it is told to stop, and that is not logged as trouble wit
   await stuck.look(0);
   await stuck.look(30_000);
   assert.deepEqual([taken, log.lines], [['a.wav'], []]);
+});
+
+test('a file is named in the log by a hash of its name, and by its own id once it has one', async () => {
+  await put('memo.wav');
+  failing.add('memo.wav');
+  await settled();
+  const keep = mock.method(store, 'keep', async () => { throw Object.assign(new Error(dirs.drop), { code: 'EIO', syscall: 'read' }); });
+  failing.clear();
+  await intake.look(60_000);
+  keep.mock.restore();
+  assert.deepEqual(log.lines.map((line) => JSON.parse(line)).map(({ msg, file, id, error }) => ({ msg, file, id, error })), [
+    { msg: 'file.not-taken', file: sha('memo.wav').slice(0, 8), id: undefined, error: 'EIO (open)' },
+    { msg: 'file.not-taken', file: undefined, id: sha('memo.wav').slice(0, 12), error: 'EIO (read)' },
+  ]);
 });
 
 test('each of the suffixes is taken, in any case', async () => {

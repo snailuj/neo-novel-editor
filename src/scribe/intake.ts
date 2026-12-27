@@ -1,10 +1,12 @@
 // The drop folder: which files are recordings, and which of them have stopped changing
 // and can be taken into the store. It only ever reads there.
+import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
-import { hashFile, type Store } from './store.ts';
+import { logText } from './failure.ts';
+import { hashFile, shortId, type Store } from './store.ts';
 
 /** A file must show the same size and time at two looks this far apart. */
 const SETTLED_MS = 30_000;
@@ -27,7 +29,8 @@ interface Seen { size: number; mtimeMs: number; since: number; sha256: string | 
 /** What other programs leave in a folder while they work. */
 const temporary = (name: string) => /^(~\$|\.tmp)|\.(tmp|part|crdownload)$|^desktop\.ini$/i.test(name);
 
-const errorText = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+/** Stands in the log for a name, which can say a good deal about a recording. */
+const disguised = (name: string) => createHash('sha256').update(name).digest('hex').slice(0, 8);
 
 /** Null when there is no such file. Only this call may say so: a sync program's file can be listed and still not be found when it is opened. */
 async function factsOf(file: string): Promise<Stats | null> {
@@ -51,13 +54,20 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
     if (suffixes.includes(suffix)) return true;
     if (!warned.has(suffix)) {
       warned.add(suffix);
-      log('warn', 'file.unknown-type', { suffix });
+      // what follows the last dot is not always a file type
+      log('warn', 'file.unknown-type', { suffix: /^[a-z0-9]{0,5}$/.test(suffix) ? suffix : disguised(suffix) });
     }
     return false;
   }
 
+  /** How the log refers to a dropped file. */
+  function known(name: string): { id: string } | { file: string } {
+    const sha256 = seen.get(name)?.sha256;
+    return sha256 ? { id: shortId(sha256) } : { file: disguised(name) };
+  }
+
   async function timed<T>(name: string, reading: Promise<T>): Promise<T> {
-    const timer = setTimeout(() => { log('warn', 'file.slow-read', { file: name, minutes: SLOW_MS / 60_000 }); }, SLOW_MS);
+    const timer = setTimeout(() => { log('warn', 'file.slow-read', { ...known(name), minutes: SLOW_MS / 60_000 }); }, SLOW_MS);
     try {
       return await reading;
     } finally {
@@ -83,10 +93,11 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
       return { name, sha256: last.sha256 };
     } catch (e) {
       if (signal.aborted) return 'waiting';
+      const called = known(name);
       const last = seen.get(name);
       if (last) last.sha256 = null;
       // A file a sync program has not fetched yet fails like this. It is not the recording's fault.
-      log('warn', 'file.not-taken', { file: name, error: errorText(e) });
+      log('warn', 'file.not-taken', { ...called, error: logText(e) });
       return 'waiting';
     }
   }
@@ -96,7 +107,7 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
       const entries = await readdir(drop, { withFileTypes: true });
       return entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
     } catch (e) {
-      log('error', 'drop.unreadable', { error: errorText(e) });
+      log('error', 'drop.unreadable', { error: logText(e) });
       return null;
     }
   }

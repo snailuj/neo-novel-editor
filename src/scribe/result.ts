@@ -140,5 +140,5 @@ export async function writeBeside(dir: string, stem: string, content: string, so
       return;
     }
   }
-  throw new Error(`no free name for ${stem}.txt after 1000 tries`);
+  throw new Error('no free name for the file after 1000 tries');
 }

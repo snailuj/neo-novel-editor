@@ -45,6 +45,12 @@ test('a failure carries the code and only the last 500 characters of stderr', as
   assert.match(e.message, /code 3/);
 });
 
+test('what a program says about a file it was given is kept without the folders', async () => {
+  const file = path.join(dir, 'private', 'original.wav');
+  const e = await fails(runProgram(node, ['process.stderr.write("cannot read " + process.argv[1]); process.exitCode = 1', file], long), 'failed');
+  assert.equal(e.tail, 'cannot read original.wav');
+});
+
 test('a program that is not there is a fault of the setup, not of the run', async () => {
   await fails(runProgram({ program: path.join(dir, 'no-such-program'), lead: [] }, [], long), 'missing');
 });

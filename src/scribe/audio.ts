@@ -3,7 +3,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { renameRetrying } from '../../server/durable.ts';
 import type { Command } from './config.ts';
-import { ProgramError, timeLimit, type Outcome, type RunProgram } from './exec.ts';
+import { ProgramError, TAIL, timeLimit, type Outcome, type RunProgram } from './exec.ts';
 import { Failure } from './failure.ts';
 import { discard } from './store.ts';
 
@@ -66,7 +66,8 @@ const decodeLimit = (bytes: number) => Math.max(10 * 60_000, bytes / 50);
 /** ffmpeg's own exit code for being told to stop, after which its file looks finished. */
 const TOLD_TO_STOP = 255;
 
-const wentWrong = (said: string) => /^(\[[^\]]* @ [^\]]*\] )*(\[(error|fatal|panic)\]|\[warning\].*corrupt)/m.test(said);
+/** The lines that report a fault. The others may hold what the recording says of itself, such as its title. */
+const faultsIn = (said: string) => said.split(/\r?\n/).filter((line) => /^(\[[^\]]* @ [^\]]*\] )*(\[(error|fatal|panic)\]|\[warning\].*corrupt)/.test(line)).join('\n');
 
 /** The length the file claims, unless ffmpeg only guessed it. */
 function statedLength(said: string): number | null {
@@ -79,8 +80,10 @@ async function ranOut(run: Promise<Outcome>): Promise<{ said: string; error: Pro
   try {
     return { said: (await run).stderr, error: null };
   } catch (e) {
-    if (e instanceof ProgramError && e.fault === 'failed' && e.code !== null && e.code !== TOLD_TO_STOP) return { said: e.said, error: e };
-    throw e;
+    if (!(e instanceof ProgramError) || e.fault !== 'failed') throw e;
+    const error = new ProgramError('failed', e.program, `exited with code ${e.code}`, e.code, faultsIn(e.said).slice(-TAIL));
+    if (e.code === null || e.code === TOLD_TO_STOP) throw error;
+    return { said: e.said, error };
   }
 }
 
@@ -99,7 +102,7 @@ export async function decode(ffmpeg: Command, original: string, out: string, siz
   try {
     const { said, error } = await ranOut(run(ffmpeg, [
       '-hide_banner', '-nostdin', '-nostats', '-loglevel', 'level+info', '-y', '-i', original,
-      '-vn', '-sn', '-dn', '-ac', '1', '-ar', String(RATE), '-c:a', 'pcm_s16le', '-rf64', 'auto', '-f', 'wav', part,
+      '-vn', '-sn', '-dn', '-map_metadata', '-1', '-ac', '1', '-ar', String(RATE), '-c:a', 'pcm_s16le', '-rf64', 'auto', '-f', 'wav', part,
     ], { timeoutMs: decodeLimit(size) }));
     const wav = await soundIn(part, said, error);
     const handle = await open(part, 'r+');
@@ -109,7 +112,7 @@ export async function decode(ffmpeg: Command, original: string, out: string, siz
       await handle.close();
     }
     await renameRetrying(part, out);
-    return { length: Math.ceil(wav.bytes / BYTES_PER_MS), damage: error || wentWrong(said) ? { stated: statedLength(said) } : null };
+    return { length: Math.ceil(wav.bytes / BYTES_PER_MS), damage: error || faultsIn(said) ? { stated: statedLength(said) } : null };
   } finally {
     await discard(part);
   }

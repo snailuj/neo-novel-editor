@@ -47,6 +47,11 @@ export class ProgramError extends Error {
 
 interface Ending { startError: Error | null; killed: 'timeout' | 'stopped' | null; code: number | null; signal: string | null; stderr: string }
 
+/** What it said, with only the name of each file it was given: the folders are nobody's business in the log. */
+function withoutFolders(text: string, args: readonly string[]): string {
+  return args.filter((arg) => path.isAbsolute(arg)).reduce((said, arg) => said.replaceAll(arg, path.basename(arg)), text);
+}
+
 function errorFor(name: string, end: Ending): ProgramError | null {
   if (end.startError) return new ProgramError('missing', name, `could not be started (${(end.startError as NodeJS.ErrnoException).code})`);
   if (end.killed === 'stopped') return new ProgramError('stopped', name, 'was stopped');
@@ -89,7 +94,7 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
     clearTimeout(timer);
     const settle = () => {
       signal?.removeEventListener('abort', onStop);
-      const error = errorFor(name, { startError, killed, code, signal: ended, stderr: said.stderr });
+      const error = errorFor(name, { startError, killed, code, signal: ended, stderr: withoutFolders(said.stderr, args) });
       if (error) reject(error);
       else resolve(said);
     };
@@ -98,6 +103,6 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
       return;
     }
     // the wait throws when it is cut short, which is what it is there for
-    void delay(GRACE, undefined, { signal }).then(settle, settle);
+    delay(GRACE, undefined, { signal }).then(settle, settle);
   });
 });

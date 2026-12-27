@@ -3,6 +3,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '../../server/log.ts';
 import { parseConfig } from './config.ts';
+import { logText } from './failure.ts';
 import { audioReader } from './reader.ts';
 import { watch } from './run.ts';
 
@@ -40,7 +41,7 @@ function endWithout(ms: number): void {
 main().finally(() => endWithout(3000)).then(
   (code) => { process.exitCode = code; },
   (e: unknown) => {
-    log('error', 'failed', { message: e instanceof Error ? e.message : String(e) });
+    log('error', 'failed', { message: logText(e) });
     process.exitCode = 1;
   },
 );

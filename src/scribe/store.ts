@@ -81,7 +81,7 @@ export async function hashFile(file: string, signal?: AbortSignal): Promise<stri
 /** The only way scribe deletes: what it is given must sit directly in a folder named `work`. */
 export async function discard(file: string): Promise<void> {
   const resolved = path.resolve(file);
-  if (path.basename(path.dirname(resolved)) !== 'work') throw new Error(`refusing to delete ${resolved}, which is not in a work folder`);
+  if (path.basename(path.dirname(resolved)) !== 'work') throw new Error('refusing to delete a file that is not in a work folder');
   // a scanner on Windows can hold a file that was just written
   await whileLocked(() => rm(resolved, { force: true }));
 }
@@ -126,7 +126,7 @@ export class Store {
     this.root = root;
     this.#log = log;
     this.#now = now;
-    this.#sync = makeSyncDir(log);
+    this.#sync = makeSyncDir((level, msg, data) => log(level, msg, { code: data?.code }));
   }
 
   dir(sha256: string): string { return path.join(this.root, 'items', sha256); }
