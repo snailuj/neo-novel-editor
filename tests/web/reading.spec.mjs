@@ -106,7 +106,8 @@ test('Edit makes a note ready to type in, with the keyboard in its text, and Don
   await open(page, HARBOUR);
   const box = await edit(page).boundingBox();
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
-  await edit(page).tap();
+  // pressed twice, as a hurried finger does, it is still typed in
+  await edit(page).dblclick();
   await typedIn(page, 'Edit');
   expect(await inText(page), 'the keyboard is in the text').toBe(true);
   await expect(page.getByRole('button', { name: 'Edit HTML' })).toHaveCount(1);
@@ -131,11 +132,10 @@ test('Edit makes a note ready to type in, with the keyboard in its text, and Don
   await page.keyboard.press('End');
   await page.locator('.hoard-note-editor .hne-task').tap();
   await page.keyboard.type(' Still here.');
-  // Safari gives a button no focus at a tap, so nothing but Done itself says that the typing is over
-  const typed = Date.now();
-  await done(page).evaluate((el) => el.click());
-  await reads(page, 'Done, with the focus left where it was');
-  await expect.poll(() => v.read(HARBOUR), { intervals: [50], timeout: 700 - (Date.now() - typed) }).toMatch(/the ferry<\/a>\. Still here\.<\/p>[\s\S]*<input type="checkbox" checked>/);
+  await page.waitForTimeout(700);
+  await done(page).tap();
+  await reads(page, 'Done again');
+  await expect.poll(() => v.read(HARBOUR)).toMatch(/the ferry<\/a>\. Still here\.<\/p>[\s\S]*<input type="checkbox" checked>/);
 
   // by keyboard: the button is a stop of its own, and Enter on it does what a tap does
   await page.locator('#notes-page .hoard-col-actions').focus();

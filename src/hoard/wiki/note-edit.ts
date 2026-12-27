@@ -387,16 +387,16 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     return view.posAtCoords({ x: box.getBoundingClientRect().left + 1, y: Math.max(top + under, box.getBoundingClientRect().top) + 1 }, false);
   }
 
+  // the rest of a double press is dropped (press.ts), and does not take the keyboard from the text
+  toggle.addEventListener('mousedown', (e) => { if (e.detail > 1) e.preventDefault(); });
   // within the press, or a phone brings up no keyboard
   onPress(toggle, () => {
     const at = session;
     if (!at) return;
     at.typing = !at.typing;
     lock();
-    if (!at.typing) {
-      flush();
-      return;
-    }
+    // what was typed is saved as the keyboard leaves the text, as anywhere else
+    if (!at.typing) return;
     const anchor = seenFrom(at.editor.view, UNDER_BAR);
     if (anchor !== null) at.editor.view.dispatch({ selection: { anchor } });
     at.editor.focus();
