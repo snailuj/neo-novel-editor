@@ -31,19 +31,19 @@ It runs until you press Ctrl+C. A piece it was part way through is done again at
 | `--threads` | How many processor threads whisper-cli uses. |
 | `--vad-model` | A speech detection model for whisper-cli, which skips stretches without speech. |
 | `--every` | Seconds between looks at the folder. Default 60. |
-| `--once` | Stop when nothing is left to do. It ends with 1 if a recording failed, or if after five looks all that is left is what it cannot get at, such as a folder it cannot read. |
+| `--once` | Stop when nothing is left to do. It ends with 1 if a recording failed, or if after five looks all that is left is what it cannot get at, such as a folder it cannot read. It does not stop while a file is still changing or cannot be read yet. |
 
 ## Where the text appears
 
 The text of `memo.m4a` is `memo.m4a.txt`, in the same folder. If a file of that name is there already, scribe leaves it and writes `memo.m4a (2).txt`, or the next free number. A name too long to take the ending is cut short, with a few letters and digits added that tell it apart.
 
-If the text cannot be written there, for example while the drive is away, scribe tries again at every look and does not count it as a failure. The text is safe in the store meanwhile.
+If the text cannot be written there, for example while the drive is away, scribe tries again at every look and does not count it as a failure. The text is safe in the store meanwhile. If the folder turns out to be on another drive than when scribe started, scribe writes nothing into it and its log says `text.not-written`. Start scribe again if that is the drive you want.
 
 A recording is taken once it has stopped changing for 30 seconds, so expect a minute or two before work starts. A long recording is done in pieces of about ten minutes. While it is being done, the store needs about 115 MB for each hour of it, besides the copy.
 
 Scribe reads m4a, mp3, wav, ogg, opus, aac, flac, amr, 3gp, mp4, mov and webm files that sit directly in the folder. It leaves your recordings as they are.
 
-The text ends with the recording's name, length and date. The date is the day the file was last changed. If only part of the recording could be read, a line says that it is damaged and how much was read. Two lists may follow: stretches where nothing was heard, and places where a word or a phrase of up to 40 words came four or more times in a row, which is often Whisper repeating itself in error. A short run, of fewer than 8 words and under 10 s, is left off that list. Nobody has checked the text, so check anything that matters against the recording.
+The text ends with the recording's name, length and date. The date is the day the file was last changed. If only part of the recording could be read, a line says that it is damaged and how much was read. Damage to the pictures of a video is not mentioned. Two lists may follow: stretches where nothing was heard, and places where a word or a phrase of up to 40 words came four or more times in a row, which is often Whisper repeating itself in error. A short run, of fewer than 8 words and under 10 s, is left off that list. Nobody has checked the text, so check anything that matters against the recording.
 
 Scribe knows a recording by its contents. The same recording dropped twice, or renamed, is transcribed once. If you delete a text file, scribe does not write it again. A copy of each text stays in the store, under `items`.
 
