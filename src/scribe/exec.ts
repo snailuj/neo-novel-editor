@@ -2,14 +2,15 @@
 // always exited by the time the promise settles.
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Command } from './config.ts';
 
 /** How much of a failed program's stderr is kept for the log. */
 export const TAIL = 500;
 /** ffmpeg reports every silence on stderr, so a long recording says a lot. */
 const KEPT = 8 * 1024 * 1024;
-/** What Windows gives a process that Ctrl+C ended. */
-const CTRL_C_EXIT = 0xC000013A;
+/** Ctrl+C reaches the child too, which may end before this program hears of it. This is how long a failure waits for that. */
+const GRACE = 250;
 
 /** The time a program may spend on so much audio: ten times its length, and never under ten minutes. */
 export const timeLimit = (audioMs: number) => Math.max(10 * 60_000, 10 * audioMs);
@@ -23,7 +24,7 @@ export interface RunOptions {
 export interface Outcome { stdout: string; stderr: string }
 export type RunProgram = (command: Command, args: readonly string[], options: RunOptions) => Promise<Outcome>;
 
-/** `missing`: it could not be started. `stopped`: shutdown, which is nobody's fault. */
+/** `missing`: it could not be started. `stopped`: scribe itself is shutting down, which is nobody's fault. */
 export type ProgramFault = 'missing' | 'failed' | 'timeout' | 'stopped';
 
 export class ProgramError extends Error {
@@ -48,7 +49,7 @@ interface Ending { startError: Error | null; killed: 'timeout' | 'stopped' | nul
 
 function errorFor(name: string, end: Ending): ProgramError | null {
   if (end.startError) return new ProgramError('missing', name, `could not be started (${(end.startError as NodeJS.ErrnoException).code})`);
-  if (end.killed === 'stopped' || end.signal === 'SIGINT' || end.signal === 'SIGTERM' || end.code === CTRL_C_EXIT) return new ProgramError('stopped', name, 'was stopped');
+  if (end.killed === 'stopped') return new ProgramError('stopped', name, 'was stopped');
   if (end.killed === 'timeout') return new ProgramError('timeout', name, 'took longer than its time limit');
   if (end.code === 0) return null;
   return new ProgramError('failed', name, end.signal ? `was ended by ${end.signal}` : `exited with code ${end.code}`, end.code, end.stderr.slice(-TAIL), end.stderr);
@@ -86,9 +87,17 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
   child.on('error', (e) => { if (child.pid === undefined) startError = e; });
   child.on('close', (code, ended) => {
     clearTimeout(timer);
-    signal?.removeEventListener('abort', onStop);
-    const error = errorFor(name, { startError, killed, code, signal: ended, stderr: said.stderr });
-    if (error) reject(error);
-    else resolve(said);
+    const settle = () => {
+      signal?.removeEventListener('abort', onStop);
+      const error = errorFor(name, { startError, killed, code, signal: ended, stderr: said.stderr });
+      if (error) reject(error);
+      else resolve(said);
+    };
+    if (!signal || signal.aborted || killed || startError || code === 0) {
+      settle();
+      return;
+    }
+    // the wait throws when it is cut short, which is what it is there for
+    void delay(GRACE, undefined, { signal }).then(settle, settle);
   });
 });

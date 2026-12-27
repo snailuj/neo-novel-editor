@@ -78,10 +78,28 @@ test('nothing is started once shutdown has begun', async () => {
   assert.equal(existsSync(pidFile), false);
 });
 
-// Ctrl+C reaches every process of the console, so a child can stop before this program's own handler has run.
-test('a child stopped by Ctrl+C is a stop, not a failure', async () => {
-  const script = process.platform === 'win32' ? 'process.exit(0xC000013A)' : 'process.kill(process.pid, "SIGINT"); setInterval(() => {}, 1000)';
-  await fails(runProgram(node, [script], long), 'stopped');
+const endings = process.platform === 'win32'
+  ? { 'Ctrl+C': 'process.exit(0xC000013A)', 'an exit code': 'process.exit(255)' }
+  : { 'Ctrl+C': 'process.kill(process.pid, "SIGINT"); setInterval(() => {}, 1000)', 'SIGTERM': 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000)', 'an exit code': 'process.exit(255)' };
+
+test('a child that someone else ended is a failure, however it ended', async () => {
+  for (const script of Object.values(endings)) {
+    await fails(runProgram(node, [script], long), 'failed');
+    await fails(runProgram(node, [script], { ...long, signal: new AbortController().signal }), 'failed');
+  }
+});
+
+// Ctrl+C reaches every process of the console, so a child can end before this program's own handler has run.
+test('a child that ends just before this program is told to stop was stopped with it', async () => {
+  for (const [what, script] of Object.entries(endings)) {
+    const marker = path.join(dir, `ending ${what}`);
+    const stop = new AbortController();
+    const run = fails(runProgram(node, [`require("fs").writeFileSync(${JSON.stringify(marker)}, ""); ${script}`], { ...long, signal: stop.signal }), 'stopped');
+    while (!existsSync(marker)) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    stop.abort();
+    await run;
+  }
 });
 
 // Node throws at once, rather than reporting later, for a .cmd file on Windows or a zero byte in an argument.

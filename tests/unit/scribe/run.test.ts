@@ -422,6 +422,16 @@ test('a folder that goes away between the look and the search for a note does no
   assert.equal(count('item.retry'), 0);
 });
 
+test('a program that someone else keeps ending is a failure like any other', async () => {
+  await put('memo.wav', 'len=10');
+  assert.equal(await runOnce({ run: async (command, args, options) => {
+    if (command !== FAKE_WHISPER) return fakeRun(command, args, options);
+    return runProgram({ program: process.execPath, lead: ['-e', 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000)', '--'] }, args, options);
+  } }), 1);
+  assert.equal((await record('len=10')).tries, 3);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.failed.txt']);
+});
+
 test('two failures and then a success leave no note', async () => {
   await put('memo.wav', 'len=10');
   await script(dirs.model, [{ exit: 1 }, { exit: 1 }, {}]);
