@@ -1,7 +1,7 @@
 // Whether a book holds what was picked from its page: every character that is not white
 // space, in order. It reads the raw page again in its own way and shares no reading with
 // page.ts or draft.ts, so a mistake there cannot hide itself here. Pure.
-import { attr, decode, markup, type Markup } from '../../librarian/html-note.ts';
+import { attr, decode, ENTITIES, markup, type Markup } from '../../librarian/html-note.ts';
 import { WIKILINK } from '../../librarian/links.ts';
 import type { BookDraft } from '../../store/types.ts';
 import type { Page } from './page.ts';
@@ -51,6 +51,12 @@ const ARROWS = /^(?:[\s^\u2191\u21a9\u2934\u23ce]|\ufe0e|\ufe0f)*$/;
 
 const strip = (text: string) => text.replace(/[ \t\n\r\f]+/g, '');
 
+// An entity `decode` does not know stays as written in a chapter's HTML, where a browser
+// still reads it. Its & is marked on both sides, so one escaped a second time on the way
+// differs. A title or a flag's words are plain text and hold it as written, unmarked.
+const read = (html: string) => decode(html.replace(/&(?=([a-z][a-z0-9]*);)/gi, (amp, name: string) => (Object.hasOwn(ENTITIES, name.toLowerCase()) ? amp : '\uE009')));
+const unmarked = (text: string) => text.replaceAll('\uE009', '&');
+
 function unlinked(text: string): string {
   return text.replace(/[ \t\n\r\f]+/g, ' ').replace(WIKILINK, (...found) => {
     const { embed, target, anchor, display } = found.at(-1) as Record<string, string | undefined>;
@@ -92,7 +98,7 @@ function addText(reading: Reading, raw: string): void {
   const lines = pre ? raw.split('\n') : [raw];
   lines.forEach((line, i) => {
     if (i) endLine(reading);
-    let words = decode(line);
+    let words = read(line);
     // brackets in code are not a link
     if (pre || reading.code) words = words.replaceAll('[', '\uE004').replaceAll(']', '\uE005');
     reading.line += reading.back !== null && words ? `\uE006${reading.back}\uE002${words}\uE007` : words;
@@ -258,13 +264,13 @@ function addLine(out: Expected, item: Item, notes: Notes, plain: number): number
     return '\uE000';
   });
   const chars = strip(item.marker + words(text));
-  out.main += chars;
+  out.main += flag ? unmarked(chars) : chars;
   return flag ? plain : plain + chars.length;
 }
 
 function expectedOf(row: Row, notes: Notes): Expected {
   const title = row.head ? strip(words(row.head.text)) : '';
-  const out: Expected = { row, kind: row.part ? 'part' : row.head ? 'chapter' : 'unnumbered', title: row.part ? '' : title, main: row.part ? title : '', breaks: [], notes: [] };
+  const out: Expected = { row, kind: row.part ? 'part' : row.head ? 'chapter' : 'unnumbered', title: row.part ? '' : unmarked(title), main: row.part ? title : '', breaks: [], notes: [] };
   if (row.part) return out;
   let plain = 0;
   const breaks = new Set<number>();
@@ -310,8 +316,8 @@ function held(html: string, stickies: ReadonlyMap<string, string>): Held {
         out.sids.push(sid);
         out.main += strip(stickies.get(sid) ?? '\uFFFD');
       }
-      const chars = note !== undefined ? '\uE000' : strip(decode(text ?? stray ?? ''));
-      if (note !== undefined) out.notes.push(strip(decode(note)));
+      const chars = note !== undefined ? '\uE000' : strip(read(text ?? stray ?? ''));
+      if (note !== undefined) out.notes.push(strip(read(note)));
       out.main += chars;
       plain += chars.length;
     }

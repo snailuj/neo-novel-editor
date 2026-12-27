@@ -27,7 +27,9 @@ const rich = readPage(note([
   '<blockquote data-callout="note"><p class="callout-title">Check</p><p>Which <code>[[tide]]</code>?</p></blockquote>',
   '<p>***</p>',
   '<blockquote><p>Quoted [[Vane]].</p></blockquote><pre>one line\n# </pre><p>Last words.</p>',
+  '<hr>',
   '<h3>High water</h3>',
+  '<p>* * *</p>',
   '<p>It rose<sup><a href="#n2">2</a></sup> fast.</p>',
   '<h2>Notes</h2>',
   '<p id="n1"><sup>1</sup> Except the harbour clerk. <a href="#x">↩</a></p>',
@@ -42,6 +44,9 @@ test('a faithful book passes, at every level and with any rows left out', () => 
     const rest = ids.slice(1);
     assert.equal(missingWords(rich, level, rest, make(rich, level, rest)), null, `level ${level} without the first`);
   }
+  // an entity the reader does not know, wherever words can go: a part, a chapter, a flag, a note
+  const accented = readPage(note('<h2>Caf&eacute; one</h2>\n<h3>Caf&eacute; two</h3>\n<h4>Caf&eacute; three</h4>\n<p>Caf&eacute;<sup><a href="#n">1</a></sup></p>\n<p id="n">Caf&eacute;</p>'), 'x');
+  assert.equal(missingWords(accented, 3, rowsAt(accented, 3).map((r) => r.id), make(accented, 3)), null);
 });
 
 const picked = rowsAt(rich, 3).map((r) => r.id);
@@ -86,6 +91,8 @@ const breaks: [string, (draft: BookDraft) => void][] = [
   ['another bullet', edit('\u2022 rope', '\u25e6 rope')],
   ['a box unticked', edit('\u2611', '\u2610')],
   ['words outside a paragraph', edit('<p>Last words.</p>', 'Last words.')],
+  ['words added between paragraphs', edit('<p>Last words.</p>', '<p>Last words.</p>stray')],
+  ['an entity escaped a second time', edit('&eacute;', '&amp;eacute;')],
   ["a chapter's title changed", (d) => { (d.meta.chapterTitles[holding(d, 'The tide')] = 'Low tide'); }],
   ["a part's title changed", edit('<p>Book one</p>', '<p>Book on</p>')],
   ['a part marked as a chapter', (d) => { delete d.meta.chapterKinds[holding(d, '<p>Book one</p>')]; }],
