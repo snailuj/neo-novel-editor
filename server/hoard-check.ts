@@ -96,7 +96,9 @@ export function openHoardCheck({ top, state, uv, log, timeoutMs = 60_000 }: Hoar
         // Python ends with 1 for an error of its own too, and then prints no finding.
         if (code === 0) return [];
         if (code === 1 && findings.length) return findings;
-        throw new Error(`it ended with ${code === null ? 'a signal' : `code ${code}`}: ${stderr.trim().split('\n').slice(-3).join(' | ')}`);
+        // its own words can name any file of the clone, and this reaches a device
+        log('error', 'hoard.check.ended', { code, stdout, stderr });
+        throw new Error(`it ended with ${code === null ? 'a signal' : `code ${code}`}, and the server's log has its words`);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { listFolders } from '../../../server/folders.ts';
 import { openOps } from '../../../server/ops.ts';
 import { asDevice, treeWriter } from '../../../server/writer.ts';
 import { asLibrarian } from '../../../src/hoard/review/edit.ts';
@@ -19,11 +20,12 @@ const PAGE = 'wiki/Harbour.html';
 const BEFORE = '<p data-block="b1">The quay is old.</p>';
 const AFTER = '<p data-block="b1">The quay is new.</p>';
 
-async function vault(t: Parameters<typeof tempHoard>[0], { tools = true, checkTimeoutMs = 20_000 } = {}) {
-  const h = tempHoard(t);
+async function vault(t: Parameters<typeof tempHoard>[0], { tools = true, checkTimeoutMs = 20_000, list = undefined as readonly string[] | undefined } = {}) {
+  const h = tempHoard(t, list ? '' : undefined);
+  const root = list ? '' : 'library/';
   const put = (rel: string, text: string) => { const f = path.join(h.repo, ...rel.split('/')); mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
-  put(`library/${PAGE}`, BEFORE);
-  put(`library/.neo/pages/${PAGE}.json`, JSON.stringify({
+  put(`${root}${PAGE}`, BEFORE);
+  put(`${root}.neo/pages/${PAGE}.json`, JSON.stringify({
     version: 1, source: { path: '/vault/Harbour.md', name: 'Harbour', sha256: 'a'.repeat(64) },
     frontmatter: { type: 'lore', provenance: { author: 'librarian' } }, imported: '2026-10-15T10:00:00Z',
   }));
@@ -33,12 +35,12 @@ async function vault(t: Parameters<typeof tempHoard>[0], { tools = true, checkTi
   git(h.repo, 'add', '-A');
   git(h.repo, 'commit', '-q', '-m', 'seed');
   const fake = fakeUv(t);
-  const lib = await openWithHistory(t, h, { uv: fake.uv, checkTimeoutMs });
+  const lib = await openWithHistory(t, h, { uv: fake.uv, checkTimeoutMs, ...(list ? { folders: listFolders(list) } : {}) });
   const ops = await openOps(lib, { log: () => {}, state: h.state });
   t.after(() => ops.close());
   const edit = async (before = BEFORE, after = AFTER) => (await ops.run('pages.edit', { page: PAGE, before, after, as: 'librarian' }, 'tablet') as { result: { ok: boolean; reason?: string; findings?: { path: string; message: string }[] } }).result;
   const head = () => git(h.repo, 'rev-parse', 'HEAD').trim();
-  return { h, put, fake, lib, ops, edit, head, page: () => readFileSync(path.join(h.repo, 'library', PAGE), 'utf8') };
+  return { h, put, fake, lib, ops, edit, head, root, page: () => readFileSync(path.join(h.repo, root, PAGE), 'utf8') };
 }
 
 test('a librarian commit holds just what the check was shown, whatever else is staged or typed meanwhile', async (t) => {
@@ -111,19 +113,21 @@ const EDITS = {
   'the next checkpoint': ({ ops }: Awaited<ReturnType<typeof vault>>) => ops.run('git.checkpoint', { reason: 'book-close' }, 'tablet'),
   'the idle commit, which nobody asks for': async ({ lib }: Awaited<ReturnType<typeof vault>>) => { await lib.time.advance(61_000); await lib.history.drained(); },
 };
-for (const [how, commit] of Object.entries(EDITS)) {
-  test(`a page changed by hand while its refused commit is checked is in the history without the edit, by ${how}`, async (t) => {
-    const v = await vault(t);
-    const { h, fake, lib, edit, page } = v;
-    const file = path.join(h.repo, 'library', PAGE);
-    fake.steer({ ...REFUSED_AT_ITS_COMMIT, append: { file, text: BY_HAND, at: 2 } });
+const PLACES = { 'one library folder': undefined, 'a list': ['wiki'] };
+for (const [how, commit, where, list] of Object.entries(EDITS).flatMap((e) => Object.entries(PLACES).map((p) => [...e, ...p] as const))) {
+  test(`a page of ${where} changed by hand while its refused commit is checked is in the history without the edit, by ${how}`, async (t) => {
+    const v = await vault(t, { list });
+    const { h, put, fake, lib, edit, page, root } = v;
+    const file = path.join(h.repo, root, PAGE);
+    put('lore/Tide.html', '<p>Changed by hand, outside the library.</p>');
+    fake.steer({ exit: 1, findings: [`${root}${PAGE}: GC2 human span changed`], from: 2, append: { file, text: BY_HAND, at: 2 } });
     await assert.rejects(edit(), /could not put/);
     assert.equal(page(), `${AFTER}${BY_HAND}`, 'the baseline: the words typed by hand are on the page, beside the refused edit');
     await commit(v);
     assert.equal(page(), `${BEFORE}${BY_HAND}`, 'the line the edit replaced is back');
-    assert.equal(git(h.repo, 'show', `HEAD:library/${PAGE}`), page());
-    assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', `library/${PAGE}`).trim(), 'Test', 'as the writer\'s');
-    assert.equal(git(h.repo, 'status', '--porcelain').trim(), '');
+    assert.equal(git(h.repo, 'show', `HEAD:${root}${PAGE}`), page());
+    assert.equal(git(h.repo, 'log', '-1', '--format=%an', '--', `${root}${PAGE}`).trim(), 'Test', 'as the writer\'s');
+    assert.equal(git(h.repo, 'status', '--porcelain'), ' M lore/Tide.html\n', 'what is outside the library waits for its owner');
     assert.deepEqual([lib.history.gate.held(), readdirSync(path.join(h.state, 'librarian-claims'))], [[], []]);
     assert.equal(readdirSync(path.join(h.state, 'librarian-claims-refused')).length, 1, 'the refused edit is kept');
     fake.steer({});
