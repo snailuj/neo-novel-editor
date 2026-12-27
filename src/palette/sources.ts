@@ -13,7 +13,7 @@ export interface Spot {
   chosen: boolean;
   /** The caret, or what is chosen, is in a chapter, though the keyboard may be on a button. */
   inChapter: boolean;
-  /** The caret is in words that can be bold, by the browser's own account of them: a chapter's, a title's, a card's. A note's have commands of their own. */
+  /** The caret is in words that can be bold, by the browser's own account of them: a chapter's, a title's, a card's. Those of a note's editor can't, for it takes plain text and has commands of its own. */
   styled: boolean;
 }
 export type Source = (spot: Spot) => Command[];

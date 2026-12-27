@@ -122,7 +122,7 @@ function spotNow(): Spot {
     typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
     chosen: field ? element.selectionStart !== element.selectionEnd : !getSelection()!.isCollapsed,
     inChapter: placeOf(getSelection()!.anchorNode) === 'words',
-    styled: !!element?.isContentEditable && placeOf(element) !== 'note' && document.queryCommandEnabled('bold'),
+    styled: !!element?.isContentEditable && document.queryCommandEnabled('bold'),
   };
 }
 
