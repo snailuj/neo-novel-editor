@@ -438,6 +438,13 @@ test('words typed a moment ago are in the book, and words that did not save stop
   }, { changed: true });
 });
 
+test("the title starts as the browser reads the page's own", async () => {
+  await onRoad(async ({ page }) => {
+    await openWindow(page);
+    await expect(dialog(page).getByLabel('Book title')).toHaveValue('Notes on <The Café>');
+  }, { road: ROAD_HTML.replace('<title>The Salt Road</title>', '<title>Notes on <The Caf&eacute;></title>') });
+});
+
 test('a page changed while the window was up is read again: the list is new, what was chosen is kept, and nothing is made until it is asked for again', async () => {
   await onRoad(async ({ page, library }) => {
     await openWindow(page, { level: '3' });
@@ -486,7 +493,20 @@ test('a book that is made but not put on a shelf is made once, and the window of
     await openWindow(page);
     await breakChannel(app, 'library:write', 'no room on the disk');
     await makeButton(page).click();
-    await expect(alert(page)).toHaveText('The book was made, but it isn’t on a shelf. File > Reshelve puts it there.');
+    await expect(alert(page)).toHaveText('The book was made, but it isn’t on a shelf. File > Reshelve a Book… puts it there. '
+      + 'If your File menu doesn’t have it, turn on “Pen names and bound shelves” in Options first.');
+    // as NEO itself names them: the menu's item comes and goes with that option
+    const said = await alert(page).textContent();
+    const inFile = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find((menu) => menu.label.replace('&', '') === 'File').submenu.items.map((item) => item.label));
+    const option = (on) => page.evaluate((now) => {
+      library.features = { ...library.features, penNames: now };
+      reportFeatures();
+      return FEATURES.find((feature) => feature.key === 'penNames').label;
+    }, on);
+    expect(said).toContain(`“${await option(true)}”`);
+    await expect.poll(inFile).toContain('Reshelve a Book…');
+    await option(false);
+    await expect.poll(inFile).not.toContain('Reshelve a Book…');
     await expect(dialog(page).getByRole('button')).toHaveText(['Close', 'Open the book']);
     await breakChannel(app, 'library:write', null);
     expect(shelves(library)[0].bookIds).toEqual([]);

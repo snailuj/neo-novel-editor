@@ -1,7 +1,7 @@
 // The window that turns a page into a book. The page is copied and never changes: the window reads
 // it from its file, shows what each heading would become, and has NEO make the book in one step
 // (addBook, plugin API 8). What the ticks mean is in picks.ts, what is said of them in says.ts, the
-// reading, the book's files and the check that no word is lost in page.ts, draft.ts and check.ts.
+// book's files in draft.ts, and what keeps a page or a book back in safely.ts.
 //
 // ---- State machine (ui-state-design) ------------------------------------------------------
 // One window at a time. Closed -> Opening (the page's own save, then the page read) -> Choosing, or
@@ -20,13 +20,12 @@ import { sayingWhenSlow } from '../slow.ts';
 import type { PageAction, ShownPage } from '../wiki/pane.ts';
 import type { Listed } from '../wiki/tree.ts';
 import { log, type MadeBook } from './made.ts';
-import { missingWords } from './check.ts';
 import { button, el, newId, openDialog, type Dialog } from './dialog.ts';
 import { draftBook } from './draft.ts';
 import { hubOf } from './hub.ts';
-import { PageError, readPage, type Page } from './page.ts';
+import { PageError, type Page } from './page.ts';
 import { carried, outlineOf, startingTicks, toggled, viewOf, type Outline, type ShownRow, type View } from './picks.ts';
-import { misread } from './reference.ts';
+import { readSafely, saveSafely, type PageFile, type Saved } from './safely.ts';
 import { changesIn, refusalOf, rowTitle, totalOf } from './says.ts';
 
 /** How long the window waits to say that the page has a book already; an answer later than this is added. */
@@ -69,20 +68,19 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
   // the window is up, or on its way
   let up = false;
 
-  const read = async (id: string): Promise<Page> => {
-    const file = await neo.invoke('pages.read', { id }) as { title: string; html: string };
+  const fileOf = (id: string) => neo.invoke('pages.read', { id }) as Promise<PageFile>;
+  // checked against the browser's own reading, so what the list shows is what is on the page
+  const readRight = async (id: string): Promise<Page> => {
+    const file = await fileOf(id);
+    let read: ReturnType<typeof readSafely>;
     try {
-      return readPage(file.html, file.title);
+      read = readSafely(file, (html) => new DOMParser().parseFromString(html, 'text/html'));
     } catch (err) {
       if (err instanceof PageError && err.code === 'not_a_note') throw new Stopped(t('Only an ordinary note can become a book, and this page is not one.'));
       throw err;
     }
-  };
-  // checked against the browser's own reading, so what the list shows is what is on the page
-  const readRight = async (id: string): Promise<Page> => {
-    const page = await read(id);
-    const wrong = misread(page, new DOMParser().parseFromString(page.html, 'text/html').body);
-    if (!wrong) return page;
+    if ('page' in read) return read.page;
+    const wrong = read.misread;
     log(`${id} is not read as a browser reads it, from word ${wrong.at}`);
     throw new Stopped(t('NEO can’t read all of this page safely, so it won’t make a book from it.'), wrong.shown || wrong.read);
   };
@@ -304,28 +302,30 @@ export function startBookWindow(neo: NeoApiV8, o: Options) {
 
     // resolves with what stopped it, or '' once the window has done what it is for
     const makeIt = async (): Promise<string> => {
-      const now = await read(id);
-      if (now.html !== page.html) {
-        takeAgain(await readRight(id));
-        return t('This page changed while you were choosing. Look at the list again.');
-      }
       const pages = await neo.invoke('pages.list').catch((err: unknown) => { log(`the pages did not list, so the book has no project page: ${why(err)}`); return []; }) as Listed[];
       const hub = hubOf(page.html, pages);
-      const draft = draftBook(page, outline.level, view.picked, { madeFrom: id, title: title.value.trim(), ...(hub !== undefined && { hub }) });
-      const lost = missingWords(page, outline.level, view.picked, draft);
-      if (lost) {
-        log(`${id}: words would be missing from ${lost.chapterId ?? 'the book'} (${lost.row ?? 'no row'}), ${lost.at} letters in, so no book was made`);
-        return t('NEO stopped, because some words would not have reached the book. Nothing was made.');
-      }
-      let made: Awaited<ReturnType<typeof neo.addBook>>;
+      const chosen = { page, level: outline.level, picked: view.picked };
+      const draft = draftBook(page, chosen.level, chosen.picked, { madeFrom: id, title: title.value.trim(), ...(hub !== undefined && { hub }) });
+      const { html } = await fileOf(id);
+      let saved: Saved<Awaited<ReturnType<typeof neo.addBook>>>;
       try {
-        made = await neo.addBook(draft);
+        saved = await saveSafely(chosen, draft, html, (whole) => neo.addBook(whole));
       } catch (err) {
         log(`${id}: the book did not save: ${why(err)}`);
         return t('The book could not be saved, so nothing was made. Your choices are still here to try again.');
       }
+      if ('changed' in saved) {
+        takeAgain(await readRight(id));
+        return t('This page changed while you were choosing. Look at the list again.');
+      }
+      if ('lost' in saved) {
+        const { lost } = saved;
+        log(`${id}: words would be missing from ${lost.chapterId ?? 'the book'} (${lost.row ?? 'no row'}), ${lost.at} letters in, so no book was made`);
+        return t('NEO stopped, because some words would not have reached the book. Nothing was made.');
+      }
+      const { made } = saved;
       o.made().catch((err: unknown) => { log(why(err)); });
-      if (!made.shelved) tellMade(dialog, made.id, [t('The book was made, but it isn’t on a shelf. File > Reshelve puts it there.')]);
+      if (!made.shelved) tellMade(dialog, made.id, [t('The book was made, but it isn’t on a shelf. File > Reshelve a Book… puts it there. If your File menu doesn’t have it, turn on “Pen names and bound shelves” in Options first.')]);
       else if (!await openBook(dialog, made.id)) tellMade(dialog, made.id, [t('The book was made and is on your shelf, but NEO couldn’t open it.')]);
       return '';
     };
