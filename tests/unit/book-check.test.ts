@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { missingWords } from '../../src/hoard/book/check.ts';
 import { draftBook } from '../../src/hoard/book/draft.ts';
-import { readPage, rowsAt, type Page } from '../../src/hoard/book/page.ts';
+import { countWords, readPage, rowsAt, type Page } from '../../src/hoard/book/page.ts';
+import { textOf } from '../../src/librarian/html-note.ts';
 import type { BookDraft } from '../../src/store/types.ts';
 
 const note = (body: string) => `<!doctype html>\n<meta charset="utf-8">\n<title>Tin Harbour</title>\n<body>\n${body}\n</body>\n`;
@@ -234,6 +235,11 @@ function balanced(html: string): boolean {
   return !open.length;
 }
 
+/** The words NEO counts in the chapters' own bytes: no title, flag, marker or scene break. */
+const printed = (draft: BookDraft) => draft.meta.chapterOrder.filter((id) => draft.meta.chapterKinds[id] !== 'part')
+  .flatMap((id) => draft.chapters[id]!.split('</p>'))
+  .reduce((n, p) => n + countWords(textOf(p.replace(/<span class="fn"[^>]*>\u200B<\/span>|\u2691/g, ''))), 0);
+
 test('any page, at any level and with any rows picked, passes its own check and is a run of well-formed paragraphs', () => {
   const seen = { flags: 0, footnotes: 0, breaks: 0, parts: 0, pages: 0, markers: 0 };
   for (let seed = 1; seed <= 1500; seed++) {
@@ -245,6 +251,10 @@ test('any page, at any level and with any rows picked, passes its own check and 
       const draft = make(read, level, picks);
       const where = `seed ${seed}, level ${level}`;
       assert.equal(missingWords(read, level, picks, draft), null, `${where}\n${read.html}`);
+      const picked = new Set(picks);
+      const rowWords = rowsAt(read, level, picked).filter((row) => picked.has(row.id)).reduce((n, row) => n + row.words, 0);
+      assert.equal(rowWords, draft.meta.wordCount, where);
+      assert.equal(printed(draft), draft.meta.wordCount, `${where}\n${read.html}`);
       for (const html of Object.values(draft.chapters)) {
         assert.match(html, /^(?:<p(?: class="scene-break")?>(?:(?!<\/?p\b).)*<\/p>)+$/s, where);
         assert.ok(balanced(html), `${where}: ${html}`);

@@ -82,13 +82,13 @@ test('headings above the level are parts, headings at it chapters, and words bef
   ].join('\n'), 3);
   assert.deepEqual(brief(list), [
     'chapter - 2',
-    'part Book one 13',
+    'part Book one 0',
     'chapter - 1',
-    'part Low water 10',
+    'part Low water 0',
     'chapter - 3',
     'chapter Dawn 4',
-    'chapter Noon 3',
-    'part High water 2',
+    'chapter Noon 1',
+    'part High water 0',
     'chapter Dusk 2',
     'part Old drafts 0',
   ]);
@@ -105,17 +105,35 @@ test('a chapter with a title and no words starts unticked, and words-free stretc
   assert.deepEqual(brief(rows('<h2></h2><p>a</p><h3> </h3><p>b</p>', 2)), ['chapter - 2'], 'a heading with no words is no heading');
 });
 
+test("a row's words are those that print in its chapter: no title, flag, footnote or marker", () => {
+  const page = read([
+    '<h2>One two</h2><h3>a flag here</h3><blockquote data-callout="n"><p>and here</p></blockquote>',
+    '<h2>Three</h2><p>b c<sup><a href="#n">1</a></sup> d</p><h3>more</h3><ul><li>e</li></ul>',
+    '<h2>Notes</h2><p id="n">1. f g h</p>',
+  ].join(''));
+  const all = rowsAt(page, 2);
+  assert.deepEqual(all.map((r) => [r.title, r.words, r.startsTicked, r.changes.flags]), [['One two', 0, false, 2], ['Three', 4, true, 1], ['Notes', 0, false, 0]]);
+  // a note no picked chapter refers to is words where it stands
+  assert.deepEqual(rowsAt(page, 2, new Set([all[2]!.id])).map((r) => r.words), [0, 4, 4]);
+});
+
+test('a part starts ticked when a row under it does, at any depth, and a refused row never does', () => {
+  const list = rows('<h1>T</h1><h1>A</h1><h2>B</h2><h3>c</h3><p>x</p><h2>D</h2><h3>e</h3><h1>F</h1><h3>g</h3><p>x <img src="y"></p><h1>H <img src="z"></h1><h3>i</h3><p>x</p>', 3);
+  assert.deepEqual(list.filter((r) => r.startsTicked).map((r) => r.title), ['A', 'B', 'c', 'i']);
+  assert.deepEqual(list.map((r) => r.title), ['A', 'B', 'c', 'D', 'e', 'F', 'g', 'H', 'i']);
+});
+
 test('a paragraph that is only a scene break is no words: it makes no chapter and does not keep a heading as a heading', () => {
   for (const mark of ['<p>***</p>', '<p> * * * </p>', '<pre>---</pre>', '<p>#</p>']) {
-    assert.deepEqual(brief(rows(`<h2>Part</h2>${mark}<h3>One</h3><p>a</p>`, 3)), ['part Part 1', 'chapter One 1'], mark);
+    assert.deepEqual(brief(rows(`<h2>Part</h2>${mark}<h3>One</h3><p>a</p>`, 3)), ['part Part 0', 'chapter One 1'], mark);
     assert.equal(read(`<h1>Tin</h1>${mark}<h1>Old</h1><p>a</p>`).ownHeading, 'Tin', mark);
   }
 });
 
 test('with no level to split on, the whole page is one chapter with no title', () => {
   assert.deepEqual(brief(rows('<p>one two</p><p>three</p>', null)), ['chapter - 3']);
-  assert.deepEqual(brief(rows('<h3>a scene</h3><p>one</p>', null)), ['chapter - 3']);
-  assert.deepEqual(brief(rows('<h2>a scene</h2><p>one</p><h2>more</h2>', null)), ['chapter - 4']);
+  assert.deepEqual(brief(rows('<h3>a scene</h3><p>one</p>', null)), ['chapter - 1']);
+  assert.deepEqual(brief(rows('<h2>a scene</h2><p>one</p><h2>more</h2>', null)), ['chapter - 1']);
 });
 
 test('the same page and level give the same row ids', () => {

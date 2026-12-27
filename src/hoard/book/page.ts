@@ -32,6 +32,7 @@ export interface Row {
   id: string;
   kind: 'part' | 'chapter';
   title: string | null;
+  /** Those that print in its body. A part has none; nor does a flag, or a note another chapter takes in. */
   words: number;
   refused: Refusal | null;
   startsTicked: boolean;
@@ -153,6 +154,27 @@ export function referring(units: readonly Unit[], notes: ReadonlySet<string>): L
   return units.filter((u): u is Line => u.t === 'line' && !inNote(u, notes));
 }
 
+export interface Notes {
+  /** Every block a number leads to. */
+  all: ReadonlySet<string>;
+  /** Those a picked chapter refers to: each leaves its place for the marker. */
+  taken: ReadonlySet<string>;
+}
+
+export function notesFor(all: ReadonlySet<string>, picked: readonly Section[]): Notes {
+  const refs = picked.filter((s) => s.kind === 'chapter').flatMap((s) => referring(s.units, all)).flatMap(refsOf);
+  return { all, taken: new Set(refs.filter((id) => all.has(id))) };
+}
+
+/** NEO's count of a chapter's body: a marker is no word. */
+export function bodyWords(units: readonly Unit[], notes: Notes): number {
+  return sum(units.filter((u): u is Line => u.t === 'line' && !inNote(u, notes.taken)), (line) => {
+    // a number within a note stays a number
+    const words = line.runs.filter((run) => run.ref === undefined || inNote(line, notes.all) || !notes.taken.has(run.ref));
+    return countWords(line.marker + plain(words));
+  });
+}
+
 // ---- sections -----------------------------------------------------------------------------
 
 /** The sections at a level: a heading above it starts a part, one at it a chapter; null splits on nothing. */
@@ -195,25 +217,33 @@ function refusal(page: Page, section: Section, notes: ReadonlySet<string>): Refu
   return own[0] ?? taken[0] ?? null;
 }
 
-function row(page: Page, sections: readonly Section[], section: Section, notes: ReadonlySet<string>): Row {
-  const under = new Set([section.id]);
-  for (const s of sections) if (s.under && under.has(s.under)) under.add(s.id);
-  const words = sum(sections.filter((s) => under.has(s.id)), (s) => sum(s.units, wordsIn));
-  const { units, heading } = section;
+function rowOf(section: Section, notes: Notes, refused: Refusal | null): Row {
+  const { units, heading, id, kind, under } = section;
+  const words = kind === 'part' ? 0 : bodyWords(units, notes);
   return {
-    id: section.id, kind: section.kind, title: heading && plain(heading.runs), words,
-    refused: refusal(page, section, notes), startsTicked: words > 0, under: section.under,
+    id, kind, title: heading && plain(heading.runs), words, refused, startsTicked: words > 0 && !refused, under,
     changes: {
       flags: units.filter((u) => u.t === 'heading' || u.t === 'callout').length,
       links: (heading?.links ?? 0) + sum(units, (u) => ('links' in u ? u.links : 0)),
       lists: units.filter((u) => u.t === 'list').length,
-      footnotes: referring(units, notes).flatMap(refsOf).filter((id) => notes.has(id)).length,
+      footnotes: referring(units, notes.all).flatMap(refsOf).filter((id) => notes.all.has(id)).length,
     },
   };
 }
 
-export function rowsAt(page: Page, level: number | null): Row[] {
+/**
+ * The rows at a level. A note leaves its place when a picked chapter refers to it, so the words
+ * are those of a book of the rows `picked`: every row a book can hold where absent.
+ */
+export function rowsAt(page: Page, level: number | null, picked?: ReadonlySet<string>): Row[] {
   const sections = sectionsAt(page, level);
-  const notes = noteIds(page);
-  return sections.map((section) => row(page, sections, section, notes));
+  const all = noteIds(page);
+  const refused = new Map(sections.map((s) => [s.id, refusal(page, s, all)]));
+  const notes = notesFor(all, sections.filter((s) => (picked ? picked.has(s.id) : !refused.get(s.id))));
+  const rows = sections.map((s) => rowOf(s, notes, refused.get(s.id)!));
+  // from the last, so a part in a part is settled before the one it is in
+  for (const part of rows.toReversed()) {
+    if (part.kind === 'part') part.startsTicked = !part.refused && rows.some((r) => r.under === part.id && r.startsTicked);
+  }
+  return rows;
 }

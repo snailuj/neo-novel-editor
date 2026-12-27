@@ -3,7 +3,7 @@
 // markers. Export keeps only <p>, so a chapter is a run of <p> and nothing else. Pure.
 import { escapeAttr, escapeHtml } from '../../librarian/html-note.ts';
 import type { BookDraft, Sticky } from '../../store/types.ts';
-import { countWords, inNote, noteIds, PageError, referring, rowsAt, runsOf, sectionsAt, type Page, type Section } from './page.ts';
+import { bodyWords, inNote, noteIds, notesFor, PageError, rowsAt, runsOf, sectionsAt, type Notes, type Page, type Section } from './page.ts';
 import { fold, plain, without, type Run, type Unit } from './source.ts';
 
 export interface DraftOptions {
@@ -91,29 +91,24 @@ function noteValue(page: Page, id: string): string {
 
 // ---- chapters -----------------------------------------------------------------------------
 
-interface Notes {
-  /** Every block a number leads to. */
-  all: ReadonlySet<string>;
-  /** Those a picked chapter refers to, with their words. */
-  taken: ReadonlyMap<string, string>;
-}
+/** `text`: the words of each note taken. */
+type WordedNotes = Notes & { text: ReadonlyMap<string, string> };
 
-interface Body { html: string; words: number; stickies: Sticky[] }
+interface Body { html: string; stickies: Sticky[] }
 
 const flagText = (unit: Unit) => (unit.t === 'heading' ? plain(unit.runs) : unit.t === 'callout' ? unit.lines.map(plain).join('\n') : null);
 
 /** A chapter's paragraphs and flags from its section's words. */
-function chapterBody(units: readonly Unit[], notes: Notes, chapterId: string, newId: (prefix: string) => string): Body {
+function chapterBody(units: readonly Unit[], notes: WordedNotes, chapterId: string, newId: (prefix: string) => string): Body {
   // null is a scene break
   const paras: (string | null)[] = [];
   const stickies: Sticky[] = [];
   let flags = '';
-  let count = 0;
   const addBreak = () => {
     if (paras.length && paras.at(-1) !== null) paras.push(null);
   };
   for (const unit of units) {
-    if (inNote(unit, new Set(notes.taken.keys()))) continue;
+    if (inNote(unit, notes.taken)) continue;
     const note = flagText(unit);
     if (note !== null) {
       const id = newId('s-');
@@ -121,10 +116,8 @@ function chapterBody(units: readonly Unit[], notes: Notes, chapterId: string, ne
       flags += `<span class="ph-mark" data-sid="${id}" contenteditable="false">\u2691</span>`;
     } else if (unit.t === 'break') addBreak();
     else if (unit.t === 'line') {
-      const taken = inNote(unit, notes.all) ? new Map<string, string>() : notes.taken;
-      paras.push(flags + escapeHtml(unit.marker) + inline(unit.runs, taken));
-      // a footnote's marker is no word
-      count += countWords(unit.marker + plain(unit.runs.filter((r) => r.ref === undefined || !taken.has(r.ref))));
+      // a number within a note stays a number
+      paras.push(flags + escapeHtml(unit.marker) + inline(unit.runs, inNote(unit, notes.all) ? undefined : notes.text));
       flags = '';
     }
   }
@@ -132,7 +125,7 @@ function chapterBody(units: readonly Unit[], notes: Notes, chapterId: string, ne
   if (flags && paras.length) paras[paras.length - 1] += flags;
   else if (flags) paras.push(flags);
   const html = paras.map((p) => (p === null ? BREAK : `<p>${p}</p>`)).join('');
-  return { html: html || '<p><br></p>', words: count, stickies };
+  return { html: html || '<p><br></p>', stickies };
 }
 
 /** A part's page is its title and nothing more. */
@@ -151,17 +144,11 @@ function chosen(page: Page, level: number | null, picked: ReadonlySet<string>): 
   return sectionsAt(page, level).filter((s) => picked.has(s.id));
 }
 
-function takenNotes(page: Page, sections: readonly Section[]): Notes {
-  const all = noteIds(page);
-  const referred = sections.filter((s) => s.kind === 'chapter').flatMap((s) => referring(s.units, all))
-    .flatMap((line) => line.runs.flatMap((r) => (r.ref !== undefined && all.has(r.ref) ? [r.ref] : [])));
-  return { all, taken: new Map(referred.map((id) => [id, noteValue(page, id)])) };
-}
-
 export function draftBook(page: Page, level: number | null, picked: Iterable<string>, options: DraftOptions): BookDraft {
   const newId = options.newId ?? defaultIds();
   const sections = chosen(page, level, new Set(picked));
-  const notes = takenNotes(page, sections);
+  const found = notesFor(noteIds(page), sections);
+  const notes = { ...found, text: new Map([...found.taken].map((id) => [id, noteValue(page, id)])) };
   const draft: BookDraft = {
     meta: {
       title: options.title ?? page.title, ...(page.wordGoal && { wordGoal: page.wordGoal }),
@@ -183,7 +170,7 @@ export function draftBook(page: Page, level: number | null, picked: Iterable<str
     else meta.chapterKinds[id] = 'unnumbered';
     const body = chapterBody(section.units, notes, id, newId);
     chapters[id] = body.html;
-    meta.wordCount += body.words;
+    meta.wordCount += bodyWords(section.units, notes);
     stickies.push(...body.stickies);
   }
   return draft;
