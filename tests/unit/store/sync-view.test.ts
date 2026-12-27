@@ -530,6 +530,7 @@ test('an upload whose start cannot be saved leaves what stays as it was', async 
   const move = fs.renameSync;
   t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => { if (String(args[1]).endsWith('state.json')) throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); return move(...args); });
   try { await assert.rejects(view.upload(id), /EBUSY/); } finally { t.mock.restoreAll(); }
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.root, '.neo-sync', 'stays.json'), 'utf8')), ['lore/Mine.html'], 'the second copy, for a state.json that is lost');
   await a.sync.tick();
   assert.deepEqual([view.snapshot().items[0]?.id, (await client.get('lore/Mine.html')).status], [id, 404]);
   assert.equal(await view.upload(id), true);

@@ -561,10 +561,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     stays = new Map([...names].map((name) => [keyOf(name), name]));
     counted = null;
     state.stays = stays.size ? [...stays.values()] : undefined;
+    try { writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform); } catch (err) { log('sync state', `the second copy of what stays was not saved: ${(err as Error).message}`); }
   }
   function setStays(names: Iterable<string>): void {
     holdStays(names);
-    try { writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform); } catch (err) { log('sync state', `the second copy of what stays was not saved: ${(err as Error).message}`); }
     saveNow();
     changed();
   }
