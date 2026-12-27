@@ -77,3 +77,7 @@ export function notDone(what: Ask, status: number, code: string): string {
   const busy = code === 'busy' || code === 'rebase_in_progress';
   return [`${no}: ${reason}`, ...(keeping ? [SAFE, ...(busy ? ['Press Keep again in a moment.'] : [])] : [])].join(' ');
 }
+
+/** The page shows the name, length and date itself, and counts the marks as they stand. */
+const SAID_ALREADY = /^(Recording|Photo|Length|Date): |^Marked \[\?\]: /;
+export const remarksShown = (remarks: readonly string[]) => remarks.filter((line) => !SAID_ALREADY.test(line)).map((line) => line.replace(/^- /, ''));

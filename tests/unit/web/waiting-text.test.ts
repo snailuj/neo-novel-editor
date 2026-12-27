@@ -2,7 +2,7 @@
 // marked for checking, and how a length, a date and a refusal are said.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayWords, lengthWords, marksCount, marksIn, notDone, suggestTitle } from '../../../src/web/waiting-text.ts';
+import { dayWords, lengthWords, marksCount, marksIn, notDone, remarksShown, suggestTitle } from '../../../src/web/waiting-text.ts';
 
 test('the suggested title is the first few words of the first sentence that has any', () => {
   const cases: [string, string][] = [
@@ -61,4 +61,12 @@ test('each refusal says what did not happen, why, and that the words are safe', 
   assert.equal(notDone('back', 0, ''), 'No answer from the server, so it may not be put back. Try again when it answers.');
   assert.equal(notDone('aside', 409, 'already_kept'), 'Not set aside: it is already a note.');
   assert.equal(notDone('back', 422, 'unreadable'), 'Not put back: the server cannot read its record of this one.');
+});
+
+test('of what scribe writes under a text, what the page does not already say is shown', () => {
+  assert.deepEqual(remarksShown([
+    'Recording: memo.m4a', 'Length: 4:10', 'Date: 2026-12-24', 'The recording is damaged. 4:10 of it could be read, so words may be missing.',
+    'Whisper wrote this; nobody has checked it.', 'Nothing was heard in these stretches:', '- 1:05 to 1:40',
+  ]), ['The recording is damaged. 4:10 of it could be read, so words may be missing.', 'Whisper wrote this; nobody has checked it.', 'Nothing was heard in these stretches:', '1:05 to 1:40']);
+  assert.deepEqual(remarksShown(['Photo: page.jpg', 'Date: 2026-12-24', 'Claude read this; nobody has checked it.', 'Marked [?]: 2. Marked [illegible]: 0.']), ['Claude read this; nobody has checked it.']);
 });
