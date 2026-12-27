@@ -83,6 +83,10 @@ test('a key that is free works at once, is in the list, the menu and the file, a
     await page.keyboard.down('Alt');
     await expect(page.locator(KEYS)).toHaveValue('Ctrl+Alt+…');
     await page.keyboard.up('Alt');
+    await expect(page.locator(KEYS)).toHaveValue('Ctrl+…');
+    // let go in another window
+    await page.evaluate(() => { window.dispatchEvent(new FocusEvent('blur')); });
+    await expect(page.locator(KEYS)).toHaveValue('');
     await page.keyboard.up('Control');
     await expect(page.locator(KEYS)).toHaveValue('');
     await page.keyboard.press('Control+Alt+l');
@@ -369,7 +373,20 @@ test('a key that could not be kept: the writer hears why, every key is as it was
     await expect(page.locator(KEYS)).toBeFocused();
     expect(await inMenu(vault, 'File/Email Draft to Myself')).toEqual(['CmdOrCtrl+E', true]);
     expect(await page.evaluate(() => library.ownKeys)).toBe(undefined);
+    // slow to fail, and the palette closed by then: the writer hears all the same, and the next palette is left alone
+    await page.evaluate(() => { window.writeLibrary = () => new Promise((_resolve, reject) => { window.failNow = () => reject(new Error('the disk is slow')); }); });
+    await page.keyboard.press('Alt+b');
+    await page.keyboard.press('Alt+c');
+    await page.locator(PALETTE).click({ position: { x: 5, y: 5 } });
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+    await openPalette(page);
+    await page.evaluate(() => { window.failNow(); });
+    await expect(page.locator('#hint')).toHaveText('The key was not kept: the disk is slow. Try again.');
+    expect(await page.evaluate(() => library.ownKeys)).toBe(undefined);
+    await expect(page.locator(FIELD)).toBeFocused();
     await page.evaluate((real) => { window.writeLibrary = real; }, real);
+    await find(page, 'Bold');
+    await page.keyboard.press('Control+Enter');
     await page.keyboard.press('Alt+b');
     await expect(page.locator('.palette-told')).toContainText('It runs with Alt+B now.');
     await page.evaluate(() => { window.writeLibrary = () => Promise.reject(new Error('the disk is full')); });

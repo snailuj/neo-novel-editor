@@ -30,7 +30,9 @@ const app = window as unknown as { neo?: { logError?(text: string): void }; toas
 export type Hint = [keys: string, does: string];
 /** What was done, and what puts it back. */
 export interface Told { id: string; text: string; before: Changes }
-export interface Recorder { id: string; el: HTMLElement; input: HTMLInputElement; key(e: KeyboardEvent): void; held(e: KeyboardEvent): void }
+export interface Recorder { id: string; el: HTMLElement; input: HTMLInputElement; key(e: KeyboardEvent): void; held(e: Held): void }
+/** What is held down as a key goes down or up; nothing, as the window is left. */
+type Held = Pick<Event, 'type'> & Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>>;
 interface Heard {
   /** Back to the list, with nothing done. */
   cancel(): void;
@@ -118,7 +120,7 @@ export function recorder(command: Keyed, all: readonly Keyed[], heard: Heard): R
   }
 
   /** Shows what is held while a key is waited for: "Ctrl+Alt+…". */
-  function held(e: KeyboardEvent) {
+  function held(e: Held) {
     if (e.type === 'keyup' && !input.value.endsWith('…')) return;
     const mods = [e.metaKey && 'Cmd', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
     input.value = mods.length ? withKeys([...mods, '…'].join('+'), MAC) : shown;

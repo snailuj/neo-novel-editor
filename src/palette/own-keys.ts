@@ -27,22 +27,26 @@ export const anyOwn = () => Object.keys(ownKeys()).length > 0;
 export const commandsAt = (spot: Spot): Keyed[] =>
   keyed(sources.flatMap((source) => source(spot)).map((command) => ({ ...command, key: command.key ?? firsts.get(command.id) ?? null })), ownKeys(), MAC);
 
+/** Who else hears that keys have changed: an open palette. */
+let heard = () => {};
+export const onKeys = (listener: () => void) => { heard = listener; };
 const NOWHERE: Spot = { element: null, typing: false, chosen: false };
 
 /** The menu hears which keys to show, and which to let go. */
-export function tellMenu() {
+export function tellKeys() {
   const all = anyOwn() ? commandsAt(NOWHERE) : [];
   const known = new Set(all.map(({ id }) => id));
   app.neo?.menuKeys?.(Object.fromEntries([
     ...chosen(ownKeys(), MAC).filter(([id]) => !known.has(id)), // one the menu hides just now
     ...all.filter((c) => c.own || c.key !== c.first).map((c) => [c.id, c.key]),
   ]));
+  heard();
 }
 
 export function addSource(source: Source, keysById: Record<string, string>) {
   sources.push(source);
   for (const [id, key] of Object.entries(keysById)) firsts.set(id, key);
-  if (anyOwn()) tellMenu();
+  if (anyOwn()) tellKeys();
 }
 
 /** A key for each command, null for none, and undefined for the one NEO gives. */
@@ -56,7 +60,7 @@ function put(changes: Changes): Changes {
   }
   library!.ownKeys = kept;
   if (!anyOwn()) delete library!.ownKeys;
-  tellMenu();
+  tellKeys();
   return before;
 }
 

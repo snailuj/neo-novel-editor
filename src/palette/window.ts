@@ -28,7 +28,7 @@ import { t, why } from '../hoard/say.ts';
 import { lately, listed, withKeys, type Command, type Row } from './commands.ts';
 import { answer, fixed, plain, pressed as namesOf, type Here as KeyPlace, type Keyed } from './keys.ts';
 import { make } from './make.ts';
-import { addSource, anyOwn, commandsAt, inShortcuts, setKeys, tellMenu } from './own-keys.ts';
+import { addSource, anyOwn, commandsAt, inShortcuts, onKeys, setKeys, tellKeys } from './own-keys.ts';
 import { recorder, type Hint, type Recorder, type Told } from './recorder.ts';
 import { MAC, placeWords, type Source, type Spot } from './sources.ts';
 
@@ -325,15 +325,16 @@ function openPalette(): Open {
     keepHeld();
   }
   /** The list again, on the same row, with the keys as they are now. */
-  function back(id: string, done = told, said = '') {
+  function back(id: string | undefined, done = told, said = '') {
+    if (!box.isConnected) return; // closed before the disk had answered
     const top = list.scrollTop;
+    if (recording) field.focus({ preventScroll: true });
     recording = null;
     told = done;
     commands = commandsAt(spot);
     draw();
     list.scrollTop = top;
-    choose(rows.findIndex(({ command }) => command.id === id));
-    if (open) field.focus({ preventScroll: true });
+    choose(Math.max(0, rows.findIndex(({ command }) => command.id === id)));
     if (said) { clearTimeout(saying); count.textContent = said; }
     keepHeld();
   }
@@ -351,6 +352,7 @@ function openPalette(): Open {
   function goAway() {
     clearTimeout(saying);
     dialogs.disconnect();
+    onKeys(() => {});
     open = null;
     keepHeld();
     untellPage();
@@ -466,6 +468,7 @@ function openPalette(): Open {
     close(); // with no keys of its own yet, it would stay
     throw err;
   }
+  onKeys(() => { if (!recording) back(rows[chosen]?.command.id); });
   dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
   return { close, key, recording: () => recording, edit, typed: draw, taken, pressed, box };
 }
@@ -576,7 +579,11 @@ window.addEventListener('keyup', (e) => {
   if (held.delete(codeOf(e))) stop(e);
 }, true);
 // let go in another window, a key is not heard of here
-window.addEventListener('blur', (e) => { if (e.target === window) down.clear(); });
+window.addEventListener('blur', (e) => {
+  if (e.target !== window) return;
+  down.clear();
+  open?.recording()?.held(e);
+});
 
 // ---- the focus ------------------------------------------------------------------------------
 for (const name of ['focus', 'blur', 'focusin', 'focusout']) {
@@ -629,5 +636,5 @@ export interface NeoPalette {
 declare global {
   interface Window { NeoPalette?: NeoPalette }
 }
-const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellMenu, inShortcuts };
+const palette: NeoPalette = { add: (source, keysById = {}) => { addSource(source, keysById); }, readKeys: tellKeys, inShortcuts };
 window.NeoPalette = Object.freeze(palette);
