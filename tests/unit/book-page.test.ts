@@ -115,6 +115,7 @@ test('a paragraph that is only a scene break is no words: it makes no chapter an
 test('with no level to split on, the whole page is one chapter with no title', () => {
   assert.deepEqual(brief(rows('<p>one two</p><p>three</p>', null)), ['chapter - 3']);
   assert.deepEqual(brief(rows('<h3>a scene</h3><p>one</p>', null)), ['chapter - 3']);
+  assert.deepEqual(brief(rows('<h2>a scene</h2><p>one</p><h2>more</h2>', null)), ['chapter - 4']);
 });
 
 test('the same page and level give the same row ids', () => {
@@ -163,7 +164,7 @@ test("a part is refused for what its own heading holds, not for what a chapter u
 
 test('each row says what the book will change: flags, links, lists and footnotes', () => {
   const list = rows([
-    '<h2>One</h2>',
+    '<h2>One [[Here]]</h2>',
     '<h3>scene</h3>',
     '<p><a href="a.html">here</a> and [[There]] and [[Far|away]] <a id="anchor"></a></p>',
     '<blockquote data-callout="note"><p>aside</p></blockquote>',
@@ -173,7 +174,7 @@ test('each row says what the book will change: flags, links, lists and footnotes
     '<p id="n1">1. a note</p>',
   ].join('\n'), 2);
   assert.deepEqual(list.map((r) => r.changes), [
-    { flags: 2, links: 3, lists: 2, footnotes: 1 },
+    { flags: 2, links: 4, lists: 2, footnotes: 1 },
     { flags: 0, links: 0, lists: 0, footnotes: 0 },
   ]);
 });
