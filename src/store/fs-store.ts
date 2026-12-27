@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { renameIntoPlace, syncDir } from './durable.ts';
 import { createICloud, type ICloud } from './icloud.ts';
 import { createJsonFiles, type JsonFiles } from './json.ts';
 import { libName } from './names.ts';
@@ -9,6 +10,7 @@ import {
   type BookMeta,
   type BackupOptions,
   type BackupWorker,
+  type BookDraft,
   type BookSummary,
   type CoverImage,
   type LibraryRecord,
@@ -35,6 +37,25 @@ export interface FsStoreOptions {
 // cannot answer at once).
 export interface FsStore extends LibraryStore {
   readonly root: string;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Every chapter the order names, and no other. Ids are told apart as a disk that ignores case tells them. */
+function wholeChapters(order: unknown, chapters: Record<string, unknown>): boolean {
+  if (!Array.isArray(order) || !order.length) return false;
+  if (!order.every((id) => typeof chapters[libName(id)] === 'string')) return false;
+  return new Set(order.map((id) => String(id).toLowerCase())).size === order.length && Object.keys(chapters).length === order.length;
+}
+
+// A draft comes from a window: all of it is checked before the disk is touched.
+function checkDraft(draft: BookDraft): void {
+  const { meta, chapters, stickies } = isRecord(draft) ? (draft as Record<string, unknown>) : {};
+  const whole = isRecord(meta) && isRecord(chapters) && Array.isArray(stickies)
+    && typeof meta.title === 'string' && !!meta.title.trim()
+    && wholeChapters(meta.chapterOrder, chapters)
+    && stickies.every((s) => isRecord(s) && Object.hasOwn(chapters, String(s.chapterId)));
+  if (!whole) throw new StoreError('unreadable', 'That book could not be made');
 }
 
 export function createFsStore(options: FsStoreOptions): FsStore {
@@ -389,6 +410,59 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         try { fs.rmSync(dest, { recursive: true, force: true }); } catch { /* left for the writer */ }
         throw err;
       }
+    },
+
+    // A book made whole elsewhere (from a page of notes). It is written out of sight and
+    // renamed into the library only when every file is on the disk, so no shelf, listing
+    // or sync ever meets half of it.
+    async makeBook(draft) {
+      checkDraft(draft);
+      ensureLibrary();
+      const making = path.join(root, '.making');
+      // (a stage a crash left behind; one save at a time runs here, so none is in use)
+      const clear = () => {
+        try { fs.rmSync(making, { recursive: true, force: true }); } catch (err) { log('make: stage not removed', err); }
+      };
+      clear();
+      const { meta, chapters, stickies } = draft;
+      const id = newBookId(meta.title);
+      const dest = bookDir(id);
+      const stage = path.join(making, id);
+      const now = new Date().toISOString();
+      const book: BookMeta = {
+        id,
+        title: meta.title,
+        subtitle: '',
+        series: '',
+        author: meta.author?.trim() ? meta.author : t('Anonymous'),
+        wordGoal: meta.wordGoal || 0,
+        created: now,
+        modified: now,
+        chapterOrder: meta.chapterOrder,
+        chapterTitles: meta.chapterTitles,
+        chapterKinds: meta.chapterKinds,
+        wordCount: meta.wordCount,
+        madeFrom: meta.madeFrom,
+        tabNames: { notes: 'Notes', outline: 'Outline' },
+      };
+      try {
+        fs.mkdirSync(path.join(stage, 'chapters'), { recursive: true });
+        for (const chId of book.chapterOrder) writeFileDurable(path.join(stage, 'chapters', `${chId}.html`), chapters[chId]!);
+        writeFileDurable(path.join(stage, 'notes.html'), '');
+        writeFileDurable(path.join(stage, 'outline.html'), '');
+        writeJSON(path.join(stage, 'darlings.json'), []);
+        writeJSON(path.join(stage, 'stickies.json'), stickies);
+        writeJSON(path.join(stage, 'book.json'), book);
+        renameIntoPlace(stage, dest, platform);
+        syncDir(root, platform);
+      } catch (err) {
+        log('make', err);
+        throw err;
+      } finally {
+        clear();
+      }
+      writeCatalog();
+      return book;
     },
 
     async readBookMeta(bookId) {
