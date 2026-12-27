@@ -12,7 +12,7 @@ import { startLink } from './links.ts';
 import { PHONE } from './phone.ts';
 import { startOnPhone } from './phone-links.ts';
 import { addMark, enclosing, linkAtCursor, MARKS, removeMark, wordAt, type MarkName } from './marks.ts';
-import { isCell, type Elem, type Model, type Run } from './model.ts';
+import { isCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { Patch } from './patch.ts';
 import { inSource, modelField, pending, setPending, trusted } from './state.ts';
 import { nextUnit, prevUnit, runAt, snap } from './units.ts';
@@ -59,6 +59,14 @@ function formatRange(view: EditorView, model: Model, from: number, to: number, n
   return send(view, patch);
 }
 
+/** A word, or as much of it as a link being typed shows, whose ends no format can cross. */
+function ownWord(view: EditorView, word: Range | null): Range | null {
+  const draft = word && readDraft(view.state)?.draft;
+  if (!draft) return word;
+  const [from, to] = [Math.max(word.from, (draft.bar ?? draft.from) + 1), Math.min(word.to, draft.to)];
+  return from < to ? { from, to } : null;
+}
+
 /** With nothing selected: leave the element, format the word, or wait for typing. */
 function formatCursor(view: EditorView, model: Model, pos: number, name: MarkName): boolean {
   const run = runAt(model, pos);
@@ -75,7 +83,7 @@ function formatCursor(view: EditorView, model: Model, pos: number, name: MarkNam
       return true;
     }
   }
-  const word = wordAt(model, run, pos);
+  const word = ownWord(view, wordAt(model, run, pos));
   if (word) return formatRange(view, model, word.from, word.to, name);
   const marks = waiting.includes(mark.tag) ? waiting.filter((t) => t !== mark.tag) : [...waiting, mark.tag];
   view.dispatch({ effects: setPending.of(marks) });

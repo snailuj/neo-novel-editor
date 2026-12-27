@@ -295,6 +295,18 @@ describe("a command that formats, while the caret is in the name of a draft", ()
   }
 
   for (const place of PLACES) {
+    it(`formats no letter outside the words where a word goes on past them, ${place[0]}`, () => {
+      const { editor } = writeAt("See ^guild^hall now.", place);
+      keys(editor, "[keeper|");
+      editor.run("bold");
+      expect(written(editor, place).replace("^", "")).toBe("See [Keeper|<strong>guild</strong>hall now.");
+      expect(stateOf(editor)).toBe(WORDS);
+      keys(editor, "<Enter>");
+      expect(written(editor, place).replace("^", "")).toBe('See <a href="Keeper.html"><strong>guild</strong></a>hall now.');
+    });
+  }
+
+  for (const place of PLACES) {
     it(`while the caret is in the words it formats those, and the draft goes on, ${place[0]}`, () => {
       for (const command of COMMANDS) {
         const { editor } = writeAt("See ^the guild^ now.", place);
