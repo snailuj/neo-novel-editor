@@ -1612,7 +1612,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let timer: NodeJS.Timeout | null = null;
   let nudgeTimer: NodeJS.Timeout | null = null;
 
-  async function guarded(fn: (r: Remote) => Promise<void>): Promise<void> {
+  /** `whole`: `fn` hears the server's changes. Only such a cycle clears the last error: a send alone says nothing of what the server holds. */
+  async function guarded(fn: (r: Remote) => Promise<void>, whole: boolean): Promise<void> {
     const r = remote;
     if (!r) return;
     open();
@@ -1624,8 +1625,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       await fn(r);
       if (online !== true) trace('sync', `connected to ${r.url}`);
       online = true;
-      lastSync = new Date().toISOString();
-      lastError = null;
+      if (whole) {
+        lastSync = new Date().toISOString();
+        lastError = null;
+      }
     } catch (err) {
       if (!(err instanceof SyncOffline)) { failedHere(err); throw err; }
       // being offline is a state, not an error: status() reports it, and sync.log says when
@@ -1668,7 +1671,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   async function tickNow(): Promise<void> {
     try { await sync.scan(); } catch (err) { if (remote) { failedHere(err); changed(); } throw err; }
-    await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); await readHistory(r); });
+    await guarded(async (r) => { await pushNow(r); await afterPushNow(r); await pullNow(r); await pushNow(r); await readHistory(r); }, true);
   }
   const pushRun = () => sync.push();
   const pullRun = () => sync.pull();
@@ -1689,8 +1692,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       return out;
     },
     scan: (scopes = ['']) => lock(() => { open(); scanNow(scopes); }),
-    push: () => guarded(pushNow),
-    pull: () => guarded(pullNow),
+    push: () => guarded(pushNow, false),
+    pull: () => guarded(pullNow, true),
     tick: () => run(tickNow),
     nudge() {
       if (!remote || nudgeTimer) return;

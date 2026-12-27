@@ -128,6 +128,12 @@ for (const [from, row] of Object.entries(TABLE_A)) {
   }
 }
 
+test('a send alone that goes after a failed cycle leaves the face Offline: only a whole cycle clears the error', () => {
+  // the engine: the push answered, so online is true, but the server's changes were not heard and lastError stands
+  const pushed = snap({ online: true, lastError: { kind: 'network', status: null, message: 'changes never left' } });
+  assert.equal(api.syncFaceOf(pushed, NOW), 'offline');
+});
+
 test('table A: a cycle that leaves an edit 10 seconds old gives Edits waiting, not In sync', () => {
   const left = { ...FACE_STATES.offline, online: true, lastError: null, pendingPaths: ['b/chapters/big.html'], oldestPendingAt: iso(NOW - 15 * SEC) };
   assert.equal(api.syncFaceOf(left, NOW), 'waiting');

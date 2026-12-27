@@ -39,6 +39,8 @@ function syncFaceOf(s, now) {
   if (s.online === false) return 'offline';
   if (s.resync && s.resync.running) return 'catchup';
   if (s.online !== true) return 'checking';
+  // the error stands until a whole cycle clears it: a send alone may have gone, but the server's changes were not heard
+  if (s.lastError) return 'offline';
   // a page the server has that could not come down here: not in sync, and it outranks Edits waiting as a resync does
   if ((s.retryPaths || []).length) return 'catchup';
   if (syncWaitedMs(s, now) >= SYNC_WAIT_MS) return 'waiting';

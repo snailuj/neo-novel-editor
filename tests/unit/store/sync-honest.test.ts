@@ -71,3 +71,19 @@ test('a file off the server\'s list is in notServedPaths at every scan', async (
   await a.sync.tick();
   assert.deepEqual(a.sync.status().notServedPaths, ['diary/Two.html']);
 });
+
+// Rule: a send that goes while the server's changes cannot be read leaves the error standing; only a whole cycle clears it.
+test('a push alone after a failed list of changes keeps lastError', async (t) => {
+  const { a } = await two(t);
+  a.faults.push({ kind: 'drop', call: 'changes', times: 99 });
+  await a.sync.tick();
+  assert.equal(a.sync.status().lastError?.kind, 'network');
+  await a.write('lore/T.html', 't2');
+  await a.sync.push();
+  const s = a.sync.status();
+  assert.deepEqual(s.pendingPaths, [], 'the save went');
+  assert.equal(s.lastError?.kind, 'network', 'nothing has been heard from the server\'s list yet');
+  a.faults.length = 0;
+  await a.sync.tick();
+  assert.equal(a.sync.status().lastError, null);
+});
