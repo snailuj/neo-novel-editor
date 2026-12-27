@@ -1994,3 +1994,27 @@ for (const restarts of [false, true]) {
     assert.deepEqual(aside.sort(), [p3('one', 'two', 'three L'), p3('one', 'two', 'three mine')]);
   });
 }
+
+// Rule: the queue says how many ops wait and since when, and tells listeners each time it grows or shrinks.
+test('queued() counts the waiting ops, and listeners hear each one join and leave', async (t) => {
+  const s = await opsServer(t);
+  const online = { on: false };
+  const { d, ops, call } = opsDevice(t, s.url, online);
+  const heard: number[] = [];
+  ops.onChange(() => { throw new Error('boom'); });
+  const off = ops.onChange(() => { heard.push(ops.queued().count); });
+  assert.deepEqual(ops.queued(), { count: 0, oldestAt: null });
+  await call('notes.add', { page: 'p', text: 'first' });
+  const first = ops.queued().oldestAt!;
+  await new Promise((r) => setTimeout(r, 5));
+  await call('notes.add', { page: 'q', text: 'second' });
+  assert.deepEqual(ops.queued(), { count: 2, oldestAt: first });
+  assert.equal(new Date(first).toISOString(), first);
+  assert.deepEqual(heard, [1, 2]);
+  online.on = true;
+  await d.sync.tick();
+  assert.deepEqual(heard, [1, 2, 1, 0]);
+  assert.deepEqual(ops.queued(), { count: 0, oldestAt: null });
+  assert.ok(d.logs.some((l) => l.includes('boom')));
+  off();
+});
