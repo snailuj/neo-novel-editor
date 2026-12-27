@@ -698,6 +698,9 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     flush,
     keepTyped,
     saved,
+    /** For the note's commands (note-commands.ts). */
+    editor: () => session?.editor ?? null,
+    setRaw,
     /** The note's text as the editor has it, saved or not; null while no note is open. */
     text: () => session?.editor.getDoc() ?? null,
     /** Whether words in the editor are not in the file, now that a save has been tried. */

@@ -45,7 +45,7 @@ const button = (document: Document, className: string, text: string): HTMLButton
 };
 
 /** The strip's buttons for rows and columns, and what one is called where its words are short. Remove table stands where the one it is there for would. The last two wait behind the "...", and in a narrow table those that take out too (theme.ts). */
-const ACTS: readonly [Act, string, string?][] = [
+export const ACTS: readonly [Act, string, string?][] = [
   ["row-below", "+ Row", "Add a row below"],
   ["column-after", "+ Column", "Add a column after"],
   ["remove-row", "Remove row"],

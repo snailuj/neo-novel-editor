@@ -1,0 +1,62 @@
+// A note's own commands, for NEO's command palette (src/palette): what the editor's keys do, a
+// table's rows and columns, the note's raw HTML and the writer's comments. Each is offered where the
+// caret was as the palette opened, and says why where it can't work.
+import { alter } from '../../note-editor/cell-moves.ts';
+import { placeField, type Place } from '../../note-editor/cell-state.ts';
+import { BARRED } from '../../note-editor/filled.ts';
+import type { CommandName, HtmlEditor } from '../../note-editor/index.ts';
+import { COMMANDS } from '../../note-editor/keymap.ts';
+import { offers } from '../../note-editor/shape.ts';
+import { ACTS, inTheWay } from '../../note-editor/table-widget.ts';
+import type { Command } from '../../palette/commands.ts';
+import type { Source } from '../../palette/sources.ts';
+import { t } from '../say.ts';
+
+/** One of the page's own buttons. */
+interface Act { offered(): boolean; run(): void }
+
+export interface NoteParts {
+  /** The editor of the note shown; null while none is, or while the page shown is one of NEO's own. */
+  editor(): HtmlEditor | null;
+  setRaw(on: boolean): void;
+  comment: Act;
+  suggest: Act;
+}
+
+const names = (): [CommandName, string][] => [
+  ['bold', t('Bold')], ['italic', t('Italic')], ['strike', t('Strikethrough')], ['code', t('Code')], ['link', t('Link, or take one off')],
+  ['paragraph', t('Plain paragraph')], ['heading1', t('Heading 1')], ['heading2', t('Heading 2')], ['heading3', t('Heading 3')],
+  ['bulletList', t('Bulleted list')], ['numberedList', t('Numbered list')], ['taskList', t('Task list')], ['quote', t('Quote')], ['rule', t('Line across the page')],
+];
+/** The commands a cell has: it holds one run of words, and the others make a block. */
+const IN_A_CELL = new Set<CommandName>(['bold', 'italic', 'strike', 'code', 'link']);
+
+/** The editor's name for a key ("Mod-Shift-x") as the palette has it. */
+const keyOf = (command: CommandName): string | null => {
+  const key = COMMANDS.find(([, name]) => name === command)?.[0];
+  return key ? key.replace('Mod', 'CmdOrCtrl').replaceAll('-', '+').replace(/[a-z]$/, (letter) => letter.toUpperCase()) : null;
+};
+
+export const noteCommands = (note: NoteParts): Source => ({ element }) => {
+  const editor = note.editor();
+  const raw = editor?.getMode() === 'source';
+  const typing = !!editor && !!element && editor.view.dom.contains(element);
+  const place: Place | null = (typing && !raw && editor.view.state.field(placeField, false)) || null;
+  const outside = !typing ? t('Put the caret in a note first.') : raw ? t('Show the note\'s live preview first.') : null;
+  const make = (id: string, words: string, key: string | null, blocked: string | null, run: () => unknown): Command => ({ id: `note/${id}`, words, key, place: 'note', blocked, run });
+  /** What the editor turned down. */
+  const did = (done: boolean) => { if (!done) throw new Error(t('there is nothing here for it to change')); };
+
+  return [
+    ...names().map(([name, words]) => make(name, words, keyOf(name),
+      outside ?? (place && !IN_A_CELL.has(name) ? t('This works in the text, not in a table.') : null), () => { did(editor!.run(name)); })),
+    // as the strip under a table does, only those with a use in this cell
+    ...ACTS.filter(([act]) => !place || offers(place.grid, place.cell, act)).map(([act, short, words = short]) => {
+      const bar = place && inTheWay(place, act);
+      return make(act, words, null, outside ?? (!place ? t('Put the caret in a table first.') : bar && BARRED[bar]), () => { did(alter(editor!.view, act)); });
+    }),
+    make('raw-html', raw ? t('Show live preview') : t('Show raw HTML'), 'CmdOrCtrl+Shift+H', editor ? null : t('Open a note first.'), () => { note.setRaw(!raw); }),
+    make('comment', t('Comment on selection'), null, note.comment.offered() ? null : t('Open a note first.'), () => { note.comment.run(); }),
+    make('suggest', t('Suggest change'), null, note.suggest.offered() ? null : t('Open one of the librarian\'s pages first.'), () => { note.suggest.run(); }),
+  ];
+};

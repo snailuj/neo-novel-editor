@@ -27,6 +27,7 @@ import { reviewFlow } from '../review/flow.ts';
 import { t, why as reason } from '../say.ts';
 import { sayingWhenSlow } from '../slow.ts';
 import { editPage, patchBlocks, type NowBlock, type Spot } from '../wiki/edit.ts';
+import { noteCommands } from '../wiki/note-commands.ts';
 import { startNoteEdit, type NoteSaved, type NoteView } from '../wiki/note-edit.ts';
 import { merge } from '../wiki/note-merge.ts';
 import type { NotesParts } from '../wiki/notes-parts.ts';
@@ -866,6 +867,12 @@ export function startPaneMarks(neo: NeoApiV7, pane: Pane, o: { vault: string; pa
     tell: (text) => { say(status, text); },
     warn: (text) => { say(alert, text); },
   });
+
+  window.NeoPalette?.add(noteCommands({
+    editor: notes.editor, setRaw: notes.setRaw,
+    comment: { offered: () => !!page && addButton.checkVisibility(), run: commentOnSelection },
+    suggest: { offered: () => !!page && suggestButton.checkVisibility(), run: () => { suggestChange(); } },
+  }), { 'plugin:hoard.toggle-comments': 'CmdOrCtrl+Shift+M' });
 
   // The tree renamed or moved a page: the one shown keeps its marks and typing under its new id.
   pane.onRenamed((from, to) => {

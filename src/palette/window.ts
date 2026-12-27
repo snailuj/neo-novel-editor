@@ -315,10 +315,13 @@ for (const name of ['keyup', 'keypress', 'beforeinput', 'input', 'cut', 'copy', 
 
 /** For a plugin: more commands, asked for each time the palette opens, and the keys of those it declares in its plugin.json. */
 export interface NeoPalette { add(source: Source, keysById?: Record<string, string>): void }
+declare global {
+  interface Window { NeoPalette?: NeoPalette }
+}
 const palette: NeoPalette = {
   add(source, keysById = {}) {
     sources.push(source);
     for (const [id, key] of Object.entries(keysById)) keys.set(id, key);
   },
 };
-Object.defineProperty(window, 'NeoPalette', { value: Object.freeze(palette) });
+window.NeoPalette = Object.freeze(palette);

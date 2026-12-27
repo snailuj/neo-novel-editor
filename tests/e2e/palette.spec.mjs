@@ -10,8 +10,8 @@ import { CHOSEN, FIELD, openPalette, PALETTE, rows, run } from '../support/palet
 // - a command that can't work here says why, and does nothing;
 // - it does not open over a dialog, and its keys and letters are its own.
 
-const TABLE = '<table><thead><tr><th>Day</th><th>High</th></tr></thead><tbody><tr><td>Monday</td><td>05:10</td></tr></tbody></table>';
-const NOTES = { 'lore/Bells.html': note('Bells', `<p>One <b>bold</b> stroke at dawn.</p>\n${TABLE}\n<p>Below the table.</p>`) };
+const TABLE = '<table><thead><tr><th>Day</th><th>Strokes</th></tr></thead><tbody><tr><td>Monday</td><td>stroke</td></tr></tbody></table>';
+const NOTES = { 'lore/Bells.html': note('Bells', `<p>One <b>bold</b> stroke at dawn.</p>\n${TABLE}\n<p>Below the table.</p>`), 'lore/Strokes.html': note('Strokes', '<p>One, two.</p>') };
 const BOOK = '<p>The harbour floods twice a day.</p><p>A second line about ropes.</p>';
 
 /** The caret or a selection put in an element's words, backwards when `to` is before `from`. */
@@ -55,7 +55,7 @@ const PLACES = {
     'the end of bold words': async (page) => { await choose(page, `${EDITOR} .cm-line`, 7); await page.keyboard.press('ArrowRight'); },
     'the start of bold words': async (page) => { await choose(page, `${EDITOR} .cm-line`, 3); await page.keyboard.press('ArrowRight'); },
     'words of a note chosen backwards': (page) => choose(page, `${EDITOR} .cm-line`, 15, 4),
-    'a cell of a table': async (page) => { await page.locator(`${EDITOR} td`, { hasText: '05:10' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); },
+    'a cell of a table': async (page) => { await page.locator(`${EDITOR} td`, { hasText: 'stroke' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); },
     'words of a cell': async (page) => { await page.locator(`${EDITOR} td`, { hasText: 'Monday' }).click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+ArrowRight'); },
   },
   book: {
@@ -260,6 +260,101 @@ test('the commands of the book\'s text act where the caret was: undo, redo, cut,
     await choose(page, '#chapters .chapter-body p', 4, 7);
     await run(page, 'Bold');
     expect(await html()).toMatch(/The <(b|strong)>old<\/\1> harbour/);
+  } finally {
+    await fixture.close();
+  }
+});
+
+/** The note's own commands as the palette has them now. */
+const noteRows = async (page) => { await openPalette(page); const all = await rows(page); await page.keyboard.press('Escape'); return all.filter((row) => row.place === 'In a note'); };
+const noteText = (page) => page.evaluate(() => window.hoard.paneMarks.state().note.text);
+/** All that a command could change: the text, what has the keyboard, a list of notes to link to, what NEO says, and whether the HTML shows. */
+const noteNow = (page) => page.evaluate(() => {
+  const words = (what) => [...document.querySelectorAll(what)].filter((el) => el.checkVisibility()).map((el) => el.textContent).join(' ');
+  return { text: window.hoard.paneMarks.state().note.text, focus: document.activeElement.className, links: !!document.querySelector('.cm-tooltip-autocomplete'), said: words('#hint'), mode: words('.hoard-note-mode') };
+});
+/** The note as it was written again, with the caret where `go` puts it. */
+async function again(page, go, written) {
+  if (await page.locator('.cm-tooltip-autocomplete').count()) await page.keyboard.press('Escape');
+  if (!/^cm-content/.test((await noteNow(page)).focus)) await choose(page, `${EDITOR} .cm-line`, 0);
+  for (let i = 0; i < 4 && await noteText(page) !== written; i++) await page.keyboard.press('Control+z');
+  expect(await noteText(page)).toBe(written);
+  await go();
+  await page.evaluate(() => { document.getElementById('hint').hidden = true; });
+}
+/** All the words of a table's cell chosen. */
+async function chooseCell(page, tag, words) {
+  await page.locator(`${EDITOR} ${tag}`, { hasText: words }).click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+}
+
+test('a note\'s commands: each with a key does what the key does, and a table\'s what its button does', async () => {
+  const { page, fixture } = await launch('notes');
+  try {
+    const written = await noteText(page);
+    const cell = () => chooseCell(page, 'td', 'stroke');
+    const inWords = () => choose(page, `${EDITOR} .cm-line`, 9, 15);
+    const strip = async (words) => {
+      const button = page.locator(`${EDITOR} .hne-table-act`).and(page.locator(`[aria-label="${words}"], :text-is("${words}")`));
+      if (!await button.isVisible()) await page.locator(`${EDITOR} .hne-table-more`).click();
+      await button.click();
+    };
+    const ways = [];
+    await inWords();
+    for (const { words, key } of (await noteRows(page)).filter((row) => row.works && row.key && !/HTML/.test(row.words))) {
+      ways.push([words, inWords, () => page.keyboard.press(key.replace('Ctrl', 'Control'))]);
+    }
+    expect(ways.length).toBe(13);
+    await cell();
+    for (const { words } of (await noteRows(page)).filter((row) => row.works && /row|column/i.test(row.words))) ways.push([words, cell, () => strip(words)]);
+    expect(ways.length).toBe(18);
+    for (const [words, go, itself] of ways) {
+      const became = [];
+      for (const act of [itself, () => run(page, words)]) {
+        await again(page, go, written);
+        const before = await noteNow(page);
+        await act();
+        if (words !== 'Plain paragraph' || act !== itself) await expect.poll(() => noteNow(page), { message: words }).not.toEqual(before);
+        became.push(await noteNow(page));
+      }
+      // a key with nothing to do is silent, and a command that was asked for by name is not
+      const said = words === 'Plain paragraph' ? 'Plain paragraph did not work: there is nothing here for it to change' : '';
+      expect(became[1], words).toEqual({ ...became[0], said });
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('a note\'s commands: wherever the caret is, one that can be run changes something or says why not, and the others say why', async () => {
+  const { page, fixture } = await launch('notes');
+  try {
+    const written = await noteText(page);
+    const spots = {
+      'the text': () => choose(page, `${EDITOR} .cm-line`, 9, 15),
+      'a cell': () => chooseCell(page, 'td', 'stroke'),
+      'the headings of a table': () => chooseCell(page, 'th', 'Strokes'),
+      'the list of notes': () => page.locator('#notes-list .hoard-tree-name').first().focus(),
+    };
+    for (const [spot, go] of Object.entries(spots)) {
+      await go();
+      const offered = await noteRows(page);
+      expect(offered.length, spot).toBeGreaterThan(18);
+      const works = offered.filter((row) => row.works).map((row) => row.words);
+      if (/list/.test(spot)) expect(works.sort()).toEqual(['Comment on selection', 'Show raw HTML']);
+      else expect(works).toEqual(expect.arrayContaining(['Bold', 'Code', 'Comment on selection']));
+      for (const words of works) {
+        const before = await noteNow(page);
+        await run(page, words);
+        await expect.poll(() => noteNow(page), { message: `${words} in ${spot}` }).not.toEqual(before);
+        if (words === 'Show raw HTML') {
+          expect((await noteRows(page)).filter((row) => row.works).map((row) => row.words).sort()).toEqual(['Comment on selection', 'Show live preview']);
+          await run(page, 'Show live preview');
+        }
+        await again(page, go, written);
+      }
+    }
   } finally {
     await fixture.close();
   }

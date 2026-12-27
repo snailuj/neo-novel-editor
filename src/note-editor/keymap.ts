@@ -58,7 +58,7 @@ function arrow(view: EditorView, move: (model: Model, pos: number) => number, ex
   return true;
 }
 
-const COMMANDS: [string, CommandName][] = [
+export const COMMANDS: readonly [string, CommandName][] = [
   ["Mod-b", "bold"],
   ["Mod-i", "italic"],
   ["Mod-Shift-x", "strike"],
