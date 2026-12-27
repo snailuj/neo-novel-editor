@@ -172,6 +172,7 @@ for (const synced of [true, false]) {
     await a.write('Wiki/Page.html', '<p>a</p>'); await a.sync.tick();
     await b.write('wiki/other.html', '<p>b</p>');
     await both();
+    if (!synced) { await b.sync.upload(); await both(); } // it stayed here, as the server had files already
     assert.deepEqual(b.files(), { 'wiki/Page.html': '<p>a</p>', 'wiki/other.html': '<p>b</p>' }, 'one folder on this disk');
     assert.deepEqual(await serverFiles(client), { 'Wiki/Page.html': '<p>a</p>', 'Wiki/other.html': '<p>b</p>' });
     assert.deepEqual(a.files(), await serverFiles(client));
@@ -947,6 +948,7 @@ test('words of another device survive a server copy that could not be put here, 
   for (const how of ['locked', 'killed'] as const) {
     const p = `c-${how}.html`;
     const [a, b] = [faulty(t, client.url), faulty(t, client.url)];
+    await a.sync.tick();
     await a.write(p, '<p>one</p>'); await a.sync.tick(); await b.sync.tick(); a.sync.saveIndex();
     await b.write(p, '<p>one THEIRS</p>'); await b.sync.tick();
     await a.write(p, '<p>one mine</p>'); a.sync.saveIndex();

@@ -8,8 +8,9 @@
 // no record, so sending it again saves it. After a crash, the next start keeps the marker's
 // record only if the file on disk hashes to what the save wrote.
 //
-// Records live in the state folder, one small file per library path (`saves/<sha-256 of the
-// path>.json`). A device waits for each answer before its next save of a file, so only its
+// Records live in the state folder, one small file per path (`saves/<sha-256 of the path>.json`).
+// The path is the one in the clone, `library/lore/a.html` or `./lore/a.html`: the state folder
+// outlives a change of what is served, and `lore/a.html` is then another file. A device waits for each answer before its next save of a file, so only its
 // newest few records can ever be asked for, and no other device's saves push them out.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, unlink } from 'node:fs/promises';
@@ -52,7 +53,8 @@ export interface Saves {
   recover(versionOnDisk: (p: string) => string | null): Promise<void>;
 }
 
-export function openSaves(stateDir: string, write: WriteDurable, sync: SyncDir, log: Log): Saves {
+/** `root` is the library's folder in the clone, ending in a slash: `./` for the clone's top. */
+export function openSaves(stateDir: string, root: string, write: WriteDurable, sync: SyncDir, log: Log): Saves {
   const dir = path.join(stateDir, 'saves');
   const marker = path.join(stateDir, MARKER);
   const fileFor = (p: string) => path.join(dir, `${createHash('sha256').update(p).digest('hex')}.json`);
@@ -108,18 +110,19 @@ export function openSaves(stateDir: string, write: WriteDurable, sync: SyncDir, 
 
   return {
     async find(p, id) {
-      return (await load(p)).find((r) => r.id === id) ?? null;
+      return (await load(root + p)).find((r) => r.id === id) ?? null;
     },
 
     async marksOf(p, device, version) {
-      return (await load(p)).findLast((r) => r.device === device && r.sent === version)?.marks ?? [];
+      return (await load(root + p)).findLast((r) => r.device === device && r.sent === version)?.marks ?? [];
     },
 
-    add: append,
+    add: (p, record) => append(root + p, record),
 
     async begin(p, record) {
-      await write(marker, JSON.stringify({ path: p, ...record }));
-      pending = { path: p, ...record, landed: false };
+      const kept = { path: root + p, ...record };
+      await write(marker, JSON.stringify(kept));
+      pending = { ...kept, landed: false };
     },
 
     landed() {
@@ -141,7 +144,7 @@ export function openSaves(stateDir: string, write: WriteDurable, sync: SyncDir, 
         await clearMarker();
         return;
       }
-      const landed = versionOnDisk(found.path) === found.saved;
+      const landed = found.path.startsWith(root) && versionOnDisk(found.path.slice(root.length)) === found.saved;
       log('info', 'saves.recovered', { path: found.path, id: found.id, landed });
       pending = { ...found, landed };
       await settle();

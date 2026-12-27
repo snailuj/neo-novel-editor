@@ -14,7 +14,9 @@ import { createRequire } from 'node:module';
 const appRoot = fileURLToPath(new URL('../..', import.meta.url));
 const UPSTREAM = '7366b41f5a21d90b049e0408f250a42da056c900';
 const { APP_FILES } = createRequire(import.meta.url)('../../scripts/app-files.js');
-const upstreamApp = APP_FILES.map((f) => execFileSync('git', ['show', `${UPSTREAM}:${f}`], { cwd: appRoot, encoding: 'utf8', maxBuffer: 1 << 28 })).join('\n');
+// files the fork added to app/ have no upstream version, and hold none of the functions read here
+const atUpstream = (f) => { try { execFileSync('git', ['cat-file', '-e', `${UPSTREAM}:${f}`], { cwd: appRoot, stdio: 'ignore' }); return true; } catch { return false; } };
+const upstreamApp = APP_FILES.filter(atUpstream).map((f) => execFileSync('git', ['show', `${UPSTREAM}:${f}`], { cwd: appRoot, encoding: 'utf8', maxBuffer: 1 << 28 })).join('\n');
 const between = (from, to) => {
   const at = upstreamApp.indexOf(from);
   if (at < 0) throw new Error('upstream app.js has no ' + from);

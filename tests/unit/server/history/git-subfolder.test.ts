@@ -145,7 +145,7 @@ test('a name git reports outside the library is dropped and logged, never passed
 
 test('files the library ignores are never committed from a subfolder, and no ignore file is written outside it', async (t) => {
   const { repo, git, write, run, top } = subfolder(t);
-  for (const rel of ['scratch.tmp', 'deep/er/scratch.bak', '.DS_Store', '.neo-tmp-abc', 'wiki/.neo-tmp-xyz', 'book-fox-1/snapshots/s1.html', 'Backups/b.html', 'Exports/e.html', 'neo-errors.log', '_catalog.txt']) write(rel, 'litter');
+  for (const rel of ['scratch.tmp', 'deep/er/scratch.bak', '.DS_Store', '.neo-tmp-abc', 'wiki/.neo-tmp-xyz', 'book-fox-1/snapshots/s1.html', '.making/book-new/chapters/ch-1.html', 'Backups/b.html', 'Exports/e.html', 'neo-errors.log', '_catalog.txt']) write(rel, 'litter');
   const made = await commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
   assert.equal(made?.files, 2);
   assert.deepEqual(run('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), ['library/' + chapter, 'library/library.json']);
@@ -160,6 +160,31 @@ test('a book with a repository of its own is kept out of a subfolder library\'s 
   const made = await commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
   assert.deepEqual(made?.leftOut, ['book-own-1']);
   assert.equal(run('show', '--name-only', '--format=', 'HEAD').includes('book-own-1'), false);
+});
+
+test('a repository inside a subfolder library, with a commit or none yet, is left out with a word said once, and the rest is committed', async (t) => {
+  const { repo, git, write, run } = subfolder(t);
+  write('wiki/new/page.html', 'n');
+  write('wiki/old/page.html', 'o');
+  for (const name of ['new', 'old']) execFileSync('git', ['init', '-q', path.join(repo.library, 'wiki', name)]);
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'its own']]) execFileSync('git', args, { cwd: path.join(repo.library, 'wiki/old') });
+  const logged: unknown[] = [];
+  const log = (_level: string, message: string, data?: unknown) => { if (message.includes('left_out')) logged.push((data as { names: string[] }).names); };
+  assert.equal((await commitAll(git, repo, { who: 'author', reason: 'idle', librarian, log }))?.files, 2);
+  write('library.json', '{"shelves":["a"]}');
+  assert.equal((await commitAll(git, repo, { who: 'author', reason: 'idle', librarian, log }))?.files, 1);
+  assert.deepEqual(logged, [['wiki/new/', 'wiki/old/']]);
+  assert.equal(run('ls-files', '--', 'library/wiki'), '');
+});
+
+test('a subfolder library the larger repo\'s ignore file names still has its tracked files committed, and nothing ignored', async (t) => {
+  const { repo, git, write, run, top } = subfolder(t);
+  await commitAll(git, repo, { who: 'author', reason: 'idle', librarian });
+  write('.gitignore', 'library/\n', top);
+  write(chapter, '<p>One, edited.</p>');
+  write('wiki/new.html', 'ignored');
+  assert.equal((await commitAll(git, repo, { who: 'author', reason: 'idle', librarian }))?.files, 1);
+  assert.equal(run('show', '--name-only', '--format=', 'HEAD').trim(), `library/${chapter}`);
 });
 
 test('keep history refuses a library that is a folder of a larger repo, and writes nothing at the repo root', async (t) => {

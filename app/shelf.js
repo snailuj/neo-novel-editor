@@ -45,8 +45,11 @@ async function loadLibrary() {
   await setupFeatures();
   if (window.neo.writingStyleState) window.neo.writingStyleState(library.writingStyle);
   const existing = !!library.firstRunDone;
+  const onShelves = library.shelves ? library.shelves.reduce((n, s) => n + s.bookIds.length, 0) : 0;
+  if (window.NeoNotes) NeoNotes.start(onShelves);
   if (!existing) {
-    showFirstRun();
+    // the questions are about books, so on the Notes screen they wait for the shelf
+    if (window.NeoNotes) NeoNotes.onShelf(showFirstRun); else showFirstRun();
   }
   renderShelves();
   whatsNewAtLaunch(existing);
@@ -580,10 +583,7 @@ async function createPageBook(shelf, kind) {
   meta.shelfId = shelf.id; // which bound book it belongs to, for anyone reading the folder
   if (written) {
     meta.subtitle = shelf.name;
-    meta.tabNames = {
-      notes: (library.tabDefaults && library.tabDefaults.notes) || 'Notes',
-      outline: (library.tabDefaults && library.tabDefaults.outline) || 'Outline'
-    };
+    meta.tabNames = newTabNames();
   }
   if (kind === 'cover') {
     meta.coverSeed = 'bound:' + shelf.id;
@@ -1585,16 +1585,39 @@ async function refreshCover(meta, el) {
   dressTile(el, live);
 }
 
+// What a new book calls its Notes and Outline tabs
+function newTabNames() {
+  const { notes, outline } = library.tabDefaults || {};
+  return { notes: notes || 'Notes', outline: outline || 'Outline' };
+}
+
 async function createBookOnShelf(shelf) {
   const meta = await window.neo.createBook({ author: displayAuthor() });
-  meta.tabNames = {
-    notes: (library.tabDefaults && library.tabDefaults.notes) || 'Notes',
-    outline: (library.tabDefaults && library.tabDefaults.outline) || 'Outline'
-  };
+  meta.tabNames = newTabNames();
   await writeBookMeta(meta.id, meta);
   await placeTitle(shelf, meta.id);
   await writeLibrary(library);
   openBook(meta.id);
+}
+
+// A plugin makes a book (plugins.js, addBook): saved whole, then put on the current name's first
+// shelf. A shelf that would not save leaves the book in the library and on no shelf, here as on
+// the disk, so File > Reshelve lists it.
+async function addBookForPlugin(draft) {
+  const { id } = await window.neo.makeBook({ ...draft, meta: { author: displayAuthor(), tabNames: newTabNames(), ...draft.meta } });
+  let shelved = true;
+  try {
+    await placeTitle(shelvesFor(currentAuthor().id)[0] || library.shelves[0], id);
+    await writeLibrary(library);
+  } catch (err) {
+    shelved = false;
+    for (const s of library.shelves) s.bookIds = s.bookIds.filter((b) => b !== id);
+    window.neo.logError(`${id} was made but not shelved: ${(err && err.message) || err}`);
+  }
+  // Behind the Notes screen too, which shows the shelf again as it was left. The book is made
+  // whether or not the shelf draws, so that is not waited for.
+  if (!book) renderShelves().catch((err) => window.neo.logError(`the shelf did not draw ${id}: ${(err && err.message) || err}`));
+  return { id, shelved };
 }
 
 // While dragging a book or shelf, nearing the window's top or bottom edge
@@ -1751,7 +1774,7 @@ async function undoShelfMove() {
   return true;
 }
 document.addEventListener('keydown', (e) => {
-  if (!$('#editor-view').hidden || !lastShelfMove) return;
+  if (!shelfShowing() || !lastShelfMove) return;
   const undoKey = e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z');
   if (!undoKey) return;
   if (document.querySelector('.modal-backdrop:not([hidden])')) return;

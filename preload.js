@@ -6,13 +6,26 @@ contextBridge.exposeInMainWorld('neo', {
   lookUpText: () => ipcRenderer.invoke('app:lookUp'),
 
   readLibrary: () => ipcRenderer.invoke('library:read'),
-  // the hoard server the library syncs with: { server, pending, clashes, online, lastSync }, and setting its address
+  // the hoard server the library syncs with: what sync is doing and what needs a look (src/store/sync/view.ts), and setting its address
   syncStatus: () => ipcRenderer.invoke('sync:status'),
+  // calls fn with that state after each change; returns the unsubscribe
+  onSyncChanged: (fn) => {
+    const heard = (_e, state) => fn(state);
+    ipcRenderer.on('sync:changed', heard);
+    return () => ipcRenderer.removeListener('sync:changed', heard);
+  },
+  syncSeen: (ids) => ipcRenderer.invoke('sync:seen', ids),
+  syncUnseen: (id) => ipcRenderer.invoke('sync:unseen', id),
+  syncTryNow: () => ipcRenderer.invoke('sync:try-now'),
+  syncKeptCopy: (id) => ipcRenderer.invoke('sync:kept-copy', id),
+  syncStaying: (id) => ipcRenderer.invoke('sync:staying', id),
+  syncUpload: (id) => ipcRenderer.invoke('sync:upload', id),
   syncConnect: (url) => ipcRenderer.invoke('sync:connect', url),
   writeLibrary: (data) => ipcRenderer.invoke('library:write', data),
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),
   duplicateBook: (bookId, title) => ipcRenderer.invoke('book:duplicate', bookId, title),
+  makeBook: (draft) => ipcRenderer.invoke('book:make', draft),
   listBooks: () => ipcRenderer.invoke('library:listBooks'),
   readBookMeta: (bookId) => ipcRenderer.invoke('book:readMeta', bookId),
   writeBookMeta: (bookId, meta, known, taken) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known, taken),

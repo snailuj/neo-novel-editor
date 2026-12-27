@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkDraft, draftMeta } from './book-draft.ts';
+import { renameIntoPlace, syncDir } from './durable.ts';
 import { createICloud, type ICloud } from './icloud.ts';
 import { createJsonFiles, type JsonFiles } from './json.ts';
 import { libName } from './names.ts';
@@ -389,6 +391,38 @@ export function createFsStore(options: FsStoreOptions): FsStore {
         try { fs.rmSync(dest, { recursive: true, force: true }); } catch { /* left for the writer */ }
         throw err;
       }
+    },
+
+    // A book made whole elsewhere (from a page of notes). It is written out of sight and
+    // renamed into the library only when every file is on the disk, so no shelf, listing
+    // or sync ever meets half of it.
+    async makeBook(draft) {
+      checkDraft(draft);
+      ensureLibrary();
+      const making = path.join(root, '.making');
+      const id = newBookId(draft.meta.title);
+      const dest = bookDir(id);
+      const stage = path.join(making, id);
+      const book = draftMeta(draft, id, t('Anonymous'));
+      try {
+        fs.mkdirSync(path.join(stage, 'chapters'), { recursive: true });
+        for (const chId of book.chapterOrder) writeFileDurable(path.join(stage, 'chapters', `${chId}.html`), draft.chapters[chId]!);
+        writeFileDurable(path.join(stage, 'notes.html'), '');
+        writeFileDurable(path.join(stage, 'outline.html'), '');
+        writeJSON(path.join(stage, 'darlings.json'), []);
+        writeJSON(path.join(stage, 'stickies.json'), draft.stickies);
+        writeJSON(path.join(stage, 'book.json'), book);
+        renameIntoPlace(stage, dest, platform);
+        syncDir(root, platform);
+      } catch (err) {
+        log('make', err);
+        throw err;
+      } finally {
+        // all of .making, so what a crash left goes too (one save at a time runs here)
+        try { fs.rmSync(making, { recursive: true, force: true }); } catch (err) { log('make: stage not removed', err); }
+      }
+      writeCatalog();
+      return book;
     },
 
     async readBookMeta(bookId) {

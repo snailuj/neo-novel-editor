@@ -25,7 +25,7 @@ async function open(html: string) {
   let shown = html;
   const warned: string[] = [];
   const options: NoteEditOptions = {
-    page: () => ({ id: ID, title: 'Quay', html: shown }) as ReturnType<NoteEditOptions['page']>,
+    vault: '/made-up', page: () => ({ id: ID, title: 'Quay', html: shown }) as ReturnType<NoteEditOptions['page']>,
     isLibrarians: () => false,
     save: async (_id, before, after) => {
       disk.saves += 1;
