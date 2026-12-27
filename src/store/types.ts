@@ -83,6 +83,32 @@ export interface BackupOptions {
   fileMs?: number;
 }
 
+/** A placeholder's note, as stickies.json holds it. */
+export interface Sticky {
+  id: string;
+  chapterId: string;
+  text: string;
+  resolved: boolean;
+}
+
+/** A whole book made elsewhere, to be saved in one step (makeBook). */
+export interface BookDraft {
+  meta: {
+    title: string;
+    author?: string;
+    wordGoal?: number;
+    chapterOrder: string[];
+    chapterTitles: Record<string, string>;
+    /** Only the entries that are no plain chapter. */
+    chapterKinds: Record<string, string>;
+    wordCount: number;
+    /** The page it was made from, as pages.* names it. */
+    madeFrom: string;
+  };
+  chapters: Record<string, string>;
+  stickies: Sticky[];
+}
+
 /** What the window reads and writes of the library. Read failures are StoreErrors. */
 export interface LibraryStore {
   /** Makes the folder and a one-shelf library.json when the library is new, and marks the library open. Throws when the folder cannot be made. */
