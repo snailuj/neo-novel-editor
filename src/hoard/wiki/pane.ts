@@ -34,6 +34,7 @@
 // table B), so one field is open at a time. Not built from B yet: Save failed with Save
 // again, Gone as read-only text, "Opening…" after 300 ms, and a scroll place per stop.
 import { isHtmlNote, noteBlocks, noteHref, pathFrom, type NoteBlock } from '../../librarian/html-note.ts';
+import { paragraphHtml } from '../html.ts';
 import { drawTyped } from '../marks/typed-lines.ts';
 import { titleOf } from '../pages/identity.ts';
 import { t, why } from '../say.ts';
@@ -42,6 +43,7 @@ import { openOutside } from '../web-link.ts';
 import { linksIn, resolverOf, type Resolver } from './links.ts';
 import { notesMenu, notesParts } from './notes-parts.ts';
 import { lift } from './page-undo.ts';
+import { heldWhole, sourcesIn, TAG_SOURCE, TAG_WORDS, type Source } from './pane-inline.ts';
 import { startPagesTree } from './pane-tree.ts';
 import { besideBook, onNotesScreen, type Place } from './places.ts';
 import { selectAgain, selectionIn } from './points.ts';
@@ -52,6 +54,12 @@ interface StoredRead { id: string; title: string; html: string }
 export interface ShownPage { id: string; title: string; html: string }
 /** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
 export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
+
+/** A paragraph's only break is NEO's empty line, which is not drawn. */
+const isEmptyLine = (from: Element) => from.tagName === 'BR' && from.parentElement?.tagName === 'P' && from.parentElement.childNodes.length === 1;
+
+/** Where a paragraph's markup is in the file, or null where that cannot be told: its tags are then drawn as NEO's own, and its breaks not at all. */
+type Sources = Map<Node, Source> | null;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
@@ -103,13 +111,16 @@ function noteLine(b: NoteBlock, i: number, all: readonly NoteBlock[]): string {
   return `<p class="${cls}"${callout}${list}>${b.inner}</p>`;
 }
 
-/** The page's paragraphs, one for each the main side counts (html.ts). */
-function pageBlocks(page: string): HTMLTemplateElement {
+/** The page's paragraphs, one for each the main side counts (html.ts), and the bytes each one's markup is in. */
+function pageBlocks(page: string): { paragraph: HTMLElement; sources: Sources }[] {
   const html = isHtmlNote(page) ? noteBlocks(page).map(noteLine).join('') : page;
   // read inertly: nothing in it runs or loads
   const inert = document.createElement('template');
   inert.innerHTML = html;
-  return inert;
+  const paragraphs = [...inert.content.querySelectorAll('p')];
+  const inner = paragraphHtml(html);
+  const alike = inner.length === paragraphs.length;
+  return paragraphs.map((paragraph, i) => ({ paragraph, sources: alike ? sourcesIn(paragraph, inner[i]!) : null }));
 }
 
 export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
@@ -287,8 +298,6 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
   // and says what it is through its label and the stylesheet.
   const chipOf = (source: Element): HTMLElement => {
     const chip = el('span', CHIP);
-    chip.contentEditable = 'false';
-    chip.setAttribute(CHIP_SOURCE, source.outerHTML);
     if (source.tagName === 'A') {
       chip.classList.add('hoard-wiki-chip-link');
       chip.textContent = source.textContent;
@@ -306,26 +315,52 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     return chip;
   };
 
-  const copyInline = (from: Node, to: Node, pages: Resolver, inCode: boolean) => {
+  // Drawn for a piece of the page that is typed around but not in: a save writes its bytes.
+  // One with nothing to show, a break among them, is not locked, for the caret stops at a
+  // locked piece and would not pass through it.
+  const piece = (node: HTMLElement, bytes: string | undefined) => {
+    if (node.textContent || node.className) node.contentEditable = 'false';
+    if (bytes !== undefined) node.setAttribute(CHIP_SOURCE, bytes);
+    return node;
+  };
+
+  // NEO's formatting as its own element, any other tag the file holds as a plain span, each
+  // with that tag where its own would not say it, and none of the page's attributes. Null for
+  // a tag drawn as its words alone.
+  const standIn = (from: Element, source: Source | undefined): HTMLElement | null => {
+    if (!source && !INLINE.has(from.tagName)) return null;
+    const kept = document.createElement(INLINE.has(from.tagName) ? from.localName : 'span');
+    if (source && source.open !== `<${kept.localName}>`) kept.setAttribute(TAG_SOURCE, source.open);
+    if (kept.tagName === 'SPAN' && !from.childElementCount) kept.setAttribute(TAG_WORDS, from.textContent ?? '');
+    return kept;
+  };
+
+  // A link, an image, a break or an element with no words to type in, or null for one with words.
+  const pieceOf = (from: Element, source: Source | undefined, pages: Resolver): HTMLElement | null => {
+    const note = from.tagName === 'A' ? noteHref(from.getAttribute('href') ?? '') : null;
+    if (note) return piece(linkNode(pathFrom(pages.from, note.file), from.textContent ?? '', pages), source?.whole);
+    if (from.tagName === 'A' || from.tagName === 'IMG') return piece(chipOf(from), source?.whole ?? from.outerHTML);
+    if (!source || !heldWhole(from)) return null;
+    return piece(from.tagName === 'BR' ? el('br') : el('span', '', from.textContent ?? ''), source.whole);
+  };
+
+  const copyElement = (from: Element, to: Node, pages: Resolver, sources: Sources, inCode: boolean) => {
+    const source = sources?.get(from);
+    if (isEmptyLine(from)) return;
+    const whole = pieceOf(from, source, pages);
+    const kept = whole ?? standIn(from, source);
+    if (!whole) copyInline(from, kept ?? to, pages, sources, inCode || from.tagName === 'CODE');
+    if (kept) to.appendChild(kept);
+  };
+
+  const copyInline = (from: Node, to: Node, pages: Resolver, sources: Sources, inCode: boolean) => {
     for (const child of from.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         const text = child.textContent ?? '';
         if (inCode) to.appendChild(document.createTextNode(text));
         else for (const node of linked(text, pages)) to.appendChild(node);
-      } else if (child instanceof Element) {
-        const note = child.tagName === 'A' ? noteHref(child.getAttribute('href') ?? '') : null;
-        if (note) {
-          to.appendChild(linkNode(pathFrom(pages.from, note.file), child.textContent ?? '', pages));
-        } else if (child.tagName === 'A' || child.tagName === 'IMG') {
-          to.appendChild(chipOf(child));
-        } else if (INLINE.has(child.tagName)) {
-          const kept = document.createElement(child.tagName.toLowerCase());
-          copyInline(child, kept, pages, inCode || child.tagName === 'CODE');
-          to.appendChild(kept);
-        } else {
-          copyInline(child, to, pages, inCode);
-        }
-      }
+      } else if (child instanceof Element) copyElement(child, to, pages, sources, inCode);
+      else if (sources?.has(child)) to.appendChild(piece(el('span'), sources.get(child)!.whole));
     }
   };
 
@@ -380,14 +415,14 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     resolver = pages;
     title.textContent = page.title;
     CSS.highlights?.delete(FOUND);
-    const lines = [...pageBlocks(page.html).content.querySelectorAll('p')].map((source) => {
+    const lines = pageBlocks(page.html).map(({ paragraph: source, sources }) => {
       const line = el('p', 'hoard-wiki-line');
       for (const name of source.classList) if (BLOCK_CLASS.test(name)) line.classList.add(name);
       for (const key of BLOCK_DATA) {
         const value = source.getAttribute(`data-${key}`);
         if (value !== null) line.setAttribute(`data-${key}`, value);
       }
-      copyInline(source, line, pages, line.classList.contains('wiki-code'));
+      copyInline(source, line, pages, sources, line.classList.contains('wiki-code'));
       return line;
     });
     if (isHtmlNote(page.html)) drawTyped(lines, page.html);

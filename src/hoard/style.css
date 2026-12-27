@@ -179,6 +179,10 @@ body:not(.night):not(.light) .hoard-page-column { --pc-accent: color-mix(in srgb
 .hoard-wiki-chip-link { text-decoration: underline dotted; }
 .hoard-wiki-chip-link[role='link'] { cursor: pointer; }
 .hoard-wiki-chip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* beside a link or an image at a line's edge, where the caret stands (wiki/pane-caret.ts) */
+.hoard-wiki-guard { inline-size: 0; block-size: 1.15em; vertical-align: text-bottom; }
+/* what is not drawn is not copied (drawGuards, wiki/pane-caret.ts) */
+.cap-copying .hoard-wiki-guard { display: none; }
 .hoard-wiki-chip-image::before { content: 'Image: ' attr(data-alt); color: var(--muted); font-style: italic; }
 .hoard-wiki-chip-image[data-alt='']::before { content: 'Image'; }
 
