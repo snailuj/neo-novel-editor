@@ -123,6 +123,7 @@ test('words typed with no connection are said to be unsaved, go when the connect
   // still in front of the writer when the connection returns: nothing more to do
   await context.setOffline(false);
   await expect.poll(() => v.read(HARBOUR), { timeout: 20_000 }).toContain('line. Typed in the tunnel.');
+  await expect(body(page)).not.toContainText('was not saved');
   await context.setOffline(true);
   await page.keyboard.type(' And out.');
   await expect(body(page)).toContainText('Your change was not saved', { timeout: 15_000 });
@@ -131,6 +132,25 @@ test('words typed with no connection are said to be unsaved, go when the connect
   await open(page, HARBOUR);
   await expect.poll(() => v.read(HARBOUR)).toContain('The last line. Typed in the tunnel. And out.');
 });
+
+for (const [kind, id, line, lines] of [['a note', HARBOUR, 'The last line.', '.hoard-note-editor .cm-line'], ['a page of NEO\'s own', OWN, 'Second own line.', 'p']]) {
+  test(`in ${kind}, the warning that a save failed goes with the save that makes it good, and no other goes with it`, async () => {
+    const { context, page } = await v.phone();
+    await open(page, id);
+    if (id === HARBOUR) await page.getByRole('button', { name: 'Edit this note' }).tap();
+    await body(page).locator(lines, { hasText: line }).tap();
+    await page.keyboard.press('End');
+    for (const [words, other] of [[' One.', ''], [' Two.', 'Something else to know.']]) {
+      await context.setOffline(true);
+      await page.keyboard.type(words);
+      await expect.poll(() => alerts(page), { timeout: 15_000 }).toEqual([expect.stringContaining('was not saved')]);
+      if (other) await page.locator('#notes-page .hoard-pane-marks [role=alert]').first().evaluate((el, text) => { el.textContent = text; }, other);
+      await context.setOffline(false);
+      await expect.poll(() => v.read(id), { timeout: 20_000 }).toContain(words);
+      await expect.poll(() => alerts(page)).toEqual(other ? [other] : []);
+    }
+  });
+}
 
 /** The server does what `channel` asks `n` times, and the page never hears of it. */
 async function loseAnswers(page, channel, n) {

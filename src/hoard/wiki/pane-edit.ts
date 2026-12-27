@@ -29,6 +29,7 @@ import { caretForClick, caretForKey, dragWithoutGuards, drawGuards, guardPieces,
 import { TAG_SOURCE, TAG_WORDS, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 import type { Place } from './places.ts';
+import { saveWarning, type Warnings } from './save-warning.ts';
 
 // NEO's own cleaner for pasted HTML (app.js), a global of the window
 declare function cleanPasteHtml(html: string, dashes?: unknown): string;
@@ -44,7 +45,7 @@ interface Pane {
   held(): Promise<void>;
 }
 
-export interface PaneEditOptions {
+export interface PaneEditOptions extends Warnings {
   /** The page shown, its HTML as last saved, or null. */
   page(): ShownPage | null;
   /** The page's HTML as its lines show it: page's, less what a save took in from elsewhere since. */
@@ -65,7 +66,6 @@ export interface PaneEditOptions {
   /** The page shown again as saved. */
   reload(): Promise<void>;
   tell(text: string): void;
-  warn(text: string): void;
   /** Where tell says it. */
   status: HTMLElement;
 }
@@ -413,6 +413,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     return words.filter((text, i) => !known[i] && text.trim()).map((text) => ({ text, of: count(text) }));
   }
 
+  const warning = saveWarning(o);
+
   async function saveRound() {
     // a rename or move under way gives the page its new id first
     await pane.held();
@@ -423,6 +425,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     const at = read();
     if (at.same) {
       remember(page);
+      warning.saved();
       return;
     }
     const sent = unsure(at);
@@ -447,6 +450,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     rebase(at.ls, at.serials, o.inLines());
     unanswered = [];
     remember(page);
+    warning.saved();
     await ending(() => o.settle(sent));
   }
 
@@ -465,7 +469,7 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on' | 'book'>, pane: Pane, o:
     saving = saving.then(saveRound).catch((err: unknown) => {
       console.warn('hoard: page column: a save did not finish', err);
       unfinished = err instanceof Error ? err.message : String(err);
-      o.warn(`Your change was not saved: ${unfinished}. It is still on the page; type again to retry.`);
+      warning.failed(`Your change was not saved: ${unfinished}. It is still on the page; type again to retry.`);
     });
     return saving;
   }

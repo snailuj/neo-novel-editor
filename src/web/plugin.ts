@@ -25,8 +25,8 @@ const LOOK_MS = [500, 1_000, 2_000, 3_000];
 const PASSING = new Set(['busy', 'rebase_in_progress']);
 /** Built in beside the page by tools/web-www.mjs. */
 const FOLDER = `plugins/${manifest.id}`;
-/** Asked for again in the same words after no answer, each is the one asked for before, which the server may have made. */
-const ONCE = new Set(['marks.add', 'marks.reply', 'pages.create', 'pages.rename']);
+/** Asked for again in the same words after no answer, each is the one asked for before, which the server may have made. A change of a page is not: the page may have been changed back since, and the server refuses one that no longer fits. */
+const ONCE = new Set(['marks.add', 'marks.reply']);
 /** They open a window or a folder on the computer NEO runs on, or the server or this page does not do them yet. */
 const DESKTOP_ONLY = ['git.keep-history', 'wiki.import', 'ripple.folder'];
 
