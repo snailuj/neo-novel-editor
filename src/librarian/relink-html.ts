@@ -4,7 +4,7 @@
 // link, and the words a reader sees change only where a map changes them, which is checked
 // before the new text is handed back. Pure: the caller reads and writes.
 import { posix } from 'node:path';
-import { decode, escapeAttr, escapeHtml, hrefTo, noteBlocks, noteHref, pathFrom, propertyTags, textOf } from './html-note.ts';
+import { decode, escapeAttr, escapeHtml, hrefTo, noteBlocks, noteHref, pathFrom, propertyTags, textOf, unitsOf } from './html-note.ts';
 import { WIKILINK, fileKey, key, pageName, withoutExtension } from './links.ts';
 import { getLogger } from './log.ts';
 import { propertyTag } from './note-props.ts';
@@ -171,24 +171,12 @@ interface Typed {
   stuck: string | null;
 }
 
-const PIECE = /(<(?:[^>"']|"[^"]*"|'[^']*')*>)|&(?:#x[0-9a-f]+|#\d+|[a-z]+);|[\s\S]/gi;
-
 /** A block's text, tags left out and entities read, each unit with the file positions it came from; masked words are blanked. */
 function textWithPlaces(html: string, start: number, end: number, masked: readonly Element[]): { text: string; from: number[]; to: number[] } {
-  let text = '';
-  const from: number[] = [];
-  const to: number[] = [];
+  const units = unitsOf(html.slice(start, end));
+  const [from, to] = [units.start, units.end].map((places) => places.map((at) => at + start)) as [number[], number[]];
   const near = masked.filter((e) => e.inner < end && e.close > start);
-  for (const m of html.slice(start, end).matchAll(PIECE)) {
-    if (m[1]) continue;
-    const at = start + m.index;
-    const hidden = near.some((e) => at >= e.inner && at < e.close);
-    for (const unit of (hidden ? '\u0001' : decode(m[0])).split('')) {
-      text += unit;
-      from.push(at);
-      to.push(at + m[0].length);
-    }
-  }
+  const text = from.map((at, i) => (near.some((e) => at >= e.inner && at < e.close) ? '\u0001' : units.text[i])).join('');
   return { text, from, to };
 }
 

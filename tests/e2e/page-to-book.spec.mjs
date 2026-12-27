@@ -583,7 +583,7 @@ test('with another page shown in its place, only words of the page the window is
     await expect.poll(() => onDisk(library, ROAD)).toContain('Or eleven.');
     await openWindow(page);
     await swap(other, 'First pages');
-    await page.locator(PAGE).getByRole('button', { name: 'Edit this note' }).evaluate((node) => { node.click(); });
+    await page.locator(EDITOR).evaluate((node) => { node.focus(); });
     await expect(page.locator(EDITOR)).toBeFocused();
     await answers(app, { 'pages.edit': 'fail' });
     await page.keyboard.type('Low');

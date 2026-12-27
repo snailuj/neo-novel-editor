@@ -6,19 +6,19 @@ import { WidgetType, type EditorView, type Rect } from '@codemirror/view';
 import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { BARRED, lockOf, type Filled } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
-import { noteHost } from './host.ts';
+import { dressing, noteHost } from './host.ts';
 import { DRAWN, goIn, linkAt, openDrawn } from './links.ts';
 import { parseCell, type Elem, type Range } from './model.ts';
 import { PHONE } from './phone.ts';
-import { dropRest, onPress, printed } from './press.ts';
+import { dropRest, onDrag, onPress, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField, revealed } from './state.ts';
 import { showSource } from './widgets.ts';
 import { WIKI } from './wiki.ts';
 
-/** The cell with the caret in it, by the box of its table, and the way into its editor. */
-export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act, byKey: boolean): void }>();
+/** The cell with the caret in it, by the box of its table, the way into its editor, and where in the note the words in that begin. */
+export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; typed(): { view: EditorView; from: number } | null; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act, byKey: boolean): void }>();
 
 const isCell = (node: Element): node is HTMLElement => node.tagName === "TD" || node.tagName === "TH";
 
@@ -49,9 +49,14 @@ function draw(view: EditorView, source: string, cells: readonly Range[]): Docume
   return renderInert(view.dom.ownerDocument, out + source.slice(at), view.state.facet(noteHost), names);
 }
 
+/** What the page makes of a cell's words. */
+const dress = (view: EditorView, cell: Element, content: string): void => view.state.facet(dressing).forEach((fn) => fn(cell, content, null));
+
 /** Puts a cell's words on screen. */
-export const fillCell = (el: HTMLElement, content: string, view: EditorView): void =>
+export const fillCell = (el: HTMLElement, content: string, view: EditorView): void => {
   el.replaceChildren(draw(view, content, [{ from: 0, to: content.length }]));
+  dress(view, el, content);
+};
 
 /** Everything in a table's source but what its cells hold. */
 function frameOf(source: string, { cells }: Grid): string {
@@ -142,7 +147,9 @@ export class TableWidget extends WidgetType {
   private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
 
   private table(view: EditorView): HTMLElement {
-    return draw(view, this.source, this.grid.cells).querySelector("table")!;
+    const table = draw(view, this.source, this.grid.cells).querySelector("table")!;
+    for (const [i, cell] of cellsIn(table).entries()) dress(view, cell, this.content(this.grid.cells[i]!));
+    return table;
   }
 
   private strip(view: EditorView, box: HTMLElement): HTMLElement {
@@ -297,11 +304,18 @@ function enter(view: EditorView, { table }: Drawn, cell: Cell): void {
   view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
 }
 
-/** A press puts the caret in the cell where it landed. One on a link waits, and follows it. */
+/** A press puts the caret in the cell where it landed. One on a link waits, and follows it unless it drags. */
 function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   const target = event.target as Element;
   if (typingIn(box, target) || event.button > 2) return;
-  if (linkAt(target) && event.button < 2) return event.preventDefault();
+  if (linkAt(target) && event.button < 2) {
+    event.preventDefault();
+    if (!event.button) onDrag(view, event, () => goTo(view, box, event));
+  } else goTo(view, box, event);
+}
+
+function goTo(view: EditorView, box: HTMLElement, event: MouseEvent): void {
+  const target = event.target as Element;
   const drawn = shownIn(view, box);
   const cell = drawn?.grid.cells[cellsOf(box).findIndex((el) => el.contains(target))];
   if (!drawn || !cell || event.button === 1 || !typedInto(view.state, drawn.table)) return;

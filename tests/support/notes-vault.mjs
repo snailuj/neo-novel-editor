@@ -62,8 +62,8 @@ export async function launchVault(options = {}) {
 const LIST = '#notes-list .hoard-tree';
 export const PAGE = '#notes-page .hoard-page-column';
 export const EDITOR = `${PAGE} .hoard-note-editor .cm-content`;
-/** The words of the note shown, as the writer reads them. */
-export const LINES = `${PAGE} .hoard-wiki-page > p`;
+/** The lines of what is shown, a note in its editor or one of NEO's own pages, as the writer reads them. */
+export const LINES = `${PAGE} :is(.hoard-wiki-page > p, .hoard-note-editor .cm-line)`;
 
 export const row = (page, name) => page.locator(`${LIST} .hoard-tree-name`, { has: page.locator('.hoard-tree-label', { hasText: new RegExp(`^${name}$`) }) });
 /** A folder of the list opened by a click, if it is closed. */
@@ -80,12 +80,8 @@ export async function openNote(page, title, ...folders) {
   await row(page, title).click();
   await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText(title);
 }
-/** The note's editor opened, the caret at the end of the line holding `words`. */
+/** The caret at the end of the note's line holding `words`. */
 export async function editAt(page, words) {
-  if (!await page.locator(EDITOR).isVisible()) {
-    await page.locator(PAGE).getByRole('button', { name: 'Edit this note' }).click();
-    await expect(page.locator(EDITOR)).toBeFocused();
-  }
   await page.locator(`${EDITOR} .cm-line`, { hasText: words }).last().click();
   await page.keyboard.press('End');
 }

@@ -6,11 +6,11 @@
 //   is the mark's own and one blank line beside it;
 // - Tags-Stay-Even: a settled note's tags still pair up, or the mark is refused as it was;
 // - Stale-Is-Refused: a mark that is no longer where it was read settles nothing;
-// - Pieces-Cover-The-Mark: what is drawn is placed by the words each line shows.
+// - Parts-Cover-The-Mark: every byte of a mark is drawn as a sign or as words, once.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { markup, noteBlocks, textOf } from '../../../src/librarian/html-note.ts';
-import { settleTyped, typedMarks, typedPieces, typedWords, type Settled, type TypedMark, type Verdict } from '../../../src/librarian/typed-marks.ts';
+import { markup, textOf } from '../../../src/librarian/html-note.ts';
+import { partsOf, settleTyped, typedMarks, typedWords, type Settled, type TypedMark, type Verdict } from '../../../src/librarian/typed-marks.ts';
 
 const note = (body: string, head = '') => `<!doctype html>\n<meta charset="utf-8">\n<title>Harbour</title>\n${head}<body>\n<h1>Harbour</h1>\n\n${body}\n</body>\n`;
 const BY = 'author="Quill" date="2026-11-02T08:15:00Z" ripple="rp_1"';
@@ -280,48 +280,29 @@ test('a mark that is not where it was read is refused as stale, a copy of it els
 
 // ---- drawing ------------------------------------------------------------------------------
 
-test('the pieces of a mark cover it, line by line, at the words each line shows', () => {
-  const html = note([
+test('the parts of a mark cover it in order, each stretch as what it is, whatever tags are inside', () => {
+  const parts = (body: string) => {
+    const html = note(body);
+    return typedMarks(html).map((mark) => {
+      const shown = partsOf(html, mark);
+      assert.equal(shown.map(({ span }) => html.slice(...span)).join(''), mark.raw);
+      return shown.flatMap(({ part, span }) => (span[0] < span[1] ? [[part, html.slice(...span)]] : []));
+    });
+  };
+  assert.deepEqual(parts([
     `<p>One &amp; {${BY}~~<em>two</em>~&gt;tw<a href="A.html">o &lt;b</a>~~}.</p>`,
     '<ul>\n<li>a{++</li>\n<li>b++}</li>\n</ul>',
     '<p>{++- c++}</p>',
-  ].join('\n\n'));
-  const lines = noteBlocks(html).map((b) => b.text);
-  const shown = typedPieces(html, typedMarks(html)).map((p) => [p.mark, p.line, p.part, lines[p.line]!.slice(p.off, p.off + p.len)]);
-  assert.deepEqual(shown, [
-    [0, 1, 'sign', `{${BY}~~`], [0, 1, 'was', 'two'], [0, 1, 'sign', '~>'], [0, 1, 'now', 'two <b'], [0, 1, 'sign', '~~}'],
-    [1, 2, 'sign', '{++'], [1, 3, 'now', 'b'], [1, 3, 'sign', '++}'],
-    [2, 4, 'sign', '{++- '], [2, 4, 'now', 'c'], [2, 4, 'sign', '++}'],
-  ]);
-});
-
-test('the pieces of thousands of marks are read in one pass over the note, in one paragraph and in many', () => {
-  const COUNT = 4000;
-  for (const body of ['<p>one {++two++}</p>\n'.repeat(COUNT), `<p>${'one {++two++} '.repeat(COUNT)}</p>`]) {
-    const html = note(body);
-    const marks = typedMarks(html);
-    let read = 0;
-    const pieces = typedPieces(html, marks, (part) => { read += part.length; return textOf(part); });
-    assert.equal(pieces.length, COUNT * 3);
-    assert.ok(read <= html.length, `${read} characters read of ${html.length}`);
-  }
-});
-
-test('the pieces are placed by the text as the reader given reads it, a raw closer before a later tag included', () => {
-  // as a browser reads them: `<<}` is text, and caf&eacute; is four letters
-  const browser = (html: string) => html.replace(/<\/?[a-z][^>]*>/g, '').replaceAll('&eacute;', '\u00e9');
-  const shown = (body: string) => {
-    const html = note(body);
-    return typedPieces(html, typedMarks(html), browser).map((p) => [p.part, p.off, p.text]);
-  };
-  assert.deepEqual(shown('<p>x {>>q<<} and <em>b</em></p>'), [['sign', 2, '{>>'], ['note', 5, 'q'], ['sign', 6, '<<}']]);
-  assert.deepEqual(shown('<p>caf&eacute; {++b&eacute;++}</p>'), [['sign', 5, '{++'], ['now', 8, 'b\u00e9'], ['sign', 10, '++}']]);
-});
-
-test('a highlight and a comment are drawn as such', () => {
-  const html = note('<p>{==a==}{&gt;&gt;q&lt;&lt;}</p>');
-  assert.deepEqual(typedPieces(html, typedMarks(html)).map((p) => [p.part, p.off, p.len]), [
-    ['sign', 0, 3], ['mark', 3, 1], ['sign', 4, 3], ['sign', 7, 3], ['note', 10, 1], ['sign', 11, 3],
+    '<p>x {>>q<<} and <em>b</em>, caf&eacute; {++b&eacute;++}</p>',
+    '<p>{==a==}{&gt;&gt;q&lt;&lt;}</p>',
+  ].join('\n\n')), [
+    [['sign', `{${BY}~~`], ['was', '<em>two</em>'], ['sign', '~&gt;'], ['now', 'tw<a href="A.html">o &lt;b</a>'], ['sign', '~~}']],
+    [['sign', '{++'], ['now', '</li>\n<li>b'], ['sign', '++}']],
+    [['sign', '{++- '], ['now', 'c'], ['sign', '++}']],
+    [['sign', '{>>'], ['note', 'q'], ['sign', '<<}']],
+    [['sign', '{++'], ['now', 'b&eacute;'], ['sign', '++}']],
+    [['sign', '{=='], ['mark', 'a'], ['sign', '==}']],
+    [['sign', '{&gt;&gt;'], ['note', 'q'], ['sign', '&lt;&lt;}']],
   ]);
 });
 

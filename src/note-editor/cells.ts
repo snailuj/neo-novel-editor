@@ -26,7 +26,7 @@ import { draftField, setDraft, shifted, type Draft } from './draft.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
 import { cellGuard, effectsOf } from './guard.ts';
-import { noteHost } from './host.ts';
+import { inCells, noteHost } from './host.ts';
 import { keepPlace } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
@@ -344,7 +344,7 @@ class Keeper implements PluginValue {
       cellEditors.set(this.note, seat.view);
     }
     if (!stays) openMore(box, false);
-    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event), act: (act, byKey) => { alter(this.note, act, 0, byKey); } });
+    seated.set(box, { cell, typed: () => this.typed(seat), caret: () => this.caret(seat), press: (event) => this.press(seat, event), act: (act, byKey) => { alter(this.note, act, 0, byKey); } });
     return seat;
   }
 
@@ -389,6 +389,7 @@ class Keeper implements PluginValue {
         theme,
         modelField.init(({ doc: text }) => parseCell(text.sliceString(0, text.length, "\n"))),
         live,
+        note.state.facet(inCells),
         EditorView.contentAttributes.of(name),
         EditorView.editorAttributes.of({ class: "hne-cell" }),
         place.lock ? [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: "-1" })] : [],
@@ -457,6 +458,12 @@ class Keeper implements PluginValue {
   private readonly key = (event: KeyboardEvent): void => {
     if (runScopeHandlers(this.note, event, "editor")) event.preventDefault();
   };
+
+  /** The cell's editor, and where in the note what it holds begins. */
+  private typed({ view, lead }: Seat): { view: EditorView; from: number } | null {
+    const place = this.note.state.field(placeField, false);
+    return view && place ? { view, from: place.from + lead.length } : null;
+  }
 
   private caret({ view, cell }: Seat): Rect | null {
     return view?.coordsAtPos(view.state.selection.main.head) ?? cell.getBoundingClientRect();

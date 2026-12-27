@@ -26,7 +26,7 @@ test('a vault with no books opens on its notes, and one is opened, typed in and 
     await expect(placeButton(page, 'notes')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator(`${PAGE}`)).toContainText('Choose a note');
     await openNote(page, 'Tide tables', 'Lore', 'Coast');
-    await expect(page.locator(LINES).nth(1)).toHaveText('The harbour floods twice a day.');
+    await expect(page.locator(LINES).first()).toHaveText('The harbour floods twice a day.');
     await editAt(page, 'floods twice a day');
     await page.keyboard.type(' Once at night.');
     await expect.poll(() => onDisk(library, TIDES)).toBe(VAULT[TIDES].replace('twice a day.', 'twice a day. Once at night.'));

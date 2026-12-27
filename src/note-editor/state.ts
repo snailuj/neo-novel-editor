@@ -8,6 +8,9 @@ import { parseModel, type Model, type Range } from './model.ts';
 /** Marks a change the editor built itself, which the filter lets through. */
 export const trusted = Annotation.define<boolean>();
 
+/** The note as it is read: a byte order mark would be words before the head, so it is a space there. The file keeps it. */
+export const readable = (state: EditorState): string => state.sliceDoc().replace(/^\uFEFF/, " ");
+
 /** Marks an edit as made through one table cell, by where that cell's content starts, or -1 once that place is gone. */
 export const throughCell = StateEffect.define<number>({ map: (start, changes) => (start < 0 ? -1 : (changes.mapPos(start, -1, MapMode.TrackDel) ?? -1)) });
 
@@ -27,7 +30,7 @@ export function rawChanges(tr: Transaction): Raw[] {
 
 /** The next model: moved along for plain typing or an edit in a table cell, otherwise read again. */
 function follow(model: Model, tr: Transaction): Model {
-  const source = tr.state.sliceDoc();
+  const source = readable(tr.state);
   const changes = rawChanges(tr);
   const [cell, ...others] = new Set(tr.effects.filter((e) => e.is(throughCell)).map((e) => e.value as number));
   if (cell !== undefined) return (!others.length && typedInCell(model, source, changes, cell)) || model.read(source);
@@ -36,7 +39,7 @@ function follow(model: Model, tr: Transaction): Model {
 }
 
 export const modelField = StateField.define<Model>({
-  create: (state) => parseModel(state.sliceDoc()),
+  create: (state) => parseModel(readable(state)),
   update: (model, tr) => (tr.docChanged ? follow(model, tr) : model),
 });
 

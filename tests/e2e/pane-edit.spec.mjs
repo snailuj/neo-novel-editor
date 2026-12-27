@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pagesTab, rowMenu, rowOf } from '../support/library-pages.mjs';
 import {
-  caretAt, columnSettled, keptWords, LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, readMarks, selectIn, VELL,
+  caretAt, columnSettled, keptWords, LINES, NOTE, NOTE_LINES, PAGE, pageAuthors, pageBeside, pageFile, paneAlert, readMarks, selectIn, VELL,
 } from '../support/pane-page.mjs';
 import { mergeHtml } from '../../server/merge/html.ts';
 import { addSuggestions } from '../../server/merge/marks.ts';
@@ -177,7 +177,7 @@ test('a clash in an ordinary note is accepted, closed and added from its cards',
     const card = (i) => page.locator(`.hoard-pane-marks .hoard-mark[data-mark="${marks[i].id}"]`);
     const press = (i, name) => card(i).getByRole('button', { name, exact: true }).click({ force: true });
     const stateOf = (i) => readMarks(library, id).find((m) => m.id === marks[i].id).state;
-    await expect(page.getByRole('button', { name: 'Edit this note' })).toBeVisible();
+    await expect(page.locator(NOTE)).toBeVisible();
 
     await press(0, 'Accept');
     await expect.poll(() => stateOf(0)).toBe('accepted');
@@ -185,7 +185,7 @@ test('a clash in an ordinary note is accepted, closed and added from its cards',
     await expect.poll(() => stateOf(1)).toBe('accepted');
     const both = note('The wall is <em>brick</em>.<br>It is old.', 'Dry rope', 'The bell rings at noon.');
     expect(pageFile(library, id)).toBe(both);
-    await expect(page.locator(LINES)).toHaveText(['Harbour', 'The wall is brick.It is old.', 'Dry rope', 'Nets & cork', 'The bell rings at noon.']);
+    await expect(page.locator(NOTE_LINES)).toHaveText(['The wall is brick.It is old.', 'Dry rope', 'Nets & cork', 'The bell rings at noon.']);
 
     // opened again, a card over words that are there is only closed
     await press(1, 'Open again');
