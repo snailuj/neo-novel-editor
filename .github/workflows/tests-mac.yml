@@ -22,10 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [part 2, cell-property alone]
-    name: watched (${{ matrix.tests }})
+        tests: [straight a, straight b, file]
+    name: part 2 (${{ matrix.tests }})
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +34,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run gen
-      - if: ${{ matrix.tests == 'part 2' }}
-        run: bash .github/trial/watch.sh node --test --test-shard=2/3 "tests/unit/**/*.test.ts"
-      - if: ${{ matrix.tests != 'part 2' }}
-        run: bash .github/trial/watch.sh node --test tests/unit/note-editor/cell-property.test.ts
+      - if: ${{ matrix.tests != 'file' }}
+        timeout-minutes: 22
+        run: node --test --test-shard=2/3 "tests/unit/**/*.test.ts"
+      - if: ${{ matrix.tests == 'file' }}
+        timeout-minutes: 22
+        run: |
+          code=0
+          node --test --test-shard=2/3 "tests/unit/**/*.test.ts" > "$RUNNER_TEMP/tests.log" 2>&1 || code=$?
+          grep -E "✖|^ℹ" "$RUNNER_TEMP/tests.log" || true
+          exit $code
