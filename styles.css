@@ -1798,7 +1798,7 @@ body.sync-open #bottombar { opacity: 1; }
   margin-block-start: 12px; border-block-start: 1px solid var(--sync-pop-line); font-size: 12px; color: var(--sync-pop-muted);
 }
 /* a narrow bar: the mark is never shed; below 700px it keeps its icon and badge. The bar is zoomed
-   by --ui-zoom, so these widths are the bar's own: 700px of bar is a 1050px window at 150% */
+   by --ui-zoom, so these widths are the bar's own: 700px of bar (its content box) is about a 1090px window at 150% */
 .ui-zoomed .sync-mark { white-space: nowrap; }
 @container (max-width: 700px) {
   .ui-zoomed #bottombar .sm-word { display: none; }
