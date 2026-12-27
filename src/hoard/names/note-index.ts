@@ -223,16 +223,26 @@ export class NoteIndex {
     return found.sort((a, b) => byText(a.title, b.title));
   }
 
+  /** The other names that one note alone goes by, which open that note (noteLinks in wiki/note-edit.ts). */
+  #otherNames(): Set<string> {
+    const by = new Map<string, number>();
+    for (const { note } of this.#notes.values()) {
+      for (const at of new Set(note.aliases.map(key))) by.set(at, (by.get(at) ?? 0) + 1);
+    }
+    return new Set([...by].flatMap(([at, notes]) => (notes === 1 ? [at] : [])));
+  }
+
   /** Every name that is used and that no note answers to, the most used first. */
   async deadNames(): Promise<DeadName[]> {
     await this.#current();
+    const others = this.#otherNames();
     const found = new Map<string, DeadName>();
     for (const [from, { note }] of this.#notes) {
       for (const link of note.links) {
         const name = this.#to(link) === null ? awaited(link) : null;
         // an address can miss a note whose name is there: the address is wrong, the name is not dead
         const at = name && key(name);
-        if (!name || !at || this.#named(name) !== null) continue;
+        if (!name || !at || others.has(at) || this.#named(name) !== null) continue;
         let dead = found.get(at);
         if (!dead) found.set(at, dead = { name, count: 0, notes: [], file: FILE.test(name) });
         dead.count++;
