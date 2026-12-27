@@ -128,6 +128,25 @@ describe("paste of an address", () => {
   }
 });
 
+describe("paste of text", () => {
+  const pasted: [string, string, string, Parameters<typeof paste>[1], string, string][] = [
+    ["choosing a note: a whole [[link]] finds its note", "See ^.", "[", { text: "[[Keeper]]" }, "See [Keeper^.", NAME],
+    ["choosing a note: its signs and line breaks are dropped", "See ^.", "[", { text: "Salt\n[the]|road\n" }, "See [Salt theroad^.", NAME],
+    ["choosing a note: its formatting too", "See ^.", "[", { text: "Salt road", html: "<p><b>Salt</b></p><p>road</p>" }, "See [Salt road^.", NAME],
+    ["typing words: on one line", "See ^.", "[kee|", { text: "the [old]\none" }, "See [Keeper|the [old] one^.", "typing words"],
+    ["typing words: its formatting is dropped", "See ^.", "[kee|", { text: "the one", html: "<p><b>the</b></p><p>one</p>" }, "See [Keeper|the one^.", "typing words"],
+  ];
+  for (const [name, before, pressed, given, after, state] of pasted) {
+    it(name, () => {
+      const { editor } = writeAt(before);
+      keys(editor, pressed);
+      paste(atCaret(editor), given);
+      expect(written(editor)).toBe(after);
+      expect(stateOf(editor)).toBe(state);
+    });
+  }
+});
+
 describe("click on a link", () => {
   const click = (target: Element, init: MouseEventInit = {}) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, ...init }));
   const drawn = (editor: ReturnType<typeof writeAt>["editor"]) => editor.view.dom.querySelector("[data-href], [data-name]")!;
