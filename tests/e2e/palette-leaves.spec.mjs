@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { EDITOR, PAGE, placeButton } from '../support/notes-vault.mjs';
 import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, run } from '../support/palette.mjs';
@@ -9,7 +9,8 @@ import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, run } from '../sup
 //   command is carried out; nor does a second quick Enter, or the second click of a double click;
 // - in every field, words typed before it opened are saved as they are when the window is left, no
 //   redraw under it drops them, and the writer goes on typing where they were;
-// - a dialog that comes up under it closes it with nothing run, and has the keyboard.
+// - a dialog that comes up under it closes it with nothing run, and has the keyboard;
+// - should it fail as it opens, nothing of it stays, and the log says so.
 
 const FIRST = '#chapters .chapter-body p';
 const words = (page) => page.locator('#chapters').evaluate((el) => [el.textContent, el.querySelectorAll('p, .chapter').length]);
@@ -76,6 +77,34 @@ for (const [side, target] of [['book', FIRST], ['notes', `${EDITOR} .cm-line`]])
     }
   });
 }
+
+test('what is typed straight after a command arrives whole: a space, a line, a space first of all', async () => {
+  const vault = await launch('book');
+  const { page } = vault;
+  try {
+    // one that asks nothing of the menu, which can keep the keys waiting
+    await page.evaluate(() => {
+      window.NeoPalette.add(() => [{ id: 'test.at-once', words: 'Done at once', key: null, place: '', blocked: null, run() { window.took = performance.now(); } }]);
+      window.addEventListener('keyup', (e) => { window.lastKey = e.timeStamp; }, true);
+    });
+    const lines = () => page.locator('#chapters').evaluate((el) => [...el.querySelectorAll('.chapter-body p')].map((p) => p.textContent));
+    for (const [keys, first] of [[['a', ' ', 'b'], 'Thea b harbour'], [[' ', 'a'], 'The a harbour'], [['a', 'Enter', 'b'], 'Thea'], [[' ', 'Enter', 'b'], 'The ']]) {
+      await choose(page, FIRST, 3);
+      const before = await lines();
+      await openPalette(page);
+      await page.locator(FIELD).fill('done at once');
+      for (const key of ['Enter', ...keys]) await page.keyboard.press(key);
+      expect(await page.evaluate(() => window.lastKey - window.took), 'typed within the quiet time').toBeLessThan(300);
+      await expect.poll(async () => (await lines())[0], { message: keys.join('') }).toContain(first);
+      expect((await lines()).length, keys.join('')).toBe(before.length + (keys.includes('Enter') ? 1 : 0));
+      await page.waitForTimeout(300);
+      for (let i = 0; i < 8 && JSON.stringify(await lines()) !== JSON.stringify(before); i++) await page.keyboard.press('Control+z');
+      expect(await lines()).toEqual(before);
+    }
+  } finally {
+    await vault.fixture.close();
+  }
+});
 
 test('an Enter that a command presses itself reaches the page, though the Enter that ran it is still down', async () => {
   const vault = await launch('shelf');
@@ -208,6 +237,22 @@ const DIALOGS = {
     document.body.append(bd);
     setTimeout(() => { bd.hidden = false; }, 50);
   }, 'fine'],
+  // a plugin's, with no mark on it but what the browser knows
+  'the browser\'s own, to be answered': [() => {
+    const el = document.createElement('dialog');
+    el.innerHTML = '<p>Waiting</p><button>Fine</button>';
+    el.querySelector('button').onclick = () => { window.answer = 'fine'; el.close(); el.remove(); };
+    document.body.append(el);
+    setTimeout(() => { el.showModal(); }, 50);
+  }, 'fine'],
+  'the browser\'s own, with a field': [() => {
+    const el = document.createElement('dialog');
+    el.innerHTML = '<input>';
+    el.onkeydown = (e) => { e.stopPropagation(); };
+    el.onclose = () => { el.remove(); };
+    document.body.append(el);
+    el.showModal();
+  }, null],
 };
 test('a dialog that comes up while it is open closes it with nothing run, and has the keys', async () => {
   const { page, fixture } = await launch('book');
@@ -219,16 +264,18 @@ test('a dialog that comes up while it is open closes it with nothing run, and ha
       await page.keyboard.type('cut');
       await page.evaluate(show);
       await closed(page);
-      const dialog = page.locator('.modal-backdrop:not([hidden])');
+      const dialog = page.locator('.modal-backdrop:not([hidden]), dialog[open]');
       await expect(dialog, name).toHaveCount(1);
       expect(await dialog.evaluate((el) => el.contains(document.activeElement)), `${name} has the keyboard`).toBe(true);
-      // the Enter that was on its way to the palette answers nothing
+      // the letters and the Enter that were on their way to the palette answer nothing
+      if (answer) await page.keyboard.press('t');
       await page.keyboard.press('Enter');
       await expect(dialog, name).toHaveCount(1);
       await page.waitForTimeout(400);
       if (answer) {
         await page.keyboard.press('Enter');
         await expect.poll(() => page.evaluate(() => window.answer), name).toBe(answer);
+        await page.evaluate(() => { window.answer = null; });
       } else {
         await page.keyboard.type('Rope');
         await expect(dialog.locator('input')).toHaveValue('Rope');
@@ -236,10 +283,53 @@ test('a dialog that comes up while it is open closes it with nothing run, and ha
       }
       await expect(dialog, name).toHaveCount(0);
       expect(await words(page), name).toEqual(before);
+      // the browser hands the focus back as its own goes, and so the palette does for it
+      if (/browser/.test(name)) expect(await page.evaluate(() => [document.activeElement.className, String(getSelection())]), name).toEqual([expect.stringContaining('chapter-body'), 'harbour']);
       expect(await page.evaluate(() => localStorage.getItem('neo.palette.lately'))).toBe(null);
     }
   } finally {
     await fixture.close();
+  }
+});
+
+test('a box of the browser\'s that waits for nothing neither closes it nor keeps it from opening', async () => {
+  const { page, fixture } = await launch('shelf');
+  try {
+    await openPalette(page);
+    await page.evaluate(() => { const el = document.createElement('dialog'); el.textContent = 'By the way'; document.body.append(el); el.show(); });
+    await page.waitForTimeout(100);
+    await expect(page.locator(PALETTE)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await openPalette(page);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('should it fail as it opens, it goes, says so and is in the log, and the writer types on; it opens once it can', async () => {
+  const vault = await launch('book');
+  const { page, library } = vault;
+  try {
+    const log = path.join(library, 'neo-errors.log');
+    await choose(page, FIRST, 3);
+    await page.evaluate(() => {
+      window.broken = true;
+      window.NeoPalette.add(() => [{ id: 'test.no-words', words: window.broken ? undefined : 'Mended', key: null, place: '', blocked: null, run() {} }]);
+    });
+    await page.keyboard.press('Control+p');
+    await expect(page.locator('#hint')).toContainText('Run a command did not work');
+    await closed(page);
+    expect(await page.evaluate(() => Object.hasOwn(document, 'activeElement'))).toBe(false);
+    await expect.poll(() => (existsSync(log) ? readFileSync(log, 'utf8') : '')).toContain('palette: opening it');
+    await page.keyboard.type('Q');
+    await expect(page.locator(FIRST).first()).toContainText('TheQ harbour');
+    await page.evaluate(() => { window.broken = false; });
+    await openPalette(page);
+    await page.keyboard.type('mended');
+    await expect(page.locator(`${CHOSEN} .palette-words`)).toHaveText('Mended');
+  } finally {
+    await vault.fixture.close();
   }
 });
 
