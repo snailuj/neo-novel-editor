@@ -69,3 +69,19 @@ export async function stampedWav(file: string, seconds: number, stated?: number)
     await handle.close();
   }
 }
+
+const FAKE_CLAUDE_FILE = fileURLToPath(new URL('fake-claude.ts', import.meta.url));
+/** The fake claude, doing what the script file says. */
+export const fakeClaude = (scriptFile: string): Command => ({ program: process.execPath, lead: [FAKE_CLAUDE_FILE, scriptFile] });
+
+export interface Asked {
+  args: string[];
+  cwd: string;
+  stdin: string;
+  mark: string | null;
+}
+
+export async function askedOf(scriptFile: string): Promise<Asked[]> {
+  if (!existsSync(`${scriptFile}.calls`)) return [];
+  return (await readFile(`${scriptFile}.calls`, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
