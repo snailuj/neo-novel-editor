@@ -367,13 +367,14 @@ body.light .hoard-tree-error { color: var(--red); }
 
 /* Comments on the page shown (marks/pane-marks.ts): under the page after a rule, drawn on
    its lines with the plugin's own highlights. The cards are NEO's sticky shape on paper. */
-::highlight(hoard-pane-comment) { background-color: var(--pc-mark); }
-::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
-::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
-::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
-::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
+/* in the column alone: a style for the whole window is worked out for every element of a long note */
+:where(.hoard-page-column)::highlight(hoard-pane-comment) { background-color: var(--pc-mark); }
+:where(.hoard-page-column)::highlight(hoard-pane-highlight) { background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
+:where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
 /* the words of the card the writer is at, over what already marks them */
-::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: inherit; }
+:where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: inherit; }
 .hoard-pane-marks { margin-block-start: 40px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
 .hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
 .hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
@@ -512,7 +513,7 @@ button.hoard-typed-note:hover { background: color-mix(in srgb, var(--accent) 12%
 .hoard-search-where { display: block; font-size: 11px; color: var(--muted); }
 .hoard-search-words { display: block; overflow-wrap: anywhere; }
 .hoard-search-words mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; }
-::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+:where(.hoard-page-column)::highlight(hoard-wiki-found) { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 /* Ripple beside the book: two buttons, what waits for the judge, and a card per proposal
    whose buttons show on hover or focus, as a comment's do. A change shows the old words

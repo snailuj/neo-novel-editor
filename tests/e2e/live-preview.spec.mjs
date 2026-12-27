@@ -167,6 +167,20 @@ test('a comment and a suggestion show on their words as those move, and are the 
   });
 });
 
+// Each style written for a mark is worked out for every element it could be on, so one for the whole
+// window makes a long note a second slower to open.
+test('every kind of mark shows in the note\'s text, and is styled in the page column alone', async () => {
+  await besideNote(async ({ page }) => {
+    const unstyled = (selector) => page.locator(selector).first().evaluate((el) => ['comment', 'highlight', 'suggestion', 'insertion', 'flagged', 'active'].map((kind) => `hoard-pane-${kind}`)
+      .concat('hoard-wiki-found').filter((name) => {
+        const { backgroundColor, textDecorationLine } = getComputedStyle(el, `::highlight(${name})`);
+        return backgroundColor === 'rgba(0, 0, 0, 0)' && textDecorationLine === 'none';
+      }));
+    for (const text of [NOTE_LINES, `${NOTE} .hne-strong`]) expect(await unstyled(text), text).toEqual([]);
+    expect(await unstyled('#chapters p')).toHaveLength(7);
+  });
+});
+
 test('choosing marked words shows their card, and choosing a card shows its words', async () => {
   await besideNote(async ({ page, scroller }) => {
     await comment(page, 'walk it at dusk', 'Every day?');
@@ -497,6 +511,35 @@ test('a search opens a note at the words found, marked and in sight, in a table 
     await at(WALL, { pIdx: 8, off: 0, len: 'inland'.length });
     await expect.poll(found).toEqual(['inland']);
   });
+});
+
+test('a note long enough to hold the window as it opens says so first, on the screen, and a short one does not', async () => {
+  const ledger = Array.from({ length: 2500 }, (_, i) => `<p>Line ${i + 1} of the ledger, with words enough to make it as long as a line of a ledger is.</p>`).join('\n');
+  const vault = await launchVault({ notes: { ...VAULT, 'lore/Coast/Ledger.html': note('Ledger', ledger) } });
+  const { page } = vault;
+  try {
+    await unfold(page, 'Lore', 'Coast');
+    await row(page, 'Granite').click();
+    await expect(page.locator('#notes-page .hoard-wiki-title')).toHaveText('Granite');
+    const opened = (title) => page.evaluate((title) => new Promise((resolve) => {
+      const [status, heading] = ['.hoard-wiki-status', '.hoard-wiki-title'].map((s) => document.querySelector(`#notes-page ${s}`));
+      let [said, painted] = ['', false];
+      new MutationObserver((_changes, watch) => {
+        if (heading.textContent === title) { watch.disconnect(); resolve({ said, painted }); return; }
+        if (!status.textContent) return;
+        said = status.textContent;
+        // asked for after NEO's own, so a note drawn in that frame or before it comes first
+        requestAnimationFrame(() => { painted = true; });
+      }).observe(document.getElementById('notes-page'), { subtree: true, childList: true, characterData: true });
+      [...document.querySelectorAll('#notes-list .hoard-tree-name')].find((row) => row.querySelector('.hoard-tree-label').textContent === title).click();
+    }), title);
+    expect(await opened('Ledger')).toEqual({ said: '“Ledger” is long, so it takes a moment to open.', painted: true });
+    await expect(lineWith(page, 'Line 1 of the ledger')).toBeVisible();
+    await expect(page.locator('#notes-page .hoard-wiki-status')).toHaveText('');
+    expect(await opened('Granite')).toEqual({ said: '', painted: false });
+  } finally {
+    await vault.fixture.close();
+  }
 });
 
 test('a note read again keeps the place it was scrolled to', async () => {

@@ -96,6 +96,8 @@ export const CHIP = 'hoard-wiki-chip';
 export const CHIP_SOURCE = 'data-hoard-source';
 // the CSS highlight on words a search found on the page shown
 const FOUND = 'hoard-wiki-found';
+// letters of HTML past which a note takes a second or more to draw
+const LONG = 200_000;
 
 /** The paragraphs of one of NEO's own pages, one for each the main side counts (html.ts). An ordinary HTML note is its editor's to show (note-edit.ts). */
 function pageBlocks(page: string): HTMLTemplateElement {
@@ -384,6 +386,17 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
     body.replaceChildren(...lines);
   };
 
+  // A long note's editor holds the window for a second or more as it starts, so that is on the
+  // screen before it does. A window out of sight draws nothing to wait for.
+  const sayLong = async (id: string, page: StoredRead | null) => {
+    if (!page || page.html.length < LONG || stored?.id === id || !isHtmlNote(page.html)) return;
+    status.textContent = t('“{title}” is long, so it takes a moment to open.', { title: titleOf(id) });
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 100);
+      requestAnimationFrame(() => { setTimeout(resolve); });
+    });
+  };
+
   // The page to show and the list its links are read against, or null when another page has
   // been asked for or it did not read. What the writer types while they are read is not in
   // them, so it is saved and they are read again, before anything is drawn over it.
@@ -397,6 +410,7 @@ export function startWikiPane(neo: NeoApiV7, o: { changed: () => void }) {
         // own list, so one read earlier and answered later never decides them
         const library = await readList();
         const page = (await neo.invoke('pages.read', { id })) as StoredRead | null;
+        await sayLong(id, page);
         if (!wanted()) return null;
         if (typed === before) return { page, library };
       } catch (err) {
