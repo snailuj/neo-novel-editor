@@ -20,6 +20,7 @@ import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type E
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
 import { alter, cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { chooser, hungFrom } from './chooser.ts';
 import { settle } from './compose.ts';
 import { draftField, setDraft, shifted, type Draft } from './draft.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
@@ -322,7 +323,7 @@ class Keeper implements PluginValue {
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (activeElement === this.note.dom && !this.asked) return;
-    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
+    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip, .cm-tooltip"))) return;
     const target = this.target();
     if (target === activeElement) return;
     if (target === this.seat?.cell) target.focus({ preventScroll: true });
@@ -377,6 +378,8 @@ class Keeper implements PluginValue {
       extensions: [
         EditorState.lineSeparator.of("\n"),
         linkState,
+        chooser,
+        hungFrom(note),
         Prec.highest(keymap.of(cellMoves.map(([key, move]) => ({ key, run: () => move(note) })))),
         historyOf(note),
         drawSelection(),

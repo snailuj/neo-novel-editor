@@ -10,6 +10,9 @@ const codeBg = "var(--hne-code-bg, #f6f8fa)";
 const border = "var(--hne-border, #d0d7de)";
 const mono = "var(--hne-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
 
+/** Small words on a tint, where the muted colour alone is too faint. */
+const mutedOnTint = `color-mix(in srgb, ${text} 45%, ${muted})`;
+
 /** How code and small letters look, in the text and in a cell at rest alike. */
 const looks = {
   code: { fontFamily: mono, fontSize: "0.9em", backgroundColor: codeBg, borderRadius: "3px", padding: "0.1em 0.25em" },
@@ -88,14 +91,47 @@ const table = {
   "@media (pointer: coarse)": { ".hne-table td, .hne-table th, .hne-table thead th": { paddingBlock: "9px" } },
 };
 
+/** A link being typed, and what hangs under a link (chooser.ts). */
+const linking = {
+  ".hne-draft": { backgroundColor: `color-mix(in srgb, ${accent} 18%, transparent)`, borderRadius: "3px", boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" },
+  ".hne-draft-sign": { color: mutedOnTint },
+  // as wide as its words, wherever it starts, and no wider than the note
+  ".hne-hanging": { boxSizing: "border-box", inlineSize: "max-content", maxInlineSize: "100%", fontSize: "14px", lineHeight: "1.35", textAlign: "start", whiteSpace: "normal", overflowWrap: "anywhere", cursor: "default", boxShadow: "0 6px 24px rgba(0, 0, 0, 0.22)" },
+  ".hne-hanging kbd": { font: "inherit", fontSize: "12px", color: text, border: `1px solid ${border}`, borderRadius: "4px", padding: "0 5px" },
+  ".hne-chooser": { display: "flex", flexDirection: "column", inlineSize: "26rem" },
+  ".hne-rows": { position: "relative", flex: "0 1 auto", minBlockSize: "0", maxBlockSize: "min(270px, 40vh)", overflowY: "auto", overscrollBehavior: "contain", listStyle: "none", margin: "0", padding: "0" },
+  ".hne-row": { boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "center", minBlockSize: "48px", padding: "4px 12px 4px 13px", borderInlineStart: "3px solid transparent", cursor: "pointer" },
+  ".hne-row:hover": { backgroundColor: codeBg },
+  ".hne-row[aria-selected=true]": { backgroundColor: "var(--hne-raised, #eaeef2)", borderInlineStartColor: accent },
+  ".hne-row-hit": { fontWeight: "700", textDecoration: "underline", textDecorationColor: accent, textDecorationThickness: "2px", textUnderlineOffset: "3px" },
+  ".hne-row-detail": { color: muted, fontSize: "12px" },
+  ".hne-row[aria-selected=true] .hne-row-detail": { color: mutedOnTint },
+  ".hne-row-none:not(:first-child)": { borderBlockStart: `1px solid ${border}` },
+  ".hne-keys": { flex: "none", display: "flex", flexWrap: "wrap", gap: "4px 12px", margin: "0", padding: "7px 13px", borderBlockStart: `1px solid ${border}` },
+  ".hne-key": { color: muted, fontSize: "12px", whiteSpace: "nowrap" },
+  ".hne-strip": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 14px", minBlockSize: "44px", paddingInline: "12px" },
+  // without the keyboard in the note no caret is in a link
+  "&.hne-editor:not(:focus-within) .hne-link-strip": { visibility: "hidden" },
+  ".hne-strip-lead": { paddingBlock: "6px", fontWeight: "600" },
+  ".hne-quiet": { color: muted, fontWeight: "400" },
+  ".hne-strip-buttons": { display: "flex", flexWrap: "wrap", marginInline: "-8px" },
+  ".hne-strip-button": { display: "inline-flex", alignItems: "center", gap: "6px", minBlockSize: "44px", minInlineSize: "44px", paddingInline: "8px", font: "inherit", color: accent, background: "none", border: "none", borderRadius: "4px", cursor: "pointer" },
+  ".hne-strip-button:hover": { textDecoration: "underline" },
+  ".hne-strip-button:focus-visible": { outline: `2px solid ${accent}`, outlineOffset: "-3px" },
+  ".hne-strip-button[hidden]": { display: "none" },
+};
+
 export const theme = EditorView.baseTheme({
   ...table,
+  ...linking,
   "&": { color: text, backgroundColor: "var(--hne-bg, transparent)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--hne-font, system-ui, sans-serif)", lineHeight: "1.6" },
   "&.hne-source .cm-scroller": { fontFamily: mono },
   ".cm-content": { caretColor: text },
   ".cm-cursor": { borderLeftColor: text },
+  // CodeMirror's own is a light one, whatever the page is
+  "&light.cm-editor .cm-selectionBackground, &light.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "var(--hne-selection, #d7d4f0)" },
   ".cm-tooltip": { color: text, backgroundColor: "var(--hne-tooltip-bg, var(--hne-bg, Canvas))", border: `1px solid ${border}`, borderRadius: "6px", overflow: "hidden" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit", maxHeight: "16em" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "0.4em 0.8em", color: text },

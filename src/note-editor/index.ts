@@ -8,6 +8,7 @@ import { Compartment, EditorSelection, EditorState, Transaction, type Extension 
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { cellEditors, editorAtCaret, placeField } from './cell-state.ts';
 import { cells } from './cells.ts';
+import { chooser } from './chooser.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { settledDoc } from './draft-edits.ts';
 import { draftField, readDraft } from './draft.ts';
@@ -77,7 +78,7 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-const page: Extension = [live, cells, PHONE ? [] : leaving, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
+const page: Extension = [chooser, live, cells, PHONE ? [] : leaving, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
 
 /** The page's own colours, so HTML view reads as well in the dark as live mode does. */
 const markup = HighlightStyle.define([

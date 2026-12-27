@@ -199,6 +199,10 @@ export const nameOf = (row: Row): string =>
 export const wordsFor = (row: Row): string =>
   row.kind === "note" ? (row.note.alias ?? plainName(row.note.title)) : row.kind === "web" ? row.shown : plainName(nameOf(row));
 
+/** A row as a sentence says it. */
+export const describe = (row: Row): string =>
+  row.kind === "note" ? row.note.title : row.kind === "web" ? row.shown : row.kind === "none" ? `${row.name}, no note yet` : "nothing: the link goes, the words stay";
+
 export const drafts: Extension = [
   draftField,
   // undo gives back the draft along with its characters

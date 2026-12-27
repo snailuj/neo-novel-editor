@@ -3,7 +3,8 @@
 
 import { isolateHistory } from '@codemirror/commands';
 import { StateEffect, StateField, type EditorState, type TransactionSpec } from '@codemirror/state';
-import { leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
+import { EditorView } from '@codemirror/view';
+import { describe, leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
 import { insertText } from './edits.ts';
 import { noteHost } from './host.ts';
 import { closeTag, escapeAttr, escapeText, openTag, openWithoutId } from './markup.ts';
@@ -116,7 +117,7 @@ export function take(state: EditorState, r: Reading, to: "name" | "words" | "sta
     ...step("input.complete"),
     ...(name + sign !== r.source && { changes: { from: r.nameFrom, to: r.nameTo, insert: name + sign } }),
     ...(to !== "stay" && { selection: { anchor: to === "name" ? nameTo : draft.to } }),
-    effects: setDraft.of(draft),
+    effects: [setDraft.of(draft), ...(to === "words" ? [EditorView.announce.of(`Leads to ${describe(row)}`)] : [])],
   };
 }
 

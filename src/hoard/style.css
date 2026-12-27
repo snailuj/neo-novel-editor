@@ -213,6 +213,7 @@ body.light .hoard-tree-error { color: var(--red); }
   --hne-text: currentColor; --hne-muted: var(--muted); --hne-accent: var(--accent); --hne-on-accent: var(--bg);
   --hne-border: color-mix(in srgb, var(--muted) 45%, transparent); --hne-tooltip-bg: var(--pane);
   --hne-code-bg: color-mix(in srgb, var(--muted) 14%, transparent);
+  --hne-raised: color-mix(in srgb, var(--muted) 22%, var(--pane)); --hne-selection: color-mix(in srgb, var(--accent) 28%, transparent);
   margin-block-end: 12px; cursor: text;
 }
 /* the pane scrolls and not the note, so a table's buttons can lie over what comes after the note */
