@@ -296,6 +296,34 @@ test('Done pressed in the middle of a composed word keeps the word and goes back
   }
 });
 
+test('a save that fails says what will be done about it, which is true while the note is read, and is done with nothing pressed', async () => {
+  const { context, page, errors } = await v.phone();
+  await open(page, HARBOUR);
+  const alert = page.locator('#notes-page .hoard-pane-marks [role=alert]').filter({ hasText: /./ });
+  const said = 'Your change was not saved: the server does not answer. It is still in the note. NEO tries again when the connection returns, when you type more and when you leave the note.';
+  let line = 'The last line.';
+  for (const [words, first] of [[' Said before Done.', 'the warning'], [' Said after Done.', 'Done']]) {
+    const before = v.read(HARBOUR);
+    await edit(page).tap();
+    await tapLine(page, 'The last line.');
+    await page.keyboard.press('End');
+    await context.setOffline(true);
+    await page.keyboard.type(words);
+    if (first === 'the warning') await expect(alert, words).toHaveText(said, { timeout: 15_000 });
+    await done(page).tap();
+    await reads(page, words);
+    await expect(alert, words).toHaveText(said, { timeout: 15_000 });
+    expect(v.read(HARBOUR)).toBe(before);
+    await context.setOffline(false);
+    await expect.poll(() => v.read(HARBOUR), { timeout: 20_000 }).toBe(before.replace(line, line += words));
+    await expect(alert, words).toHaveCount(0);
+    await reads(page, `${words} and saved`);
+    // or Edit would be taken for the second press of a double one
+    await page.waitForTimeout(700);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('a page of NEO\'s own is typed in as before, with no button left over from the note before it', async () => {
   const { page } = await v.phone();
   await open(page, HARBOUR);

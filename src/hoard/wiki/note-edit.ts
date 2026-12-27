@@ -622,7 +622,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   const warning = saveWarning(o);
-  const notSaved = (why: string) => warning.failed(`Your change was not saved: ${why}. It is still in the editor; type again to retry.`);
+  const touched = window.matchMedia('(pointer: coarse)');
+  // on a phone the note may be locked by now, or be before the words are read
+  const notSaved = (why: string) => warning.failed(touched.matches
+    ? t('Your change was not saved: {why}. It is still in the note. NEO tries again when the connection returns, when you type more and when you leave the note.', { why })
+    : t('Your change was not saved: {why}. It is still in the editor; type again to retry.', { why }));
 
   async function round() {
     const at = session;
