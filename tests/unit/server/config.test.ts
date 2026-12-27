@@ -18,7 +18,7 @@ const refuses = (p: Promise<unknown>, pattern: RegExp) => assert.rejects(p, (e: 
 test('flags, environment and defaults combine, with flags winning over the environment', async (t) => {
   const h = tempHoard(t);
   const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_PORT: '9000', NEO_SERVER_HOST: '100.64.0.5', NEO_SERVER_LIBRARIAN: LIBRARIAN };
-  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', web: BUILT, allowHosts: [], author: null, librarian: { name: 'Lib', email: 'lib@example.invalid' }, idleSeconds: 60, syncSeconds: 300, oldVault: null, embedDevice: 'cpu' });
+  assert.deepEqual(await parseConfig([], env), { repo: h.repo, library: 'library', host: '100.64.0.5', port: 9000, state: h.state, uv: 'uv', web: BUILT, allowHosts: [], author: null, librarian: { name: 'Lib', email: 'lib@example.invalid' }, idleSeconds: 60, syncSeconds: 300, embedDevice: 'cpu' });
   const flags = await parseConfig(['--port', '9100', '--library', 'shelf/', '--host', '127.0.0.2', '--repo', h.repo, '--state', h.state], { NEO_SERVER_PORT: '1', NEO_SERVER_LIBRARIAN: LIBRARIAN });
   assert.deepEqual([flags.port, flags.library, flags.host], [9100, 'shelf', '127.0.0.2']);
   const defaults = await parseConfig([], { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN });
@@ -84,14 +84,9 @@ test('an author that is not "Name <email>", an idle period under a second and a 
   for (const bad of ['-1', '2.5', 'often']) await refuses(parseConfig(['--sync-seconds', bad], env), /sync/);
 });
 
-test('the old vault comes from --old-vault or NEO_SERVER_OLD_VAULT and must be a folder; the embedding device defaults to cpu', async (t) => {
+test('the embedding device comes from --embed-device or NEO_SERVER_EMBED_DEVICE', async (t) => {
   const h = tempHoard(t);
   const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
-  const vault = path.join(h.root, 'old-vault');
-  mkdirSync(vault);
-  assert.equal((await parseConfig(['--old-vault', vault], base)).oldVault, vault);
-  assert.equal((await parseConfig([], { ...base, NEO_SERVER_OLD_VAULT: vault })).oldVault, vault);
-  await refuses(parseConfig(['--old-vault', path.join(h.root, 'missing')], base), /old vault .* is not a folder/);
   assert.equal((await parseConfig(['--embed-device', 'dml'], base)).embedDevice, 'dml');
   assert.equal((await parseConfig([], { ...base, NEO_SERVER_EMBED_DEVICE: 'cuda' })).embedDevice, 'cuda');
 });
@@ -103,6 +98,47 @@ test('the librarian\'s identity comes from the flag or the environment, and the 
   assert.deepEqual((await parseConfig(['--librarian', 'Flag <flag@example.invalid>'], { ...env, NEO_SERVER_LIBRARIAN: LIBRARIAN })).librarian, { name: 'Flag', email: 'flag@example.invalid' });
   await refuses(parseConfig([], env), /--librarian/);
   for (const bad of ['', 'Just A Name', 'Name <>']) await refuses(parseConfig(['--librarian', bad], env), /librarian/);
+});
+
+test('--folders or NEO_SERVER_FOLDERS names what of the clone\'s top is served, a dot making a file, and leaves no library folder', async (t) => {
+  const h = tempHoard(t);
+  const base = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const flag = await parseConfig(['--folders', ' inbox, lore/ ,INDEX.html'], { ...base, NEO_SERVER_FOLDERS: 'writing' });
+  assert.equal(flag.library, '');
+  assert.deepEqual(flag.folders?.names(), ['.neo/', 'Conflicts/', 'INDEX.html', 'Unsaved/', 'book-*/', 'inbox/', 'library.json', 'lore/']);
+  const env = await parseConfig([], { ...base, NEO_SERVER_FOLDERS: 'writing' });
+  assert.equal(env.folders?.serves('writing/a.html'), true);
+  assert.equal(env.folders?.serves('inbox/a.html'), false);
+  assert.equal((await parseConfig([], base)).folders, undefined, 'without a list the server serves one folder, as before');
+});
+
+test('a list that could not be served as written is refused with the entry named', async (t) => {
+  const h = tempHoard(t);
+  const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const cases: [string, RegExp][] = [
+    ['', /names nothing/], ['  ', /names nothing/],
+    ['inbox,,lore', /""/], ['inbox,lore,', /""/],
+    ['inbox/sub', /"inbox\/sub"/], ['inbox//', /"inbox\/\/"/], ['/inbox', /"\/inbox"/], ['INDEX.html/', /"INDEX\.html\/"/],
+    ['lore\\x', /"lore\\\\x"/], ['a*b', /"a\*b"/], ['con', /"con"/],
+    ['.github', /"\.github"/], ['.neo', /"\.neo"/], ['_meta', /"_meta"/], ['_index.html', /"_index\.html"/],
+    ['lore,Lore', /case.*"lore"|"lore".*case/i], ['a.html,A.html', /case/],
+    ['backups', /"backups"/], ['EXPORTS', /"EXPORTS"/], ['Node_Modules', /"Node_Modules"/],
+    ['library.json', /"library\.json"/], ['Library.JSON', /"Library\.JSON"/], ['book-fox', /"book-fox"/], ['Book-1', /"Book-1"/], ['unsaved', /"unsaved"/], ['Unsaved/', /"Unsaved\/"/],
+    ['Conflicts', /"Conflicts"/], ['conflicts/', /"conflicts\/"/],
+  ];
+  for (const [list, pattern] of cases) await refuses(parseConfig(['--folders', list], env), pattern);
+  // The twin: names that only look like the refused ones are served.
+  const ok = await parseConfig(['--folders', 'backups.html,my_notes,books,library,v1.2'], env);
+  for (const p of ['backups.html', 'my_notes/a', 'books/a', 'library/a', 'v1.2']) assert.equal(ok.folders?.serves(p), true, p);
+});
+
+test('a list and a library folder together are refused, wherever each comes from', async (t) => {
+  const h = tempHoard(t);
+  const env = { NEO_SERVER_REPO: h.repo, NEO_SERVER_STATE: h.state, NEO_SERVER_LIBRARIAN: LIBRARIAN };
+  const both = /--folders.*--library/;
+  await refuses(parseConfig(['--folders', 'inbox', '--library', 'library'], env), both);
+  await refuses(parseConfig(['--folders', 'inbox'], { ...env, NEO_SERVER_LIBRARY: 'library' }), both);
+  await refuses(parseConfig(['--library', 'library'], { ...env, NEO_SERVER_FOLDERS: 'inbox' }), both);
 });
 
 test('the page folder is --web, then NEO_SERVER_WEB, then web/www beside the code', async (t) => {

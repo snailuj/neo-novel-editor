@@ -20,6 +20,7 @@ function checked<T>(name: string, validate: Validator<T>, payload: unknown): T {
 export function startCompanion(host: ChannelHost, layer: Pick<GitLayer, 'head' | 'wrote'>, marks: MarkStore, pages: PageSource, writer?: LibraryWriter): Companion {
   const companion = new Companion({
     writer,
+    serves: host.paths.serves,
     library: () => host.paths.library(),
     marks,
     pages,

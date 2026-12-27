@@ -5,7 +5,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { TREES } from '../../src/hoard/pages/identity.ts';
 import { commitAll, type Committed, type Identity } from './commit.ts';
-import { IGNORED, toRepo, type RepoLike } from './pathspec.ts';
+import { IGNORED, isPart, toRepo, type RepoLike } from './pathspec.ts';
 import { repoState } from './repo.ts';
 import type { Git } from './runner.ts';
 
@@ -59,7 +59,8 @@ export interface Started {
 export async function keepHistory(git: Git, where: RepoLike, options: StartOptions): Promise<Started> {
   const { library, prefix } = toRepo(where);
   // The ignore and attribute files would land in the repository's root, which is not the library's to write.
-  if (prefix !== '') throw new Error(`The library is a folder of a larger repository (${prefix}); nothing writes ignore or attribute files at that repository's root.`);
+  const part = prefix ? `a folder of a larger repository (${prefix})` : 'a list of names in a larger repository';
+  if (isPart(toRepo(where))) throw new Error(`The library is ${part}; nothing writes ignore or attribute files at that repository's root.`);
   const repo = await repoState(git, library);
   if (repo.state === 'inside-another-repo') {
     throw new Error(`The library is inside another repository, at ${repo.top}; its history stays off.`);

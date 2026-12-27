@@ -17,7 +17,6 @@ import { PageRefused, parseId } from '../src/hoard/pages/identity.ts';
 import { startPages } from '../src/hoard/pages/main.ts';
 import { signalPageChanges } from '../src/hoard/pages/signals.ts';
 import { startReview } from '../src/hoard/review/main.ts';
-import { ListError } from '../src/hoard/wiki/import-list.ts';
 import { ownerOf } from '../src/hoard/review/owner.ts';
 import { Ripple, type Steady } from '../src/hoard/ripple/engine.ts';
 import { topUp } from '../src/hoard/ripple/embed-cli.ts';
@@ -26,8 +25,8 @@ import type { Embed } from '../src/hoard/ripple/shortlist.ts';
 import { describeRun } from '../src/hoard/ripple/summary.ts';
 import { asDevice, asOp, opId } from './device.ts';
 import { ApiError } from './errors.ts';
+import { refuseLinked } from './folders.ts';
 import { GateRefused } from './history/gate.ts';
-import { serverImport } from './import.ts';
 import { openJobs, type OpJob } from './jobs.ts';
 import type { OpenLibrary } from './library.ts';
 import type { Log } from './log.ts';
@@ -57,11 +56,8 @@ export interface Ops {
 
 type Handler = (payload: unknown) => unknown;
 
-/**
- * The ops that can outrun a request, each with when it runs as a job (always, unless it
- * says). A job checks its payload before it starts, so a bad one is still a 400 at once.
- */
-interface Long { check(payload: unknown): void; long(payload: unknown): boolean; key?(payload: unknown): string }
+/** Checks the payload of an op that can outrun a request, before its job starts, so a bad one is still a 400 at once. */
+type Check = (payload: unknown) => unknown;
 
 /** Channels that change nothing: a key on one is ignored, since keeping its answer would only cost room. */
 const READS: ReadonlySet<string> = new Set([
@@ -72,8 +68,17 @@ const READS: ReadonlySet<string> = new Set([
 const asData = (data: unknown): Record<string, unknown> | undefined =>
   (data === undefined ? undefined : data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : { data });
 
-/** A store's error as the API reports it; anything else is the caller's to log as a 500. */
-function apiErrorOf(err: unknown, channel: string): unknown {
+/** A store's error as the API reports it, naming a file by its path inside `library`; anything else is the caller's to log as a 500. */
+function apiErrorOf(err: unknown, channel: string, library: string): unknown {
+  const reported = storeErrorOf(err, channel);
+  if (reported === err || !(reported instanceof ApiError)) return reported;
+  const named = err instanceof MarkFileError || err instanceof CompanionFileError
+    ? reported.message.replaceAll(err.file, path.relative(library, err.file).split(path.sep).join('/'))
+    : reported.message;
+  return new ApiError(reported.code, reported.status, named.replaceAll(library + path.sep, ''), reported.extra);
+}
+
+function storeErrorOf(err: unknown, channel: string): unknown {
   if (err instanceof ApiError) return err;
   if (err instanceof PageRefused) return new ApiError('refused', 409, err.message, { reason: err.code });
   if (err instanceof GateRefused) return new ApiError('gate_refused', 409, err.message, { findings: err.findings });
@@ -81,7 +86,6 @@ function apiErrorOf(err: unknown, channel: string): unknown {
   // The channels throw TypeError for a payload their schema or their own checks refuse,
   // and RangeError for a mark or a page that is not there.
   if (err instanceof TypeError) return new ApiError('bad_payload', 400, err.message);
-  if (err instanceof ListError) return new ApiError('bad_list', 400, err.message);
   if (err instanceof RangeError) return new ApiError('not_found', 404, err.message);
   return Object.assign(err instanceof Error ? err : new Error(String(err)), { channel });
 }
@@ -98,15 +102,14 @@ export interface OpsOptions {
    * with its cache in the state folder.
    */
   embed?: { device: string; cache: string; load?: (o: EmbedOptions) => Promise<Embed> };
-  /** The old vault's checkout, for Import List lists that read from it. */
-  oldVault?: string;
 }
 
 export async function openOps(library: OpenLibrary, options: OpsOptions): Promise<Ops> {
   const { tree, history } = library;
-  const dir = history.repo.library;
+  const { library: dir, serves } = history.repo;
+  const refuseLinks = () => refuseLinked(dir);
   const handlers = new Map<string, Handler>();
-  const longs = new Map<string, Long>();
+  const longs = new Map<string, Check>();
   const log = (level: 'error' | 'warn' | 'info' | 'debug', message: string, data?: unknown) => options.log(level, message, asData(data));
   const host: ChannelHost = {
     handle(channel, fn) {
@@ -114,7 +117,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       handlers.set(channel, fn);
     },
     log,
-    paths: { library: () => dir },
+    paths: { library: () => dir, serves },
   };
   const writer = treeWriter(dir, tree);
   // The tree tells the history of every write itself, so the stores' wrote() has nothing to add.
@@ -128,7 +131,8 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   };
 
   host.handle('ping', (payload) => checked('ping', validateHoardPingV1, payload));
-  host.handle('git.status', () => ({ state: 'tracked', top: history.repo.top }));
+  // where the clone is on the server's disk is not the device's to know
+  host.handle('git.status', () => ({ state: 'tracked' }));
   host.handle('git.checkpoint', async (payload) => {
     const { reason } = checked('git.checkpoint', validateHoardGitCheckpointV1, payload);
     await tree.exclusive(() => history.commit(reason));
@@ -142,10 +146,10 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     return null;
   });
   host.handle('git.blame', (payload) => history.blame(targeted(checked('git.blame', validateHoardGitBlameV1, payload))));
-  host.handle('git.findings', () => ({ findings: history.gate.findings(), held: history.gate.held() }));
+  host.handle('git.findings', () => ({ findings: history.gate.findings().filter((f) => serves(f.path)), held: history.gate.held().filter(serves) }));
 
   const marks = startMarks(host, layer, writer, (prefix) => opId(prefix) ?? randomId(prefix));
-  const { store: pages, recovery } = startPages(host, layer, Promise.resolve(), writer);
+  const { store: pages, recovery } = startPages(host, layer, refuseLinks(), writer);
   // No window holds a page here, so no librarian pair waits on a save; the gate still hears the author's.
   signalPageChanges(pages, history.gate, { landed: () => {} }, log);
   startReview(host, marks, { layer, pages });
@@ -174,16 +178,17 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   let model: Promise<Embed> | null = null;
   let loadedModel: Embed | undefined;
   const ripple = new Ripple({
-    library: () => dir, pages, marks, writer, shown, steady, log,
+    library: () => dir, pages, marks, writer, shown, steady, log, serves, part: history.repo.folders !== undefined,
     embed: () => loadedModel,
-    ownerOf: (root, page) => ownerOf(root, page, log),
+    ownerOf: (root, page) => ownerOf(root, page, log, serves),
     layer: { head: history.head, show: history.show, changed: history.changed, around: history.around, held: history.held, release: history.release, handOver: history.handOver },
     blame: (page) => history.blame({ page }),
   });
   // A run and a top-up both write packets, so one waits for the other.
   let lane: Promise<unknown> = Promise.resolve();
   const inLane = <T>(job: () => Promise<T>): Promise<T> => {
-    const next = lane.then(job);
+    // a link may have come while it waited
+    const next = lane.then(refuseLinks).then(job);
     lane = next.catch(() => {});
     return next;
   };
@@ -192,7 +197,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     const summary = await inLane(() => ripple.run());
     return { ...summary, said: describeRun(summary) };
   });
-  longs.set('ripple.run', { check: (payload) => checked('ripple.run', validateHoardRippleRunV1, payload), long: () => true });
+  longs.set('ripple.run', (payload) => checked('ripple.run', validateHoardRippleRunV1, payload));
   host.handle('ripple.embed', (payload) => inLane(async () => {
     checked('ripple.embed', validateHoardRippleRunV1, payload);
     const notes: string[] = [];
@@ -215,36 +220,29 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
     }
     loadedModel = embed;
     const loadMs = Math.round(performance.now() - t0);
-    const done = await topUp(dir, embed, say, { writer, shown, steady });
+    const done = await topUp(dir, embed, say, { writer, shown, steady, serves });
     const ms = Math.round(performance.now() - t0);
     const timing = { device: embedding.device, waiting: done.waiting, written: done.written, loadMs, ms, msPerPacket: done.waiting ? Math.round((ms - loadMs) / done.waiting) : null };
     log('info', 'ripple.embed.timing', timing);
     return { ...timing, notes };
   }));
-  longs.set('ripple.embed', { check: (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload), long: () => true });
+  longs.set('ripple.embed', (payload) => checked('ripple.embed', validateHoardRippleRunV1, payload));
   host.handle('ripple.ask', (payload) => ripple.ask(checked('ripple.ask', validateHoardRippleAskV1, payload)));
   host.handle('ripple.decide', (payload) => {
     const { id, decision } = checked('ripple.decide', validateHoardRippleDecideV1, payload);
     return ripple.decide(id, decision);
   });
-  host.handle('ripple.overview', () => ripple.overview());
+  host.handle('ripple.overview', () => ripple.overviewOfPart());
 
-  const importer = serverImport({
-    sources: { hoard: history.repo.top, ...(options.oldVault ? { oldVault: options.oldVault } : {}) },
-    library: dir, writer, history, tree, pages, marks, ripple, refusal: library.refusal, log,
-  });
-  host.handle('wiki.import', (payload) => importer.run(payload));
-  // the same list asked again gets the running import; another list waits for it to end
-  longs.set('wiki.import', { check: (payload) => importer.applies(payload), long: (payload) => importer.applies(payload), key: (payload) => JSON.stringify(payload) });
   await asDevice('server', () => recovery);
-  const keys = await openOpKeys({ state: options.state, log: options.log, ...options.keys });
+  const keys = await openOpKeys({ state: options.state, scope: tree.scope, log: options.log, ...options.keys });
   const channels = [...handlers.keys()].sort();
   log('info', 'ops.open', { channels: channels.length });
 
   // An op or a job that met git stopped part way may fail in words of its own (a log that holds
   // conflict markers does not parse, git refuses a commit), so it reports the tree's refusal.
   const reportedOf = (err: unknown, channel: string): unknown => {
-    const reported = apiErrorOf(err, channel);
+    const reported = apiErrorOf(err, channel, dir);
     const refusal = reported instanceof ApiError ? null : library.refusal();
     if (!refusal) return reported;
     log('warn', 'ops.failed_while_stopped', { channel, message: String(err) });
@@ -252,23 +250,23 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
   };
 
   // Job records live in the state folder, so a poll after a restart finds them.
-  const jobs = await openJobs({ log: options.log, seq: () => tree.currentSeq(), reported: reportedOf, dir: path.join(options.state, 'ops-jobs') });
+  const jobs = await openJobs({ scope: tree.scope, log: options.log, seq: () => tree.currentSeq(), reported: reportedOf, dir: path.join(options.state, 'ops-jobs') });
 
   /** Whether `payload` runs `channel` as a job; a payload the op refuses is its 400 at once. */
   function isLong(channel: string, payload: unknown): boolean {
-    const long = longs.get(channel);
-    if (!long) return false;
+    const check = longs.get(channel);
+    if (!check) return false;
     try {
-      long.check(payload);
-      return long.long(payload);
+      check(payload);
+      return true;
     } catch (err) {
-      throw apiErrorOf(err, channel);
+      throw apiErrorOf(err, channel, dir);
     }
   }
 
   async function runNow(channel: string, handler: Handler, payload: unknown, device: string | undefined, key?: string, fp?: string): Promise<({ result: unknown; seq: number } | Started) & { replayed?: true }> {
-    // The stores read the files themselves, so the tree's refusal is asked for here too.
-    await refuseWhileStopped().catch((err: unknown) => {
+    // The stores read the files themselves, so the tree's refusals are asked for here too.
+    await refuseWhileStopped().then(refuseLinks).catch((err: unknown) => {
       if (err instanceof ApiError) log('info', 'ops.refused', { channel, code: err.code, message: err.message });
       throw err;
     });
@@ -278,7 +276,7 @@ export async function openOps(library: OpenLibrary, options: OpsOptions): Promis
       const idem = key !== undefined && fp !== undefined ? { key, fp } : undefined;
       if (idem && keys.has(idem.key)) throw new ApiError('key_reused', 422, `idempotency key ${idem.key} was used for a different op or payload`);
       const prior = idem ? jobs.forKey(idem.key, idem.fp) : null;
-      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload), channel), longs.get(channel)!.key?.(payload), idem);
+      const job = prior ?? jobs.start(channel, () => asOp(device, key, async () => handler(payload), channel), idem);
       // a key that joined a job another key started is answered with it as a replay
       const replayed = prior !== null || (idem !== undefined && job.idems?.[0]?.key !== idem.key);
       return { job: { id: job.id, channel: job.channel, state: job.state, startedAt: job.startedAt }, seq: tree.currentSeq(), ...(replayed ? { replayed: true as const } : {}) };

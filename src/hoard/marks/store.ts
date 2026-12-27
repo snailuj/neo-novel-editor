@@ -36,6 +36,8 @@ export interface MarkStoreOptions {
   writer?: LibraryWriter;
   /** Told after every write, so the library's history takes the sidecar. */
   wrote?: (name: string) => void;
+  /** Whether the library serves a path (the server's --folders); absent, all of it. */
+  serves?: (path: string) => boolean;
   log: (level: Level, message: string, data?: unknown) => void;
 }
 
@@ -149,9 +151,21 @@ export class MarkStore {
     return out;
   }
 
+  #unserved(target: MarkTarget): boolean {
+    return isPage(target) && this.#o.serves?.(target.page) === false;
+  }
+
+  // The file a change writes. A page the library does not serve is one that is not there.
+  #fileOf(target: MarkTarget): string {
+    const file = fileOf(this.#o.library(), target);
+    if (this.#unserved(target)) throw new PageRefused('missing', `${labelOf(target)} is not a page: the server does not serve it`);
+    return file;
+  }
+
   /** One page's marks, after any write to it queued before; throws MarkFileError for a file that does not read. */
   async list(page: string): Promise<Mark[]> {
     const file = pageSidecarPath(this.#o.library(), page);
+    if (this.#unserved({ page })) return [];
     return this.#queued(file, async () => this.#read(file).marks);
   }
 
@@ -162,7 +176,7 @@ export class MarkStore {
   }
 
   async add(req: AddRequest, who: MarkWho): Promise<{ id: string; marks: Mark[] }> {
-    const file = fileOf(this.#o.library(), req);
+    const file = this.#fileOf(req);
     // Made once, outside the retries, so a re-run of the op makes the same id however many it met.
     const id = this.#id('m');
     return this.#queued(file, () => this.#retrying(file, async () => {
@@ -188,7 +202,7 @@ export class MarkStore {
   async addAll(bookId: string, chId: string, made: Mark[]): Promise<void>;
   async addAll(first: string, second: string | Mark[], third?: Mark[]): Promise<void> {
     const [target, made] = typeof second === 'string' ? [{ bookId: first, chId: second }, third ?? []] : [{ page: first }, second];
-    const file = fileOf(this.#o.library(), target);
+    const file = this.#fileOf(target);
     await this.#queued(file, () => this.#retrying(file, async () => {
       if (made.length === 0) return;
       const { data, raw } = this.#load(file);
@@ -230,7 +244,7 @@ export class MarkStore {
   }
 
   async #change(req: MarkTarget & { markId: string }, change: (mark: Mark) => Mark, action: string): Promise<{ marks: Mark[] }> {
-    const file = fileOf(this.#o.library(), req);
+    const file = this.#fileOf(req);
     return this.#queued(file, () => this.#retrying(file, async () => {
       const { data, raw } = this.#load(file);
       const i = data.marks.findIndex((m) => m.id === req.markId);
@@ -246,11 +260,11 @@ export class MarkStore {
     }));
   }
 
-  /** The page a mark was read on, as its file has it; nothing for one that has no file. */
+  /** The page a mark was read on, as its file has it; nothing for one that has no file, or that the library does not serve. */
   #pageText(target: MarkTarget, on: string): string {
-    const library = this.#o.library();
-    const file = isPage(target) ? path.join(library, ...idOf(parseId(target.page)).split('/')) : path.join(library, oneName(target.bookId, 'bookId'), 'chapters', `${oneName(on, 'chId')}.html`);
-    return existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const page = isPage(target) ? idOf(parseId(target.page)) : `${oneName(target.bookId, 'bookId')}/chapters/${oneName(on, 'chId')}.html`;
+    const file = path.join(this.#o.library(), ...page.split('/'));
+    return this.#o.serves?.(page) !== false && existsSync(file) ? readFileSync(file, 'utf8') : '';
   }
 
   #queued<T>(file: string, run: () => Promise<T>): Promise<T> {

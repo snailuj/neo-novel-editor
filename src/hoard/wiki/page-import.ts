@@ -1,7 +1,7 @@
 // Import into one of the library's two trees of page files, sources/ or wiki/ (pages/):
 // each picked Markdown page becomes one HTML page file, named for its title. A source
 // page lands in the folder its file had in its vault (`Daily/Ebb.md` is
-// sources/Daily/Ebb.html), a wiki page at the top of wiki/, unless the import list
+// sources/Daily/Ebb.html), a wiki page at the top of wiki/, unless the pick
 // names a folder. The picks are sorted as picks.ts sorts them, against the pages this
 // tree already holds; titles are one to a tree.
 //
@@ -188,19 +188,19 @@ export class PageImport {
   // Why a name cannot be a page's title in this tree, or null when it can.
   #refuseName(name: string): string | null {
     if (name.trim() === '' || name !== name.trim() || UNLINKABLE.test(name) || name.startsWith('.') || /[\\/]/.test(name)) {
-      return `"${name}" cannot be a page title: it is empty, starts with a dot, has spaces at an end, or holds a slash or one of [ ] | # ^. Name it with -> in an import list`;
+      return `"${name}" cannot be a page title: it is empty, starts with a dot, has spaces at an end, or holds a slash or one of [ ] | # ^. Rename the file to import it`;
     }
     return null;
   }
 
-  // The page id a new page takes: the folder the list named, else (for a source) its
+  // The page id a new page takes: the folder the pick names, else (for a source) its
   // vault folder, else the tree's top.
   #placeOf(p: Picked): string {
     const folder = p.folder ?? (this.#o.tree === 'sources' ? originFolder(p.path) : null);
     return idOf({ tree: this.#o.tree, path: checkPath(folder ? `${folder}/${p.name}.html` : `${p.name}.html`) });
   }
 
-  /** What importing these files or list entries would do. Reads; never writes. */
+  /** What importing these files would do. Reads; never writes. */
   sort(picks: readonly (string | Pick)[]): PageSorted {
     return this.#sort(picks);
   }
@@ -208,7 +208,7 @@ export class PageImport {
   // `judged` is given the text of each page a verdict was made from, by its id.
   #sort(picks: readonly (string | Pick)[], judged = new Map<string, string>()): PageSorted {
     const { bySource, names, hoards, sidecars } = this.#known();
-    // a list that takes hoard's pages along with an old vault's says where hoard is
+    // a pick that takes hoard's pages along with an old vault's says where hoard is
     for (const pick of picks) {
       const root = hoardRoot(typeof pick === 'string' ? pick : pick.path);
       if (root) hoards.add(root);
@@ -320,7 +320,7 @@ export class PageImport {
     const sidecars = pages.map((page): HoardPageV1 => {
       const sidecar: HoardPageV1 = {
         version: 1,
-        source: { path: page.path, name: page.name, sha256: page.sha256, ...(page.sections.length ? { sections: page.sections as [string, ...string[]] } : {}) },
+        source: { path: page.path, name: page.name, sha256: page.sha256 },
         frontmatter: page.page.frontmatter,
         written: sha256(page.page.html),
         imported: at,
@@ -401,7 +401,7 @@ export class PageImport {
       }
       for (const target of page.missing) missing.add(target);
       // A record of this source and page with another file hash (a retry wrote the page anew) is not a duplicate.
-      const record = { src: page.path, dest: id, method: page.sections.length ? 'split' as const : 'converted' as const, src_sha256: page.sha256, file_sha256: sidecars[n]!.written!, ingested_at: at };
+      const record = { src: page.path, dest: id, method: 'converted' as const, src_sha256: page.sha256, file_sha256: sidecars[n]!.written!, ingested_at: at };
       const recorded = records.some((r) => r.src === record.src && r.dest === record.dest && r.src_sha256 === record.src_sha256 && r.file_sha256 === record.file_sha256);
       if (!recorded) records = appendRecord(records, record, { dedupe: false }).records;
       const fresh = firstImport[n];
