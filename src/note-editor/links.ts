@@ -3,7 +3,8 @@
 import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
+import { outsideCells } from './cell-state.ts';
 import { sound } from './filter.ts';
 import { noteHost, type NoteRef } from './host.ts';
 import { escapeAttr, escapeText } from './markup.ts';
@@ -108,10 +109,15 @@ function openTarget(view: EditorView, { href, name }: Target, newTab: boolean): 
   return true;
 }
 
-const linkAt = (node: EventTarget | null): Element | null => {
+/** The link a place on screen is in. */
+export const linkAt = (node: EventTarget | null): Element | null => {
   const from = node instanceof Element ? node : (node as Node | null)?.parentElement;
   return from?.closest("[data-href], [data-name]") ?? null;
 };
+
+/** Opens a link by what is drawn of it. */
+export const openDrawn = (view: EditorView, link: Element, newTab: boolean): boolean =>
+  openTarget(view, { href: link.getAttribute("data-href"), name: link.getAttribute("data-name") }, newTab);
 
 /** A press opens the link, as in reading; one that ends a drag has selected its words instead. */
 function follow(event: MouseEvent, view: EditorView): boolean {
@@ -119,7 +125,7 @@ function follow(event: MouseEvent, view: EditorView): boolean {
   const modified = event.ctrlKey || event.metaKey || event.button === 1;
   if (!link || event.button > 1 || (!modified && !view.state.selection.main.empty)) return false;
   event.preventDefault();
-  return openTarget(view, { href: link.getAttribute("data-href"), name: link.getAttribute("data-name") }, modified);
+  return openDrawn(view, link, modified);
 }
 
 /** Opens the link the cursor is in. */
@@ -138,6 +144,6 @@ function followAtCursor(view: EditorView): boolean {
 export const linkState: Extension = [linkTarget, autocompletion({ override: [source], icons: false })];
 
 export const links: Extension = [
-  Prec.highest(keymap.of([{ key: "Mod-Enter", run: followAtCursor }])),
+  Prec.highest(outsideCells([{ key: "Mod-Enter", run: followAtCursor }])),
   EditorView.domEventHandlers({ click: follow, auxclick: follow }),
 ];

@@ -8,7 +8,7 @@ import { EditorView } from '@codemirror/view';
 import { chain, extent } from './chain.ts';
 import { deleteRange, insertText, type Edit } from './edits.ts';
 import { escapeText } from './markup.ts';
-import { parseModel, type Elem, type Model } from './model.ts';
+import type { Elem, Model } from './model.ts';
 import { applyChanges } from './patch.ts';
 import { modelField, setPending } from './state.ts';
 import { isLink, linkEdge, linkOfWords, openAt, runAt } from './units.ts';
@@ -109,7 +109,7 @@ export function heldText(model: Model, { at, all }: Held, text: string): Edit {
   const first = textAt(at, at, into);
   const rest = text.slice(into.length);
   if (!rest) return first;
-  const next = parseModel(applyChanges(model.source, first.changes));
+  const next = model.read(applyChanges(model.source, first.changes));
   return chain(model, first, insertText(next, first.cursor, first.cursor, rest));
 }
 
@@ -122,7 +122,7 @@ export function typedOverEnd(model: Model, from: number, to: number, text: strin
   const link = run && openAt(run, from).find(isLink);
   if (!link || to < link.closeFrom || linkEdge(model, from)?.end || linkOfWords(model, from, to)) return null;
   const cleared = deleteRange(model, from, to);
-  const next = parseModel(applyChanges(model.source, cleared.changes));
+  const next = model.read(applyChanges(model.source, cleared.changes));
   if (!linkEdge(next, cleared.cursor)?.end) return null;
   return chain(model, cleared, heldText(next, { at: cleared.cursor, all: false }, text));
 }

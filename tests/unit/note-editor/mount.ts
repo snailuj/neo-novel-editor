@@ -1,4 +1,8 @@
+import { EditorView } from '@codemirror/view';
 import { createHtmlEditor, type EditorOptions, type HtmlEditor, type NoteHost } from '../../../src/note-editor/index.ts';
+
+/** The note's editor, or the one in its table cell. */
+type Typed = Pick<HtmlEditor, 'view'>;
 
 export const host: NoteHost = {
   resourceUrl: (src) => (src === "harbour.png" ? "blob:harbour" : null),
@@ -15,7 +19,7 @@ export function mount(doc: string, options: Partial<EditorOptions> = {}): HtmlEd
 }
 
 /** What CodeMirror does for a keystroke it did not handle itself. */
-export function type(editor: HtmlEditor, text: string): void {
+export function type(editor: Typed, text: string): void {
   for (const char of text) {
     const { from, to } = editor.view.state.selection.main;
     editor.view.dispatch({ changes: { from, to, insert: char }, selection: { anchor: from + 1 }, userEvent: "input.type" });
@@ -23,7 +27,7 @@ export function type(editor: HtmlEditor, text: string): void {
 }
 
 /** What the browser is told to compose over by a phone keyboard: its own selection, not the editor's. */
-function pick(editor: HtmlEditor, [from, to]: readonly [number, number]): void {
+function pick(editor: Typed, [from, to]: readonly [number, number]): void {
   const a = editor.view.domAtPos(from);
   const b = editor.view.domAtPos(to);
   document.getSelection()!.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
@@ -35,7 +39,7 @@ function pick(editor: HtmlEditor, [from, to]: readonly [number, number]): void {
  * else happens after a step. What comes before the promise is kept is before the text is settled.
  */
 export async function composeThrough(
-  editor: HtmlEditor, texts: readonly string[], over?: readonly [number, number], meanwhile?: (step: number) => void,
+  editor: Typed, texts: readonly string[], over?: readonly [number, number], meanwhile?: (step: number) => void,
 ): Promise<void> {
   const { view } = editor;
   const start = view.state;
@@ -72,13 +76,13 @@ export async function composeThrough(
   await new Promise((resolve) => { setTimeout(resolve, 1); });
 }
 
-export const select = (editor: HtmlEditor, anchor: number, head = anchor): void => editor.view.dispatch({ selection: { anchor, head } });
+export const select = (editor: Typed, anchor: number, head = anchor): void => editor.view.dispatch({ selection: { anchor, head } });
 
-export function press(editor: HtmlEditor, key: string, mods: Partial<KeyboardEventInit> = {}): void {
+export function press(editor: Typed, key: string, mods: Partial<KeyboardEventInit> = {}): void {
   editor.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods }));
 }
 
-export function paste(editor: HtmlEditor, data: { html?: string; text?: string }): void {
+export function paste(editor: Typed, data: { html?: string; text?: string }): void {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   const values: Record<string, string> = { "text/html": data.html ?? "", "text/plain": data.text ?? "" };
   Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => values[type] ?? "", types: Object.keys(values) } });
@@ -86,10 +90,27 @@ export function paste(editor: HtmlEditor, data: { html?: string; text?: string }
 }
 
 /** Copy or cut, returning what reached the clipboard. */
-export function copy(editor: HtmlEditor, type: "copy" | "cut" = "copy"): Record<string, string> {
+export function copy(editor: Typed, type: "copy" | "cut" = "copy"): Record<string, string> {
   const event = new Event(type, { bubbles: true, cancelable: true });
   const values: Record<string, string> = {};
   Object.defineProperty(event, "clipboardData", { value: { setData: (k: string, v: string) => (values[k] = v), clearData: () => {} } });
   editor.view.contentDOM.dispatchEvent(event);
   return values;
 }
+
+/** A table's cell on screen, by row and column. */
+export const tableCell = (editor: HtmlEditor, row: number, col: number, table = 0): HTMLTableCellElement =>
+  editor.view.dom.querySelectorAll<HTMLTableElement>('.hne-table table')[table]!.rows[row]!.cells[col]!;
+
+export const cellWithCaret = (editor: HtmlEditor): HTMLTableCellElement | null => editor.view.dom.querySelector('.hne-cell-on, .hne-cell-read');
+
+/** The small editor in the cell with the caret. */
+export function inCell(editor: HtmlEditor): Typed {
+  const view = EditorView.findFromDOM(cellWithCaret(editor)!);
+  if (!view || view === editor.view) throw new Error('no cell is being typed into');
+  return { view };
+}
+
+/** Presses the mouse on something, as far as the button going down. */
+export const pressOn = (target: Element, init: MouseEventInit = {}): boolean =>
+  target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1, ...init }));

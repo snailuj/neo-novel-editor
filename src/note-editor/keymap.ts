@@ -2,14 +2,15 @@
 // the browser's own editing cannot disagree.
 
 import { EditorSelection, Prec, Transaction, type Extension } from '@codemirror/state';
-import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
+import { EditorView, type KeyBinding } from '@codemirror/view';
+import { outsideCells } from './cell-state.ts';
 import { runCommand } from './commands.ts';
 import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, softBreak, splitBlock, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
 import { held, takeBack } from './mend.ts';
-import { parseModel, type Model } from './model.ts';
+import type { Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
 import { forErasing, forTyping } from './phone.ts';
@@ -36,7 +37,7 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   const { from, to } = view.state.selection.main;
   if (from === to) return apply(view, op(forTyping(model, from), from), userEvent);
   const cleared = deleteRange(model, from, to);
-  const next = forTyping(parseModel(applyChanges(model.source, cleared.changes)), cleared.cursor);
+  const next = forTyping(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor);
   return apply(view, chain(model, cleared, op(next, cleared.cursor)), userEvent);
 }
 
@@ -107,4 +108,4 @@ function takeSide(event: KeyboardEvent, view: EditorView): boolean {
   return false;
 }
 
-export const liveKeys: Extension = [Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })), keymap.of(bindings)];
+export const liveKeys: Extension = [Prec.highest(EditorView.domEventHandlers({ keydown: takeSide })), outsideCells(bindings)];

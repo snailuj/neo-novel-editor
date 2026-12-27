@@ -9,7 +9,7 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import { chain, moved } from './chain.ts';
 import { deleteRange, insertText, type Edit } from './edits.ts';
 import { held, setHeld, textAt } from './mend.ts';
-import { parseModel, type Elem, type Model, type Range, type Run } from './model.ts';
+import type { Elem, Model, Range, Run } from './model.ts';
 import { applyChanges, difference } from './patch.ts';
 import { PHONE } from './phone.ts';
 import { decodeEntity } from './render.ts';
@@ -74,7 +74,7 @@ function clearFirst(model: Model, picked: Range): Cleared | null {
   }
   const last = lastOf(kept);
   const after = deleteRange(model, last.to, to);
-  const edit = chain(model, after, deleteRange(parseModel(applyChanges(model.source, after.changes)), from, last.from));
+  const edit = chain(model, after, deleteRange(model.read(applyChanges(model.source, after.changes)), from, last.from));
   const at = moved(model, edit, last.from, 1);
   return { edit, place: { from: at, to: at + last.to - last.from }, words, all: isLink(kept) };
 }
@@ -162,13 +162,13 @@ function replaced(model: Model, signs: readonly Sign[], count: number, at: numbe
   const put = (now: Model) => putOver(now, signs.slice(0, count), at, text);
   if (!others[0]) return put(model);
   const cleared = deleteRange(model, others[0].from, others.at(-1)!.to);
-  return chain(model, cleared, put(parseModel(applyChanges(model.source, cleared.changes))));
+  return chain(model, cleared, put(model.read(applyChanges(model.source, cleared.changes))));
 }
 
 /** True when a link has its place and its ends after an edit. */
 function stands(model: Model, link: Elem, edit: Edit): boolean {
   const to = moved(model, edit, link.to, -1);
-  return parseModel(applyChanges(model.source, edit.changes)).elements.some((e) => e.from === link.from && e.openTo === link.openTo && e.to === to);
+  return model.read(applyChanges(model.source, edit.changes)).elements.some((e) => e.from === link.from && e.openTo === link.openTo && e.to === to);
 }
 
 const linkOf = (run: Run, { from }: Range): Elem | null => run.inlines.find((e) => isLink(e) && e.openTo <= from && from < e.closeFrom) ?? null;
@@ -199,7 +199,7 @@ function kept(model: Model, run: Run, words: Range, hold: Stood["hold"], text: s
   // What broke the link's brackets, or left it no words, cannot be in it.
   const after = beyond(text);
   if (!home[0]) return after;
-  const next = parseModel(applyChanges(model.source, after.changes));
+  const next = model.read(applyChanges(model.source, after.changes));
   const cleared = deleteRange(next, home[0].from, home.at(-1)!.to);
   return { ...chain(model, after, cleared), cursor: moved(next, cleared, after.cursor, 1) };
 }
@@ -210,7 +210,7 @@ function settled(state: EditorState): TransactionSpec | null {
   if (!was?.stood) return was && { effects: setComposed.of(null) };
   const { from, to, source, words, hold } = was.stood;
   const now = state.sliceDoc();
-  const model = parseModel(now.slice(0, from) + source + now.slice(to));
+  const model = state.field(modelField).read(now.slice(0, from) + source + now.slice(to));
   const place = { from: from + words.from, to: from + words.to };
   const run = runAt(model, place.from);
   if (!run) return { effects: setComposed.of(null) };
@@ -218,7 +218,7 @@ function settled(state: EditorState): TransactionSpec | null {
   const then = applyChanges(model.source, edit.changes);
   const changes = difference(now, then);
   const atEnd = state.selection.main.head === was.to;
-  const holds = atEnd && hold && linkEdge(parseModel(then), edit.cursor)?.end;
+  const holds = atEnd && hold && linkEdge(model.read(then), edit.cursor)?.end;
   return {
     ...(changes && { changes }),
     ...(atEnd && { selection: { anchor: edit.cursor } }),

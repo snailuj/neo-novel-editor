@@ -8,12 +8,12 @@ import { chain } from './chain.ts';
 import { composition, unsettled } from './compose.ts';
 import { backspace, deleteForward, deleteRange, insertText, splitBlock, type Edit } from './edits.ts';
 import { held, heldText, holdEvents, textAt, typedOverEnd, type Held } from './mend.ts';
-import { parseModel, type Model } from './model.ts';
+import type { Model } from './model.ts';
 import { insertPlain } from './paste.ts';
 import { applyChanges } from './patch.ts';
 import { pendingWrap } from './marks.ts';
 import { forTyping, forTypingOver, PHONE, shownIn } from './phone.ts';
-import { composed, composing, goesOn, modelField, pending, revealed, trusted } from './state.ts';
+import { composed, composing, goesOn, modelField, pending, rawChanges, revealed, trusted, type Raw } from './state.ts';
 import { nextUnit, outsideLink, sameSpot } from './units.ts';
 
 /** True when a range removes only markup, so the eye would see nothing go. */
@@ -62,23 +62,11 @@ function route(drawn: Model, from: number, to: number, text: string, tr: Transac
   if (text === "\n" && !tr.isUserEvent("input.paste")) {
     if (from === to) return splitBlock(forTyping(model, from), from);
     const cleared = deleteRange(model, from, to);
-    const next = forTyping(parseModel(applyChanges(model.source, cleared.changes)), cleared.cursor);
+    const next = forTyping(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor);
     return chain(model, cleared, splitBlock(next, cleared.cursor));
   }
   if (text.includes("\n") || tr.isUserEvent("input.paste")) return insertPlain(model, from, to, text);
   return typedText(model, from, to, text, tr, hold);
-}
-
-interface Raw {
-  from: number;
-  to: number;
-  text: string;
-}
-
-function rawChanges(tr: Transaction): Raw[] {
-  const out: Raw[] = [];
-  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, text: insert.sliceString(0, insert.length, "\n") }));
-  return out;
 }
 
 /** Several changes at once (a drag that moves text) are redone last first. */
@@ -88,7 +76,7 @@ function reroute(model: Model, raw: Raw[], tr: Transaction): Edit {
   for (const change of raw.reverse()) {
     const next = route(current, change.from, change.to, change.text, tr);
     edit = chain(model, edit, next);
-    current = parseModel(applyChanges(model.source, edit.changes));
+    current = model.read(applyChanges(model.source, edit.changes));
   }
   return edit;
 }

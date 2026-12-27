@@ -1,22 +1,22 @@
 // The editor a page or plugin mounts.
 
-import { defaultKeymap, history, historyKeymap, standardKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { html } from '@codemirror/lang-html';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { Compartment, EditorSelection, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
-import { clipboard } from './clipboard.ts';
+import { editorAtCaret, placeField } from './cell-state.ts';
+import { cells } from './cells.ts';
 import { activeCommands, runCommand } from './commands.ts';
-import { decorations } from './decorate.ts';
-import { editFilter } from './filter.ts';
+import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, type NoteHost, type NoteRef } from './host.ts';
-import { liveKeys } from './keymap.ts';
-import { links, linkState } from './links.ts';
+import { heldUncrossed } from './keep-place.ts';
+import { linkState } from './links.ts';
+import { live } from './live.ts';
 import { shownIn } from './phone.ts';
-import { shortcuts } from './shortcuts.ts';
-import { difference, differenceRound } from './patch.ts';
-import { modelField, pending, revealed, trusted } from './state.ts';
+import { differences, differencesRound } from './patch.ts';
+import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
 
 export type { NoteHost, NoteRef };
@@ -65,20 +65,7 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-const live: Extension = [
-  modelField,
-  revealed,
-  pending,
-  decorations,
-  editFilter,
-  shortcuts,
-  links,
-  clipboard,
-  Prec.high(liveKeys),
-  keymap.of(standardKeymap),
-  EditorView.editorAttributes.of({ class: "hne-editor hne-live" }),
-  EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "on", autocapitalize: "sentences" }),
-];
+const page: Extension = [live, cells, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
 
 /** The page's own colours, so HTML view reads as well in the dark as live mode does. */
 const markup = HighlightStyle.define([
@@ -121,9 +108,11 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         shownIn.of(shown),
         theme,
         linkState,
+        // in HTML view too, where an undo reaches the same edits
+        cellGuard,
         EditorView.contentAttributes.of({ "aria-label": options.label ?? "Note" }),
         locks.of(locked(readOnly)),
-        modes.of(mode === "live" ? live : source),
+        modes.of(mode === "live" ? page : source),
         keymap.of(historyKeymap),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) options.onChange?.(update.state.sliceDoc());
@@ -135,38 +124,59 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
     return state.update({ selection: EditorSelection.cursor(firstText(state)) }).state;
   };
 
-  const view = new EditorView({ state: newState(options.doc), parent });
+  const view = new EditorView({ state: newState(options.doc), parent, dispatchTransactions: (trs, self) => self.update(heldUncrossed(heldToCell(trs))) });
   shown.view = view;
+
+  /** The editor a format or a block goes to, or null while the caret's cell is not typed into. */
+  const formatted = (): EditorView | null => {
+    const at = editorAtCaret(view);
+    return at === view && view.state.field(placeField, false) ? null : at;
+  };
+
+  /** Swapping what the editor is made of takes away a cell's own editor, and the focus with it. */
+  const keepingFocus = (swap: () => void): void => {
+    const focused = view.dom.contains(view.dom.ownerDocument.activeElement);
+    swap();
+    if (focused) editorAtCaret(view).focus();
+  };
 
   return {
     view,
     getDoc: () => view.state.sliceDoc(),
     setDoc(doc) {
       // A new state, so undo cannot reach back into the previous note.
-      view.setState(newState(doc));
+      keepingFocus(() => { view.setState(newState(doc)); });
     },
     update(doc, caret) {
       const { state } = view;
       const [was, { main }] = [state.sliceDoc(), state.selection];
       if (was === doc) return;
-      const changes = state.changes(caret ? differenceRound(was, doc, main.head, caret.head) : difference(was, doc)!);
+      const changes = state.changes(caret ? differencesRound(was, doc, main.head, caret.head) : differences(was, doc));
       const goes = main.map(changes);
-      const selection = caret && (goes.anchor !== caret.anchor || goes.head !== caret.head) ? caret : undefined;
-      view.dispatch({ changes, selection, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
+      // in a table cell it is said even so, or the cell is looked for again (keep-place.ts)
+      const said = caret && (state.field(placeField, false) || goes.anchor !== caret.anchor || goes.head !== caret.head);
+      view.dispatch({ changes, selection: said ? caret : undefined, annotations: [trusted.of(true), Transaction.addToHistory.of(false)] });
     },
     getMode: () => mode,
     setMode(next) {
       if (next === mode) return;
       mode = next;
-      view.dispatch({ effects: modes.reconfigure(mode === "live" ? live : source) });
+      keepingFocus(() => { view.dispatch({ effects: modes.reconfigure(mode === "live" ? page : source) }); });
     },
     setReadOnly(on) {
       readOnly = on;
       view.dispatch({ effects: locks.reconfigure(locked(on)) });
     },
-    run: (command) => runCommand(view, command),
-    active: () => activeCommands(view),
-    focus: () => view.focus(),
+    run(command) {
+      // undo and redo are the note's, whatever has the caret
+      const at = command === "undo" || command === "redo" ? view : formatted();
+      return !!at && runCommand(at, command);
+    },
+    active() {
+      const at = formatted();
+      return at ? activeCommands(at) : new Set();
+    },
+    focus: () => editorAtCaret(view).focus(),
     goTo(offset) {
       const runs = view.state.field(modelField, false)?.runs ?? [];
       const run = runs.find((r) => r.to >= offset) ?? runs.at(-1);

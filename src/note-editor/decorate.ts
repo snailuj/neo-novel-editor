@@ -3,12 +3,15 @@
 // block decorations.
 
 import { RangeSet, StateField, type EditorState, type Extension, type Range as Ranged, type Transaction } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
-import { noteHost, type NoteHost } from './host.ts';
+import { Decoration, EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
+import { filledIn } from './filled.ts';
+import { readGrid } from './grid.ts';
+import { isMissing, noteHost, type NoteHost } from './host.ts';
 import { isBare, type Elem, type Model, type Run } from './model.ts';
-import { composed, composing, modelField, revealed } from './state.ts';
+import { composed, composing, modelField, revealed, showsSource } from './state.ts';
 import { pieces } from './units.ts';
 import { WIKI } from './wiki.ts';
+import { TableWidget } from './table-widget.ts';
 import { BlockWidget, BreakWidget, CheckboxWidget, entityWidget, GapWidget, HeadWidget, InlineWidget, TextWidget } from './widgets.ts';
 
 interface Picture {
@@ -41,9 +44,6 @@ const MARKS: Record<string, string> = {
   sub: "hne-sub", sup: "hne-sup", small: "hne-small", a: "hne-link",
 };
 
-/** True for hrefs that name another site or a scheme, which are never "missing notes". */
-const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
-
 /** Inclusive, or a widget at either end of the words, such as a character reference's, would be drawn outside it. */
 const over = (spec: { class: string; attributes?: Record<string, string> }): Decoration => Decoration.mark({ ...spec, inclusive: true });
 
@@ -60,7 +60,7 @@ function markFor(elem: Elem, host: NoteHost): Decoration | null {
   if (elem.tag !== "a") return over({ class: name });
   const href = elem.attrs["href"];
   if (href === undefined) return null;
-  return linkMark(!isExternal(href) && !host.linkExists(href), { "data-href": href, title: href });
+  return linkMark(isMissing(host, href), { "data-href": href, title: href });
 }
 
 /** The checkbox holding a position, looked up when it is clicked. */
@@ -183,10 +183,19 @@ function drawSource(build: Build, item: Item): void {
   }
 }
 
+function blockWidget(model: Model, block: Elem): WidgetType {
+  const source = model.source.slice(block.from, block.to);
+  const table = block.tag === "table" && readGrid(source) !== null;
+  return table ? new TableWidget(source, filledIn(model, block)) : new BlockWidget(source, block.tag);
+}
+
+function drawBlock(build: Build, block: Elem): void {
+  swap(build, block.from, block.to, Decoration.replace({ widget: blockWidget(build.model, block), block: true }));
+}
+
 function picture(state: EditorState): Picture {
   const model = state.field(modelField);
   const build: Build = { model, source: model.source, host: state.facet(noteHost), deco: [], atomic: [] };
-  const open = state.field(revealed);
   const items: Item[] = [
     ...model.runs.map((run) => ({ from: run.task ? run.task.from : run.from, to: run.to, run })),
     ...model.blocks.map((block) => ({ from: block.from, to: block.to, block })),
@@ -195,15 +204,12 @@ function picture(state: EditorState): Picture {
   let before: Item | null = null;
   for (const item of items) {
     if (item.from < at) continue;
-    const shownAsSource = item.block && open && open.from < item.block.to && open.to > item.block.from;
+    const shownAsSource = item.block && showsSource(state, item.block);
     if (shownAsSource) item.run = { from: item.from, to: item.to, block: item.block!, pre: true, task: null, inlines: [] };
     drawGap(build, at, before, item);
     if (shownAsSource) drawSource(build, item);
     else if (item.run) drawRun(build, item.run);
-    else {
-      const widget = new BlockWidget(build.source.slice(item.from, item.to), item.block!.tag);
-      swap(build, item.from, item.to, Decoration.replace({ widget, block: true }));
-    }
+    else drawBlock(build, item.block!);
     before = item;
     at = item.to;
   }
@@ -211,14 +217,13 @@ function picture(state: EditorState): Picture {
   return { deco: Decoration.set(build.deco, true), atomic: Decoration.set(build.atomic, true) };
 }
 
-/** The picture with just one run drawn again; everything else only moves. */
-function redraw(value: Picture, tr: Transaction, run: Run): Picture {
+/** The picture with just one run or table drawn again; everything else only moves. */
+function redraw(value: Picture, tr: Transaction, start: number, end: number, draw: (build: Build) => void): Picture {
   const model = tr.state.field(modelField);
   const build: Build = { model, source: model.source, host: tr.state.facet(noteHost), deco: [], atomic: [] };
-  drawRun(build, run);
-  const start = lineStart(run);
+  draw(build);
   const update = (set: DecorationSet, add: Ranged<Decoration>[]) =>
-    set.map(tr.changes).update({ filterFrom: start, filterTo: run.to, filter: (from, to) => from < start || to > run.to, add, sort: true });
+    set.map(tr.changes).update({ filterFrom: start, filterTo: end, filter: (from, to) => from < start || to > end, add, sort: true });
   return { deco: update(value.deco, build.deco), atomic: update(value.atomic, build.atomic) };
 }
 
@@ -234,13 +239,16 @@ const pictureField = StateField.define<Picture>({
   create: picture,
   update(value, tr) {
     const same = tr.startState.field(revealed, false) === tr.state.field(revealed, false) && tr.startState.facet(noteHost) === tr.state.facet(noteHost);
-    const { edited } = tr.state.field(modelField);
+    const { edited, editedTable } = tr.state.field(modelField);
     // Drawing a link anew would end the composing. It is drawn when that is done.
     if (same && tr.docChanged && composes(tr) && (value.behind || !edited)) {
       return { deco: value.deco.map(tr.changes), atomic: value.atomic.map(tr.changes), behind: true };
     }
     if (!tr.docChanged && same && !(value.behind && !tr.state.field(composed))) return value;
-    return same && edited && !value.behind ? redraw(value, tr, edited) : picture(tr.state);
+    if (!same || value.behind) return picture(tr.state);
+    if (edited) return redraw(value, tr, lineStart(edited), edited.to, (build) => drawRun(build, edited));
+    if (editedTable) return redraw(value, tr, editedTable.from, editedTable.to, (build) => drawBlock(build, editedTable));
+    return picture(tr.state);
   },
   provide: (field) => [
     EditorView.decorations.from(field, (v) => v.deco),
