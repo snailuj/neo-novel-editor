@@ -264,9 +264,13 @@ for (const [how, end, taken, then] of FAILED) {
   });
 }
 
-for (const pause of [false, true]) {
-  test(`words taken out of a note again after their save failed are not in it when NEO opens again${pause ? ', a while after' : ''}`, async () => {
-    let vault = await launchVault({ notes: NOTES });
+for (const [when, { pause, end }] of Object.entries({
+  'NEO opens again': { end: 'NEO quits' },
+  'NEO opens again, a while after': { pause: true, end: 'NEO quits' },
+  'the writer comes back to it': { end: 'the writer goes to another page' },
+})) {
+  test(`words taken out of a note again after their save failed are not in it when ${when}`, async () => {
+    let vault = await launchVault({ notes: { ...NOTES, 'wiki/The quay.html': '<p>Another.</p>' } });
     try {
       await openNote(vault.page, 'Tide tables', 'Lore', 'Coast');
       await editAt(vault.page, 'The harbour.');
@@ -275,8 +279,9 @@ for (const pause of [false, true]) {
       await expect(vault.page.locator(`${PAGE} .hoard-pane-marks > .hoard-alert`)).toContainText('was not saved');
       await keys(vault.page, ...Array(' She waits.'.length).fill('Backspace'));
       if (pause) await saveStarts(vault.page);
-      vault = await ENDS['NEO quits'](vault);
-      await placeButton(vault.page, 'notes').click();
+      vault = await LEAVES[end](vault);
+      await answers(vault.app, {});
+      if (await showing(vault.page) !== 'notes') await placeButton(vault.page, 'notes').click();
       await openNote(vault.page, 'Tide tables', 'Lore', 'Coast');
       await saveStarts(vault.page);
       expect(onDisk(vault.library, TIDES)).toBe(NOTES[TIDES]);
