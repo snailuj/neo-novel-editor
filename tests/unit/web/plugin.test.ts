@@ -89,16 +89,21 @@ test('work that fails, or that the server was stopped in, says why in the server
 
 test('a comment pressed again after its answers were lost is the same comment, and one after an answer is another', async () => {
   const lose = [lost(), lost(), lost()];
-  const { ask, sent } = page([...lose, ok('made'), ok('made'), ...lose, ok('edited')]);
+  const { ask, sent } = page([...lose, ok('made'), ok('made')]);
   const say = (body: string) => ask('marks.add', { page: 'inbox/a.html', body });
   await assert.rejects(say('Which?'));
   assert.equal(await say('Which?'), 'made');
   await say('Which?');
   assert.deepEqual(sent.map((s) => s.key), ['key-1', 'key-1', 'key-1', 'key-1', 'key-2']);
-  // the same words put in a note again may be a change of their own, so they are never taken for the first
-  await assert.rejects(ask('pages.edit', { before: 'a', after: 'b' }));
-  await ask('pages.edit', { before: 'a', after: 'b' });
-  assert.deepEqual(sent.slice(5).map((s) => s.key), ['key-3', 'key-3', 'key-3', 'key-4']);
+});
+
+test('a change of a page asked for again is a change of its own, as the page may have been changed back since', async () => {
+  for (const channel of ['pages.edit', 'pages.create', 'pages.rename']) {
+    const { ask, sent } = page([lost(), lost(), lost(), ok('done')]);
+    await assert.rejects(ask(channel, { id: 'lore/a.html' }));
+    await ask(channel, { id: 'lore/a.html' });
+    assert.deepEqual(sent.map((s) => s.key), ['key-1', 'key-1', 'key-1', 'key-2'], channel);
+  }
 });
 
 test('what only the desktop does is answered here and never sent', async () => {
