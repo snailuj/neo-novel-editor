@@ -345,6 +345,7 @@ describe('the first line under a heading that is not shown', () => {
     'Delete': key('Delete'),
     'Ctrl+Delete': key('Delete', { ctrlKey: true }),
     'Backspace': key('Backspace'),
+    'Ctrl+Backspace': key('Backspace', { ctrlKey: true }),
     'a letter': typing('x'),
     '## ': typing('## '),
     '- ': typing('- '),
@@ -370,17 +371,19 @@ describe('the first line under a heading that is not shown', () => {
         return { doc: opened.editor.getDoc(), told: opened.told, caret: opened.caret() };
       };
       let changed = 0;
+      // the caret after a hidden sign is where the one before it is on the screen
+      const past = start + (/^\{.*?\+\+/.exec(doc.slice(start))?.[0].length ?? 0);
       for (const [name, edit] of Object.entries(COMMANDS)) {
-        for (const [from, to] of [[start, start], [start + words.length, start + words.length], [start, start + words.length], [start, end]] as const) {
+        for (const [from, to] of [[start, start], [past, past], [start + words.length, start + words.length], [start, start + words.length], [start, end]] as const) {
           const got = after('Harbour', doc, edit, from, to);
           // a key that goes back from the first line has no line to go to, as in a note with no heading
-          const back = name === 'Backspace' && from === to;
+          const back = name.endsWith('Backspace') && from === to;
           const bare = after('', doc.replace(/<h1>.*<\/h1>/, ''), edit, from - 16, to - 16);
-          const want = back ? { doc: bare.doc.replace('<body>\n', '<body>\n<h1>Harbour</h1>'), caret: bare.caret + 16 } : after('Quay', doc, edit, from, to);
+          const want = back ? { doc: bare.doc.replace('<body>\n', '<body>\n<h1>Harbour</h1>'), caret: bare.caret + 16, told: bare.told } : after('Quay', doc, edit, from, to);
           const where = `${name} from ${from - start} to ${to - start}`;
-          expect({ doc: got.doc, caret: got.caret }, where).toEqual({ doc: want.doc, caret: want.caret });
+          expect(got, where).toEqual(want);
           expect(got.doc.startsWith(head), where).toBe(true);
-          expect(got.told, where).toEqual([]);
+          expect(got.told, where).not.toContain('title');
           if (got.doc !== doc) changed++;
         }
       }

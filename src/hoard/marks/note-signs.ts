@@ -284,13 +284,14 @@ function cuts(tr: Transaction, { marks, signs }: Shown, raw: readonly Change[]):
 export type Refused = 'split' | 'format' | 'title';
 
 /** An edit that reaches the heading not shown: a key that goes back from the first line has nothing before it, and another is not made. */
-function offTitle(tr: Transaction, model: Model, tell: (why: Refused) => void): TransactionSpec | readonly TransactionSpec[] {
+function offTitle(tr: Transaction, model: Model, { signs }: Shown, tell: (why: Refused) => void): TransactionSpec | readonly TransactionSpec[] {
   const { empty, head } = tr.startState.selection.main;
   if (!empty || !tr.isUserEvent('delete.backward')) {
     tell('title');
     return [];
   }
-  const edit = backspace({ ...model, runs: model.runs.slice(1) }, head);
+  const start = signs.reduceRight((at, s) => (s.to === at ? s.from : at), head);
+  const edit = backspace({ ...model, runs: model.runs.slice(1) }, start);
   return edit.changes.length ? spec(edit, tr) : [];
 }
 
@@ -299,7 +300,7 @@ function guardEdit(tr: Transaction, model: Model, shown: Shown, tell: (why: Refu
   const raw = changeList(tr.changes);
   const edit = tr.isUserEvent('delete') ? guardedDelete(tr, model, shown, raw) : null;
   const caret = edit?.cursor ?? tr.newSelection.main.head;
-  if (caret < shown.headed || (edit?.changes ?? raw).some((c) => c.from < shown.headed)) return offTitle(tr, model, tell);
+  if (caret < shown.headed || (edit?.changes ?? raw).some((c) => c.from < shown.headed)) return offTitle(tr, model, shown, tell);
   if (edit) return edit.changes.length ? spec(edit, tr) : [];
   if (!cuts(tr, shown, raw)) return tr;
   tell(tr.isUserEvent('input.format') || tr.isUserEvent('input.complete') ? 'format' : 'split');
