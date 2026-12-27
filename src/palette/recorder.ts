@@ -25,6 +25,8 @@ import { make } from './make.ts';
 import { setKeys, type Changes } from './own-keys.ts';
 import { MAC } from './sources.ts';
 
+/** NEO's own (app/core.js). */
+declare let library: { vimKeys?: boolean } | null;
 const app = window as unknown as { neo?: { logError?(text: string): void }; toast?(text: string, ms: number): void };
 
 export type Hint = [keys: string, does: string];
@@ -115,7 +117,9 @@ export function recorder(command: Keyed, all: readonly Keyed[], heard: Heard): R
       taken = to;
       const keys = withKeys(to.key, MAC);
       const others = { command: named(to.by) };
-      show(keys, t('{keys} already runs {command}.', { keys, ...others }), t('If you replace it, {command} will have no key. You can undo this.', others),
+      const runs = to.by.length ? t('{keys} already runs {command}.', { keys, ...others }) : '';
+      const loses = to.by.length ? t('If you replace it, {command} will have no key. You can undo this.', others) : t('If you replace it, it no longer does that. You can undo this.');
+      show(keys, [runs, to.use].filter(Boolean).join(' '), loses,
         [[t('Replace'), replace], [t('Cancel'), heard.cancel]], [['Enter', t('Replace')], ESC, [t('Other keys'), t('Try again')]]);
     }
   }
@@ -136,7 +140,7 @@ export function recorder(command: Keyed, all: readonly Keyed[], heard: Heard): R
     if (e.repeat || saving) return;
     const act = plain(e) ? ALONE[e.key]?.() : null;
     if (act) { act(); return; }
-    const to = wish(e, command, all, MAC);
+    const to = wish(e, command, all, MAC, typeof library !== 'undefined' && !!library?.vimKeys);
     if (to) take(to);
     else held(e);
   }

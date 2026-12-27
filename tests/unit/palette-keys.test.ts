@@ -12,6 +12,7 @@ import { LAYOUTS, pressOn } from '../support/layouts.ts';
 // - one whose own key no other can have keeps that key, whatever the file says;
 // - a press while a key is being chosen is refused, or names each command that has the key where this
 //   one works, or is the command's already, or is to be had; NEO's own key for it is always to be had;
+// - a key NEO uses for what is no command can be had, and what it does is said first; it is the last to go by;
 // - of a key pressed: the writer's runs its command, one taken away does nothing, and any other is NEO's.
 
 const US: Record<string, string> = { Minus: '-_', Equal: '=+', Comma: ',<', Period: '.>', Slash: '/?', Semicolon: ';:', Quote: '\'"', BracketLeft: '[{', BracketRight: ']}', Backslash: '\\|', Backquote: '`~' };
@@ -63,7 +64,7 @@ test('a key that types, edits or belongs to the computer is refused, with its na
   no(['CmdOrCtrl+Q', 'CmdOrCtrl+Tab', 'CmdOrCtrl+H', 'CmdOrCtrl+Alt+H', 'CmdOrCtrl+M', 'CmdOrCtrl+Space', 'CmdOrCtrl+`', 'CmdOrCtrl+Alt+Escape', 'CmdOrCtrl+Shift+4', 'F11'], true, /^Your computer uses .* itself/);
   no(['F6', 'Shift+F6', 'CmdOrCtrl+Tab', 'CmdOrCtrl+Shift+Tab'], false, /about the window/);
   no(['Ctrl+Tab', 'F6'], true, /about the window/);
-  no(['CmdOrCtrl+Left', 'CmdOrCtrl+Shift+End', 'Alt+Right', 'CmdOrCtrl+Backspace', 'CmdOrCtrl+PageDown', 'CmdOrCtrl+Delete'], false, /moves the caret or deletes/);
+  no(['CmdOrCtrl+Left', 'CmdOrCtrl+Shift+End', 'Alt+Right', 'CmdOrCtrl+Backspace', 'CmdOrCtrl+Shift+PageDown', 'CmdOrCtrl+Delete'], false, /moves the caret or deletes/);
   no(['Alt+Left', 'CmdOrCtrl+Up', 'Alt+Backspace'], true, /moves the caret or deletes/);
   no(['A', 'Shift+A', '7', 'Shift+7', 'Enter', 'Shift+Enter', 'Space', 'Up', '.'], false, /is for typing\. Add Ctrl or Alt\.$/);
   no(['A', 'Alt+A', 'Alt+Shift+8'], true, /is for typing\. Add ⌘ or ⌃\.$/);
@@ -218,4 +219,29 @@ test('the letter\'s command comes before the place\'s, whoever the letter is: NE
   assert.equal(choose({}, 'goals', 'German', 'Ctrl+Shift+-'), 'CmdOrCtrl+Shift+Minus', 'not Help');
   assert.deepEqual(choose({}, 'goals', 'German', 'Ctrl+Shift+7'), ['CmdOrCtrl+Shift+/', 'help']);
   assert.equal(choose({}, 'goals', 'French', 'Ctrl+,'), 'same');
+});
+
+test('a key NEO uses for no command of the list can be had, once the writer has heard what it does', () => {
+  const choose = (keys: string, { id = 'goals', own = {}, vim = false, mac = false, over = {} } = {}) => {
+    const all = keyed(LIST, own, mac);
+    const to = wish(press(keys, over), all.find((c) => c.id === id)!, all, mac, vim);
+    return to && (to.to === 'taken' ? [to.key, to.use, ...to.by.map((c) => c.id)] : to.to);
+  };
+  const USES: [string, string, string][] = [
+    ['Ctrl+Shift+Enter', 'CmdOrCtrl+Shift+Enter', 'Ctrl+Shift+Enter is for poetry, once it is turned on in Options.'], ['Alt+Enter', 'Alt+Enter', 'Alt+Enter adds a card in the Outline.'],
+    ['Ctrl+1', 'CmdOrCtrl+1', 'Ctrl+1 sets what a line of a script is.'], ['Ctrl+7', 'CmdOrCtrl+7', 'Ctrl+7 sets what a line of a script is.'],
+    ['Ctrl+PageDown', 'CmdOrCtrl+PageDown', 'Ctrl+Page Down goes to the next chapter.'], ['Ctrl+PageUp', 'CmdOrCtrl+PageUp', 'Ctrl+Page Up goes to the previous chapter.'],
+  ];
+  for (const [keys, key, use] of USES) assert.deepEqual(choose(keys), [key, use], keys);
+  assert.deepEqual(choose('Ctrl+4', { over: { key: "'" } }), ["CmdOrCtrl+'", 'Ctrl+4 sets what a line of a script is.'], 'a French 4, by its place');
+  assert.deepEqual(choose('Ctrl+D', { vim: true }), ['CmdOrCtrl+D', 'Ctrl+D moves half a screen with Vim keys on.']);
+  assert.deepEqual(choose('Ctrl+U', { vim: true }), ['CmdOrCtrl+U', 'Ctrl+U moves half a screen with Vim keys on.', 'underline']);
+  assert.deepEqual(choose('Ctrl+D', { vim: true, mac: true }), ['Ctrl+D', '⌃D moves half a screen with Vim keys on.']);
+  // the twins: not one of them, not with those keys off, its own already, or gone to another of the writer's
+  for (const keys of ['Ctrl+8', 'Ctrl+D', 'Ctrl+Shift+1', 'Ctrl+Alt+Enter']) assert.equal(choose(keys), 'free', keys);
+  assert.equal(choose('Ctrl+1', { own: { goals: 'CmdOrCtrl+1' } }), 'same');
+  assert.deepEqual(choose('Ctrl+1', { own: { about: 'CmdOrCtrl+1' } }), ['CmdOrCtrl+1', null, 'about']);
+  assert.equal(choose('Ctrl+U', { id: 'underline', own: { underline: null }, vim: true }), 'free', 'NEO\'s own key for it');
+  assert.equal(choose('Ctrl+PageDown', { mac: true }), 'refused', 'a Mac\'s ⌃ and Page Down move the caret');
+  assert.equal(keysOf({ goals: 'CmdOrCtrl+PageDown' }).goals, 'CmdOrCtrl+PageDown');
 });

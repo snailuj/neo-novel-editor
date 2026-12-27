@@ -85,7 +85,8 @@ export function inShortcuts(sections: Section[]): Section[] {
   const shown = new Set<Keyed>();
   const now = (keys: string) => {
     const command = changed.find((c) => c.place !== 'note' && c.first && letters(withKeys(c.first, MAC)) === letters(keys)); // the window tells of a book's keys
-    if (!command) return keys;
+    // one that was no command's has gone to one, and so its old work is no more
+    if (!command) return changed.some((c) => c.key && letters(withKeys(c.key, MAC)) === letters(keys)) ? [] : keys;
     shown.add(command);
     return command.key ? withKeys(command.key, MAC) : [];
   };

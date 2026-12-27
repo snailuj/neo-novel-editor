@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pressOn } from '../support/layouts.ts';
 import { EDITOR, launchVault } from '../support/notes-vault.mjs';
 import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, rows } from '../support/palette.mjs';
 
@@ -8,6 +9,7 @@ import { choose, CHOSEN, FIELD, launch, openPalette, PALETTE, rows } from '../su
 // - each way in opens the same row; Esc goes back to the list as it was, and a second Esc to the writer's place;
 // - a key that is set works at once, is in the menu, the list and library.json, and Undo leaves each as it was;
 // - a key another command has is taken from it only when the writer says so;
+// - a key NEO uses for what is no command says what that is, and is had all the same;
 // - a key that can't be had changes nothing and says why, and so does a key that could not be kept;
 // - one press does one thing: a key held, pressed twice, or a double click goes no further.
 
@@ -218,6 +220,83 @@ test('a key that can\'t be had says why and changes nothing, and the next one is
       await page.keyboard.press('Control+Enter');
       await expect(page.locator('#palette-why')).toHaveText(new RegExp(`^Ctrl\\+[ZC] is ${name} everywhere in NEO, so it can’t be changed\\.$`));
       await expect(page.locator(STATE)).toHaveCount(0);
+    }
+  } finally {
+    await vault.fixture.close();
+  }
+});
+
+test('a key NEO uses for what is no command says what it does, and where; replaced, it is the command\'s and does that no more', async () => {
+  const vault = await launch('book', { library: { vimKeys: true } });
+  const { page } = vault;
+  try {
+    const about = page.locator('.modal-backdrop:not([hidden])');
+    const shown = () => page.evaluate(() => { showHelp(); const all = document.querySelector('#keyboard-shortcuts .shortcuts-content').textContent.replace(/\s+/g, ''); document.querySelector('#keyboard-shortcuts .m-ok').click(); return all; });
+    await page.evaluate(() => setFeature('poetry', false)); // on, it is a command with this key
+    expect(await shown()).toMatch(/GotothenextchapterCtrl\+Alt\+↓orCtrl\+PageDown/);
+    const USES = {
+      'Control+Shift+Enter': 'Ctrl+Shift+Enter is for poetry, once it is turned on in Options.', 'Alt+Enter': 'Alt+Enter adds a card in the Outline.', 'Control+1': 'Ctrl+1 sets what a line of a script is.',
+      'Control+d': 'Ctrl+D moves half a screen with Vim keys on.', 'Control+PageDown': 'Ctrl+Page Down goes to the next chapter.',
+    };
+    for (const [press, use] of Object.entries(USES)) {
+      await choose(page, '#chapters .chapter-body p', 4);
+      const before = await page.evaluate(() => document.getElementById('chapters').innerHTML);
+      await openPalette(page);
+      await find(page, 'About NEO');
+      await page.keyboard.press('Control+Enter');
+      await page.keyboard.press(press);
+      await expect(page.locator(STATE).getByRole('alert')).toHaveText(use);
+      await expect(page.locator(STATE).getByRole('status')).toHaveText('If you replace it, it no longer does that. You can undo this.');
+      await page.waitForTimeout(350); // a second Enter at once is not meant for it
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.palette-told')).toContainText(`It runs with ${use.split(' ').slice(0, use.startsWith('Ctrl+Page') ? 2 : 1).join(' ')} now.`);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press(press);
+      await expect(about, press).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      expect(await page.evaluate(() => document.getElementById('chapters').innerHTML), press).toBe(before);
+    }
+    expect(await shown()).toMatch(/GotothenextchapterCtrl\+Alt\+↓(?!or)/);
+    // a command's key and another use of it are both told; and one that can't be had says why
+    await openPalette(page);
+    await find(page, 'About NEO');
+    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Control+u');
+    await expect(page.locator(STATE).getByRole('alert')).toHaveText('Ctrl+U already runs Underline. Ctrl+U moves half a screen with Vim keys on.');
+    for (const [press, why] of [['Control+y', 'Ctrl+Y is Redo'], ['F11', 'F11 is Full Screen']]) {
+      await page.keyboard.press(press);
+      await expect(page.locator(STATE).getByRole('alert')).toHaveText(`${why} everywhere in NEO, so it can’t be changed. Choose others.`);
+    }
+  } finally {
+    await vault.fixture.close();
+  }
+});
+
+test('on a German and a Dvorak keyboard a key is recorded by its letter, shown so in the menu, and runs by it', async () => {
+  const vault = await launch('book');
+  const { page } = vault;
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    const press = async (layout, keys) => {
+      const { key, code, ctrlKey, shiftKey } = pressOn(layout, keys);
+      for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code, modifiers: (ctrlKey ? 2 : 0) + (shiftKey ? 8 : 0), windowsVirtualKeyCode: 0 });
+    };
+    const about = page.locator('.modal-backdrop:not([hidden])');
+    await openPalette(page);
+    await find(page, 'About NEO');
+    for (const [layout, keys, shows, does] of [['German', 'Ctrl+Shift+-', 'Ctrl+Shift+−', 'free'], ['German', 'Ctrl+ß', 'Ctrl+ß', 'free'], ['German', 'Ctrl+Ö', 'Ctrl+Ö', /^Ctrl\+Ö already runs [^,]*[Ss]pell[^,]*\.$/], ['Dvorak', 'Ctrl+S', 'Ctrl+S', /^Ctrl\+S already runs [^,]*[Ss]napshot[^,]*\.$/]]) {
+      await page.keyboard.press('Control+Enter');
+      await press(layout, keys);
+      if (does !== 'free') { await expect(page.locator(STATE).getByRole('alert')).toHaveText(does); await page.keyboard.press('Enter'); }
+      await expect(page.locator('.palette-told')).toContainText(`It runs with ${shows} now.`);
+      await page.keyboard.press('Escape');
+      expect((await inMenu(vault, 'Help/About NEO'))[1]).toBe(false);
+      await press(layout, keys);
+      await expect(about, keys).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(about).toHaveCount(0);
+      await openPalette(page);
+      await find(page, 'About NEO');
     }
   } finally {
     await vault.fixture.close();
