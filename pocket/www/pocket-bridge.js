@@ -210,7 +210,7 @@
   // A draft of a whole book, checked before anything is written (the rules are the
   // desktop's, in src/store/fs-store.ts, which this page cannot load)
   function checkDraft(draft) {
-    const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const isRecord = (v) => !!v && typeof v === 'object';
     const plain = (n) => typeof n === 'string' && n !== '' && n !== '.' && n !== '..' && !/[\\/\0]/.test(n);
     const { meta, chapters, stickies } = draft || {};
     const order = isRecord(meta) && Array.isArray(meta.chapterOrder) ? meta.chapterOrder : [];

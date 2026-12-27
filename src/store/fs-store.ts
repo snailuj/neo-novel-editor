@@ -39,7 +39,7 @@ export interface FsStore extends LibraryStore {
   readonly root: string;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 
 /** Every chapter the order names, and no other. Ids are told apart as a disk that ignores case tells them. */
 function wholeChapters(order: unknown, chapters: Record<string, unknown>): boolean {
