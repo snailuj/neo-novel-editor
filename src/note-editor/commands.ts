@@ -4,6 +4,8 @@ import { isolateHistory, redo, undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { addRule, blockNames, setBlock, type BlockName } from './blocks.ts';
+import { cancel, leave } from './draft-edits.ts';
+import { readDraft } from './draft.ts';
 import { sound } from './filter.ts';
 import type { CommandName } from './index.ts';
 import { startLink } from './links.ts';
@@ -103,12 +105,19 @@ function selection(view: EditorView, model: Model): { from: number; to: number }
 const link = (view: EditorView, model: Model, from: number, to: number): boolean =>
   PHONE ? unlink(view, model, from) || startOnPhone(view, from, to) : startLink(view);
 
+/** Puts back what a link being typed was made from, unless the caret is in its words, which can be formatted like any. */
+function cancelDraft(view: EditorView): void {
+  const r = readDraft(view.state);
+  if (r && r.part !== "words") view.dispatch(r.part === "name" ? cancel(r) : leave(view.state, r));
+}
+
 export function runCommand(view: EditorView, command: CommandName): boolean {
   if (view.state.readOnly) return false;
   if (command === "undo") return undo(view);
   if (command === "redo") return redo(view);
-  const model = view.state.field(modelField, false);
-  if (!model || inSource(view.state)) return false;
+  if (!view.state.field(modelField, false) || inSource(view.state)) return false;
+  if (command !== "link") cancelDraft(view);
+  const model = view.state.field(modelField);
   const { from, to } = selection(view, model);
   if (command === "link") return link(view, model, from, to);
   if (command === "bold" || command === "italic" || command === "strike" || command === "code") {

@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from './kit.ts';
 import { readDraft } from '../../../src/note-editor/draft.ts';
 import { atCaret, GUILD, IN_LINK, KEEPER, keys, MASTER, NAME, NONE, offered, PLACES, stateOf, WORDS, write, writeAt, written, type Written } from './link-draft.ts';
-import { cellWithCaret, pressOn, select } from './mount.ts';
+import { cellWithCaret, press, pressOn, select } from './mount.ts';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -238,7 +238,7 @@ describe("the note list changes underneath x", () => {
 
 describe("another edit in a draft", () => {
   const edits: [name: string, before: string, pressed: string, run: (written: Written) => void, after: string, open: boolean][] = [
-    ["bold over part of the name ends it", "See ^.", "[Keeper", ({ editor }) => { select(editor, "<p>See [".length, "<p>See [Kee".length); editor.run("bold"); }, "See [<strong>^Kee^</strong>per.", false],
+    ["bold over part of the name cancels it first", "See ^.", "[Keeper", ({ editor }) => { select(editor, "<p>See [".length, "<p>See [Kee".length); editor.run("bold"); }, "See Keeper^.", false],
     ["bold over a word of the words goes on", "See ^.", "[kee|the one", ({ editor }) => { select(editor, "<p>See [Keeper|".length, "<p>See [Keeper|the".length); editor.run("bold"); }, "See [Keeper|<strong>^the^</strong> one.", true],
     ["a deletion of its bracket ends it", "See ^.", "[Keeper", ({ editor }) => { select(editor, "<p>S".length, "<p>See [K".length); keys(editor, "<Backspace>"); }, "S^eeper.", false],
   ];
@@ -256,6 +256,64 @@ describe("another edit in a draft", () => {
     const { editor } = writeAt("See ^.");
     keys(editor, "[kee|a<Shift-Enter>b<Enter>");
     expect(written(editor)).toBe('See <a href="Keeper.html">a<br>b</a>^.');
+  });
+});
+
+// The rule: a command that formats while a name is chosen does what Esc and then that command do.
+describe("a command that formats, while the caret is in the name of a draft", () => {
+  const COMMANDS = ["bold", "italic", "strike", "code", "paragraph", "heading1", "bulletList", "numberedList", "taskList", "quote", "rule"] as const;
+  const FROM: [name: string, before: string, pressed: string][] = [
+    ["selected words", "See ^the guild^ now.", "["],
+    ["selected words, and a name typed", "See ^the guild^ now.", "[Kee"],
+    ["selected words that cross formatting", "See <em>the ^guild</em> hall^ now.", "[["],
+    ["selected words, from the words back in the name", "See ^the guild^ now.", "[kee|<Mod-k>"],
+    ["a reopened link", `See ${KEEPER.replace(">Kee", ">Kee^")} now.`, "<Mod-k>tid"],
+    ["characters typed", "See ^ now.", "[Kee"],
+    ["a bracket only", "See ^ now.", "["],
+  ];
+  for (const place of PLACES) {
+    for (const [from, before, pressed] of FROM) {
+      it(`${from}, ${place[0]}`, () => {
+        for (const command of COMMANDS) {
+          const [one, other] = [writeAt(before, place).editor, writeAt(before, place).editor];
+          keys(one, pressed);
+          expect(stateOf(one)).toBe(NAME);
+          keys(other, `${pressed}<Escape>`);
+          const esc = other.getDoc();
+          one.run(command);
+          other.run(command);
+          expect(written(one, place), command).toBe(written(other, place));
+          expect(stateOf(one), command).toBe(stateOf(other));
+          // each is a step of its own
+          if (one.getDoc() !== esc) one.run("undo");
+          expect(one.getDoc(), command).toBe(esc);
+          one.run("undo");
+          expect(stateOf(one), command).toBe(NAME);
+        }
+      });
+    }
+  }
+
+  for (const place of PLACES) {
+    it(`while the caret is in the words it formats those, and the draft goes on, ${place[0]}`, () => {
+      for (const command of COMMANDS) {
+        const { editor } = writeAt("See ^the guild^ now.", place);
+        keys(editor, "[kee|<Shift-Left>");
+        editor.run(command);
+        // a rule takes the caret below it, which leaves the draft
+        expect(stateOf(editor), command).toBe(command === "rule" && place === PLACES[0] ? NONE : WORDS);
+        keys(editor, "<Escape>");
+        expect(editor.getDoc(), command).not.toContain("[");
+      }
+    });
+  }
+
+  it("Ctrl+B on selected words has them back, bold", () => {
+    const { editor } = writeAt("See ^the guild^ now.");
+    keys(editor, "[");
+    press(atCaret(editor), "b", { ctrlKey: true });
+    expect(written(editor)).toBe("See <strong>^the guild^</strong> now.");
+    expect(stateOf(editor)).toBe(NONE);
   });
 });
 
