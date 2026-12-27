@@ -78,18 +78,20 @@ export function listed(commands: readonly Command[], typed: string, recent: read
 interface Chord { cmd: boolean; ctrl: boolean; alt: boolean; shift: boolean; key: string }
 
 /** An accelerator's parts. "CmdOrCtrl-Plus" is parted by a dash. */
-function chordOf(accelerator: string, mac: boolean): Chord {
+export function chordOf(accelerator: string, mac: boolean): Chord {
   const parts = accelerator.split(/[+-](?=.)/);
   const key = parts.pop()!;
   const has = (words: RegExp) => parts.some((part) => words.test(part));
   const either = has(/^(?:CmdOrCtrl|CommandOrControl)$/);
-  return { cmd: has(/^(?:Cmd|Command)$/) || (either && mac), ctrl: has(/^(?:Ctrl|Control)$/) || (either && !mac), alt: has(/^(?:Alt|Option)$/), shift: has(/^Shift$/), key };
+  return { cmd: has(/^(?:Cmd|Command|Meta|Super)$/) || (either && mac), ctrl: has(/^(?:Ctrl|Control)$/) || (either && !mac), alt: has(/^(?:Alt|Option)$/), shift: has(/^Shift$/), key };
 }
 
 /** Each named key as a keyboard event has it, on a Mac's keys, and in words. */
-const NAMED: Record<string, [event: string, mac: string, other: string]> = {
+export const NAMED: Record<string, [event: string, mac: string, other: string]> = {
   Plus: ['+', '+', '+'], Minus: ['-', '−', '−'], Enter: ['Enter', '↩', 'Enter'],
   Up: ['ArrowUp', '↑', '↑'], Down: ['ArrowDown', '↓', '↓'], Left: ['ArrowLeft', '←', '←'], Right: ['ArrowRight', '→', '→'],
+  Space: [' ', 'Space', 'Space'], Tab: ['Tab', '⇥', 'Tab'], Escape: ['Escape', '⎋', 'Esc'], Backspace: ['Backspace', '⌫', 'Backspace'], Delete: ['Delete', '⌦', 'Delete'],
+  Home: ['Home', '↖', 'Home'], End: ['End', '↘', 'End'], PageUp: ['PageUp', '⇞', 'Page Up'], PageDown: ['PageDown', '⇟', 'Page Down'], Insert: ['Insert', 'Insert', 'Insert'],
 };
 
 /** A key as the platform writes it: ⇧⌘F, or Ctrl+Shift+F. */
@@ -97,7 +99,7 @@ export function withKeys(accelerator: string, mac: boolean): string {
   const { cmd, ctrl, alt, shift, key } = chordOf(accelerator, mac);
   const name = NAMED[key]?.[mac ? 1 : 2] ?? key;
   if (mac) return [ctrl && '⌃', alt && '⌥', shift && '⇧', cmd && '⌘', name].filter(Boolean).join('');
-  return [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', name].filter(Boolean).join('+');
+  return [cmd && 'Win', ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', name].filter(Boolean).join('+');
 }
 
 /** The key press that asks for a command NEO's page answers itself. */
