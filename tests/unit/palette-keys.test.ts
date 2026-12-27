@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Command, Place } from '../../src/palette/commands.ts';
 import { answer, fixed, keyed, pressed, refusal, wish, type Here, type OwnKeys } from '../../src/palette/keys.ts';
+import { LAYOUTS, pressOn } from '../support/layouts.ts';
 
 // Rules for the writer's own keys (src/palette/keys.ts):
-// - a press goes by one name on every keyboard: its letter, or its place where it types no letter of ours;
+// - a press goes by its letter, on every keyboard, or its place where it types no letter of ours;
+// - where NEO reads a key by its place too, that name counts only when no command has, or had, the letter;
 // - a key that types, edits, or is the computer's own is refused, however it comes: pressed, or from the file;
 // - a command has the key the writer gave it, or none if it was taken off, or the one NEO gives it;
 // - one whose own key no other can have keeps that key, whatever the file says;
@@ -131,7 +133,7 @@ test('a press while choosing a key: refused, taken and by whom, the one it has, 
   assert.equal(choose({ about: 'Alt+B' }, 'about', 'Alt+B'), 'same');
   assert.deepEqual(choose({}, 'code', 'Ctrl+Shift+V'), ['CmdOrCtrl+Shift+V', 'paste plain']);
   assert.deepEqual(choose({}, 'about', 'Ctrl+Shift++'), ['CmdOrCtrl+Shift+Plus', 'larger'], 'as the page reads it');
-  assert.deepEqual(choose({}, 'about', 'Ctrl+Shift+7', { key: '/' }), ['CmdOrCtrl+Shift+7', 'help'], 'a German Ctrl+/');
+  assert.deepEqual(choose({}, 'about', 'Ctrl+Shift+7', { key: '/' }), ['CmdOrCtrl+Shift+/', 'help'], 'a German Ctrl+/');
   assert.equal(choose({}, 'about', 'Ctrl+Shift+7'), 'CmdOrCtrl+Shift+7', 'the twin');
   // one taken off is free again, and NEO's own can be had back though it types, unless another has it
   assert.equal(choose({ email: null, code: null }, 'goals', 'Ctrl+E'), 'CmdOrCtrl+E');
@@ -174,4 +176,46 @@ test('a key pressed: the writer\'s runs its command, one taken away does nothing
   for (const keys of ['Ctrl+/', 'Ctrl+Shift+/']) assert.equal(asks({ help: null }, keys, 'words'), 'dead', keys);
   assert.equal(asks({ help: null }, 'Ctrl+Shift+7', 'words', [], { key: '/' }), 'dead');
   assert.equal(asks({ help: null }, 'Ctrl+Shift+7', 'words'), null, 'the twin, on a US keyboard');
+});
+
+test('on each keyboard a press goes by the letter it types, and then by the place NEO reads it by', () => {
+  for (const { layout, keys, names } of LAYOUTS) assert.deepEqual(pressed(pressOn(layout, keys), false), names, `${layout} ${keys}`);
+});
+
+test('the letter\'s command comes before the place\'s, whoever the letter is: NEO\'s, the writer\'s or taken away', () => {
+  const list = [...LIST, command('snapshot', 'CmdOrCtrl+S', 'book'), command('spelling', 'CmdOrCtrl+;', 'book'), command('smaller', 'CmdOrCtrl--', 'books')];
+  const asks = (own: OwnKeys, layout: string, keys: string) => {
+    const said = answer(keyed(list, own, false), pressed(pressOn(layout, keys), false), 'words', false);
+    return typeof said === 'string' || !said ? said : said.id;
+  };
+  const ABOUT = { about: 'CmdOrCtrl+;' };
+  assert.equal(asks(ABOUT, 'Dvorak', 'Ctrl+S'), null, 'NEO\'s Snapshot');
+  assert.equal(asks({ ...ABOUT, snapshot: null }, 'Dvorak', 'Ctrl+S'), 'dead');
+  assert.equal(asks({ ...ABOUT, goals: 'CmdOrCtrl+S' }, 'Dvorak', 'Ctrl+S'), 'goals');
+  assert.equal(asks({ spelling: null }, 'Dvorak', 'Ctrl+S'), null, 'a dead place is not the letter\'s');
+  // the twins: the key itself, and a letter that no command has
+  for (const layout of ['US', 'Dvorak', 'French']) assert.equal(asks(ABOUT, layout, 'Ctrl+;'), 'about', layout);
+  assert.equal(asks(ABOUT, 'French', 'Ctrl+M'), 'about');
+  assert.equal(asks({ ...ABOUT, goals: 'CmdOrCtrl+M' }, 'French', 'Ctrl+M'), 'goals');
+  assert.equal(asks({ spelling: null }, 'German', 'Ctrl+Ö'), 'dead');
+  assert.equal(asks({ about: 'CmdOrCtrl+ß' }, 'German', 'Ctrl+ß'), 'about');
+  assert.equal(asks({ about: 'CmdOrCtrl+Shift+7' }, 'German', 'Ctrl+Shift+7'), null, 'Help, by its /');
+  assert.equal(asks({ about: 'CmdOrCtrl+Shift+7', help: 'F9' }, 'German', 'Ctrl+Shift+7'), 'dead');
+  assert.equal(asks({ about: 'CmdOrCtrl+Shift+7' }, 'US', 'Ctrl+Shift+7'), 'about');
+
+  const choose = (own: OwnKeys, id: string, layout: string, keys: string) => {
+    const all = keyed(list, own, false);
+    const to = wish(pressOn(layout, keys), all.find((c) => c.id === id)!, all, false);
+    return to && (to.to === 'taken' ? [to.key, ...to.by.map((c) => c.id)] : to.to === 'free' ? to.key : to.to);
+  };
+  assert.deepEqual(choose({}, 'goals', 'Dvorak', 'Ctrl+S'), ['CmdOrCtrl+S', 'snapshot'], 'not Spelling as well');
+  assert.equal(choose({ snapshot: null }, 'goals', 'Dvorak', 'Ctrl+S'), 'CmdOrCtrl+S');
+  assert.equal(choose({}, 'snapshot', 'Dvorak', 'Ctrl+S'), 'same');
+  assert.deepEqual(choose({}, 'spelling', 'Dvorak', 'Ctrl+S'), ['CmdOrCtrl+S', 'snapshot'], 'its own by place, another\'s by letter');
+  assert.deepEqual(choose({}, 'goals', 'Dvorak', 'Ctrl+;'), ['CmdOrCtrl+;', 'spelling']);
+  assert.deepEqual(choose({}, 'goals', 'French', 'Ctrl+M'), ['CmdOrCtrl+M', 'spelling'], 'as the page reads it');
+  assert.equal(choose({}, 'spelling', 'German', 'Ctrl+Ö'), 'same');
+  assert.equal(choose({}, 'goals', 'German', 'Ctrl+Shift+-'), 'CmdOrCtrl+Shift+Minus', 'not Help');
+  assert.deepEqual(choose({}, 'goals', 'German', 'Ctrl+Shift+7'), ['CmdOrCtrl+Shift+/', 'help']);
+  assert.equal(choose({}, 'goals', 'French', 'Ctrl+,'), 'same');
 });

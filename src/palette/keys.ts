@@ -21,32 +21,37 @@ const PLACES: Record<string, string> = {
 };
 const byEvent = new Map(Object.entries(NAMED).map(([name, [event]]) => [event, name]));
 
+/** Signs that name their key wherever a keyboard has them, as NEO's page reads them. */
+const SIGNS: Record<string, string> = { '=': 'Plus', '?': '/', _: 'Minus', ...Object.fromEntries([...',./;\'[]\\`'].map((sign) => [sign, sign])) };
+/** ß has no capital of one letter. */
+const capital = (letter: string) => (letter.toUpperCase().length === 1 ? letter.toUpperCase() : letter);
+
 /** The key itself, without what is held with it. */
 function nameOf({ key, code, shiftKey }: Press): string | null {
   if (/^[a-z\d]$/i.test(key)) return key.toUpperCase();
-  if (key === '=' || byEvent.has(key)) return byEvent.get(key) ?? 'Plus';
-  if (/^F\d+$/.test(key)) return key;
+  const known = byEvent.get(key) ?? (key === '_' && !shiftKey ? undefined : SIGNS[key]);
+  if (known || /^F\d+$/.test(key)) return known ?? key;
   // a key that types no letter of ours, by its place: Ctrl+И is where B is
-  const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? (shiftKey || key === 'Dead' ? PLACES[code] : undefined);
-  return place ?? (key.length === 1 ? key.toUpperCase() : null);
+  const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? ((shiftKey && !/^\p{L}$/u.test(key)) || key === 'Dead' ? PLACES[code] : undefined);
+  return place ?? (key.length === 1 ? capital(key) : null);
 }
 
-/** The accelerators a press goes by, the one to write down first. None for a modifier alone, or for what AltGr types. */
+/** The accelerators a press goes by: its letter's, to write down, and where the page reads the key by its place, that. None for a modifier alone, or for what AltGr types. */
 export function pressed(e: Press, mac: boolean): string[] {
   const name = MODIFIER.test(e.key) || e.getModifierState('AltGraph') ? null : nameOf(e);
   if (!name) return [];
   const cmd = mac ? e.metaKey : e.ctrlKey;
   const other = mac ? e.ctrlKey && 'Ctrl' : e.metaKey && 'Cmd';
   const as = (key: string) => [other === 'Cmd' && other, cmd && 'CmdOrCtrl', other === 'Ctrl' && other, e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean).join('+');
-  // and as the page reads these two: by the letter typed, and by its place (app/typing-rules.js)
-  const also = e.key === '/' || e.key === '?' ? '/' : e.code === 'Semicolon' ? ';' : name;
+  // the page reads the spelling key by its place (app/typing-rules.js), and a script and a note each digit
+  const also = e.code === 'Semicolon' ? ';' : /^Digit(.)$/.exec(e.code)?.[1] ?? name;
   return also === name ? [as(name)] : [as(name), as(also)];
 }
 
 /** One spelling for each key. The page takes these three with Shift or without. */
 function spelt(accelerator: string, mac: boolean): string {
   const { cmd, ctrl, alt, shift, key } = chordOf(accelerator, mac);
-  const name = key === 'Minus' ? '-' : key.length === 1 ? key.toUpperCase() : key;
+  const name = key === 'Minus' ? '-' : key.length === 1 ? capital(key) : key;
   const either = (cmd || ctrl) && !alt && /^(?:Plus|\/|;)$/.test(name);
   return [cmd && 'Cmd', ctrl && 'Ctrl', alt && 'Alt', shift && !either && 'Shift', name].filter(Boolean).join('+');
 }
@@ -128,7 +133,9 @@ export function wish(e: Press, of: Keyed, all: readonly Keyed[], mac: boolean): 
   }
   const names = pressed(e, mac);
   if (!names[0]) return null;
-  const is = (key: string | null) => !!key && names.some((name) => same(name, key, mac));
+  // the letter is whose it is, or was, before the place is anyone's
+  const name = names.find((one) => all.some((c) => meet(c.place, of.place) && [c.key, c.first].some((key) => key && same(key, one, mac)))) ?? names[0];
+  const is = (key: string | null) => !!key && same(name, key, mac);
   if (is(of.key)) return { to: 'same' };
   const first = is(of.first) ? of.first : null;
   const why = first ? null : refusal(names[0], mac);
@@ -140,9 +147,17 @@ export function offer(key: string, of: Keyed, all: readonly Keyed[], mac: boolea
   return by.length ? { to: 'taken', key, by } : { to: 'free', key };
 }
 
-/** What a key press asks for: the command the writer gave it to; 'dead', nothing at all, where it was taken away; null where it is NEO's, or typing. */
+/** What a key press asks for: the command the writer gave it to; 'dead', nothing at all, where it was taken away; null where it is NEO's, or typing. By the place of the key only where its letter says nothing. */
 export function answer(commands: readonly Keyed[], names: readonly string[], here: Here, mac: boolean): Keyed | 'dead' | null {
-  const is = (key: string | null) => !!key && names.some((name) => same(name, key, mac));
+  for (const name of names) {
+    const says = answerTo(commands, name, here, mac);
+    if (says !== undefined) return says;
+  }
+  return null;
+}
+/** The same for one name of the key; undefined where no command has it here, or had. */
+function answerTo(commands: readonly Keyed[], name: string, here: Here, mac: boolean): Keyed | 'dead' | null | undefined {
+  const is = (key: string | null) => !!key && same(name, key, mac);
   const has = commands.filter((c) => is(c.key));
   const own = has.filter((c) => c.own);
   const works = own.find((c) => !c.blocked);
@@ -150,6 +165,6 @@ export function answer(commands: readonly Keyed[], names: readonly string[], her
   if (has.some((c) => !c.own && covers(c.place, here))) return null;
   if (own[0]) return own.find((c) => covers(c.place, here)) ?? own[0];
   // Shift+Enter, say, is one of NEO's only in the book's text
-  const typing = here !== 'words' && names.some((name) => types(spelt(name, mac), mac));
-  return !typing && commands.some((c) => c.own && is(c.first)) ? 'dead' : null;
+  const typing = here !== 'words' && types(spelt(name, mac), mac);
+  return !typing && commands.some((c) => c.own && is(c.first)) ? 'dead' : undefined;
 }
