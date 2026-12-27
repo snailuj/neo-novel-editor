@@ -227,6 +227,7 @@ test('a photo whose turn stays in doubt is not read, and its note says to turn i
   await rm(`${steps}.calls`);
   await script(steps, [upright('top right'), layout(0, whole), written('words')]);
   assert.equal(await runOnce(), 0);
+  assert.deepEqual((await calls()).map((call) => call.split(' a spinner')[0]), ['turn', 'lay out', 'read']);
   assert.equal(words(await read('page.jpg.txt')), 'words');
 });
 
