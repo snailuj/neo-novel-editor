@@ -1,5 +1,5 @@
 // The loop: look at the drop folder, take what has settled, do what is waiting, sleep.
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
 import type { Config } from './config.ts';
@@ -30,8 +30,10 @@ interface Scribe extends Deps {
   config: Config;
   store: Store;
   run: RunProgram;
-  /** The texts and notes that could not be written so far, each logged once. */
-  owed: Set<string>;
+  /** The number of the drive the drop folder was on at the start. */
+  drive: number;
+  /** Why each text or note could not be written so far, which is logged when it changes. */
+  owed: Map<string, string>;
   /** For each item that has no name, the files that may yet turn out to be its own. */
   awaited: Map<string, readonly string[]>;
 }
@@ -58,18 +60,20 @@ function isHeld({ awaited, log }: Scribe, item: Item, { ripening, names }: Look)
 
 /**
  * Has a file written beside the recording. Failing is not the recording's fault, so it is
- * logged when it begins and tried at every look until it succeeds. False means still owed.
+ * logged once for each reason and tried at every look until it succeeds. False means still owed.
  */
-async function putBeside({ config, log, owed }: Scribe, item: Item, what: 'text' | 'note', write: () => Promise<void>): Promise<boolean> {
+async function putBeside({ config, log, drive, owed }: Scribe, item: Item, what: 'text' | 'note', write: () => Promise<void>): Promise<boolean> {
   const id = shortId(item.sha256);
   const key = `${what} ${id}`;
   try {
     // where a drive has gone away, the empty folder it leaves may still be written to
     await readdir(config.drop);
+    if ((await stat(config.drop)).dev !== drive) throw new Error('the drop folder is on another drive than when scribe started');
     await write();
   } catch (e) {
-    if (!owed.has(key)) log('warn', `${what}.not-written`, { id, error: logText(e) });
-    owed.add(key);
+    const error = logText(e);
+    if (owed.get(key) !== error) log('warn', `${what}.not-written`, { id, error });
+    owed.set(key, error);
     return false;
   }
   log('info', `${what}.written`, { id, late: owed.delete(key) });
@@ -236,8 +240,9 @@ export async function watch(config: Config, deps: Deps): Promise<number> {
   const release = await takeLock(config.store, deps.log);
   try {
     const store = await openStore(config.store, deps.log, deps.now);
+    const drive = (await stat(config.drop)).dev;
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
-    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, owed: new Set(), awaited: new Map() };
+    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map() };
     const { touched, gaveUp } = await loop(scribe);
     const failed = (await store.list()).items.filter((item) => item.state === 'failed' && touched.has(item.sha256)).length;
     deps.log('info', 'stopped', { failed, gaveUp, interrupted: deps.signal.aborted });

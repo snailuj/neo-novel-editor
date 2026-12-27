@@ -387,6 +387,45 @@ test('a text that cannot be written is tried at each look without limit, and is 
   }
 });
 
+test('nothing is written into a drop folder that is on another drive than at the start', async () => {
+  const real = fs.promises.stat;
+  let elsewhere = false;
+  // where a drive is taken away, the folder it was joined to is still there, empty, on the drive beneath
+  mock.method(fs.promises, 'stat', async (...args: Parameters<typeof real>) => {
+    const found = await real(...args);
+    if (elsewhere && args[0] === dirs.drop) Object.assign(found, { dev: Number(found.dev) + 1 });
+    return found;
+  });
+  syncBuiltinESMExports();
+  await put('a.wav', 'unreadable');
+  await put('b.wav', 'len=10');
+  const seen: string[][] = [];
+  const run = start({
+    onLog: (msg) => { if (msg === 'watching') elsewhere = true; },
+    onSleep: async (sleeps) => {
+      if (sleeps === 8) {
+        seen.push(await listing());
+        elsewhere = false;
+      }
+      if (sleeps === 10) run.stop.abort();
+    },
+  }, { once: false });
+  await run.done;
+  assert.deepEqual(seen, [['a.wav', 'b.wav']]);
+  assert.deepEqual(await listing(), ['a.wav', 'a.wav.failed.txt', 'b.wav', 'b.wav.txt']);
+  const refused = log.lines.map((line) => JSON.parse(line)).filter(({ msg }) => msg.endsWith('.not-written'));
+  assert.deepEqual(refused.map(({ msg }) => msg).sort(), ['note.not-written', 'text.not-written'], 'each once');
+  for (const { error } of refused) assert.match(error, /another drive/);
+});
+
+test('a second reason for not writing a text is logged as well as the first', async () => {
+  await put('memo.wav', 'len=10');
+  const refuse = (code: string) => failing('open', (file, flag) => file.endsWith('.txt') && flag === 'wx', code);
+  refuse('EACCES');
+  assert.equal(await runOnce({ onSleep: (sleeps) => { if (sleeps === 3) { stopFailing(); refuse('EROFS'); } } }), 1);
+  assert.deepEqual(log.lines.map((line) => JSON.parse(line)).filter(({ msg }) => msg === 'text.not-written').map(({ error }) => /E[A-Z]+/.exec(error)?.[0]), ['EACCES', 'EROFS']);
+});
+
 test('--once ends with 1 after five looks at a folder that cannot be read, and the next run delivers', async () => {
   await put('memo.wav', 'len=10');
   assert.equal(await runOnce({ run: losingTheFolder }), 1);
