@@ -12,13 +12,14 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { opendir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { validateHoardRenameV1 } from '../../generated/validators.cjs';
-import type { HoardMarksV1 } from '../../generated/hoard-marks-v1.js';
+import type { HoardMarksV1, Mark } from '../../generated/hoard-marks-v1.js';
 import type { HoardRenameV1 } from '../../generated/hoard-rename-v1.js';
 import { isHtmlNote, noteBlocks } from '../../librarian/html-note.ts';
 import { key } from '../../librarian/links.ts';
 import { movedNote, type Reword } from '../../librarian/note-address.ts';
 import { booksWithOwnRepo } from '../../../server/history/commit.ts';
 import type { GitLayer, Paired } from '../../../server/history/layer.ts';
+import { isGuess } from '../companion/finding.ts';
 import { fileAbove, folderLinkProblem, folderLinkText } from '../files.ts';
 import { diskWriter, StaleWrite, type LibraryWriter } from '../writer.ts';
 import { checkPath, checkTitle, idOf, marksOf, PageRefused, parseId, titleOf, TREES, type PageRef, type Tree } from './identity.ts';
@@ -575,7 +576,7 @@ export class PageStore {
     return files;
   }
 
-  /** The words that the open comments on a page or a chapter quote. */
+  /** The words that the open comments on a page or a chapter quote. A guess at a name that no one answered holds none: the librarian leaves one on most of them. */
   #quotesOn(rel: string): string[] {
     const chapter = CHAPTER.exec(rel);
     if (!chapter && !(TREES as readonly string[]).includes(rel.split('/')[0]!)) return [];
@@ -584,7 +585,8 @@ export class PageStore {
     if (text === null) return [];
     try {
       const { marks } = JSON.parse(text) as HoardMarksV1;
-      return marks.filter(({ state, anchor }) => (state === 'open' || state === 'flagged') && anchor.exact).map(({ anchor }) => anchor.exact);
+      const holds = (mark: Mark) => (mark.state === 'open' || mark.state === 'flagged') && mark.anchor.exact && !(isGuess(mark) && mark.thread.length === 1);
+      return marks.filter(holds).map(({ anchor }) => anchor.exact);
     } catch (err) {
       this.o.log('warn', `pages.rename: ${file} does not read, so a comment on words that are renamed may lose its place`, String(err));
       return [];

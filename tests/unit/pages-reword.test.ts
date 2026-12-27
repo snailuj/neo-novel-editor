@@ -12,6 +12,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
+import { findingWords } from '../../src/hoard/companion/finding.ts';
+import type { WikiPage } from '../../src/hoard/companion/mentions.ts';
 import { pathFrom } from '../../src/librarian/html-note.ts';
 import { applyToText } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
@@ -312,11 +314,27 @@ for (const [was, now, folder, reads] of [
 }
 
 // Every-Comment-Keeps-Its-Words: a comment finds its place by its quote, which no rename rewrites.
+test('a name the librarian has guessed at is reworded, until the writer answers it', async (t) => {
+  const { store, put, get } = pagesLibrary(t);
+  fill(put);
+  const page: WikiPage = { id: 'lore/Harbour.html', title: 'Harbour', aliases: [], pantsing: false };
+  const guess = { id: 'g', who: 'librarian', body: findingWords({ page, text: 'Harbour', pIdx: 0, off: 0, len: 7 }) };
+  const guessed = (...replies: object[]) => JSON.stringify({ version: 1, marks: [{
+    id: 'g', kind: 'comment', state: 'open', created: { who: 'librarian' }, anchor: { exact: 'Harbour' }, thread: [guess, ...replies],
+  }] });
+  for (const at of ['Bay', 'Cove']) put(`lore/${at}.html`, note(at, '<p>By <a href="Harbour.html">Harbour</a>.</p>'));
+  put('.neo/marks/lore/Bay.html.json', guessed());
+  put('.neo/marks/lore/Cove.html.json', guessed({ id: 'r', who: 'author', body: 'Yes, that one.' }));
+  await rename(store);
+  assert.equal(get('lore/Bay.html'), note('Bay', '<p>By <a href="Quay.html">Quay</a>.</p>'), 'a guess');
+  assert.equal(get('lore/Cove.html'), note('Cove', '<p>By <a href="Quay.html">Harbour</a>.</p>'), 'a guess answered');
+});
+
 test('a link among the words a comment quotes keeps its words, and the others in the note do not', async (t) => {
   const { store, put, get } = pagesLibrary(t);
   fill(put);
   const body = (to: string, name: string) => `<p>Past the <a href="${to}.html">Harbour</a> light.</p>\n<p><a href="${to}.html">${name}</a></p>`;
-  const quoting = (exact: string, state = 'open') => JSON.stringify({ version: 1, marks: [{ id: 'm', state, anchor: { exact } }] });
+  const quoting = (exact: string, state = 'open') => JSON.stringify({ version: 1, marks: [{ id: 'm', state, anchor: { exact }, created: { who: 'author' }, thread: [] }] });
   put('lore/Cove.html', note('Cove', body('Harbour', 'Harbour').replace('light', 'light, by day')));
   put('lore/Bay.html', note('Bay', body('Harbour', 'Old Harbour')));
   put('.neo/marks/lore/Bay.html.json', quoting('the Harbour light'));
