@@ -12,6 +12,7 @@ import { chooser } from './chooser.ts';
 import { activeCommands, runCommand } from './commands.ts';
 import { settledDoc } from './draft-edits.ts';
 import { draftField, heldPaired, readDraft } from './draft.ts';
+import { enterNow } from './enter-now.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
@@ -134,6 +135,7 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
         EditorState.lineSeparator.of("\n"),
         history(),
         drawSelection(),
+        enterNow,
         EditorView.lineWrapping,
         noteHost.of(options.host),
         shownIn.of(shown),
