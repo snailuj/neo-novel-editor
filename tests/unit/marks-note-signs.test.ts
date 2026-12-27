@@ -216,3 +216,20 @@ describe('the note\'s own first heading', () => {
     expect(lines(opened)).toEqual(['Harbour', 'One.']);
   });
 });
+
+// The phone shows a note only to read until its writer presses Edit.
+describe('a note shown only to read', () => {
+  it('draws its suggestions, takes no caret and no edit, and is typed in once it may be', () => {
+    const [free, read] = [open(), { editor: mount(NOTE, { readOnly: true, extensions: [noteSigns('Harbour', () => {})] }) }];
+    expect(drawn(read.editor)).toEqual(drawn(free.editor));
+    expect(read.editor.view.contentDOM.getAttribute('contenteditable')).toBe('false');
+    select(read.editor, NOTE.indexOf('The bell'), NOTE.indexOf(' wall'));
+    for (const key of ['Backspace', 'Delete', 'Enter']) press(read.editor, key);
+    paste(read.editor, { text: 'New.' });
+    expect(read.editor.getDoc()).toBe(NOTE);
+    read.editor.setReadOnly(false);
+    select(read.editor, NOTE.indexOf('The bell'));
+    type(read.editor, 'X');
+    expect(read.editor.getDoc()).toBe(NOTE.replace('The bell', 'XThe bell'));
+  });
+});

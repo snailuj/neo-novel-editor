@@ -1,5 +1,5 @@
-// A card in the page column for each suggestion typed in the note shown (typed-lines.ts draws
-// them on its lines): what it changes, who made it and when, and Accept and Decline, or
+// A card in the page column for each suggestion typed in the note shown (note-signs.ts draws
+// them in its text): what it changes, who made it and when, and Accept and Decline, or
 // Dismiss for a highlight or a comment. Settling one changes the note's file through the
 // pane's own save (pane-marks.ts, changeTyped), as the writer's change.
 //
@@ -15,15 +15,15 @@
 // - Nothing-Is-Written-Over: in a file changed since it was shown, a suggestion is settled
 //   or put back only where its own bytes say, once, that it stands (note-change.ts);
 //   otherwise nothing is written, and the note is shown again as it is now.
-// While the note is being edited its cards are hidden: the suggestions are then in the text
-// the writer types in.
+// The note is typed in meanwhile: what was typed a moment before is saved first, and the
+// cards are drawn again only when what they say has changed (note-signs.ts draws the words).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { settleInLater, settleTyped, typedMarks, typedWords, type ReadText, type Settled, type TypedMark, type Unsettled, type Verdict } from '../../librarian/typed-marks.ts';
 import { noteAfter, type TypedNote } from '../pages/typed.ts';
 import type { ShownPage } from '../wiki/pane.ts';
 import type { Place } from '../wiki/places.ts';
 import { takenBack } from './note-change.ts';
-import { readText } from './typed-lines.ts';
+import { readText } from './note-places.ts';
 
 // ---- a card's words ------------------------------------------------------------------------
 
@@ -82,7 +82,7 @@ export function refusal(why: Unsettled, verdict: Verdict): string {
   if (why === 'several') return `The note was changed somewhere else, and more than one suggestion in it reads just like this one, ${SHOWN_AGAIN} Choose again.`;
   const [cannot, other] = verdict === 'accept' ? ['accepted', 'decline'] : ['declined', 'accept'];
   const cuts = why === 'formatting' ? 'one end of it is inside bold, italic or a link and the other is outside' : 'it starts in one list and ends in another';
-  return `This cannot be ${cannot} here: ${cuts}. Choose Edit this note to change the words by hand, or ${other} it.`;
+  return `This cannot be ${cannot} here: ${cuts}. Change the words in the note by hand, or ${other} it.`;
 }
 
 /** Why a suggestion was not put back. */
@@ -115,10 +115,14 @@ interface Pane {
 
 export interface TypedOptions {
   page(): ShownPage | null;
-  /** Whether the note shown is being typed in. */
-  editing(): boolean;
   /** The note changed as the writer's: `make` gives its new text from the one shown, or from the file's own when that has changed since. */
-  change(id: string, shown: string, make: (html: string) => Settled): Promise<TypedChange>;
+  change(id: string, make: (html: string) => Settled): Promise<TypedChange>;
+  /** The words of the suggestion at this place in the note, brought into sight. */
+  showWords(at: number): void;
+  /** Whether this card stands over the text (pinned.ts), for the writer is at its words. */
+  isOver(card: HTMLElement | undefined): boolean;
+  /** The writer goes on in the text, with this line over it where the card was. */
+  goOn(line: HTMLElement | null): void;
   /** A suggestion was settled or put back, so the notes' counts have changed. */
   changed(): void;
 }
@@ -144,6 +148,8 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   let problem: { at: number; text: string } | null = null;
   // the way on from a note with none left: being looked for, found, or not found and why
   let next: { note: TypedNote | null; text: string } | null = null;
+  // the cards as last drawn, before a press or a save marks them
+  let shownCards = '';
 
   const element = el('div', 'hoard-typed-cards');
   const heading = el('h4', 'hoard-pane-marks-title');
@@ -183,7 +189,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
       actions.append(b);
     };
     for (const choice of card.actions) act(choice.label, (byPointer) => { settle(i, choice, byPointer); });
-    act('Show', () => show(i));
+    act('Show', () => o.showWords(i));
     root.append(el('div', 's-ch hoard-quote', card.title), el('span', 'hoard-who', card.by), change(card), actions);
     return root;
   };
@@ -221,13 +227,16 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     const html = page && isHtmlNote(page.html) ? page.html : '';
     marks = typedMarks(html);
     const last = made().at(-1);
-    element.hidden = o.editing() || (!marks.length && !last && !problem);
+    element.hidden = !marks.length && !last && !problem;
     heading.textContent = marks.length ? `${suggestions(marks.length)} in the text` : 'No suggestions left in this note';
     const drawn = marks.map((_, i) => cardNode(html, i));
     // each line stands above the card that is now where its own was
     if (last) drawn.splice(Math.min(last.at, marks.length), 0, undoLine(last));
     if (problem) drawn.splice(Math.min(problem.at + (last && last.at <= problem.at ? 1 : 0), drawn.length), 0, problemLine(problem.text));
-    list.replaceChildren(...drawn);
+    const now = drawn.map((node) => node.outerHTML).join('');
+    // the same cards stay, so that a save made as the writer presses one does not take it away
+    if (now !== shownCards || problem) list.replaceChildren(...drawn);
+    shownCards = now;
     drawOnward();
     markBusy();
   }
@@ -264,20 +273,13 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     focusOn(card?.querySelector<HTMLElement>(`[data-action="${choice}"]`) ?? card);
   };
 
-  function show(i: number) {
-    for (const node of pane.body.querySelectorAll('.hoard-typed.active')) node.classList.remove('active');
-    const words = pane.body.querySelectorAll<HTMLElement>(`[data-typed="${i}"]:not(.hoard-typed-sign)`);
-    for (const node of words) node.classList.add('active');
-    words[0]?.scrollIntoView({ block: 'center' });
-  }
-
   // ---- settling --------------------------------------------------------------------------
   /** Changes the note's file: the two texts on either side of the change, or what stood in the way. */
-  async function write(id: string, shown: string, make: (html: string) => Settled, says: (why: Unsettled) => string): Promise<{ from: string; to: string } | { why: string }> {
+  async function write(id: string, make: (html: string) => Settled, says: (why: Unsettled) => string): Promise<{ from: string; to: string } | { why: string }> {
     busy = true;
     markBusy();
     try {
-      const changing = o.change(id, shown, make);
+      const changing = o.change(id, make);
       // the pane shows no other page until this one is written
       saving = changing.catch(() => {});
       const done = await changing;
@@ -292,17 +294,22 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     }
   }
 
-  /** The cards drawn again after a choice, saying what came of it, with the focus where the writer goes on. */
-  function conclude(id: string, at: number, top: number, why: string | null, choice: string, said: () => string): boolean {
+  /** The cards drawn again after a choice, saying what came of it, with the focus where the writer goes on. `top`: where the list was, or null when the choice was made over the text. */
+  function conclude(id: string, at: number, top: number | null, why: string | null, choice: string, said: () => string): boolean {
     if (o.page()?.id !== id) return false;
     const stay = here();
     problem = why === null ? null : { at, text: why };
     next = null;
-    drawInPlace(top);
+    if (top === null) draw();
+    else drawInPlace(top);
     status.textContent = why === null ? said() : '';
-    if (stay) focusCard(at, why === null ? choice : '');
+    if (top === null) o.goOn(list.querySelector(why === null ? '.hoard-typed-done' : '.hoard-typed-problem'));
+    else if (stay) focusCard(at, why === null ? choice : '');
     return why === null;
   }
+
+  /** Where the list is, to be kept there; null for a choice made over the text, which stays where it is. */
+  const listTop = (at: number) => (o.isOver(cards()[at]) ? null : list.getBoundingClientRect().top);
 
   async function settle(at: number, choice: TypedCard['actions'][number], byPointer: boolean) {
     const page = o.page();
@@ -310,18 +317,24 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     if (busy || !page || !mark) return;
     // the page shown takes the note's new text as it is saved
     const { id, html } = page;
+    let read = html;
     const label = `${choice.done}: ${inWords(cardOf(html, marks, at))}`;
-    const top = list.getBoundingClientRect().top;
+    const top = listTop(at);
     const shown = marks;
     const { verdict } = choice;
-    const written = await write(id, html,
-      (now) => (now === html ? settleTyped(now, mark, verdict) : settleInLater(now, mark, shown, verdict)),
+    const written = await write(id,
+      (now) => {
+        // the cards were drawn again if something was typed a moment before: it is the same one there
+        const mine = marks.length === shown.length && marks[at]?.raw === mark.raw ? marks[at] : undefined;
+        read = o.page()?.html ?? html;
+        return now === read && mine ? settleTyped(now, mine, verdict) : settleInLater(now, mark, shown, verdict);
+      },
       (why) => refusal(why, verdict));
     let place = at;
     if ('to' in written) {
       const { from, to } = written;
       // another device may have added or settled some before it
-      if (from !== html) place = typedMarks(from).findIndex((m) => m.raw === mark.raw);
+      if (from !== read) place = typedMarks(from).findIndex((m) => m.raw === mark.raw);
       settled.set(id, [...settled.get(id) ?? [], { at: place, label, before: from, after: to }]);
       o.changed();
     }
@@ -334,9 +347,9 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     const page = o.page();
     const last = made().at(-1);
     if (busy || !page || !last) return;
-    const { id, html } = page;
-    const top = list.getBoundingClientRect().top;
-    const written = await write(id, html, (now) => takenBack(now, last), undoRefusal);
+    const { id } = page;
+    const top = o.isOver(list.querySelector<HTMLElement>('.hoard-typed-done') ?? undefined) ? null : list.getBoundingClientRect().top;
+    const written = await write(id, (now) => takenBack(now, last), undoRefusal);
     if ('to' in written) {
       settled.set(id, (settled.get(id) ?? []).slice(0, -1));
       o.changed();
@@ -378,6 +391,8 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     element,
     draw,
     openAt,
+    /** The card of the suggestion at this place in the note. */
+    card: (at: number): HTMLElement | null => cards()[at] ?? null,
     /** The pane drew a page, or none. */
     shown() {
       const id = o.page()?.id ?? null;

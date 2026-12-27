@@ -1,9 +1,17 @@
 // Where the letters of an ordinary HTML note's paragraphs are in its file, and back. Comments
 // are placed by the letters a reader sees (anchor.ts), and the note's editor works on the
-// file's own text, tags and entities included. Pure, but for `read`.
+// file's own text, tags and entities included. Pure, but for readText.
 import { noteBlocks, textOf, type NoteBlock } from '../../librarian/html-note.ts';
 import type { ReadText } from '../../librarian/typed-marks.ts';
 import type { Spot } from '../wiki/edit.ts';
+
+/** A fragment's text as the window reads it. Nothing in it runs or loads. */
+export function readText(html: string): string {
+  if (!/[<&]/.test(html)) return html;
+  const inert = document.createElement('template');
+  inert.innerHTML = html;
+  return inert.content.textContent ?? '';
+}
 
 export interface Span { from: number; to: number }
 
@@ -27,7 +35,7 @@ export const noteTexts = (html: string, read: ReadText = textOf): string[] => pa
 const PIECE = /<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>|&(?:#\w+|\w+);?|\r\n|[^<&\r]+|[\s\S]/g;
 
 /** Where in a fragment its letter `off` starts, past any tag; or with `end`, where the letter before it ends. */
-function byteAt(html: string, off: number, end: boolean, read: ReadText): number {
+export function byteAt(html: string, off: number, end: boolean, read: ReadText): number {
   let seen = 0;
   for (const m of html.matchAll(PIECE)) {
     const n = m[0].length > 1 && m[0][0] === '<' ? 0 : lettersOf(m[0], read).length;

@@ -20,6 +20,8 @@ export interface Drawn {
   /** Every mark's span now; null when its quote is gone. */
   found: Map<string, Span | null>;
   places: Record<DrawName, Place[]>;
+  /** The mark each place is of. */
+  whose: Map<Place, string>;
   stale: string[];
 }
 
@@ -61,7 +63,7 @@ function spansOf(mark: SwapMark, text: PageText): Span[] {
 
 export function drawChapter(chId: string, marks: readonly Mark[], text: PageText): Drawn {
   const paragraphs = text.paragraphs();
-  const drawn: Drawn = { found: new Map(), places: { comment: [], highlight: [], suggestion: [], insertion: [], flagged: [] }, stale: [] };
+  const drawn: Drawn = { found: new Map(), places: { comment: [], highlight: [], suggestion: [], insertion: [], flagged: [] }, whose: new Map(), stale: [] };
   for (const mark of marks) {
     const spans = isSwap(mark) ? spansOf(mark, text) : [locate(paragraphs, mark.anchor)].filter((s) => s !== null);
     drawn.found.set(mark.id, spans[0] ?? null);
@@ -70,7 +72,10 @@ export function drawChapter(chId: string, marks: readonly Mark[], text: PageText
     if (!name) continue;
     for (const span of spans) {
       const at = span.len > 0 ? span : letterBeside(paragraphs[span.pIdx] ?? '', span.off);
-      if (at) drawn.places[name].push({ chId, pIdx: span.pIdx, off: at.off, len: at.len });
+      if (!at) continue;
+      const place = { chId, pIdx: span.pIdx, off: at.off, len: at.len };
+      drawn.places[name].push(place);
+      drawn.whose.set(place, mark.id);
     }
   }
   return drawn;
