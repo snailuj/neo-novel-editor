@@ -256,10 +256,10 @@ test('Esc leaves the text however soon after a letter it is pressed, and closes 
     }
     await clickOn(page, 'Third');
     await page.keyboard.press('End');
-    await page.keyboard.type(' [[Wal');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toBeVisible();
+    await page.keyboard.type(' [Wal');
+    await expect(page.getByRole('listbox', { name: 'Notes to link to' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('.cm-tooltip-autocomplete')).toHaveCount(0);
+    await expect(page.getByRole('listbox', { name: 'Notes to link to' })).toHaveCount(0);
     expect(await inText()).toBe(true);
     await page.keyboard.press('Escape');
     expect(await inText()).toBe(false);

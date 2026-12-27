@@ -5,7 +5,7 @@ import type { NoteHost } from '../../../src/note-editor/host.ts';
 import { renderInert } from '../../../src/note-editor/render.ts';
 
 // Rule: a link in a piece shown whole says where it leads and whether that is there, unless it leads where no press may follow.
-const host: NoteHost = { resourceUrl: () => null, linkExists: (href) => href === 'Here.html', openLink: () => {}, nameExists: () => true, openName: () => {}, suggestNotes: () => [] };
+const host: NoteHost = { resourceUrl: () => null, linkExists: (href) => href === 'Here.html', openLink: () => {}, noteNamed: (title) => ({ title, href: `${title}.html` }), noteAt: () => null, openName: () => {}, suggestNotes: () => [] };
 const linkIn = (href: string) => {
   const span = renderInert(document, `<table><tr><td><a href="${href}">words</a></td></tr></table>`, host).querySelector('.hne-link')!;
   return { words: span.textContent, to: span.getAttribute('data-href'), missing: span.classList.contains('hne-link-missing') };

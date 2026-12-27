@@ -20,7 +20,9 @@ import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type E
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
 import { alter, cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { chooser, hungFrom } from './chooser.ts';
 import { settle } from './compose.ts';
+import { draftField, setDraft, shifted, type Draft } from './draft.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
 import { cellGuard, effectsOf } from './guard.ts';
@@ -321,7 +323,7 @@ class Keeper implements PluginValue {
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (activeElement === this.note.dom && !this.asked) return;
-    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
+    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip, .cm-tooltip"))) return;
     const target = this.target();
     if (target === activeElement) return;
     if (target === this.seat?.cell) target.focus({ preventScroll: true });
@@ -376,6 +378,8 @@ class Keeper implements PluginValue {
       extensions: [
         EditorState.lineSeparator.of("\n"),
         linkState,
+        chooser,
+        hungFrom(note),
         Prec.highest(keymap.of(cellMoves.map(([key, move]) => ({ key, run: () => move(note) })))),
         historyOf(note),
         drawSelection(),
@@ -392,7 +396,7 @@ class Keeper implements PluginValue {
       ],
     });
     // set in a step of its own, so that the caret is held to where one may rest
-    const { state: placed } = state.update({ selection: this.within(place, seat, doc.length) });
+    const { state: placed } = state.update({ selection: this.within(place, seat, doc.length), effects: setDraft.of(this.draftIn(place, seat)) });
     shown.view = new EditorView({ state: placed, parent: seat.cell, root: note.root as Document | ShadowRoot, dispatchTransactions: (trs) => trs.forEach((tr) => this.send(seat, tr)) });
     return shown.view;
   }
@@ -404,11 +408,18 @@ class Keeper implements PluginValue {
     return { anchor: to(anchor), head: to(head) };
   }
 
+  /** The link being typed in the cell, as the note has it, counted from the cell's words. */
+  private draftIn(place: Place, { lead }: Seat): Draft | null {
+    const draft = this.note.state.field(draftField, false) ?? null;
+    return draft && place.from <= draft.from && draft.to <= place.to ? shifted(draft, -place.from - lead.length) : null;
+  }
+
   /** Offers the note what was done in the cell. The cell's editor changes when the note has (adopt). */
   private send(seat: Seat, tr: Transaction): void {
     const { note } = this;
     const place = note.state.field(placeField, false);
-    if (tr.annotation(fromNote) || !(tr.docChanged || tr.selection)) return seat.view!.update([tr]);
+    const [was, draft] = [tr.startState.field(draftField, false) ?? null, tr.state.field(draftField, false) ?? null];
+    if (tr.annotation(fromNote) || !(tr.docChanged || tr.selection || was !== draft)) return seat.view!.update([tr]);
     if (!place || this.seat !== seat || (seat.lock && tr.docChanged)) return;
     const start = place.from + seat.lead.length;
     const { anchor, head } = tr.newSelection.main;
@@ -416,7 +427,7 @@ class Keeper implements PluginValue {
     note.dispatch({
       changes: rawChanges(tr).map((c) => ({ from: start + c.from, to: start + c.to, insert: c.text })),
       selection: { anchor: start + anchor, head: start + head },
-      effects: tr.docChanged ? throughCell.of(place.from) : [],
+      effects: [...(tr.docChanged ? [throughCell.of(place.from)] : []), ...(was !== draft ? [setDraft.of(shifted(draft, start))] : [])],
       annotations: [trusted.of(true), ...named(tr), ...carry(tr, Transaction.addToHistory), ...carry(tr, isolateHistory)],
       scrollIntoView: tr.scrollIntoView,
     });
@@ -433,13 +444,15 @@ class Keeper implements PluginValue {
     const change = difference(view.state.sliceDoc(), now);
     const selection = this.within(place, seat, now.length);
     const { anchor, head } = view.state.selection.main;
+    const draft = this.draftIn(place, seat);
+    const redrafted = JSON.stringify(draft) !== JSON.stringify(view.state.field(draftField, false) ?? null);
     const renamed = view.contentDOM.getAttribute("aria-label") !== nameOf(place.grid, place.cell);
-    if (!change && !renamed && anchor === selection.anchor && head === selection.head) return;
+    if (!change && !renamed && !redrafted && anchor === selection.anchor && head === selection.head) return;
     const moved = change ? view.state.selection.map(view.state.changes(change)).main : view.state.selection.main;
     // a selection set in so many words ends a composition, so one that lands there by itself is left to,
     // but not one whose ends the change has moved past each other (keep-place.ts)
     const lands = moved.from <= moved.to && moved.anchor === selection.anchor && moved.head === selection.head;
-    view.dispatch({ ...(change && { changes: change }), ...(!lands && { selection }), annotations: [fromNote.of(true), trusted.of(true)] });
+    view.dispatch({ ...(change && { changes: change }), ...(!lands && { selection }), ...(redrafted && { effects: setDraft.of(draft) }), annotations: [fromNote.of(true), trusted.of(true)] });
   }
 
   private readonly key = (event: KeyboardEvent): void => {

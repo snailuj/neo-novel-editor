@@ -410,7 +410,7 @@ describe("the cursor rests just outside a link, never on an inner edge of it", (
   });
 });
 
-describe("the link just before the cursor is still the one the link commands act on", () => {
+describe("the link just before the cursor is still the one that opens", () => {
   const after = (put: string) => {
     const followed: string[] = [];
     const editor = mount(ROAD, { host: { ...host, openLink: (href) => followed.push(href) } });
@@ -418,13 +418,13 @@ describe("the link just before the cursor is still the one the link commands act
     return { editor, followed };
   };
 
-  it("to open it, to show it, and to take it off", () => {
+  it("and that shows on the toolbar, but a new link goes after it", () => {
     const { editor, followed } = after(`by ${LINK}road`);
     expect(editor.active().has("link")).toBe(true);
     press(editor, "Enter", { ctrlKey: true });
     expect(followed).toEqual(["k.html"]);
     press(editor, "k", { ctrlKey: true });
-    expect(editor.getDoc()).toBe(note("by road home"));
+    expect(editor.getDoc()).toBe(note(`by ${LINK}road</a>[ home`));
   });
 
   it("but not once a space further on", () => {

@@ -9,7 +9,7 @@ import { dropSpare, type Edit } from './edits.ts';
 import { sound } from './filter.ts';
 import { above, below, type Cell, type Grid } from './grid.ts';
 import { outOfSight } from './host.ts';
-import { openDrawn } from './links.ts';
+import { DRAWN, openDrawn } from './links.ts';
 import { held, takeBack } from './mend.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
@@ -247,7 +247,7 @@ const escape = inPlace((note, { table }) => {
 /** In a cell that is only read, the link is opened from anywhere in it. */
 const openName = inPlace((note, place) => {
   const box = place.lock && tableBox(note, place.table);
-  const link = box && cellsOf(box)[place.cell.index]!.querySelector("[data-href], [data-name]");
+  const link = box && cellsOf(box)[place.cell.index]!.querySelector(DRAWN);
   return !!link && openDrawn(note, link, false);
 });
 

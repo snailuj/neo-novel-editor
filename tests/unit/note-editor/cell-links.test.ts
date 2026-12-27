@@ -127,9 +127,9 @@ describe('a typed link in a cell', () => {
   it('is drawn as its brackets are finished, and after another hand writes it', () => {
     const editor = within('by ');
     select(inCell(editor), 3);
-    type(inCell(editor), '[[Keeper|her]]');
-    expect(editor.getDoc()).toBe(note('by [[Keeper|her]]'));
-    expect(linksIn(tableCell(editor, 0, 0))).toEqual([{ words: 'her', name: 'Keeper', href: null, missing: false }]);
+    type(inCell(editor), '[[Nobody|her]]');
+    expect(editor.getDoc()).toBe(note('by [[Nobody|her]]'));
+    expect(linksIn(tableCell(editor, 0, 0))).toEqual([{ words: 'her', name: 'Nobody', href: null, missing: true }]);
     editor.update(editor.getDoc().replace('>on<', '>on [[Nobody]]<'));
     expect(linksIn(tableCell(editor, 0, 1))).toEqual([{ words: 'Nobody', name: 'Nobody', href: null, missing: true }]);
   });
@@ -154,11 +154,11 @@ describe('a typed link in a cell', () => {
     const { asked, host: to } = opening();
     const editor = mount(note(`by [[Keeper|her]], ${A}him</a>`), { host: to });
     const links = () => tableCell(editor, 0, 0).querySelectorAll('.hne-link');
-    click(links()[0]!);
     click(links()[1]!, { ctrlKey: true });
     expect(cellWithCaret(editor)).toBe(null);
-    expect(asked.splice(0)).toEqual([['name', 'Keeper', false], ['link', 'keeper.html', true]]);
-    enter(editor);
+    click(links()[0]!);
+    expect(cellWithCaret(editor)).toBe(tableCell(editor, 0, 0));
+    expect(asked.splice(0)).toEqual([['link', 'keeper.html', true], ['name', 'Keeper', false]]);
     click(links()[0]!);
     expect(asked).toEqual([['name', 'Keeper', false]]);
     click(tableCell(editor, 0, 1));

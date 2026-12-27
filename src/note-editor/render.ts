@@ -114,6 +114,10 @@ export function drawBlock({ dom, state }: EditorView, source: string): DocumentF
   return out;
 }
 
+/** A line's markup as it reads. */
+export const textOf = (html: string): string =>
+  html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "").replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z][a-zA-Z\d]*);/g, decodeEntity);
+
 const decoded = new Map<string, string>();
 
 /** The character a reference such as &amp; stands for. */

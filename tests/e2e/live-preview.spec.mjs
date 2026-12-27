@@ -445,11 +445,11 @@ for (const [where, using] of Object.entries(IN_BOTH)) {
       await expect(text.locator('.hne-cell-on')).toHaveText('inland');
       // a list of notes shuts first
       await page.keyboard.press('End');
-      await page.keyboard.type(' [[Long');
-      await expect(page.locator('.cm-tooltip-autocomplete')).toBeVisible();
+      await page.keyboard.type(' [Long');
+      await expect(page.getByRole('listbox', { name: 'Notes to link to' })).toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(page.locator('.cm-tooltip-autocomplete')).toHaveCount(0);
-      await expect(text.locator('.hne-cell-on')).toHaveText('inland [[Long');
+      await expect(page.getByRole('listbox', { name: 'Notes to link to' })).toHaveCount(0);
+      await expect(text.locator('.hne-cell-on')).toHaveText('inland Long');
       await page.keyboard.press('Escape');
       await expect(text).toBeFocused();
       await expect(text.locator('.hne-cell-on')).toHaveCount(0);
