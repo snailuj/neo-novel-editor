@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('neo', {
 
   createBook: (meta) => ipcRenderer.invoke('book:create', meta),
   duplicateBook: (bookId, title) => ipcRenderer.invoke('book:duplicate', bookId, title),
+  makeBook: (draft) => ipcRenderer.invoke('book:make', draft),
   listBooks: () => ipcRenderer.invoke('library:listBooks'),
   readBookMeta: (bookId) => ipcRenderer.invoke('book:readMeta', bookId),
   writeBookMeta: (bookId, meta, known, taken) => ipcRenderer.invoke('book:writeMeta', bookId, meta, known, taken),
