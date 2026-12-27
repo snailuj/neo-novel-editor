@@ -204,6 +204,7 @@ const isWaiting = (pathname: string) => pathname === '/v1/waiting' || pathname.s
 /** The library as the tray may use it: it reads a file, and makes a new one as `device`. */
 function trayLibrary(tree: Tree, options: HttpOptions, device: string | undefined): TrayLibrary {
   return {
+    lists: (p) => tree.lists(p),
     read: (p) => tree.read(p).then(({ bytes }) => bytes, (e: unknown) => {
       if (e instanceof ApiError && e.code === 'not_found') return null;
       throw e;

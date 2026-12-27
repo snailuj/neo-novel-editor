@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { writeFileDurable, type WriteDurable } from '../../../server/durable.ts';
 import { ApiError } from '../../../server/errors.ts';
 import { createServer } from '../../../server/http.ts';
+import { listFolders } from '../../../server/folders.ts';
 import { openWaiting } from '../../../server/waiting.ts';
 import type { TreeOptions } from '../../../server/tree.ts';
 import { openStore, type Item } from '../../../src/scribe/store.ts';
@@ -334,4 +335,20 @@ test('a mark that cannot be read leaves its item out, counted, and nothing is do
   assert.deepEqual(await list(client), { items: [], unreadable: 1 });
   for (const reply of [await keep(client, ids[0], 't', 'x'), await post(client, ids[0], 'set-aside')]) assert.deepEqual([reply.status, reply.json.code], [422, 'unreadable']);
   assert.deepEqual(pages(h), []);
+});
+
+test('Keep is refused where the folder list leaves inbox out, with nothing written or marked, and takes the words once inbox is listed', async (t) => {
+  const h = tempHoard(t, '');
+  const { dir, ids } = await scribeStore(h, [one]);
+  const without = await tray(t, h, dir, { tree: { folders: listFolders(['lore']) } });
+  const reply = await keep(without.client, ids[0], 'Once', 'First words.');
+  assert.deepEqual([reply.status, reply.json.code], [403, 'not_served']);
+  assert.match(reply.json.message, /--folders \(NEO_SERVER_FOLDERS\)/);
+  assert.deepEqual([existsSync(path.join(h.repo, 'inbox')), existsSync(path.join(h.state, 'waiting'))], [false, false]);
+  assert.equal((await list(without.client)).items[0].state, 'waiting');
+  await without.stop();
+  const listed = await tray(t, h, dir, { tree: { folders: listFolders(['lore', 'inbox']) } });
+  const kept = await keep(listed.client, ids[0], 'Once', 'Second words.');
+  assert.deepEqual([kept.status, kept.json], [200, { path: 'inbox/Once.html' }]);
+  assert.match(readFileSync(path.join(h.repo, 'inbox', 'Once.html'), 'utf8'), /Second words\./);
 });

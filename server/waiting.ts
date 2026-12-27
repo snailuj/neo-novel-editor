@@ -27,6 +27,8 @@ export interface WaitingOptions {
 
 /** What of the library Keep uses. */
 export interface TrayLibrary {
+  /** Whether `p` is on the server's list of folders, so that a device may be given it. */
+  lists(p: string): boolean;
   /** The bytes of a library file, or null when there is none. */
   read(p: string): Promise<Buffer | null>;
   /** Makes a page as the phone's quick note does: only where no file is, and once however often the same save id asks. */
@@ -137,6 +139,10 @@ async function keep(tray: Tray, item: Recorded, title: string, text: string, lib
   if (!attempt) {
     if (item.text === null) throw new ApiError('not_ready', 409, 'this item has no text yet');
     attempt = { ...pageFor(item, title, text, await knownProvenance(library.read, tray.log)), n: 1 };
+  }
+  // asked before anything is marked or written: the tree's own refusal comes after it has made the folder
+  if (!library.lists(numbered(attempt.name, attempt.n))) {
+    throw new ApiError('not_served', 403, 'a kept note goes in inbox, which this server does not serve: add inbox to --folders (NEO_SERVER_FOLDERS) and start it again');
   }
   return finish(tray, item.id, mark, attempt, library);
 }
