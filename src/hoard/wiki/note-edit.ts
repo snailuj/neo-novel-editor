@@ -82,7 +82,10 @@ const button = (className: string, text: string) => {
   return b;
 };
 
-/** The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too. */
+/**
+ * The note's new text put in the editor, with the caret still in its own line where that has moved: what is typed next goes there too.
+ * It comes before that text is taken for what the editor is based on: should it throw, the next save is still a change to the old text, and writes over nothing.
+ */
 function bringIn({ view, getDoc, update }: HtmlEditor, text: string) {
   const was = getDoc();
   const { main } = view.state.selection;
@@ -384,11 +387,11 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   function askAgain(at: Session, html: string) {
     keep(at);
     const waiting = waitingFor(at.id, html);
+    bringIn(at.editor, waiting?.typed ?? html);
     at.base = html;
     at.conflict = null;
     at.sent = undefined;
     at.putBack = false;
-    bringIn(at.editor, waiting?.typed ?? html);
     refresh();
     o.warn('');
     if (waiting?.ask) ask(at);
@@ -403,16 +406,17 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
 
   /** What the file now holds taken into the editor, with whatever was typed since `sent`. */
   function take(at: Session, sent: string, html: string) {
+    // the file has had this much, and until the rest of it is in the editor what is typed is a change to this
+    at.base = sent;
     const typed = at.editor.getDoc();
     const now = merge(sent, typed, html) ?? merge(sent, at.editor.getSettled(), html);
     if (now === null) {
-      at.base = sent;
       stand(at, html);
       return;
     }
+    if (now !== typed) bringIn(at.editor, now);
     at.base = html;
     kept.drop(at.id);
-    if (now !== typed) bringIn(at.editor, now);
     if (at.editor.getSettled() !== html) later();
   }
 
@@ -538,14 +542,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   async function choose(useMine: boolean) {
     const at = session;
     if (!at || at.conflict === null) return;
-    const typed = useMine ? at.editor.getDoc() : at.conflict;
+    bringIn(at.editor, useMine ? at.editor.getDoc() : at.conflict);
     at.base = at.conflict;
     at.conflict = null;
     at.putBack = useMine && at.sent !== undefined;
     at.sent = undefined;
     // the writer's own words stay kept until they are saved
     if (!useMine) kept.drop(at.id);
-    bringIn(at.editor, typed);
     refresh();
     o.warn('');
     at.editor.focus();
@@ -553,8 +556,14 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   }
 
   toggle.addEventListener('click', () => { if (session) done(); else open(); });
-  mine.addEventListener('click', () => { choose(true); });
-  theirs.addEventListener('click', () => { choose(false); });
+  const chosen = (useMine: boolean) => () => {
+    choose(useMine).catch((err: unknown) => {
+      console.warn('hoard: wiki pane: the text chosen for a note did not open', err);
+      o.warn(`The text you chose could not be shown: ${err instanceof Error ? err.message : String(err)}. Nothing has been written over. Try again.`);
+    });
+  };
+  mine.addEventListener('click', chosen(true));
+  theirs.addEventListener('click', chosen(false));
   remove.addEventListener('click', () => { removing(true); keepThem.focus(); inView(); });
   keepThem.addEventListener('click', () => { removing(false); remove.focus(); inView(); });
   removeNow.addEventListener('click', () => {
