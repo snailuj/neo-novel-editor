@@ -1,0 +1,551 @@
+// Rules, for a note begun from a link that leads nowhere (the tables of its spec, on the real page
+// column with a library in memory):
+// - Unstarted-Leaves-No-Trace: until a letter is typed there is no file, nothing kept and no way back
+//   to it, whatever the writer does;
+// - Same-Link-Same-Note: the link leads to the one note through all of its states;
+// - Every-Word-Has-A-Place: words typed are in the note's file, or kept and offered, and never in
+//   any other file or over anyone else's words;
+// - Said-When-It-Changes: each state is on the line above the text, and heard once as it is come to.
+import { afterEach, beforeEach } from 'node:test';
+import { expect, it, mock } from './note-editor/kit.ts';
+import { after, Library, linesOf, NeoWindow, note, turns } from './starting-support.ts';
+
+const HOME = 'inbox/Quay.html';
+const FERRY = 'inbox/Night Ferry.html';
+const LINKS = '<p>By [[Night Ferry]] and [[lore/Night Ferry]] and [[Night Ferry#Tolls]].</p>\n<p>[[Who holds the lamp?]] [[Harbour map.png]] [[Tollen]] [[???]]</p>\n'
+  + '<p><a href="../lore/Moon%20Pull.html">the moon</a> <a href="../lore/Tollen.html">the fair</a> <a href="../wiki/Gone.html">gone</a> <a href="../lore/a%20~1.html">short</a></p>';
+const EMPTY = 'This note isn\'t made yet. Nothing is saved until you type, and then it goes in inbox.';
+const MAKING = 'Making this note in inbox…';
+const KEPT = 'This note isn\'t made yet. What you typed is kept on this computer.';
+const NOT_MADE = 'This note was not made: the server does not answer. Your words are still here.';
+const TWIN = 'This note was made somewhere else while you were typing. Nothing has been written over. Choose which text to keep.';
+const GONE = 'This note was deleted or moved somewhere else. Nothing you type here is saved.';
+const OFFER = 'Night Ferry is not made yet. What you typed is kept.';
+
+let library: Library;
+let neo: NeoWindow;
+const kept = () => Object.keys(JSON.parse(localStorage.getItem('hoard-note-drafts v') ?? '{}') as object);
+const others = () => [...library.files].filter(([id]) => id !== HOME);
+const file = () => library.files.get(FERRY);
+
+beforeEach(async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 24, 22, 47).getTime() });
+  library = new Library({ [HOME]: note('Quay', LINKS), 'sources/Tollen.html': note('Tollen', '<p>A fair.</p>') });
+  neo = new NeoWindow(library);
+  await neo.start();
+  await neo.pane.open(HOME);
+  await turns();
+});
+afterEach(async () => {
+  await neo.close(false);
+  localStorage.clear();
+  mock.timers.reset();
+});
+
+const begin = async (link = '[[Night Ferry]]') => { await neo.follow(link); };
+/** Begun, and with words that could not be saved. */
+const notMade = async () => {
+  await begin();
+  library.way = 'away';
+  neo.type('Fog');
+  await after(800);
+};
+const back = async () => { await neo.pane.back(); await turns(); };
+
+// ---- which links start a note -----------------------------------------------------------
+
+it('a link by a name that no note has shows that note, empty, with the caret in it and no file', async () => {
+  for (const link of ['[[Night Ferry]]', '[[lore/Night Ferry]]', '[[Night Ferry#Tolls]]']) {
+    await begin(link);
+    expect([neo.shown, neo.line, neo.menuGrey]).toEqual([FERRY, EMPTY, true]);
+    expect(document.querySelector('.hoard-wiki-title')!.textContent).toBe('Night Ferry');
+    expect(neo.view.hasFocus).toBe(true);
+    const doc = neo.view.state.sliceDoc();
+    expect(neo.view.state.selection.main.head).toBe(doc.indexOf('<p></p>') + 3);
+    await after(5000);
+    expect([others().map(([id]) => id), kept(), neo.offers]).toEqual([['sources/Tollen.html'], [], []]);
+    await back();
+  }
+});
+
+it('a name no file can hold shows both names, and its link finds the note once it is made', async () => {
+  await begin('[[Who holds the lamp?]]');
+  expect(neo.shown).toBe('inbox/Who holds the lamp.html');
+  expect(neo.line).toBe(`${EMPTY} A file name can't hold ?, so the file is called Who holds the lamp.`);
+  expect(neo.lines[0]).toBe('Who holds the lamp?');
+  neo.type('Nobody');
+  await after(800);
+  await back();
+  await begin('[[Who holds the lamp?]]');
+  expect([neo.shown, neo.lines]).toEqual(['inbox/Who holds the lamp.html', ['Who holds the lamp?', 'Nobody']]);
+  await neo.follow('Nobody').catch(() => {});
+  expect(others().map(([id]) => id)).toEqual(['sources/Tollen.html', 'inbox/Who holds the lamp.html']);
+});
+
+it('a name no file can hold gives way to a note that has the name made of it', async () => {
+  library.files.set('lore/Who holds the lamp.html', note('Who holds the lamp', '<p>Another.</p>'));
+  await begin('[[Who holds the lamp?]]');
+  expect(neo.shown).toBe('inbox/Who holds the lamp 2.html');
+});
+
+it('an address starts the note it names, in one of the vault\'s own folders and by a name a file can hold', async () => {
+  await begin('<a href="../lore/Moon%20Pull.html">');
+  expect([neo.shown, neo.line]).toEqual(['lore/Moon Pull.html', EMPTY.replace('inbox', 'lore')]);
+  neo.type('Tides');
+  await after(800);
+  expect(linesOf(library.files.get('lore/Moon Pull.html')!)).toEqual(['Moon Pull', 'Tides']);
+});
+
+it('an address with no note there, or a name that is a file\'s, starts nothing and says why', async () => {
+  const said: [string, string][] = [
+    ['<a href="../lore/Tollen.html">', 'There is no note at that link. A note with that name is in sources.'],
+    ['<a href="../wiki/Gone.html">', 'There is no note at that link yet.'],
+    ['<a href="../lore/a%20~1.html">', 'There is no note at that link yet.'],
+    ['[[Harbour map.png]]', 'That link names a file, not a note.'],
+  ];
+  for (const [link, why] of said) {
+    await begin(link);
+    expect([neo.shown, neo.status]).toEqual([HOME, why]);
+  }
+  await begin('[[Tollen]]');
+  expect(neo.shown).toBe('sources/Tollen.html');
+  expect(library.asked).toEqual([]);
+});
+
+// ---- not started -----------------------------------------------------------------------
+
+it('a space, an empty line, or words taken out again before a moment has passed make nothing', async () => {
+  await begin();
+  neo.type(' ');
+  await after(2000);
+  expect([neo.line, kept(), library.asked]).toEqual([EMPTY, [], []]);
+  neo.type('Fog');
+  expect(neo.line).toBe(MAKING);
+  neo.clear();
+  expect(neo.line).toBe(EMPTY);
+  await after(2000);
+  expect([kept(), library.asked]).toEqual([[], []]);
+});
+
+it('left untouched, by whatever way, it leaves no file, no offer and no way back or forward', async () => {
+  const nothing = () => { expect([others().length, kept(), neo.offers, library.asked]).toEqual([1, [], [], []]); };
+  const forward = document.querySelector<HTMLButtonElement>('.hoard-wiki-forward')!;
+  await begin();
+  await back();
+  nothing();
+  expect([neo.shown, forward.disabled]).toEqual([HOME, true]);
+  await begin();
+  await neo.pane.open('sources/Tollen.html');
+  await turns();
+  nothing();
+  await back();
+  expect(neo.shown).toBe(HOME);
+  await begin();
+  await neo.move(false);
+  await neo.move(true);
+  nothing();
+  expect(neo.shown).toBe(HOME);
+  await begin();
+  neo = await again(neo, true);
+  nothing();
+});
+
+it('a link pressed twice at once, or again, is one note and one step', async () => {
+  neo.follow('[[Night Ferry]]').catch(() => {});
+  await begin();
+  await turns();
+  expect(neo.shown).toBe(FERRY);
+  neo.type('Fog');
+  await after(800);
+  expect(library.asked.map((a) => a.channel)).toEqual(['pages.create']);
+  await back();
+  expect(neo.shown).toBe(HOME);
+});
+
+it('one made somewhere else meanwhile opens in place of the empty one, and says so', async () => {
+  await begin();
+  library.files.set(FERRY, note('Night Ferry', '<p>Theirs.</p>'));
+  window.dispatchEvent(new Event('focus'));
+  await turns();
+  expect([neo.lines, neo.status, neo.menuGrey]).toEqual([['Night Ferry', 'Theirs.'], 'This note was just made somewhere else.', false]);
+  await after(5000);
+  expect(library.asked).toEqual([]);
+});
+
+// ---- being made ------------------------------------------------------------------------
+
+it('the file is made 0.8 s after the first letter, with all typed by then, and what follows is saved like any note\'s', async () => {
+  await begin();
+  neo.type('F');
+  await after(500);
+  neo.type('og');
+  expect(library.asked).toEqual([]);
+  await after(300);
+  expect(library.asked.map(({ channel, id }) => [channel, id])).toEqual([['pages.create', FERRY]]);
+  expect(linesOf(file()!)).toEqual(['Night Ferry', 'Fog']);
+  expect([neo.line, neo.menuGrey, kept()]).toEqual(['In inbox, only started: 1 of 40 words.', false, []]);
+  expect(neo.changes > 0).toBe(true);
+  neo.type(' on the water');
+  await after(800);
+  expect(library.asked.map((a) => a.channel)).toEqual(['pages.create', 'pages.edit']);
+  expect(linesOf(file()!)).toEqual(['Night Ferry', 'Fog on the water']);
+  expect(neo.line).toBe('In inbox, only started: 4 of 40 words.');
+  await back();
+  await neo.pane.forward();
+  await turns();
+  expect(neo.shown).toBe(FERRY);
+});
+
+it('words typed as it is being made are saved after it, and none is lost or doubled', async () => {
+  await begin();
+  neo.type('Fog');
+  mock.timers.tick(800);
+  neo.type(' came');
+  await turns();
+  neo.type(' in');
+  await after(800);
+  expect(linesOf(file()!)).toEqual(['Night Ferry', 'Fog came in']);
+  expect(neo.lines).toEqual(['Night Ferry', 'Fog came in']);
+});
+
+it('going to another page saves it first, and closing the window keeps the words until the file is known to be there', async () => {
+  await begin();
+  neo.type('Fog');
+  await back();
+  expect([linesOf(file()!), neo.offers, kept()]).toEqual([['Night Ferry', 'Fog'], [], []]);
+  library.files.delete(FERRY);
+  neo = await again(neo, false);
+  await begin();
+  neo.type('Mist');
+  neo = await again(neo, false);
+  expect([file(), neo.offers, kept()]).toEqual([undefined, [OFFER], [FERRY]]);
+  await neo.press('Open it');
+  await after(0);
+  expect([linesOf(file()!), neo.line, neo.offers, kept()]).toEqual([['Night Ferry', 'Mist'], 'In inbox, only started: 1 of 40 words.', [], []]);
+  library.files.delete(FERRY);
+  await back();
+  await begin();
+  neo.type('Rain');
+  neo = await again(neo, true);
+  expect([linesOf(file()!), neo.offers, kept()]).toEqual([['Night Ferry', 'Rain'], [], []]);
+});
+
+async function again(was: NeoWindow, lands: boolean): Promise<NeoWindow> {
+  await was.close(lands);
+  const next = new NeoWindow(library);
+  await next.start();
+  await turns();
+  if (next.shown === null) await next.pane.open(HOME);
+  await turns();
+  return next;
+}
+
+// ---- not made --------------------------------------------------------------------------
+
+it('one that could not be made says why, keeps the words, and is made by Try again, which asks once', async () => {
+  await notMade();
+  expect([neo.alert, neo.line, file(), kept()]).toEqual([NOT_MADE, KEPT, undefined, [FERRY]]);
+  library.way = 'through';
+  const button = neo.button('Try again')!;
+  button.click();
+  button.click();
+  await turns();
+  expect(library.asked.map((a) => a.channel)).toEqual(['pages.create']);
+  expect([linesOf(file()!), neo.alert, neo.line, kept()]).toEqual([['Night Ferry', 'Fog'], '', 'In inbox, only started: 1 of 40 words.', []]);
+});
+
+it('one not made is made without a press once there is an answer, and on typing 0.8 s later', async () => {
+  await notMade();
+  library.way = 'through';
+  await after(20_000);
+  expect(linesOf(file()!)).toEqual(['Night Ferry', 'Fog']);
+  await back();
+  library.files.delete(FERRY);
+  neo = await again(neo, false);
+  await notMade();
+  library.way = 'through';
+  neo.type(' bank');
+  await after(800);
+  await after(800);
+  expect(linesOf(file()!)).toEqual(['Night Ferry', 'Fog bank']);
+});
+
+it('a folder the server does not share is why it was not made, in words the writer can act on', async () => {
+  library.unshared.add('inbox');
+  await begin();
+  neo.type('Fog');
+  await after(800);
+  expect(neo.alert).toBe('This note was not made: the server does not share the inbox folder. Your words are still here.');
+});
+
+it('words all taken out of one not made leave nothing: no alert, nothing kept, nothing asked', async () => {
+  await notMade();
+  neo.clear();
+  await after(0);
+  library.way = 'through';
+  expect([neo.line, neo.alert, neo.button('Try again')]).toEqual([EMPTY, '', undefined]);
+  await after(20_000);
+  expect([kept(), others().length]).toEqual([[], 1]);
+  await back();
+  expect(neo.offers).toEqual([]);
+});
+
+it('one not made and left is offered on every page until it is opened, which tries again', async () => {
+  await notMade();
+  library.way = 'through';
+  library.unshared.add('inbox');
+  await back();
+  expect([neo.shown, neo.offers]).toEqual([HOME, [OFFER]]);
+  await neo.pane.open('sources/Tollen.html');
+  await turns();
+  expect(neo.offers).toEqual([OFFER]);
+  library.unshared.clear();
+  await neo.press('Open it');
+  expect([neo.shown, neo.offers, linesOf(file()!)]).toEqual([FERRY, [], ['Night Ferry', 'Fog']]);
+});
+
+it('its link opens one not made with its words, under the name it had', async () => {
+  library.unshared.add('inbox');
+  await begin('[[Who holds the lamp?]]');
+  neo.type('Nobody');
+  await after(800);
+  await back();
+  await begin('[[Who holds the lamp?]]');
+  expect([neo.shown, neo.lines]).toEqual(['inbox/Who holds the lamp.html', ['Who holds the lamp?', 'Nobody']]);
+  expect(kept()).toEqual(['inbox/Who holds the lamp.html']);
+});
+
+it('a file made though the answer was lost is this note, and what was typed since goes in it once', async () => {
+  await begin();
+  library.way = 'lost';
+  neo.type('Fog');
+  await after(800);
+  expect([neo.line, linesOf(file()!)]).toEqual([KEPT, ['Night Ferry', 'Fog']]);
+  neo.type(' bank');
+  library.way = 'through';
+  await after(800);
+  await after(800);
+  expect([neo.lines, linesOf(file()!), neo.alert, kept()]).toEqual([['Night Ferry', 'Fog bank'], ['Night Ferry', 'Fog bank'], '', []]);
+});
+
+it('the same after the window closed on it: the file is known for its own', async () => {
+  await begin();
+  library.way = 'lost';
+  neo.type('Fog');
+  await after(800);
+  neo.type(' bank');
+  library.way = 'through';
+  neo = await again(neo, false);
+  await neo.pane.open(FERRY);
+  await turns();
+  await after(800);
+  expect([neo.lines, linesOf(file()!), neo.line, neo.offers]).toEqual([['Night Ferry', 'Fog bank'], ['Night Ferry', 'Fog bank'], 'In inbox, only started: 2 of 40 words.', []]);
+});
+
+// ---- made elsewhere --------------------------------------------------------------------
+
+const theirs = note('Night Ferry', '<p>Theirs.</p>');
+const madeElsewhere = async () => {
+  await begin();
+  neo.type('Fog');
+  library.files.set(FERRY, theirs);
+  await after(800);
+};
+
+it('a file made there while the writer typed stands with nothing written over, until one text is chosen', async () => {
+  await madeElsewhere();
+  expect([neo.line, neo.alert, file(), neo.lines[1]]).toEqual([TWIN, '', theirs, 'Fog']);
+  neo.type(' bank');
+  await after(5000);
+  expect([file(), kept()]).toEqual([theirs, [FERRY]]);
+  await neo.press('Keep what I typed');
+  await after(800);
+  expect([linesOf(file()!), neo.line, neo.menuGrey]).toEqual([['Night Ferry', 'Fog bank'], 'In inbox, only started: 2 of 40 words.', false]);
+});
+
+it('the file\'s text chosen, or all the writer\'s words taken out, leaves the file as it is', async () => {
+  for (const choose of [() => neo.press('Use the file\'s text'), async () => { neo.clear(); await turns(); }]) {
+    await madeElsewhere();
+    await choose();
+    await after(800);
+    expect([file(), neo.lines[1], neo.line, kept(), neo.button('Keep what I typed')]).toEqual([theirs, 'Theirs.', 'In inbox, only started: 1 of 40 words.', [], undefined]);
+    await back();
+    library.files.delete(FERRY);
+    neo = await again(neo, false);
+  }
+});
+
+it('the choice is asked again after going away or closing, and is of the newest text', async () => {
+  await madeElsewhere();
+  await back();
+  expect(neo.offers).toEqual([]);
+  await begin();
+  expect([neo.line, neo.lines[1]]).toEqual([TWIN, 'Fog']);
+  neo = await again(neo, true);
+  expect(neo.offers).toEqual([]);
+  library.files.set(FERRY, note('Night Ferry', '<p>Newer.</p>'));
+  await begin();
+  expect([neo.line, neo.lines[1]]).toEqual([TWIN, 'Fog']);
+  await neo.press('Use the file\'s text');
+  expect(neo.lines[1]).toBe('Newer.');
+});
+
+// ---- gone ------------------------------------------------------------------------------
+
+const gone = async () => {
+  await begin();
+  neo.type('Fog');
+  await after(800);
+  library.files.delete(FERRY);
+  neo.type(' bank');
+  await after(800);
+};
+
+it('one deleted while it is open says so and is not saved, until the writer has it made again', async () => {
+  await gone();
+  expect([neo.line, neo.alert, neo.problem, file(), neo.menuGrey, kept()]).toEqual([GONE, '', '', undefined, true, [FERRY]]);
+  expect(neo.comments).toBe('');
+  neo.type(' came');
+  await after(20_000);
+  expect(file()).toBe(undefined);
+  await neo.press('Make it again');
+  expect([linesOf(file()!), neo.line, neo.menuGrey, kept()]).toEqual([['Night Ferry', 'Fog bank came'], 'In inbox, only started: 3 of 40 words.', false, []]);
+  expect(neo.comments).toMatch(/^No comments on this page/);
+});
+
+it('one deleted and left has its words when it is opened again, by its link or by its offer', async () => {
+  await gone();
+  await back();
+  await begin();
+  expect([neo.line, neo.lines[1]]).toEqual([GONE, 'Fog bank']);
+  neo = await again(neo, true);
+  expect(neo.offers).toEqual(['Night Ferry was deleted or moved somewhere else. What you typed is kept.']);
+  await neo.press('Open it');
+  expect([neo.line, neo.lines[1], file()]).toEqual([GONE, 'Fog bank', undefined]);
+});
+
+it('one deleted with nothing typed since is shown as gone where it stands, and its link begins it anew', async () => {
+  await begin();
+  neo.type('Fog');
+  await after(800);
+  library.files.delete(FERRY);
+  await neo.pane.reload();
+  await turns();
+  expect([neo.line, neo.lines[1]]).toEqual([GONE, 'Fog']);
+  await back();
+  await begin();
+  expect([neo.line, neo.lines[1]]).toEqual([EMPTY, '']);
+});
+
+it('one that is back shows its file again, and with words typed since the two stand for the writer to choose', async () => {
+  await gone();
+  library.files.set(FERRY, theirs);
+  await neo.pane.reload();
+  await turns();
+  expect([neo.line, neo.lines[1], file()]).toEqual([TWIN, 'Fog bank', theirs]);
+  await neo.press('Use the file\'s text');
+  library.files.delete(FERRY);
+  await neo.pane.reload();
+  await turns();
+  expect(neo.line).toBe(GONE);
+  library.files.set(FERRY, note('Night Ferry', '<p>Back.</p>'));
+  await neo.pane.reload();
+  await turns();
+  expect([neo.line, neo.lines[1]]).toEqual(['In inbox, only started: 1 of 40 words.', 'Back.']);
+});
+
+// ---- the line --------------------------------------------------------------------------
+
+it('any note of under 40 words says how far it is, its title left out, and one that reaches them says so until it is next opened', async () => {
+  library.files.set('lore/Six Words Are In This Title.html', note('Six Words Are In This Title', `<p>${'word '.repeat(38)}</p>`));
+  library.files.set('lore/Long.html', note('Long', `<p>${'word '.repeat(40)}</p>`));
+  const open = async (id: string) => { await neo.pane.open(id); await turns(); };
+  await open('lore/Long.html');
+  expect(neo.line).toBe('');
+  await open('lore/Six Words Are In This Title.html');
+  expect([neo.line, neo.heardState]).toEqual(['In lore, only started: 38 of 40 words.', 'In lore, only started: 38 of 40 words.']);
+  neo.typeAtEnd('one');
+  await after(800);
+  expect([neo.line, neo.heardState]).toEqual(['In lore, only started: 39 of 40 words.', 'In lore, only started: 38 of 40 words.']);
+  neo.typeAtEnd(' two');
+  await after(800);
+  expect([neo.line, neo.heardState]).toEqual(['In lore, written: 40 words.', 'In lore, written: 40 words.']);
+  await open('lore/Long.html');
+  await open('lore/Six Words Are In This Title.html');
+  expect(neo.line).toBe('');
+});
+
+it('each state is heard as it is come to', async () => {
+  await begin();
+  expect(neo.heardState).toBe(EMPTY);
+  neo.type('F');
+  expect(neo.heardState).toBe(MAKING);
+  neo.type('og');
+  await after(800);
+  expect(neo.heardState).toBe('In inbox, only started: 1 of 40 words.');
+});
+
+// ---- with no name yet ------------------------------------------------------------------
+
+it('a note begun with no name has the caret in its heading, which names the file once the caret has left it', async () => {
+  await neo.pane.start({});
+  await turns();
+  const doc = neo.view.state.sliceDoc();
+  expect(neo.view.state.selection.main.head).toBe(doc.indexOf('<h1></h1>') + 4);
+  neo.type('Harbour: tolls');
+  await after(5000);
+  expect([others().length, kept().length]).toEqual([1, 1]);
+  neo.typeAtEnd('Paid at dusk');
+  await after(1600);
+  expect(neo.shown).toBe('inbox/Harbour tolls.html');
+  expect(linesOf(library.files.get('inbox/Harbour tolls.html')!)).toEqual(['Harbour: tolls', 'Paid at dusk']);
+  expect(document.querySelector('.hoard-wiki-title')!.textContent).toBe('Harbour tolls');
+  expect(kept()).toEqual([]);
+  await neo.pane.start({});
+  await turns();
+  neo.typeAtEnd('No name');
+  await back();
+  expect(linesOf([...library.files].at(-1)![1])).toEqual(['', 'No name']);
+  expect([...library.files.keys()].at(-1)).toMatch(/^inbox\/Note 2026-12-24 22\.47\.html$/);
+});
+
+it('one begun with no name is never the note another file is: it takes the next name, and writes over nothing', async () => {
+  const other = note('Harbour', '<p>Theirs.</p>');
+  for (const [heading, name] of [['', 'Note 2026-12-24 22.47'], ['Harbour', 'Harbour']] as const) {
+    await neo.pane.start({});
+    await turns();
+    // made since the list was read
+    library.files.set(`inbox/${name}.html`, other);
+    if (heading) neo.type(heading);
+    neo.typeAtEnd('Mine');
+    await after(800);
+    expect([neo.shown, neo.line]).toEqual([`inbox/${name} 2.html`, 'In inbox, only started: 1 of 40 words.']);
+    expect([library.files.get(`inbox/${name}.html`), linesOf(library.files.get(`inbox/${name} 2.html`)!)]).toEqual([other, [heading, 'Mine']]);
+    await back();
+    expect([kept(), neo.offers]).toEqual([[], []]);
+  }
+});
+
+it('two begun with no name in the same minute, with no answer, are kept apart', async () => {
+  library.way = 'away';
+  for (const words of ['One', 'Two']) {
+    await neo.pane.start({});
+    await turns();
+    neo.typeAtEnd(words);
+    await after(800);
+    await neo.pane.back();
+    await turns();
+  }
+  expect(kept().length).toBe(2);
+  library.way = 'through';
+  // the second is saved as it is gone from
+  await neo.press('Open it');
+  await after(0);
+  expect([others().slice(1).map(([, html]) => linesOf(html)[1]).sort(), kept(), neo.offers]).toEqual([['One', 'Two'], [], []]);
+});
+
+it('one begun by a name a note has opens that note', async () => {
+  await neo.pane.start({ title: 'tollen' });
+  await turns();
+  expect(neo.shown).toBe('sources/Tollen.html');
+});

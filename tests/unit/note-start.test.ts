@@ -45,9 +45,12 @@ test('a note begun with no name is named by its heading once it has one, and lik
   const named = namedBy(typed, (t) => t === 'Who holds the lamp', NOW);
   assert.equal(named.title, 'Who holds the lamp 2');
   assert.equal(named.html, typed.replace('<title></title>', '<title>Who holds the lamp?</title>\n<meta name="aliases" content="Who holds the lamp?">'));
-  assert.deepEqual(namedBy(start.html, none, NOW), { title: 'Note 2026-12-24 22.47', name: '', html: start.html });
-  const plain = namedBy(start.html.replace('<h1></h1>', '<h1>Quay</h1>'), none, NOW);
-  assert.deepEqual([plain.title, readNote('', plain.html).aliases], ['Quay', []]);
+  assert.deepEqual(namedBy(start.html, none, NOW), { title: 'Note 2026-12-24 22.47', html: start.html });
+  const quay = start.html.replace('<h1></h1>', '<h1>Quay</h1>');
+  for (const [taken, title] of [[none, 'Quay'], [(t: string) => t === 'Quay', 'Quay 2']] as const) {
+    const plain = namedBy(quay, taken, NOW);
+    assert.deepEqual([plain.title, readNote('', plain.html).aliases], [title, []]);
+  }
 });
 
 test('spaces, empty lines and emptied blocks are nothing typed, and any letter, sign or picture is', () => {

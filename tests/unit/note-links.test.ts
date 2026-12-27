@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import './note-editor/kit.ts';
-import { noteLinks } from '../../src/hoard/wiki/note-edit.ts';
+import { noteLinks, type DeadLink } from '../../src/hoard/wiki/note-edit.ts';
 import type { NameRow } from '../../src/hoard/names/types.ts';
 import type { Listed } from '../../src/hoard/wiki/tree.ts';
 
@@ -14,12 +14,11 @@ const page = (id: string): Listed => {
   return { id, tree: tree as Listed['tree'], path, title: rest.at(-1)!.replace(/\.html$/, '') };
 };
 const PAGES = [page('sources/Keeper.html'), page('wiki/People/Keeper.html'), page('sources/Tide Tables.html'), page('wiki/Quay.html')];
-const NONE = 'There is no note at that link yet.';
 const row = (id: string, aliases: string[] = [], mtime = 0): NameRow =>
   ({ id, title: page(id).title, folder: id.slice(0, id.lastIndexOf('/')), aliases, words: 1, mtime });
 
 function setUp(pages = PAGES, names: readonly NameRow[] = [], recent: readonly string[] = []) {
-  const seen = { opened: [] as string[], told: [] as string[] };
+  const seen = { opened: [] as string[], missing: [] as DeadLink[] };
   const outside: string[] = [];
   let list: readonly Listed[] = pages;
   const links = noteLinks({
@@ -28,7 +27,7 @@ function setUp(pages = PAGES, names: readonly NameRow[] = [], recent: readonly s
     names: () => names,
     recent: () => recent,
     open: (id) => seen.opened.push(id),
-    tell: (text) => seen.told.push(text),
+    missing: (link) => seen.missing.push(link),
     outside: (href) => outside.push(href),
   });
   return { links, seen, outside, read: (next: readonly Listed[]) => { list = next; } };
@@ -46,16 +45,16 @@ test('a typed name goes where the reading view takes it', () => {
     const { links, seen } = setUp();
     assert.ok(links.noteNamed(name), name);
     links.openName(name, false);
-    assert.deepEqual(seen, { opened: [id], told: [] }, name);
+    assert.deepEqual(seen, { opened: [id], missing: [] }, name);
   }
 });
 
-test('a name no page has is missing, and opening it says so', () => {
+test('a name no page has is missing, and opening it asks for it by that name', () => {
   for (const name of ['Keep', 'The Keeper', 'Tide']) {
     const { links, seen } = setUp();
     assert.ok(!links.noteNamed(name), name);
     links.openName(name, false);
-    assert.deepEqual(seen, { opened: [], told: [NONE] }, name);
+    assert.deepEqual(seen, { opened: [], missing: [{ name }] }, name);
   }
 });
 
@@ -77,7 +76,7 @@ test('a name one note goes by besides its title stands for that note', () => {
   assert.equal(links.noteNamed('the boss'), null);
   links.openName('Old Tollen', false);
   links.openName('the boss', false);
-  assert.deepEqual(seen, { opened: ['wiki/Harbour Master.html'], told: [NONE] });
+  assert.deepEqual(seen, { opened: ['wiki/Harbour Master.html'], missing: [{ name: 'the boss' }] });
 });
 
 test('an address stands for the note it leads to, its heading left out', () => {
@@ -101,7 +100,7 @@ test('a link written as an address still opens the page at that address, from th
   const { links, seen } = setUp();
   links.openLink('People/Keeper.html#early', false);
   links.openLink('People/Nobody.html', false);
-  assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html'], told: [NONE] });
+  assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html'], missing: [{ id: 'wiki/People/Nobody.html' }] });
 });
 
 test('from a note, only a link that is not to a note goes outside NEO', () => {
@@ -112,5 +111,5 @@ test('from a note, only a link that is not to a note goes outside NEO', () => {
   links.openLink('People/Nobody.html', false);
   links.openName('Keeper', false);
   assert.deepEqual(outside, away);
-  assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html', 'wiki/People/Keeper.html'], told: [NONE] });
+  assert.deepEqual(seen, { opened: ['wiki/People/Keeper.html', 'wiki/People/Keeper.html'], missing: [{ id: 'wiki/People/Nobody.html' }] });
 });

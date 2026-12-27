@@ -23,7 +23,7 @@ import { datedName, isoDay, linkedName } from '../pages/file-name.ts';
 import { titleOf } from '../pages/identity.ts';
 import { count, t } from '../say.ts';
 
-/** A note with no file. `name`: what it was asked for as, letter for letter, or '' for a note with no name yet. `gone`: it had a file once. */
+/** A note with no file. `name`: what it was asked for as, letter for letter, or '' for one begun with none, which its heading names. `gone`: it had a file once. */
 export interface Unmade { name: string; gone?: true }
 
 /** The words at which a note counts as written. */
@@ -49,11 +49,12 @@ export function startOf({ title: asked = '', folder = 'inbox' }: { title?: strin
 }
 
 /** What a note with no name yet is to be called, by the heading typed in it since, and its text with that in the head. */
-export function namedBy(html: string, taken: Taken, now = new Date()): { title: string; name: string; html: string } {
+export function namedBy(html: string, taken: Taken, now = new Date()): { title: string; html: string } {
   const name = textOf(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim();
   const title = free(linkedName(name) || datedName(now), taken);
-  const old = !name || reached(title, name) ? '' : `\n<meta name="aliases" content="${escapeAttr(name)}">`;
-  return { title, name, html: name ? html.replace('<title></title>', () => `<title>${escapeHtml(name)}</title>${old}`) : html };
+  // a name another note has is not this one's as well
+  const old = !name || reached(title, name) || taken(name) ? '' : `\n<meta name="aliases" content="${escapeAttr(name)}">`;
+  return { title, html: name ? html.replace('<title></title>', () => `<title>${escapeHtml(name)}</title>${old}`) : html };
 }
 
 /** A note's words. Its title is none of them: a name of six words is not six words written. */
