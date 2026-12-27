@@ -107,6 +107,12 @@ function atLetter(el: HTMLElement, letters: number): [Node, number] {
   return [last, last === el ? 0 : (last as Text).length];
 }
 
+function placeOf(node: Node | null): KeyPlace {
+  const element = node instanceof Element ? node : node?.parentElement ?? null;
+  if (element?.closest('#chapters .chapter-body')) return 'words';
+  return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
+}
+
 function spotNow(): Spot {
   const active = focused();
   const element = active instanceof HTMLElement && active !== document.body ? active : null;
@@ -115,6 +121,8 @@ function spotNow(): Spot {
     element,
     typing: field ? !element.readOnly && !element.disabled : !!element?.isContentEditable,
     chosen: field ? element.selectionStart !== element.selectionEnd : !getSelection()!.isCollapsed,
+    inChapter: placeOf(getSelection()!.anchorNode) === 'words',
+    styled: !!element?.isContentEditable && placeOf(element) !== 'note' && document.queryCommandEnabled('bold'),
   };
 }
 
@@ -534,9 +542,10 @@ function ask(e: KeyboardEvent) {
 const isTyping = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:F\d+|Enter)$/.test(e.key);
 /** Vim's two for half a screen, while its keys move about (app/vim.js): what they did for a command they never did there. */
 const isVims = (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && /^[du]$/i.test(e.key) && document.body.classList.contains('vim-nav');
-function placeOf(element: Element | null): KeyPlace {
-  if (element?.closest('#chapters .chapter-body')) return 'words';
-  return element?.closest('#notes-page') || app.NeoSplit?.contains(element) ? 'note' : 'elsewhere';
+/** Why a command can't run just now. Under a dialog nothing can, but on words in the dialog itself. */
+function whyNot(command: Command): string | null {
+  const inDialog = command.place === 'text' || (command.onWords && !command.blocked);
+  return !inDialog && asked() ? t('Close the window that is open first.') : command.blocked;
 }
 
 /**
@@ -556,7 +565,7 @@ function ownKey(e: KeyboardEvent): boolean {
   closeMenus();
   // what stood in the way may have been one of them
   const command = commandsAt(spotNow()).find(({ id }) => id === asks.id) ?? asks;
-  const why = command.place !== 'text' && asked() ? t('Close the window that is open first.') : command.blocked;
+  const why = whyNot(command);
   // held down, a command with a key of NEO's goes on, as it does by that one; no other ever did
   if (why || !command.first) once();
   if (why) tell(command, why);

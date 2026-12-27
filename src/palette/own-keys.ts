@@ -30,7 +30,7 @@ export const commandsAt = (spot: Spot): Keyed[] =>
 /** Who else hears that keys have changed: an open palette. */
 let heard = () => {};
 export const onKeys = (listener: () => void) => { heard = listener; };
-const NOWHERE: Spot = { element: null, typing: false, chosen: false };
+const NOWHERE: Spot = { element: null, typing: false, chosen: false, inChapter: false, styled: false };
 
 /** The menu hears which keys to show, and which to let go. */
 export function tellKeys() {

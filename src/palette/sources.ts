@@ -11,6 +11,10 @@ export interface Spot {
   typing: boolean;
   /** Some words are chosen. */
   chosen: boolean;
+  /** The caret, or what is chosen, is in a chapter, though the keyboard may be on a button. */
+  inChapter: boolean;
+  /** The caret is in words that can be bold, by the browser's own account of them: a chapter's, a title's, a card's. A note's have commands of their own. */
+  styled: boolean;
 }
 export type Source = (spot: Spot) => Command[];
 
@@ -64,18 +68,22 @@ const fromPlugins: Source = () => (app.NeoPlugins?.commands() ?? []).map(({ plug
   run: () => new Promise((_resolve, reject) => { pressNothing(); app.NeoPlugins!.runCommand(plugin, id, reject); }),
 }));
 
-/** `at`: 'words' for a key that works on the book's text where the caret is, 'book' for one that works anywhere in a book. */
-interface PageKey { id: string; words: string; key: string; at: 'words' | 'book'; feature?: string; pressed?: string }
+/** `at`: 'styled' and 'chapter' for a key that works on such words (Spot), 'caret' for one that begins where the caret is, if it is anywhere, and 'book' for one of the whole book. */
+interface PageKey {
+  id: string; words: string; key: string; at: 'styled' | 'chapter' | 'caret' | 'book'; feature?: string; pressed?: string;
+  /** What the browser does with the key, where NEO leaves it to it. A key the code presses it does not hear. */
+  browser?: 'bold' | 'italic' | 'underline';
+}
 const pageKeys = (): PageKey[] => [
-  { id: 'key/bold', words: t('Bold'), key: 'CmdOrCtrl+B', at: 'words' },
-  { id: 'key/italic', words: t('Italic'), key: 'CmdOrCtrl+I', at: 'words' },
+  { id: 'key/bold', words: t('Bold'), key: 'CmdOrCtrl+B', at: 'styled', browser: 'bold' },
+  { id: 'key/italic', words: t('Italic'), key: 'CmdOrCtrl+I', at: 'styled', browser: 'italic' },
   // by ⌘, which the page takes anywhere: Ctrl+U is half a screen while Vim keys move about
-  { id: 'key/underline', words: t('Underline'), key: 'CmdOrCtrl+U', at: 'words', pressed: 'Cmd+U' },
-  { id: 'key/strikethrough', words: t('Strikethrough'), key: 'CmdOrCtrl+Shift+S', at: 'words' },
-  { id: 'key/placeholder', words: t('Insert a placeholder note'), key: 'CmdOrCtrl+Shift+X', at: 'words' },
-  { id: 'key/darling', words: t('Move selected text to Darlings'), key: 'CmdOrCtrl+Shift+D', at: 'words' },
-  { id: 'key/footnote', words: t('Add a footnote'), key: 'CmdOrCtrl+Shift+N', at: 'words', feature: 'footnotes' },
-  { id: 'key/read-aloud', words: t('Read aloud from the cursor'), key: /Linux/.test(navigator.platform) ? 'CmdOrCtrl+Shift+K' : 'CmdOrCtrl+Shift+U', at: 'words', feature: 'readAloud' },
+  { id: 'key/underline', words: t('Underline'), key: 'CmdOrCtrl+U', at: 'styled', pressed: 'Cmd+U', browser: 'underline' },
+  { id: 'key/strikethrough', words: t('Strikethrough'), key: 'CmdOrCtrl+Shift+S', at: 'styled' },
+  { id: 'key/placeholder', words: t('Insert a placeholder note'), key: 'CmdOrCtrl+Shift+X', at: 'chapter' },
+  { id: 'key/darling', words: t('Move selected text to Darlings'), key: 'CmdOrCtrl+Shift+D', at: 'chapter' },
+  { id: 'key/footnote', words: t('Add a footnote'), key: 'CmdOrCtrl+Shift+N', at: 'chapter', feature: 'footnotes' },
+  { id: 'key/read-aloud', words: t('Read aloud from the cursor'), key: /Linux/.test(navigator.platform) ? 'CmdOrCtrl+Shift+K' : 'CmdOrCtrl+Shift+U', at: 'caret', feature: 'readAloud' },
   { id: 'key/next-chapter', words: t('Go to the next chapter'), key: 'CmdOrCtrl+Alt+Down', at: 'book' },
   { id: 'key/previous-chapter', words: t('Go to the previous chapter'), key: 'CmdOrCtrl+Alt+Up', at: 'book' },
   { id: 'key/next-tab', words: t('Go to the next tab'), key: 'CmdOrCtrl+Alt+Right', at: 'book' },
@@ -83,13 +91,15 @@ const pageKeys = (): PageKey[] => [
   { id: 'key/page-column', words: t('Show or hide the page beside the book'), key: 'CmdOrCtrl+\\', at: 'book' },
 ];
 
-const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature || app.featureOn?.(feature) !== false).map(({ id, words, key, at, pressed = key }) => {
-  const inWords = !!spot.element?.closest('#chapters .chapter-body');
-  return {
-    id, words, key, place: 'book',
-    blocked: !bookOpen() ? t('Open a book first.') : at === 'words' && !inWords ? t('Put the caret in the book first.') : null,
-    run: () => (press(pressed, at === 'words' ? document.activeElement : null) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
-  };
-});
+function whyNotKey(at: PageKey['at'], spot: Spot): string | null {
+  if (at === 'styled' && spot.styled) return null; // of a book's page on the shelf too
+  if (!bookOpen()) return t('Open a book first.');
+  return at === 'styled' || (at === 'chapter' && !spot.inChapter) ? t('Put the caret in the book first.') : null;
+}
+
+const fromKeys: Source = (spot) => pageKeys().filter(({ feature }) => !feature || app.featureOn?.(feature) !== false).map(({ id, words, key, at, pressed = key, browser }) => ({
+  id, words, key, place: 'book', onWords: at === 'styled', blocked: whyNotKey(at, spot),
+  run: () => (press(pressed, at === 'book' ? null : document.activeElement) || (browser && document.execCommand(browser)) ? null : t('There is nothing here for it to work on. Put the caret somewhere else.')),
+}));
 
 export const ownSources: readonly Source[] = [fromMenu, fromPlugins, fromKeys];
