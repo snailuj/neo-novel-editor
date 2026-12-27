@@ -127,3 +127,15 @@ export function locate(paragraphs: readonly string[], anchor: Anchor): Span | nu
   });
   return best === null ? null : (best as { span: Span }).span;
 }
+
+/** The chapter's text on either side of a span, as an anchor made there would hold it. */
+export function surroundings(paragraphs: readonly string[], span: Span): { prefix: string; suffix: string } {
+  const start = starts(paragraphs)[span.pIdx] + span.off;
+  return context(paragraphs.join('\n'), start, start + span.len);
+}
+
+/** How much of an anchor, in letters, still reads the same around a span it was found at. */
+export function agreement(paragraphs: readonly string[], anchor: Anchor, span: Span): number {
+  const found = surroundings(paragraphs, span);
+  return span.len + sharedEnd(found.prefix, anchor.prefix) + sharedStart(found.suffix, anchor.suffix);
+}
