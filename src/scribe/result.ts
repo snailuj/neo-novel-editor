@@ -129,8 +129,15 @@ async function finish(file: string, bytes: Buffer, made: string | null): Promise
   const handle = await open(file, 'r+');
   try {
     if (await identityOf(handle) !== made) return false;
-    await handle.write(bytes, there.length, bytes.length - there.length, there.length);
+    // a disk with little room can take a part of a write and call that no error
+    let at = there.length;
+    let took = 1;
+    while (at < bytes.length && took > 0) {
+      took = (await handle.write(bytes, at, bytes.length - at, at)).bytesWritten;
+      at += took;
+    }
     await handle.sync();
+    if ((await handle.stat()).size !== bytes.length) throw new Error('the file could not be written whole');
   } finally {
     await handle.close();
   }

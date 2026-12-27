@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import { compose, paragraphs, writeBeside, type Output } from '../../../src/scribe/result.ts';
 import { folder } from './support.ts';
 
@@ -143,6 +143,35 @@ test('a write cut short by a crash is finished, not written a second time', asyn
     assert.deepEqual(await readdir(dirs.drop), ['memo.m4a.txt'], `left as ${JSON.stringify(left)}`);
     assert.equal(await read('memo.m4a.txt'), 'words and more');
     assert.equal(held.held.output!.written, true);
+    await rm(path.join(dirs.drop, 'memo.m4a.txt'));
+  }
+});
+
+test('a write that is finished counts as written only once every byte is in the file', async () => {
+  const any = await open(path.join(dirs.root, 'any'), 'w');
+  const kind = Object.getPrototypeOf(any);
+  await any.close();
+  const real = kind.write;
+  // a disk with little room takes the start of a write and reports no error
+  for (const [takes, whole] of [[4, true], [0, false]] as const) {
+    const s = slot();
+    s.held.output = await crashAfter('wo');
+    const sizes: number[] = [];
+    mock.method(kind, 'write', function (this: unknown, bytes: Buffer, from: number, length: number, at: number) {
+      sizes.push(length);
+      return real.call(this, bytes, from, Math.min(takes, length), at);
+    });
+    try {
+      if (whole) await write('words and more', 'memo.m4a', s);
+      else await assert.rejects(write('words and more', 'memo.m4a', s), /whole/);
+    } finally {
+      mock.restoreAll();
+    }
+    assert.deepEqual(sizes, whole ? [12, 8, 4] : [12]);
+    assert.equal(s.held.output!.written, whole);
+    await write('words and more', 'memo.m4a', s);
+    assert.deepEqual(await readdir(dirs.drop), ['memo.m4a.txt']);
+    assert.equal(await read('memo.m4a.txt'), 'words and more');
     await rm(path.join(dirs.drop, 'memo.m4a.txt'));
   }
 });
