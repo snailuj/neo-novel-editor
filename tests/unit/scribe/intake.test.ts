@@ -126,7 +126,7 @@ test('a file that goes away is forgotten, and waits again if it comes back', asy
 
 test('a drop folder that cannot be listed is logged and looked at again', async () => {
   await rm(dirs.drop, { recursive: true });
-  assert.deepEqual(await look(0), [[], 1]);
+  assert.deepEqual(await intake.look(0), { present: [], ripening: 0, names: null });
   assert.deepEqual(log.events(), ['drop.unreadable']);
   await mkdir(dirs.drop);
   assert.deepEqual(await look(1), [[], 0]);

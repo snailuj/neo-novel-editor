@@ -349,6 +349,79 @@ test('deleting the note starts afresh from the last finished piece', async () =>
   assert.deepEqual(await listing(), ['long.wav', 'long.wav.txt']);
 });
 
+/** The drop folder goes away as soon as Whisper has begun, as a drive that loses its connection does. */
+const away = () => path.join(dirs.root, 'away');
+const losingTheFolder: RunProgram = async (command, args, options) => {
+  if (command === FAKE_WHISPER) await rename(dirs.drop, away());
+  return fakeRun(command, args, options);
+};
+const count = (event: string) => log.events().filter((e) => e === event).length;
+
+test('a text that cannot be written is tried at each look without limit, and is not a failure', async () => {
+  const ways: [string, () => void][] = [
+    ['the folder can be read but not written to', () => { failing('open', (file, flag) => file.endsWith('.txt') && flag === 'wx', 'EACCES'); }],
+    // a file made now could land in an empty folder that stands where the drive was
+    ['the folder can be written to but not read', () => { failing('readdir', (dir) => dir === dirs.drop, 'EIO'); }],
+  ];
+  for (const [what, begin] of ways) {
+    await put('memo.wav', 'len=10');
+    const seen: string[][] = [];
+    const run = start({
+      onLog: (msg) => { if (msg === 'piece.done') begin(); },
+      onSleep: async (sleeps) => {
+        if (sleeps === 15) {
+          stopFailing();
+          seen.push(await listing());
+          assert.deepEqual([(await record('len=10')).state, (await record('len=10')).tries], ['waiting', 0], what);
+        }
+        if (sleeps === 18) run.stop.abort();
+      },
+    }, { once: false });
+    await run.done;
+    assert.deepEqual(seen, [['memo.wav']], what);
+    assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt'], what);
+    assert.deepEqual([count('text.not-written'), count('text.written')], [1, 1], `${what}: logged as it begins and as it ends`);
+    assert.equal((await callsOf(dirs.model)).length, 1, 'and heard once');
+    await fresh();
+    log = logged();
+  }
+});
+
+test('--once ends with 1 after five looks at a folder that cannot be read, and the next run delivers', async () => {
+  await put('memo.wav', 'len=10');
+  assert.equal(await runOnce({ run: losingTheFolder }), 1);
+  // the look before the work still found it, and the five after did not
+  assert.equal(count('drop.unreadable'), 5);
+  assert.deepEqual([(await record('len=10')).state, (await record('len=10')).tries], ['waiting', 0]);
+  await rename(away(), dirs.drop);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+  assert.equal((await callsOf(dirs.model)).length, 1);
+});
+
+test('--once goes on when the folder comes back in time', async () => {
+  await put('memo.wav', 'len=10');
+  let gone = 0;
+  assert.equal(await runOnce({ run: losingTheFolder, onSleep: async () => {
+    if (existsSync(away()) && (gone += 1) === 4) await rename(away(), dirs.drop);
+  } }), 0);
+  assert.deepEqual(await listing(), ['memo.wav', 'memo.wav.txt']);
+});
+
+test('a folder that goes away between the look and the search for a note does not count as the note deleted', async () => {
+  await put('a.wav', 'unreadable');
+  await runOnce();
+  const real = fs.promises.lstat;
+  // the folder is there when it is listed, and gone when the note is looked for
+  mock.method(fs.promises, 'lstat', async (...args: Parameters<typeof real>) => {
+    if (String(args[0]).endsWith('.failed.txt')) throw Object.assign(new Error('gone'), { code: 'ENOENT', syscall: 'lstat' });
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  assert.equal(await runOnce(), 1);
+  assert.equal(count('item.retry'), 0);
+});
+
 test('two failures and then a success leave no note', async () => {
   await put('memo.wav', 'len=10');
   await script(dirs.model, [{ exit: 1 }, { exit: 1 }, {}]);
@@ -397,6 +470,7 @@ test('trouble with one recording\'s files never stops the others, whichever step
 test('trouble looking for a failure note neither stops the loop nor starts the recording afresh', async () => {
   await put('a.wav', 'unreadable');
   await runOnce();
+  await rm(path.join(dirs.drop, 'a.wav.failed.txt'));
   await put('b.wav', 'len=10');
   media = [];
   const hits = failing('lstat', (file) => file.endsWith('a.wav.failed.txt'), 'EACCES');

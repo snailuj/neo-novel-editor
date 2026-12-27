@@ -183,6 +183,11 @@ export class Store {
     await writeFileDurable(path.join(this.dir(sha256), 'text.txt'), text, this.#sync);
   }
 
+  /** Once there is a text the reading is over, whatever becomes of the writing beside the recording. */
+  hasText(sha256: string): Promise<boolean> {
+    return exists(path.join(this.dir(sha256), 'text.txt'));
+  }
+
   readText(sha256: string): Promise<string> {
     return readFile(path.join(this.dir(sha256), 'text.txt'), 'utf8');
   }

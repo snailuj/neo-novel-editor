@@ -1,10 +1,11 @@
 // The loop: look at the drop folder, take what has settled, do what is waiting, sleep.
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Log } from '../../server/log.ts';
 import type { Config } from './config.ts';
 import { ProgramError, runProgram, type RunProgram } from './exec.ts';
 import { Failure, logText, plainReason } from './failure.ts';
-import { createIntake, type Present } from './intake.ts';
+import { createIntake, type Look, type Present } from './intake.ts';
 import { takeLock } from './lock.ts';
 import type { Context, Reader } from './reader.ts';
 import { exists, writeBeside } from './result.ts';
@@ -25,7 +26,13 @@ export interface Deps {
   signal: AbortSignal;
 }
 
-interface Scribe extends Deps { config: Config; store: Store; run: RunProgram }
+interface Scribe extends Deps {
+  config: Config;
+  store: Store;
+  run: RunProgram;
+  /** The texts and notes that could not be written so far, each logged once. */
+  owed: Set<string>;
+}
 
 /** A program that cannot be started: no recording is to blame, and none can be done. */
 const isSetupFault = (e: unknown) => e instanceof ProgramError && e.fault === 'missing';
@@ -33,77 +40,88 @@ const isSetupFault = (e: unknown) => e instanceof ProgramError && e.fault === 'm
 /** A dropped name that still holds these contents, or the first name they came under. */
 const nameOf = (item: Item, present: readonly Present[]) => present.find((p) => p.sha256 === item.sha256)?.name ?? item.names[0];
 
-async function writeNote({ config, store, log }: Scribe, item: Item, name: string): Promise<void> {
+/**
+ * Has a file written beside the recording. Failing is not the recording's fault, so it is
+ * logged when it begins and tried at every look until it succeeds. False means still owed.
+ */
+async function putBeside({ config, log, owed }: Scribe, item: Item, what: 'text' | 'note', write: () => Promise<void>): Promise<boolean> {
+  const id = shortId(item.sha256);
+  const key = `${what} ${id}`;
+  try {
+    // where a drive has gone away, the empty folder it leaves may still be written to
+    await readdir(config.drop);
+    await write();
+  } catch (e) {
+    if (!owed.has(key)) log('warn', `${what}.not-written`, { id, error: logText(e) });
+    owed.add(key);
+    return false;
+  }
+  log('info', `${what}.written`, { id, late: owed.delete(key) });
+  return true;
+}
+
+async function writeNote(scribe: Scribe, item: Item, name: string): Promise<void> {
+  const { config, store } = scribe;
   const body = `Scribe could not make a text of "${name}". ${item.reason} It tried ${item.tries} times and has stopped. To try again, delete this note.\n`;
-  try {
-    await writeBeside(config.drop, `${name}.failed`, body, item.note, async (note) => {
-      item.note = note;
-      await store.save(item);
-    });
-    log('info', 'note.written', { id: shortId(item.sha256) });
-  } catch (e) {
-    log('error', 'note.not-written', { id: shortId(item.sha256), error: (e as Error).message });
-  }
+  await putBeside(scribe, item, 'note', () => writeBeside(config.drop, `${name}.failed`, body, item.note, async (note) => {
+    item.note = note;
+    await store.save(item);
+  }));
 }
 
-/** Has a reader make the text, keeps it in the store and writes it beside the recording. */
-async function deliver(scribe: Scribe, item: Item, name: string): Promise<void> {
-  const { config, store, readers, run, log, signal } = scribe;
-  const save = () => store.save(item);
-  // once there is a text file, or the start of one, its bytes are those already kept
-  if (!item.text) {
-    const reader = readers.find((r) => r.suffixes.includes(item.ext));
-    if (!reader) throw new Failure('This kind of file is not one scribe can read.', `no reader for ${item.ext}`);
-    const context: Context = { config, run, log, signal, save };
-    await store.saveText(item.sha256, await reader.read({ item, name, original: store.original(item), work: store.work(item.sha256) }, context));
-  }
-  const text = await store.readText(item.sha256);
-  try {
-    await writeBeside(config.drop, name, text, item.text, async (output) => {
-      item.text = output;
-      await save();
-    });
-  } catch (e) {
-    throw new Failure('The text could not be written beside the recording.', (e as Error).message);
-  }
-}
-
-async function work(scribe: Scribe, item: Item, name: string): Promise<void> {
-  const { store, log, signal, now } = scribe;
+/** Has a reader make the text and keeps it in the store. A failure is counted against the item. False means no text yet. */
+async function read(scribe: Scribe, item: Item, name: string): Promise<boolean> {
+  const { config, store, readers, run, log, signal, now } = scribe;
   const id = shortId(item.sha256);
   const started = now();
   log('info', 'item.started', { id, tries: item.tries, finishedPieces: item.finished.length });
   try {
-    await deliver(scribe, item, name);
-    item.state = 'done';
-    await store.save(item);
-    await store.clearWork(item.sha256);
-    log('info', 'item.done', { id, ms: now() - started });
+    const reader = readers.find((r) => r.suffixes.includes(item.ext));
+    if (!reader) throw new Failure('This kind of file is not one scribe can read.', `no reader for ${item.ext}`);
+    const context: Context = { config, run, log, signal, save: () => store.save(item) };
+    await store.saveText(item.sha256, await reader.read({ item, name, original: store.original(item), work: store.work(item.sha256) }, context));
   } catch (e) {
-    const fault = e instanceof ProgramError ? e.fault : null;
-    if (signal.aborted || fault === 'stopped') {
+    if (signal.aborted || (e instanceof ProgramError && e.fault === 'stopped')) {
       log('info', 'item.interrupted', { id });
-      return;
+      return false;
     }
     if (isSetupFault(e)) throw e;
     item.tries += 1;
     item.reason = plainReason(e);
     if (item.tries >= TRIES) item.state = 'failed';
     await store.save(item);
-    log('error', 'item.try-failed', { id, tries: item.tries, state: item.state, error: (e as Error).message });
-    if (item.state !== 'failed') return;
-    await store.clearWork(item.sha256);
-    await writeNote(scribe, item, name);
+    log('error', 'item.try-failed', { id, tries: item.tries, state: item.state, error: logText(e) });
+    if (item.state === 'failed') await store.clearWork(item.sha256);
+    return false;
   }
+  log('info', 'item.read', { id, ms: now() - started });
+  await store.clearWork(item.sha256);
+  return true;
 }
 
-/** Looks at each of `each`, and logs trouble with one rather than let it stop the rest. Says how many had any. */
-async function eachApart<T extends { sha256: string }>({ log, signal }: Scribe, each: readonly T[], act: (one: T) => Promise<void>): Promise<number> {
+/** False while the text is still owed. */
+async function deliver(scribe: Scribe, item: Item, name: string): Promise<boolean> {
+  const { config, store, log } = scribe;
+  const written = await putBeside(scribe, item, 'text', async () => {
+    await writeBeside(config.drop, name, await store.readText(item.sha256), item.text, async (output) => {
+      item.text = output;
+      await store.save(item);
+    });
+  });
+  if (!written) return false;
+  item.state = 'done';
+  await store.save(item);
+  log('info', 'item.done', { id: shortId(item.sha256) });
+  return true;
+}
+
+/** Does `act` for each, and logs trouble with one rather than let it stop the rest. Says how many had any, or gave false. */
+async function eachApart<T extends { sha256: string }>({ log, signal }: Scribe, each: readonly T[], act: (one: T) => Promise<boolean | void>): Promise<number> {
   let troubled = 0;
   for (const one of each) {
     if (signal.aborted) break;
     try {
-      await act(one);
+      if (await act(one) === false) troubled += 1;
     } catch (e) {
       if (isSetupFault(e)) throw e;
       troubled += 1;
@@ -114,11 +132,13 @@ async function eachApart<T extends { sha256: string }>({ log, signal }: Scribe, 
 }
 
 /** A failed recording still in the drop folder whose note has been deleted starts afresh. */
-async function revive(scribe: Scribe, present: readonly Present[]): Promise<number> {
+async function revive(scribe: Scribe, { present, names }: Look): Promise<number> {
   const { config, store, log } = scribe;
   return eachApart(scribe, present, async ({ sha256 }) => {
     const item = await store.load(sha256);
-    if (item?.state !== 'failed' || !item.note?.written || await exists(path.join(config.drop, item.note.file))) return;
+    if (item?.state !== 'failed' || !item.note?.written) return;
+    // it must be missing from the listing too: when the whole folder goes away, so does the note
+    if (names?.has(item.note.file) || await exists(path.join(config.drop, item.note.file))) return;
     Object.assign(item, { state: 'waiting', tries: 0, reason: null, note: null });
     await store.save(item);
     log('info', 'item.retry', { id: shortId(sha256) });
@@ -130,15 +150,21 @@ interface Pass { worked: boolean; stuck: number }
 /** Every waiting item, and every note still owed. `stuck` counts those that scribe could not deal with. */
 async function pass(scribe: Scribe, present: readonly Present[], touched: Set<string>): Promise<Pass> {
   let worked = false;
-  const { items, unread } = await scribe.store.list();
+  const { store } = scribe;
+  const { items, unread } = await store.list();
   const troubled = await eachApart(scribe, items, async (item) => {
+    const name = nameOf(item, present);
     if (item.state === 'waiting') {
-      worked = true;
       touched.add(item.sha256);
-      await work(scribe, item, nameOf(item, present));
-    } else if (item.state === 'failed' && !item.note?.written) {
-      await writeNote(scribe, item, nameOf(item, present));
+      let ready = await store.hasText(item.sha256);
+      if (!ready) {
+        ready = await read(scribe, item, name);
+        worked = true;
+      }
+      if (ready) return deliver(scribe, item, name);
     }
+    if (item.state === 'failed' && !item.note?.written) await writeNote(scribe, item, name);
+    return true;
   });
   return { worked, stuck: unread + troubled };
 }
@@ -146,12 +172,12 @@ async function pass(scribe: Scribe, present: readonly Present[], touched: Set<st
 /** With `once`, whether to stop, and whether something was left undone. */
 type Ending = 'finished' | 'gave-up' | null;
 
-/** Looks in a row at which nothing is left but what scribe cannot deal with. */
-function createEnding(): (coming: number, stuck: number) => Ending {
+/** Counts the looks at which nothing was done and nothing is left but what scribe cannot deal with. */
+function createEnding(): (worked: boolean, coming: number, stuck: number) => Ending {
   let looks = 0;
-  return (coming, stuck) => {
+  return (worked, coming, stuck) => {
     if (stuck === 0) looks = 0;
-    else if (coming <= stuck) looks += 1;
+    else if (!worked && coming <= stuck) looks += 1;
     if (looks >= PATIENCE) return 'gave-up';
     return coming === 0 && stuck === 0 ? 'finished' : null;
   };
@@ -165,18 +191,22 @@ async function loop(scribe: Scribe): Promise<Upshot> {
   const intake = createIntake(config.drop, readers.flatMap((r) => r.suffixes), store, log);
   const ending = createEnding();
   const touched = new Set<string>();
+  const quiet = async () => {
+    const { ripening, names } = await intake.look(now());
+    return ripening === 0 && names !== null;
+  };
   // a run that was cut off can leave an hour of decoded sound behind it
   await eachApart(scribe, (await store.list()).items.filter((item) => item.state !== 'waiting'), (item) => store.clearWork(item.sha256));
   while (!signal.aborted) {
     const look = await intake.look(now());
     for (const { sha256 } of look.present) touched.add(sha256);
-    const unrevived = await revive(scribe, look.present);
+    const unrevived = await revive(scribe, look);
     const { worked, stuck } = await pass(scribe, look.present, touched);
     const waiting = (await store.list()).items.filter((item) => item.state === 'waiting').length;
-    const end = config.once ? ending(look.ripening + waiting, stuck + unrevived) : null;
+    const end = config.once ? ending(worked, look.ripening + waiting, stuck + unrevived + (look.names ? 0 : 1)) : null;
     if (end === 'gave-up') return { touched, gaveUp: true };
     // work takes long enough for more to have been dropped, so look once more before leaving
-    if (end === 'finished' && (!worked || (await intake.look(now())).ripening === 0)) break;
+    if (end === 'finished' && (!worked || await quiet())) break;
     await sleep(config.everySeconds * 1000, signal);
   }
   return { touched, gaveUp: false };
@@ -188,7 +218,7 @@ export async function watch(config: Config, deps: Deps): Promise<number> {
   try {
     const store = await openStore(config.store, deps.log, deps.now);
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
-    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram };
+    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, owed: new Set() };
     const { touched, gaveUp } = await loop(scribe);
     const failed = (await store.list()).items.filter((item) => item.state === 'failed' && touched.has(item.sha256)).length;
     deps.log('info', 'stopped', { failed, gaveUp, interrupted: deps.signal.aborted });

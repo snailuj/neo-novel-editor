@@ -10,8 +10,13 @@ const SETTLED_MS = 30_000;
 
 /** A dropped recording that is in the store. */
 export interface Present { name: string; sha256: string }
-/** `ripening` counts the files not yet taken, those that cannot be read among them. */
-export interface Look { present: Present[]; ripening: number }
+export interface Look {
+  present: Present[];
+  /** How many files are not yet taken, those that cannot be read among them. */
+  ripening: number;
+  /** Every file in the folder, or null while the folder itself cannot be read. */
+  names: ReadonlySet<string> | null;
+}
 export interface Intake { look: (now: number) => Promise<Look> }
 
 interface Seen { size: number; mtimeMs: number; since: number; sha256: string | null }
@@ -75,8 +80,8 @@ export function createIntake(drop: string, suffixes: readonly string[], store: S
   return {
     async look(now) {
       const names = await files();
-      if (!names) return { present: [], ripening: 1 };
-      const result: Look = { present: [], ripening: 0 };
+      if (!names) return { present: [], ripening: 0, names: null };
+      const result: Look = { present: [], ripening: 0, names: new Set(names) };
       const there = new Set<string>();
       for (const name of names.filter(recording)) {
         const got = await one(name, now);
