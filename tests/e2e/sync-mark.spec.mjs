@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
-import { launchVault, showing, vaultProfile } from '../support/notes-vault.mjs';
+import { launchVault, note, showing, unfold, VAULT, vaultProfile } from '../support/notes-vault.mjs';
 
 // The sync mark (app/sync-mark.js; port-plan/plans/sync-state-design.md). A test run's
 // server is http://127.0.0.1:9 (scripts/isolate-test-app.js), where nothing answers, so
@@ -342,6 +342,38 @@ test('on the Notes screen the mark says what the bar\u2019s does, opens the popo
       return [document.querySelector('#notes-foot').offsetHeight, status.offsetHeight];
     });
     expect(heights[0]).toBe(heights[1]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('the folder headings that scroll past never lie over the Notes screen\u2019s mark', async () => {
+  // enough notes in every folder that each heading in turn passes the list's end
+  const notes = { ...VAULT };
+  for (const folder of ['lore', 'inbox', 'projects', 'writing', 'wiki']) {
+    for (let i = 10; i < 30; i += 1) notes[`${folder}/Filler ${i}.html`] = note(`Filler ${i}`, '<p>Filler.</p>');
+  }
+  const { fixture, page } = await launchVault({ notes });
+  try {
+    await expect.poll(() => showing(page)).toBe('notes');
+    await expect(page.locator('#sync-mark-notes')).toBeVisible();
+    await unfold(page, 'Lore', 'Inbox', 'Projects', 'Writing', 'Wiki');
+    const found = await page.evaluate(() => {
+      const list = document.querySelector('#notes-list .hoard-tree-body');
+      const mark = document.querySelector('#sync-mark-notes');
+      const covered = [];
+      let positions = 0;
+      for (let top = 0; top <= list.scrollHeight - list.clientHeight; top += 4) {
+        list.scrollTop = top;
+        positions += 1;
+        const r = mark.getBoundingClientRect();
+        const hit = [r.top + 3, r.top + 11].some((y) => !mark.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        if (hit) covered.push(top);
+      }
+      return { positions, covered };
+    });
+    expect(found.positions).toBeGreaterThan(100);
+    expect(found.covered, `of ${found.positions} positions`).toEqual([]);
   } finally {
     await fixture.close();
   }
