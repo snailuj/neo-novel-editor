@@ -105,9 +105,9 @@ test('words typed just before a key of the writer\'s own, in the book\'s notes a
   const onDisk = (words) => readdirSync(vault.library, { recursive: true, withFileTypes: true })
     .some((e) => e.isFile() && /\.(?:json|html)$/.test(e.name) && readFileSync(path.join(e.parentPath, e.name), 'utf8').includes(words));
   try {
-    await page.evaluate(() => { library.ownKeys = { 'key/bold': 'Alt+B' }; window.NeoPalette.readKeys(); });
     for (const [place, kept] of [['the book\'s notes', '<b>plain'], ['a card of the Outline', 'plain']]) {
       await start(page);
+      await page.evaluate(() => { library.ownKeys = { 'key/bold': 'Alt+B' }; window.NeoPalette.readKeys(); });
       await PLACES[place][0](page);
       await page.keyboard.press('Alt+b');
       expect((await state(page)).words.join(), place).toContain('<b>plain</b>');
