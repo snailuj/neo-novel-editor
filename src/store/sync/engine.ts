@@ -101,7 +101,21 @@ export interface Ahead { path: string; upTo: number; version: string }
 /** A file as fetched, and a server seq at which it was that. */
 export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 
-export interface SyncStatus { pending: number; clashes: number; online: boolean | null; lastSync: string | null }
+/** Why the last cycle stopped: nobody answered, something answered with an error, or the server holds its library for a repair. */
+export interface SyncError { kind: 'network' | 'http' | 'paused'; status: number | null; message: string }
+
+export interface SyncStatus {
+  pending: number; clashes: number; online: boolean | null; lastSync: string | null;
+  /** A cycle or a send is talking to the server now. */
+  trying: boolean;
+  pendingPaths: string[];
+  /** When the longest-waiting of the pending entries was written; null when nothing is pending. */
+  oldestPendingAt: string | null;
+  lastAttemptAt: string | null;
+  /** The next tick, counted from the last try; null unless started. */
+  nextAttemptAt: string | null;
+  lastError: SyncError | null;
+}
 
 /** What became of a file sent: `whole` is on the server with every word, `part` was merged with words left out, `none` was refused. */
 export type Sent = 'whole' | 'part' | 'none';
@@ -190,6 +204,10 @@ export interface Sync {
   pending(): string[];
   clashes(): Clash[];
   status(): SyncStatus;
+  /** Calls `fn` after anything `status()` or `clashes()` answers has changed. Returns the unsubscribe. */
+  onChange(fn: () => void): () => void;
+  /** Runs a tick, or joins the one running, and answers whether the server answered. */
+  tryNow(): Promise<{ ok: boolean; reason: string | null }>;
   /** A routine line for .neo-sync/sync.log. */
   trace(source: string, line: string): void;
   /** Whether chapter `p` has no file here because it is still to come: another device's list named it first. */
@@ -230,6 +248,14 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let remote = initialRemote;
   let online: boolean | null = null;
   let lastSync: string | null = null;
+  let lastAttemptAt: string | null = null;
+  let lastError: SyncError | null = null;
+  let inFlight = 0;
+  let interval = 0;
+  const listeners = new Set<() => void>();
+  function changed(): void {
+    for (const fn of listeners) { try { fn(); } catch (err) { log('sync change', err); } }
+  }
 
   // Opened on first use, not when made, so making the store for a library that is not there
   // yet (the error log asks for one) never creates a folder. Every public method opens first.
@@ -261,7 +287,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
     files = state.files;
     clashCount = readClashes().length;
-    journal = openJournal(path.join(dir, 'journal.jsonl'), log, { beforeCompact: () => saveNow() });
+    journal = heard(openJournal(path.join(dir, 'journal.jsonl'), log, { beforeCompact: () => saveNow() }));
     // What each file is based on, as learned after the index was last saved (a crash lost it from
     // the index). A pull's line goes down before its file, so it counts only if the file has those
     // bytes; an edit's entry says itself what it was made on.
@@ -279,6 +305,21 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       files[p] = { hash: files[p]?.hash ?? (op === 'delete' ? null : ''), stamp: files[p]?.stamp ?? '', version: base, seq: lines.find((l) => l.version === base)?.seq ?? -1 };
     }
     sweepSends();
+  }
+
+  /** The journal, telling listeners whenever what is pending changes. */
+  function heard(j: Journal): Journal {
+    const closing = (p: string, fn: () => void): void => {
+      const had = j.latest(p);
+      fn();
+      if (had && !j.latest(p)) changed();
+    };
+    return {
+      ...j,
+      append: (...args) => { const entry = j.append(...args); changed(); return entry; },
+      ack: (p, upTo) => closing(p, () => j.ack(p, upTo)),
+      landed: (p, version, upTo, seq) => closing(p, () => j.landed(p, version, upTo, seq)),
+    };
   }
 
   // --- one file, two spellings
@@ -638,6 +679,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     appendLineDurable(clashFile, JSON.stringify(clash));
     clashCount += 1;
     log('sync clash', `${clash.kind} ${clash.path}${clash.code ? ` (${clash.code})` : ''}${clash.kept ? `, local bytes kept at ${clash.kept}` : ''}`);
+    changed();
   }
 
   /** Copies the local bytes aside, under .neo-sync/clashes/<time>/<path>; the kept path, if there were bytes. */
@@ -932,7 +974,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** A refusal the server will give every time; any other 4xx (a proxy's 401, a 429) is retried later. */
   function permanent(out: Refused): boolean {
     if (PERMANENT.has(out.code)) return true;
-    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true });
+    throw new SyncOffline(`${out.status} ${out.code}: sending again later`, { refused: true, status: out.status, code: out.code });
   }
 
   function settle(): void {
@@ -1379,6 +1421,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let running: Promise<void> | null = null;
   // what was asked for while running: a tick covers a push, so a tick wins
   let wanted: (() => Promise<void>) | null = null;
+  let current: (() => Promise<void>) | null = null;
   let timer: NodeJS.Timeout | null = null;
   let nudgeTimer: NodeJS.Timeout | null = null;
 
@@ -1386,16 +1429,25 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const r = remote;
     if (!r) return;
     open();
+    inFlight += 1;
+    lastAttemptAt = new Date(now()).toISOString();
+    changed();
     try {
       await fn(r);
       if (online !== true) trace('sync', `connected to ${r.url}`);
       online = true;
       lastSync = new Date().toISOString();
+      lastError = null;
     } catch (err) {
       if (!(err instanceof SyncOffline)) throw err;
       // being offline is a state, not an error: status() reports it, and sync.log says when
       if (online !== false) trace('sync', `server not reachable, keeping edits in the journal: ${err.message}`);
       online = false;
+      const kind = err.status === undefined ? 'network' : err.status === 503 && err.code === 'rebase_in_progress' ? 'paused' : 'http';
+      lastError = { kind, status: err.status ?? null, message: err.message };
+    } finally {
+      inFlight -= 1;
+      changed();
     }
   }
 
@@ -1406,8 +1458,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     }
     running = (async () => {
       try {
-        for (let next: (() => Promise<void>) | null = fn; next; next = wanted, wanted = null) await next();
-      } finally { running = null; }
+        for (let next: (() => Promise<void>) | null = fn; next; next = wanted, wanted = null) { current = next; await next(); }
+      } finally { running = null; current = null; }
     })();
     return running;
   }
@@ -1429,7 +1481,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   const sync: Sync = {
     root,
-    setRemote(r) { remote = r; online = null; },
+    setRemote(r) { remote = r; online = null; lastAttemptAt = null; lastError = null; changed(); },
     remote: () => remote,
     async write(scopes, fn, copies) {
       const out = await lock(async () => {
@@ -1454,14 +1506,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     start(intervalMs = 30_000) {
       if (timer) return;
       const go = () => { sync.tick().catch((err) => log('sync', err)); };
-      go();
+      interval = intervalMs;
       timer = setInterval(go, intervalMs);
       timer.unref?.();
+      go();
     },
     async stop() {
       if (timer) clearInterval(timer);
       if (nudgeTimer) clearTimeout(nudgeTimer);
       timer = null; nudgeTimer = null;
+      changed();
       await running?.catch(() => undefined);
       await lock(() => saveNow());
     },
@@ -1574,7 +1628,29 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     setBeforePut(fn) { beforePut = fn; },
     pending: () => { open(); return [...journal.pending().keys()]; },
     clashes: readClashes,
-    status: () => { open(); return { pending: journal.pending().size, clashes: clashCount, online, lastSync }; },
+    status: () => {
+      open();
+      const pending = [...journal.pending().values()];
+      return {
+        pending: pending.length, clashes: clashCount, online, lastSync,
+        trying: inFlight > 0,
+        pendingPaths: pending.map((e) => e.path),
+        oldestPendingAt: pending.reduce<string | null>((min, e) => (min === null || e.at < min ? e.at : min), null),
+        lastAttemptAt,
+        nextAttemptAt: timer && lastAttemptAt ? new Date(Date.parse(lastAttemptAt) + interval).toISOString() : null,
+        lastError,
+      };
+    },
+    onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    async tryNow() {
+      if (!remote) return { ok: false, reason: 'no server is set' };
+      // tick() while one runs asks for another after it; this only waits for the one there is
+      try { await (running && (current === tickNow || wanted === tickNow) ? running : sync.tick()); } catch (err) {
+        log('sync', err);
+        return { ok: false, reason: (err as Error).message };
+      }
+      return lastError ? { ok: false, reason: lastError.message } : { ok: true, reason: null };
+    },
     trace: (source, line) => { open(); trace(source, line); },
     onItsWay: (p) => lock(() => {
       open();

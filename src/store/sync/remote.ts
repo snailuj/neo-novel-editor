@@ -44,14 +44,17 @@ export class SyncOffline extends Error {
   readonly whole: boolean;
   /** The request was turned away, or found nobody to send it to: a save it carried cannot be on the server. */
   readonly refused: boolean;
-  /** The status of an answer to an op that is not the library server's; absent where no answer came. */
+  /** The status of the answer that stopped the request; absent where no answer came. */
   readonly status?: number;
-  constructor(message: string, { whole = false, refused = false, status, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number } = {}) {
+  /** The server's code in that answer, where it gave one. */
+  readonly code?: string;
+  constructor(message: string, { whole = false, refused = false, status, code, ...options }: { cause?: unknown; whole?: boolean; refused?: boolean; status?: number; code?: string } = {}) {
     super(message, options);
     this.name = 'SyncOffline';
     this.whole = whole;
     this.refused = refused;
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -84,11 +87,13 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     } catch (err) {
       throw new SyncOffline(`${method} ${route}: ${(err as Error).message}`, { cause: err, refused: NO_CONNECTION.has((err as { cause?: { code?: string } }).cause?.code ?? '') });
     }
-    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true });
+    if (res.status === 429) throw new SyncOffline(`${method} ${route}: 429, asked to wait`, { whole: true, refused: true, status: 429 });
     if (res.status >= 500 && !init.answers5xx) {
       const text = await res.text().catch(() => '');
       // the library is held as a whole while the server's git is stuck: no other file will do better
-      throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"') });
+      let code: string | undefined;
+      try { code = JSON.parse(text).code; } catch { /* not the library server's own answer */ }
+      throw new SyncOffline(`${method} ${route}: ${res.status} ${text}`, { whole: text.includes('"rebase_in_progress"'), status: res.status, code });
     }
     return res;
   }
@@ -114,13 +119,13 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
     url: base,
     async state() {
       const res = await call('GET', '/v1/state');
-      if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`);
+      if (!ok(res)) throw new SyncOffline(`GET /v1/state: ${res.status}`, { status: res.status });
       const body = await json(res);
       return { epoch: String(body.epoch), seq: Number(body.seq) };
     },
     async changes(since, limit) {
       const res = await call('GET', `/v1/changes?since=${since}${limit === undefined ? '' : `&limit=${limit}`}`);
-      if (!ok(res)) throw new SyncOffline(`GET /v1/changes: ${res.status}`);
+      if (!ok(res)) throw new SyncOffline(`GET /v1/changes: ${res.status}`, { status: res.status });
       const body = await json(res);
       return { epoch: String(body.epoch), seq: Number(body.seq), changes: body.changes, more: Boolean(body.more) };
     },
@@ -128,7 +133,7 @@ export function createRemote({ url, device, timeoutMs = 30_000, fetch: fetchFn =
       const res = await call('GET', filePath(p));
       // only the library server's own word that the file is gone: a proxy's 404 page is no reason to delete it here
       if (res.status === 404 && (await refused(res)).code === 'not_found') return null;
-      if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`);
+      if (!ok(res)) throw new SyncOffline(`GET ${p}: ${res.status}`, { status: res.status });
       const version = (res.headers.get('etag') ?? '').replace(/^(W\/)?"|"$/g, ''); // a proxy that packs the answer weakens the tag
       const bytes = new Uint8Array(await res.arrayBuffer().catch((err) => { throw new SyncOffline(`GET ${p}: cut off`, { cause: err }); }));
       if (blobId(bytes) !== version) throw new SyncOffline(`GET ${p}: not the bytes of the version it names`);
