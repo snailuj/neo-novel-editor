@@ -14,15 +14,24 @@ export interface NoteHost {
   resourceUrl(src: string): string | null;
   linkExists(href: string): boolean;
   openLink(href: string, newTab: boolean): void;
+  /** Whether a note goes by this name, as a typed [[link]] asks for it. */
+  nameExists(name: string): boolean;
+  openName(name: string, newTab: boolean): void;
   /** Notes to offer after "[[" or in the link command; href is what to write in this note. */
   suggestNotes(query: string): NoteRef[] | Promise<NoteRef[]>;
 }
 
-const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, suggestNotes: () => [] };
+const NOWHERE: NoteHost = { resourceUrl: () => null, linkExists: () => true, openLink: () => {}, nameExists: () => true, openName: () => {}, suggestNotes: () => [] };
 
 export const noteHost = Facet.define<NoteHost, NoteHost>({ combine: (values) => values[0] ?? NOWHERE });
 
 /** True for hrefs that name another site or a scheme, which are never "missing notes". */
 const isExternal = (href: string): boolean => /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href);
 
-export const isMissing = (host: NoteHost, href: string): boolean => !isExternal(href) && !host.linkExists(href);
+/** How a link is drawn, wherever it stands: what it leads to is what a press on it opens. */
+export function linkLook(host: NoteHost, to: { href: string } | { name: string }): { class: string; attributes: Record<string, string> } {
+  const named = "name" in to;
+  const missing = named ? !host.nameExists(to.name) : !isExternal(to.href) && !host.linkExists(to.href);
+  const title = named ? to.name : to.href;
+  return { class: missing ? "hne-link hne-link-missing" : "hne-link", attributes: { [named ? "data-name" : "data-href"]: title, title } };
+}

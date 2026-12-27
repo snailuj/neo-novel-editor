@@ -4,6 +4,7 @@
 // edited; the parse tree is never written back.
 
 import { defaultTreeAdapter, html, parse, parseFragment, type DefaultTreeAdapterMap } from 'parse5';
+import { addTypedLinks } from './wiki.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
 type P5Element = DefaultTreeAdapterMap["element"];
@@ -320,7 +321,12 @@ export function parseModel(source: string): Model {
   const walk: Walk = { source, runs: [], blocks: [] };
   walkContainer(walk, root, false);
   if (walk.runs.length === 0 && walk.blocks.length === 0) addRun(walk, root, { from: body.from, to: body.from }, false, null, []);
-  return { source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseModel };
+  return withTypedLinks({ source, ...headFacts(source, doc), body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseModel });
+}
+
+function withTypedLinks(model: Model): Model {
+  addTypedLinks(model);
+  return model;
 }
 
 /** True for the content of one table cell, which is a single run and holds no blocks. */
@@ -338,5 +344,5 @@ export function parseCell(source: string): Model {
   const walk: Walk = { source, runs: [], blocks: [] };
   walkContainer(walk, root, false);
   const body = { from: 0, to: source.length };
-  return { source, title: null, meta: [], body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseCell };
+  return withTypedLinks({ source, title: null, meta: [], body, root, elements, runs: walk.runs, blocks: walk.blocks, comments: commentsIn(source, body), read: parseCell });
 }

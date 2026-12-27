@@ -8,7 +8,7 @@ import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { parseModel, type Elem, type Model } from '../../../src/note-editor/model.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 
-const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from];
+const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from, e.attrs["name"]];
 
 /** A model as plain data, without the object links. */
 export const plain = (model: Model) => ({

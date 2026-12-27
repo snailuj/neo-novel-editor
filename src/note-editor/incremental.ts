@@ -5,6 +5,7 @@
 import { cellStarting, keepsToCell } from './grid.ts';
 import { commentsIn, type Elem, type Model, type Range, type Run } from './model.ts';
 import { snap } from './units.ts';
+import { typedLinksHold } from './wiki.ts';
 
 /** Characters that can never start markup or change a line. */
 const PLAIN = /^[^<\r\n]*$/;
@@ -18,6 +19,8 @@ function eligible(model: Model, run: Run, from: number, to: number, text: string
   if (run.from === run.to || run.to - run.from + text.length - (to - from) <= 0) return false;
   if (TABLE_TAG.test(model.source.slice(run.from, run.to))) return false;
   if (!PLAIN.test(text) || !PLAIN.test(model.source.slice(from, to))) return false;
+  // A "<" that stood alone starts a tag with a letter behind it.
+  if (model.source[from - 1] === "<") return false;
   if (snap(model, from, -1) !== from || snap(model, to, 1) !== to) return false;
   if (from === run.from && model.source[from - 1] !== ">") return false;
   return to !== run.to || model.source[to] === "<";
@@ -84,7 +87,9 @@ export function typedInPlace(model: Model, source: string, from: number, to: num
   if (!run || !eligible(model, run, from, to, text)) return null;
   const delta = text.length - (to - from);
   if (UNTRIMMED.test(source.slice(run.from, run.to + delta)) && !run.pre) return null;
-  return carried(model, source, moved(model, run.block, run.inlines, from, to, delta), to, delta, run);
+  const next = carried(model, source, moved(model, run.block, run.inlines, from, to, delta), to, delta, run);
+  // A sign put beside or between brackets can make, unmake or rename a link some way off.
+  return typedLinksHold(next, next.edited!) ? next : null;
 }
 
 /** The model after an edit made through the cell whose content starts at `start`, if it kept to that cell. */
