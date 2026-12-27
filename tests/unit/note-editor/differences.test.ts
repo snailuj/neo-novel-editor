@@ -51,6 +51,10 @@ describe('where two texts differ', () => {
     const changes = differencesRound(was, now, at, to);
     expect(applyChanges(was, changes)).toBe(now);
     expect(changes).toEqual([{ from: 0, to: 0, insert: "x\n" }, { from: 7, to: 8, insert: "y" }, { from: 16, to: 17, insert: "z" }]);
-    expect(changes.every((c) => c.to < at - 2 || c.from > at + 2)).toBe(true);
+    // a line like the caret's own that comes in above it, and one that comes in below
+    expect(differencesRound("word\n", "word\nword\n", 2, 7)).toEqual([{ from: 0, to: 0, insert: "word\n" }]);
+    expect(differencesRound("word\n", "word\nword\n", 2, 2)).toEqual([{ from: 5, to: 5, insert: "word\n" }]);
+    // of the places a change can be put, the one furthest from the caret
+    expect(differencesRound("a\nword\nb\n", "a\na\nword\nb\nb\n", 4, 6)).toEqual([{ from: 0, to: 0, insert: "a\n" }, { from: 9, to: 9, insert: "b\n" }]);
   });
 });
