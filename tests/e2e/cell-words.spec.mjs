@@ -143,6 +143,16 @@ test('a comment on words beside a cell\'s suggestion is drawn on them and on no 
   });
 });
 
+test('a press on a block shown whole leaves no words of a cell chosen, so a comment asked for then is refused with words', async () => {
+  await withStones(async ({ page, library }) => {
+    await drag(page, 'pit');
+    await page.locator(`${EDITOR} .hne-block`).click({ position: { x: 40, y: 20 } });
+    await page.locator(PANE).getByRole('button', { name: 'Comment on selection' }).click();
+    await expect(page.locator(PANE).getByRole('alert')).toHaveText('Select some words in the page above, then choose Comment on selection.');
+    expect(exact(library)).toEqual([]);
+  });
+});
+
 test('[[a name]] in a cell is a link, whether or not the cell is typed in, and one press follows it once', async () => {
   await withStones(async ({ page, library }) => {
     const link = cell(page, 2, 0).locator('.hne-link');
@@ -174,6 +184,10 @@ test('a suggestion in a cell is drawn without its signs, and Accept, Decline and
     // typed in, it is drawn the same
     await click(page, 'By boat');
     await expect(cell(page, 2, 1)).toHaveClass(/hne-cell-on/);
+    expect(await drawn(2, 1)).toEqual(['Grey stone here By boat.', [' By boat.']]);
+    // and so it is once the caret has gone elsewhere
+    await click(page, 'Flint');
+    await expect(cell(page, 2, 1)).not.toHaveClass(/hne-cell-on/);
     expect(await drawn(2, 1)).toEqual(['Grey stone here By boat.', [' By boat.']]);
     await expect(cards(page)).toHaveCount(2);
     await cards(page).nth(1).getByRole('button', { name: 'Accept' }).click();
