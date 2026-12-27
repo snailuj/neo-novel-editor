@@ -50,7 +50,11 @@ export const choose = (page, selector, from, to = from) => page.evaluate(({ sele
 export async function launch(side, options = {}) {
   const vault = await launchVault({ notes: NOTES, ...options });
   await vault.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1440, 900); });
-  if (side === 'notes') await openNote(vault.page, 'Bells', 'Lore');
+  if (side === 'notes') {
+    await openNote(vault.page, 'Bells', 'Lore');
+    // the note is drawn once more when the notes it can link to have been read (note-edit.ts), and words chosen by a script just then are let go
+    await vault.page.waitForTimeout(1500);
+  }
   else {
     await placeButton(vault.page, 'books').click();
     if (side === 'book') { await seedBook(vault.page, BOOK); await expect(vault.page.locator('#chapters .chapter-body')).toContainText('harbour'); }
