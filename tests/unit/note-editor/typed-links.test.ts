@@ -71,11 +71,11 @@ describe("a typed link draws as a link, showing only its words and changing no b
   it("appears as it is finished by typing", () => {
     const editor = mount(note("by "));
     caretAfter(editor, "by ");
-    type(editor, "[[Keeper]");
+    type(editor, "[[Nobody]");
     expect(drawn(editor)).toEqual([]);
     type(editor, "] now");
-    expect(drawn(editor)).toEqual([["Keeper", false]]);
-    expect(editor.getDoc()).toBe(note("by [[Keeper]] now"));
+    expect(drawn(editor)).toEqual([["Nobody", true]]);
+    expect(editor.getDoc()).toBe(note("by [[Nobody]] now"));
   });
 });
 
@@ -308,12 +308,14 @@ describe("the cursor goes into a typed link's words, and its brackets stay whole
     expect(editor.getDoc()).toBe(note("a <strong>[[Keeper]]</strong> b"));
   });
 
-  it("gives up its brackets to the link command, leaving its words", () => {
+  it("is opened again by the link command, and so are its brackets", () => {
     const editor = mount(note("a [[Keeper|him]] b"));
     caretAfter(editor, "|h");
     expect(editor.active().has("link")).toBe(true);
     press(editor, "k", { ctrlKey: true });
-    expect(editor.getDoc()).toBe(note("a him b"));
+    expect(editor.getDoc()).toBe(note("a [Keeper|him b"));
+    press(editor, "Escape");
+    expect(editor.getDoc()).toBe(note("a [[Keeper|him]] b"));
   });
 
   it("copies as a link when all its words are taken, and as letters when some are", () => {

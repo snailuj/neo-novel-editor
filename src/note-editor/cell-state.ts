@@ -30,9 +30,9 @@ export const tableAround = (model: Model, from: number, to = from): Elem | null 
 /** Whether tables show as tables here, and not as their source or in a note that cannot change. */
 export const typedInto = (state: EditorState, table: Range): boolean => !state.readOnly && !showsSource(state, table);
 
-function placeAt(state: EditorState): Place | null {
+/** The table cell that holds a stretch of the note. */
+export function placeOf(state: EditorState, from: number, to: number): Place | null {
   const model = state.field(modelField);
-  const { from, to } = state.selection.main;
   const table = tableAround(model, from, to);
   const grid = table && typedInto(state, table) ? gridOf(model, table) : null;
   const cell = grid?.cells.find((c) => table!.from + c.from <= from && to <= table!.from + c.to);
@@ -43,6 +43,8 @@ function placeAt(state: EditorState): Place | null {
 
 /** True while a cell has the caret, so the note's own keys stand aside. */
 const inCell = Facet.define<boolean, boolean>({ combine: (values) => values.includes(true) });
+
+const placeAt = (state: EditorState): Place | null => placeOf(state, state.selection.main.from, state.selection.main.to);
 
 export const placeField = StateField.define<Place | null>({
   create: placeAt,

@@ -1,0 +1,207 @@
+// A link being typed, called a draft. Its characters are really in the note: "[" and a name,
+// then perhaps "|" and the words to show. Here is what a draft is and where it leads;
+// draft-edits.ts has what each key and typed character does to it, links.ts brings the two to
+// the view, and chooser.ts draws what hangs under it. In a table cell the cell's editor holds
+// the draft, and the note's holds the same one, which the file and the undo history go by.
+//
+//   choosing   the caret is in the name, or after a "[" just typed: the notes are listed
+//   words      the caret is behind the "|"
+//   (none)     Enter, "]" or moving on finished it, or its characters are plain text again
+
+import { invertedEffects } from '@codemirror/commands';
+import { MapMode, StateEffect, StateField, Transaction, type ChangeDesc, type EditorState, type Extension } from '@codemirror/state';
+import { noteHost, notesChanged, type NoteHit, type NoteHost } from './host.ts';
+import { INLINE, type Range } from './model.ts';
+import { addressOf, plainName } from './names.ts';
+import { textOf } from './render.ts';
+import { modelField } from './state.ts';
+import { WIKI } from './wiki.ts';
+
+/** What a link can lead to, which is what a row of the list says. */
+export type Row =
+  | { kind: "note"; note: NoteHit }
+  | { kind: "web"; href: string; shown: string }
+  | { kind: "none"; name: string }
+  | { kind: "unlink" };
+
+/** Where a draft came from, and so what it goes back to. */
+export type Origin =
+  | { kind: "typed" }
+  /** Selected words. `lead` and `tail` are the lengths of the tags put round the draft to keep the formatting they cross balanced. */
+  | { kind: "words"; before: string; words: string; lead: number; tail: number }
+  /** A finished link: its open tag, where in that its address is written, the key of the row it leads to, and where in it the caret was. */
+  | { kind: "link"; before: string; words: string; open: string; href: Range | null; key: string; caret: number };
+
+export interface Draft extends Range {
+  /** Opening brackets typed. */
+  marker: 1 | 2;
+  bar: number | null;
+  origin: Origin;
+  /** The row the name was completed from. It is `taken` once the caret went on to the words from there. */
+  chosen: { row: Row; taken: boolean } | null;
+  /** The key of the row the writer moved the highlight to. */
+  pick: string | null;
+}
+
+export const rowKey = (row: Row): string =>
+  row.kind === "note" ? `note ${row.note.href}` : row.kind === "web" ? `web ${row.href}` : row.kind === "none" ? `none ${row.name}` : row.kind;
+
+/** The draft in the text as it is after a change. `ends` says whether what comes in at its end is its own. */
+function moved(d: Draft, changes: ChangeDesc, ends: -1 | 1): Draft | null {
+  const first = changes.mapPos(d.from, 1, MapMode.TrackAfter);
+  const second = d.marker === 2 ? changes.mapPos(d.from + 1, 1, MapMode.TrackAfter) : null;
+  const from = first ?? second;
+  if (from === null) return null;
+  const bar = d.bar === null ? null : changes.mapPos(d.bar, 1, MapMode.TrackAfter);
+  return { ...d, from, marker: first !== null && second !== null ? 2 : 1, bar, to: Math.max(from + 1, changes.mapPos(d.to, ends)) };
+}
+
+/** Whether tags in some words are whole pairs of inline elements, which a link can go round. */
+function balanced(words: string): boolean {
+  const open: string[] = [];
+  for (const [, slash, name] of words.matchAll(/<(\/?)([a-zA-Z][\w-]*)[^>]*>/g)) {
+    const tag = name!.toLowerCase();
+    if (tag === "br" || tag === "img") continue;
+    if (!INLINE.has(tag) || (slash && open.pop() !== tag)) return false;
+    if (!slash) open.push(tag);
+  }
+  return open.length === 0;
+}
+
+const nameIn = (state: EditorState, d: Draft): string => state.sliceDoc(d.from + d.marker, d.bar ?? d.to);
+
+/** Whether a draft is still one name and words of one line. Not so once another edit has put a tag in the name, or its brackets have closed on a link. */
+function stands(state: EditorState, d: Draft): boolean {
+  const text = state.sliceDoc(d.from, d.to);
+  if (text[0] !== "[" || nameIn(state, d).includes("<") || (d.bar !== null && text[d.bar - d.from] !== "|")) return false;
+  // a "[" typed before a whole link is no part of that link, though it reads as one of its name's letters
+  const closed = state.field(modelField).elements.some((e) => e.tag === WIKI && e.from <= d.from && d.from < e.openTo && !e.attrs["name"]!.startsWith("["));
+  return !closed && (d.bar === null || balanced(state.sliceDoc(d.bar + 1, d.to)));
+}
+
+/** The same draft in a text that starts `by` characters earlier, as the note does before a cell. */
+export const shifted = (d: Draft | null, by: number): Draft | null => d && { ...d, from: d.from + by, bar: d.bar === null ? null : d.bar + by, to: d.to + by };
+
+export const setDraft = StateEffect.define<Draft | null>({ map: (d, changes) => (d ? (moved(d, changes, -1) ?? undefined) : null) });
+
+/** The draft after a change that says nothing of it. A name that is not what it was has nothing chosen for it yet. */
+function follow(was: Draft, tr: Transaction): Draft | null {
+  if (tr.effects.some((e) => e.is(notesChanged))) {
+    const row = rowsOf(tr.startState)[highlighted(tr.startState)];
+    return row ? { ...was, pick: rowKey(row) } : was;
+  }
+  if (!tr.docChanged) return was;
+  const next = moved(was, tr.changes, tr.annotation(Transaction.addToHistory) === false ? -1 : 1);
+  return next && nameIn(tr.state, next) !== nameIn(tr.startState, was) ? { ...next, chosen: null, pick: null } : next;
+}
+
+export const draftField = StateField.define<Draft | null>({
+  create: () => null,
+  update(was, tr) {
+    // undoing several edits at once brings one effect for each, the earliest last
+    const said = tr.effects.filter((e) => e.is(setDraft)).at(-1);
+    const next = said ? (said.value as Draft | null) : was && follow(was, tr);
+    if (!next || !tr.state.field(modelField, false)) return null;
+    return tr.docChanged && !stands(tr.state, next) ? null : next;
+  },
+});
+
+export interface Reading {
+  draft: Draft;
+  nameFrom: number;
+  nameTo: number;
+  /** The name as the file has it, and as it reads. */
+  source: string;
+  name: string;
+  /** The words, as the file has them. */
+  words: string;
+  part: "name" | "words" | "outside";
+}
+
+/** The draft as the text and the caret have it now. */
+export function readDraft(state: EditorState): Reading | null {
+  const draft = state.field(draftField, false);
+  if (!draft) return null;
+  const nameFrom = draft.from + draft.marker;
+  const nameTo = draft.bar ?? draft.to;
+  const { from, to, head } = state.selection.main;
+  const inside = from >= nameFrom && to <= draft.to;
+  const source = state.sliceDoc(nameFrom, nameTo);
+  return {
+    draft, nameFrom, nameTo, source, name: textOf(source),
+    words: draft.bar === null ? "" : state.sliceDoc(draft.bar + 1, draft.to),
+    part: !inside ? "outside" : head <= nameTo ? "name" : "words",
+  };
+}
+
+// ---- where it leads ----------------------------------------------------------------------
+
+/** How many notes are offered before anything is typed. */
+const RECENT = 8;
+
+const noteNamed = (host: NoteHost, name: string): Row | null => {
+  const note = host.noteNamed(name);
+  return note && { kind: "note", note };
+};
+
+/** The row for exactly what was typed: the note of that name, or none yet. */
+export const rowNamed = (state: EditorState, name: string): Row => noteNamed(state.facet(noteHost), name) ?? { kind: "none", name };
+
+/** A row chosen a while ago: its note may have gone since, or come. */
+function now(host: NoteHost, row: Row): Row {
+  if (row.kind === "note") return host.noteAt(row.note.href) ? row : { kind: "none", name: row.note.title };
+  return (row.kind === "none" && noteNamed(host, row.name)) || row;
+}
+
+function listFor(host: NoteHost, { draft, name }: Reading): Row[] {
+  // the first "]" of a "]]" is not part of the name
+  const typed = (draft.marker === 2 ? name.replace(/\]$/, "") : name).trim();
+  const notes = host.suggestNotes(typed).map((note): Row => ({ kind: "note", note }));
+  if (!typed) return [...(draft.origin.kind === "link" ? [{ kind: "unlink" } as const] : []), ...notes.slice(0, RECENT)];
+  const named = noteNamed(host, typed);
+  const address = addressOf(typed);
+  const chosen = draft.chosen && now(host, draft.chosen.row);
+  // the first of each: what the name was completed from, a web page, the note of exactly that name
+  const first = [chosen, address && ({ kind: "web", ...address } as const)].filter((row) => row !== null);
+  const rest = named && !notes.some((row) => rowKey(row) === rowKey(named)) ? [named, ...notes] : notes;
+  const rows = [...first, ...rest, ...(named ? [] : [{ kind: "none", name: typed } as const])];
+  const keys = rows.map(rowKey);
+  return rows.filter((_row, i) => keys.indexOf(keys[i]!) === i);
+}
+
+const listed = new WeakMap<EditorState, Row[]>();
+
+/** The rows for what is typed, best first. */
+export function rowsOf(state: EditorState): Row[] {
+  let rows = listed.get(state);
+  if (!rows) {
+    const reading = readDraft(state);
+    listed.set(state, (rows = reading ? listFor(state.facet(noteHost), reading) : []));
+  }
+  return rows;
+}
+
+/** Which row is highlighted: the first, unless the writer has moved. */
+export const highlighted = (state: EditorState): number =>
+  Math.max(0, rowsOf(state).findIndex((row) => rowKey(row) === state.field(draftField)?.pick));
+
+/** What the draft leads to: in the name the highlighted row, and after it what was chosen. */
+export function leadsTo(state: EditorState, { draft, part }: Reading): Row | null {
+  if (part !== "name" && draft.chosen) return now(state.facet(noteHost), draft.chosen.row);
+  return rowsOf(state)[highlighted(state)] ?? null;
+}
+
+/** The name a row completes to. */
+export const nameOf = (row: Row): string =>
+  row.kind === "note" ? row.note.title : row.kind === "web" ? row.href : row.kind === "none" ? row.name : "";
+
+/** The words a link shows when none were given. */
+export const wordsFor = (row: Row): string =>
+  row.kind === "note" ? (row.note.alias ?? plainName(row.note.title)) : row.kind === "web" ? row.shown : plainName(nameOf(row));
+
+export const drafts: Extension = [
+  draftField,
+  // undo gives back the draft along with its characters
+  invertedEffects.of(({ docChanged, startState, state }) =>
+    docChanged && startState.field(draftField) !== state.field(draftField) ? [setDraft.of(startState.field(draftField))] : []),
+];

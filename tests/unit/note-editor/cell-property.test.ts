@@ -8,6 +8,7 @@ import { history } from '@codemirror/commands';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { CommandName, HtmlEditor } from '../../../src/note-editor/index.ts';
 import { alter } from '../../../src/note-editor/cell-moves.ts';
+import { readDraft } from '../../../src/note-editor/draft.ts';
 import { readGrid } from '../../../src/note-editor/grid.ts';
 import type { Act } from '../../../src/note-editor/shape.ts';
 import { reshape, throughCell, trusted } from '../../../src/note-editor/state.ts';
@@ -63,7 +64,12 @@ const IN_CELL: Step[] = [
   ['cut', 2, (e) => { copy(inCell(e), 'cut'); }],
 ];
 const GO: Step[] = [
-  ['press', 6, (e, r) => { pressOn(anyCell(e, r), { button: 2 }); }],
+  ['press', 6, (e, r) => {
+    pressOn(anyCell(e, r), { button: 2 });
+    // the button comes up, and a moment later the caret settles
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    e.view.dispatch({ selection: e.view.state.selection });
+  }],
   ['move', 6, (e, r) => {
     const key = r.pick(MOVES);
     press(inCell(e), key, { shiftKey: key !== 'Enter' && r.next() < 0.3 });
@@ -78,6 +84,8 @@ function sparing(e: HtmlEditor, act: () => void): void {
   if (tables() < count) e.run('undo');
 }
 const RESHAPE: Step = ['reshape', 14, (e, r) => {
+  // the press on the way to the button settles a link being typed
+  if (readDraft(e.view.state)) return void document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   const { rows } = cellWithCaret(e)!.closest('table')!;
   // a table does not grow for ever
   const act = r.pick(ACTS.filter((a) => /^remove/.test(a) || (/^row/.test(a) ? rows.length < 7 : rows[0]!.cells.length < 6)));
@@ -142,9 +150,9 @@ function cellOf(editor: HtmlEditor): { from: number; to: number } {
 }
 const drawn = (editor: HtmlEditor): Element[] => [...editor.view.dom.querySelectorAll('.hne-table td, .hne-table th')];
 
-/** The words on screen in every cell, against those a browser would show for the note. */
+/** The words on screen in every cell, against those a browser would show for the note. A [[link]] may show its brackets or not. */
 function assertShown(editor: HtmlEditor): void {
-  const words = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
+  const words = (el: Element) => el.textContent!.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/\s+/g, ' ').trim();
   const shown = drawn(editor).map((el) => words(el.querySelector('.cm-content') ?? el));
   const wanted = [...new DOMParser().parseFromString(editor.getDoc(), 'text/html').querySelectorAll('td, th')].map(words);
   expect(shown).toEqual(wanted);
@@ -198,7 +206,7 @@ function assertOneLine(before: string, after: string): void {
 /** The steps that may put in or take out a row or a column. */
 const RESHAPES = ['move', 'reshape', 'undo', 'redo', 'fault'];
 
-function assertStep(name: string, before: string, after: string, cell: number, tally: Tally): void {
+function assertStep(name: string, before: string, after: string, cell: number, drafting: boolean, tally: Tally): void {
   if (name === 'rows') return;
   if (RESHAPES.includes(name) && JSON.stringify(shape(after)) !== JSON.stringify(shape(before))) {
     tally.reshaped.add(name);
@@ -207,7 +215,8 @@ function assertStep(name: string, before: string, after: string, cell: number, t
   }
   expect(shape(after), 'the table lost or gained a row or a cell').toEqual(shape(before));
   if (after === before) return;
-  expect(GO.map(([n]) => n), 'a move changed the note').not.toContain(name);
+  // moving on from a link being typed settles it
+  if (!drafting) expect(GO.map(([n]) => n), 'a move changed the note').not.toContain(name);
   const at = name === 'undo' || name === 'redo' || name === 'another hand' ? onlyCell(before, after) : cell;
   const [from, to] = stretches(before)[at] ?? [0, 0];
   expect([after.slice(0, from), after.slice(from + after.length - before.length + to - from)], 'bytes outside the cell changed').toEqual([before.slice(0, from), before.slice(to)]);
@@ -229,13 +238,14 @@ function takeStep({ editor, steps, rng, complaints, tally, size }: Run, log: str
   const cell = drawn(editor).indexOf(cellWithCaret(editor)!);
   const whole = drawn(editor).length === size;
   const before = editor.getDoc();
+  const drafting = readDraft(editor.view.state) !== null;
   const [op, , act] = choose(steps, rng);
   const [faulty, shared] = [steps.includes(FAULT), steps.includes(OUTSIDE[0]!)];
   log.push(`${log.length} ${op} in cell ${cell}`);
   try {
     act(editor, rng);
     assertHeld(editor);
-    assertStep(op, before, editor.getDoc(), cell, tally);
+    assertStep(op, before, editor.getDoc(), cell, drafting, tally);
     // a fault kept inside the cell can still spoil that cell's own words
     if (!faulty) assertShown(editor);
     // faults are there to be refused, and what another hand wrote over cannot always be undone
@@ -310,7 +320,7 @@ describe('random editing in table cells', () => {
     expect(tally.cells.size).toBe(6 + 4 + 4 + 7 + 2);
     expect(tally.steps).toBe(NOTES.length * 7 * STEPS);
     expect(tally.changed).toBeGreaterThan(tally.steps / 3);
-    expect([...tally.took].sort()).toEqual([...IN_CELL, RESHAPE, GO[1]!, FAULT, ...BACK, ...OUTSIDE].map(([n]) => n).filter((n) => !['place', 'select'].includes(n)).sort());
+    expect([...tally.took].sort()).toEqual([...IN_CELL, RESHAPE, ...GO, FAULT, ...BACK, ...OUTSIDE].map(([n]) => n).filter((n) => !['place', 'select'].includes(n)).sort());
     expect([...tally.refused]).toContain('fault');
     expect([...tally.reshaped]).toEqual(expect.arrayContaining(['move', 'reshape', 'undo', 'redo']));
   });

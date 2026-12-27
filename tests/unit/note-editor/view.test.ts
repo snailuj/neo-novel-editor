@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, mock, until } from './kit.ts';
-import { currentCompletions, startCompletion, acceptCompletion } from '@codemirror/autocomplete';
+import { afterEach, describe, expect, it, mock } from './kit.ts';
 import { BlockType, type BlockInfo } from '@codemirror/view';
+import { rowsOf } from '../../../src/note-editor/draft.ts';
 import { host, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
@@ -178,37 +178,19 @@ describe("links", () => {
     });
   });
 
-  it("are suggested for the words the writer sees, not the file's escapes", async () => {
+  it("are suggested for the words the writer sees, not the file's escapes", () => {
     const suggestNotes = mock.fn((_query: string) => []);
     const editor = mount("<p></p>", { host: { ...host, suggestNotes } });
     type(editor, "[[Sand & Gravel");
-    startCompletion(editor.view);
-    await until(() => expect(suggestNotes.mock.calls.at(-1)?.arguments).toEqual(["Sand & Gravel"]));
+    rowsOf(editor.view.state);
+    expect(suggestNotes.mock.calls.at(-1)?.arguments).toEqual(["Sand & Gravel"]);
   });
 
-  const picked = async (editor: ReturnType<typeof mount>) => {
-    await until(() => expect(currentCompletions(editor.view.state)).toHaveLength(1));
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
-    expect(acceptCompletion(editor.view)).toBe(true);
-    return editor.getDoc();
-  };
-
-  it('are written by choosing a note after "[["', async () => {
-    const editor = mount("<p>see </p>");
-    select(editor, 7);
-    type(editor, "[[Kee");
-    startCompletion(editor.view);
-    expect(await picked(editor)).toBe('<p>see <a href="keeper.html">Keeper</a></p>');
-  });
-
-  it("wrap the selection through the link command", async () => {
+  it("wrap the selection through the link command", () => {
     const editor = mount("<p>the keeper</p>");
     select(editor, 7, 13);
-    editor.view.focus();
     editor.run("link");
-    await until(() => expect(currentCompletions(editor.view.state)).toHaveLength(1));
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
-    acceptCompletion(editor.view);
+    press(editor, "Enter");
     expect(editor.getDoc()).toBe('<p>the <a href="keeper.html">keeper</a></p>');
   });
 });

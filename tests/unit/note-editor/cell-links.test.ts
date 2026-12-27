@@ -127,9 +127,9 @@ describe('a typed link in a cell', () => {
   it('is drawn as its brackets are finished, and after another hand writes it', () => {
     const editor = within('by ');
     select(inCell(editor), 3);
-    type(inCell(editor), '[[Keeper|her]]');
-    expect(editor.getDoc()).toBe(note('by [[Keeper|her]]'));
-    expect(linksIn(tableCell(editor, 0, 0))).toEqual([{ words: 'her', name: 'Keeper', href: null, missing: false }]);
+    type(inCell(editor), '[[Nobody|her]]');
+    expect(editor.getDoc()).toBe(note('by [[Nobody|her]]'));
+    expect(linksIn(tableCell(editor, 0, 0))).toEqual([{ words: 'her', name: 'Nobody', href: null, missing: true }]);
     editor.update(editor.getDoc().replace('>on<', '>on [[Nobody]]<'));
     expect(linksIn(tableCell(editor, 0, 1))).toEqual([{ words: 'Nobody', name: 'Nobody', href: null, missing: true }]);
   });

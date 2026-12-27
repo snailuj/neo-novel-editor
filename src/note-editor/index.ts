@@ -12,9 +12,10 @@ import { activeCommands, runCommand } from './commands.ts';
 import { cellGuard, heldToCell } from './guard.ts';
 import { noteHost, notesChanged, type NoteHit, type NoteHost, type NoteRef } from './host.ts';
 import { heldUncrossed } from './keep-place.ts';
+import { leaving } from './leaving.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
-import { shownIn } from './phone.ts';
+import { PHONE, shownIn } from './phone.ts';
 import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
@@ -68,7 +69,7 @@ export interface HtmlEditor {
   destroy(): void;
 }
 
-const page: Extension = [live, cells, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
+const page: Extension = [live, cells, PHONE ? [] : leaving, heldPress, EditorView.editorAttributes.of({ class: "hne-editor hne-live" })];
 
 /** The page's own colours, so HTML view reads as well in the dark as live mode does. */
 const markup = HighlightStyle.define([

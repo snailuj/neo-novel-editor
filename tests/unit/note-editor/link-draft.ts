@@ -1,6 +1,7 @@
 // A small harbour town of notes, for the tests of a link being typed.
 import type { EditorOptions, HtmlEditor, NoteHit, NoteHost, NoteRef } from '../../../src/note-editor/index.ts';
-import { cellWithCaret, host as plain, inCell, mount } from './mount.ts';
+import { highlighted, readDraft, rowsOf } from '../../../src/note-editor/draft.ts';
+import { cellWithCaret, host as plain, inCell, mount, press, select, type } from './mount.ts';
 
 /** The note's editor, or the one in its table cell. */
 export type Typed = Pick<HtmlEditor, 'view'>;
@@ -70,3 +71,50 @@ export function write(doc: string, options: Partial<EditorOptions> = {}): Writte
 
 /** Whatever has the caret: the cell's editor, or the note's. */
 export const atCaret = (editor: HtmlEditor): Typed => (cellWithCaret(editor)?.querySelector(".cm-editor") ? inCell(editor) : editor);
+
+const KEYS = /<(Shift-|Mod-)?(Enter|Tab|Escape|Backspace|Delete|Left|Right|Up|Down|Home|End|k|z|y)>|[\s\S]/gu;
+const NAMES: Record<string, string> = { Left: "ArrowLeft", Right: "ArrowRight", Up: "ArrowUp", Down: "ArrowDown" };
+
+/** Presses keys as a writer does: letters as they are, and others such as `<Enter>` and `<Mod-k>` by name. */
+export function keys(editor: HtmlEditor, text: string): void {
+  for (const [char, mod, name] of text.matchAll(KEYS)) {
+    const at = atCaret(editor);
+    if (name) press(at, NAMES[name] ?? name, { shiftKey: mod === "Shift-", ctrlKey: mod === "Mod-" });
+    else type(at, char);
+  }
+}
+
+/** Where a test writes: straight in a paragraph, or in a table's cell. */
+export const PLACES: [name: string, before: string, after: string][] = [
+  ["in a paragraph", "<p>", "</p>\n<p>after</p>"],
+  ["in a table's cell", "<table><tr><td>one</td><td>", "</td></tr></table>\n<p>after</p>"],
+];
+
+/** An editor over a note whose caret is at "^", or whose selection is between two of them. */
+export function writeAt(marked: string, [, before, after] = PLACES[0]!): Written {
+  const written = write(before + marked.replaceAll("^", "") + after);
+  const from = before.length + marked.indexOf("^");
+  select(written.editor, from, Math.max(from, before.length + marked.lastIndexOf("^") - 1));
+  return written;
+}
+
+/** What is written at a place, with "^" at the caret or at both ends of the selection. */
+export function written(editor: HtmlEditor, [, before, after] = PLACES[0]!): string {
+  const doc = editor.getDoc();
+  const { from, to } = editor.view.state.selection.main;
+  const marked = doc.slice(0, from) + "^" + (to > from ? doc.slice(from, to) + "^" : "") + doc.slice(to);
+  return marked.startsWith(before) && marked.endsWith(after) ? marked.slice(before.length, marked.length - after.length) : marked;
+}
+
+/** Which state of the table the editor is in. */
+export function stateOf(editor: HtmlEditor): "no draft" | "choosing a note" | "typing words" | "outside its draft" {
+  const reading = readDraft(atCaret(editor).view.state);
+  return !reading ? "no draft" : reading.part === "name" ? "choosing a note" : reading.part === "words" ? "typing words" : "outside its draft";
+}
+
+/** The rows on offer, the highlighted one starred. */
+export function offered(editor: HtmlEditor): string[] {
+  const { state } = atCaret(editor).view;
+  const on = highlighted(state);
+  return rowsOf(state).map((row, i) => (i === on ? "*" : "") + (row.kind === "note" ? row.note.title : row.kind === "web" ? `web ${row.shown}` : row.kind === "none" ? `none ${row.name}` : "unlink"));
+}

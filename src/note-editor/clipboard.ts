@@ -2,6 +2,7 @@
 
 import type { Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { pastedInto } from './draft-edits.ts';
 import { apply } from './keymap.ts';
 import { linkRange } from './links.ts';
 import { deleteRange } from './edits.ts';
@@ -30,6 +31,8 @@ function fromClipboard(event: ClipboardEvent, view: EditorView): boolean {
   const { from, to } = view.state.selection.main;
   const model = view.state.field(modelField);
   const text = event.clipboardData.getData("text/plain");
+  const line = pastedInto(view.state, text);
+  if (line !== null) return !line || apply(view, insertPlain(model, from, to, line), "input.paste");
   const address = text.trim();
   if (from !== to && /^(?:https?:\/\/|mailto:)\S+$/i.test(address) && safeHref(address)) {
     linkRange(view, from, to, address);

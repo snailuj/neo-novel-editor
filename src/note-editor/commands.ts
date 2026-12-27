@@ -7,6 +7,8 @@ import { addRule, blockNames, setBlock, type BlockName } from './blocks.ts';
 import { sound } from './filter.ts';
 import type { CommandName } from './index.ts';
 import { startLink } from './links.ts';
+import { PHONE } from './phone.ts';
+import { startOnPhone } from './phone-links.ts';
 import { addMark, enclosing, linkAtCursor, MARKS, removeMark, wordAt, type MarkName } from './marks.ts';
 import { isCell, type Elem, type Model, type Run } from './model.ts';
 import { Patch } from './patch.ts';
@@ -98,6 +100,9 @@ function selection(view: EditorView, model: Model): { from: number; to: number }
   return { from: a, to: from === to ? a : snap(model, to, 1) };
 }
 
+const link = (view: EditorView, model: Model, from: number, to: number): boolean =>
+  PHONE ? unlink(view, model, from) || startOnPhone(view, from, to) : startLink(view);
+
 export function runCommand(view: EditorView, command: CommandName): boolean {
   if (view.state.readOnly) return false;
   if (command === "undo") return undo(view);
@@ -105,7 +110,7 @@ export function runCommand(view: EditorView, command: CommandName): boolean {
   const model = view.state.field(modelField, false);
   if (!model || inSource(view.state)) return false;
   const { from, to } = selection(view, model);
-  if (command === "link") return unlink(view, model, from) || startLink(view, from, to);
+  if (command === "link") return link(view, model, from, to);
   if (command === "bold" || command === "italic" || command === "strike" || command === "code") {
     return from === to ? formatCursor(view, model, from, command) : formatRange(view, model, from, to, command);
   }

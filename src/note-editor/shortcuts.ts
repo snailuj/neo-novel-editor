@@ -5,6 +5,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { addRule, setBlock, type BlockName } from './blocks.ts';
+import { draftField } from './draft.ts';
 import { sound } from './filter.ts';
 import { isBare, type Model, type Run } from './model.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
@@ -93,7 +94,7 @@ export const shortcuts: Extension = EditorView.updateListener.of((update) => {
   if (!update.transactions.some(typedOne)) return;
   const { state, view } = update;
   const range = state.selection.main;
-  if (!range.empty || view.composing) return;
+  if (!range.empty || view.composing || state.field(draftField, false)) return;
   const model = state.field(modelField);
   const result = shortcutAt(model, range.head);
   if (!result) return;
