@@ -63,3 +63,21 @@ test('Verdict-Names-Its-Page: with no book and no target, nothing is sent', asyn
   await flow.decide('c1', mark, 'rejected');
   assert.deepEqual(sent, []);
 });
+
+// Rule The-Other-One-Rules: a waiting suggestion on a librarian's page is ruled on by whoever did not
+// make it. The librarian reviews the writer's; the librarian's own, such as Ripple's on a line the
+// writer wrote, is the writer's to accept.
+test('The-Other-One-Rules: on a librarian\'s page the librarian\'s own suggestion can be accepted by the writer', async () => {
+  let applied = 0;
+  const { sent, flow } = setup({ target: () => ({ page: ID }), applyAsWriter: async () => { applied++; return null; } });
+  const labels = (m: Mark) => flow.cardActions(m, ID).map((a) => a.label);
+  assert.deepEqual(labels(mark), ['Ask the librarian', 'Withdraw']);
+  const theirs: Mark = { ...mark, created: { ...mark.created, who: 'librarian' } };
+  assert.deepEqual(labels(theirs), ['Accept', 'Reject']);
+  assert.deepEqual(labels({ ...theirs, state: 'accepted' }), ['Open again']);
+  assert.deepEqual(labels({ ...mark, state: 'accepted' }), []);
+  mark.created.who = 'librarian';
+  try { await flow.cardActions(mark, ID)[0]!.run(); } finally { mark.created.who = 'author'; }
+  assert.equal(applied, 1);
+  assert.deepEqual(sent.map(({ channel, payload }) => [channel, payload['state']]), [['marks.state', 'accepted']]);
+});

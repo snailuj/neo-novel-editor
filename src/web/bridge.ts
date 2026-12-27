@@ -6,6 +6,7 @@ import { installBack } from './back.ts';
 import { extraCalls, type Zip } from './extras.ts';
 import { createServerFiles } from './files.ts';
 import { pageState, puttingBack, unsavedPages } from './page.ts';
+import { installSections, type NotesScreen } from './notes-sections.ts';
 import { pluginCalls } from './plugin.ts';
 import { createWebStore } from './store.ts';
 import type { Say } from './status.ts';
@@ -28,9 +29,9 @@ const win = window as unknown as {
   NeoI18n?: { t: Say };
   toast?(message: string, ms?: number): void;
   pocketBack?(): boolean;
-  NeoNotes?: { onlyPage(): boolean; showList(): void };
+  NeoNotes: NotesScreen & { onlyPage(): boolean; back(): void };
   /** The plugin's window half, for what was typed in a note (src/hoard/renderer.ts). */
-  hoard?: { paneMarks: { flush(): Promise<void> } };
+  hoard?: { paneMarks: { flush(): Promise<void> }; ripple: { draw(): Promise<void> } };
   NeoSplit?: { isOpen(): boolean; close(): void };
 };
 const t: Say = (text, vars) => (win.NeoI18n ? win.NeoI18n.t(text, vars) : text);
@@ -61,10 +62,10 @@ function deviceName(storage: Storage | null): string {
   return name;
 }
 
-/** From a note that has the screen to itself to the list of notes; false when none has. */
+/** From a note that has the screen to itself to what it was opened from; false when none has. */
 function toList(): boolean {
-  if (!win.NeoNotes?.onlyPage()) return false;
-  win.NeoNotes.showList();
+  if (!win.NeoNotes.onlyPage()) return false;
+  win.NeoNotes.back();
   return true;
 }
 
@@ -80,7 +81,7 @@ function closeOne(): boolean {
     return true;
   }
   if (win.pocketBack?.()) return true;
-  return toList();
+  return toList() || sections?.close() === true;
 }
 
 /** What was typed in the note shown, sent now. The editor keeps what does not go, and says so. */
@@ -112,11 +113,11 @@ const extras = extraCalls({
 });
 
 const remote = createRemote({ url: location.origin, device, timeoutMs: 15_000 });
+/** Tells the line at the top, and has the page look out for the server's return. */
+const unanswered = (err: unknown): never => { files.answers(); throw err; };
 const plugin = pluginCalls({
-  op: (channel, payload, key) => remote.op(channel, payload, key).catch((err) => {
-    files.answers(); // tells the line at the top, and has the page look out for the server's return
-    throw err;
-  }),
+  op: (channel, payload, key) => remote.op(channel, payload, key).catch(unanswered),
+  job: (id) => remote.job(id).catch(unanswered),
   t,
   newKey: () => `${device}-${random()}`,
   wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
@@ -169,6 +170,12 @@ function followTheme(): void {
   const paint = () => { bar.content = getComputedStyle(document.body).backgroundColor; };
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
+
+let sections: ReturnType<typeof installSections> | undefined;
+// the Notes screen's own script runs after this one
+document.addEventListener('DOMContentLoaded', () => {
+  sections = installSections({ notes: win.NeoNotes, sections: [{ id: 'ripple', read: async () => { await win.hoard?.ripple.draw(); } }] });
+});
 
 followTheme();
 installBack(window, closeOne);
