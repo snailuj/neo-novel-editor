@@ -1,6 +1,6 @@
 {
   "id": "hoard",
-  "apiVersion": 7,
+  "apiVersion": 8,
   "renderer": "renderer.js",
   "main": "main.cjs",
   "commands": [
@@ -14,7 +14,8 @@
     { "id": "stop-flagging", "title": "Stop Flagging This Page" },
     { "id": "flag-again", "title": "Flag This Page Again" },
     { "id": "run-ripple", "title": "Run Ripple" },
-    { "id": "ripple-page", "title": "Ripple This Page" }
+    { "id": "ripple-page", "title": "Ripple This Page" },
+    { "id": "turn-into-book", "title": "Turn Page into Book…" }
   ],
   "style": "style.css"
 }
