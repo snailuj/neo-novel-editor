@@ -19,7 +19,12 @@ import { CHARS, MARKERS, PASTES, random, typeChar, type Random } from './random.
 const STEPS = 300;
 const BASE_SEED = Number(process.env['HNE_SEED'] ?? 20261225);
 
-afterEach(() => { document.body.replaceChildren(); });
+// The pause lets the closed editors go. Without it the run holds all of them, 2.5 GB, and a Mac
+// on GitHub gives node 2 GB.
+afterEach(async () => {
+  document.body.replaceChildren();
+  await new Promise((resolve) => { setTimeout(resolve); });
+});
 
 const NOTES: [string, string][] = [
   ['a plain table', '<body>\n<p>Above.</p>\n<table>\n<thead>\n<tr><th>Day</th><th>High</th></tr>\n</thead>\n<tbody>\n<tr><td>Monday</td><td>05:10 at the <b>bell</b></td></tr>\n<tr><td></td><td><a href="keeper.html">Keeper</a> &amp; co<br>gone</td></tr>\n</tbody>\n</table>\n<p>Below.</p>\n</body>\n'],

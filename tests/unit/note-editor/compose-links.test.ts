@@ -2,8 +2,8 @@
 // do it. Whatever the steps, the reader sees what plain text would show after them; the link
 // each letter ends in follows one rule; and undo gives back the exact bytes.
 
-import { undo } from '@codemirror/commands';
 import { afterEach, describe, expect, it } from './kit.ts';
+import { undo } from '@codemirror/commands';
 import { composeThrough, mount, press, select, type } from './mount.ts';
 
 afterEach(() => {
