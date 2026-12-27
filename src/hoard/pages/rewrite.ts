@@ -6,8 +6,9 @@
 // (`[[<b>Old</b>]]`) cannot be replaced without unbalancing the tags, so it is counted and
 // left. Pure: the caller says which targets resolve to the renamed page.
 import { escapeHtml, isHtmlNote, noteBlocks, unitsOf, type Units } from '../../librarian/html-note.ts';
-import { maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
-import type { Reword } from '../../librarian/note-address.ts';
+import { key, maskCodeSpans, WIKILINK } from '../../librarian/links.ts';
+import { readdress, rewordLinks, type Reword } from '../../librarian/note-address.ts';
+import { plainName } from '../../note-editor/names.ts';
 
 const PARAGRAPH = /<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi;
 const CODE_CLASS = /\bclass\s*=\s*(?:"[^"]*\bwiki-code\b[^"]*"|'[^']*\bwiki-code\b[^']*')/i;
@@ -93,6 +94,37 @@ export function rewriteHtml(html: string, retarget: Retarget, reword: Reword | n
   let out = html;
   for (const s of splices.reverse()) out = out.slice(0, s.at) + s.with + out.slice(s.to);
   return { html: out, rewritten, skipped };
+}
+
+/** Links to the title `was` go to `is`. */
+export function retargeting(was: string, is: string): Retarget {
+  const wanted = key(was);
+  return (target) => (key(target) === wanted ? is : null);
+}
+
+/**
+ * The words of links under a rename from the title `was` to `is`: the title becomes the new
+ * one, its short name the new short name. A title that is its own short name is read as the
+ * short name, which is what the [ list shows.
+ */
+export function rewording(was: string, is: string): Reword {
+  const nfc = (s: string) => s.normalize('NFC');
+  return (words) => {
+    const shown = nfc(words);
+    const now = shown === nfc(plainName(was)) ? plainName(is) : shown === nfc(was) ? is : null;
+    return now === null || nfc(now) === shown ? null : now;
+  };
+}
+
+/** One file's links to a renamed page changed: a note's words and addresses for it, then the [[links]] `retarget` answers for. */
+export function relink(rel: string, html: string, r: { id: string; newId: string; retarget: Retarget | null; reword: Reword | null }): Rewritten {
+  const note = isHtmlNote(html);
+  // the move did the renamed note's links to itself, words and addresses in one write, so none here has the old address
+  const worded = note && r.reword ? rewordLinks(rel, html, r.id, r.reword) : { html, changed: 0 };
+  const byAddress = note ? readdress(rel, worded.html, r.id, r.newId) : worded;
+  const out = r.retarget && html.includes('[[') ? rewriteHtml(byAddress.html, r.retarget, r.reword) : { html: byAddress.html, rewritten: 0, skipped: 0 };
+  // a reworded link is one of those readdressed
+  return { ...out, rewritten: out.rewritten + byAddress.changed };
 }
 
 /** One link to change through the window's `replace`: the paragraph, the link's range in its text, what it reads and what it should. */
