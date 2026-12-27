@@ -342,6 +342,28 @@ test('clash records become items, newest first and capped', async (t) => {
   assert.deepEqual([items.length, items[0].path, items[199].path, items[0].keptPath], [200, 'p204.html', 'p5.html', null]);
 });
 
+// Rule: files that stay here because the server does not serve their folder are one item, whose id follows the list, so a new file makes a new row.
+test('files off the server\'s list are one not-served item, named by its list', async (t) => {
+  const a = device(t, null);
+  let list: string[] = [];
+  const sync = { ...a.sync, status: () => ({ ...a.sync.status(), notServedPaths: list }) };
+  const { view } = viewOf(t, a, { sync });
+  assert.deepEqual(view.snapshot().items, []);
+  list = ['diary/b.html', 'diary/a.html'];
+  const [item] = view.snapshot().items;
+  assert.deepEqual([item.kind, item.path, item.paths, item.keptPath, item.seen], ['not-served', '', ['diary/a.html', 'diary/b.html'], null, false]);
+  assert.equal(view.snapshot().unseen, 1);
+  list = ['diary/a.html', 'diary/b.html'];
+  assert.equal(view.snapshot().items[0].id, item.id, 'the same files, the same row');
+  assert.equal(view.snapshot().items[0].at, item.at, 'and the same time');
+  view.markSeen([item.id]);
+  assert.equal(view.snapshot().unseen, 0);
+  list = ['diary/a.html', 'diary/b.html', 'diary/c.html'];
+  const [next] = view.snapshot().items;
+  assert.notEqual(next.id, item.id);
+  assert.equal(view.snapshot().unseen, 1, 'a new file is a new row to look at');
+});
+
 // Rule: a seen mark is kept on disk, counts off unseen, can be taken back, and marking again writes nothing.
 test('seen marks survive a restart, and repeats add nothing', async (t) => {
   const a = device(t, null);

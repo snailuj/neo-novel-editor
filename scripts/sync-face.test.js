@@ -291,6 +291,18 @@ test('rows are data-driven by kind: each kind names its sentence and its action'
   for (const kind of ['stale', 'deleted-here', 'refused', 'merged', 'backup']) assert.ok(api.SYNC_ROW_KINDS[kind], kind);
 });
 
+test('files the server does not serve are one row: how many, then up to five names', () => {
+  const ctx = { now: NOW, nameOf: (p) => p.split('/').pop().replace(/\.html$/, ''), canOpen: () => true, missing: new Set() };
+  const paths = ['diary/a.html', 'diary/b.html', 'diary/c.html', 'diary/d.html', 'diary/e.html', 'diary/f.html', 'diary/g.html'];
+  const row = api.syncRowView(item({ kind: 'not-served', path: '', paths, keptPath: null }), ctx);
+  assert.equal(row.title, 'Not in the server’s folders');
+  assert.equal(row.sentence, '7 files are in folders the server does not serve, so they stay on this computer only: a, b, c, d, e and 2 more.');
+  assert.equal(row.action, null);
+  const one = api.syncRowView(item({ kind: 'not-served', path: '', paths: ['diary/Mine.html'], keptPath: null }), ctx);
+  assert.equal(one.sentence, '1 file is in a folder the server does not serve, so it stays on this computer only: Mine.');
+  assert.equal(api.syncAnnouncement([item({ kind: 'not-served', path: '', paths: ['diary/Mine.html'], keptPath: null })], ctx.nameOf), 'Sync: Not in the server’s folders needs a look.');
+});
+
 test('a kind the window does not know yet still draws a row, by its file name', () => {
   const ctx = { now: NOW, nameOf: () => 'Gull Rock', canOpen: () => true, missing: new Set() };
   const row = api.syncRowView(item({ kind: 'something-new', keptPath: null }), ctx);

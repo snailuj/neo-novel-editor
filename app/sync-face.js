@@ -195,6 +195,17 @@ const SYNC_ROW_KINDS = {
     sentence: (item) => t(SYNC_REFUSED_LINES[syncRefusedCode(item.detail)] || tk('The server turned this file down ({detail}). It stays on this computer only.'), { detail: item.detail || '' }),
     action: (item) => (item.keptPath ? 'show' : null)
   },
+  // files in folders the server does not serve: one row for all of them, whose id follows the list
+  'not-served': {
+    title: () => t('Not in the server’s folders'),
+    sentence: (item, ctx) => {
+      const paths = item.paths || [];
+      const names = paths.slice(0, SYNC_WAITING_SHOWN).map(ctx.nameOf).join(', ');
+      const more = paths.length > SYNC_WAITING_SHOWN ? ' ' + t('and {n} more', { n: paths.length - SYNC_WAITING_SHOWN }) : '';
+      return t('{n} files are in folders the server does not serve, so they stay on this computer only: {names}.', { n: paths.length, names: names + more });
+    },
+    action: () => null
+  },
   backup: {
     title: () => t('Server backup'),
     sentence: (item) => t('The server has not reached its backup since {time}. Your words are safe on the server. The fix is on the server.', { time: syncClock(item.at) }),
@@ -210,7 +221,7 @@ function syncRowView(item, ctx) {
   const title = kind && kind.title ? kind.title() : ctx.nameOf(item.path);
   const view = {
     title,
-    sentence: kind ? kind.sentence(item) : '',
+    sentence: kind ? kind.sentence(item, ctx) : '',
     when: kind && kind.when ? kind.when(item, ctx.now) : syncWhen(item.at, ctx.now),
     action: null
   };
@@ -260,7 +271,8 @@ function syncNewItems(prev, next) {
 function syncAnnouncement(items, nameOf) {
   if (items.length > 1) return t('Sync: {n} things need a look.', { n: items.length });
   const item = items[0];
-  const name = item.kind === 'backup' ? t('Server backup') : nameOf(item.path);
+  const kind = SYNC_ROW_KINDS[item.kind];
+  const name = kind && kind.title ? kind.title() : nameOf(item.path);
   const kept = item.kind === 'stale' && item.keptPath;
   return kept ? t('Sync: {name} needs a look. Your version is kept aside.', { name }) : t('Sync: {name} needs a look.', { name });
 }

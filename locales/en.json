@@ -110,6 +110,10 @@
     "one": "{n} page from the server has not come down yet. NEO tries again at each sync.",
     "other": "{n} pages from the server have not come down yet. NEO tries again at each sync."
   },
+  "{n} files are in folders the server does not serve, so they stay on this computer only: {names}.": {
+    "one": "{n} file is in a folder the server does not serve, so it stays on this computer only: {names}.",
+    "other": "{n} files are in folders the server does not serve, so they stay on this computer only: {names}."
+  },
   "In sync. {n} files sent.": {
     "one": "In sync. {n} file sent.",
     "other": "In sync. {n} files sent."

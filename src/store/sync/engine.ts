@@ -128,6 +128,8 @@ export interface SyncStatus {
   lastError: SyncError | null;
   /** Files the server has that could not be fetched or written here yet; each pull tries them again. */
   retryPaths: string[];
+  /** Files in folders the server does not serve, with words it does not have: they stay on this computer. As of the last full scan, sorted. */
+  notServedPaths: string[];
   /** The whole library being read again: files listed so far. The server does not say how many there are. */
   resync: { running: true; checked: number; total: number | null } | null;
   /** The server's backup, as last heard. `since`: when it stopped being well. */
@@ -450,6 +452,8 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let unreadable = '';
   /** The names at the top logged as outside the list, with words here that the server does not have. */
   const told = new Set<string>();
+  /** Each file found by the last full scan outside the list with words the server does not have. */
+  let notServed: string[] = [];
 
   /** Asks the server what it serves. A list that cannot be read is no reason to send everything: the sync waits, and it is logged once. */
   async function learn(r: Remote): Promise<void> {
@@ -569,7 +573,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     dirty();
   }
 
-  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not, but for those at a name already logged. */
+  /** Every file under `abs` that travels goes in `out`, as the disk spells it, and in `left` each that does not. */
   function walk(abs: string, out: string[], left: string[]): void {
     let ents: fs.Dirent[];
     try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
@@ -579,7 +583,6 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       if (!isSynced(p) || !(e.isDirectory() || e.isFile())) continue;
       // a folder travels when what is in it does
       const goes = travels(asListed(e.isDirectory() ? `${p}/_` : p));
-      if (!goes && told.has(topOf(p))) continue;
       if (e.isDirectory()) walk(child, out, left);
       else (goes ? out : left).push(p);
     }
@@ -588,12 +591,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** Whether a file outside the list holds something the server does not. */
   function onlyHere(p: string): boolean {
     const known = files[p];
-    return !known?.version || journal.latest(p) !== undefined || !holds(p, known.version);
+    if (!known?.version || journal.latest(p) !== undefined) return true;
+    // unchanged since it was the server's version: no need to read it again at every scan
+    if (known.hash === known.version && known.stamp && !known.stamp.endsWith(FRESH) && stampAt(localPath(root, p)) === known.stamp) return false;
+    return !holds(p, known.version);
   }
   /** Says once of each name at the top outside the list that there are words in it which stay on this device. */
   function sayWhatStays(left: string[]): void {
+    notServed = left.filter(onlyHere).sort();
     const count = new Map<string, number>();
-    for (const p of left) if (onlyHere(p)) count.set(topOf(p), (count.get(topOf(p)) ?? 0) + 1);
+    for (const p of notServed) if (!told.has(topOf(p))) count.set(topOf(p), (count.get(topOf(p)) ?? 0) + 1);
     for (const [top, n] of count) {
       told.add(top);
       const like = state.folders!.find((f) => foldKey(f.replace(/\/$/, '')) === foldKey(top));
@@ -1830,6 +1837,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         nextAttemptAt: timer && lastAttemptAt ? new Date(Date.parse(lastAttemptAt) + interval).toISOString() : null,
         lastError,
         retryPaths: (state.retry ?? []).filter(travels),
+        notServedPaths: notServed.filter((p) => !travels(p)),
         resync,
         history,
       };

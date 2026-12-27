@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { startServer, tempHoard } from '../server/support.ts';
 import { faulty, lister } from './sync-support.ts';
 
-async function two(t: Parameters<Parameters<typeof test>[1]>[0], folders?: unknown) {
+async function two(t: TestContext, folders?: unknown) {
   const { client } = await startServer(t, tempHoard(t));
   const server = lister(client.url, folders);
   const [a, b] = ['a', 'b'].map((n) => faulty(t, client.url, { remote: server.remote(n) }));
@@ -54,4 +54,20 @@ test('a page that cannot come down is in retryPaths', async (t) => {
   await a.sync.tick();
   assert.deepEqual(a.sync.status().retryPaths, []);
   assert.equal(a.read('lore/T.html'), 't by b');
+});
+
+// Rule: a file in a folder the server does not serve, with words the server lacks, is named in the status at every scan.
+test('a file off the server\'s list is in notServedPaths at every scan', async (t) => {
+  const { a } = await two(t, ['.neo/', 'book-*/', 'lore/']);
+  await a.write('diary/Mine.html', 'only here');
+  await a.sync.tick();
+  assert.deepEqual(a.sync.status().notServedPaths, ['diary/Mine.html']);
+  assert.deepEqual(a.sync.status().pendingPaths, []);
+  await a.write('diary/Two.html', 'also here');
+  await a.sync.tick();
+  assert.deepEqual(a.sync.status().notServedPaths, ['diary/Mine.html', 'diary/Two.html'], 'a folder already logged is still counted');
+  assert.equal(a.logs.filter((l) => l.includes('diary is not in the server')).length, 1, 'logged once');
+  fs.rmSync(path.join(a.root, 'diary/Mine.html'));
+  await a.sync.tick();
+  assert.deepEqual(a.sync.status().notServedPaths, ['diary/Two.html']);
 });

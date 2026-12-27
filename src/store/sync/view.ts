@@ -18,9 +18,11 @@ const SEEN_LINES_MAX = 1000;
 export interface SyncItem {
   /** Made from when, where and what, so it is the same after a restart. */
   id: string;
-  kind: Clash['kind'] | 'backup';
-  /** '' for the backup. */
+  kind: Clash['kind'] | 'backup' | 'not-served';
+  /** '' for the backup and for files the server does not serve. */
   path: string;
+  /** not-served: the files that stay on this computer, sorted. */
+  paths?: string[];
   at: string;
   keptPath: string | null;
   detail: string | null;
@@ -66,6 +68,8 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
   // id -> the last line about it says seen
   let marks: Map<string, boolean> | null = null;
   let lines = 0;
+  // the not-served row's id and when this view first saw that list
+  let notServed: { id: string; at: string } | null = null;
 
   function load(): Map<string, boolean> {
     if (marks) return marks;
@@ -84,7 +88,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     return marks;
   }
 
-  function items(history: SyncStatus['history']): SyncItem[] {
+  function items({ history, notServedPaths: offList }: Pick<SyncStatus, 'history' | 'notServedPaths'>): SyncItem[] {
     const seen = load();
     const found = new Map<string, Omit<SyncItem, 'seen'>>();
     for (const c of sync.clashes()) {
@@ -95,6 +99,12 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       const id = idOf('backup', history.since);
       found.set(id, { id, kind: 'backup', path: '', at: history.since, keptPath: null, detail: history.message });
     }
+    if (offList.length) {
+      const paths = [...offList].sort();
+      const id = idOf('not-served', ...paths);
+      if (notServed?.id !== id) notServed = { id, at: new Date(now()).toISOString() };
+      found.set(id, { id, kind: 'not-served', path: '', paths, at: notServed.at, keptPath: null, detail: null });
+    }
     return [...found.values()]
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .slice(0, ITEMS_MAX)
@@ -104,7 +114,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
   function snapshot(): SyncViewState {
     const s = sync.status();
     const queued = ops.queued();
-    const list = items(s.history);
+    const list = items(s);
     return {
       server: server(),
       online: s.online, trying: s.trying,
@@ -152,7 +162,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
   /** Keeps a line for each item still listed and seen: an item with no line is unseen. */
   function compact(): void {
     if (lines <= SEEN_LINES_MAX) return;
-    const kept = items(sync.status().history).filter((i) => i.seen).map((i) => i.id);
+    const kept = items(sync.status()).filter((i) => i.seen).map((i) => i.id);
     const at = new Date(now()).toISOString();
     writeFileDurable(file, kept.map((seen) => `${JSON.stringify({ seen, at })}\n`).join(''));
     marks = new Map(kept.map((id) => [id, true]));
@@ -175,7 +185,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
     },
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     async keptCopy(id) {
-      const kept = items(sync.status().history).find((i) => i.id === id)?.keptPath;
+      const kept = items(sync.status()).find((i) => i.id === id)?.keptPath;
       if (!kept) return null;
       let text: string;
       try {
