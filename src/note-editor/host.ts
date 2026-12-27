@@ -85,7 +85,7 @@ function kindOf(host: NoteHost, to: { href: string } | { name: string }): Kind |
   return note.started ? "started" : null;
 }
 
-/** Follows the last thing shown of a link to a page of the web, as an arrow no screen reader reads. */
+/** On the last thing shown of a link to a page of the web, which an arrow follows. */
 export const ARROW = "hne-link-arrow";
 
 export interface LinkLook {

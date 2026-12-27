@@ -67,9 +67,11 @@ function lastShown(within: Node): ChildNode | null {
 }
 
 function addArrow(link: Element): void {
-  const last = lastShown(link);
+  let last = lastShown(link);
   if (!last) return;
-  if (last.nodeType === 3) (last as Text).splitText((last as Text).data.trimEnd().length);
+  if (last.nodeType === 3 && /\s$/.test(last.textContent!)) (last as Text).splitText((last as Text).data.trimEnd().length);
+  // outside code and its box, as in the text
+  while (!last.nextSibling && last.parentElement !== link) last = last.parentElement!;
   const arrow = link.ownerDocument.createElement("span");
   arrow.className = ARROW;
   last.replaceWith(arrow);

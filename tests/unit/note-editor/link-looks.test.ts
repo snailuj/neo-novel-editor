@@ -115,6 +115,7 @@ describe('a link to a page of the web has one arrow, right after the last thing 
     [web('tide <b>tables </b><br>'), ['tables']],
     [web('one') + web('two'), ['one', 'two']],
     [web('tide &amp;'), ['&']],
+    [web('the <code>tide</code>'), ['tide']],
     [web('the {++tide++} tables'), ['tables']],
     [web('the {++tide++}'), ['tide']],
     [web('the {~~tide~>ebb~~}'), ['ebb']],
@@ -134,6 +135,7 @@ describe('a link to a page of the web has one arrow, right after the last thing 
       for (const [link, after] of CASES) {
         const { editor } = open(put(link));
         const arrows = arrowsIn(box(editor));
+        for (const code of box(editor).querySelectorAll('code, .hne-code')) expect(code.querySelector('.hne-link-arrow')).toBeNull();
         expect([link, arrows.length, ...arrows.map((words, i) => words.endsWith(after[i]!.at(-1)!) && words === words.trimEnd())]).toEqual([link, after.length, ...after.map(() => true)]);
         editor.destroy();
       }

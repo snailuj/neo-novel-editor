@@ -72,7 +72,7 @@ function drawArrow({ model, source, away, deco }: Build, run: Run, link: Elem): 
     const { from, to } = last;
     const sign = away.find((s) => s.from < to && to <= s.to);
     if (!sign && !/^(?:\s+|<w?br\b.*)$/is.test(source.slice(from, to))) {
-      const parted = [...run.inlines.flatMap((e) => [e.openTo, e.to]), ...away.map((s) => s.to)].filter((at) => at <= from);
+      const parted = [...run.inlines.flatMap((e) => [e.closeFrom > to ? e.openTo : e.from, e.to]), ...away.map((s) => s.to)].filter((at) => at <= from);
       deco.push(over({ class: ARROW }).range(Math.max(link.openTo, ...parted), to));
       return;
     }
