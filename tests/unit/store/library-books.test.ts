@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { harness } from './support.ts';
+import { badDrafts, harness } from './support.ts';
 
 // Rules for the library index and the books in it. A library is a folder of plain files
 // the writer can inspect, sync and back up, so: nothing is ever replaced by something
@@ -429,34 +429,44 @@ test('a stage left by a crash is cleared the next time a book is made', async ()
   assert.ok(fs.existsSync(h.at(book.id, 'book.json')));
 });
 
+test('a made book keeps the hub and the tab names it is given, and has the usual ones otherwise', async () => {
+  const h = harness();
+  const made = draft();
+  const book = await h.store.makeBook({ ...made, meta: { ...made.meta, hub: 'projects/salt.html', tabNames: { notes: 'Jottings', outline: 'Plan' } } });
+  const saved = JSON.parse(h.read(book.id, 'book.json'));
+  assert.deepEqual([saved.hub, saved.tabNames], ['projects/salt.html', { notes: 'Jottings', outline: 'Plan' }]);
+  assert.equal('hub' in await h.store.makeBook(made), false);
+});
+
+test('on Windows a folder refused for a moment is renamed all the same, and elsewhere the refusal stands', async () => {
+  for (const platform of ['win32', 'linux']) {
+    const h = harness({ platform });
+    const { renameSync } = fs;
+    let refusals = 0;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(from).includes('.making') && !String(from).endsWith('.tmp') && refusals < 2) {
+        refusals++;
+        throw Object.assign(new Error('EPERM: a scanner has it'), { code: 'EPERM' });
+      }
+      renameSync(from, to);
+    }) as typeof fs.renameSync;
+    try {
+      if (platform === 'linux') await assert.rejects(h.store.makeBook(draft()), { code: 'EPERM' });
+      else assert.equal(JSON.parse(h.read((await h.store.makeBook(draft())).id, 'book.json')).title, 'The Salt Ledger');
+    } finally {
+      fs.renameSync = renameSync;
+    }
+    assert.equal(refusals, platform === 'linux' ? 1 : 2);
+  }
+});
+
 test('a draft that is not a whole book is refused, and nothing is written', async () => {
   const h = harness();
   await h.store.readLibrary();
   h.write(['.making', 'book-left-behind', 'ch.html'], 'half');
   const before = everything(h.dir);
-  const base = draft();
-  const meta = (change: object) => ({ ...base, meta: { ...base.meta, ...change } });
-  const cases: [string, unknown, string][] = [
-    ['nothing', null, 'unreadable'],
-    ['no meta', { ...base, meta: undefined }, 'unreadable'],
-    ['no chapters', { ...base, chapters: undefined }, 'unreadable'],
-    ['chapters as a list', { ...base, chapters: ['<p>a</p>', '<p>b</p>'] }, 'unreadable'],
-    ['no order', meta({ chapterOrder: undefined }), 'unreadable'],
-    ['an empty book', { ...meta({ chapterOrder: [] }), chapters: {}, stickies: [] }, 'unreadable'],
-    ['an id with no chapter', meta({ chapterOrder: ['ch-b', 'ch-a', 'ch-c'] }), 'unreadable'],
-    ['a chapter with no id', meta({ chapterOrder: ['ch-b'] }), 'unreadable'],
-    ['an id twice', meta({ chapterOrder: ['ch-b', 'ch-b'] }), 'unreadable'],
-    ['two ids a disk would take for one', { ...meta({ chapterOrder: ['ch-b', 'CH-B'] }), chapters: { 'ch-b': 'one', 'CH-B': 'two' }, stickies: [] }, 'unreadable'],
-    ['a chapter that is no string', { ...base, chapters: { ...base.chapters, 'ch-a': 3 } }, 'unreadable'],
-    ['an id that leaves the folder', { ...meta({ chapterOrder: ['ch-b', '../x'] }), chapters: { 'ch-b': '', '../x': '' }, stickies: [] }, 'bad_name'],
-    ['no stickies', { ...base, stickies: undefined }, 'unreadable'],
-    ['a sticky of no chapter', { ...base, stickies: [{ id: 's-1', chapterId: 'ch-z', text: '', resolved: false }] }, 'unreadable'],
-    ['a sticky that is nothing', { ...base, stickies: [null] }, 'unreadable'],
-    ['a blank title', meta({ title: '   ' }), 'unreadable'],
-    ['a title that is no string', meta({ title: 7 }), 'unreadable'],
-  ];
-  for (const [name, bad, code] of cases) {
-    await assert.rejects(h.store.makeBook(bad as ReturnType<typeof draft>), { code }, name);
+  for (const [name, bad] of badDrafts(draft())) {
+    await assert.rejects(h.store.makeBook(bad as ReturnType<typeof draft>), { code: 'unreadable' }, name);
     assert.deepEqual(everything(h.dir), before, name);
   }
 });

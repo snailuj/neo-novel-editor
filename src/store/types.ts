@@ -104,6 +104,9 @@ export interface BookDraft {
     wordCount: number;
     /** The page it was made from, as pages.* names it. */
     madeFrom: string;
+    /** The page of the project it belongs to, named the same way. */
+    hub?: string;
+    tabNames?: { notes: string; outline: string };
   };
   chapters: Record<string, string>;
   stickies: Sticky[];

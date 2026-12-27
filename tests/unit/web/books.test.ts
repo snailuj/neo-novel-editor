@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebStore } from '../../../src/web/store.ts';
+import { badDrafts } from '../store/support.ts';
 import { load, testServer, type TestServer } from './store-support.ts';
 
 const BOOK = 'book-tide';
@@ -60,6 +61,47 @@ test('a copy that failed is off the shelf before any of its chapters go, and is 
   net.up();
   const copy = (await neo.listBooks()).find((b) => b.title === 'Copy')!;
   assert.equal(await neo.readChapter(copy.id, 'c2'), '<p>c2</p>');
+});
+
+const draft = () => ({
+  meta: { title: 'The Salt Ledger', wordGoal: 90000, chapterOrder: ['ch-b', 'ch-a'], chapterTitles: { 'ch-a': 'Low Water' }, chapterKinds: { 'ch-b': 'part' }, wordCount: 4, madeFrom: 'writing/salt.html', hub: 'projects/salt.html' },
+  chapters: { 'ch-a': '<p>Nobody came at all.</p>', 'ch-b': '<p>Act the First</p>' },
+  stickies: [{ id: 's-1', chapterId: 'ch-a', text: 'the loft', resolved: false }],
+});
+
+test('a book made whole is sent chapters first and its list last, and has the files of a new one', async (t) => {
+  const { neo, net, server } = await open(t, { empty: true });
+  const made = await neo.makeBook(draft());
+  assert.match(made.id, /^book-the-salt-ledger-/);
+  const puts = net.seen.filter((line) => line.startsWith('PUT')).map((line) => line.split(`${made.id}/`)[1]);
+  assert.deepEqual(puts, ['chapters/ch-b.html', 'chapters/ch-a.html', 'notes.html', 'outline.html', 'darlings.json', 'stickies.json', 'book.json']);
+  assert.equal(await server.text(`${made.id}/chapters/ch-a.html`), '<p>Nobody came at all.</p>');
+  assert.deepEqual(await server.json(`${made.id}/stickies.json`), draft().stickies);
+  assert.deepEqual(await server.json(`${made.id}/darlings.json`), []);
+  const { created, modified, ...meta } = await server.json(`${made.id}/book.json`);
+  assert.ok(Date.parse(created) && created === modified);
+  assert.deepEqual(meta, { id: made.id, subtitle: '', series: '', author: 'Anonymous', tabNames: { notes: 'Notes', outline: 'Outline' }, ...draft().meta });
+  assert.deepEqual((await neo.listBooks()).map((b) => b.id), [made.id]);
+});
+
+test('a book whose making fails at any file is on no shelf and leaves nothing behind', async (t) => {
+  const { neo, net, server } = await open(t);
+  const before = await server.paths();
+  for (let failing = 1; failing <= 7; failing++) {
+    let puts = 0;
+    // nor does it go when it is asked for once more
+    net.before((method) => method === 'PUT' && ++puts === failing, async () => { throw new TypeError('gone'); });
+    net.before((method) => method === 'PUT' && puts === failing, async () => { throw new TypeError('gone'); });
+    await assert.rejects(neo.makeBook(draft()), { name: 'SyncOffline' }, `file ${failing}`);
+    assert.equal(puts, failing);
+    assert.deepEqual(await server.paths(), before, `file ${failing}`);
+  }
+});
+
+test('a draft that is not a whole book is refused, and nothing is sent', async (t) => {
+  const { neo, net } = await open(t, { empty: true });
+  for (const [name, bad] of badDrafts(draft())) await assert.rejects(neo.makeBook(bad as ReturnType<typeof draft>), { code: 'unreadable' }, name);
+  assert.deepEqual(net.seen.filter((line) => line.startsWith('PUT')), []);
 });
 
 test('a delete whose last answer is lost is a delete, and no notice says otherwise', async (t) => {
