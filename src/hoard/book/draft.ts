@@ -11,6 +11,8 @@ export interface DraftOptions {
   madeFrom: string;
   /** The book's title; the page's where absent. */
   title?: string;
+  /** The page of the project the book belongs to, named the same way. */
+  hub?: string;
   newId?: (prefix: string) => string;
 }
 
@@ -153,6 +155,7 @@ export function draftBook(page: Page, level: number | null, picked: Iterable<str
     meta: {
       title: options.title ?? page.title, ...(page.wordGoal && { wordGoal: page.wordGoal }),
       chapterOrder: [], chapterTitles: {}, chapterKinds: {}, wordCount: 0, madeFrom: options.madeFrom,
+      ...(options.hub !== undefined && { hub: options.hub }),
     },
     chapters: {},
     stickies: [],

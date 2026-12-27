@@ -181,6 +181,7 @@ test('parts and untitled chapters are marked as such, and the book takes its tit
   });
   assert.equal(out.chapters['ch-2'], '<p>Book one</p>');
   assert.equal(draftBook(page, 3, every(page, 3), { madeFrom: 'writing/tin.html', title: 'Another', newId: counter() }).meta.title, 'Another');
+  assert.equal(draftBook(page, 3, every(page, 3), { madeFrom: 'writing/tin.html', hub: 'projects/tin.html' }).meta.hub, 'projects/tin.html');
   assert.equal('wordGoal' in draft(read('<p>a</p>'), null).meta, false);
 });
 
