@@ -21,6 +21,7 @@ import { commits, git, LIBRARIAN } from './history-support.ts';
 import { captureLog, tempHoard } from './hoard.ts';
 import { tempDir } from './history/git-support.ts';
 import { clientFor } from './support.ts';
+import { within } from './wait.ts';
 
 const OURS = 'wiki/Harbour.html';
 const THEIRS = 'wiki/Ferry.html';
@@ -191,9 +192,6 @@ test('Ops-Retry-Applies-Once: a key sent with another op is 422, and a key that 
 // finish, in any order, and the tree still takes writes afterwards.
 test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together all finish', async (t) => {
   const { op, library } = await started(t);
-  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
-    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
-  ]);
   await op('pages.create', { tree: 'wiki', path: 'Lighthouse.html', html: '<p>A light.</p>' });
   let text = '<p>A light.</p>';
   const saves = [];
@@ -204,9 +202,9 @@ test('Ops-Never-Deadlock: a librarian page edit and page saves arriving together
   }
   const edit = op('pages.edit', { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' });
   const rename = op('pages.rename', { id: THEIRS, newPath: 'Old Ferry.html', openBookId: null });
-  const answers = await deadline(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
+  const answers = await within(Promise.all([edit, rename, ...saves]), 'the ops') as { status: number }[];
   assert.deepEqual(answers.map((a) => a.status), [200, 200, 200, 200, 200, 200]);
-  await deadline(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
+  await within(library.tree.put('wiki/After.html', Buffer.from('<p>after</p>'), { ifNoneMatch: '*' }), 'a write after the ops');
 });
 
 test('Ops-Retry-Applies-Once: a read sent with a key is answered fresh each time and its answer is not kept', async (t) => {
@@ -304,12 +302,9 @@ test('Ops-Survive-A-Stuck-Rebase: a rename refused part way is finished by its r
 
 test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothing, and the next edit is one librarian commit', async (t) => {
   const { op, library, h, lib } = await started(t);
-  const deadline = (p: Promise<unknown>, what: string) => Promise.race([
-    p, new Promise((_resolve, reject) => setTimeout(() => reject(new Error(`${what} never finished`)), 8000).unref()),
-  ]);
   const state = stuckAfter(library, 0);
   const edit = { page: OURS, before: BEFORE, after: AFTER, as: 'librarian' };
-  const refused = await deadline(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
+  const refused = await within(op('pages.edit', edit, 'edit-stuck'), 'the refused edit') as { status: number; json: { code: string } };
   assert.deepEqual([refused.status, refused.json.code], [503, 'rebase_in_progress']);
   assert.ok(state.stuck, 'the baseline: the rebase stuck inside the edit');
   assert.equal(readFileSync(path.join(lib, OURS), 'utf8'), BEFORE, 'the page is as it was');
@@ -317,11 +312,11 @@ test('Ops-Survive-A-Stuck-Rebase: a librarian edit refused part way holds nothin
   state.seen = Number.NEGATIVE_INFINITY;
   // Nothing is left holding the tree or the page: a device save and a commit of it go through.
   const typed = '<p data-block="b1">The quay is old and wet.</p>';
-  await deadline(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
-  assert.equal((await deadline(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
+  await within(library.tree.put(OURS, Buffer.from(typed), { ifMatch: library.tree.version(OURS)!, device: 'laptop' }), 'a save after the refusal');
+  assert.equal((await within(op('git.checkpoint', { reason: 'book-close' }), 'a checkpoint') as { status: number }).status, 200);
   assert.deepEqual(commits(h.repo)[0].files, [`library/${OURS}`], 'the edited page is no longer kept out of commits');
   const retry = { ...edit, before: typed, after: AFTER };
-  const ran = await deadline(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
+  const ran = await within(op('pages.edit', retry, 'edit-stuck-2'), 'the retried edit') as { status: number; json: { result: unknown; replayed?: boolean } };
   assert.deepEqual([ran.status, ran.json.result, ran.json.replayed], [200, { ok: true }, undefined]);
   const [librarian] = commits(h.repo);
   assert.deepEqual(librarian.files, [`library/${OURS}`]);
