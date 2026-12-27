@@ -1,6 +1,6 @@
 // Runs one program without a shell, with a time limit and a way to stop it. The child has
 // always exited by the time the promise settles.
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import type { Command } from './config.ts';
 
@@ -57,7 +57,13 @@ export const runProgram: RunProgram = (command, args, { timeoutMs, signal, disca
     reject(new ProgramError('stopped', name, 'was not started'));
     return;
   }
-  const child = spawn(command.program, [...command.lead, ...args], { stdio: ['ignore', discardStdout ? 'ignore' : 'pipe', 'pipe'], windowsHide: true });
+  let child: ChildProcess;
+  try {
+    child = spawn(command.program, [...command.lead, ...args], { stdio: ['ignore', discardStdout ? 'ignore' : 'pipe', 'pipe'], windowsHide: true });
+  } catch (e) {
+    reject(errorFor(name, { startError: e as Error, killed: null, code: null, signal: null, stderr: '' })!);
+    return;
+  }
   const said = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr'] as const) {
     child[stream]?.setEncoding('utf8').on('data', (text: string) => { said[stream] = (said[stream] + text).slice(-KEPT); });

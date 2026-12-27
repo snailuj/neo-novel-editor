@@ -83,3 +83,8 @@ test('a child stopped by Ctrl+C is a stop, not a failure', async () => {
   const script = process.platform === 'win32' ? 'process.exit(0xC000013A)' : 'process.kill(process.pid, "SIGINT"); setInterval(() => {}, 1000)';
   await fails(runProgram(node, [script], long), 'stopped');
 });
+
+// Node throws at once, rather than reporting later, for a .cmd file on Windows or a zero byte in an argument.
+test('a start that node refuses outright is also a fault of the setup', async () => {
+  await fails(runProgram(node, ['0', 'a zero \0 byte'], long), 'missing');
+});

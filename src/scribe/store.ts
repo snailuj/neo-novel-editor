@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { makeSyncDir, renameRetrying, writeFileDurable, type SyncDir } from '../../server/durable.ts';
+import { makeSyncDir, renameRetrying, whileLocked, writeFileDurable, type SyncDir } from '../../server/durable.ts';
 import type { Log } from '../../server/log.ts';
 import type { Span } from './audio.ts';
 import { exists, type Output } from './result.ts';
@@ -53,7 +53,8 @@ export async function hashFile(file: string): Promise<string> {
 export async function discard(file: string): Promise<void> {
   const resolved = path.resolve(file);
   if (path.basename(path.dirname(resolved)) !== 'work') throw new Error(`refusing to delete ${resolved}, which is not in a work folder`);
-  await rm(resolved, { force: true });
+  // a scanner on Windows can hold a file that was just written
+  await whileLocked(() => rm(resolved, { force: true }));
 }
 
 async function copyOut(from: string, to: string): Promise<void> {
