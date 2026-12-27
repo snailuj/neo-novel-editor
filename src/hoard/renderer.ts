@@ -10,14 +10,13 @@
 // The writer's comments are drawn on the page and listed in a Comments section beside
 // the manuscript (marks/window.ts), which needs API 3's side sections, where a suggestion's
 // card has Accept and Reject (review/chapters.ts). The wiki
-// (wiki/window.ts) imports pages and follows links into its pane, which shows stored
-// pages. The pane edits the stored page shown in place (wiki/pane-edit.ts),
-// with API 5's wider pane while the writer types there, and carries the page's marks
-// (marks/pane-marks.ts). Search (search/window.ts) looks through every book and the wiki
+// (wiki/window.ts) imports pages and follows links into API 7's page column, which shows
+// stored pages, listed on a Pages tab of the left pane. The column edits the stored page
+// shown in place (wiki/pane-edit.ts) and carries the page's marks (marks/pane-marks.ts). Search (search/window.ts) looks through every book and the wiki
 // from a Search section beside the book. The librarian reads each chapter the writer
 // leaves and comments on the wiki pages its new words name (companion/window.ts). Ripple
 // (ripple/window.ts) lists what waits for its judge, the judge's proposals to rule on and
-// the notes that have suggestions typed in them, whose cards are in the pane
+// the notes that have suggestions typed in them, whose cards are in the column
 // (marks/typed-cards.ts).
 import { startCompanion } from './companion/window.ts';
 import { startPaneMarks } from './marks/pane-marks.ts';
@@ -30,7 +29,7 @@ import { startWiki } from './wiki/window.ts';
 
 NeoPlugins.register({
   id: 'hoard',
-  apiVersion: 6,
+  apiVersion: 7,
   async activate(neo) {
     const ping = (payload: unknown) => neo.invoke('ping', payload);
     const sent = { n: 1 };

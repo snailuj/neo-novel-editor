@@ -729,7 +729,12 @@ test('wide widens the right-hand pane while on, and the page pinned beside it mo
     return el.getBoundingClientRect()[${str(side)}];
   })()`);
   const width = () => settled('side-pane', 'width');
-  const left = () => settled('paper-scroll', 'left');
+  // the page's right edge: in a narrow window it shrinks to its room, so its left hardly moves
+  const right = () => settled('paper-scroll', 'right');
+  const clear = async (what) => {
+    const [page, pane] = [await right(), await settled('side-pane', 'left')];
+    assert.ok(page <= pane, `the page is clear of the ${what} pane: ${page} against ${pane}`);
+  };
   const pinned = () => js(`document.getElementById('editor-view').classList.contains('side-pinned')`);
   const narrow = await width();
   assert.equal(await pinned(), false, 'the pane is pinned before the test pins it');
@@ -739,9 +744,11 @@ test('wide widens the right-hand pane while on, and the page pinned beside it mo
     assert.ok(await width() > narrow + 100, `${await width()} against ${narrow}`);
     await js(`document.getElementById('side-pin').click()`);
     assert.equal(await pinned(), true, 'the pin button pins the pane');
-    const pinnedWide = await left();
+    const pinnedWide = await right();
+    await clear('wide');
     await js(`window.__probe.side.wide(false)`);
-    assert.ok(pinnedWide < await left() - 50, `the page moves over further for the pinned wide pane: ${pinnedWide} against ${await left()}`);
+    assert.ok(pinnedWide < await right() - 50, `the page moves over further for the pinned wide pane: ${pinnedWide} against ${await right()}`);
+    await clear('narrow');
     await js(`document.getElementById('side-pin').click()`);
     assert.equal(await width(), narrow);
     assert.equal(await js(`(() => { try { window.__probe.pane.wide(true); return 'widened'; } catch (err) { return err.name; } })()`), 'TypeError');

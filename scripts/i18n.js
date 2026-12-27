@@ -10,7 +10,8 @@
 //
 // Strings are found in t('…'), tk('…') and NeoI18n.t('…') calls in the
 // JavaScript, and in the data-i18n* attributes of index.html. NEO Pocket's
-// own page and bridge count too: they show the same locales/ files.
+// own page and bridge count too: they show the same locales/ files, and so do
+// the hoard plugin's page column and Pages tab.
 
 'use strict';
 const fs = require('fs');
@@ -21,7 +22,9 @@ const ROOT = path.join(__dirname, '..');
 const STORE_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'store')).filter((f) => f.endsWith('.ts')).map((f) => 'src/store/' + f);
 // src/web/ holds what the phone browser's page adds to Pocket's: its status line, notices and start-up screen
 const WEB_FILES = fs.readdirSync(path.join(__dirname, '..', 'src', 'web')).filter((f) => f.endsWith('.ts')).map((f) => 'src/web/' + f);
-const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...STORE_FILES, ...WEB_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
+// the hoard plugin's page column and Pages tab, through NeoI18n (src/hoard/say.ts)
+const COLUMN_FILES = ['split-column.js', 'src/hoard/wiki/pane.ts', 'src/hoard/wiki/pane-tree.ts'];
+const JS_FILES = [...require('./app-files').APP_FILES, 'main.js', 'covers.js', ...COLUMN_FILES, ...STORE_FILES, ...WEB_FILES, 'pocket/www/pocket-bridge.js', 'pocket/www/index.html'];
 const HTML_FILES = ['index.html', 'pocket/www/index.html'];
 const LOCALES = path.join(ROOT, 'locales');
 

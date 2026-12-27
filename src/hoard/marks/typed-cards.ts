@@ -1,4 +1,4 @@
-// A card in the wiki pane for each suggestion typed in the note shown (typed-lines.ts draws
+// A card in the page column for each suggestion typed in the note shown (typed-lines.ts draws
 // them on its lines): what it changes, who made it and when, and Accept and Decline, or
 // Dismiss for a highlight or a comment. Settling one changes the note's file through the
 // pane's own save (pane-marks.ts, changeTyped), as the writer's change.
@@ -7,8 +7,9 @@
 // - One-At-A-Time: nothing more is settled until the last one is saved, and a key held down
 //   or the second click of a double click settles nothing;
 // - The-Next-One-Is-Ready: the next card takes the settled one's place, with the focus on
-//   the same choice, or on the card itself when it does not offer that choice; the focus is
-//   moved only while the writer is still here;
+//   the same choice, or on the card itself when it does not offer that choice or the last was
+//   made with the pointer, so that Space never settles one the writer did not choose; the
+//   focus is moved only while the writer is still here;
 // - Every-Choice-Can-Be-Undone: the last one leaves a line in its place with Undo, kept for
 //   each note until NEO closes;
 // - Nothing-Is-Written-Over: in a file changed since it was shown, a suggestion is settled
@@ -103,6 +104,7 @@ interface Settling { at: number; label: string; before: string; after: string }
 export type TypedChange = { from: string; to: string } | ({ moved: boolean } & ({ refused: Unsettled } | { why: string }));
 
 interface Pane {
+  column: HTMLElement;
   root: HTMLDivElement;
   body: HTMLDivElement;
   open(id: string): Promise<void>;
@@ -172,14 +174,14 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', `${card.title}, ${i + 1} of ${marks.length}`);
     const actions = el('div', 's-actions');
-    const act = (text: string, run: () => void) => {
+    const act = (text: string, run: (byPointer: boolean) => void) => {
       const b = button('', text);
       b.dataset['action'] = text;
       b.setAttribute('aria-label', `${text}: ${inWords(card)}`);
-      b.addEventListener('click', (e) => { if (e.detail < 2) run(); });
+      b.addEventListener('click', (e) => { if (e.detail < 2) run(e.detail > 0); });
       actions.append(b);
     };
-    for (const choice of card.actions) act(choice.label, () => { settle(i, choice); });
+    for (const choice of card.actions) act(choice.label, (byPointer) => { settle(i, choice, byPointer); });
     act('Show', () => show(i));
     root.append(el('div', 's-ch hoard-quote', card.title), el('span', 'hoard-who', card.by), change(card), actions);
     return root;
@@ -235,17 +237,17 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
   }
 
   // ---- place and focus ------------------------------------------------------------------
-  // The writer is still at the cards while the focus is, or while a redraw has dropped it.
-  // A note read again puts the focus on its title.
+  // The writer is still at the cards while the focus is, or while a redraw has dropped it, or
+  // when a click there has left it on the column. A note read again puts it on its title.
   const here = () => {
     const at = document.activeElement;
-    return !at || at === document.body || element.contains(at) || at === pane.root.querySelector('.hoard-wiki-title');
+    return !at || at === document.body || at === pane.column || element.contains(at) || at === pane.root.querySelector('.hoard-wiki-title');
   };
 
   /** Draws again with the list where it was on the screen, whatever changed height above it. */
   const drawInPlace = (top: number) => {
     draw();
-    const scroller = pane.root.closest('aside');
+    const scroller = pane.root.closest('.hoard-col-scroll');
     if (scroller && !element.hidden) scroller.scrollTop += list.getBoundingClientRect().top - top;
   };
 
@@ -301,7 +303,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
     return why === null;
   }
 
-  async function settle(at: number, choice: TypedCard['actions'][number]) {
+  async function settle(at: number, choice: TypedCard['actions'][number], byPointer: boolean) {
     const page = o.page();
     const mark = marks[at];
     if (busy || !page || !mark) return;
@@ -323,7 +325,7 @@ export function startTypedCards(neo: Pick<NeoApiV5, 'invoke'>, pane: Pane, o: Ty
       o.changed();
     }
     const why = 'why' in written ? written.why : null;
-    const done = conclude(id, place, top, why, choice.label, () => `${choice.done}. ${marks.length ? `${suggestions(marks.length)} left.` : 'None left in this note.'}`);
+    const done = conclude(id, place, top, why, byPointer ? '' : choice.label, () => `${choice.done}. ${marks.length ? `${suggestions(marks.length)} left.` : 'None left in this note.'}`);
     if (done && !marks.length) await findNext(id);
   }
 
