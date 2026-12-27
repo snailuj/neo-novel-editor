@@ -40,3 +40,18 @@ test('a full disk is a local error until a cycle goes through again', async (t) 
   assert.equal(a.sync.status().lastError, null);
   assert.equal(a.read('lore/T.html'), 't by b');
 });
+
+// Rule: a page the server has that could not be taken in here is named in the status until it is.
+test('a page that cannot come down is in retryPaths', async (t) => {
+  const { a, b } = await two(t);
+  await b.write('lore/T.html', 't by b');
+  await b.sync.tick();
+  a.faults.push({ kind: 'drop', call: 'get', path: 'lore/T.html', times: 2 });
+  assert.equal(await tick(a.sync), 'ok');
+  assert.deepEqual(a.sync.status().retryPaths, ['lore/T.html']);
+  assert.equal(a.sync.status().lastError, null, 'the server answered: not offline');
+  await a.sync.tick();
+  await a.sync.tick();
+  assert.deepEqual(a.sync.status().retryPaths, []);
+  assert.equal(a.read('lore/T.html'), 't by b');
+});

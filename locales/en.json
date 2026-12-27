@@ -106,6 +106,10 @@
     "one": "For {n} hour",
     "other": "For {n} hours"
   },
+  "{n} pages from the server have not come down yet. NEO tries again at each sync.": {
+    "one": "{n} page from the server has not come down yet. NEO tries again at each sync.",
+    "other": "{n} pages from the server have not come down yet. NEO tries again at each sync."
+  },
   "In sync. {n} files sent.": {
     "one": "In sync. {n} file sent.",
     "other": "In sync. {n} files sent."

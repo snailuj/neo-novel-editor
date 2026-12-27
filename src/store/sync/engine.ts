@@ -126,6 +126,8 @@ export interface SyncStatus {
   /** The next tick, counted from the last try; null unless started. */
   nextAttemptAt: string | null;
   lastError: SyncError | null;
+  /** Files the server has that could not be fetched or written here yet; each pull tries them again. */
+  retryPaths: string[];
   /** The whole library being read again: files listed so far. The server does not say how many there are. */
   resync: { running: true; checked: number; total: number | null } | null;
   /** The server's backup, as last heard. `since`: when it stopped being well. */
@@ -1827,6 +1829,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
         lastAttemptAt,
         nextAttemptAt: timer && lastAttemptAt ? new Date(Date.parse(lastAttemptAt) + interval).toISOString() : null,
         lastError,
+        retryPaths: (state.retry ?? []).filter(travels),
         resync,
         history,
       };

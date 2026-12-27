@@ -39,6 +39,8 @@ function syncFaceOf(s, now) {
   if (s.online === false) return 'offline';
   if (s.resync && s.resync.running) return 'catchup';
   if (s.online !== true) return 'checking';
+  // a page the server has that could not come down here: not in sync, and it outranks Edits waiting as a resync does
+  if ((s.retryPaths || []).length) return 'catchup';
   if (syncWaitedMs(s, now) >= SYNC_WAIT_MS) return 'waiting';
   return 'insync';
 }
@@ -125,7 +127,9 @@ const SYNC_HEADERS = {
     const full = /\bENOSPC\b/.test(message);
     return { detail: t(full ? SYNC_FULL_LINE : SYNC_LOCAL_LINE, { message }), times: syncOfflineTimes(s), action: 'try' };
   },
-  catchup: (s) => ({ detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) })
+  catchup: (s) => (s.resync && s.resync.running
+    ? { detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) }
+    : { detail: t('{n} pages from the server have not come down yet. NEO tries again at each sync.', { n: (s.retryPaths || []).length }) })
 };
 
 // The header for a face: { title, detail, times, action, progress }.

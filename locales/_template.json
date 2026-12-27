@@ -46,6 +46,7 @@
   "{n} librarian changes waiting on this computer.": "",
   "{n} need a look.": "",
   "{n} pages": "",
+  "{n} pages from the server have not come down yet. NEO tries again at each sync.": "",
   "{n} replaced across the whole book — {key} to undo": "",
   "{n} scripts imported onto “{shelf}”": "",
   "{n} selected": "",

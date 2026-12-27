@@ -27,7 +27,7 @@ export interface SyncItem {
   seen: boolean;
 }
 
-export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'history'> {
+export interface SyncViewState extends Pick<SyncStatus, 'online' | 'trying' | 'pendingPaths' | 'oldestPendingAt' | 'resync' | 'lastSync' | 'lastAttemptAt' | 'nextAttemptAt' | 'lastError' | 'retryPaths' | 'history'> {
   server: string | null;
   pendingCount: number;
   opsQueued: number;
@@ -112,7 +112,7 @@ export function createSyncView({ sync, ops, root, server, log, now = Date.now, t
       pendingCount: s.pendingPaths.length + queued.count,
       oldestPendingAt: earlier(s.oldestPendingAt, queued.oldestAt),
       opsQueued: queued.count,
-      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, history: s.history,
+      resync: s.resync, lastSync: s.lastSync, lastAttemptAt: s.lastAttemptAt, nextAttemptAt: s.nextAttemptAt, lastError: s.lastError, retryPaths: s.retryPaths, history: s.history,
       items: list,
       unseen: list.filter((i) => !i.seen).length,
     };

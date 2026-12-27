@@ -50,6 +50,20 @@ test('face precedence: no server, then offline, then catching up, then checking,
   assert.equal(api.syncFaceOf(snap(), NOW), 'insync');
 });
 
+test('pages from the server not taken in yet read as Catching up, never In sync', () => {
+  const s = snap({ retryPaths: ['lore/T.html'] });
+  assert.equal(api.syncFaceOf(s, NOW), 'catchup');
+  assert.equal(api.syncFaceOf({ ...s, online: null }, NOW), 'checking', 'Checking until the server answers');
+  assert.equal(api.syncFaceOf({ ...s, online: false }, NOW), 'offline');
+  assert.equal(api.syncFaceOf({ ...s, pendingPaths: ['a.html'], oldestPendingAt: iso(NOW - 20 * SEC) }, NOW), 'catchup', 'it outranks Edits waiting, as a resync does');
+  assert.equal(api.syncFaceDueIn({ ...s, oldestPendingAt: iso(NOW) }, NOW), null);
+  const head = api.syncHeader('catchup', snap({ retryPaths: ['lore/T.html', 'lore/U.html'] }));
+  assert.equal(head.detail, '2 pages from the server have not come down yet. NEO tries again at each sync.');
+  assert.equal(head.progress, null);
+  assert.equal(api.syncHeader('catchup', snap({ retryPaths: ['lore/T.html'] })).detail, '1 page from the server has not come down yet. NEO tries again at each sync.');
+  assert.match(api.syncHeader('catchup', snap({ retryPaths: ['lore/T.html'], resync: { running: true, checked: 1, total: null } })).detail, /^The server’s index changed/, 'a resync says its own line');
+});
+
 test('Edits waiting turns at exactly 10 seconds, by the injected clock', () => {
   const s = snap({ pendingPaths: ['b/chapters/c.html'], oldestPendingAt: iso(NOW) });
   assert.equal(api.syncFaceOf(s, NOW + api.SYNC_WAIT_MS - 1), 'insync');
