@@ -2006,7 +2006,7 @@ test('queued() counts the waiting ops, and listeners hear each one join and leav
   assert.deepEqual(ops.queued(), { count: 0, oldestAt: null });
   await call('notes.add', { page: 'p', text: 'first' });
   const first = ops.queued().oldestAt!;
-  await new Promise((r) => setTimeout(r, 5));
+  await new Promise((resolve) => setTimeout(resolve, 5));
   await call('notes.add', { page: 'q', text: 'second' });
   assert.deepEqual(ops.queued(), { count: 2, oldestAt: first });
   assert.equal(new Date(first).toISOString(), first);

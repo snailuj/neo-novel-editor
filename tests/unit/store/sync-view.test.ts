@@ -17,7 +17,7 @@ test('an offline write shows as a pending path with its time', async (t) => {
   const a = device(t, null);
   assert.deepEqual([a.sync.status().pendingPaths, a.sync.status().oldestPendingAt], [[], null]);
   await a.write('b.html', 'one');
-  await new Promise((r) => setTimeout(r, 5));
+  await new Promise((resolve) => setTimeout(resolve, 5));
   await a.write('a.html', 'two');
   const s = a.sync.status();
   assert.deepEqual(s.pendingPaths, ['b.html', 'a.html']);
@@ -285,7 +285,7 @@ test('clash records become items, newest first and capped', async (t) => {
   const { view } = viewOf(t, a);
   await a.write('c.html', 'one');
   a.sync.keepAside('c.html', 'first', 'kept words');
-  await new Promise((r) => setTimeout(r, 5));
+  await new Promise((resolve) => setTimeout(resolve, 5));
   a.sync.keepAside('d.html', 'second', 'other');
   const [newer, older] = view.snapshot().items;
   assert.deepEqual([newer.path, newer.kind, newer.detail, older.path], ['d.html', 'stale', 'second', 'c.html']);
@@ -364,34 +364,34 @@ test('a burst of changes is throttled and ends with the final state', async (t) 
   view.subscribe(() => { throw new Error('boom'); });
   const off = view.subscribe((s) => heard.push({ n: s.opsQueued, at: Date.now() }));
   for (let i = 1; i <= 5; i += 1) ops.set(i, null);
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((resolve) => setTimeout(resolve, 20));
   for (let i = 6; i <= 9; i += 1) ops.set(i, null);
-  await new Promise((r) => setTimeout(r, 150));
+  await new Promise((resolve) => setTimeout(resolve, 150));
   assert.deepEqual(heard.map((h) => h.n), [5, 9]);
   assert.ok(heard[1].at - heard[0].at >= 55, `${heard[1].at - heard[0].at} ms apart`);
   assert.ok(logs.some((l) => l.includes('boom')));
   off();
   ops.set(10, null);
-  await new Promise((r) => setTimeout(r, 100));
+  await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(heard.length, 2);
 });
 
 test('a write, a clash and a seen mark each reach subscribers within 500 ms', async (t) => {
   const a = device(t, null);
   const { view } = viewOf(t, a);
-  let last: SyncViewState | null = null;
-  view.subscribe((s) => { last = s; });
+  const heard: SyncViewState[] = [];
+  view.subscribe((s) => { heard.push(s); });
   const within = async (check: (s: SyncViewState) => boolean) => {
     const end = Date.now() + 600;
-    while (!(last && check(last))) { assert.ok(Date.now() < end, 'not heard in time'); await new Promise((r) => setTimeout(r, 10)); }
+    while (!heard.length || !check(heard.at(-1)!)) { assert.ok(Date.now() < end, 'not heard in time'); await new Promise((resolve) => setTimeout(resolve, 10)); }
   };
   await a.write('c.html', 'one');
   await within((s) => s.pendingCount === 1);
   a.sync.keepAside('c.html', 'why', 'w');
   await within((s) => s.unseen === 1);
-  view.markSeen([last!.items[0].id]);
+  view.markSeen([heard.at(-1)!.items[0].id]);
   await within((s) => s.unseen === 0);
-  view.markUnseen(last!.items[0].id);
+  view.markUnseen(heard.at(-1)!.items[0].id);
   await within((s) => s.unseen === 1);
 });
 
