@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { launchProfile, seedBook } from '../support/electron-profile.mjs';
+import { launchVault, showing, vaultProfile } from '../support/notes-vault.mjs';
 
 // The sync mark (app/sync-mark.js; port-plan/plans/sync-state-design.md). A test run's
 // server is http://127.0.0.1:9 (scripts/isolate-test-app.js), where nothing answers, so
@@ -263,6 +264,84 @@ test('sync changing while the writer types leaves the focus on the page and one 
     await expect(body).toHaveText('Mara counted the boats twice. Then x x x x');
     await page.keyboard.press('Control+z');
     await expect(body).toHaveText('Mara counted the boats twice.');
+  } finally {
+    await fixture.close();
+  }
+});
+
+/** Whether the corners and middle of a 44px square at each end of the Notes screen's mark all press it,
+ *  and it lies inside the list's column. A clipped mark, or the column's edge over it, fails. */
+const notesMarkBox = (page) => page.evaluate(() => {
+  const mark = document.querySelector('#sync-mark-notes');
+  const r = mark.getBoundingClientRect();
+  const col = document.querySelector('#notes-left').getBoundingClientRect();
+  // 3px in: the mark's 6px corners are rounded
+  const points = [r.left + 3, r.left + r.width / 2, r.right - 3].flatMap((x) => [r.top + 3, r.top + r.height / 2, r.bottom - 3].map((y) => [x, y]));
+  return {
+    big: r.width >= 44 && r.height >= 44,
+    inside: r.left >= col.left && r.right <= col.right && r.top >= col.top && r.bottom <= col.bottom,
+    covered: points.filter(([x, y]) => !mark.contains(document.elementFromPoint(x, y))).map(([x, y]) => `${Math.round(x - r.left)},${Math.round(y - r.top)} of ${Math.round(r.width)}x${Math.round(r.height)}: ${document.elementFromPoint(x, y)?.outerHTML.slice(0, 80)}`),
+  };
+});
+
+test('on the Notes screen the mark says what the bar\u2019s does, opens the popover and takes the focus back', async () => {
+  const made = await vaultProfile();
+  const note = 'lore/Coast/Tide tables.html';
+  const at = new Date(Date.now() - 20 * 60_000).toISOString();
+  const kept = `.neo-sync/clashes/${at.replace(/[:.]/g, '-')}/${note}`;
+  await mkdir(path.dirname(path.join(made.library, kept)), { recursive: true });
+  await writeFile(path.join(made.library, kept), '<p>Your words, kept aside.</p>');
+  await writeFile(path.join(made.library, '.neo-sync', 'clashes.jsonl'), JSON.stringify({ at, path: note, kind: 'stale', code: 'both changed 1', version: 'v2', kept }) + '\n');
+  const { fixture, app, page } = await launchVault({ profile: made.profile });
+  try {
+    await expect.poll(() => showing(page)).toBe('notes');
+    const mark = page.locator('#sync-mark-notes');
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute('data-face', 'offline', { timeout: 20_000 });
+    await expect(mark.locator('.sm-badge')).toHaveAttribute('data-n', '1');
+    const said = (selector) => page.locator(selector).evaluate((el) => [el.dataset.face, el.getAttribute('aria-label'), el.querySelector('.sm-word').textContent, el.querySelector('.sm-badge').dataset.n]);
+    expect(await said('#sync-mark-notes')).toEqual(await said('#sync-mark'));
+
+    await mark.focus();
+    await page.keyboard.press('Enter');
+    await expect(mark).toHaveAttribute('aria-expanded', 'true');
+    expect(await active(page)).toMatchObject({ id: 'syp-title', inPop: true });
+    await page.evaluate(axeSource);
+    expect(await page.evaluate(async () => (await window.axe.run({ include: [['#sync-pop'], ['#sync-mark-notes']] })).violations.map((v) => v.id))).toEqual([]);
+    await page.keyboard.press('Escape');
+    expect(await popOpen(page)).toBe(false);
+    expect(await active(page)).toMatchObject({ id: 'sync-mark-notes' });
+
+    // at both sizes: a 44px target inside the list's column, and a popover that stays in the window
+    for (const [width, zoom] of [[1440, 1], [700, 1.5]]) {
+      await app.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0].setContentSize(w, 900); }, width);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await page.evaluate((zoom) => {
+        document.documentElement.style.setProperty('--ui-zoom', String(zoom));
+        document.documentElement.classList.toggle('ui-zoomed', zoom > 1);
+      }, zoom);
+      expect(await notesMarkBox(page), `${width} at ${zoom}`).toEqual({ big: true, inside: true, covered: [] });
+      await mark.click();
+      const fits = await page.evaluate(() => {
+        const p = document.querySelector('#sync-pop').getBoundingClientRect();
+        const m = document.querySelector('#sync-mark-notes').getBoundingClientRect();
+        return { above: p.bottom <= m.top, window: p.left >= 0 && p.top >= 0 && p.right <= innerWidth };
+      });
+      expect(fits, `${width} at ${zoom}`).toEqual({ above: true, window: true });
+      await mark.click();
+      expect(await popOpen(page)).toBe(false);
+    }
+
+    // the status line's row is no taller than one line of it
+    const heights = await page.evaluate(() => {
+      const status = document.querySelector('#notes-status');
+      const line = document.createElement('div');
+      line.className = 'plugin-status';
+      line.textContent = 'Saved';
+      status.replaceChildren(line);
+      return [document.querySelector('#notes-foot').offsetHeight, status.offsetHeight];
+    });
+    expect(heights[0]).toBe(heights[1]);
   } finally {
     await fixture.close();
   }

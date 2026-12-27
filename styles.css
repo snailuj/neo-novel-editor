@@ -106,7 +106,9 @@ body.light { --places-line: #cfcac0; --places-ink: #4a463f; --places-ink-hi: #1c
 #notes-top #places { margin-block-end: 0; } /* it can stand on a line of its own here */
 #notes-top h1 { font-size: 22px; letter-spacing: 10px; font-weight: 300; color: var(--accent); }
 #notes-list { flex: 1; min-height: 0; }
-#notes-status { flex: none; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
+/* the status line with the sync mark at its end */
+#notes-foot { display: flex; flex: none; align-items: center; }
+#notes-status { flex: 1 1 auto; min-inline-size: 0; padding-inline: 16px; font-size: 12px; color: var(--places-ink); }
 #notes-status .plugin-status { padding-block: 8px; }
 #notes-page { min-width: 0; min-height: 0; overflow: hidden; }
 :is(#notes-list, #notes-page):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
@@ -1732,6 +1734,14 @@ body.light {
 /* on the shelf, beside the author and the header's buttons: 44px to press, and the block margins keep
    the header the height its 27px buttons give it, so the Books | Notes switch sits where it does on Notes */
 .shelf-header-right .sync-mark { block-size: 44px; margin-block: -10px; margin-inline: 0; font-size: 13px; }
+/* on Notes: 44px to press in a row as tall as one status line (30px), reaching 14px up over the list's
+   end and never below the column; the top padding keeps its words level with the status's. It stops
+   short of the 11px the list's edge (#notes-edge) lies over, so its words end 16px in */
+#notes-foot .sync-mark {
+  flex: none; block-size: 44px; margin-block: -14px 0; padding-block: 14px 0;
+  margin-inline: 0 11px; padding-inline: 6px 5px;
+}
+#notes-foot .sync-mark::before { content: none; }
 /* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */
 body.sync-open #bottombar { opacity: 1; }
 @media (forced-colors: none) {
