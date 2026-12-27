@@ -674,22 +674,13 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
   // NEO is closing, or the window is, or it is out of sight, which on a phone may be the last
   // word a page gets: the save goes now, but its answer may never come, so the words are kept as
   // well. A save that does answer drops them. A window that closes says so in more than one of
-  // these ways, and only the first has anything to do.
-  let left: { at: Session; words: string } | null = null;
+  // these ways: the saves wait for each other, so a later one finds nothing left to write.
   const leave = () => {
     if (!session) return;
-    const at = session;
-    const words = at.editor.getDoc();
-    if (left?.at === at && left.words === words) return;
-    keep(at);
-    if (nothingToSave(at)) return;
-    const mine = { at, words };
-    left = mine;
+    keep(session);
+    if (nothingToSave(session)) return;
     leaving++;
-    flush().finally(() => {
-      leaving--;
-      if (left === mine) left = null;
-    });
+    flush().finally(() => { leaving--; });
   };
   window.addEventListener('beforeunload', leave);
   window.addEventListener('pagehide', leave);

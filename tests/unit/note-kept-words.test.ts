@@ -110,6 +110,12 @@ it('two windows with one store each keep and drop their own words alone', () => 
   one.drop('a');
   two.drop('b');
   expect(localStorage.getItem('words v')).toBe(null);
+
+  // what one kept and another has dropped since is not brought back by the first's next write
+  one.keep('c', '4');
+  keptWords<string>('words', 'v').drop('c');
+  one.keep('d', '5');
+  expect(stored()).toEqual({ d: '5' });
 });
 
 it('words the store had no room for are written with the next it takes', () => {
