@@ -383,6 +383,14 @@ body.light .hoard-tree-error { color: var(--red); }
 :where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
 /* the words of the card the writer is at, over what already marks them; in full ink, as a struck word's own grey is too faint on it */
 :where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: var(--ink); }
+/* a link's own colours are too faint on these, and its line takes the colour of its words */
+.hoard-note-editor .hne-link::highlight(hoard-pane-comment),
+.hoard-note-editor .hne-link::highlight(hoard-pane-highlight),
+.hoard-note-editor .hne-link::highlight(hoard-pane-flagged),
+.hoard-note-editor .hne-link::highlight(hoard-wiki-found) { color: var(--ink); }
+/* a suggestion's line goes under a link's, which says what the link leads to */
+.hoard-note-editor .hne-link::highlight(hoard-pane-suggestion),
+.hoard-note-editor .hne-link::highlight(hoard-pane-insertion) { text-underline-offset: 0.5em; }
 .hoard-pane-marks { margin-block-start: 40px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
 .hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
 .hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
@@ -435,6 +443,8 @@ body.light .hoard-tree-error { color: var(--red); }
    without colour. */
 .hoard-typed-sign { display: none; }
 ins.hoard-typed { text-decoration: underline solid var(--pc-accent); text-underline-offset: 0.2em; }
+/* clear of a link's own line, which says what the link leads to */
+ins.hoard-typed:has(.hne-link), .hne-link ins.hoard-typed { text-underline-offset: 0.5em; }
 del.hoard-typed { text-decoration: line-through; color: var(--pc-muted); }
 mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, transparent); color: inherit; }
 .hoard-typed-aside { font-style: italic; color: var(--pc-muted); }
