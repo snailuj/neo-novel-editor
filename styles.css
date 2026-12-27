@@ -657,9 +657,9 @@ body.night .ps-paper .ps-body.empty::before, body.night .ps-paper .tp-field:empt
 
 /* ==================== COMMAND PALETTE ==================== */
 
-/* Ctrl+P (src/palette/window.ts). One row is chosen, and says so by a tint and a bar at its start; a
+/* Ctrl+P (src/palette/over.ts, window.ts). One row is chosen, and says so by a tint and a bar at its start; a
    command that can't run here is in the quieter ink, and its key has no frame. */
-#command-palette { align-items: flex-start; }
+.palette-over { align-items: flex-start; }
 .palette {
   display: flex; flex-direction: column; width: 680px; max-width: calc(100vw / var(--ui-zoom) - 32px);
   /* the room above and below goes first where the window is low */
