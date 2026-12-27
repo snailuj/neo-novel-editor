@@ -12,7 +12,7 @@ import { partsOf, typedMarks } from '../../librarian/typed-marks.ts';
 import { modelField } from '../../note-editor/state.ts';
 import { pointIn, rangeIn } from '../wiki/points.ts';
 import { byteAt, lettersOf, readText, spanOf, type Span } from './note-places.ts';
-import { PARTS, shownField } from './note-signs.ts';
+import { PARTS, shownField, wordsOf } from './note-signs.ts';
 import { NAMES } from './view.ts';
 
 /** What a card is about: a comment or kept suggestion, by its id, or one typed in the note, by its turn. */
@@ -224,7 +224,7 @@ export function noteWords(o: NoteWordsOptions) {
       const sel = getSelection();
       const box = sel?.anchorNode?.parentElement?.closest<HTMLElement>('.hne-block');
       const at = box && sel && !sel.isCollapsed && view.contentDOM.contains(box) ? boxOf(view, { from: view.posAtDOM(box), to: view.posAtDOM(box) + 1 }) : null;
-      if (!at) return view.state.selection.main;
+      if (!at) return wordsOf(view.state, view.state.selection.main);
       const range = sel!.getRangeAt(0);
       const [start, end] = [pointIn([at.box], range.startContainer, range.startOffset), pointIn([at.box], range.endContainer, range.endOffset)];
       if (!start || !end) return view.state.selection.main;

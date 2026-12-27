@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from './note-editor/kit.ts';
 import { EditorView } from '@codemirror/view';
 import { copy, mount, paste, press, select, type } from './note-editor/mount.ts';
 import { noteSigns, shownField } from '../../src/hoard/marks/note-signs.ts';
-import { typedMarks } from '../../src/librarian/typed-marks.ts';
+import { settleTyped, typedMarks } from '../../src/librarian/typed-marks.ts';
 import { defects } from '../../src/note-editor/balance.ts';
 
 afterEach(() => { document.body.textContent = ''; });
@@ -29,6 +29,9 @@ type Opened = ReturnType<typeof open>;
 
 /** The note without its suggestions: any sign left in it belongs to none. */
 const strays = (doc: string) => typedMarks(doc).reduceRight((text, m) => text.slice(0, m.start) + text.slice(m.end), doc).match(/author=|ripple=|[+~=-]{2}|\{|\}|&gt;&gt;|&lt;&lt;/g) ?? [];
+
+/** The suggestions of a note that cannot be accepted, or cannot be declined. */
+const stuck = (doc: string) => typedMarks(doc).filter((m) => (['accept', 'decline'] as const).some((verdict) => 'why' in settleTyped(doc, m, verdict))).map((m) => m.raw);
 
 /** The suggestions' words as drawn on each line, a link or bold inside one or not. */
 const drawn = (editor: Opened['editor']): string[] => [...editor.view.contentDOM.querySelectorAll('.cm-line')].flatMap((line) => {
@@ -63,6 +66,7 @@ function stops({ editor, caret }: Opened): number[] {
 describe('a note with suggestions typed in it', () => {
   it('starts with none of its signs astray, and shows words and no signs', () => {
     expect(strays(NOTE)).toEqual([]);
+    expect(stuck(NOTE)).toEqual([]);
     expect(typedMarks(NOTE)).toHaveLength(6);
     const { editor } = open();
     const lines = [...editor.view.contentDOM.querySelectorAll('.cm-line')].map((line) => line.textContent);
@@ -93,33 +97,45 @@ describe('a note with suggestions typed in it', () => {
   const KEYS: [string, KeyboardEventInit?][] = [['Backspace'], ['Delete'], ['Backspace', { ctrlKey: true }], ['Delete', { ctrlKey: true }], ['Enter']];
   const EDITS = [...KEYS.map(([key, mods]) => [`${mods ? 'Ctrl+' : ''}${key}`, ({ editor }: Opened) => press(editor, key, mods)] as const),
     ['a letter', (opened: Opened) => typeOver(opened, 'x')] as const, ['Ctrl+B and a letter', (opened: Opened) => { press(opened.editor, 'b', { ctrlKey: true }); typeOver(opened, 'x'); }] as const,
-    ['Ctrl+X', ({ editor }: Opened) => { copy(editor, 'cut'); }] as const, ['two paragraphs pasted', ({ editor }: Opened) => paste(editor, { text: 'One\n\nTwo' })] as const];
-  const HEAD = NOTE.slice(0, NOTE.indexOf('<p>'));
+    ['Ctrl+X', ({ editor }: Opened) => { copy(editor, 'cut'); }] as const, ['two paragraphs pasted', ({ editor }: Opened) => paste(editor, { text: 'One\n\nTwo' })] as const,
+    ...['b', 'i', 'e'].map((key) => [`Ctrl+${key.toUpperCase()}`, ({ editor }: Opened) => press(editor, key, { ctrlKey: true })] as const),
+    ...[['a heading', '2', { altKey: true, code: 'Digit2', keyCode: 50 }], ['a list', '*', { shiftKey: true, code: 'Digit8', keyCode: 56 }]].map(([name, key, mods]) => [name as string, ({ editor }: Opened) => press(editor, key as string, { ctrlKey: true, ...mods as KeyboardEventInit })] as const)];
+  const HEAD = NOTE.slice(0, NOTE.indexOf('</h1>') + 5);
+  /** Whether a key has nothing to do: it goes past an end of the note, cuts with nothing selected, or waits for the letter it is to format; or has only a line end to put a line end in place of, or to format. */
+  const idle = (name: string, places: readonly number[], from: number, to: number) => (from < to
+    ? /^(?:Enter|Ctrl\+[BIE])$/.test(name) && /^(?:[+=~-]+\}|<[^>]*>|\s)*$/.test(NOTE.slice(from, to)) : /^Ctrl\+[XBIE]$/.test(name) || (/Backspace/.test(name) && from === places[0]) || (/Delete/.test(name) && from === places.at(-1)));
   for (const [name, edit] of EDITS) {
-    it(`${name}, at every place and over every stretch, leaves each suggestion whole or gone`, () => {
+    it(`${name}, at every place and over every stretch, leaves each suggestion one that can be settled, or gone, or says why not`, () => {
       const places = stops(open());
-      let changed = 0;
+      const seen = { changed: 0, told: 0 };
+      const wrong: string[] = [];
       for (const [i, from] of places.entries()) {
         for (const to of [from, ...places.slice(i + 1).filter((_, n) => n % 11 === 0)]) {
           const opened = open();
           select(opened.editor, from, to);
           edit(opened);
           const doc = opened.editor.getDoc();
-          const where = `${name} over ${JSON.stringify(NOTE.slice(from, to))} at ${from}`;
-          expect(strays(doc), where).toEqual([]);
-          expect(defects(doc), where).toBe(defects(NOTE));
-          expect(doc.startsWith(HEAD), where).toBe(true);
-          if (doc !== NOTE) changed++;
-          // one letter goes for one press, wherever the signs are
-          if (from === to && /^(?:Backspace|Delete)$/.test(name)) {
-            const words = (html: string) => typedMarks(html).length * 1000 + html.replace(/<[^>]*>|\{author="Quill" ripple="rp_1"|&\w+;/g, '').replace(/[+~=>{}-]{2,}/g, '').length;
-            expect(words(NOTE) - words(doc), where).toBeLessThan(1100);
-          }
+          const { told } = opened;
+          const words = (html: string) => typedMarks(html).length * 1000 + html.replace(/<[^>]*>|\{author="Quill" ripple="rp_1"|&\w+;/g, '').replace(/[+~=>{}-]{2,}/g, '').length;
+          for (const [what, so] of Object.entries({
+            'signs astray': strays(doc).length === 0,
+            'tags unpaired': defects(doc) === defects(NOTE),
+            'the heading changed': doc.startsWith(HEAD),
+            'a suggestion that cannot be settled': stuck(doc).length === 0,
+            'refused, and nothing said': doc !== NOTE || told.length === 1 || idle(name, places, from, to),
+            'done, and said not to be': doc === NOTE || !told.length || / and /.test(name),
+            'more than a letter gone': from !== to || !/^(?:Backspace|Delete)$/.test(name) || words(NOTE) - words(doc) < 1100,
+          })) if (!so) wrong.push(`${what}: ${JSON.stringify(NOTE.slice(from, to))} at ${from}`);
+          seen.changed += Number(doc !== NOTE);
+          seen.told += told.length;
           opened.editor.destroy();
           document.body.textContent = '';
         }
       }
-      expect(changed).toBeGreaterThan(places.length);
+      expect(wrong).toEqual([]);
+      expect(seen.changed).toBeGreaterThan(90);
+      // only what begins a line, or formats, has any it cannot make
+      expect(seen.told > 0).toBe(/^(?:Enter|two paragraphs|Ctrl\+[BIE]\b)/.test(name));
     });
   }
 
@@ -135,6 +151,47 @@ describe('a note with suggestions typed in it', () => {
     press(opened.editor, 'Enter');
     expect(opened.editor.getDoc()).not.toBe(NOTE);
     expect(opened.told).toEqual(['split']);
+  });
+
+  it('is not selected by its hidden signs alone', () => {
+    const opened = open();
+    select(opened.editor, NOTE.indexOf('{'), NOTE.indexOf('timber'));
+    expect(opened.editor.view.state.selection.main.empty).toBe(true);
+    typeOver(opened, 'x');
+    expect(opened.editor.getDoc()).toBe(NOTE.replace('The {', 'The x{'));
+  });
+
+  it('leaves the words selected in one as they were when what would go in their place cannot', () => {
+    for (const put of [({ editor }: Opened) => press(editor, 'Enter'), ({ editor }: Opened) => paste(editor, { text: 'One\n\nTwo' }), ({ editor }: Opened) => paste(editor, { html: '<h2>One</h2>' })]) {
+      const opened = open();
+      select(opened.editor, NOTE.indexOf('bell'), NOTE.indexOf('ell.'));
+      put(opened);
+      expect(opened.editor.getDoc()).toBe(NOTE);
+      expect(opened.told).toEqual(['split']);
+      // words with no line end go in
+      paste(opened.editor, { text: 'w' });
+      expect(opened.editor.getDoc()).toBe(NOTE.replace('bell', 'well'));
+    }
+  });
+
+  it('is formatted whole, or in words all inside it, and says why it is not across an end', () => {
+    const word = (words: string) => NOTE.indexOf(words) + words.length;
+    const [all, end] = [NOTE.slice(NOTE.indexOf('{'), word('~~}')), word('~~} wall')];
+    for (const [from, to, want] of [
+      // with the caret on either side of its hidden signs, which look the same
+      [NOTE.indexOf('timber'), end, NOTE.replace(`${all} wall`, `<strong>${all} wall</strong>`)],
+      [NOTE.indexOf('{'), end, NOTE.replace(`${all} wall`, `<strong>${all} wall</strong>`)],
+      [NOTE.indexOf('{'), word('timber'), NOTE.replace('timber', '<strong>timber</strong>')],
+      [NOTE.indexOf('timber') + 2, end, null],
+      [NOTE.indexOf('The {'), word('timb'), null],
+    ] as const) {
+      const opened = open();
+      select(opened.editor, from, to);
+      press(opened.editor, 'b', { ctrlKey: true });
+      const where = NOTE.slice(from, to);
+      expect(opened.editor.getDoc(), where).toBe(want ?? NOTE);
+      expect(opened.told, where).toEqual(want ? [] : ['format']);
+    }
   });
 
   it('is undone to the letter', () => {
@@ -215,6 +272,77 @@ describe('the note\'s own first heading', () => {
     select(opened.editor, doc.indexOf('</h1>'));
     type(opened.editor, 'r');
     expect(lines(opened)).toEqual(['Harbour', 'One.']);
+  });
+});
+
+// Rule: an edit of the first line does what it does to a second line, and the heading over it, not
+// shown, stays whole. The same note under another title shows its heading, so that line is its second.
+describe('the first line under a heading that is not shown', () => {
+  const FIRST: Record<string, [body: string, words: string]> = {
+    'a paragraph': ['<p>First line.</p>\n<p>Next.</p>', 'First line.'],
+    'an empty paragraph': ['<p></p>\n<p>Next.</p>', ''],
+    'a new note\'s only line': ['<p></p>', ''],
+    'an item of a list': ['<ul>\n<li>First line.</li>\n<li>Next.</li>\n</ul>', 'First line.'],
+    'a paragraph that starts with a suggestion': [`<p>{${BY}++First++} line.</p>\n<p>Next.</p>`, ''],
+  };
+  const key = (name: string, mods?: KeyboardEventInit) => ({ editor }: Opened) => press(editor, name, mods);
+  const chord = (name: string, code: string, keyCode: number, mods: KeyboardEventInit) => key(name, { ctrlKey: true, code, keyCode, ...mods } as KeyboardEventInit);
+  const typing = (text: string) => ({ editor }: Opened) => type(editor, text);
+  const COMMANDS: Record<string, (opened: Opened) => void> = {
+    'Enter': key('Enter'),
+    'Shift+Enter': key('Enter', { shiftKey: true }),
+    'Delete': key('Delete'),
+    'Ctrl+Delete': key('Delete', { ctrlKey: true }),
+    'Backspace': key('Backspace'),
+    'a letter': typing('x'),
+    '## ': typing('## '),
+    '- ': typing('- '),
+    '> ': typing('> '),
+    'a heading': chord('2', 'Digit2', 50, { altKey: true }),
+    'a list': chord('*', 'Digit8', 56, { shiftKey: true }),
+    'a quotation': chord('>', 'Period', 190, { shiftKey: true }),
+    'Ctrl+B': key('b', { ctrlKey: true }),
+    'two paragraphs pasted': ({ editor }) => paste(editor, { text: 'One\n\nTwo' }),
+    'a page\'s paragraphs pasted': ({ editor }) => paste(editor, { html: '<h2>One</h2><p>Two</p>' }),
+    'Ctrl+X': ({ editor }) => { copy(editor, 'cut'); },
+  };
+  for (const [what, [body, words]] of Object.entries(FIRST)) {
+    it(`is edited as any other, where it is ${what}`, () => {
+      const doc = note(body);
+      const head = doc.slice(0, doc.indexOf('</h1>') + 5);
+      const start = open(doc).caret();
+      const end = body.includes('Next') ? doc.indexOf('Next.') + 5 : start;
+      const after = (title: string, text: string, edit: (opened: Opened) => void, from: number, to: number) => {
+        const opened = open(text, title);
+        select(opened.editor, from, to);
+        edit(opened);
+        return { doc: opened.editor.getDoc(), told: opened.told, caret: opened.caret() };
+      };
+      let changed = 0;
+      for (const [name, edit] of Object.entries(COMMANDS)) {
+        for (const [from, to] of [[start, start], [start + words.length, start + words.length], [start, start + words.length], [start, end]] as const) {
+          const got = after('Harbour', doc, edit, from, to);
+          // a key that goes back from the first line has no line to go to, as in a note with no heading
+          const back = name === 'Backspace' && from === to;
+          const bare = after('', doc.replace(/<h1>.*<\/h1>/, ''), edit, from - 16, to - 16);
+          const want = back ? { doc: bare.doc.replace('<body>\n', '<body>\n<h1>Harbour</h1>'), caret: bare.caret + 16 } : after('Quay', doc, edit, from, to);
+          const where = `${name} from ${from - start} to ${to - start}`;
+          expect({ doc: got.doc, caret: got.caret }, where).toEqual({ doc: want.doc, caret: want.caret });
+          expect(got.doc.startsWith(head), where).toBe(true);
+          expect(got.told, where).toEqual([]);
+          if (got.doc !== doc) changed++;
+        }
+      }
+      expect(changed).toBeGreaterThan(Object.keys(COMMANDS).length);
+    });
+  }
+
+  it('says why when an edit would reach the heading', () => {
+    const doc = note('<p>First line.</p>');
+    const { editor, told } = open(doc);
+    editor.view.dispatch({ changes: { from: 0, insert: 'Dropped' }, userEvent: 'move.drop' });
+    expect(editor.getDoc()).toBe(doc);
+    expect(told).toEqual(['title']);
   });
 });
 

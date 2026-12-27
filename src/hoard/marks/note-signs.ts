@@ -13,12 +13,13 @@
 import { EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type Extension, type Range, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 import { decode, textOf } from '../../librarian/html-note.ts';
-import { partsOf, typedMarks, typedWords, type Part, type TypedMark } from '../../librarian/typed-marks.ts';
-import { chain } from '../../note-editor/chain.ts';
+import { partsOf, settleTyped, typedMarks, typedWords, type Part, type TypedMark } from '../../librarian/typed-marks.ts';
+import { chain, changeList } from '../../note-editor/chain.ts';
 import { backspace, deleteForward, deleteRange, type Edit } from '../../note-editor/edits.ts';
 import { parseModel, type Elem, type Model } from '../../note-editor/model.ts';
 import { moveLeft, moveRight } from '../../note-editor/motion.ts';
-import { applyChanges } from '../../note-editor/patch.ts';
+import { applyChanges, type Change } from '../../note-editor/patch.ts';
+import { sanitise, textBlocks } from '../../note-editor/sanitise.ts';
 import { inSource, modelField, trusted } from '../../note-editor/state.ts';
 import { GapWidget, TextWidget } from '../../note-editor/widgets.ts';
 import { linksIn } from '../wiki/links.ts';
@@ -41,11 +42,12 @@ interface Shown {
   /** What a suggestion's words and a typed link are drawn as, after it, so that a letter the editor draws for an entity is among them. */
   words: DecorationSet;
   atomic: RangeSet<Decoration>;
-  /** Where the note goes on after a heading that only says its title; 0 when that is shown. */
+  /** Where the note goes on after a heading that only says its title, and where that heading ends; 0 when it is shown. */
   first: number;
+  headed: number;
 }
 
-const NONE: Shown = { marks: [], signs: [], deco: Decoration.none, words: Decoration.none, atomic: RangeSet.empty, first: 0 };
+const NONE: Shown = { marks: [], signs: [], deco: Decoration.none, words: Decoration.none, atomic: RangeSet.empty, first: 0, headed: 0 };
 const hidden = Decoration.replace({});
 const apart = Decoration.replace({ widget: new TextWidget('', 'hoard-typed-apart') });
 
@@ -62,10 +64,7 @@ const inWords = (html: string) => textOf(html).replace(/\s+/g, ' ').trim();
 function afterTitle({ runs, blocks, source }: Model, title: string): number {
   const [heading, next] = runs;
   if (!title || heading?.block.tag !== 'h1' || inWords(source.slice(heading.from, heading.to)) !== inWords(title)) return 0;
-  const block = blocks[0]?.from ?? Infinity;
-  // an empty line of the editor's starts on the tag before it
-  const run = next ? next.task?.from ?? (next.from === next.to ? next.from - 1 : next.from) : Infinity;
-  const first = Math.min(run, block);
+  const first = Math.min(next?.from ?? Infinity, blocks[0]?.from ?? Infinity);
   return first === Infinity || first < heading.from ? 0 : first;
 }
 
@@ -123,31 +122,27 @@ function read(state: EditorState, titleHides: boolean): Shown {
   const signs = drawn.flatMap(({ mark }) => partsOf(model.source, mark))
     .flatMap(({ part, span: [from, to] }) => (part === 'sign' && from < to ? [{ from, to }] : []));
   const atomic = signs.map(({ from, to }) => hidden.range(from, to));
-  const title = first ? [Decoration.replace({ widget: new GapWidget(), block: true, inclusiveStart: true, inclusiveEnd: model.blocks[0]?.from === first }).range(0, first)] : [];
+  const next = model.runs[1];
+  // a checkbox is on the line of its words, and an empty line of the editor's starts on the tag before it
+  const upTo = next?.from === first ? next.task?.from ?? (next.from === next.to ? first - 1 : first) : first;
+  const title = first ? [Decoration.replace({ widget: new GapWidget(), block: true, inclusiveStart: true, inclusiveEnd: next?.from !== first }).range(0, upTo)] : [];
   return {
-    marks: all.map(({ from, to }) => ({ from, to })), signs, first,
+    marks: all.map(({ from, to }) => ({ from, to })), signs, first, headed: first && model.runs[0]!.block.to,
     deco: Decoration.set([...title, ...lines, ...drawn.flatMap(({ mark }) => [...addedLines(model, mark), ...typedSigns(model, mark)])], true),
     words: Decoration.set([...links, ...drawn.flatMap(({ mark }) => typedParts(model, mark))], true),
     atomic: RangeSet.of([...title, ...atomic], true),
   };
 }
 
-interface Raw extends Span { insert: string }
-function changesOf(tr: Transaction): Raw[] {
-  const out: Raw[] = [];
-  tr.changes.iterChanges((from, to, _a, _b, insert) => out.push({ from, to, insert: insert.sliceString(0, insert.length, '\n') }));
-  return out;
-}
-
 const isTyping = (tr: Transaction) => tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move');
 
 /** Whether a change is plain letters that no sign, tag or link could be made or broken by, so that what is drawn only moves. */
-const isPlain = (tr: Transaction, { signs }: Shown) => changesOf(tr).every(({ from, to, insert }) => /^[\p{L}\p{N} .,;'"]*$/u.test(insert + tr.startState.sliceDoc(from, to))
+const isPlain = (tr: Transaction, { signs }: Shown) => changeList(tr.changes).every(({ from, to, insert }) => /^[\p{L}\p{N} .,;'"]*$/u.test(insert + tr.startState.sliceDoc(from, to))
   && !signs.some((sign) => sign.from < to && sign.to > from));
 
 function moved(was: Shown, { changes }: Transaction): Shown {
   const move = ({ from, to }: Span) => ({ from: changes.mapPos(from, 1), to: changes.mapPos(to, -1) });
-  return { marks: was.marks.map(move), signs: was.signs.map(move), deco: was.deco.map(changes), words: was.words.map(changes), atomic: was.atomic.map(changes), first: was.first && changes.mapPos(was.first, -1) };
+  return { marks: was.marks.map(move), signs: was.signs.map(move), deco: was.deco.map(changes), words: was.words.map(changes), atomic: was.atomic.map(changes), first: was.first && changes.mapPos(was.first, -1), headed: was.headed };
 }
 
 const isLive = (state: EditorState) => !!state.field(modelField, false);
@@ -183,8 +178,29 @@ function signsAt(signs: readonly Span[], pos: number): Span | null {
   return from < pos && pos < to ? { from, to } : null;
 }
 
+/** The words selected, clear of the hidden signs beside them, which stand at the same place on the screen. */
+function tight({ signs }: Shown, { from, to }: Span): Span {
+  const start = signs.reduce((at, s) => (s.from <= at && at <= s.to ? s.to : at), from);
+  const end = signs.reduceRight((at, s) => (s.from <= at && at <= s.to ? s.from : at), to);
+  return { from: Math.min(start, end), to: end };
+}
+
+/** A selection as the writer sees it: a suggestion with all its words in it is in it signs and all, and any other sign beside its ends is not. */
+function whole(shown: Shown, sel: Span): Span {
+  const seen = tight(shown, sel);
+  const held = shown.marks.filter((m) => {
+    const words = tight(shown, m);
+    return within(seen, words) && words.from < words.to;
+  });
+  return { from: Math.min(seen.from, ...held.map((m) => m.from)), to: Math.max(seen.to, ...held.map((m) => m.to)) };
+}
+
+/** The words of a stretch of the note, clear of the signs beside them. */
+export const wordsOf = (state: EditorState, span: Span): Span => (span.from < span.to ? tight(state.field(shownField), span) : span);
+
 /** The selection of a move with neither end in a hidden sign or in the title: an arrow takes the next letter with it. */
-function keptOut(tr: Transaction, { signs, first }: Shown, model: Model): Transaction | readonly [Transaction, TransactionSpec] {
+function keptOut(tr: Transaction, shown: Shown, model: Model): Transaction | readonly [Transaction, TransactionSpec] {
+  const { signs, first } = shown;
   const { anchor, head } = tr.newSelection.main;
   const was = tr.startState.selection.main.head;
   const out = (pos: number, byArrow: boolean): number => {
@@ -198,7 +214,9 @@ function keptOut(tr: Transaction, { signs, first }: Shown, model: Model): Transa
   };
   const to = out(head, head === moveRight(model, was) || head === moveLeft(model, was));
   const from = anchor === head ? to : out(anchor, false);
-  return from === anchor && to === head ? tr : [tr, { selection: EditorSelection.single(from, to), sequential: true }];
+  const sel = from === to ? { from, to } : whole(shown, { from: Math.min(from, to), to: Math.max(from, to) });
+  const [start, end] = from <= to ? [sel.from, sel.to] : [sel.to, sel.from];
+  return start === anchor && end === head ? tr : [tr, { selection: EditorSelection.single(start, end), sequential: true }];
 }
 
 const afterEdit = (model: Model, edit: Edit) => parseModel(applyChanges(model.source, edit.changes));
@@ -235,7 +253,7 @@ const spec = (edit: Edit, tr: Transaction): TransactionSpec => ({
 });
 
 /** The writer's delete, as one that leaves suggestions whole; null when it is that already. */
-function guardedDelete(tr: Transaction, model: Model, shown: Shown, raw: readonly Raw[]): Edit | null {
+function guardedDelete(tr: Transaction, model: Model, shown: Shown, raw: readonly Change[]): Edit | null {
   const { from, to } = tr.startState.selection.main;
   const touched = (all: Span) => shown.marks.some((m) => meets(m, all));
   if (from < to) return touched({ from, to }) ? withEmptied(model, deletedAround(model, shown, { from, to })) : null;
@@ -245,46 +263,92 @@ function guardedDelete(tr: Transaction, model: Model, shown: Shown, raw: readonl
   return withEmptied(model, pastSigns(model, shown, only, tr.isUserEvent('delete.forward')) ?? deletedAround(model, shown, only));
 }
 
-/** Whether what an edit puts in or takes out could leave a sign without its other half. */
-function cuts(tr: Transaction, { marks, signs }: Shown, raw: readonly Raw[]): boolean {
-  const near = raw.some((c) => signs.some((s) => meets(s, c)) || marks.some((m) => c.insert.includes('<') && m.from < c.from && c.to < m.to));
-  return near && strays(tr.newDoc.toString()) > strays(tr.startState.sliceDoc());
+/** Whether a suggestion cannot be accepted, or cannot be declined. */
+const isStuck = (html: string, mark: TypedMark) => (['accept', 'decline'] as const).some((verdict) => 'why' in settleTyped(html, mark, verdict));
+/** How many of the suggestions these places are in the midst of are so. */
+const stuckAt = (html: string, places: readonly Span[]) => typedMarks(html).filter((m) => places.some((p) => m.start < p.to && p.from < m.end && !(p.from <= m.start && m.end <= p.to)) && isStuck(html, m)).length;
+
+/** Whether an edit would leave a sign without its other half, or tags that pair up with none in a suggestion's words. */
+function cuts(tr: Transaction, { marks, signs }: Shown, raw: readonly Change[]): boolean {
+  const tagged = raw.some((c) => c.insert.includes('<') || tr.startState.sliceDoc(c.from, c.to).includes('<'));
+  const all = { from: raw[0]!.from, to: raw.at(-1)!.to };
+  if (!raw.some((c) => signs.some((s) => meets(s, c))) && !(tagged && marks.some((m) => m.from < all.to && all.from < m.to))) return false;
+  const [was, now] = [tr.startState.sliceDoc(), tr.newDoc.toString()];
+  const put: Span[] = [];
+  tr.changes.iterChanges((_a, _b, from, to) => put.push({ from, to }));
+  return strays(now) > strays(was) || (tagged && stuckAt(now, put) > stuckAt(was, raw));
 }
 
-function guard(tr: Transaction, tell: (why: 'split') => void): Transaction | TransactionSpec | readonly TransactionSpec[] {
+/** Why an edit was not made: it would cut a suggestion in two, or format it so that it could not be settled, or change the heading that is not shown. */
+export type Refused = 'split' | 'format' | 'title';
+
+/** An edit that reaches the heading not shown: a key that goes back from the first line has nothing before it, and another is not made. */
+function offTitle(tr: Transaction, model: Model, tell: (why: Refused) => void): TransactionSpec | readonly TransactionSpec[] {
+  const { empty, head } = tr.startState.selection.main;
+  if (!empty || !tr.isUserEvent('delete.backward')) {
+    tell('title');
+    return [];
+  }
+  const edit = backspace({ ...model, runs: model.runs.slice(1) }, head);
+  return edit.changes.length ? spec(edit, tr) : [];
+}
+
+/** The writer's edit as it may be made: suggestions whole or gone, and the heading not shown left alone. */
+function guardEdit(tr: Transaction, model: Model, shown: Shown, tell: (why: Refused) => void): Transaction | TransactionSpec | readonly TransactionSpec[] {
+  const raw = changeList(tr.changes);
+  const edit = tr.isUserEvent('delete') ? guardedDelete(tr, model, shown, raw) : null;
+  const caret = edit?.cursor ?? tr.newSelection.main.head;
+  if (caret < shown.headed || (edit?.changes ?? raw).some((c) => c.from < shown.headed)) return offTitle(tr, model, tell);
+  if (edit) return edit.changes.length ? spec(edit, tr) : [];
+  if (!cuts(tr, shown, raw)) return tr;
+  tell(tr.isUserEvent('input.format') || tr.isUserEvent('input.complete') ? 'format' : 'split');
+  return [];
+}
+
+function guard(tr: Transaction, tell: (why: Refused) => void): Transaction | TransactionSpec | readonly TransactionSpec[] {
   const shown = tr.startState.field(shownField, false);
   const model = tr.startState.field(modelField, false);
   if (!shown || !model || !(shown.marks.length || shown.first)) return tr;
   if (!tr.docChanged) return tr.selection ? keptOut(tr, shown, model) : tr;
-  if (!isTyping(tr) || inSource(tr.startState)) return tr;
-  const raw = changesOf(tr);
-  const edit = tr.isUserEvent('delete') ? guardedDelete(tr, model, shown, raw) : null;
-  if ((edit?.changes ?? raw).some((c) => c.from < shown.first)) return [];
-  if (edit) return edit.changes.length ? spec(edit, tr) : [];
-  if (!cuts(tr, shown, raw)) return tr;
-  tell('split');
-  return [];
+  return isTyping(tr) && !inSource(tr.startState) ? guardEdit(tr, model, shown, tell) : tr;
 }
 
-/** Words selected across a suggestion's end go before what is put in their place, as a delete of their own. */
-function clearFirst(view: EditorView): false {
+/** Whether what is pasted begins a line of its own. */
+function hasLines(data: DataTransfer | null): boolean {
+  const html = data?.getData('text/html');
+  const [first, more] = html ? sanitise(html) : textBlocks(data?.getData('text/plain') ?? '');
+  return !!more || (!!first && first.tag !== 'p');
+}
+
+/**
+ * Words selected across a suggestion's end go before what is put in their place, as a delete of
+ * their own. True when nothing is to be put there, as it would begin a line in what is left of one.
+ */
+function clearFirst(view: EditorView, lines: boolean, tell: (why: Refused) => void): boolean {
   const { from, to } = view.state.selection.main;
   const shown = view.state.field(shownField, false);
-  if (from < to && !view.state.readOnly && shown?.marks.some((m) => meets(m, { from, to }))) view.dispatch({ changes: { from, to }, userEvent: 'delete.selection' });
+  if (from === to || view.state.readOnly || !shown?.marks.some((m) => meets(m, { from, to }))) return false;
+  const tr = view.state.update({ changes: { from, to }, userEvent: 'delete.selection' });
+  const at = tr.newSelection.main.head;
+  if (lines && typedMarks(tr.newDoc.toString()).some((m) => m.start < at && at < m.end)) {
+    tell('split');
+    return true;
+  }
+  view.dispatch(tr);
   return false;
 }
 
 /** `title`: what the page is called. `tell`: an edit was not made, and why. */
-export const noteSigns = (title: string, tell: (why: 'split') => void): Extension => [
+export const noteSigns = (title: string, tell: (why: Refused) => void): Extension => [
   titleField.init(() => title), shownField, Prec.high(EditorState.transactionFilter.of((tr) => guard(tr, tell))),
   Prec.highest([
-    keymap.of([{ key: 'Enter', run: clearFirst, shift: clearFirst }]),
+    keymap.of([{ key: 'Enter', run: (view) => clearFirst(view, true, tell), shift: (view) => clearFirst(view, false, tell) }]),
     // an address pasted over words makes a link of them
-    EditorView.domEventHandlers({ paste: (event, view) => !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(event.clipboardData?.getData('text/plain') ?? '') && clearFirst(view) }),
+    EditorView.domEventHandlers({ paste: (event, view) => !/^\s*(?:https?:|mailto:)\S+\s*$/i.test(event.clipboardData?.getData('text/plain') ?? '') && clearFirst(view, hasLines(event.clipboardData), tell) }),
     EditorView.inputHandler.of((view, from, to, insert) => {
       const doc = view.state.doc;
       if (from === to) return false;
-      clearFirst(view);
+      clearFirst(view, false, tell);
       if (view.state.doc === doc) return false;
       const at = view.state.selection.main.head;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.type' });

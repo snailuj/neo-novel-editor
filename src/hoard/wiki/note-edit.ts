@@ -34,7 +34,7 @@ import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { hrefTo, isHtmlNote, noteHref, pathFrom } from '../../librarian/html-note.ts';
 import { createHtmlEditor, type HtmlEditor, type Mode, type NoteHost } from '../../note-editor/index.ts';
 import { readText, spotAt } from '../marks/note-places.ts';
-import { noteSigns, titled } from '../marks/note-signs.ts';
+import { noteSigns, titled, type Refused } from '../marks/note-signs.ts';
 import { noteWords, type Chosen, type Placed } from '../marks/note-words.ts';
 import { t } from '../say.ts';
 import type { Spot } from './edit.ts';
@@ -98,6 +98,13 @@ interface Session {
   /** The writer had words put back that were gone from the file, and that save is not made yet. */
   putBack?: boolean;
 }
+
+/** What the writer is told of an edit that was not made. */
+const NOT_MADE: Record<Refused, () => string> = {
+  split: () => t('That would cut a suggestion in two. Accept or decline it first, or type beside it.'),
+  format: () => t('That would leave a suggestion that cannot be accepted or declined. Accept or decline it first, or select other words.'),
+  title: () => t('That would change the heading that says this note\'s title, which is not shown here. Show the note\'s raw HTML to change it.'),
+};
 
 const SAVE_AFTER = 800;
 const SUGGESTIONS = 20;
@@ -513,7 +520,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     const from = performance.now();
     const make = (mode: Mode) => createHtmlEditor(box, {
       doc: base, host, mode, label: `Text of ${page.title}`,
-      extensions: [noteSigns(page.title, () => { o.tell(t('That would cut a suggestion in two. Accept or decline it first, or type beside it.')); }), words.extension, clearOfCard],
+      extensions: [noteSigns(page.title, (why) => { o.tell(NOT_MADE[why]()); }), words.extension, clearOfCard],
       onChange: () => { if (session) later(); },
     });
     let editor: HtmlEditor;
