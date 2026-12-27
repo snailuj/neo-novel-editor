@@ -258,6 +258,27 @@ test('a change made elsewhere comes in round a link being typed, and one in the 
   });
 });
 
+test('undo of a link leaves the words another program changed on both sides of it, and doubles none', async () => {
+  await withQuay('<p>Ines met the guild and went.</p>\n<p>Second line.</p>', async ({ page, library, holds }) => {
+    const first = (line) => `<p>${line}</p>\n<p>Second line`;
+    await caretAt(page, 'Ines met '.length);
+    for (let i = 0; i < 'the guild'.length; i++) await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.type('[salt tax');
+    await page.keyboard.press('Enter');
+    const link = '<a href="Salt%20Tax.html">the guild</a>';
+    await holds(`${first(`Ines met ${link} and went.`)}.</p>`);
+    await writeFile(path.join(library, ...NOTE.split('/')), quay(`${first(`Orla met ${link} and stayed.`)}.</p>`));
+    // the next save finds it
+    await line(page, 'Second').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await holds(`${first(`Orla met ${link} and stayed.`)}.!</p>`);
+    await expect(page.locator(EDITOR)).toContainText('stayed');
+    for (let i = 0; i < 9; i++) await page.keyboard.press('Control+z');
+    await holds(`${first('Orla met the guild and stayed.')}.</p>`);
+  });
+});
+
 test('a note left, or the window started again, with a link half typed keeps what leaving it would', async () => {
   await withQuay('<p>One </p>', async ({ page, holds }) => {
     await caretAt(page, 'One '.length);
