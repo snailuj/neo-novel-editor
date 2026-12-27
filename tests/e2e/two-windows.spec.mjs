@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { launchProfile } from '../support/electron-profile.mjs';
+import { placeButton } from '../support/notes-vault.mjs';
+import { CHOSEN, FIELD, openPalette } from '../support/palette.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -634,4 +636,43 @@ test('a chapter deleted in one window and written in by the other is in the book
   await a.page.waitForTimeout(1500); // two ticks
   await clock(a, { lose: null });
   await expect.poll(async () => { for (const d of [a, b]) await look(d); return [(await onPage(a)).sort(), (await onPage(b)).sort(), (await onDisk(server.library, id)).sort()]; }, { timeout: 15_000 }).toEqual([back, back, back]);
+});
+
+/** A command given a key as a writer gives it one, in the palette over the shelf. */
+async function setKey(d, words, key) {
+  await openPalette(d.page);
+  await d.page.locator(FIELD).fill(words);
+  await expect(d.page.locator(`${CHOSEN} .palette-words`)).toHaveText(words);
+  await d.page.keyboard.press('Control+Enter');
+  await d.page.keyboard.press(key);
+  await expect(d.page.locator('.palette-told')).toBeVisible();
+  await d.page.keyboard.press('Escape');
+}
+
+test('the writer\'s own keys: one set in either window works in the other without a restart, and two set at once are both kept', async () => {
+  // the library is read again where the shelf shows, its keys with the rest of it
+  for (const d of [a, b]) { await d.page.evaluate(async () => { if (book) await backToShelf(); }); await placeButton(d.page, 'books').click(); }
+  const kept = (d) => d.page.evaluate(() => library.ownKeys ?? {});
+  const menu = (d, id) => d.app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).accelerator, id);
+  const both = (expected) => expect.poll(async () => { for (const d of [a, b]) await look(d); return [await kept(a), await kept(b)]; }, { timeout: 20_000, intervals: [300] }).toEqual([expected, expected]);
+  const id = Object.fromEntries((await a.page.evaluate(() => neo.menuCommands())).map((c) => [c.words, c.id]));
+  const [light, night, paper] = ['Page: Light', 'Page: Night', 'Page: Paper'];
+  await both({});
+  await setKey(a, light, 'Alt+l');
+  await both({ [id[light]]: 'Alt+L' });
+  expect(await menu(b, id[light])).toBe('Alt+L');
+  const isLight = () => b.page.evaluate(() => document.body.classList.contains('light'));
+  expect(await isLight()).toBe(false);
+  await b.page.keyboard.press('Alt+l');
+  await expect.poll(isLight).toBe(true);
+  // each sets another before it has heard of the other's, and one changes the first
+  for (const d of [a, b]) await clock(d, { online: false });
+  await setKey(a, night, 'Alt+n');
+  await setKey(b, paper, 'Alt+p');
+  await setKey(b, light, 'Alt+k');
+  for (const d of [a, b]) await clock(d, { online: true });
+  await both({ [id[light]]: 'Alt+K', [id[night]]: 'Alt+N', [id[paper]]: 'Alt+P' });
+  await a.page.keyboard.press('Alt+l');
+  await a.page.keyboard.press('Alt+k');
+  await expect.poll(() => a.page.evaluate(() => document.body.classList.contains('light'))).toBe(true);
 });
