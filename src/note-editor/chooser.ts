@@ -4,9 +4,9 @@
 // it is the cell's editor that has this, not the note's.
 
 import { Prec, type EditorState, type Extension } from '@codemirror/state';
-import { Decoration, EditorView, getTooltip, showTooltip, tooltips, type Rect, type Tooltip, type TooltipView } from '@codemirror/view';
+import { Decoration, EditorView, getTooltip, repositionTooltips, showTooltip, tooltips, type Rect, type Tooltip, type TooltipView } from '@codemirror/view';
 import { outsideCells, placeField } from './cell-state.ts';
-import { currentLink, rowOf } from './draft-edits.ts';
+import { currentLink, rowOf, whyNot } from './draft-edits.ts';
 import { describe, draftField, highlighted, leadsTo, readDraft, rowsOf, wordsFor, type Row } from './draft.ts';
 import { noteHost, notesSeen, type NoteHit } from './host.ts';
 import { choose, openHere, removeHere, startLink } from './links.ts';
@@ -41,6 +41,19 @@ function boxOf(view: EditorView, className: string): HTMLElement {
   dom.className = `hne-hanging ${className}`;
   dom.addEventListener("mousedown", (event) => event.preventDefault());
   return dom;
+}
+
+/** Where a box says why the link cannot be finished, which a screen reader hears as it comes. */
+function whyIn(view: EditorView, parent: Element): () => void {
+  const why = make(parent, "p", "hne-why");
+  if (!parent.hasAttribute("role")) why.setAttribute("role", "status");
+  return () => {
+    const said = view.state.field(whyNot);
+    if (why.textContent === said) return;
+    why.textContent = said;
+    // the box has another size now, and so another place
+    repositionTooltips(view);
+  };
 }
 
 // ---- the list ----------------------------------------------------------------------------
@@ -86,12 +99,14 @@ function listView(view: EditorView): TooltipView {
   ul.id = LIST;
   ul.setAttribute("role", "listbox");
   ul.setAttribute("aria-label", "Notes to link to");
+  const sayWhy = whyIn(view, dom);
   const keys = make(dom, "p", "hne-keys");
   for (const [key, does] of [["Enter", "link"], ["Tab", "complete"], ["|", "other words"], ["Esc", "cancel"]] as const) legend(keys, key, does);
 
   let rows: readonly Row[] = [];
   const draw = () => {
     if (readDraft(view.state)?.part !== "name") return;
+    sayWhy();
     rows = rowsOf(view.state);
     const on = highlighted(view.state);
     ul.replaceChildren();
@@ -122,7 +137,9 @@ function wordsView(view: EditorView): TooltipView {
   dom.setAttribute("role", "status");
   const lead = make(dom, "span", "hne-strip-lead");
   legend(dom, "Enter", "to finish");
+  const sayWhy = whyIn(view, dom);
   const draw = () => {
+    sayWhy();
     const r = readDraft(view.state);
     const row = r?.part === "words" ? leadsTo(view.state, r) : null;
     if (!r || !row) return;

@@ -5,7 +5,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { Prec, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding } from '@codemirror/view';
 import { outsideCells } from './cell-state.ts';
-import { cancel, currentLink, dropSigns, finishAsked, inCode, leave, open, spareBracket, take } from './draft-edits.ts';
+import { cancel, currentLink, dropSigns, finishAsked, inCode, leave, open, spareBracket, take, whyNot } from './draft-edits.ts';
 import { drafts, highlighted, readDraft, rowKey, rowsOf, setDraft, type Reading, type Row } from './draft.ts';
 import { deleteRange } from './edits.ts';
 import { sound } from './filter.ts';
@@ -230,7 +230,7 @@ const draftKeys: KeyBinding[] = [
 ];
 
 /** Always present, in HTML view too, so that an undo finds its draft whatever the view is then. */
-export const linkState: Extension = PHONE ? phoneLinks : [drafts, spareBracket, Prec.highest(outsideCells(draftKeys))];
+export const linkState: Extension = PHONE ? phoneLinks : [drafts, whyNot, spareBracket, Prec.highest(outsideCells(draftKeys))];
 
 export const links: Extension = [
   Prec.highest(outsideCells([{ key: "Mod-Enter", run: followAtCursor }])),

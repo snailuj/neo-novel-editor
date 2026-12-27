@@ -1,6 +1,6 @@
 // Brackets in the words, the name and the text around a link to a note not written yet. The
 // rule: a finished link leads to the name the writer chose and shows exactly the words typed, in
-// the editor and in the reading view, or the writer is told and keeps the draft.
+// the editor and in the reading view, or the writer keeps the draft and is told why, in the box under it.
 import { afterEach, describe, expect, it } from './kit.ts';
 import { linksIn } from '../../../src/hoard/wiki/links.ts';
 import { readDraft } from '../../../src/note-editor/draft.ts';
@@ -14,6 +14,9 @@ import { random } from './random.ts';
 afterEach(() => { document.body.replaceChildren(); });
 
 const plain = (html: string): string => html.replace(/<[^>]*>/g, "").replace(/&#93;/g, "]").replace(/&amp;/g, "&");
+
+/** What the box under the link says of why it cannot be finished, where a screen reader hears it. */
+const why = (): string | undefined => document.querySelector(".hne-why:is([role=status], [role=status] *)")?.textContent ?? undefined;
 
 interface Shown { name: string; words: string }
 
@@ -52,8 +55,10 @@ describe("a link to a note not written yet, with brackets in its words", () => {
           keys(at.editor, key);
           expect(at.editor.getDoc()).toBe(doc);
           expect(stateOf(at.editor)).toBe(state);
-          expect(at.town.told).toHaveLength(1);
-          expect(at.town.told[0]).toContain(`"${sign}"`);
+          expect(why()).toContain(`"${sign}"`);
+          // it goes as soon as the writer does something else
+          keys(at.editor, "<Left>");
+          expect(why() ?? "").toBe("");
           // and nothing the writer had is changed by going away
           document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
           expect(stateOf(at.editor)).toBe(NONE);
@@ -70,7 +75,7 @@ describe("a link to a note not written yet, with brackets in its words", () => {
     paste(at.editor, { text: "q]] uote [sic]" });
     keys(at.editor, "<Enter>");
     expect(written(at.editor)).toBe('See <a href="Keeper.html">q&#93;&#93; uote [sic&#93;</a>^.');
-    expect(at.town.told).toEqual([]);
+    expect(why()).toBe(undefined);
   });
 
   it("two brackets are not made of one before words that would close them", () => {
@@ -85,7 +90,7 @@ describe("a link to a note not written yet, with brackets in its words", () => {
     keys(at.editor, "[Zork|<Backspace><Enter>");
     expect(written(at.editor)).toBe("See [[Zork|quote [sic]]^ now.");
     expect(links(at)).toEqual({ drawn: [{ name: "Zork", words: "quote [sic" }], read: [{ name: "Zork", words: "quote [sic" }] });
-    expect(at.town.told).toEqual([]);
+    expect(why()).toBe(undefined);
   });
 
   it("a name with brackets in it, which a note that has gone can have", () => {
@@ -97,8 +102,19 @@ describe("a link to a note not written yet, with brackets in its words", () => {
     at.editor.notesChanged();
     keys(at.editor, "<Enter>");
     expect(stateOf(at.editor)).toBe(WORDS);
-    expect(at.town.told).toHaveLength(1);
+    expect(why()).toBe("This would not read as a link here. Choose a note there is.");
   });
+
+  for (const place of PLACES) {
+    it(`blames the sign straight before the link and not its words, ${place[0]}`, () => {
+      for (const [before, sign] of [["See !^.", "!"], ["See [^.", "["]] as const) {
+        const at = writeAt(before, place);
+        keys(at.editor, "[Zork|her<Enter>");
+        expect([before, stateOf(at.editor), why()]).toEqual([before, WORDS, `A link to a note not written yet cannot come straight after a "${sign}". Put a space before the link, or choose a note there is.`]);
+        at.editor.destroy();
+      }
+    });
+  }
 
   it("over random words and text around them", () => {
     const rng = random(5);
@@ -115,20 +131,20 @@ describe("a link to a note not written yet, with brackets in its words", () => {
       if (!draft()) continue;
       keys(at.editor, "Zork|");
       if (words) paste(at.editor, { text: words });
-      const why = `${before}^${after} + ${words}\n${at.editor.getDoc()}`;
-      expect(draft(), why).not.toBe(null);
+      const said = `${before}^${after} + ${words}\n${at.editor.getDoc()}`;
+      expect(draft(), said).not.toBe(null);
       const raw = at.editor.getDoc();
       keys(at.editor, rng.int(2) ? "<Enter>" : "]");
       if (draft()) {
-        expect(at.editor.getDoc(), why).toBe(raw);
-        expect(at.town.told, why).toHaveLength(1);
+        expect(at.editor.getDoc(), said).toBe(raw);
+        expect(why(), said).toBeTruthy();
         met.refused += 1;
       } else {
         const now = links(at);
         const shown = { name: "Zork", words: words.trim() || "Zork" };
-        for (const list of [now.drawn, now.read]) expect(list, `${why}\n${at.editor.getDoc()}`).toContainEqual(shown);
-        expect(plain(at.editor.getDoc()), why).toContain(`[[Zork${words.trim() && words.trim() !== "Zork" ? `|${words.trim()}` : ""}]]`);
-        expect(now.read.length, why).toBeGreaterThan(had.read.length - 1);
+        for (const list of [now.drawn, now.read]) expect(list, `${said}\n${at.editor.getDoc()}`).toContainEqual(shown);
+        expect(plain(at.editor.getDoc()), said).toContain(`[[Zork${words.trim() && words.trim() !== "Zork" ? `|${words.trim()}` : ""}]]`);
+        expect(now.read.length, said).toBeGreaterThan(had.read.length - 1);
         met.made += 1;
         met["made with brackets"] += Number(words.includes("["));
       }

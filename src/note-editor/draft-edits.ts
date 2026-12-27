@@ -5,7 +5,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { StateEffect, StateField, type EditorState, type TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { placeOf } from './cell-state.ts';
-import { describe, leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, stands, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
+import { describe, draftField, leadsTo, nameOf, readDraft, rowKey, rowNamed, setDraft, stands, wordsFor, type Draft, type Origin, type Reading, type Row } from './draft.ts';
 import { insertText } from './edits.ts';
 import { noteHost } from './host.ts';
 import { closeTag, escapeAttr, escapeText, openTag, openWithoutId } from './markup.ts';
@@ -79,16 +79,30 @@ export function finish(state: EditorState, r: Reading, row = leadsTo(state, r)):
   return link.startsWith("<") || holds(state, spec.changes, { from, to: from + link.length }, nameOf(row).replace(/[#^].*$/, "").trim()) ? spec : null;
 }
 
+const refuse = StateEffect.define<string>();
+
+/** Why the draft could not be finished, until the writer does something else. */
+export const whyNot = StateField.define<string>({
+  create: () => "",
+  update(was, tr) {
+    for (const effect of tr.effects) if (effect.is(refuse)) return effect.value;
+    return tr.docChanged || tr.selection || tr.startState.field(draftField) !== tr.state.field(draftField) ? "" : was;
+  },
+});
+
+function reason(state: EditorState, { words, draft }: Reading): string {
+  const sign = ["]", "[["].find((s) => textOf(words).includes(s));
+  if (sign) return `The words of a link to a note not written yet cannot have a "${sign}" in them. Take it out, or choose a note there is.`;
+  const [, before] = /([![])(?:<[^<>]*>)*$/.exec(state.sliceDoc(state.doc.lineAt(draft.from).from, draft.from)) ?? [];
+  return before
+    ? `A link to a note not written yet cannot come straight after a "${before}". Put a space before the link, or choose a note there is.`
+    : "This would not read as a link here. Choose a note there is.";
+}
+
 /** The same as a writer asks for it, who is told why when it cannot be had: the draft stays as it is then. */
 export function finishAsked(state: EditorState, r: Reading, row = leadsTo(state, r)): TransactionSpec | null {
   const spec = finish(state, r, row);
-  if (row && !spec) {
-    const sign = ["]", "[["].find((s) => textOf(r.words).includes(s));
-    state.facet(noteHost).tell?.(sign
-      ? `The words of a link to a note not written yet cannot have a "${sign}" in them. Take it out, or choose a note there is.`
-      : "These words would not read as a link here. Change them, or choose a note there is.");
-  }
-  return spec;
+  return row && !spec ? { effects: refuse.of(reason(state, r)) } : spec;
 }
 
 /** Selected words and a finished link go back as they were; what was typed stays, without its signs. */
@@ -328,7 +342,7 @@ const NOTHING: Typed = [];
 /** "]" where it finishes the draft at once. */
 function finishAtOnce(state: EditorState, r: Reading): Typed {
   const spec = finishAsked(state, r);
-  if (!spec || r.draft.marker === 1) return spec ?? NOTHING;
+  if (!spec?.changes || r.draft.marker === 1) return spec ?? NOTHING;
   return { ...spec, effects: [ends, setSpare.of((spec.selection as { anchor: number }).anchor)] };
 }
 
