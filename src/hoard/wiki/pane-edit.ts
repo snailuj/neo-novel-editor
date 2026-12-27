@@ -20,7 +20,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
-import { caretForClick, caretForKey, guardPieces, guardSelection } from './pane-caret.ts';
+import { caretForClick, caretForKey, dragWithoutGuards, drawGuards, guardPieces, guardSelection } from './pane-caret.ts';
 import { TAG_SOURCE, TAG_WORDS, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -433,6 +433,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
     }
   }
 
+  for (const kind of ['beforeinput', 'keydown']) body.addEventListener(kind, drawGuards);
+
   body.addEventListener('keydown', (e) => {
     // an edit that changed nothing sent no input
     lockBreaks();
@@ -440,6 +442,8 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   });
   // on a page that takes suggestions a click selects a link's words, to suggest others
   body.addEventListener('click', (e) => { if (editable() && !suggesting()) caretForClick(body, e); });
+  // from the window, since words selected from the title on are dragged by it
+  window.addEventListener('dragstart', dragWithoutGuards);
 
   /** Pasted HTML as the pane takes it, with the breaks copied from the pane. */
   function pasted(html: string): string {

@@ -44,6 +44,136 @@ const NONE = { guards: false, images: 0 };
 
 const words = (page) => page.locator(LINES).allTextContents();
 
+// [the paragraph, P the piece, and its words with P as the piece's]
+const PLACES = [['zz P', 'zz P'], ['P zz', 'P zz'], ['P', 'P'], ['aa<br>P<br>zz', 'aa\nP\nzz']];
+
+for (const [name, piece] of Object.entries(PIECES)) {
+  const said = name === 'an image' ? '' : piece.replace(/<[^>]*>/g, '');
+
+  test(`${name} at a line's edge is copied and cut with no guard, and its words as they stand`, async () => {
+    await withPage(html('zz'), async ({ page, clip, clear, file, open }) => {
+      for (const [i, [inner, text]] of PLACES.entries()) {
+        await open(`wiki/S${i}.html`);
+        expect(await page.locator(GUARDS).count()).toBeGreaterThan(0);
+        const want = text.replace('P', said);
+        for (const key of ['Control+c', 'Control+x']) {
+          await clear();
+          await selectLines(page, 1);
+          await page.keyboard.press(key);
+          const got = await clip();
+          expect(bare(got), `${inner} ${key}`).toEqual(NONE);
+          expect(got.html).toContain(said || 'data-alt="pic"');
+          expect(got.text.replaceAll('\r', ''), `${inner} ${key}`).toBe(want);
+        }
+        // the cut is undone, and the caret then finds its place beside the piece
+        await expect.poll(async () => (await words(page))[1]).toBe('');
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => (await words(page))[1]).toBe(want.replaceAll('\n', ''));
+        await selectLines(page, 1);
+        await page.keyboard.press('Control+c');
+        await page.keyboard.press('End');
+        await page.keyboard.type('q');
+        await open('wiki/Harbour.html');
+        await expect(page.locator(LINES)).toHaveText(['The harbour.']);
+        expect(file(`wiki/S${i}.html`).replaceAll('&nbsp;', ' ')).toBe(html(`${inner.replace('P', piece)}q`));
+      }
+    }, { extra: Object.fromEntries(PLACES.map(([inner], i) => [`wiki/S${i}.html`, html(inner.replace('P', piece))])) });
+  });
+}
+
+test('a key pressed before a copy is over finds the caret\'s place beside the piece, and a cut leaves its paragraph', async () => {
+  const image = PIECES['an image'];
+  await withPage(html(`zz ${image}`), async ({ page, file, open }) => {
+    // on a page that is slow, a timer set by the copy comes after the next key
+    await page.evaluate(() => {
+      const soon = window.setTimeout;
+      window.addEventListener('copy', () => { window.setTimeout = (run) => soon(run, 1000); }, true);
+      window.addEventListener('copy', () => { window.setTimeout = soon; });
+    });
+    await selectLines(page, 1);
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('End');
+    await page.keyboard.type('q');
+    await open('wiki/Harbour.html');
+    await expect(page.locator(LINES)).toHaveText(['The harbour.']);
+    expect(file()).toBe(html(`zz ${image}q`));
+    await open('wiki/Vell.html');
+    await expect(page.locator(LINES)).toHaveCount(3);
+    await selectLines(page, 1);
+    await page.keyboard.press('Control+x');
+    await page.keyboard.type('new');
+    await open('wiki/Harbour.html');
+    await expect(page.locator(LINES)).toHaveText(['The harbour.']);
+    expect(file()).toBe(html('new'));
+  });
+});
+
+test('words dragged from a page carry no guard, and the plain words as they stand', async () => {
+  await withPage(html(`words here ${PIECES['a web link']}`), async ({ page }) => {
+    await page.evaluate(() => {
+      // takes any drag, as another program's window would
+      window.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
+      window.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); window.__drop = { html: e.dataTransfer.getData('text/html'), text: e.dataTransfer.getData('text/plain') }; }, true);
+    });
+    expect(await page.locator(GUARDS).count()).toBe(1);
+    await selectLines(page, 1);
+    const from = await page.locator(LINES).nth(1).boundingBox();
+    await page.mouse.move(from.x + 20, from.y + 7);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 12, { steps: 5 });
+    await page.mouse.move(from.x - 300, from.y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => window.__drop?.text)).toBe('words here the web');
+    const got = await page.evaluate(() => window.__drop);
+    expect(bare(got)).toEqual(NONE);
+    expect(got.html).toContain('the web');
+  });
+});
+
+test('a copy that takes in the title above the page carries no guard, and nor does one of a page that takes suggestions', async () => {
+  for (const librarian of [false, true]) {
+    await withPage(html(`zz ${PIECES['a web link']}`), async ({ page, clip }) => {
+      expect(await page.locator(GUARDS).count()).toBe(1);
+      await page.evaluate((lines) => {
+        document.activeElement?.blur();
+        const last = document.querySelectorAll(lines)[2];
+        getSelection().setBaseAndExtent(document.querySelector('.hoard-wiki-title'), 0, last, last.childNodes.length);
+      }, LINES);
+      await page.keyboard.press('Control+c');
+      const got = await clip();
+      expect(got.text).toContain('zz the web');
+      expect(bare(got)).toEqual(NONE);
+      expect(await page.locator(GUARDS).count()).toBe(1);
+    }, { librarian });
+  }
+});
+
+test('a copy in an HTML note, read or edited, changes nothing the pane shows', async () => {
+  for (const edited of [false, true]) {
+    await withPage(html('zz'), async ({ page, clip, open }) => {
+      await open('wiki/Note.html');
+      if (edited) {
+        await page.getByRole('button', { name: 'Edit this note' }).click();
+        await page.locator('.hoard-note-editor .cm-content').click();
+        await page.keyboard.press('Control+a');
+      } else {
+        await expect(page.locator(LINES).filter({ hasText: 'the light' })).toBeVisible();
+        await page.evaluate((body) => getSelection().selectAllChildren(document.querySelector(body)), PAGE);
+      }
+      await page.evaluate((body) => {
+        window.__changes = [];
+        new MutationObserver((all) => window.__changes.push(...all.map((m) => m.type)))
+          .observe(document.querySelector(body), { childList: true, subtree: true, attributes: true });
+      }, PAGE);
+      await page.keyboard.press('Control+c');
+      await expect.poll(async () => (await clip()).text).toContain('the light');
+      await page.waitForTimeout(100);
+      expect(await page.evaluate(() => window.__changes)).toEqual([]);
+      expect(await page.locator('.hoard-wiki-guard').count()).toBe(0);
+    });
+  }
+});
+
 test('a page is drawn with a guard only at a line\'s edge, first of a session, after a note and after a page alike', async () => {
   const link = PIECES['a web link'];
   const page1 = `<p data-block="a1">aa ${link} bb</p><p data-block="b1">${link} bb</p><p data-block="c1">aa ${link}<br>bb</p><p data-block="d1">(${link})</p>`;

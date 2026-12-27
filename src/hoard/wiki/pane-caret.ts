@@ -55,6 +55,19 @@ export function guardPieces(body: HTMLElement) {
   }
 }
 
+// NEO marks the document for the moment of a copy or a cut (app/typing-rules.js), and the
+// style sheet does not draw the guards then, so they are not copied.
+/** The guards drawn again after a copy, for a cut to take its words out or the next key to move by them, where that comes before NEO's own timer. */
+export function drawGuards() {
+  document.body.classList.remove('cap-copying');
+}
+
+/** A drag's words are taken before it is told of, so the guards are taken out of them. */
+export function dragWithoutGuards(e: DragEvent) {
+  const html = e.dataTransfer?.getData('text/html') ?? '';
+  if (html.includes(GUARD)) e.dataTransfer!.setData('text/html', html.replace(new RegExp(`<img class="${GUARD}"[^>]*>`, 'g'), ''));
+}
+
 /** A guard put at one end of a range that stands at a line's edge, or null where words go on past it. */
 function guardEnd(range: Range, after: boolean): HTMLElement | null {
   const [node, at] = after ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset];
