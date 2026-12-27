@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { createSync } from '../../../src/store/sync/engine.ts';
+import { createSync, type Sync } from '../../../src/store/sync/engine.ts';
+import { createSyncView, type SyncViewState } from '../../../src/store/sync/view.ts';
 import { createRemote, SyncOffline, type Remote } from '../../../src/store/sync/remote.ts';
 import { startServer, tempHoard } from '../server/support.ts';
 import { device } from './sync-support.ts';
@@ -18,7 +21,7 @@ test('an offline write shows as a pending path with its time', async (t) => {
   await a.write('a.html', 'two');
   const s = a.sync.status();
   assert.deepEqual(s.pendingPaths, ['b.html', 'a.html']);
-  const at = JSON.parse((await import('node:fs')).readFileSync(`${a.root}/.neo-sync/journal.jsonl`, 'utf8').split('\n')[0]).at;
+  const at = JSON.parse(fs.readFileSync(`${a.root}/.neo-sync/journal.jsonl`, 'utf8').split('\n')[0]).at;
   assert.equal(s.oldestPendingAt, at);
 });
 
@@ -231,3 +234,168 @@ for (const [name, theirs, records] of [['leaves words out', '<p>theirs</p>', 1],
     assert.equal(heard, records);
   });
 }
+
+const tmpOps = (count = 0, oldestAt: string | null = null) => {
+  let listener = () => {};
+  const q = { count, oldestAt };
+  return { queued: () => ({ ...q }), onChange: (fn: () => void) => { listener = fn; return () => { listener = () => {}; }; }, set(c: number, at: string | null) { q.count = c; q.oldestAt = at; listener(); } };
+};
+function viewOf(t: { after(fn: () => void): void }, d: ReturnType<typeof device>, options: { ops?: ReturnType<typeof tmpOps>; now?: () => number; throttleMs?: number; sync?: Sync } = {}) {
+  const logs: string[] = [];
+  const view = createSyncView({ sync: options.sync ?? d.sync, ops: options.ops ?? tmpOps(), root: d.root, server: () => 'http://server', log: (s, x) => logs.push(`${s}: ${x instanceof Error ? x.message : x}`), now: options.now, throttleMs: options.throttleMs });
+  t.after(() => view.close());
+  return { view, logs };
+}
+const seenFile = (root: string) => path.join(root, '.neo-sync', 'seen.jsonl');
+const seenLines = (root: string) => fs.readFileSync(seenFile(root), 'utf8').trim().split('\n');
+
+// Rule: the snapshot counts waiting files and queued ops together, and dates the oldest of either.
+test('the snapshot puts files and ops together', async (t) => {
+  const a = device(t, null);
+  const ops = tmpOps(2, '2000-01-01T00:00:00.000Z');
+  const { view } = viewOf(t, a, { ops });
+  await a.write('c.html', 'one');
+  let s = view.snapshot();
+  assert.deepEqual([s.server, s.pendingPaths, s.pendingCount, s.opsQueued, s.oldestPendingAt], ['http://server', ['c.html'], 3, 2, '2000-01-01T00:00:00.000Z']);
+  ops.set(1, '2999-01-01T00:00:00.000Z');
+  s = view.snapshot();
+  assert.deepEqual([s.pendingCount, s.oldestPendingAt], [2, a.sync.status().oldestPendingAt]);
+  assert.deepEqual([s.items, s.unseen, s.online, s.trying, s.resync, s.lastSync, s.lastError, s.history], [[], 0, null, false, null, null, null, null]);
+});
+
+// Rule: every clash record is one item with a steady id, newest first, and no more than 200.
+test('clash records become items, newest first and capped', async (t) => {
+  const a = device(t, null);
+  const { view } = viewOf(t, a);
+  await a.write('c.html', 'one');
+  a.sync.keepAside('c.html', 'first', 'kept words');
+  await new Promise((r) => setTimeout(r, 5));
+  a.sync.keepAside('d.html', 'second', 'other');
+  const [newer, older] = view.snapshot().items;
+  assert.deepEqual([newer.path, newer.kind, newer.detail, older.path], ['d.html', 'stale', 'second', 'c.html']);
+  assert.match(newer.id, /^[0-9a-f]{16}$/);
+  assert.notEqual(newer.id, older.id);
+  assert.equal(view.snapshot().items[0].id, newer.id);
+  assert.equal(fs.readFileSync(path.join(a.root, older.keptPath!), 'utf8'), 'kept words');
+  const lines = Array.from({ length: 205 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2030, 0, 1, 0, 0, i)).toISOString(), path: `p${i}.html`, kind: 'refused', code: 'x' }));
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), lines.join('\n') + '\n');
+  const items = view.snapshot().items;
+  assert.deepEqual([items.length, items[0].path, items[199].path, items[0].keptPath], [200, 'p204.html', 'p5.html', null]);
+});
+
+// Rule: a seen mark is kept on disk, counts off unseen, can be taken back, and marking again writes nothing.
+test('seen marks survive a restart, and repeats add nothing', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'one');
+  a.sync.keepAside('c.html', 'first', 'w');
+  a.sync.keepAside('d.html', 'second', 'w');
+  const { view } = viewOf(t, a);
+  const [x, y] = view.snapshot().items;
+  view.markSeen([x.id]);
+  view.markSeen([x.id]);
+  assert.equal(seenLines(a.root).length, 1);
+  assert.equal(view.snapshot().unseen, 1);
+  view.markUnseen(y.id);
+  assert.equal(seenLines(a.root).length, 1, 'it was never seen');
+  const again = viewOf(t, a).view;
+  assert.deepEqual([again.snapshot().unseen, again.snapshot().items.find((i) => i.id === x.id)!.seen], [1, true]);
+  again.markUnseen(x.id);
+  again.markUnseen(x.id);
+  assert.equal(seenLines(a.root).length, 2);
+  assert.equal(viewOf(t, a).view.snapshot().unseen, 2, 'the last line wins');
+});
+
+// Rule: the seen file is rewritten past 1,000 lines, without the ids of items that are gone.
+test('a long seen file is compacted to the marks of items still listed', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'one');
+  a.sync.keepAside('c.html', 'first', 'w');
+  fs.writeFileSync(seenFile(a.root), Array.from({ length: 1000 }, (_, i) => JSON.stringify({ seen: `gone${i}`, at: 'x' })).join('\n') + '\n');
+  const { view } = viewOf(t, a);
+  const [item] = view.snapshot().items;
+  view.markSeen([item.id]);
+  assert.deepEqual(seenLines(a.root).map((l) => JSON.parse(l).seen), [item.id]);
+  assert.equal(view.snapshot().unseen, 0);
+});
+
+// Rule: a backup that has been failing for more than an hour is an item, and a new episode is a new one.
+test('the backup item appears only after an hour of trouble', async (t) => {
+  const a = device(t, null);
+  let clock = Date.parse('2026-01-01T00:00:00.000Z');
+  let since: string | null = '2026-01-01T00:00:00.000Z';
+  const sync: Sync = { ...a.sync, status: () => ({ ...a.sync.status(), history: since ? { state: 'error', at: null, message: 'push failed', since } : null }) };
+  const { view } = viewOf(t, a, { sync, now: () => clock });
+  clock += 3_600_000;
+  assert.deepEqual(view.snapshot().items, [], 'an hour exactly is not more than an hour');
+  clock += 1;
+  const [item] = view.snapshot().items;
+  assert.deepEqual([item.kind, item.at, item.detail, item.keptPath], ['backup', since, 'push failed', null]);
+  view.markSeen([item.id]);
+  assert.equal(view.snapshot().unseen, 0);
+  since = '2026-01-01T00:00:00.001Z';
+  clock += 1;
+  assert.deepEqual([view.snapshot().items[0].id === item.id, view.snapshot().unseen], [false, 1]);
+  since = null;
+  assert.deepEqual(view.snapshot().items, []);
+});
+
+// Rule: subscribers hear a burst at most once per window, and always end on the final state.
+test('a burst of changes is throttled and ends with the final state', async (t) => {
+  const a = device(t, null);
+  const ops = tmpOps();
+  const { view, logs } = viewOf(t, a, { ops, throttleMs: 60 });
+  const heard: { n: number; at: number }[] = [];
+  view.subscribe(() => { throw new Error('boom'); });
+  const off = view.subscribe((s) => heard.push({ n: s.opsQueued, at: Date.now() }));
+  for (let i = 1; i <= 5; i += 1) ops.set(i, null);
+  await new Promise((r) => setTimeout(r, 20));
+  for (let i = 6; i <= 9; i += 1) ops.set(i, null);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(heard.map((h) => h.n), [5, 9]);
+  assert.ok(heard[1].at - heard[0].at >= 55, `${heard[1].at - heard[0].at} ms apart`);
+  assert.ok(logs.some((l) => l.includes('boom')));
+  off();
+  ops.set(10, null);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(heard.length, 2);
+});
+
+test('a write, a clash and a seen mark each reach subscribers within 500 ms', async (t) => {
+  const a = device(t, null);
+  const { view } = viewOf(t, a);
+  let last: SyncViewState | null = null;
+  view.subscribe((s) => { last = s; });
+  const within = async (check: (s: SyncViewState) => boolean) => {
+    const end = Date.now() + 600;
+    while (!(last && check(last))) { assert.ok(Date.now() < end, 'not heard in time'); await new Promise((r) => setTimeout(r, 10)); }
+  };
+  await a.write('c.html', 'one');
+  await within((s) => s.pendingCount === 1);
+  a.sync.keepAside('c.html', 'why', 'w');
+  await within((s) => s.unseen === 1);
+  view.markSeen([last!.items[0].id]);
+  await within((s) => s.unseen === 0);
+  view.markUnseen(last!.items[0].id);
+  await within((s) => s.unseen === 1);
+});
+
+// Rule: the kept copy of an item is read from inside the local copy and nowhere else.
+test('keptCopy reads the kept words and refuses a path outside the copy', async (t) => {
+  const a = device(t, null);
+  await a.write('c.html', 'one');
+  a.sync.keepAside('c.html', 'why', 'kept words');
+  const { view, logs } = viewOf(t, a);
+  const [item] = view.snapshot().items;
+  assert.deepEqual(await view.keptCopy(item.id), { path: item.keptPath, text: 'kept words' });
+  assert.equal(await view.keptCopy('no such id'), null);
+  const outside = path.join(a.root, '..', `${path.basename(a.root)}-secret.txt`);
+  fs.writeFileSync(outside, 'secret');
+  t.after(() => fs.rmSync(outside, { force: true }));
+  fs.symlinkSync(outside, path.join(a.root, 'link.html'));
+  const escapes = [`../${path.basename(outside)}`, outside, 'link.html'];
+  fs.appendFileSync(path.join(a.root, '.neo-sync', 'clashes.jsonl'), escapes.map((kept, i) => JSON.stringify({ at: `203${i}`, path: 'e.html', kind: 'stale', kept })).join('\n') + '\n');
+  for (const bad of view.snapshot().items.filter((i) => i.path === 'e.html')) assert.equal(await view.keptCopy(bad.id), null, bad.keptPath!);
+  assert.equal(logs.length, 3);
+  fs.rmSync(path.join(a.root, item.keptPath!));
+  assert.equal(await view.keptCopy(item.id), null);
+});
