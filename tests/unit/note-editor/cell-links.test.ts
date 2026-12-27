@@ -154,11 +154,11 @@ describe('a typed link in a cell', () => {
     const { asked, host: to } = opening();
     const editor = mount(note(`by [[Keeper|her]], ${A}him</a>`), { host: to });
     const links = () => tableCell(editor, 0, 0).querySelectorAll('.hne-link');
-    click(links()[0]!);
     click(links()[1]!, { ctrlKey: true });
     expect(cellWithCaret(editor)).toBe(null);
-    expect(asked.splice(0)).toEqual([['name', 'Keeper', false], ['link', 'keeper.html', true]]);
-    enter(editor);
+    click(links()[0]!);
+    expect(cellWithCaret(editor)).toBe(tableCell(editor, 0, 0));
+    expect(asked.splice(0)).toEqual([['link', 'keeper.html', true], ['name', 'Keeper', false]]);
     click(links()[0]!);
     expect(asked).toEqual([['name', 'Keeper', false]]);
     click(tableCell(editor, 0, 1));

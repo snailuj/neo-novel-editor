@@ -1,6 +1,9 @@
 // A small harbour town of notes, for the tests of a link being typed.
 import type { EditorOptions, HtmlEditor, NoteHit, NoteHost, NoteRef } from '../../../src/note-editor/index.ts';
+import { currentLink } from '../../../src/note-editor/draft-edits.ts';
 import { highlighted, readDraft, rowsOf } from '../../../src/note-editor/draft.ts';
+import { held } from '../../../src/note-editor/mend.ts';
+import { describe, expect, it } from './kit.ts';
 import { cellWithCaret, host as plain, inCell, mount, press, select, type } from './mount.ts';
 
 /** The note's editor, or the one in its table cell. */
@@ -14,6 +17,10 @@ export interface Known {
 const hrefOf = (title: string): string => `${encodeURIComponent(title)}.html`;
 const refTo = ({ title }: Known): NoteRef => ({ title, href: hrefOf(title), detail: "wiki" });
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export const KEEPER = '<a href="Keeper.html">Keeper</a>';
+export const GUILD = '<a href="Lantern%20Guild%20(Tidewake).html">Lantern Guild</a>';
+export const MASTER = 'href="Harbour%20Master.html"';
 
 /** The notes there are, those opened last first. A test can change them, and tell the editor. */
 export const TOWN: readonly Known[] = [
@@ -106,10 +113,39 @@ export function written(editor: HtmlEditor, [, before, after] = PLACES[0]!): str
   return marked.startsWith(before) && marked.endsWith(after) ? marked.slice(before.length, marked.length - after.length) : marked;
 }
 
+export const NONE = "no draft";
+export const NAME = "choosing a note";
+export const WORDS = "typing words";
+export const IN_LINK = "in a finished link";
+export const MENDING = "mending a link's end";
+export type State = typeof NONE | typeof NAME | typeof WORDS | typeof IN_LINK | typeof MENDING;
+
 /** Which state of the table the editor is in. */
-export function stateOf(editor: HtmlEditor): "no draft" | "choosing a note" | "typing words" | "outside its draft" {
-  const reading = readDraft(atCaret(editor).view.state);
-  return !reading ? "no draft" : reading.part === "name" ? "choosing a note" : reading.part === "words" ? "typing words" : "outside its draft";
+export function stateOf(editor: HtmlEditor): State {
+  const { state } = atCaret(editor).view;
+  const reading = readDraft(state);
+  if (reading?.part === "outside") throw new Error("the caret has gone and the draft is still open");
+  if (reading) return reading.part === "name" ? NAME : WORDS;
+  return state.field(held) ? MENDING : currentLink(state) ? IN_LINK : NONE;
+}
+
+/** What is there, what is pressed, what is there then, and the state after. */
+export type Case = [name: string, before: string, pressed: string, after: string, state: State];
+
+/** Plays each case in a paragraph and in a table's cell. */
+export function table(cases: readonly Case[], places = PLACES): void {
+  for (const place of places) {
+    describe(place[0], () => {
+      for (const [name, before, pressed, after, state] of cases) {
+        it(name, () => {
+          const { editor } = writeAt(before, place);
+          keys(editor, pressed);
+          expect(written(editor, place)).toBe(after);
+          expect(stateOf(editor)).toBe(state);
+        });
+      }
+    });
+  }
 }
 
 /** The rows on offer, the highlighted one starred. */

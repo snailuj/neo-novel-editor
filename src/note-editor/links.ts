@@ -17,7 +17,7 @@ import { Patch } from './patch.ts';
 import { PHONE } from './phone.ts';
 import { phoneLinks } from './phone-links.ts';
 import { modelField, trusted } from './state.ts';
-import { prevUnit, runAt, snap } from './units.ts';
+import { isLink, nextUnit, prevUnit, runAt, snap } from './units.ts';
 import { WIKI } from './wiki.ts';
 
 // ---- finished links ----------------------------------------------------------------------
@@ -103,15 +103,29 @@ export function openHere(view: EditorView): boolean {
   return !!link && openTarget(view, targetOf(link), false);
 }
 
+/** What a link is on screen. */
+export const DRAWN = "[data-href], [data-name]";
+
 /** The link a place on screen is in. */
 export const linkAt = (node: EventTarget | null): Element | null => {
   const from = node instanceof Element ? node : (node as Node | null)?.parentElement;
-  return from?.closest("[data-href], [data-name]") ?? null;
+  return from?.closest(DRAWN) ?? null;
 };
 
 /** Opens a link by what is drawn of it. */
 export const openDrawn = (view: EditorView, link: Element, newTab: boolean): boolean =>
   openTarget(view, { href: link.getAttribute("data-href"), name: link.getAttribute("data-name") }, newTab);
+
+/** Has the caret in a link that was clicked: on its first or last half letter it goes one letter in, as the edge is outside. */
+export function goIn(view: EditorView, drawn: Element, head = view.state.selection.main.head): void {
+  const model = view.state.field(modelField, false);
+  const at = view.posAtDOM(drawn);
+  const run = model && runAt(model, at);
+  const link = run?.inlines.findLast((e) => isLink(e) && e.from <= at && at <= e.to);
+  const first = link && nextUnit(model!, run!, link.openTo);
+  const last = link && prevUnit(model!, run!, link.closeFrom);
+  if (first && last) view.dispatch({ selection: { anchor: Math.max(Math.min(head, last.from), first.to) } });
+}
 
 /** A press opens the link, as in reading; one that ends a drag has selected its words instead. */
 function follow(event: MouseEvent, view: EditorView): boolean {
@@ -119,6 +133,7 @@ function follow(event: MouseEvent, view: EditorView): boolean {
   const modified = event.ctrlKey || event.metaKey || event.button === 1;
   if (!link || event.button > 1 || (!modified && !view.state.selection.main.empty)) return false;
   event.preventDefault();
+  if (!modified && !PHONE) goIn(view, link);
   return openDrawn(view, link, modified);
 }
 

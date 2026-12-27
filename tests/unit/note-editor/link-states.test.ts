@@ -2,34 +2,7 @@
 // "^" is the caret, or either end of a selection. Each case is played in a paragraph and in a
 // table's cell, whose own small editor has to do the same.
 import { describe, expect, it } from './kit.ts';
-import { keys, offered, PLACES, stateOf, writeAt, written } from './link-draft.ts';
-
-const KEEPER = '<a href="Keeper.html">Keeper</a>';
-const GUILD = '<a href="Lantern%20Guild%20(Tidewake).html">Lantern Guild</a>';
-const MASTER = 'href="Harbour%20Master.html"';
-
-type State = ReturnType<typeof stateOf>;
-/** What is there, what is pressed, what is there then, and the state after. */
-type Case = [name: string, before: string, pressed: string, after: string, state: State];
-
-function table(cases: readonly Case[], places = PLACES): void {
-  for (const place of places) {
-    describe(place[0], () => {
-      for (const [name, before, pressed, after, state] of cases) {
-        it(name, () => {
-          const { editor } = writeAt(before, place);
-          keys(editor, pressed);
-          expect(written(editor, place)).toBe(after);
-          expect(stateOf(editor)).toBe(state);
-        });
-      }
-    });
-  }
-}
-
-const NONE = "no draft";
-const NAME = "choosing a note";
-const WORDS = "typing words";
+import { GUILD, IN_LINK, KEEPER, keys, MASTER, NAME, NONE, offered, stateOf, table, WORDS, writeAt, written } from './link-draft.ts';
 
 describe("no draft x [", () => {
   table([
@@ -179,7 +152,7 @@ describe("choosing a note x Esc", () => {
     ["keeps the words of a typed draft, if it has any", "See ^.", "[kee|the old one<Mod-k><Escape>", "See the old one^.", NONE],
     ["drops both brackets", "See ^.", "[[Kee<Escape>", "See Kee^.", NONE],
     ["puts selected words back, selected", "<b>Old ^salt</b> road^", "[k<Escape>", "<b>Old ^salt</b> road^", NONE],
-    ["puts a reopened link back byte for byte, the caret where it was", 'See <a  href="Keeper.html" >the ^old</a> one', "<Mod-k>tide|x<Mod-k><Escape>", 'See <a  href="Keeper.html" >the ^old</a> one', NONE],
+    ["puts a reopened link back byte for byte, the caret where it was", 'See <a  href="Keeper.html" >the ^old</a> one', "<Mod-k>tide|x<Mod-k><Escape>", 'See <a  href="Keeper.html" >the ^old</a> one', IN_LINK],
   ]);
 });
 
@@ -230,8 +203,8 @@ describe("typing words x", () => {
     ["|: an ordinary character", "See ^", "[kee|a|", "See [Keeper|a|^", WORDS],
     ["]: finishes", "See ^", "[kee|the old one]", 'See <a href="Keeper.html">the old one</a>^', NONE],
     ["Left past the |: back to the name, words kept", "See ^", "[kee|a<Left><Left>", "See [Keeper^|a", NAME],
-    ["Right past the end: finishes, the caret just after the link", "See ^.", "[kee|a<Right>", 'See <a href="Keeper.html">a</a>^.', NONE],
-    ["Enter: finishes", "See ^.", "[kee|a<Enter>", 'See <a href="Keeper.html">a</a>^.', NONE],
+    ["Right past the end: finishes, the caret just after the link", "See ^.", "[kee|ab<Right>", 'See <a href="Keeper.html">ab</a>^.', NONE],
+    ["Enter: finishes", "See ^.", "[kee|ab<Enter>", 'See <a href="Keeper.html">ab</a>^.', NONE],
     ["Enter with no words: shows the note's name", "See ^.", "[kee|<Enter>", `See ${KEEPER}^.`, NONE],
     ["Tab: nothing", "See ^", "[kee|a<Tab>", "See [Keeper|a^", WORDS],
     ["Esc: keeps the words", "See ^.", "[kee|the old one<Escape>", "See the old one^.", NONE],
