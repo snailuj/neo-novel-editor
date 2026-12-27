@@ -77,7 +77,27 @@ for (const [side, target] of [['book', FIRST], ['notes', `${EDITOR} .cm-line`]])
   });
 }
 
-test('Enter or Space held on Close, in a narrow window, leaves the chosen words', async () => {
+test('an Enter that a command presses itself reaches the page, though the Enter that ran it is still down', async () => {
+  const vault = await launch('shelf');
+  const { page } = vault;
+  try {
+    await page.evaluate(() => {
+      window.heard = [];
+      document.addEventListener('keydown', (e) => { if (e.key === 'Enter') window.heard.push(e.isTrusted ? 'the held key' : 'its own'); });
+      const pressEnter = () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })); };
+      window.NeoPalette.add(() => [{ id: 'test.press-enter', words: 'Press Enter for me', key: null, place: '', blocked: null, run: pressEnter }]);
+    });
+    await openPalette(page);
+    await page.locator(FIELD).fill('Press Enter for me');
+    await hold(page, 'Enter');
+    await closed(page);
+    expect(await page.evaluate(() => window.heard)).toEqual(['its own']);
+  } finally {
+    await vault.fixture.close();
+  }
+});
+
+test('Enter or Space held on Close, or pressed twice, in a narrow window, leaves the chosen words; a later one types over them', async () => {
   const vault = await launch('book');
   const { page } = vault;
   try {
@@ -89,8 +109,14 @@ test('Enter or Space held on Close, in a narrow window, leaves the chosen words'
       await page.keyboard.press('Tab');
       await expect(page.locator(`${PALETTE} .m-cancel`)).toBeFocused();
       await hold(page, key);
+      await page.keyboard.press(key);
       await closed(page);
-      expect(await words(page), `${key} held`).toEqual(before);
+      await page.waitForTimeout(400);
+      expect(await words(page), `${key} held, and once more`).toEqual(before);
+      await page.keyboard.press(key);
+      await expect.poll(async () => (await words(page))[0]).not.toContain('harbour');
+      await page.keyboard.press('Control+z');
+      await expect.poll(() => words(page)).toEqual(before);
     }
   } finally {
     await vault.fixture.close();
@@ -134,7 +160,7 @@ test('the second click of a double click on a row, on Close or beside the palett
   }
 });
 
-test('in a small window and with large type it is all in the window, fills one that is narrow, and shows whole rows', async () => {
+test('in a small window and with large type it is all in the window, fills one that is narrow, and shows whole rows and whole words', async () => {
   const vault = await launch('shelf');
   const { page } = vault;
   try {
@@ -144,7 +170,16 @@ test('in a small window and with large type it is all in the window, fills one t
       const seen = await page.evaluate(() => {
         const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
         const list = box(document.querySelector('.palette-list'));
-        return { palette: box(document.querySelector('.palette')), rows: [...document.querySelectorAll('.palette-row')].map(box).filter((r) => r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length, sideways: document.querySelector('.palette-list').scrollWidth > document.querySelector('.palette-list').clientWidth };
+        const broken = [...document.querySelectorAll('.palette-words')].flatMap((el) => {
+          const text = el.firstChild;
+          return [...text.data.matchAll(/[^\s-]+/g)].filter(({ 0: word, index }) => {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + word.length);
+            return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;
+          }).map(([word]) => word);
+        });
+        return { broken, palette: box(document.querySelector('.palette')), rows: [...document.querySelectorAll('.palette-row')].map(box).filter((r) => r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length, sideways: document.querySelector('.palette-list').scrollWidth > document.querySelector('.palette-list').clientWidth };
       });
       await page.keyboard.press('Escape');
       const at = `${wide} at ${zoom}`;
@@ -153,6 +188,7 @@ test('in a small window and with large type it is all in the window, fills one t
       if (wide[0] <= 640) expect([left, top, Math.round(right), Math.round(bottom)], at).toEqual([0, 0, ...wide]);
       expect(seen.rows, at).toBeGreaterThanOrEqual(wide[1] / zoom < 300 ? 1 : 2);
       expect(seen.sideways, at).toBe(false);
+      expect(seen.broken, at).toEqual([]);
     }
   } finally {
     await vault.fixture.close();
