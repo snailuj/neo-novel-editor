@@ -20,7 +20,7 @@
 // While the writer edits, the pane asks the host for more room (host API 5's wide).
 import { isHtmlNote } from '../../librarian/html-note.ts';
 import { blockKeys, joinedIds, readBlocks, type NowBlock, type Was } from './edit.ts';
-import { caretForClick, caretForKey, guardPieces } from './pane-caret.ts';
+import { caretForClick, caretForKey, guardPieces, guardSelection } from './pane-caret.ts';
 import { TAG_SOURCE, TAG_WORDS, tagName } from './pane-inline.ts';
 import { BLOCK_CLASS, BLOCK_DATA, CHIP_SOURCE, INLINE, type ShownPage } from './pane.ts';
 
@@ -66,7 +66,11 @@ const NEVER = /^(?:insertLineBreak|insertOrderedList|insertUnorderedList|insertH
 // what a page that takes suggestions leaves to direct editing
 const REFUSED = /^(?:insertParagraph|insertLineBreak|insertOrderedList|insertUnorderedList|insertHorizontalRule|insertLink|insertFromDrop|deleteByDrag|format)/;
 const ALIAS_ATTR = /\sdata-alias="([^"]*)"/g;
-const OWN_BREAK = new RegExp(`<br\\b[^>]*\\s${CHIP_SOURCE}="[^"]*"[^>]*>`, 'gi');
+const OWN_BREAK = new RegExp(`<br\\b[^>]*\\s${CHIP_SOURCE}="([^"]*)"[^>]*>`, 'gi');
+// a break's tag as a paste may bring it into the file: a clipboard can say anything
+const PLAIN_BREAK = /^&lt;br(?: class=&quot;[\w -]*&quot;)? ?\/?&gt;$/i;
+// stands for a break copied from the pane while NEO's cleaner, which makes a paragraph at each <br>, reads the words
+const BREAK_MARK = '\uE001';
 const ID_ATTR = /\sdata-block="([^"]*)"/g;
 
 const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
@@ -437,15 +441,24 @@ export function startPaneEdit(neo: Pick<NeoApiV5, 'on'>, pane: Pane, o: PaneEdit
   // on a page that takes suggestions a click selects a link's words, to suggest others
   body.addEventListener('click', (e) => { if (editable() && !suggesting()) caretForClick(body, e); });
 
+  /** Pasted HTML as the pane takes it, with the breaks copied from the pane. */
+  function pasted(html: string): string {
+    const breaks: string[] = [];
+    const marked = html.replaceAll(BREAK_MARK, '').replace(OWN_BREAK, (_, source: string) => {
+      breaks.push(PLAIN_BREAK.test(source) ? source : '&lt;br&gt;');
+      return BREAK_MARK;
+    });
+    if (breaks.length) guardSelection(body);
+    return allowed(cleanPasteHtml(marked)).replaceAll(BREAK_MARK, () => `<br ${CHIP_SOURCE}="${breaks.shift()!}">`);
+  }
+
   // Pasted HTML comes in through NEO's own cleaner and only the tags the pane keeps; with
   // no HTML, the lines of the plain text are paragraphs.
   function paste(e: InputEvent) {
     const html = e.dataTransfer?.getData('text/html') ?? '';
     const text = e.dataTransfer?.getData('text/plain') ?? e.data ?? '';
     let kept: string;
-    // NEO's cleaner makes a paragraph at each <br>, and the engine splits at one put in, so a
-    // break copied from the pane is left out
-    if (html && typeof cleanPasteHtml === 'function') kept = allowed(cleanPasteHtml(html.replace(OWN_BREAK, '')));
+    if (html && typeof cleanPasteHtml === 'function') kept = pasted(html);
     else {
       // the first line joins the words at the caret with its spaces as they are, which the
       // engine would drop at a paragraph's edge; each line after it is a paragraph

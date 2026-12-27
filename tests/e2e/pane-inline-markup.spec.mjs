@@ -17,7 +17,7 @@ async function withPane(fn, html = B0 + B1 + B2, options = {}) {
   const { fixture, page, library } = await pageBeside(html, { extra: EXTRA, ...options });
   try {
     await fn({
-      page, library,
+      fixture, page, library,
       file: () => pageFile(library),
       caret: (words, at) => caretAt(page, words, at),
       select: (words) => selectIn(page, words),
@@ -346,16 +346,58 @@ test('an edit that puts the words back as they were leaves the paragraph\'s byte
   }, between(inner), { tracked: false });
 });
 
-test('words copied across a break are pasted into one paragraph', async () => {
-  await withPane(async ({ page, file, caret }) => {
-    await caret('bb', 'start');
-    await page.keyboard.press('Shift+ArrowDown');
-    await page.keyboard.press('Shift+End');
-    await page.keyboard.press('Control+c');
+// Rule: what was copied or cut across breaks is pasted with those breaks, and makes no paragraph.
+test('words cut or copied across breaks keep the breaks where they are pasted, in the words, at a line\'s edges and over others', async () => {
+  // [paragraph, first and last words of the selection, words the caret is put after or null for where it was, the paragraph then]
+  const cases = [
+    ['aa bb<br>cc dd', 'bb', 'cc', null, 'aa bb<br>cc dd'],
+    ['aa<br class="k">cc', 'aa', 'cc', null, 'aa<br class="k">cc'],
+    ['aa<br/>cc<br><br>dd', 'cc', 'dd', null, 'aa<br/>cc<br><br>dd'],
+    ['aa<br>bb<br>cc', 'aa', 'bb', null, 'aa<br>bb<br>cc'],
+    ['aa bb<br>cc dd', 'bb', 'cc', 'aa b', 'aa bbb<br>ccb<br>cc dd'],
+    ['aa bb<br>cc dd', 'bb', 'cc', 'dd', 'aa bb<br>cc ddbb<br>cc'],
+    ['aa bb<br>cc dd', 'bb', 'cc', 'aa bb', 'aa bbbb<br>cc<br>cc dd'],
+    // a selection from in a locked link starts behind it
+    [`${LIGHT}<br>cc`, 'light', 'cc', null, `${LIGHT}<br>cc`],
+  ];
+  await onEachPage(cases.map(([inner]) => between(inner)), async ({ page, file }, n) => {
+    const [inner, from, to, at, want] = cases[n];
+    const select = (first, last) => page.evaluate(([first, last]) => {
+      const find = (words, end) => {
+        const walk = document.createTreeWalker(document.querySelectorAll('.hoard-wiki-page > p')[2], NodeFilter.SHOW_TEXT);
+        while (!walk.nextNode().data.includes(words));
+        return [walk.currentNode, walk.currentNode.data.indexOf(words) + (end ? words.length : 0)];
+      };
+      document.querySelector('.hoard-wiki-page').focus();
+      getSelection().setBaseAndExtent(...find(first ?? last, !first), ...find(last, true));
+    }, [first, last]);
+    await select(from, to);
+    await page.keyboard.press(at ? 'Control+c' : 'Control+x');
+    if (at) await select(null, at);
+    await page.keyboard.press('Control+v');
+    await page.keyboard.type('Q');
+    await page.keyboard.press('Backspace');
+    const what = `${from} to ${to} of ${inner} pasted ${at ? `after ${at}` : 'back'}`;
+    await expect.poll(() => file(), what).toBe(between(want));
+    const shown = await page.locator(LINES).allTextContents();
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => file(), `${what}, undone`).toBe(between(inner));
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Control+Shift+z');
+    expect(await page.locator(LINES).allTextContents()).toEqual(shown);
+    await expect.poll(() => file(), `${what}, redone`).toBe(between(want));
+  });
+});
+
+test('a break\'s tag from another program\'s clipboard comes in as a plain break', async () => {
+  await withPane(async ({ fixture, page, file, caret }) => {
+    await fixture.app.evaluate(({ clipboard }) => clipboard.write({ text: 'x', html: 'one<br data-hoard-source="&lt;script&gt;window.__ran=1&lt;/script&gt;">two<br data-hoard-source="&lt;br onclick=&quot;x&quot;&gt;">three' }));
     await caret('post one', 'end');
     await page.keyboard.press('Control+v');
-    await expect.poll(() => file()).toBe(between('bb<br>cc').replace('post one', 'post onebbcc'));
-  }, between('bb<br>cc'), { tracked: false });
+    await expect.poll(() => file()).toBe(between('aa').replace('post one', 'post oneone<br>two<br>three'));
+  }, between('aa'), { tracked: false });
 });
 
 test('a page read again leaves the caret on the line it was on', async () => {

@@ -23,13 +23,18 @@ function atEdge(piece: Element, after: boolean): boolean {
   return true;
 }
 
-function guardOf(piece: Element, after: boolean): HTMLElement {
-  const there = beside(piece, after);
-  if (isGuard(there)) return there;
+function newGuard(): HTMLElement {
   // with no source it loads nothing
   const guard = document.createElement('img');
   guard.className = GUARD;
   guard.alt = '';
+  return guard;
+}
+
+function guardOf(piece: Element, after: boolean): HTMLElement {
+  const there = beside(piece, after);
+  if (isGuard(there)) return there;
+  const guard = newGuard();
   if (after) piece.after(guard);
   else piece.before(guard);
   return guard;
@@ -47,6 +52,30 @@ export function guardPieces(body: HTMLElement) {
   for (const guard of body.querySelectorAll<HTMLElement>(`.${GUARD}`)) {
     if (guard.hidden === wanted.has(guard)) guard.hidden = !guard.hidden;
   }
+}
+
+/** A guard put at one end of a range that stands at a line's edge, or null where words go on past it. */
+function guardEnd(range: Range, after: boolean): HTMLElement | null {
+  const [node, at] = after ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset];
+  const guard = newGuard();
+  if (node instanceof Element) node.insertBefore(guard, node.childNodes[at] ?? null);
+  else if (at === (after ? node.textContent!.length : 0)) node.parentNode!.insertBefore(guard, after ? node.nextSibling : node);
+  if (guard.parentNode && atEdge(guard, after)) return guard;
+  guard.remove();
+  return null;
+}
+
+/** Guards at the edges of the line the selection fills, for words with a break in them to go in between: the browser would make a paragraph of each at an edge. The next guardPieces hides them. */
+export function guardSelection(body: HTMLElement) {
+  const sel = getSelection();
+  if (!sel?.rangeCount) return;
+  const range = sel.getRangeAt(0).cloneRange();
+  if (!body.contains(range.commonAncestorContainer) || range.commonAncestorContainer === body) return;
+  const last = guardEnd(range, true);
+  if (last) range.setEndBefore(last);
+  const first = guardEnd(range, false);
+  if (first) range.setStartAfter(first);
+  sel.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
 }
 
 /** The selection's moving end put beside a piece: outside its guard, where words are typed, or against the piece, which the next key then takes or passes. */
