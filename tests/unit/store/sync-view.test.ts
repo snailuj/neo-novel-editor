@@ -144,9 +144,11 @@ for (const [name, broken] of [['ends', false], ['fails', true]] as const) {
     let epoch: string | null = null;
     let fail = false;
     let asked = 0;
+    // a server whose index changed says so in its state as in its changes, or a pull takes it for one starting again
     const b = device(t, null, {
       remote: {
         ...real,
+        state: async () => { const said = await real.state(); return epoch === null ? said : { ...said, epoch }; },
         changes: async (since) => {
           asked += 1;
           if (fail && asked === 3) throw new SyncOffline('cut'); // the changed index, one page of the full read, then this
