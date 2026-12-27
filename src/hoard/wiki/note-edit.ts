@@ -700,6 +700,8 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     if (!session || (session.editor.getMode() === 'source') === on) return;
     const { editor } = session;
     const view = editor.view;
+    // before the places are taken that it can move
+    leaveDraft(view);
     const { top, bottom } = (box.closest('.hoard-col-scroll') ?? document.body).getBoundingClientRect();
     const caret = view.coordsAtPos(view.state.selection.main.head);
     const inSight = caret && caret.top >= top && caret.bottom <= bottom;

@@ -19,7 +19,7 @@ const PLACES = {
   'on the first line under a heading not shown': { body: '<p>^Here it stands.</p>', before: 'Here it stands.' },
 };
 const LINK = '<a href="Granite.html">blocks</a>';
-const EVENTS = ['a suggestion accepted', 'a save', 'a change on the disk', 'another note', 'undo'];
+const EVENTS = ['a suggestion accepted', 'a save', 'a change on the disk', 'another note', 'undo', 'its HTML and back'];
 const idOf = (event) => `lore/Pier ${EVENTS.indexOf(event)}.html`;
 const noteOf = (event, body) => note(path.basename(idOf(event), '.html'), `${body}\n${LAST}`);
 const words = (page) => page.locator('.hne-words-strip');
@@ -64,6 +64,15 @@ for (const [where, place] of Object.entries(PLACES)) {
       'another note': async (id, linked) => {
         await openNote(page, 'lore/Granite.html');
         await expect.poll(() => pageFile(library, id)).toBe(linked);
+      },
+      'its HTML and back': async (id, linked) => {
+        const raw = page.locator('.hoard-note-editor .hne-source');
+        await page.keyboard.press('Control+Shift+H');
+        await expect(raw).toContainText('<a href="Granite.html">blocks</a>');
+        await page.keyboard.press('Control+Shift+H');
+        await expect(raw).toHaveCount(0);
+        await page.keyboard.type('!');
+        await expect.poll(() => pageFile(library, id)).toBe(linked.replace(LINK, `${LINK}!`));
       },
       undo: async (id, linked) => {
         await page.keyboard.press('Enter');
