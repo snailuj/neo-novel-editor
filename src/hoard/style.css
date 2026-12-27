@@ -373,8 +373,8 @@ body.light .hoard-tree-error { color: var(--red); }
 :where(.hoard-page-column)::highlight(hoard-pane-suggestion) { text-decoration: underline dotted var(--accent); }
 :where(.hoard-page-column)::highlight(hoard-pane-insertion) { text-decoration: underline double var(--accent); }
 :where(.hoard-page-column)::highlight(hoard-pane-flagged) { background-color: color-mix(in srgb, var(--red) 26%, transparent); }
-/* the words of the card the writer is at, over what already marks them */
-:where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: inherit; }
+/* the words of the card the writer is at, over what already marks them; in full ink, as a struck word's own grey is too faint on it */
+:where(.hoard-page-column)::highlight(hoard-pane-active) { background-color: color-mix(in srgb, var(--pc-accent) 40%, transparent); color: var(--ink); }
 .hoard-pane-marks { margin-block-start: 40px; padding-block-start: 16px; border-block-start: 1px solid var(--pc-rule); font-size: 13px; }
 .hoard-pane-marks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-end: 8px; }
 .hoard-pane-marks-title { flex: 1 0 auto; margin: 0; font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; color: var(--pc-muted); }
@@ -434,7 +434,8 @@ mark.hoard-typed { background-color: color-mix(in srgb, var(--pc-muted) 30%, tra
 .hoard-typed-aside::after { content: ']'; }
 /* words that stand for others, and a comment on them, keep clear of what they follow */
 .hoard-typed-apart { margin-inline-start: 0.25em; }
-.hoard-note-editor .hne-line.hoard-callout { border-inline-start-color: var(--pc-accent); color: inherit; }
+.hoard-note-editor .hne-line.hoard-callout { padding-block: 0.15em; border-inline-start-color: var(--pc-accent); color: inherit; }
+.hoard-note-editor .hoard-callout + .hne-gap + .hne-line { padding-block-start: 0.6em; }
 .hoard-note-editor .hne-line.hoard-callout[data-callout] { font-weight: 600; }
 .hoard-note-editor .hne-line.hoard-callout[data-callout]::before {
   content: attr(data-callout); display: block; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; color: var(--pc-accent);
