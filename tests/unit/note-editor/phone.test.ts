@@ -10,7 +10,7 @@ const userAgent = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (
 // CodeMirror and the editor look at the browser once, as they load
 Object.defineProperty(globalThis, "navigator", { value: { userAgent, vendor: "Google Inc.", platform: "Linux armv8l", maxTouchPoints: 5 }, configurable: true });
 const { runScopeHandlers } = await import('@codemirror/view');
-const { composeThrough, inCell, mount, pressOn, select, tableCell, type } = await import('./mount.ts');
+const { composeThrough, host, inCell, mount, pressOn, select, tableCell, type } = await import('./mount.ts');
 
 const A = '<a href="k.html">';
 const NOTE = `<p>by ${A}Quay</a>s and [[Tar]], <strong>[[Sea|old Pier]]</strong>${A}<em>Oak</em></a> on</p>`;
@@ -189,6 +189,15 @@ describe("on a phone, a link", () => {
     type(editor, "[[Kee");
     startCompletion(editor.view);
     expect(await picked(editor)).toBe('<p>see <a href="keeper.html">Keeper</a></p>');
+  });
+
+  it("is offered with where its note is, and whether that is only started", async () => {
+    const notes = [{ title: "Keeper", href: "keeper.html", detail: "wiki" }, { title: "Keel", href: "keel.html", detail: "wiki", started: true }];
+    const editor = mount("<p>see </p>", { host: { ...host, suggestNotes: () => notes } });
+    select(editor, 7);
+    type(editor, "[[Kee");
+    startCompletion(editor.view);
+    await until(() => expect(currentCompletions(editor.view.state).map((row) => [row.label, row.detail])).toEqual([["Keeper", "wiki"], ["Keel", "wiki, only started"]]));
   });
 
   it("goes round the selection through the link command", async () => {

@@ -18,7 +18,8 @@ const quay = (body) => note('Quay', body);
 const OTHERS = {
   'lore/Harbour Master.html': note('Harbour Master', '<p>He.</p>', '<meta name="aliases" content="Old Tollen">\n'),
   'lore/The Salt Road.html': note('The Salt Road', '<p>It.</p>'),
-  'lore/Salt Tax.html': note('Salt Tax', '<p>It.</p>'),
+  // the one with something in it, so it is offered before the rest
+  'lore/Salt Tax.html': note('Salt Tax', `<p>${'A coin for each sack, paid at the gate. '.repeat(6)}</p>`),
   'projects/Saltmarsh Chapel.html': note('Saltmarsh Chapel', '<p>It.</p>'),
 };
 const TAX = '<a href="Salt%20Tax.html">Salt Tax</a>';

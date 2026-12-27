@@ -376,7 +376,7 @@ export function startNoteEdit(neo: NeoApiV5, pane: Pane, o: NoteEditOptions) {
     again = setTimeout(askNames, LOOK_AGAIN);
   }
 
-  /** The file of the note shown changed: the links to it look otherwise once it has enough in it, or no longer has, and only then are the notes read again. */
+  /** The links to a note change their look once it has enough in it, or no longer has. Only a save or a read that did that has the notes read again. */
   function recount({ id, base }: Session) {
     const row = names.find((note) => note.id === id);
     if (revision !== undefined && (!row || isStarted(row) === isWritten(id, base))) askNames();

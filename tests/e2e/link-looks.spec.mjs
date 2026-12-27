@@ -53,7 +53,10 @@ async function withQuay(body, run) {
 }
 
 const drawn = (page, within = '') => page.locator(`${NOTE} ${within} .hne-link`);
-const lineOf = (el) => { const { textDecorationLine: line, textDecorationStyle: style, textDecorationThickness: size } = getComputedStyle(el); return `${line} ${style} ${size}`; };
+const linesOf = (links) => links.evaluateAll((els) => els.map((el) => {
+  const { textDecorationLine: line, textDecorationStyle: style, textDecorationThickness: size } = getComputedStyle(el);
+  return `${line} ${style} ${size}`;
+}));
 
 test('each look has a line of its own, in the text, in bold and in a table, and all of it stands out from the paper', async () => {
   await withQuay(BODY, async ({ page }) => {
@@ -63,8 +66,7 @@ test('each look has a line of its own, in the text, in bold and in a table, and 
       await page.evaluate(turn);
       for (const [look, { words, line }] of Object.entries(LOOKS)) {
         // one in the text, one in bold, two in the table, and two suggested; the marked and talked of are here too
-        const lines = await drawn(page).filter({ hasText: words }).evaluateAll((els, lineOf) => els.map((el) => new Function(`return ${lineOf}`)()(el)), String(lineOf));
-        expect(lines, `${theme}, ${look}`).toEqual(Array(8).fill(`underline ${line}`));
+        expect(await linesOf(drawn(page).filter({ hasText: words })), `${theme}, ${look}`).toEqual(Array(8).fill(`underline ${line}`));
       }
       const { faint, seen } = await contrast(page, NOTE);
       expect(faint, theme).toEqual([]);
