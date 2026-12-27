@@ -260,7 +260,9 @@ function nextMark(): void {
   box.setSelectionRange(marks[at].from, marks[at].to);
   const lit = $('margin').querySelectorAll('mark')[at]!.getBoundingClientRect();
   const view = scroll.getBoundingClientRect();
-  const under = matchMedia('(min-width: 62rem)').matches ? view.top : Math.max(view.top, $('media').getBoundingClientRect().bottom);
+  // the photo is over the words only where it is held above them: not beside them, and not on a very short screen
+  const over = !matchMedia('(min-width: 62rem)').matches && getComputedStyle($('media')).position === 'sticky';
+  const under = over ? Math.max(view.top, $('media').getBoundingClientRect().bottom) : view.top;
   if (lit.top < under || lit.bottom > view.bottom) scroll.scrollBy(0, lit.top - under - 24);
 }
 
@@ -286,7 +288,7 @@ function drawForm(item: Item): void {
   const blank = desk.said(item.id)?.blank === true;
   $('sheet').classList.toggle('wrong', blank);
   for (const [field, about] of [[titleBox, 'title-about'], [box, 'text-about']] as const) {
-    field.toggleAttribute('aria-invalid', blank);
+    if (blank) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid');
     field.setAttribute('aria-describedby', blank ? `${about} wrong` : about);
   }
 }

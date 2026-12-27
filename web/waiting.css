@@ -48,7 +48,8 @@ header nav a, #open-note, #file { display: inline-flex; align-items: center; min
 #left-text { white-space: pre-wrap; font: var(--writing)/1.6 var(--words); user-select: all; }
 
 /* ---- the recording or the photo. It stays in sight while the words are read and changed. */
-#media { position: sticky; inset-block-start: 0; z-index: 1; padding-block: 0.5rem; background: var(--bg); }
+/* a few points wider than the words, so that the ring round a field being typed in passes under it */
+#media { position: sticky; inset-block-start: 0; z-index: 1; margin-inline: -6px; padding: 0.5rem 6px; background: var(--bg); }
 #audio { display: block; width: 100%; }
 #cannot { font-size: var(--small); }
 /* a photo is read left to right, whichever way the page's words run */
@@ -59,6 +60,11 @@ header nav a, #open-note, #file { display: inline-flex; align-items: center; min
 @media (max-height: 34rem) {
   #pane { height: 30vh; height: 30dvh; }
   #media { padding-block: 0.25rem; }
+}
+
+/* at twice the size, or on a phone on its side, a photo held in sight would leave the words no room */
+@media (max-height: 30rem) {
+  #media { position: static; }
 }
 
 /* ---- the dock */
