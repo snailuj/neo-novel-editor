@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { Config } from '../../../src/scribe/config.ts';
 import { ProgramError, runProgram, type RunProgram } from '../../../src/scribe/exec.ts';
 import { Locked } from '../../../src/scribe/lock.ts';
@@ -170,12 +171,30 @@ test('after a stop, work resumes at the first unfinished piece on the plan alrea
 
 test('the plan is saved before the first piece runs', async () => {
   await put('long.wav', THREE);
-  let seen: unknown = null;
+  const seen: (unknown[] | null)[] = [];
   await runOnce({ run: async (command, args, options) => {
-    if (command === FAKE_WHISPER) seen ??= (await record(THREE)).plan;
+    if (command === FAKE_WHISPER) seen.push((await record(THREE)).plan);
     return fakeRun(command, args, options);
   } });
-  assert.equal((seen as unknown[] | null)?.length, 3);
+  assert.deepEqual(seen.map((plan) => plan?.length), [3, 3, 3]);
+});
+
+test('the store names the text file before that file is made', async () => {
+  await put('memo.wav', 'len=10');
+  const open = fs.promises.open;
+  const seen: unknown[] = [];
+  mock.method(fs.promises, 'open', async (...args: Parameters<typeof open>) => {
+    if (String(args[0]).endsWith('memo.wav.txt') && args[1] === 'wx') seen.push((await record('len=10')).text);
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await runOnce();
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(seen, [{ file: 'memo.wav.txt', written: false }]);
 });
 
 test('a restart neither writes the text twice nor brings a deleted one back', async () => {

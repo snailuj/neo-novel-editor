@@ -127,10 +127,14 @@ test('a crash before the file was made writes it under the remembered name', asy
 });
 
 test("someone else's file under the remembered name is kept, and the text goes beside it", async () => {
-  await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), 'other words');
-  const s = slot();
-  s.held.output = { file: 'memo.m4a.txt', written: false };
-  await write('words', 'memo.m4a', s);
-  assert.equal(await read('memo.m4a.txt'), 'other words');
-  assert.equal(await read('memo.m4a (2).txt'), 'words');
+  // longer than ours, as long, shorter, and one that starts the same and then differs
+  for (const theirs of ['other words', 'other', 'ab', 'wx']) {
+    await writeFile(path.join(dirs.drop, 'memo.m4a.txt'), theirs);
+    await rm(path.join(dirs.drop, 'memo.m4a (2).txt'), { force: true });
+    const s = slot();
+    s.held.output = { file: 'memo.m4a.txt', written: false };
+    await write('words', 'memo.m4a', s);
+    assert.equal(await read('memo.m4a.txt'), theirs);
+    assert.equal(await read('memo.m4a (2).txt'), 'words');
+  }
 });
