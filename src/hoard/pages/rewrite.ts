@@ -75,7 +75,7 @@ function paragraphsOf(html: string): { innerAt: number; inner: string; code: boo
 const inCode = (before: string) => (before.match(/<code\b/gi)?.length ?? 0) > (before.match(/<\/code\s*>/gi)?.length ?? 0);
 
 /** The words of a typed link that `reword` changes; null for an embed, a link with no words of its own, one in <code>, or markup among its words. */
-function wordsOf(m: RegExpExecArray, inner: string, units: ReturnType<typeof textUnits>, reword: Reword): Found['words'] {
+function wordsOf(m: RegExpExecArray, inner: string, units: Found['units'], reword: Reword): Found['words'] {
   const display = m.indices!.groups!['display'];
   if (!display || m.groups!['embed'] || inCode(inner.slice(0, units.start[m.index]))) return null;
   const from = units.text.indexOf('|', display[0]) + 1;

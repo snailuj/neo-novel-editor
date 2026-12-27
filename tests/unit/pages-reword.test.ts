@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GitLayer, resolveSettings } from '../../server/history/layer.ts';
 import { pathFrom } from '../../src/librarian/html-note.ts';
-import { applyToText, textUnits } from '../../src/hoard/pages/rewrite.ts';
+import { applyToText } from '../../src/hoard/pages/rewrite.ts';
 import { PageStore } from '../../src/hoard/pages/store.ts';
 import { pagesLibrary } from './pages-support.ts';
 import { isolateGitConfig, log, tempDir, tempLibrary } from './server/history/git-support.ts';
@@ -250,7 +250,7 @@ test('the open book\'s chapters are handed back with the same words as a closed 
   const done = await store.rename('lore/Harbour.html', 'Quay.html', 'book-fox-1');
   const chapter = 'book-fox-1/chapters/c1.html';
   assert.equal(get(chapter), NAMING[chapter], 'the open chapter is not written');
-  const texts = [...get(chapter).matchAll(/<p>(.*?)<\/p>/g)].map((m) => textUnits(m[1]!).text);
+  const texts = [...get(chapter).matchAll(/<p>(.*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
   assert.deepEqual(applyToText(texts, done.deferred[0]!.edits), ['Down to [[Quay|Quay]] at [[Quay|Harbour]].', '[[Quay|the port]]']);
   assert.equal(closed.get(chapter), '<p>Down to [[Quay|Quay]] at [[Quay|<b>Harbour</b>]].</p><p>[[Quay|the port]]</p>');
 });
