@@ -1729,8 +1729,9 @@ body.light {
   font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
 }
 .sm-badge::before { content: attr(data-n); }
-/* on the shelf, beside the author and the header's buttons */
-.shelf-header-right .sync-mark { block-size: 44px; margin-inline: 0; font-size: 13px; }
+/* on the shelf, beside the author and the header's buttons: 44px to press, and the block margins keep
+   the header the height its 27px buttons give it, so the Books | Notes switch sits where it does on Notes */
+.shelf-header-right .sync-mark { block-size: 44px; margin-block: -10px; margin-inline: 0; font-size: 13px; }
 /* the bar wakes while the popover is open, and the mark alone stays awake in the resting bar */
 body.sync-open #bottombar { opacity: 1; }
 @media (forced-colors: none) {
