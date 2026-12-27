@@ -20,7 +20,7 @@ const START = `<h1>\u03ba\u03b1\u03c0\u03c0\u03b1</h1>\n<p>${LINE}</p>\n<table>\
 
 const greek = (source: string): string => source.replace(/[^\u0370-\u03ff]/g, "");
 /** The writer's words in what the file gets. A link to no note can hold them a second time, as its hidden name. */
-const theirs = (source: string): string[] => [greek(source), greek(source.replace(/\[\[[^\][|<]*\|/g, ""))];
+const theirs = (source: string): string[] => [greek(source), greek(source.replace(/\[\[(?:[^\][|<]|\[(?!\[))*\|/g, ""))];
 
 const LETTERS = ["k", "e", "t", "h", "a", "l", "s", " ", " ", ".", "2"];
 /** The keys that do not put something in place of a selection. A "[" does over more than one paragraph. */
