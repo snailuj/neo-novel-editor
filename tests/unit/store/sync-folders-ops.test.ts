@@ -592,6 +592,25 @@ test('a page the server refuses for a folder that differs by case, and that it d
   }
 });
 
+// Rule: a name of what stays here since the first connect ends with its file, also when another program took that and nothing has looked since.
+test('a note renamed in the app to the name of one that stayed and is gone is renamed everywhere', async (t) => {
+  for (const online of [true, false]) {
+    const { there, ran, make } = await setup(t, undefined);
+    await there.write('lore/X.html', 'the x words');
+    const [a, b] = [make('a'), make('b')];
+    await a.write('lore/Mine.html', 'mine'); await ticks(2, a, b);
+    assert.deepEqual(a.sync.staying(), [{ path: 'lore/Mine.html', files: 1 }]);
+    a.online = online; await a.sync.tick();
+    fs.rmSync(path.join(a.root, 'lore', 'Mine.html'));
+    await a.call('pages.rename', { id: 'lore/X.html', newPath: 'Mine.html', openBookId: null });
+    a.online = true; await ticks(3, a, b);
+    assert.deepEqual([b.files(), a.files()], [{ 'lore/Mine.html': 'the x words' }, { 'lore/Mine.html': 'the x words' }], `online: ${online}`);
+    assert.deepEqual([await there.read('lore/X.html'), a.sync.staying()], [null, []]);
+    assert.ok(ran.includes('pages.rename lore/X.html'), `as an op: ${ran}`);
+    calm(a); calm(b);
+  }
+});
+
 // Random histories of ops and typing on two devices, one or the other offline, while the server
 // starts again with and without lore/, sometimes in the middle of a tick, and requests are lost. At
 // the end, with everything served, no queue holds anything, the devices and the server hold the

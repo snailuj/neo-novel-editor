@@ -121,8 +121,8 @@ export interface Fetched { bytes: Uint8Array; version: string; seq: number }
 /** `staying`: how many books, notes and other files are on this device only (`Sync.staying`). */
 export interface SyncStatus { pending: number; clashes: number; staying: number; online: boolean | null; lastSync: string | null }
 
-/** Something that stays on this device: a book's folder, a note, or another file by its path (`.neo`: the app's own records), and how many files of it do. */
-export interface Staying { path: string; files: number }
+/** Something that stays on this device: a book's folder, a note, or another file by its path (`.neo`: the app's own records), and how many files of it do. `part`: the server has the note or book, and only these files of it, such as its comments, are here alone. */
+export interface Staying { path: string; files: number; part?: true }
 
 /** What became of a file sent: `whole` is on the server with every word, `part` was merged with words left out, `none` was refused. */
 export type Sent = 'whole' | 'part' | 'none';
@@ -281,15 +281,15 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   let beforePut: Parameters<Sync['setBeforePut']>[0] = null;
   let onMoved: ((moved: Moved, from: string, to: string) => void) | null = null;
   function readIndex(): SyncState {
-    const none: SyncState = { format: 1, epoch: null, seq: 0, files: {} };
+    const none = (): SyncState => ({ format: 1, epoch: null, seq: 0, files: {}, stays: readStays() });
     try {
       const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as SyncState;
       if (raw.format !== 1 || !raw.files || typeof raw.files !== 'object') throw new Error('not a state this version reads');
       return raw;
     } catch (err) {
-      if (isGone(err)) return none;
+      if (isGone(err)) return none();
       log('sync state', `unreadable, rebuilding from the local copy: ${(err as Error).message}`);
-      return { ...none, joined: true }; // it was in use, so this is no first connect
+      return { ...none(), joined: true }; // it was in use, so this is no first connect
     }
   }
   function open(): void {
@@ -302,7 +302,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     try { if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n'); } catch (err) { log('sync folder', `could not write ${ignore}: ${(err as Error).message}`); }
     state = readIndex();
     files = state.files;
-    stays = new Map((state.stays ?? []).map((name) => [keyOf(name), name]));
+    stays = new Map(state.stays?.map((name) => [keyOf(name), name]));
     clashCount = readClashes().length;
     journal = openJournal(path.join(dir, 'journal.jsonl'), log, { beforeCompact: () => saveNow() });
     // What each file is based on, as learned after the index was last saved (a crash lost it from
@@ -463,21 +463,48 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
   /** `state.stays` by how the disk here tells names apart. */
   let stays = new Map<string, string>();
   let counted: Staying[] | null = null;
+  let unseen = '';
   const keyOf = (p: string) => (ignoresCase ? foldKey(p) : p);
   const staysHere = (p: string) => stays.size > 0 && holders(p).some((h) => stays.has(keyOf(h)));
+  /** Every library file under `folder` by its path here, listed by the server or not. `missed` hears of a folder that could not be looked into. */
+  function filesUnder(folder: string, missed: (at: string, err: unknown) => void = () => undefined): string[] {
+    let ents: fs.Dirent[] = [];
+    try { ents = fs.readdirSync(path.join(root, folder), { withFileTypes: true }); } catch (err) { if (!isGone(err)) missed(folder, err); }
+    return ents.flatMap((e) => {
+      const p = wirePath(root, path.join(root, folder, e.name));
+      if (!isSynced(p)) return [];
+      return e.isDirectory() ? filesUnder(p, missed) : e.isFile() ? [p] : [];
+    });
+  }
   /** The files here that `name` holds. */
-  function heldFiles(name: string): string[] {
-    if (!name.endsWith('/')) return [name, ...(isNote(name) ? besideNote(name) : [])].filter((p) => fs.existsSync(localPath(root, p)));
-    const [found, left]: string[][] = [[], []];
-    for (const folder of [name, `.neo/${name}`]) walk(path.join(root, ...folder.split('/')), found, left);
-    return [...found, ...left];
+  const heldFiles = (name: string): string[] => (name.endsWith('/')
+    ? [name, `.neo/${name}`].flatMap((folder) => filesUnder(folder))
+    : [name, ...(isNote(name) ? besideNote(name) : [])].filter((p) => fs.existsSync(localPath(root, p))));
+  /** A second copy of the names, for when the index cannot be read: without them all of it would go up. */
+  const staysFile = path.join(dir, 'stays.json');
+  function readStays(): string[] {
+    try { return (JSON.parse(fs.readFileSync(staysFile, 'utf8')) as string[]).filter((name) => typeof name === 'string'); } catch (err) {
+      if (!isGone(err)) log('sync state', `the names of what stays on this device could not be read: ${(err as Error).message}`);
+      return [];
+    }
   }
   function setStays(names: Iterable<string>): void {
     stays = new Map([...names].map((name) => [keyOf(name), name]));
     counted = null;
     state.stays = stays.size ? [...stays.values()] : undefined;
+    writeFileDurable(staysFile, JSON.stringify([...stays.values()]), platform);
     saveNow();
   }
+  /** Drops the names whose file is gone here, so that what takes such a name later travels as any other. What else such a name held stays under its own. */
+  function dropGone(): void {
+    const gone = [...stays.values()].filter((name) => {
+      try { fs.statSync(path.join(root, name)); return false; } catch (err) { return isGone(err); }
+    });
+    // a library whose drive is away has lost nothing
+    if (gone.length && fs.existsSync(dir)) setStays([...stays.values()].filter((name) => !gone.includes(name)).concat(gone.flatMap(heldFiles)));
+  }
+  /** Whether the server lists the place of a name. */
+  const isListed = (name: string) => isSynced(asListed(name.endsWith('/') ? `${name}_` : name), state.folders);
   /** Has the journal and the index forget what stays, so nothing waits for it. The names are saved first: a stop in between does this again. */
   function letStay(): void {
     if (!stays.size) return;
@@ -515,10 +542,16 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     const empty = await isEmpty(there, async () => (await r.get('library.json'))?.bytes);
     await lock(() => {
       scanNow(['']);
-      const here = Object.keys(files).filter((p) => files[p].hash !== null && travels(p));
+      if (empty) { state.joined = true; saveNow(); return; }
+      // by name, so one that cannot be read now counts too, and so does one in a folder the server may list later
+      const here = filesUnder('', (folder, err) => {
+        const why = `${folder || 'the library'} could not be looked into at the first connect: ${(err as Error).message}`;
+        if (why !== unseen) log('sync', `${why}. Nothing is sent or fetched until it can be`);
+        unseen = why;
+        throw new SyncOffline(why, { whole: true, cause: err });
+      });
       state.joined = true;
-      if (empty) { saveNow(); return; }
-      for (const p of here) files[p].old = true;
+      for (const p of here.map(asListed)) if (travels(p)) (files[p] ??= { version: null, hash: '', stamp: '' }).old = true;
       setStays(staysOf(here, there, keyOf));
       letStay();
       if (stays.size) log('sync', `the server has files already, so ${sync.staying().length} books, notes and other files it lacks stay on this device until they are uploaded from here`);
@@ -695,6 +728,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
 
   function scanNow(scopes: string[], after?: string): void {
     counted = null;
+    dropGone();
     for (const scope of scopes) {
       const inScope = (p: string) => scope === '' || p === scope || p.startsWith(scope + '/');
       const seen = new Set(named(filesIn(scope)));
@@ -1701,6 +1735,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     async write(scopes, fn, copies) {
       const out = await lock(async () => {
         open();
+        dropGone();
         try { return await fn(); } finally {
           // the write itself happened: a scan that fails is logged, and the next full scan catches up
           try { scanNow(scopes); if (copies) scanNow([copies.folder], copies.heldBy); } catch (err) { log('sync scan', err); }
@@ -1805,7 +1840,7 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       log('sync ops', `${p}: the server would not take the copy the newer words were written on (${out.status} ${out.code})`);
       fs.rmSync(aheadFile(made), { force: true });
     },
-    offList: (p) => { open(); return isSynced(p) && !travels(p); },
+    offList: (p) => { open(); if (staysHere(p)) dropGone(); return isSynced(p) && !travels(p); },
     askList: (r) => { open(); return learn(r); },
     setOnMoved(fn) { onMoved = fn; },
     serversName(p) {
@@ -1847,18 +1882,19 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
       open();
       if (counted) return counted;
       const count = new Map<string, number>();
-      for (const p of new Set([...stays.values()].flatMap(heldFiles))) count.set(entryOf(p), (count.get(entryOf(p)) ?? 0) + 1);
-      counted = [...count].map(([p, n]) => ({ path: p, files: n })).sort((a, b) => (a.path < b.path ? -1 : 1));
+      for (const p of new Set([...stays.values()].filter(isListed).flatMap(heldFiles))) count.set(entryOf(p), (count.get(entryOf(p)) ?? 0) + 1);
+      const whole = (p: string) => p === '.neo' || stays.has(keyOf(p)) || stays.has(keyOf(`${p}/`));
+      counted = [...count].map(([p, n]) => ({ path: p, files: n, ...(whole(p) ? {} : { part: true as const }) })).sort((a, b) => (a.path < b.path ? -1 : 1));
       return counted;
     },
     async upload(paths) {
       await lock(() => {
         open();
-        const going = [...stays.values()].filter((name) => !paths || paths.includes(entryOf(name)));
-        const known = going.flatMap(heldFiles);
+        const going = [...stays.values()].filter((name) => isListed(name) && (!paths || paths.includes(entryOf(name))));
+        const known = new Set(going.flatMap(heldFiles).map(keyOf));
         setStays([...stays.values()].filter((name) => !going.includes(name)));
         scanNow(['']);
-        for (const p of known) if (files[p]) files[p].old = true;
+        for (const p of Object.keys(files)) if (known.has(keyOf(p))) files[p].old = true;
         dirty();
       });
       sync.nudge();

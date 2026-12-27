@@ -288,3 +288,111 @@ test('a device whose index was damaged sends what it has, as before', async (t) 
   a.crash(); await ticks(2, a);
   assert.deepEqual([names(a), await onServer('lore/Mine.html')], [[], MINE['lore/Mine.html']]);
 });
+
+const busy = () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
+
+// Rule: what could not be read at the first connect was here all the same.
+test('a file that is locked at the first connect stays too, and one the server has gives way once it can be read', async (t) => {
+  const { a, onServer } = await setup(t, { 'lore/Both.html': '<p>theirs</p>' });
+  for (const [p, text] of [['Mine', 'mine'], ['Both', 'my both']]) { fs.mkdirSync(path.join(a.root, 'lore'), { recursive: true }); fs.writeFileSync(path.join(a.root, 'lore', `${p}.html`), `<p>${text}</p>`); }
+  const read = fs.readFileSync;
+  let hits = 0;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => { if (/lore.(Mine|Both)\.html$/.test(String(args[0]))) { hits += 1; busy(); } return read(...args); });
+  await ticks(1, a);
+  t.mock.restoreAll();
+  assert.ok(hits > 0);
+  assert.deepEqual(names(a), [['lore/Mine.html', 1]]);
+  await ticks(3, a);
+  assert.deepEqual([await onServer('lore/Mine.html'), a.read('lore/Mine.html'), await onServer('lore/Both (2).html')], [null, '<p>mine</p>', null]);
+  assert.deepEqual([a.read('lore/Both.html'), a.clashes()], ['<p>theirs</p>', [['stale', 'lore/Both.html', '<p>my both</p>']]]);
+});
+
+test('a folder that cannot be looked into at the first connect puts it off, and the log says so once', async (t) => {
+  const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  fs.mkdirSync(path.join(a.root, 'writing')); fs.writeFileSync(path.join(a.root, 'writing', 'Old.html'), 'old');
+  const list = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof fs.readdirSync>) => (String(args[0]).endsWith('writing') ? busy() : list(...args)));
+  await ticks(3, a);
+  t.mock.restoreAll();
+  assert.deepEqual([a.sync.status().online, a.read('lore/Theirs.html')], [false, null]);
+  assert.equal(a.logs.filter((l) => /writing could not be looked into/.test(l)).length, 1, a.logs.join('\n'));
+  await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('writing/Old.html'), a.read('lore/Theirs.html')], [[['writing/Old.html', 1]], null, 'theirs']);
+});
+
+// Rule: a name stands for the file that was here, and ends with it.
+test('a file that takes the name of one that stayed and is gone travels as any other', async (t) => {
+  for (const crash of [false, true]) {
+    const { a, b, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+    await fill(a, { 'lore/Mine.html': 'mine', 'lore/Other.html': 'other' });
+    await ticks(2, a, b);
+    await a.remove('lore/Mine.html'); await a.remove('lore/Other.html');
+    if (crash) a.crash();
+    await a.sync.write([''], () => fs.renameSync(path.join(a.root, 'lore', 'Theirs.html'), path.join(a.root, 'lore', 'Mine.html')));
+    await a.write('lore/Other.html', 'a new note');
+    await ticks(2, a, b);
+    assert.deepEqual(b.files(), { 'lore/Mine.html': 'theirs', 'lore/Other.html': 'a new note' }, `crash: ${crash}`);
+    assert.deepEqual([names(a), await onServer('lore/Theirs.html')], [[], null]);
+  }
+});
+
+test('another program deletes what stays, and a new file has its name before or after the next look: it goes up', async (t) => {
+  const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, { 'lore/One.html': 'one', 'lore/Two.html': 'two' });
+  await ticks(1, a);
+  const at = (name: string) => path.join(a.root, 'lore', name);
+  fs.rmSync(at('One.html'));
+  await a.write('lore/One.html', 'written by the app');
+  fs.rmSync(at('Two.html')); await ticks(1, a);
+  fs.writeFileSync(at('Two.html'), 'written by another program');
+  await ticks(1, a);
+  assert.deepEqual([await onServer('lore/One.html'), await onServer('lore/Two.html'), names(a)], ['written by the app', 'written by another program', []]);
+});
+
+test('a library that is away for a moment keeps the names of what stays', async (t) => {
+  const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, MINE); await ticks(1, a);
+  fs.renameSync(a.root, `${a.root}-away`);
+  await a.sync.tick().catch(() => undefined);
+  fs.rmSync(a.root, { recursive: true, force: true });
+  fs.renameSync(`${a.root}-away`, a.root);
+  await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('lore/Mine.html')], [[['book-a', 3], ['lore/Mine.html', 2]], null]);
+});
+
+// Rule: a folder the server lists only later was here at the first connect as well.
+test('old files in a folder the server lists later stay, are named from then on, and new ones go up', async (t) => {
+  const { a, server, onServer } = await setup(t, { 'inbox/Theirs.html': 'theirs' });
+  const less = ['.neo/', 'book-*/', 'inbox/'];
+  await server.restart(less);
+  await fill(a, { 'lore/Old.html': 'old', 'inbox/Mine.html': 'mine' });
+  await ticks(2, a);
+  assert.deepEqual(names(a), [['inbox/Mine.html', 1]], 'one that is not listed cannot be uploaded');
+  await a.write('lore/Later.html', 'made later');
+  await server.restart([...less, 'lore/']); await ticks(2, a);
+  assert.deepEqual(names(a), [['inbox/Mine.html', 1], ['lore/Old.html', 1]]);
+  assert.deepEqual([await onServer('lore/Old.html'), await onServer('lore/Later.html')], [null, 'made later']);
+  // off the list again, it is not among what an upload can send, and is not forgotten
+  await server.restart(less); await ticks(1, a);
+  await a.sync.upload(); await ticks(1, a);
+  await server.restart([...less, 'lore/']); await ticks(2, a);
+  assert.deepEqual([names(a), await onServer('lore/Old.html'), await onServer('inbox/Mine.html')], [[['lore/Old.html', 1]], null, 'mine']);
+});
+
+test('what stays is not forgotten when the index is damaged or gone', async (t) => {
+  for (const how of ['damaged', 'gone']) {
+    const { a, onServer } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+    await fill(a, MINE); await ticks(1, a); a.sync.saveIndex();
+    const index = path.join(a.root, '.neo-sync', 'state.json');
+    if (how === 'gone') fs.rmSync(index); else fs.writeFileSync(index, '{"format":1,');
+    a.crash(); await ticks(2, a);
+    assert.deepEqual([names(a), await onServer('lore/Mine.html'), await onServer('book-a/book.json')], [[['book-a', 3], ['lore/Mine.html', 2]], null, null], how);
+  }
+});
+
+test('only the comments of a note the server has are said to be a part of it', async (t) => {
+  const { a } = await setup(t, { 'lore/Theirs.html': 'theirs' });
+  await fill(a, { ...MINE, 'lore/Theirs.html': 'theirs', '.neo/marks/lore/Theirs.html.json': '[]', 'stray.html': 's' });
+  await ticks(1, a);
+  assert.deepEqual(a.sync.staying(), [{ path: 'book-a', files: 3 }, { path: 'lore/Mine.html', files: 2 }, { path: 'lore/Theirs.html', files: 1, part: true }, { path: 'stray.html', files: 1 }]);
+});
