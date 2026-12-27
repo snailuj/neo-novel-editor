@@ -131,24 +131,26 @@ test('what is typed next is what it would have been without the palette, at the 
 });
 
 /** What the menu's items ask of the window and of the system from now on is written down, and not done. */
-const record = ({ app }) => app.evaluate(({ BrowserWindow, dialog, ipcMain }) => {
-  const asked = globalThis.asked = [];
-  for (const name of ['showOpenDialog', 'showMessageBox']) dialog[name] = async () => { asked.push(name); return { canceled: true, response: 0 }; };
-  const [win] = BrowserWindow.getAllWindows();
-  win.setFullScreen = () => { asked.push('full screen'); };
-  BrowserWindow.getFocusedWindow = () => win; // the tests' window is out of sight, and never has the keyboard
-  const send = win.webContents.send.bind(win.webContents);
-  win.webContents.send = (channel, message) => { if (channel === 'menu') asked.push(message); else send(channel, message); };
-  // from the palette the same goes back as the answer
-  const run = ipcMain._invokeHandlers.get('menu:run');
-  ipcMain._invokeHandlers.set('menu:run', async (e, id) => { asked.push(...await run(e, id)); return []; });
-});
+async function record({ app, page }) {
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const asked = globalThis.asked = [];
+    for (const name of ['showOpenDialog', 'showMessageBox']) dialog[name] = async () => { asked.push(name); return { canceled: true, response: 0 }; };
+    const [win] = BrowserWindow.getAllWindows();
+    win.setFullScreen = () => { asked.push('full screen'); };
+    BrowserWindow.getFocusedWindow = () => win; // the tests' window is out of sight, and never has the keyboard
+    const send = win.webContents.send.bind(win.webContents);
+    win.webContents.send = (channel, message) => { if (channel === 'menu') asked.push(message); else send(channel, message); };
+  });
+  // from the palette the same comes back as the answer, and is handed to whoever listens for the menu
+  await page.evaluate(() => { window.heard = []; window.neo.onMenu((message) => { window.heard.push(message); }); });
+}
 /** What was asked since the last time this was. */
-const asked = ({ app }) => app.evaluate(() => globalThis.asked.splice(0));
+const asked = async ({ app, page }) => [...await app.evaluate(() => globalThis.asked.splice(0)), ...await page.evaluate(() => window.heard.splice(0))];
 /** The next thing asked. */
 async function next(vault, words) {
-  await expect.poll(() => vault.app.evaluate(() => globalThis.asked.length), { message: words }).toBeGreaterThan(0);
-  return asked(vault);
+  const all = [];
+  await expect.poll(async () => all.push(...await asked(vault)), { message: words }).toBeGreaterThan(0);
+  return all;
 }
 
 /** The menu as it stands: each item's words, with the submenu's before them, and whether it can be used. */
