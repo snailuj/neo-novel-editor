@@ -210,3 +210,24 @@ test('state() passes on the history sync the server sends', async () => {
   assert.deepEqual(await remote.state(), { epoch: 'e', seq: 1, history: { sync } });
   assert.deepEqual(await answering(async () => new Response('{"epoch":"e","seq":1,"history":{}}')).state(), { epoch: 'e', seq: 1 });
 });
+
+// Rule: a save the server merged with words left out is recorded, and one that kept every word is not.
+for (const [name, theirs, records] of [['leaves words out', '<p>theirs</p>', 1], ['keeps every word', '<p>mine and theirs</p>', 0]] as const) {
+  test(`a merged save that ${name} records ${records} merged clash`, async (t) => {
+    const { client } = await startServer(t, tempHoard(t));
+    const real = createRemote({ url: client.url, device: 'a' });
+    const a = device(t, null, {
+      remote: {
+        ...real,
+        put: async (p, _bytes, base, key) => { const out = await real.put(p, Buffer.from(theirs), base, key); return out.ok ? { ...out, merged: true } as typeof out : out; },
+      },
+    });
+    let heard = 0;
+    a.sync.onChange(() => { heard = a.sync.status().clashes; });
+    await a.write('c.html', '<p>mine</p>');
+    await a.sync.tick();
+    assert.equal(a.read('c.html'), theirs);
+    assert.deepEqual(a.sync.clashes().map((c) => [c.kind, c.path, c.kept]), records ? [['merged', 'c.html', undefined]] : []);
+    assert.equal(heard, records);
+  });
+}

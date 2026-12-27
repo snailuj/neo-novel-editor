@@ -74,8 +74,8 @@ const REWRITTEN = 1;
 export interface Clash {
   at: string;
   path: string;
-  /** stale: both sides changed it; deleted-here: deleted here, changed there; refused: the server will not take it. */
-  kind: 'stale' | 'deleted-here' | 'refused';
+  /** stale: both sides changed it; deleted-here: deleted here, changed there; refused: the server will not take it; merged: the server took it in but left words out. */
+  kind: 'stale' | 'deleted-here' | 'refused' | 'merged';
   /** The server version now in the local copy, for stale and deleted-here. */
   version?: string;
   /** The server's code and status, for refused. */
@@ -1144,7 +1144,10 @@ export function createSync({ root, log, remote: initialRemote = null, saveDelayM
     // leave nothing to fetch it until it next changed.
     const got = out.merged && out.version !== null ? await fetchFile(r, p) : null;
     await lock(() => {
-      outcome?.(out.merged && holdsMore(p, job.bytes, got?.bytes ?? null) ? 'part' : 'whole');
+      const part = out.merged === true && holdsMore(p, job.bytes, got?.bytes ?? null);
+      outcome?.(part ? 'part' : 'whole');
+      // a file gone since was not merged with words left out; it was deleted
+      if (part && got) record({ at: new Date().toISOString(), path: p, kind: 'merged', code: 'the server kept its own words where both changed them', version: got.version });
       if (out.merged) localFirst(p); // an edit made outside the store during the send becomes a local edit first
       const later = journal.latest(p);
       // an entry alone does not show anything newer: after a crash that lost the index, a scan journals the sent bytes again
