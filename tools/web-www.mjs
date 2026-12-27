@@ -46,6 +46,8 @@ const HOME_SCREEN = `<title>Neohoard</title>
 index = edit(index, '<title>NEO Pocket</title>', HOME_SCREEN);
 index = edit(index, '<h1>NEO</h1>', '<h1>Neohoard</h1>');
 index = edit(index, '<link rel="stylesheet" href="pocket.css" />', '<link rel="stylesheet" href="pocket.css" />\n  <link rel="stylesheet" href="web.css" />');
+// the command palette, first of those that listen for keys, as in index.html of the desktop app
+index = edit(index, '<script src="i18n.js"></script>', '<script src="i18n.js"></script>\n  <script src="palette.js"></script>');
 index = edit(index, '<script src="pocket-bridge.js"></script>', '<script src="web-shell.js"></script>\n  <script src="pocket-bridge.js"></script>\n  <script src="web-bridge.js"></script>');
 // the Notes screen and the plugin that fills it, which Pocket's page does without
 const desktop = await readFile(path.join(root, 'index.html'), 'utf8');
@@ -75,7 +77,7 @@ for (const file of ['web.css', 'capture.html', 'capture.css', 'app.webmanifest',
 }
 
 await build({
-  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts' },
+  entryPoints: { 'web-shell': 'src/web/shell.ts', 'web-bridge': 'src/web/bridge.ts', capture: 'src/web/capture.ts', palette: 'src/palette/window.ts' },
   absWorkingDir: root,
   outdir: out,
   bundle: true,

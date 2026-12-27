@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchProfile } from '../support/electron-profile.mjs';
-import { PAGE, caretAt, pageBeside, pageFile, columnSettled } from '../support/pane-page.mjs';
+import { NOTE_LINES, PAGE, caretAt, pageBeside, pageFile, columnSettled } from '../support/pane-page.mjs';
 
 // Rule: what was typed in the pane before NEO closes is in the page's file, or is offered
 // when the page is next opened. NEO closes here the ways a writer closes it, by quitting
@@ -59,9 +59,8 @@ async function acrossQuit(first, second, options = {}) {
 
 async function typeInNote(page) {
   await openPage(page, NOTE);
-  await page.getByRole('button', { name: 'Edit this note' }).click();
-  await expect(page.locator(EDITOR)).toBeFocused();
   await page.locator('.hoard-note-editor .cm-line', { hasText: 'The wall is old.' }).click();
+  await expect(page.locator(EDITOR)).toBeFocused();
   await page.keyboard.press('End');
   await page.keyboard.type(TYPED);
   expect(await noteState(page)).toMatchObject({ editing: NOTE, pending: true });
@@ -80,7 +79,7 @@ for (const way of Object.keys(WAYS)) {
       const later = HARBOUR.replace('new', 'sold');
       await writeFile(path.join(library, ...NOTE.split('/')), later);
       await openPage(page, NOTE);
-      expect(await noteState(page)).toMatchObject({ editing: null, kept: [] });
+      expect(await noteState(page)).toMatchObject({ editing: NOTE, pending: false, kept: [] });
       expect(pageFile(library, NOTE)).toBe(later);
     });
   });
@@ -140,7 +139,7 @@ const ELSEWHERE = {
 for (const [where, since] of Object.entries(ELSEWHERE)) {
   test(`words saved as NEO quit are not asked about when the note was changed since ${where}`, async () => {
     await sentThenChanged(since, async ({ page, library }) => {
-      await expect.poll(() => noteState(page)).toMatchObject({ editing: null, conflict: false, kept: [] });
+      await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, pending: false, conflict: false, kept: [] });
       expect(pageFile(library, NOTE)).toBe(since);
     });
   });
@@ -168,9 +167,9 @@ for (const [how, since] of Object.entries(GONE)) {
 
 const BESIDE = '.hoard-note-beside';
 const besideTheNote = async ({ page, library }, since) => {
-  await expect.poll(() => noteState(page)).toMatchObject({ editing: null, conflict: false, kept: [] });
+  await expect.poll(() => noteState(page)).toMatchObject({ editing: NOTE, pending: false, conflict: false, kept: [] });
   await expect(page.locator(`${BESIDE}-words`)).toHaveText(`The wall is old.${TYPED}`);
-  await expect(page.locator(PAGE)).toBeVisible();
+  await expect(page.locator(EDITOR)).toBeVisible();
   expect(pageFile(library, NOTE)).toBe(since);
 };
 test('words that could not be saved as NEO quit are shown when the note is next opened', async () => {
@@ -212,7 +211,6 @@ test('words beside a note stay past a move, a restart and more typing, until the
     await openPage(page, NOTE);
     await besideTheNote(beside, since);
 
-    await page.getByRole('button', { name: 'Edit this note' }).click();
     await page.locator('.hoard-note-editor .cm-line', { hasText: 'They leak.' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' All of them.');
@@ -301,7 +299,7 @@ for (const [how, { open, sees }] of Object.entries(OPENED)) {
       await open(page);
       await expect(page.locator(`${BESIDE}-words`)).toHaveText('The wall is old. It leans.');
       await page.waitForTimeout(500);
-      await expect(page.locator(`${PAGE} > p`, { hasText: sees })).toBeInViewport();
+      await expect(page.locator(NOTE_LINES, { hasText: sees })).toBeInViewport();
     });
   });
 }

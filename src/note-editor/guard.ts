@@ -17,13 +17,13 @@ import { cellStarting, keepsToCell, readGrid, type CellInNote } from './grid.ts'
 import { follow, tablesIn, type Tables } from './keep-place.ts';
 import { parseModel, type Model, type Range } from './model.ts';
 import { footing, LINE, oneLineApart } from './shape.ts';
-import { modelField, rawChanges, reshape, throughCell, type Raw } from './state.ts';
+import { modelField, rawChanges, readable, reshape, throughCell, type Raw } from './state.ts';
 
 /** How many faults a cell's tags had before an edit, which undoing the edit may bring back. */
 const faultsBefore = StateEffect.define<number>();
 
 // HTML view keeps no model, and its undo reaches the same edits
-const modelOf = (state: EditorState): Model => state.field(modelField, false) ?? parseModel(state.sliceDoc());
+const modelOf = (state: EditorState): Model => state.field(modelField, false) ?? parseModel(readable(state));
 const cellBefore = ({ startState }: Transaction, start: number): CellInNote | null => cellStarting(modelOf(startState), start);
 
 /** A cell the writer took out, by the note it was last in and where it started there. */

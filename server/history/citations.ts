@@ -3,7 +3,7 @@
 // grammar in librarian/links.ts. A paragraph of class wiki-code is fenced code, so it is
 // skipped. Pure.
 import { maskCodeSpans, WIKILINK } from '../../src/librarian/links.ts';
-import { textUnits } from '../../src/hoard/pages/rewrite.ts';
+import { unitsOf } from '../../src/librarian/html-note.ts';
 
 export interface Citation {
   /** The link as written. */
@@ -27,7 +27,7 @@ export function citationsIn(html: string): Citation[] {
     if (CODE_CLASS.test(p[1] ?? '')) continue;
     const inner = p[2]!;
     if (!inner.includes('[[')) continue;
-    for (const m of maskCodeSpans(textUnits(inner).text).matchAll(WIKILINK)) {
+    for (const m of maskCodeSpans(unitsOf(inner).text).matchAll(WIKILINK)) {
       const anchor = m.groups!['anchor'];
       if (!anchor || !/^#?\^/.test(anchor)) continue;
       found.push({ link: m[0].replace(/^!/, ''), target: m.groups!['target']!.trim(), id: anchor.replace(/^#?\^/, '').trim() });

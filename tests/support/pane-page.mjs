@@ -123,3 +123,50 @@ export const paneAlert = '.hoard-pane-marks .hoard-alert';
 export const keptWords = '.hoard-note-beside [role=textbox]';
 export const PAGE = '.hoard-wiki-page';
 export const LINES = '.hoard-wiki-page > p';
+
+/** An ordinary HTML note's text, in the editor it opens in. */
+export const NOTE = '.hoard-note-editor .cm-content';
+/** Its lines, and each cell of a table in it. The first heading is not one where it only says the title. */
+export const NOTE_LINES = '.hoard-note-editor :is(.cm-line, :is(.hne-block, .hne-table) :is(td, th))';
+
+/** Where the words of a note are on the screen, from their first letter to their last. */
+export const wordsAt = (page, words) => page.evaluate(({ words, NOTE }) => {
+  const shown = [...document.querySelectorAll(NOTE)].find((el) => el.getBoundingClientRect().height);
+  for (const line of shown.querySelectorAll('.cm-line, .hne-block, .hne-table :is(td, th)')) {
+    const nodes = [];
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.parentElement.getClientRects().length) nodes.push(node);
+    const from = nodes.map((n) => n.data).join('').indexOf(words);
+    if (from === -1) continue;
+    const range = document.createRange();
+    let at = 0;
+    for (const node of nodes) {
+      if (from >= at && from < at + node.length) range.setStart(node, from - at);
+      if (from + words.length > at && from + words.length <= at + node.length) range.setEnd(node, from + words.length - at);
+      at += node.length;
+    }
+    const rects = [...range.getClientRects()].filter((r) => r.width);
+    const [first, last] = [rects[0], rects.at(-1)];
+    return { middle: { x: first.left + first.width / 2, y: first.top + first.height / 2 }, from: { x: first.left + 0.5, y: first.top + first.height / 2 }, to: { x: last.right - 0.5, y: last.top + last.height / 2 } };
+  }
+  throw new Error(`no words ${words} in the note`);
+}, { words, NOTE });
+
+/** `words` of a note selected with a drag. */
+export async function dragOver(page, words) {
+  const { from, to } = await wordsAt(page, words);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.mouse.up();
+}
+
+/** A click in the middle of `words` of a note, or of what stands on their first line. */
+export async function clickOn(page, words) {
+  const { middle } = await wordsAt(page, words);
+  await page.mouse.click(middle.x, middle.y);
+}
+
+/** The words of the note marked under a name, as the screen has them. */
+export const marked = (page, name) => page.evaluate((name) => [...CSS.highlights.get(name) ?? []].map(String), name);

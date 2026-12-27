@@ -210,7 +210,7 @@ for (const [way, go] of Object.entries(WAYS)) {
     await onNotes(async (vault) => {
       let { page } = vault;
       await openNote(page, 'Tide tables', 'Lore', 'Coast');
-      await page.locator(`${PAGE} .hoard-wiki-page > p`, { hasText: 'floods twice a day' }).dblclick({ position: { x: 30, y: 10 } });
+      await page.locator(LINES, { hasText: 'floods twice a day' }).dblclick({ position: { x: 30, y: 10 } });
       await page.getByRole('button', { name: 'Comment on selection' }).click();
       await expect(page.locator(COMPOSER)).toBeFocused();
       const about = await page.locator(`${PAGE} .hoard-pane-composer:not(.hoard-pane-suggester) .s-ch`).textContent();
@@ -298,7 +298,7 @@ const CARDS = `${PAGE} .hoard-pane-marks .hoard-mark`;
 const marksOf = (library, id) => JSON.parse(readFileSync(path.join(library, '.neo', 'marks', ...id.split('/')) + '.json', 'utf8')).marks;
 const marksOfTides = (library) => marksOf(library, TIDES);
 async function comment(page, words) {
-  await page.locator(`${PAGE} .hoard-wiki-page > p`).first().dblclick({ position: { x: 45, y: 10 } });
+  await page.locator(LINES).first().dblclick({ position: { x: 45, y: 10 } });
   await page.locator(`${PAGE} .hoard-pane-add`).click();
   await page.keyboard.type(words);
   await page.keyboard.press('Control+Enter');
@@ -428,8 +428,8 @@ test('words kept in one vault are not in another with the same pages, and are th
       await expect(page.locator(COMPOSER)).toBeVisible({ visible: there });
       if (there) await expect(page.locator(COMPOSER)).toHaveValue('Ask about the moon');
       await openNote(page, 'Tide tables', 'Lore', 'Coast');
-      await expect(page.locator(EDITOR)).toBeVisible({ visible: there });
-      if (there) await expect(page.locator(EDITOR)).toContainText(`twice a day.${TYPED}`);
+      await expect(page.locator(EDITOR)).toContainText(there ? `twice a day.${TYPED}` : 'twice a day.');
+      if (!there) await expect(page.locator(EDITOR)).not.toContainText(TYPED);
       await openNote(page, 'Ada Vell', 'Wiki');
       await expect(page.locator(`${PAGE} .hoard-note-beside`)).toBeVisible({ visible: there });
       if (there) await expect(page.locator(`${PAGE} .hoard-note-beside [role=textbox]`)).toHaveText(MINE);

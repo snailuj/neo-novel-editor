@@ -51,7 +51,7 @@ test('a refusal says why it cannot be done and what to do instead', () => {
     for (const why of ['stale', 'several'] as const) assert.match(refusal(why, verdict), /changed somewhere else.*nothing was changed.*shown again as it is now/);
     for (const why of ['formatting', 'list'] as const) {
       const said = refusal(why, verdict);
-      assert.match(said, /Edit this note/, said);
+      assert.match(said, /Change the words in the note by hand/, said);
       assert.match(said, verdict === 'accept' ? /cannot be accepted.*decline it/ : /cannot be declined.*accept it/, said);
     }
   }

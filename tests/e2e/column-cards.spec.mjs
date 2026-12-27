@@ -256,27 +256,29 @@ test('from the keyboard, Reply keeps its button and Resolve leaves the keyboard 
   });
 });
 
-test('after a click on Done, Space does not open the editor again and Back keeps the keyboard', async () => {
+test('after the page menu shows the raw HTML, Space does not open the menu again, and Back keeps the keyboard', async () => {
   await beside(async ({ page }) => {
-    const edit = page.getByRole('button', { name: 'Edit this note' });
     const editor = page.locator('.hoard-note-editor .cm-content');
-    await press(page, edit);
+    const raw = page.locator('.hoard-note-editor').getByText('<title>Tides</title>');
+    const item = (name) => page.locator('.pop-menu').getByText(name);
+    await press(page, page.locator('.hoard-col-actions'));
+    await press(page, item('Show raw HTML'));
+    await expect(raw).toBeVisible();
     await expect(editor).toBeFocused();
-    await press(page, page.getByRole('button', { name: 'Done' }));
-    await expect(edit).toBeVisible();
     await page.waitForTimeout(300);
     await page.keyboard.press('Space');
     await page.waitForTimeout(300);
-    await expect(editor).toHaveCount(0);
+    await expect(page.locator('.pop-menu')).toHaveCount(0);
+    await expect(raw).toBeVisible();
     expect(await keyboardIn(page)).toBe(true);
-    // from the keyboard the button has it, and is drawn over by a page with none
-    await edit.focus();
+    // and from the keyboard
+    await page.locator('.hoard-col-actions').focus();
     await page.keyboard.press('Enter');
+    await expect(item('Show live preview')).toBeVisible();
+    await item('Show live preview').focus();
+    await page.keyboard.press('Enter');
+    await expect(raw).toHaveCount(0);
     await expect(editor).toBeFocused();
-    await page.getByRole('button', { name: 'Done' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(editor).toHaveCount(0);
-    await expect(edit).toBeFocused();
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator(PAGE)).toHaveText('Another page.');
     await expect.poll(() => keyboardIn(page)).toBe(true);

@@ -285,7 +285,9 @@ for (const [when, { pause, end }] of Object.entries({
       await openNote(vault.page, 'Tide tables', 'Lore', 'Coast');
       await saveStarts(vault.page);
       expect(onDisk(vault.library, TIDES)).toBe(NOTES[TIDES]);
-      await expect(vault.page.locator(EDITOR)).toBeHidden();
+      await expect(vault.page.locator(EDITOR)).toContainText('The harbour.');
+      await expect(vault.page.locator(EDITOR)).not.toContainText('She waits.');
+      expect(await vault.page.evaluate(() => window.hoard.paneMarks.state().note)).toMatchObject({ pending: false, conflict: false, beside: null, kept: [] });
     } finally {
       await vault.fixture.close().catch(() => {});
       await rm(vault.profile, { recursive: true, force: true });

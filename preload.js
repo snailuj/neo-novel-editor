@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+let heard = null; // onMenu's listener
+
 contextBridge.exposeInMainWorld('neo', {
   platform: process.platform,
   // macOS: the system dictionary panel for the selected word (#179)
@@ -113,5 +115,9 @@ contextBridge.exposeInMainWorld('neo', {
   setUiLanguage: (code) => ipcRenderer.send('i18n:set', code),
   setPressHold: (on) => ipcRenderer.send('pressHold:set', on),
   viewState: (st) => ipcRenderer.send('view:state', st),
-  onMenu: (cb) => ipcRenderer.on('menu', (_e, msg) => cb(msg))
+  // the menu's items as commands, for the command palette (menu-commands.js). Running one hands onMenu
+  // what a click on it would have, and answers once that is done, or fails as it did
+  menuCommands: () => ipcRenderer.sendSync('menu:commands'),
+  runMenuCommand: async (id) => { for (const msg of await ipcRenderer.invoke('menu:run', id)) await heard(msg); },
+  onMenu: (cb) => { heard = cb; ipcRenderer.on('menu', (_e, msg) => cb(msg)); }
 });

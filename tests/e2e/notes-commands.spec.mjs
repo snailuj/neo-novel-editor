@@ -184,7 +184,7 @@ test('Ctrl+Z and Esc on the Notes screen leave a book moved on the shelf where i
       lastShelfMove = { bookId: shelf.bookIds[0], title: 'Synthetic book', author: 'Another name', shelfId: shelf.id, index: 0, authorId: null, at: Date.now() };
     });
     for (const [spot, go] of Object.entries(SPOTS)) {
-      // Esc ends the editing, or goes to the row, so each starts from the spot again
+      // Esc goes to the row, so each starts from the spot again
       for (const key of ['Control+z', 'Escape']) {
         await go(page);
         await moved();
@@ -240,9 +240,10 @@ test('a right-click on the Notes screen offers the words\' own menu and nothing 
       Menu.prototype.popup = function popup() { globalThis.__popped.push(this.items.filter((item) => item.type !== 'separator').map((item) => item.label)); };
     });
     const popped = () => app.evaluate(() => globalThis.__popped.splice(0));
-    const line = page.locator(`${PAGE} .hoard-wiki-page > p`, { hasText: 'floods twice a day' });
-    await line.dblclick({ position: { x: 30, y: 10 } });
-    await line.click({ button: 'right', position: { x: 30, y: 10 } });
+    // words only read, and words typed in
+    const title = page.locator(`${PAGE} .hoard-wiki-title`);
+    await title.dblclick({ position: { x: 30, y: 10 } });
+    await title.click({ button: 'right', position: { x: 30, y: 10 } });
     await expect.poll(popped).toEqual([['Copy', 'Select All']]);
     await editAt(page, 'floods twice a day');
     await page.locator(`${EDITOR} .cm-line`, { hasText: 'floods twice a day' }).last().click({ button: 'right' });

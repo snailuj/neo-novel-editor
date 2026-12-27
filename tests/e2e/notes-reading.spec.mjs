@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { seedBook } from '../support/electron-profile.mjs';
 import { pagesTab } from '../support/library-pages.mjs';
-import { PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
+import { EDITOR, PAGE, TIDES, VAULT, answers, editAt, launchVault, openNote, placeButton, row, showing, unfold } from '../support/notes-vault.mjs';
 
 // Rule: a call that is slow or fails is said in words, beside a Try again that asks once more, and is
 // never drawn as if the answer were nothing: not an empty list, not an empty note, not a note with no
@@ -27,7 +27,7 @@ const READS = {
     },
     where: '#notes-page',
     says: { fail: '“Tide tables” could not be read: the disk could not be reached.', hang: '“Tide tables” is taking a while to open.' },
-    came: (page) => expect(page.locator(`${PAGE} .hoard-wiki-page`)).toContainText('floods twice a day'),
+    came: (page) => expect(page.locator(EDITOR)).toContainText('floods twice a day'),
   },
   'marks.list': {
     async ask({ page }) { await openNote(page, 'Tide tables', 'Lore', 'Coast'); },
@@ -82,7 +82,7 @@ test('a list read again that fails leaves the list as it was, and the note open'
     await expect(row(page, 'Tide tables')).toBeVisible();
     await expect(page.locator(`${PAGE} .hoard-wiki-title`)).toHaveText('Tide tables');
     expect(VAULT[TIDES]).toContain('floods twice a day');
-    await expect(page.locator(`${PAGE} .hoard-wiki-page`)).toContainText('floods twice a day');
+    await expect(page.locator(EDITOR)).toContainText('floods twice a day');
   } finally {
     await vault.fixture.close();
   }

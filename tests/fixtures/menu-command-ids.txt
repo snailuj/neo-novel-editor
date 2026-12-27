@@ -1,0 +1,99 @@
+File/Options…
+hide
+hideOthers
+unhide
+quit
+File/Export/Plain Text (.txt)
+File/Export/Markdown (.md)
+File/Export/Web Page (.html)
+File/Export/PDF (.pdf)
+File/Export/Word (.docx)
+File/Export/EPUB (.epub)
+File/Export/Paperback for KDP…
+File/Export/Manuscript Format…
+File/Email Draft to Myself
+File/Email Settings…
+File/Take Snapshot
+File/Cover Art…
+File/Goals…
+File/Import Manuscripts…
+File/Import Chapters…
+File/Reshelve a Book…
+File/Library Folder…
+close
+undo
+redo
+cut
+copy
+paste
+pasteAndMatchStyle
+selectAll
+Edit/Find & Replace
+Edit/Spellcheck Pass
+Format/Body Font/Georgia
+Format/Body Font/Palatino
+Format/Body Font/Baskerville
+Format/Body Font/Hoefler Text
+Format/Body Font/Iowan Old Style
+Format/Body Font/Jost
+Format/Body Font/iA Writer Quattro
+Format/Body Font/Other Font…
+Format/Drop Cap Style/Literary
+Format/Drop Cap Style/Fantasy
+Format/Drop Cap Style/Sci-Fi
+Format/Drop Cap Style/Off
+Format/Align Paragraph/Left
+Format/Align Paragraph/Center
+Format/Align Paragraph/Right
+Format/Align Paragraph/Justify
+Format/Align Book Prose/Left
+Format/Align Book Prose/Center
+Format/Align Book Prose/Right
+Format/Align Book Prose/Justify
+Format/Larger Text
+Format/Smaller Text
+Format/Reset Text Size
+Format/Show Pages
+Format/Two Pages Side by Side
+Format/Page Width/Regular
+Format/Page Width/Wide
+Format/Page Width/Wider
+Format/Typewriter Scrolling
+Format/Flush Paragraph
+Format/Poetry Paragraph
+View/Keyboard Shortcuts…
+View/Full Screen
+View/Focus Mode/Cycle
+View/Focus Mode/Sentence
+View/Focus Mode/Paragraph
+View/Focus Mode/Off
+View/Page/Night
+View/Page/Paper
+View/Page/Light
+View/Brighter Interface
+minimize
+zoom
+front
+Help/NEO Shortcuts
+Help/What’s New in NEO…
+Help/NEO for iPad and iPhone…
+Help/About NEO
+Help/Check for Update…
+File/Export/Fountain (.fountain)
+File/Export/Final Draft (.fdx)
+Format/Scene Heading
+Format/Action
+Format/Character
+Format/Parenthetical
+Format/Dialogue
+Format/Transition
+Format/Shot
+Format/Underline Scene Headings
+Format/(CONT'D) for a Returning Speaker
+Format/Body Font/Cambria
+Format/Body Font/Constantia
+Format/Body Font/Gelasio
+Format/Body Font/TeX Gyre Pagella
+Format/Body Font/Libre Baskerville
+Format/Body Font/Alegreya
+Format/Body Font/Source Serif Pro

@@ -23,6 +23,7 @@ import { differences, differencesRound } from './patch.ts';
 import { heldPress } from './press.ts';
 import { modelField, trusted } from './state.ts';
 import { theme } from './theme.ts';
+import { snap } from './units.ts';
 
 export type { NoteHit, NoteHost, NoteRef };
 export type Mode = "live" | "source";
@@ -90,7 +91,8 @@ const markup = HighlightStyle.define([
 const source: Extension = [
   html(),
   syntaxHighlighting(markup),
-  keymap.of(defaultKeymap),
+  // Esc is the page's in both views, words selected or not
+  keymap.of(defaultKeymap.filter(({ key }) => key !== "Escape")),
   EditorView.editorAttributes.of({ class: "hne-editor hne-source" }),
 ];
 
@@ -196,7 +198,14 @@ export function createHtmlEditor(parent: HTMLElement, options: EditorOptions): H
       if (next === mode) return;
       mode = next;
       leaveDraft(view);
-      keepingFocus(() => { view.dispatch({ effects: modes.reconfigure(mode === "live" ? page : source) }); });
+      keepingFocus(() => {
+        view.dispatch({ effects: modes.reconfigure(mode === "live" ? page : source) });
+        if (mode === "source" || view.state.field(placeField, false)) return;
+        // a caret left in a tag comes out where the words are
+        const model = view.state.field(modelField);
+        const { anchor, head } = view.state.selection.main;
+        view.dispatch({ selection: EditorSelection.single(snap(model, anchor, 1), snap(model, head, 1)) });
+      });
     },
     setReadOnly(on) {
       readOnly = on;
