@@ -99,7 +99,7 @@ test('a save of what the disk already holds, and a retried save an outside edit 
   const retry = await changedOutside(t, edited);
   const answer = await retry.tree.put('wiki/a.html', Buffer.from('v1'), NEW);
   // The seq from before the edit, so a client that reads changes from it still hears of the edit.
-  assert.deepEqual(answer, { version: retry.v1, seq: retry.seq });
+  assert.deepEqual(answer, { version: retry.v1, seq: retry.seq, sent: retry.v1 });
   assert.equal(onDisk(retry.h, 'wiki/a.html'), 'by hand');
   assert.deepEqual(retry.tree.changes(answer.seq, 50).changes, [{ path: 'wiki/a.html', version: hand }]);
   await retry.tree.close();
@@ -127,7 +127,7 @@ test('a save that names the outside edit it replaces is written, also when it pu
   };
   for (const [name, { outside, pre }] of Object.entries(cases)) {
     const { h, tree, v1, seq, since } = await changedOutside(t, outside);
-    assert.deepEqual(await tree.put('wiki/a.html', Buffer.from('v1'), pre(h)), { version: v1, seq: seq + 2 }, `${name}: one seq for the edit, one for the save`);
+    assert.deepEqual(await tree.put('wiki/a.html', Buffer.from('v1'), pre(h)), { version: v1, seq: seq + 2, sent: v1 }, `${name}: one seq for the edit, one for the save`);
     assert.equal(onDisk(h, 'wiki/a.html'), 'v1', name);
     assert.deepEqual(since(), [{ path: 'wiki/a.html', version: v1 }], name);
     await tree.close();
@@ -263,6 +263,29 @@ test('a read of a path the tree holds none for looks at the disk before it answe
   assert.equal((await tree.read('wiki/b.html')).bytes.toString(), 'made by hand');
   assert.deepEqual(since(), [{ path: 'wiki/b.html', version: blob(h.repo, 'made by hand') }]);
   await tree.close();
+});
+
+test('a save or a move is refused when another program changes the file after the server looked at it and before it is replaced', async (t) => {
+  const acts = {
+    save: (tree: Awaited<ReturnType<typeof openTree>>, v: string) => tree.put('wiki/a.html', Buffer.from('v2'), { ifMatch: v }),
+    move: (tree: Awaited<ReturnType<typeof openTree>>, v: string) => tree.move('wiki/a.html', 'wiki/b.html', v),
+  };
+  for (const [name, act] of Object.entries(acts)) {
+    const h = tempHoard(t);
+    const armed = { on: false };
+    const readFile = async (file: string) => {
+      const bytes = readFileSync(file);
+      if (armed.on && file.endsWith('a.html')) { armed.on = false; edited(h); }
+      return bytes;
+    };
+    const { tree } = await openTestTree(h, captureLog(), { readFile });
+    const { version: v1 } = await tree.put('wiki/a.html', Buffer.from('v1'), NEW);
+    armed.on = true;
+    const err = await refused(act(tree, v1), 'stale', 412);
+    assert.deepEqual([armed.on, err.extra.version], [false, blob(h.repo, 'by hand')], name);
+    assert.deepEqual([readdirSync(at(h, 'wiki')), onDisk(h, 'wiki/a.html')], [['a.html'], 'by hand'], name);
+    await tree.close();
+  }
 });
 
 /** A tree whose renames onto the library fail with EBUSY while `hold.busy` lasts, as Windows does for a file another program has open. */

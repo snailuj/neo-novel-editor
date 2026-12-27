@@ -351,21 +351,26 @@ async function takenOutUnheard(t: Cleanup, wrap?: (r: Remote) => Remote) {
   return { a, b, clock };
 }
 for (const typed of ['before the save goes again', 'after it went again', 'not at all'] as const) {
-  test(`a new chapter whose answer was lost, taken out on another device, is in the book again: words typed ${typed}`, async (t) => {
+  // With nothing typed since, the other device saw every word it took out, and the server knows the save
+  // sent again for the one it had, so the delete stands.
+  test(`a new chapter whose answer was lost, taken out on another device, is ${typed === 'not at all' ? 'still out' : 'in the book again'}: words typed ${typed}`, async (t) => {
     const { a, b, clock } = await takenOutUnheard(t);
     const more = '<p>c3 and more of a</p>';
     if (typed === 'before the save goes again') await a.write(chapter('c3'), more);
     if (typed === 'after it went again') a.faults.push({ kind: 'during', call: 'put', path: chapter('c3'), run: () => a.write(chapter('c3'), more) });
     await settle(a, b); clock.at += 11 * 60_000; await settle(a, b);
     agreed(a, b);
-    assert.deepEqual([order(b), b.read(chapter('c3'))], [['c1', 'c3'], typed === 'not at all' ? '<p>c3</p>' : more]);
+    assert.deepEqual([order(b), b.read(chapter('c3'))], typed === 'not at all' ? [['c1'], null] : [['c1', 'c3'], more]);
   });
 }
 
 test('the same when the device stops right after the save went again, or the server\'s index was built anew meanwhile', async (t) => {
   for (const how of ['stops', 'index'] as const) {
     const index = { anew: false };
-    const { a, b } = await takenOutUnheard(t, (r) => ({ ...r, changes: async (since, limit) => { const page = await r.changes(since, limit); return index.anew ? { ...page, epoch: 'anew' } : page; } }));
+    const { a, b } = await takenOutUnheard(t, (r) => {
+      const anew = async <T extends object>(answer: Promise<T>) => (index.anew ? { ...await answer, epoch: 'anew' } : answer);
+      return { ...r, state: () => anew(r.state()), changes: (since, limit) => anew(r.changes(since, limit)) };
+    });
     await a.write(chapter('c3'), '<p>c3 and more of a</p>');
     if (how === 'index') index.anew = true;
     else { a.faults.push({ kind: 'lost', call: 'put', path: chapter('c3') }, { kind: 'drop', call: 'changes', times: 1 }); await a.sync.push(); a.crash(); }
