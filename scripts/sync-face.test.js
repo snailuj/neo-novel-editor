@@ -181,30 +181,30 @@ test('the accessible name starts with the visible word and adds files waiting an
 // ---- the popover
 
 test('the header per face: title, the line under it, the times and the one button', () => {
-  const local = api.syncHeader('local', snap({ server: null }), NOW);
+  const local = api.syncHeader('local', snap({ server: null }));
   assert.equal(local.title, 'Local only');
   assert.equal(local.action, 'connect');
-  const checking = api.syncHeader('checking', snap(), NOW);
+  const checking = api.syncHeader('checking', snap());
   assert.equal(checking.detail, 'Connecting to library.local:8417.');
   assert.equal(checking.action, null);
-  const insync = api.syncHeader('insync', snap({ lastSync: iso(new Date(2026, 11, 27, 14, 31).getTime()) }), NOW);
+  const insync = api.syncHeader('insync', snap({ lastSync: iso(new Date(2026, 11, 27, 14, 31).getTime()) }));
   assert.equal(insync.times, 'Last checked 14:31');
-  assert.equal(api.syncHeader('waiting', snap({ lastSync: iso(new Date(2026, 11, 27, 14, 31).getTime()) }), NOW).times, 'Last in sync 14:31');
+  assert.equal(api.syncHeader('waiting', snap({ lastSync: iso(new Date(2026, 11, 27, 14, 31).getTime()) })).times, 'Last in sync 14:31');
   const off = snap({ online: false, lastSync: iso(new Date(2026, 11, 27, 14, 2).getTime()), nextAttemptAt: iso(new Date(2026, 11, 27, 14, 33).getTime()), lastError: { kind: 'network', status: null, message: '' } });
-  const offline = api.syncHeader('offline', off, NOW);
+  const offline = api.syncHeader('offline', off);
   assert.equal(offline.detail, 'NEO can’t reach library.local:8417. Your edits are saved on this computer and go to the server when it can.');
   assert.equal(offline.times, 'Last in sync 14:02 · next try 14:33');
   assert.equal(offline.action, 'try');
-  assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'http', status: 503, message: '' } }, NOW).detail, /^The server at library\.local:8417 answered with an error \(503\)\./);
-  assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'paused', status: 503, message: '' } }, NOW).detail, /^The server has paused its library/);
-  assert.equal(api.syncHeader('offline', { ...off, lastSync: null }, NOW).times, 'Next try 14:33', 'never in sync yet');
+  assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'http', status: 503, message: '' } }).detail, /^The server at library\.local:8417 answered with an error \(503\)\./);
+  assert.match(api.syncHeader('offline', { ...off, lastError: { kind: 'paused', status: 503, message: '' } }).detail, /^The server has paused its library/);
+  assert.equal(api.syncHeader('offline', { ...off, lastSync: null }).times, 'Next try 14:33', 'never in sync yet');
 });
 
 test('Catching up shows its progress, with a bar only when the total is known', () => {
-  const unknown = api.syncHeader('catchup', snap({ resync: { running: true, checked: 412, total: null } }), NOW);
+  const unknown = api.syncHeader('catchup', snap({ resync: { running: true, checked: 412, total: null } }));
   assert.equal(unknown.progress.label, '412 files checked so far');
   assert.equal(unknown.progress.total, null);
-  const known = api.syncHeader('catchup', snap({ resync: { running: true, checked: 412, total: 1380 } }), NOW);
+  const known = api.syncHeader('catchup', snap({ resync: { running: true, checked: 412, total: 1380 } }));
   assert.equal(known.progress.label, '412 of 1,380 files checked');
   assert.equal(known.progress.value, 412);
   assert.equal(known.progress.total, 1380);

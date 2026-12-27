@@ -89,39 +89,38 @@ const SYNC_OFFLINE_LINES = {
   paused: tk('The server has paused its library while its history is repaired there. Your edits are saved on this computer and go to the server when it is back.')
 };
 
+const syncLastTime = (s, key) => (s.lastSync ? t(key, { time: syncClock(s.lastSync) }) : '');
+function syncOfflineTimes(s) {
+  const last = s.lastSync && syncClock(s.lastSync);
+  const next = s.nextAttemptAt && syncClock(s.nextAttemptAt);
+  if (last && next) return t('Last in sync {last} · next try {next}', { last, next });
+  if (next) return t('Next try {next}', { next });
+  return last ? t('Last in sync {time}', { time: last }) : '';
+}
+function syncProgress(s) {
+  const r = s.resync || { checked: 0, total: null };
+  return r.total
+    ? { label: t('{checked} of {total} files checked', { checked: r.checked, total: r.total }), value: r.checked, total: r.total }
+    : { label: t('{n} files checked so far', { n: r.checked }), value: r.checked, total: null };
+}
+// Per face, what the header adds under its title
+const SYNC_HEADERS = {
+  local: () => ({ detail: t('Your library is on this computer only. Connect to a library server to keep a copy there and reach it from your other devices.'), action: 'connect' }),
+  checking: (s, server) => ({ detail: t('Connecting to {server}.', { server }) }),
+  insync: (s) => ({ detail: t('Your edits reach the server a few seconds after you stop typing.'), times: syncLastTime(s, tk('Last checked {time}')) }),
+  waiting: (s) => ({ detail: t('Sending to the server. A large file can take a minute.'), times: syncLastTime(s, tk('Last in sync {time}')) }),
+  offline: (s, server) => {
+    const err = s.lastError || { kind: 'network', status: null };
+    return { detail: t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') }), times: syncOfflineTimes(s), action: 'try' };
+  },
+  catchup: (s) => ({ detail: t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.'), progress: syncProgress(s) })
+};
+
 // The header for a face: { title, detail, times, action, progress }.
 // action: 'try' (Try now), 'connect' (Connect to a server…) or null.
-function syncHeader(face, s, now) {
+function syncHeader(face, s) {
   const server = s.server ? syncServerName(s.server) : '';
-  const out = { title: t(SYNC_FACES[face].word), detail: '', times: '', action: null, progress: null };
-  if (face === 'local') {
-    out.detail = t('Your library is on this computer only. Connect to a library server to keep a copy there and reach it from your other devices.');
-    out.action = 'connect';
-  } else if (face === 'checking') {
-    out.detail = t('Connecting to {server}.', { server });
-  } else if (face === 'insync') {
-    out.detail = t('Your edits reach the server a few seconds after you stop typing.');
-    if (s.lastSync) out.times = t('Last checked {time}', { time: syncClock(s.lastSync) });
-  } else if (face === 'waiting') {
-    out.detail = t('Sending to the server. A large file can take a minute.');
-    if (s.lastSync) out.times = t('Last in sync {time}', { time: syncClock(s.lastSync) });
-  } else if (face === 'offline') {
-    const err = s.lastError || { kind: 'network', status: null };
-    out.detail = t(SYNC_OFFLINE_LINES[err.kind] || SYNC_OFFLINE_LINES.network, { server, status: String(err.status || '') });
-    const last = s.lastSync && syncClock(s.lastSync);
-    const next = s.nextAttemptAt && syncClock(s.nextAttemptAt);
-    if (last && next) out.times = t('Last in sync {last} · next try {next}', { last, next });
-    else if (next) out.times = t('Next try {next}', { next });
-    else if (last) out.times = t('Last in sync {time}', { time: last });
-    out.action = 'try';
-  } else if (face === 'catchup') {
-    out.detail = t('The server’s index changed, so NEO is checking every file against it. You can keep writing. Nothing on this computer is deleted.');
-    const r = s.resync || { checked: 0, total: null };
-    out.progress = r.total
-      ? { label: t('{checked} of {total} files checked', { checked: r.checked, total: r.total }), value: r.checked, total: r.total }
-      : { label: t('{n} files checked so far', { n: r.checked }), value: r.checked, total: null };
-  }
-  return out;
+  return { title: t(SYNC_FACES[face].word), detail: '', times: '', action: null, progress: null, ...SYNC_HEADERS[face](s, server) };
 }
 
 // "Waiting to send": each file once, by name, at most five, then the

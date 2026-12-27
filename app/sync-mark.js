@@ -164,7 +164,7 @@ function syncPopModel() {
   const row = (item) => ({ id: item.id, seen: item.seen, ...syncRowView(item, ctx) });
   return {
     face,
-    header: syncHeader(face, s, now),
+    header: syncHeader(face, s),
     trying: syncUi.trying,
     waiting: ['local', 'waiting', 'offline', 'catchup'].includes(face) ? syncWaitingLines(s, syncNameOf) : [],
     unseen: groups.unseen.map(row),
@@ -190,6 +190,79 @@ function syncRowEl(r) {
   return li;
 }
 
+function syncPopAction(header, trying) {
+  if (!header.action) return null;
+  const act = syncEl('div', { className: 'syp-act' });
+  act.appendChild(header.action === 'try'
+    ? syncEl('button', { type: 'button', className: 'syp-btn', 'data-act': 'try', 'data-key': 'try', 'aria-disabled': trying ? 'true' : null }, trying ? t('Trying…') : t('Try now'))
+    : syncEl('button', { type: 'button', className: 'syp-btn primary', 'data-act': 'connect', 'data-key': 'connect' }, t('Connect to a server…')));
+  return act;
+}
+
+// the header's lines under the title: what it means, when, how far, and its one button
+function syncPopTop(m) {
+  const top = syncEl('div', { className: 'syp-top' });
+  top.appendChild(syncEl('p', { className: 'syp-detail' }, m.header.detail));
+  if (m.header.times) top.appendChild(syncEl('p', { className: 'syp-times' }, m.header.times));
+  const p = m.header.progress;
+  if (p) top.appendChild(syncEl('p', { className: 'syp-progress', id: 'syp-progress' }, p.label));
+  if (p && p.total) {
+    const bar = syncEl('div', { className: 'syp-bar', role: 'progressbar', 'aria-labelledby': 'syp-progress', 'aria-valuemin': '0', 'aria-valuemax': String(p.total), 'aria-valuenow': String(p.value) });
+    const fill = syncEl('span');
+    fill.style.inlineSize = Math.min(100, (100 * p.value) / p.total) + '%';
+    bar.appendChild(fill);
+    top.appendChild(bar);
+  }
+  const act = syncPopAction(m.header, m.trying);
+  if (act) top.appendChild(act);
+  return top;
+}
+
+function syncPopWaiting(lines) {
+  const sec = syncEl('section', { className: 'syp-sec', 'aria-labelledby': 'syp-wait-h' });
+  sec.appendChild(syncEl('h3', { className: 'syp-h', id: 'syp-wait-h' }, t('Waiting to send')));
+  const ul = syncEl('ul', { className: 'syp-list' });
+  for (const line of lines) ul.appendChild(syncEl('li', {}, line));
+  sec.appendChild(ul);
+  return sec;
+}
+
+function syncPopLook(m) {
+  const sec = syncEl('section', { className: 'syp-sec', 'aria-labelledby': 'syp-look-h' });
+  const head = syncEl('div', { className: 'syp-sec-head' });
+  head.appendChild(syncEl('h3', { className: 'syp-h', id: 'syp-look-h' }, t('Needs a look')));
+  if (m.unseen.length) head.appendChild(syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'markall', 'data-key': 'markall' }, t('Mark all as seen')));
+  sec.appendChild(head);
+  if (m.unseen.length) {
+    const ul = syncEl('ul', { className: 'syp-items' });
+    for (const r of m.unseen) ul.appendChild(syncRowEl(r));
+    sec.appendChild(ul);
+  }
+  if (m.earlier.length) {
+    const det = syncEl('details', { className: 'syp-earlier', open: syncUi.earlierOpen });
+    det.appendChild(syncEl('summary', { 'data-key': 'earlier' }, t('Earlier ({n})', { n: m.earlier.length })));
+    const ul = syncEl('ul', { className: 'syp-items' });
+    for (const r of m.earlier) ul.appendChild(syncRowEl(r));
+    det.appendChild(ul);
+    sec.appendChild(det);
+  }
+  return sec;
+}
+
+// below the results: what waits, what needs a look, and the server line
+function syncPopRest(m) {
+  const rest = syncEl('div', { className: 'syp-rest' });
+  if (m.waiting.length) rest.appendChild(syncPopWaiting(m.waiting));
+  if (m.unseen.length || m.earlier.length) rest.appendChild(syncPopLook(m));
+  if (m.server) {
+    const foot = syncEl('div', { className: 'syp-foot' });
+    foot.appendChild(syncEl('span', {}, t('Server {server}', { server: m.server })));
+    foot.appendChild(syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'server', 'data-key': 'server' }, t('Change server…')));
+    rest.appendChild(foot);
+  }
+  return rest;
+}
+
 function syncPopDraw(force) {
   const pop = syncUi.pop;
   const m = syncPopModel();
@@ -198,79 +271,15 @@ function syncPopDraw(force) {
   syncUi.drawn = key;
   const active = pop.contains(document.activeElement) ? document.activeElement : null;
   const focusKey = active && active.dataset.key;
-
   pop.querySelector('.syp-head use').setAttribute('href', '#sm-i-' + m.face);
   pop.querySelector('.syp-title').textContent = m.header.title;
-
-  const top = syncEl('div', { className: 'syp-top' });
-  top.appendChild(syncEl('p', { className: 'syp-detail' }, m.header.detail));
-  if (m.header.times) top.appendChild(syncEl('p', { className: 'syp-times' }, m.header.times));
-  if (m.header.progress) {
-    const p = m.header.progress;
-    top.appendChild(syncEl('p', { className: 'syp-progress', id: 'syp-progress' }, p.label));
-    if (p.total) {
-      const bar = syncEl('div', { className: 'syp-bar', role: 'progressbar', 'aria-labelledby': 'syp-progress', 'aria-valuemin': '0', 'aria-valuemax': String(p.total), 'aria-valuenow': String(p.value) });
-      const fill = syncEl('span');
-      fill.style.inlineSize = Math.min(100, (100 * p.value) / p.total) + '%';
-      bar.appendChild(fill);
-      top.appendChild(bar);
-    }
-  }
-  if (m.header.action === 'try') {
-    const act = syncEl('div', { className: 'syp-act' });
-    act.appendChild(syncEl('button', { type: 'button', className: 'syp-btn', 'data-act': 'try', 'data-key': 'try', 'aria-disabled': m.trying ? 'true' : null }, m.trying ? t('Trying…') : t('Try now')));
-    top.appendChild(act);
-  } else if (m.header.action === 'connect') {
-    const act = syncEl('div', { className: 'syp-act' });
-    act.appendChild(syncEl('button', { type: 'button', className: 'syp-btn primary', 'data-act': 'connect', 'data-key': 'connect' }, t('Connect to a server…')));
-    top.appendChild(act);
-  }
-  pop.querySelector('.syp-top').replaceWith(top);
-
-  const rest = syncEl('div', { className: 'syp-rest' });
-  if (m.waiting.length) {
-    const sec = syncEl('section', { className: 'syp-sec', 'aria-labelledby': 'syp-wait-h' });
-    sec.appendChild(syncEl('h3', { className: 'syp-h', id: 'syp-wait-h' }, t('Waiting to send')));
-    const ul = syncEl('ul', { className: 'syp-list' });
-    for (const line of m.waiting) ul.appendChild(syncEl('li', {}, line));
-    sec.appendChild(ul);
-    rest.appendChild(sec);
-  }
-  if (m.unseen.length || m.earlier.length) {
-    const sec = syncEl('section', { className: 'syp-sec', 'aria-labelledby': 'syp-look-h' });
-    const head = syncEl('div', { className: 'syp-sec-head' });
-    head.appendChild(syncEl('h3', { className: 'syp-h', id: 'syp-look-h' }, t('Needs a look')));
-    if (m.unseen.length) head.appendChild(syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'markall', 'data-key': 'markall' }, t('Mark all as seen')));
-    sec.appendChild(head);
-    if (m.unseen.length) {
-      const ul = syncEl('ul', { className: 'syp-items' });
-      for (const r of m.unseen) ul.appendChild(syncRowEl(r));
-      sec.appendChild(ul);
-    }
-    if (m.earlier.length) {
-      const det = syncEl('details', { className: 'syp-earlier', open: syncUi.earlierOpen });
-      det.appendChild(syncEl('summary', { 'data-key': 'earlier' }, t('Earlier ({n})', { n: m.earlier.length })));
-      const ul = syncEl('ul', { className: 'syp-items' });
-      for (const r of m.earlier) ul.appendChild(syncRowEl(r));
-      det.appendChild(ul);
-      sec.appendChild(det);
-    }
-    rest.appendChild(sec);
-  }
+  pop.querySelector('.syp-top').replaceWith(syncPopTop(m));
+  pop.querySelector('.syp-rest').replaceWith(syncPopRest(m));
   syncUi.markAllIds = m.unseen.map((r) => r.id);
-  if (m.server) {
-    const foot = syncEl('div', { className: 'syp-foot' });
-    foot.appendChild(syncEl('span', {}, t('Server {server}', { server: m.server })));
-    foot.appendChild(syncEl('button', { type: 'button', className: 'syp-link', 'data-act': 'server', 'data-key': 'server' }, t('Change server…')));
-    rest.appendChild(foot);
-  }
-  pop.querySelector('.syp-rest').replaceWith(rest);
-
   // live changes never move the focus, unless the control it was on has gone
-  if (focusKey) {
-    const again = pop.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-    (again && again.offsetParent ? again : pop.querySelector('.syp-title')).focus({ preventScroll: true });
-  } else if (active && !pop.contains(document.activeElement)) pop.querySelector('.syp-title').focus({ preventScroll: true });
+  if (!active || (!focusKey && pop.contains(document.activeElement))) return;
+  const again = focusKey && pop.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+  (again && again.offsetParent ? again : pop.querySelector('.syp-title')).focus({ preventScroll: true });
 }
 
 // Above the bar's mark; below the shelf's, whose header is at the top
