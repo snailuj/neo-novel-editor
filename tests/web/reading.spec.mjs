@@ -23,7 +23,8 @@ const VAULT = {
 <div>The box holds oil.</div>
 <p>The last line.</p>`),
   [WREN]: note('Wren', '<p>Wren keeps the ferry book.</p>'),
-  [WALL]: note('Sea wall', `<p>The wall is older than the {${BY}~~chapel~>lamp house~~}.</p>\n<p>The keepers walk it at dusk.</p>`),
+  // long, so that the cards are out of sight below the words they are about
+  [WALL]: note('Sea wall', `<p>The wall is older than the {${BY}~~chapel~>lamp house~~}.</p>\n<p>The keepers walk it at dusk.</p>\n${Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1} about the shingle.</p>`).join('\n')}`),
   [LONG]: note('Long wall', Array.from({ length: 60 }, (_, i) => `<p>Line ${i + 1} about the shingle.</p>`).join('\n')),
 };
 
@@ -224,7 +225,11 @@ test('while a note is read its suggestions are accepted and words of it commente
   expect(v.read(WALL)).toBe(before);
   await reads(page, 'a comment made');
 
-  await page.locator('#notes-page .hoard-typed-card').getByRole('button', { name: 'Accept' }).tap();
+  // a tap on the suggested words brings their card up over the text
+  await text(page).locator('ins', { hasText: 'lamp house' }).tap();
+  await expect(page.locator('#notes-page .hoard-typed-card.hoard-pinned')).toBeVisible();
+  await reads(page, 'a card brought up');
+  await page.locator('#notes-page .hoard-typed-card.hoard-pinned').getByRole('button', { name: 'Accept' }).tap();
   await expect.poll(() => v.read(WALL)).toBe(before.replace(`{${BY}~~chapel~>lamp house~~}`, 'lamp house'));
   await expect(text(page)).toContainText('older than the lamp house.');
   await reads(page, 'a suggestion accepted');
