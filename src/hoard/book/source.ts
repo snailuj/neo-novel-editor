@@ -254,7 +254,7 @@ function openBlock(w: Walk, m: Markup): void {
   const open = opened(w, m);
   if (isList(open) && !w.stack.some(isList) && !w.callout) w.units.push({ t: 'list', at: m.at, ids: idsOf(w.stack) });
   if (HEADING.test(m.tag) && !w.callout && w.stack.every((o) => WRAPPERS.has(o.tag))) {
-    w.heading = { t: 'heading', at: m.at, end: m.at, level: Number(m.tag[1]), ids: idsOf(w.stack), runs: [], links: 0, bad: [] };
+    w.heading = { t: 'heading', at: m.at, end: m.at, level: Number(m.tag[1]), ids: [...idsOf(w.stack), ...(open.id ? [open.id] : [])], runs: [], links: 0, bad: [] };
   }
   w.stack.push(open);
   if (open.callout) w.callout ??= { t: 'callout', at: m.at, ids: idsOf(w.stack), lines: [], links: 0 };

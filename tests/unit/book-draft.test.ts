@@ -132,6 +132,7 @@ test("a note's own number and its back link are not part of it, and nothing else
 test('a number that leads to a heading, to nothing with words, or round to itself stays a number', () => {
   const kept = (block: string) => whole(`<p>a<sup><a href="#n">1</a></sup></p>${block}`)!.startsWith('<p>a<sup>1</sup>');
   assert.equal(kept('<h3 id="n">head</h3>'), true);
+  assert.equal(kept('<h3 id="n">head</h3><p id="n">the same id again, further on</p>'), true);
   assert.equal(kept('<p id="n"></p>'), true);
   assert.equal(kept('<div id="n"><h3>head</h3><p>words</p></div>'), true);
   assert.equal(kept('<p>no block</p><a id="n">anchor</a>'), true);

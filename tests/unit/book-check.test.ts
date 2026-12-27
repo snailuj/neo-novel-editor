@@ -155,17 +155,30 @@ function page(seed: number): string {
     const items = r.some(3, () => `<li>${r.next() < 0.3 ? `<input type="checkbox"${r.next() < 0.5 ? ' checked' : ''}> ` : ''}${words(0)}${depth < 2 && r.next() < 0.3 ? list(depth + 1) : ''}</li>`);
     return `<${tag}>${items.join('')}</${tag}>`;
   };
-  const block = (): string => {
-    const kind = r.below(12);
-    if (kind === 0) return `<h${1 + r.below(5)}>${words(0)}</h${1 + r.below(5)}>`;
-    if (kind === 1) return `<h${2 + r.below(2)}>${word()} ${words(0)}</h2>`;
-    if (kind === 2) return list(0);
-    if (kind === 3) return `<blockquote><p>${words(0)}</p>${r.next() < 0.3 ? `<h2>${words(0)}</h2>` : ''}</blockquote>`;
-    if (kind === 4) return `<blockquote data-callout="n"><p class="callout-title">${words(0)}</p>${r.next() < 0.5 ? list(1) : ''}<p>${words(0)}</p></blockquote>`;
-    if (kind === 5) return `<pre>${r.some(3, () => r.one(['***', '', '  indented [[x]]', 'plain'])).join('\n')}</pre>`;
-    if (kind === 6) return r.one(['<hr>', '<p>***</p>', '<p>* * *</p>', '<p>---</p>', '<p>#</p>', '<!-- a comment <h2> -->']);
-    return `<p>${words(0)}</p>`;
-  };
+  const heading = () => `<h${1 + r.below(5)}>${words(0)}</h${1 + r.below(5)}>`;
+  const paragraph = () => `<p>${words(0)}</p>`;
+  const quote = () => `<blockquote><p>${words(0)}</p>${r.next() < 0.3 ? `<h2>${words(0)}</h2>` : ''}</blockquote>`;
+  const callout = () => `<blockquote data-callout="n"><p class="callout-title">${words(0)}</p>${r.next() < 0.5 ? list(1) : ''}<p>${words(0)}</p></blockquote>`;
+  const noted = () => `<blockquote data-callout="n" id="n${++notes}"><p>${words(0)}</p></blockquote><p><sup><a href="#n${notes}">${notes}</a></sup></p>`;
+  const block = (): string => r.one(blocks)();
+  // one entry a kind of block, so a page is drawn from all of them
+  const blocks: (() => string)[] = [
+    heading,
+    () => `<h${2 + r.below(2)}>${word()} ${words(0)}</h2>`,
+    () => list(0),
+    quote,
+    callout,
+    () => `<pre>${r.some(3, () => r.one(['***', '', '  indented [[x]]', 'plain'])).join('\n')}</pre>`,
+    () => r.one(['<hr>', '<p>***</p>', '<p>* * *</p>', '<p>---</p>', '<p>#</p>', '<!-- a comment <h2> -->']),
+    paragraph, paragraph, paragraph, paragraph, paragraph,
+    () => `<div>${block()}${block()}</div>`,
+    () => `<ul><li><h3>${words(0)}</h3>${block()}</li></ul>`,
+    () => r.one(['<p><img src="x.png"></p>', '<table><tr><td>cell</td></tr></table>', '<p>{++typed++}</p>', '<h2></h2>', '<h3> </h3>']),
+    () => `<h${1 + r.below(4)} id="n${1 + r.below(notes + 2)}">${words(0)}</h${1 + r.below(4)}>`,
+    noted,
+    () => `<ol><li>${words(0)}<blockquote data-callout="n">${words(0)}</blockquote>${words(0)}<pre>a\n***\nb</pre></li></ol>`,
+    () => `<section><h${1 + r.below(3)}>${words(0)}<br>${words(0)}</h2></section>`,
+  ];
   const body = r.some(25, block);
   const own = r.next() < 0.5 ? '<h1>Own</h1>' : '';
   // the notes the numbers lead to, some missing, set anywhere in the page
