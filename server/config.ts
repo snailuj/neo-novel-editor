@@ -5,13 +5,16 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ApiError } from './errors.ts';
+import { listFolders, type Folders } from './folders.ts';
 import type { Identity } from './history/commit.ts';
 import { isWorkTree, topLevel } from './git.ts';
-import { checkPath } from './paths.ts';
+import { checkPath, foldKey } from './paths.ts';
 import { assertOutsideRepo } from './state.ts';
 
 export interface Config {
   repo: string; library: string; host: string; port: number; state: string; uv: string;
+  /** What of the clone's top is served, when a list is given; `library` is then ''. */
+  folders?: Folders;
   /** The commit author; null takes the clone's git config. */
   author: Identity | null;
   /** The librarian's commits carry this, and blame knows its lines by the email. */
@@ -20,8 +23,6 @@ export interface Config {
   idleSeconds: number;
   /** Seconds between pulls and pushes; 0 turns the sync off. */
   syncSeconds: number;
-  /** The old vault's checkout, which Import List may read from; null when the server has none. */
-  oldVault: string | null;
   /** Where Ripple's meaning model runs: cpu, or dml or cuda where the machine has them. */
   embedDevice: string;
   /** The built phone page's folder. */
@@ -56,6 +57,50 @@ function identity(what: string, text: string): Identity {
   const match = IDENTITY.exec(text.trim());
   if (!match) throw new ConfigError(`${what} must read "Name <email>", not ${JSON.stringify(text)}`);
   return { name: match[1].trim(), email: match[2] };
+}
+
+const NEVER_SERVED = new Set(['backups', 'exports', 'node_modules']);
+/** Served in code whatever the list says, so a list may not claim them (folders.ts). */
+const isOwnName = (key: string) => key === 'library.json' || key === 'unsaved' || key === 'conflicts' || key.startsWith('book-');
+
+/** Why a name, its folder's trailing slash gone, cannot be listed; null when it can. */
+function unlistable(name: string): string | null {
+  if (name.includes('/')) return 'only a name at the top of the clone can be listed, a folder with at most one slash after it';
+  if (/^[._]/.test(name)) return 'a name starting with . or _ is never served';
+  if (NEVER_SERVED.has(foldKey(name))) return 'is never served';
+  if (isOwnName(foldKey(name))) return 'is the app\'s own name, which is always served';
+  try {
+    checkPath(name);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return null;
+}
+
+/** The names of `--folders`: comma separated, a name with a dot a file, else a folder. */
+function folderList(text: string): string[] {
+  if (text.trim() === '') throw new ConfigError('--folders names nothing to serve');
+  const names = text.split(',').map((part) => {
+    const entry = part.trim();
+    const name = entry.includes('.') ? entry : entry.replace(/\/$/, '');
+    const why = unlistable(name);
+    if (why) throw new ConfigError(`--folders ${JSON.stringify(entry)}: ${why}`);
+    return name;
+  });
+  const clash = names.find((name) => names.some((other) => other !== name && foldKey(other) === foldKey(name)));
+  if (clash !== undefined) throw new ConfigError(`--folders ${JSON.stringify(clash)}: another name differs from it only by case`);
+  return names;
+}
+
+/** What of the clone is served: the one library folder, or the names listed at its top. */
+function served(flags: { library?: string; folders?: string }, env: Record<string, string | undefined>): Pick<Config, 'library' | 'folders'> {
+  const list = flags.folders ?? env.NEO_SERVER_FOLDERS;
+  const library = flags.library ?? env.NEO_SERVER_LIBRARY;
+  if (list !== undefined) {
+    if (library !== undefined) throw new ConfigError('give --folders (NEO_SERVER_FOLDERS) or --library (NEO_SERVER_LIBRARY), not both');
+    return { library: '', folders: listFolders(folderList(list)) };
+  }
+  return { library: libraryName(library ?? 'library') };
 }
 
 /** The history's options: the commit identities and the idle and sync periods. */
@@ -130,23 +175,15 @@ async function checkFolders(repo: string, state: string): Promise<void> {
   }
 }
 
-/** The librarian ops' options: the old vault and the meaning model's device. */
-async function opsOptions(flags: { 'old-vault'?: string; 'embed-device'?: string }, env: Record<string, string | undefined>): Promise<Pick<Config, 'oldVault' | 'embedDevice'>> {
-  const oldVaultArg = flags['old-vault'] ?? env.NEO_SERVER_OLD_VAULT;
-  const oldVault = oldVaultArg ? path.resolve(oldVaultArg) : null;
-  if (oldVault && !(await stat(oldVault).then((s) => s.isDirectory(), () => false))) throw new ConfigError(`old vault ${oldVault} is not a folder`);
-  return { oldVault, embedDevice: flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu' };
-}
-
 export async function parseConfig(argv: readonly string[], env: Record<string, string | undefined>): Promise<Config> {
   let flags;
   try {
     flags = parseArgs({
       args: [...argv],
       options: {
-        repo: { type: 'string' }, library: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
+        repo: { type: 'string' }, library: { type: 'string' }, folders: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }, state: { type: 'string' }, uv: { type: 'string' }, web: { type: 'string' }, 'allow-host': { type: 'string', multiple: true },
         author: { type: 'string' }, librarian: { type: 'string' }, 'idle-seconds': { type: 'string' }, 'sync-seconds': { type: 'string' },
-        'old-vault': { type: 'string' }, 'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' },
+        'embed-device': { type: 'string' }, 'scribe-store': { type: 'string' },
       },
       strict: true,
     }).values;
@@ -159,13 +196,13 @@ export async function parseConfig(argv: readonly string[], env: Record<string, s
   const host = bindHost(flags.host ?? env.NEO_SERVER_HOST ?? '127.0.0.1');
   const port = portNumber(flags.port ?? env.NEO_SERVER_PORT ?? '8417');
   const history = historyOptions(flags, env);
-  const library = libraryName(flags.library ?? env.NEO_SERVER_LIBRARY ?? 'library');
+  const part = served(flags, env);
   const repo = path.resolve(repoArg);
   const state = path.resolve(stateArg);
   await checkFolders(repo, state);
-  const ops = await opsOptions(flags, env);
   const scribe = await scribeOption(flags, env, state, repo);
+  const embedDevice = flags['embed-device'] ?? env.NEO_SERVER_EMBED_DEVICE ?? 'cpu';
   const web = path.resolve(flags.web ?? env.NEO_SERVER_WEB ?? BUILT_WEB);
   const allowHosts = hostNames(flags['allow-host'], env.NEO_SERVER_ALLOW_HOSTS);
-  return { repo, library, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, ...ops, ...scribe };
+  return { repo, ...part, host, port, state, web, allowHosts, uv: flags.uv ?? env.NEO_SERVER_UV ?? 'uv', ...history, embedDevice, ...scribe };
 }

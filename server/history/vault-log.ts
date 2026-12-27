@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { linkOn } from './links.ts';
 import type { Git } from './runner.ts';
 
 const FOLDER = '_meta/log.d';
@@ -20,8 +21,11 @@ export interface LogEntry {
   text: string;
 }
 
-/** Whether the clone keeps hoard's log. */
-export const keepsLog = (top: string): boolean => existsSync(path.join(top, '_meta', 'LOG.md')) || existsSync(path.join(top, ...FOLDER.split('/')));
+/** The link that leads to the log's folder, or null. git takes no line from beyond one, and that may lie outside the clone. */
+export const linkedLog = (top: string): string | null => linkOn(top, FOLDER);
+
+/** Whether the clone keeps hoard's log where a line can be written. */
+export const keepsLog = (top: string): boolean => linkedLog(top) === null && (existsSync(path.join(top, '_meta', 'LOG.md')) || existsSync(path.join(top, ...FOLDER.split('/'))));
 
 const spec = (rel: string) => `:(top,literal)${rel}`;
 
@@ -63,7 +67,7 @@ export async function dropLines(git: Git, top: string, rels: readonly string[]):
 
 /** Drops the lines a crash left between writing them and their commit. */
 export async function dropLeftLines(git: Git, top: string): Promise<string[]> {
-  if (!existsSync(path.join(top, ...FOLDER.split('/')))) return [];
+  if (!keepsLog(top) || !existsSync(path.join(top, ...FOLDER.split('/')))) return [];
   const ours = (await readdir(path.join(top, ...FOLDER.split('/')))).filter((name) => OURS.test(name)).map((name) => `${FOLDER}/${name}`);
   if (!ours.length) return [];
   // Committed lines gather until hoard folds them, so only the others are named to git.

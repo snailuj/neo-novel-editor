@@ -8,7 +8,7 @@ import type { HtmlEditor } from '../../../src/note-editor/index.ts';
 import { parseModel, type Elem, type Model } from '../../../src/note-editor/model.ts';
 import { modelField } from '../../../src/note-editor/state.ts';
 
-const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from];
+const elem = (e: Elem) => [e.tag, e.role, e.from, e.openTo, e.closeFrom, e.to, e.closed, e.parent?.tag, e.parent?.from, e.attrs["name"]];
 
 /** A model as plain data, without the object links. */
 export const plain = (model: Model) => ({
@@ -22,9 +22,14 @@ export const plain = (model: Model) => ({
 });
 
 /** A table's cells without what is kept of an earlier read: a space in its first tag makes it a text not seen before. */
-function readAfresh(source: string): Grid | null {
+export function readAfresh(source: string): Grid | null {
   const grid = readGrid(source.replace(/^<table/i, '$& '));
-  return grid && { ...grid, cells: grid.cells.map((c) => ({ ...c, from: c.from - 1, to: c.to - 1 })) };
+  return grid && {
+    ...grid,
+    source,
+    cells: grid.cells.map((c) => ({ ...c, start: c.start - 1, from: c.from - 1, to: c.to - 1, end: c.end - 1 })),
+    rows: grid.rows.map((r) => r && { start: r.start - 1, from: r.from - 1, to: r.to - 1, end: r.end - 1 }),
+  };
 }
 
 /** Holds the editor's model, its blocks, positions and table cells, to what a fresh read gives. */

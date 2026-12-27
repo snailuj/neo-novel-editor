@@ -1,20 +1,22 @@
-// Moving between cells, into a table and out of it. Every move only sets the note's own
-// selection; the cell's editor follows it (cells.ts).
+// Moving between cells, into a table and out of it, and putting rows and columns in or out. Every
+// move only sets the note's own selection; the cell's editor follows it (cells.ts).
 
-import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp } from '@codemirror/commands';
+import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, isolateHistory } from '@codemirror/commands';
 import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding, type Rect } from '@codemirror/view';
 import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { dropSpare, type Edit } from './edits.ts';
 import { sound } from './filter.ts';
 import { above, below, type Cell, type Grid } from './grid.ts';
-import { noteHost } from './host.ts';
-import { linkAt } from './links.ts';
+import { openDrawn } from './links.ts';
+import { held, takeBack } from './mend.ts';
 import { parseCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
-import { inSource, modelField, rawChanges, trusted } from './state.ts';
-import { cellsOf, tableBox } from './table-widget.ts';
-import { nextUnit, prevUnit, runAfter, runAt, runBefore } from './units.ts';
+import { dropRest } from './press.ts';
+import { offers, reshaped, type Act } from './shape.ts';
+import { inSource, modelField, rawChanges, reshape, setComposed, trusted } from './state.ts';
+import { cellsOf, inTheWay, tableBox } from './table-widget.ts';
+import { nextUnit, outsideLink, prevUnit, runAfter, runAt, runBefore } from './units.ts';
 import { showSource } from './widgets.ts';
 
 /** On from here, or back. */
@@ -52,11 +54,11 @@ function onEdgeLine(view: EditorView, run: { from: number; to: number }, way: Wa
   return !caret || !edge || (way > 0 ? middle(caret) > edge.top : middle(caret) < edge.bottom);
 }
 
-/** Behind the last thing seen, where typing goes on in the same format. */
+/** Behind the last thing seen, where typing goes on in the same format but not in the same link. */
 function endOf(content: string): number {
   const model = parseCell(content);
   const run = model.runs[0];
-  return run ? (prevUnit(model, run, run.to)?.to ?? run.from) : wordsIn(content).to;
+  return run ? outsideLink(model, prevUnit(model, run, run.to)?.to ?? run.from) : wordsIn(content).to;
 }
 
 /** The note's editor, or no more than what it holds. */
@@ -136,6 +138,36 @@ const inPlace = (move: (note: EditorView, place: Place) => boolean): Move => (no
   return !!place && move(note, place);
 };
 
+const GONE: Partial<Record<Act, string>> = { "remove-row": "Row removed.", "remove-column": "Column removed.", "remove-table": "Table removed." };
+
+/**
+ * Puts in or takes out a row or column by the caret's cell, or takes out the table, as one step of
+ * its own. False where that cannot be. The caret goes to a column of a new row. The keyboard goes
+ * with it, but not from a button that a key pressed: there the same key can press it again.
+ */
+export function alter(note: EditorView, act: Act, col = 0, byKey = false): boolean {
+  const { state } = note;
+  const place = state.field(placeField, false);
+  if (!place || !offers(place.grid, place.cell, act) || inTheWay(place, act)) return false;
+  const { table, grid, cell } = place;
+  const { changes: edits, to, into } = reshaped(state.sliceDoc(table.from, table.to), grid, cell, act, col);
+  const changes = state.changes(edits.map((c) => ({ ...c, from: table.from + c.from, to: table.from + c.to })));
+  const anchor = to ? changes.mapPos(spotIn(note, table, to, "end"), -1) : changes.mapPos(table.from + into!.change.from, -1) + into!.at;
+  const said = GONE[act] ?? (byKey ? `${act.startsWith("row") ? "Row" : "Column"} added. Press Esc to type in it.` : "");
+  const tr = state.update({
+    changes,
+    selection: { anchor },
+    // with the table goes the line under it that would say so
+    effects: [reshape.of(said), ...(act === "remove-table" ? [EditorView.announce.of(said)] : byKey ? [] : [enterCell.of(null)])],
+    annotations: [trusted.of(true), isolateHistory.of("full")],
+    scrollIntoView: !byKey,
+    userEvent: act in GONE ? "delete.table" : "input.table",
+  });
+  // said again, the caret's place is what the history has a redo go to
+  note.dispatch([tr, tr.state.update({ selection: tr.newSelection })]);
+  return tr.docChanged;
+}
+
 /** Along the row to the next cell and on to the next row, out of the table past the last one. */
 const step = (way: Way, end: "start" | "end") => (note: EditorView, { table, grid, cell }: Place): boolean => {
   const next = grid.cells[cell.index + way];
@@ -166,12 +198,29 @@ const updown = (way: Way) => inPlace((note, place) => {
   return true;
 });
 
-/** Enter goes down a cell, as filling in a column does. In the last row it stays, so a second press makes no paragraph. */
+/** Whether the caret's row, the lowest one of a joined cell, holds nothing to see. */
+const inBlank = (note: EditorView, { table, grid, cell }: Place): boolean => grid.at[cell.row + cell.rowSpan - 1]!.every((i) =>
+  /^(?:\s|&nbsp;|<br\s*\/?>)*$/i.test(note.state.sliceDoc(table.from + grid.cells[i]!.from, table.from + grid.cells[i]!.to)));
+
+/** On past the last row: into a new one, or, from one left blank, to the text, and the blank row goes if the body has others. False where no row can be added. One press does one of these, however long it is held. */
+function pastEnd(note: EditorView, place: Place, col: number): boolean {
+  if (inBlank(note, place)) {
+    alter(note, "remove-row");
+    leave(note, note.state.field(placeField)!.table, 1);
+  } else if (!alter(note, "row-below", col)) return false;
+  dropRest(note);
+  return true;
+}
+
+const tab = inPlace((note, place) => (place.cell.index === place.grid.cells.length - 1 && pastEnd(note, place, 0)) || step(1, "end")(note, place));
+
+/** Enter goes down a cell, as filling in a column does. Where there can be no row to go to it stays, so a second press makes no paragraph. */
 const enter = inPlace((note, place) => {
   if (place.lock === "blocks") showSource(note, place.table.from, place.table.to - place.table.from);
   else {
     const next = below(place.grid, place.cell);
     if (next) toCell(note, place.table, next, "end");
+    else if (place.cell.row + place.cell.rowSpan === place.grid.at.length) pastEnd(note, place, place.cell.col);
   }
   return true;
 });
@@ -189,20 +238,19 @@ const escape = inPlace((note, { table }) => {
 /** In a cell that is only read, the link is opened from anywhere in it. */
 const openName = inPlace((note, place) => {
   const box = place.lock && tableBox(note, place.table);
-  const href = box ? linkAt(cellsOf(box)[place.cell.index]!.querySelector("[data-href]")) : null;
-  if (href !== null) note.state.facet(noteHost).openLink(href, false);
-  return href !== null;
+  const link = box && cellsOf(box)[place.cell.index]!.querySelector("[data-href], [data-name]");
+  return !!link && openDrawn(note, link, false);
 });
 
 /** The strip under the table, for a keyboard. */
 const toStrip = inPlace((note, { table }) => {
-  tableBox(note, table)?.querySelector<HTMLElement>(".hne-table-more")?.focus();
+  tableBox(note, table)?.querySelector<HTMLElement>(".hne-table-strip button:not([hidden])")?.focus();
   return true;
 });
 
 /** What each key does in a cell before anything else gets it. */
 export const cellMoves: readonly (readonly [string, Move])[] = [
-  ["Tab", inPlace(step(1, "end"))],
+  ["Tab", tab],
   ["Shift-Tab", inPlace(step(-1, "end"))],
   ["Enter", enter],
   ["Mod-Enter", openName],
@@ -274,7 +322,8 @@ function leaveLine({ model, run }: Beside, way: Way, to: number): Edit {
  */
 function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
   const at = besideTable(state, way);
-  if (!at) return null;
+  // a bracket just typed there is taken back first
+  if (!at || (way < 0 && takeBack(at.model, state.field(held), at.head))) return null;
   const stop = nextStop({ state }, at.model, at.edge, way, at.run);
   const into = stop && "table" in stop ? spotIn({ state }, stop.table, ...entry(stop.grid, way)) : null;
   const to = into ?? (way > 0 ? moveRight : moveLeft)(at.model, at.head);
@@ -290,23 +339,12 @@ function erasedBeside(state: EditorState, way: Way): TransactionSpec | null {
   };
 }
 
-/** Keeps a key that goes on being held from doing more, until it is let go or another is pressed. */
-export function dropRepeats({ dom }: EditorView): void {
-  const held = (event: KeyboardEvent): void => {
-    if (event.type === "keydown" && event.repeat) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    } else for (const type of ["keydown", "keyup"] as const) dom.removeEventListener(type, held, true);
-  };
-  for (const type of ["keydown", "keyup"] as const) dom.addEventListener(type, held, true);
-}
-
 const eraseBeside = (way: Way): Move => (note) => {
   const spec = erasedBeside(note.state, way);
   if (!spec) return false;
   note.dispatch(spec);
   // held to clear the line, it would go on to clear the cell
-  dropRepeats(note);
+  dropRest(note);
   return true;
 };
 
@@ -324,6 +362,8 @@ function reachesTable(tr: Transaction, head: number): boolean {
 export const keepsTables = EditorState.transactionFilter.of((tr) => {
   const { startState: state } = tr;
   const { head, empty } = state.selection.main;
+  // the way made for text composed over other text is no deletion
+  if (tr.effects.some((e) => e.is(setComposed))) return tr;
   if (!tr.docChanged || !tr.isUserEvent("delete") || !empty || inSource(state) || state.field(placeField, false)) return tr;
   return erasedBeside(state, tr.isUserEvent("delete.forward") ? 1 : -1) ?? (reachesTable(tr, head) ? [] : tr);
 });

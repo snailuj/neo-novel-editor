@@ -1,7 +1,9 @@
 // Entry point: `node server/main.ts --repo <hoard clone> --state <folder> --host <tailnet address> --librarian "Name <email>"`.
+import { realpath } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { parseConfig } from './config.ts';
+import { servesFile } from './folders.ts';
 import { openHoardTools } from './hoard.ts';
 import { createServer } from './http.ts';
 import { createLogger } from './log.ts';
@@ -15,13 +17,14 @@ const log = createLogger();
 async function main(): Promise<void> {
   const config = await parseConfig(process.argv.slice(2), process.env);
   const library = await openLibrary({
-    repo: config.repo, library: config.library, state: config.state, log,
+    repo: config.repo, library: config.library, folders: config.folders, state: config.state, log,
     author: config.author, librarian: config.librarian, idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds, uv: { command: config.uv },
   });
   const { tree } = library;
-  const hoard = await openHoardTools({ repo: config.repo, state: config.state, log, uv: { command: config.uv } });
+  const repo = await realpath(config.repo);
+  const hoard = await openHoardTools({ repo, state: config.state, log, serves: (name) => servesFile(library.history.repo, path.join(repo, name)), uv: { command: config.uv } });
   const ops = await openOps(library, {
-    log, state: config.state, ...(config.oldVault ? { oldVault: config.oldVault } : {}),
+    log, state: config.state,
     // the meaning model's vectors live in the state folder, outside the clone
     embed: { device: config.embedDevice, cache: path.join(config.state, 'neo-ripple') },
   });
@@ -33,7 +36,7 @@ async function main(): Promise<void> {
     server.listen(config.port, config.host, resolve);
   });
   const address = server.address();
-  log('info', 'listening', { address, repo: config.repo, library: config.library, state: config.state, seq: tree.currentSeq(), idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds });
+  log('info', 'listening', { address, repo: config.repo, library: config.library, folders: config.folders?.names(), state: config.state, seq: tree.currentSeq(), idleSeconds: config.idleSeconds, syncSeconds: config.syncSeconds });
 
   let closing = false;
   const close = (signal: string) => {

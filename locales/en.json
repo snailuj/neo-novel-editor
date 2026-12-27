@@ -81,5 +81,73 @@
   "Snapshot taken, {time}: {n} chapters changed. It’s on the Darlings tab.": {
     "one": "Snapshot taken, {time}: {n} chapter changed. It’s on the Darlings tab.",
     "other": "Snapshot taken, {time}: {n} chapters changed. It’s on the Darlings tab."
+  },
+  "{n} files waiting on this computer.": {
+    "one": "{n} file waiting on this computer.",
+    "other": "{n} files waiting on this computer."
+  },
+  "{n} librarian changes waiting on this computer.": {
+    "one": "{n} librarian change waiting on this computer.",
+    "other": "{n} librarian changes waiting on this computer."
+  },
+  "{n} need a look.": {
+    "one": "{n} needs a look.",
+    "other": "{n} need a look."
+  },
+  "{n} files checked so far": {
+    "one": "{n} file checked so far",
+    "other": "{n} files checked so far"
+  },
+  "{n} librarian changes": {
+    "one": "{n} librarian change",
+    "other": "{n} librarian changes"
+  },
+  "For {n} hours": {
+    "one": "For {n} hour",
+    "other": "For {n} hours"
+  },
+  "{n} pages from the server have not come down yet. NEO tries again at each sync.": {
+    "one": "{n} page from the server has not come down yet. NEO tries again at each sync.",
+    "other": "{n} pages from the server have not come down yet. NEO tries again at each sync."
+  },
+  "{n} files are in folders the server does not serve, so they stay on this computer only: {names}.": {
+    "one": "{n} file is in a folder the server does not serve, so it stays on this computer only: {names}.",
+    "other": "{n} files are in folders the server does not serve, so they stay on this computer only: {names}."
+  },
+  "{n} files still waiting.": {
+    "one": "{n} file still waiting.",
+    "other": "{n} files still waiting."
+  },
+  "{n} librarian changes still waiting.": {
+    "one": "{n} librarian change still waiting.",
+    "other": "{n} librarian changes still waiting."
+  },
+  "{n} files sent.": {
+    "one": "{n} file sent.",
+    "other": "{n} files sent."
+  },
+  "In sync. {n} files sent.": {
+    "one": "In sync. {n} file sent.",
+    "other": "In sync. {n} files sent."
+  },
+  "{n} books": {
+    "one": "{n} book",
+    "other": "{n} books"
+  },
+  "{n} notes": {
+    "one": "{n} note",
+    "other": "{n} notes"
+  },
+  "{n} other files": {
+    "one": "{n} other file",
+    "other": "{n} other files"
+  },
+  "parts of {n} books": {
+    "one": "parts of {n} book",
+    "other": "parts of {n} books"
+  },
+  "the comments on {n} notes": {
+    "one": "the comments on {n} note",
+    "other": "the comments on {n} notes"
   }
 }

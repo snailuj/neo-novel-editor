@@ -18,19 +18,22 @@
 import { historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import { Annotation, EditorState, Prec, Transaction, type AnnotationType, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, runScopeHandlers, ViewPlugin, type PluginValue, type Rect, type ViewUpdate } from '@codemirror/view';
-import { cellMoves, dropRepeats, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
+import { alter, cellMoves, erasesBeside, keepsTables, textMoves } from './cell-moves.ts';
 import { cellEditors, enterCell, gridOf, placeField, tableAround, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { settle } from './compose.ts';
 import { EMPTY, LOCKED, MARKED } from './filled.ts';
 import { nameOf } from './grid.ts';
-import { cellGuard } from './guard.ts';
+import { cellGuard, effectsOf } from './guard.ts';
 import { noteHost } from './host.ts';
 import { keepPlace } from './keep-place.ts';
 import { linkState } from './links.ts';
 import { live } from './live.ts';
 import { parseCell } from './model.ts';
 import { difference } from './patch.ts';
-import { modelField, rawChanges, throughCell, trusted } from './state.ts';
-import { cellsOf, fillCell, leaveStrip, openMore, say, seated, shownIn, tableBox } from './table-widget.ts';
+import { shownIn as typedIn } from './phone.ts';
+import { dropRest, printed } from './press.ts';
+import { modelField, rawChanges, reshape, throughCell, trusted } from './state.ts';
+import { cellsOf, fillCell, leaveStrip, openMore, say, seated, showActs, shownIn, tableBox } from './table-widget.ts';
 import { theme } from './theme.ts';
 
 /** Marks what the note tells the cell's editor, so it is not sent back. */
@@ -93,6 +96,9 @@ function saying({ lock, filled }: Place, held: string): string {
   return /<(?!br\b|a\b)[a-z]/i.test(held) ? MARKED : "";
 }
 
+/** What was said with each row or column that went in or came out. */
+const reshapes = ({ transactions }: ViewUpdate): string[] => transactions.flatMap((tr) => effectsOf(tr, reshape));
+
 /** The note's own undo and redo, from inside a cell. */
 const historyOf = (note: EditorView): Extension => [
   keymap.of(historyKeymap.map(({ run, shift, ...rest }) => ({ ...rest, ...(run && { run: () => run(note) }), ...(shift && { shift: () => shift(note) }) }))),
@@ -109,8 +115,6 @@ const historyOf = (note: EditorView): Extension => [
 
 /** A pause this long, in milliseconds, and the next key is no longer of the word before it. */
 const PAUSE = 1000;
-
-const printed = (event: KeyboardEvent): boolean => !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1;
 
 /** Whether a key can be of the word that was being composed. */
 const ofWord = (event: KeyboardEvent): boolean =>
@@ -146,7 +150,7 @@ function away(note: EditorView): void {
     }
     note.focus();
     const lost = going && endsWord(event);
-    if (lost) dropRepeats(note);
+    if (lost) dropRest(note);
     if (lost || runScopeHandlers(note, event, "editor")) event.preventDefault();
   };
   const blur = ({ relatedTarget }: FocusEvent): void => {
@@ -177,6 +181,8 @@ class Keeper implements PluginValue {
   private cutShort = false;
   /** The cell's own edit while the note is taking it in. */
   private sending: Transaction | null = null;
+  /** What was last taken out of the table, until the writer goes on. */
+  private gone = "";
 
   private readonly note: EditorView;
 
@@ -186,6 +192,7 @@ class Keeper implements PluginValue {
   constructor(note: EditorView) {
     this.note = note;
     const { defaultView } = note.dom.ownerDocument;
+    defaultView?.addEventListener("mousedown", this.finish, true);
     defaultView?.addEventListener("mouseup", this.hold, true);
     defaultView?.addEventListener("mouseup", this.keep);
   }
@@ -195,11 +202,14 @@ class Keeper implements PluginValue {
     this.asked = update.transactions.some((tr) => tr.effects.some((e) => e.is(enterCell)));
     this.cutShort = !!this.seat?.view?.compositionStarted && !update.state.field(placeField, false)
       && update.transactions.some((tr) => tr.docChanged && tr.annotation(Transaction.addToHistory) === false);
+    // a word being composed would go on in the new row or column, if its editor went along
+    if (this.seat?.view?.compositionStarted && reshapes(update).length) seated.delete(this.seat.box);
     this.focused = this.asked || this.note.dom.contains(this.note.dom.ownerDocument.activeElement);
   }
 
   destroy(): void {
     const { defaultView } = this.note.dom.ownerDocument;
+    defaultView?.removeEventListener("mousedown", this.finish, true);
     defaultView?.removeEventListener("mouseup", this.hold, true);
     defaultView?.removeEventListener("mouseup", this.keep);
     cellEditors.delete(this.note);
@@ -214,10 +224,22 @@ class Keeper implements PluginValue {
     if (!place && this.ashore()) return;
     const at = place && this.found(place);
     if (at && this.seat?.cell === at.cell && this.seat.lock === at.place.lock) this.take(this.seat, at.place);
-    else this.change(at);
+    else this.change(at, reshapes(update).length > 0);
+    if (this.seat && at) this.tell(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))), at.place, update);
     this.focus();
-    if (this.seat && !typed && update.transactions.some((tr) => tr.scrollIntoView)) this.bring(this.seat);
-    if (this.seat && at) say(this.seat.box, saying(at.place, words(this.seat, this.note.state.sliceDoc(at.place.from, at.place.to))));
+    if (this.seat && at) this.show(this.seat, at.place, !typed && update.transactions.some((tr) => tr.scrollIntoView));
+  }
+
+  /** The caret held to where one may rest, and brought in view if asked. */
+  private show(seat: Seat, place: Place, scroll: boolean): void {
+    if (!this.rested(seat, place) && scroll) this.bring(seat);
+  }
+
+  /** Brings the strip up to the caret's cell. */
+  private tell(box: HTMLElement, held: string, place: Place, update: ViewUpdate): void {
+    const news = reshapes(update);
+    if (news.length || update.docChanged || !update.startState.selection.eq(update.state.selection)) this.gone = news.at(-1) ?? "";
+    say(box, [this.gone, held, ...showActs(box, place)].filter(Boolean).join(" "), !!news.at(-1));
   }
 
   /** The caret's cell on screen, or null while its table is scrolled out of what is drawn. */
@@ -227,11 +249,11 @@ class Keeper implements PluginValue {
     return cell ? { place, box, cell } : null;
   }
 
-  /** The caret goes from one cell to another, in or out of a table, or its cell changes kind. */
-  private change(at: Found | null): void {
+  /** The caret goes from one cell to another, in or out of a table, or its cell changes kind. After a button's work what the dots hold stays open for the next. */
+  private change(at: Found | null, stays: boolean): void {
     const old = this.seat;
     if (old && old.cell === at?.cell) this.rise(old);
-    this.seat = at && this.sit(at);
+    this.seat = at && this.sit(at, stays);
     // before the old editor goes, so a phone's keyboard stays up
     this.focus();
     if (old && old.cell !== at?.cell) this.rise(old);
@@ -265,9 +287,21 @@ class Keeper implements PluginValue {
     const grid = table && typedInto(state, table) ? gridOf(model, table) : null;
     if (!table || !grid) return false;
     const cell = grid.cells.findLast((c) => table.from + c.from <= head) ?? grid.cells[0]!;
-    this.note.dispatch({ selection: { anchor: Math.min(Math.max(head, table.from + cell.from), table.from + cell.to) } });
+    this.note.dispatch({ selection: { anchor: Math.min(Math.max(head, table.from + cell.from), table.from + cell.to) }, effects: this.focused ? enterCell.of(null) : [] });
     return true;
   }
+
+  /** A caret an undo or another hand put on a link's inner edge rests outside it in the cell, so it does in the note. */
+  private rested(seat: Seat, place: Place): boolean {
+    if (!seat.view || !this.note.state.selection.main.empty) return false;
+    const { doc, selection: { main } } = seat.view.state;
+    if (!main.empty || main.head === this.within(place, seat, doc.length).head) return false;
+    this.note.dispatch({ selection: { anchor: place.from + seat.lead.length + main.head } });
+    return true;
+  }
+
+  /** What a press does can take the cell's editor away, and with it what a word just composed there means for a link. */
+  private readonly finish = (): void => { if (this.seat?.view) settle(this.seat.view); };
 
   /**
    * NEO takes the focus off all but text fields when the mouse goes up in its side pane
@@ -287,14 +321,14 @@ class Keeper implements PluginValue {
   private focus(): void {
     const { activeElement } = this.note.dom.ownerDocument;
     if (activeElement === this.note.dom && !this.asked) return;
-    if (!this.focused || (activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
+    if (!this.focused || (!this.asked && activeElement?.isConnected && activeElement.closest(".hne-table-strip"))) return;
     const target = this.target();
     if (target === activeElement) return;
     if (target === this.seat?.cell) target.focus({ preventScroll: true });
     else (this.seat?.view ?? this.note).focus();
   }
 
-  private sit({ place, box, cell }: Found): Seat {
+  private sit({ place, box, cell }: Found, stays: boolean): Seat {
     const content = this.note.state.sliceDoc(place.from, place.to);
     const seat: Seat = { box, cell, lock: place.lock, view: null, ...layoutOf(content) };
     cell.classList.add(place.lock ? "hne-cell-read" : "hne-cell-on");
@@ -307,8 +341,8 @@ class Keeper implements PluginValue {
       seat.view = this.editor(seat, place, words(seat, content));
       cellEditors.set(this.note, seat.view);
     }
-    openMore(box, place.lock === "blocks");
-    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event) });
+    if (!stays) openMore(box, false);
+    seated.set(box, { cell, caret: () => this.caret(seat), press: (event) => this.press(seat, event), act: (act, byKey) => { alter(this.note, act, 0, byKey); } });
     return seat;
   }
 
@@ -317,6 +351,7 @@ class Keeper implements PluginValue {
       seated.delete(seat.box);
       say(seat.box, "");
       openMore(seat.box, false);
+      showActs(seat.box, null);
     }
     if (!this.seat?.view) cellEditors.delete(this.note);
     seat.view?.destroy();
@@ -335,9 +370,9 @@ class Keeper implements PluginValue {
       const { grid, cell } = note.state.field(placeField, false) ?? place;
       return { "aria-label": nameOf(grid, cell) };
     };
+    const shown: { view: EditorView | null } = { view: null };
     const state = EditorState.create({
       doc,
-      selection: this.within(place, seat, doc.length),
       extensions: [
         EditorState.lineSeparator.of("\n"),
         linkState,
@@ -346,6 +381,7 @@ class Keeper implements PluginValue {
         drawSelection(),
         EditorView.lineWrapping,
         noteHost.of(note.state.facet(noteHost)),
+        typedIn.of(shown),
         theme,
         modelField.init(({ doc: text }) => parseCell(text.sliceString(0, text.length, "\n"))),
         live,
@@ -354,7 +390,10 @@ class Keeper implements PluginValue {
         place.lock ? [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: "-1" })] : [],
       ],
     });
-    return new EditorView({ state, parent: seat.cell, root: note.root as Document | ShadowRoot, dispatchTransactions: (trs) => trs.forEach((tr) => this.send(seat, tr)) });
+    // set in a step of its own, so that the caret is held to where one may rest
+    const { state: placed } = state.update({ selection: this.within(place, seat, doc.length) });
+    shown.view = new EditorView({ state: placed, parent: seat.cell, root: note.root as Document | ShadowRoot, dispatchTransactions: (trs) => trs.forEach((tr) => this.send(seat, tr)) });
+    return shown.view;
   }
 
   /** The note's selection, counted from the cell's words. */

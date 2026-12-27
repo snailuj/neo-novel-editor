@@ -1,10 +1,13 @@
 // Opens the library the way the server runs it: the tree, the history that commits it, and
 // the sync that shares it. The three need each other (the tree reports writes to the
 // history, the history commits inside the tree's exclusive hold), so they are tied here.
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { ApiError } from './errors.ts';
+import { checkTop, servesFile, type Folders } from './folders.ts';
 import { stoppedOperation, type Identity } from './history/commit.ts';
 import type { Clock } from './history/checkpoints.ts';
+import { othersLine, toldOf } from './findings.ts';
 import { openHistory, type History } from './history.ts';
 import { openHoardCheck, type Uv } from './hoard-check.ts';
 import { topLevel } from './git.ts';
@@ -14,6 +17,8 @@ import { openTree, type Tree } from './tree.ts';
 
 export interface LibraryOptions {
   repo: string; library: string; state: string; log: Log;
+  /** The names at the clone's top to serve, in place of one library folder (library is then ''). */
+  folders?: Folders;
   author: Identity | null;
   librarian: Identity;
   idleSeconds: number;
@@ -37,12 +42,12 @@ export interface OpenLibrary {
 }
 
 export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary> {
-  const { log } = options;
+  const { log, folders } = options;
   // The history needs the tree's exclusive and the tree needs the history's wrote; each reaches the other late.
   const late: { tree?: Tree; sync?: Sync } = {};
   const hoard = openHoardCheck({ top: path.resolve(await topLevel(options.repo)), state: options.state, uv: options.uv, log, timeoutMs: options.checkTimeoutMs });
   const history = await openHistory({
-    repo: options.repo, library: options.library, state: options.state, author: options.author, librarian: options.librarian,
+    repo: options.repo, library: options.library, folders, state: options.state, author: options.author, librarian: options.librarian,
     idleMs: options.idleSeconds * 1000, log, clock: options.clock,
     exclusive: (job) => late.tree!.exclusive(() => job()),
     standing: (writes) => late.tree!.standing(writes),
@@ -56,8 +61,16 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
         throw err;
       }
     },
-    check: hoard.check,
+    check: async (asked) => {
+      const lines = await hoard.check(asked);
+      if (!lines.length) return [];
+      log('warn', 'hoard.check.findings', { lines });
+      const told = toldOf(lines, (name) => servesFile(history.repo, path.join(history.repo.top, name)));
+      return [...told.lines, ...othersLine(told)];
+    },
   });
+  // after the history opens, since that puts back what a pull cut short had changed
+  if (folders) await checkTop(options.repo, folders, log);
   // A stopped operation may have put conflict markers in the library, and ending it puts
   // files back over any write. The clone's own state is looked at each time, since the sync
   // sees a rebase only at its next cycle; the sync's status holds on after the rebase, until
@@ -69,7 +82,9 @@ export async function openLibrary(options: LibraryOptions): Promise<OpenLibrary>
     return operation ? new ApiError('rebase_in_progress', 503, `a ${operation} is in progress in the clone, so library reads and writes are refused until it is finished or aborted`) : null;
   };
   const tree = await openTree({
-    repo: options.repo, library: options.library, state: options.state, log,
+    // its real path, as the history has it: what `serves` looked at is then what is touched
+    repo: await realpath(options.repo), library: options.library, state: options.state, log, serves: history.repo.serves,
+    ...(folders ? { folders } : {}),
     onChange: (device) => history.wrote(device),
     hold: refusal,
     stateExtra: () => ({ history: { lastCommit: history.lastCommit(), sync: late.sync?.status() } }),
