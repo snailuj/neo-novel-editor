@@ -74,6 +74,9 @@ test('runs that share a segment are one place to check, and runs apart are two',
   assert.deepEqual(spans(stuckRuns(one)), [[0, 27]]);
   const two = [at(0, 9, 'red green red green red green red green'), at(9, 18, 'blue jay blue jay blue jay blue jay')];
   assert.deepEqual(spans(stuckRuns(two)), [[0, 9], [9, 18]]);
+  // the longer phrase comes first, and short runs inside a long one do not cut it up
+  assert.deepEqual(spans(stuckRuns(cut(`${times(4, 'one two three')} ${times(8, 'no')}`, 12, 8))), [[0, 3], [3, 6]]);
+  assert.deepEqual(spans(stuckRuns(cut(times(4, `${times(8, 'no')} stop`), 9, 9, 9, 9))), [[0, 12]]);
 });
 
 test('a short run is ordinary speech unless it holds 8 words or lasts 10 s', () => {
