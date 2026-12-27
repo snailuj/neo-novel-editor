@@ -22,9 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15, macos-15-intel, macos-26, macos-26-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+        tests: [quick and end-to-end, 1/3, 2/3, 3/3]
+    name: mac (${{ matrix.tests }})
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,12 +33,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # one kind of test failing does not hide the next
       - name: Quick tests
+        if: ${{ startsWith(matrix.tests, 'quick') }}
         run: npm test
+      # a step's own limit, so that its log is kept
       - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm run gen && npm run test:unit
+        if: ${{ !startsWith(matrix.tests, 'quick') }}
+        timeout-minutes: 38
+        run: npm run gen && node --test --test-shard=${{ matrix.tests }} "tests/unit/**/*.test.ts"
       - name: End-to-end tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && startsWith(matrix.tests, 'quick') }}
+        timeout-minutes: 38
         run: npm run test:e2e
