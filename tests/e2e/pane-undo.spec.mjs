@@ -32,11 +32,15 @@ async function beside(run, extra = { [NOTE]: HARBOUR }) {
   }
 }
 
-/** The pane out of sight, and the caret nowhere. */
+/** The column out of sight, once it has slid away, and the caret nowhere. */
 async function closePane(page) {
-  await page.evaluate(() => { if (document.querySelector('#side-pin').getAttribute('aria-pressed') === 'true') document.querySelector('#side-pin').click(); });
-  await page.evaluate(() => { document.activeElement.blur(); document.querySelector('#side-pane').classList.remove('open'); });
-  await page.waitForFunction(() => document.querySelector('#side-pane').getBoundingClientRect().left >= innerWidth);
+  await page.locator('.hoard-col-close').click();
+  await expect(page.locator('#editor-view')).not.toHaveClass(/\bsplit-open\b/);
+  await page.evaluate(() => { document.activeElement.blur(); });
+  await page.waitForFunction(() => {
+    const column = document.querySelector('#split-column');
+    return column.getAnimations().length === 0 && column.getBoundingClientRect().left >= innerWidth;
+  });
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 }
 
@@ -113,7 +117,7 @@ for (const key of KEYS.redo) {
   });
 }
 
-test('an undo with the pane closed and the caret nowhere leaves the page\'s saved words', async () => {
+test('an undo with the column closed and the caret nowhere leaves the page\'s saved words', async () => {
   await beside(async (at) => {
     const { page, library } = at;
     await typeInPage(at);
@@ -136,7 +140,7 @@ test('the page keeps its place and its comment marks when the book undoes past i
     await typeInBook(page);
     await typeInPage(at);
     await inBook(page);
-    const scroller = () => page.evaluate(() => { const s = document.querySelector('#side-pane .side-scroll, #side-pane'); return s.scrollTop; });
+    const scroller = () => page.evaluate(() => document.querySelector('.hoard-col-scroll').scrollTop);
     const was = await scroller();
     await page.keyboard.press('Control+z');
     await expect(page.locator(BOOK)).toHaveText('See [[Vell]] today.');
@@ -153,8 +157,9 @@ const PLACES = {
     begin: async ({ page }) => {
       await page.evaluate((id) => window.hoard.wiki.pane.open(id), NOTE);
       await page.getByRole('button', { name: 'Edit this note' }).click();
+      await expect(page.locator('.hoard-note-editor .cm-content')).toBeFocused();
     },
-    // not by a click, as the pane may have slid out of sight
+    // not by a click, as the pane may be out of sight
     into: async ({ page }) => {
       await page.evaluate(() => {
         const editor = document.querySelector('.hoard-note-editor .cm-content');
@@ -218,7 +223,7 @@ for (const [name, place] of Object.entries(PLACES)) {
   }
 }
 
-test('an undo with the pane closed and the caret nowhere leaves an open note\'s words', async () => {
+test('an undo with the column closed and the caret nowhere leaves an open note\'s words', async () => {
   await beside(async (at) => {
     const { page } = at;
     const place = PLACES['an open note'];
@@ -242,7 +247,7 @@ test('a long note keeps its place when the book undoes past it', async () => {
     await PLACES['an open note'].into(at);
     await page.keyboard.type(' Twice.');
     await inBook(page);
-    const places = () => page.evaluate(() => ['.hoard-note-editor .cm-scroller', '#side-pane', '.hoard-note-editor .cm-content']
+    const places = () => page.evaluate(() => ['.hoard-note-editor .cm-scroller', '.hoard-col-scroll', '.hoard-note-editor .cm-content']
       .map((which) => { const e = document.querySelector(which); return [e.scrollTop, Math.round(e.getBoundingClientRect().top)]; }));
     const was = await places();
     await page.keyboard.press('Control+z');

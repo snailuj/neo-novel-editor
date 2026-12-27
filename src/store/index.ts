@@ -9,6 +9,7 @@ export {
   awaitChosenLibrary, checkLibraryWritable, fallbackLibraryDir, isFolder, probeFolder,
   type ChosenFolderOptions, type Probe, type ProbeOptions, type StartupOptions, type StartupOutcome,
 } from './startup.ts';
+export { bringSettingsFromNeo, declineSettingsFromNeo, type SettingsFromNeo } from './settings-from-neo.ts';
 export { hasBooks, insideFolder, libraryEntries, mergeLibraries, moveLibrary, pocketCloudLibrary, type MoveOptions } from './move.ts';
 export { createSyncedStore, type SyncedStore } from './synced-store.ts';
 export { createSync, SYNC_DIR, type Sync, type SyncStatus, type Clash } from './sync/engine.ts';

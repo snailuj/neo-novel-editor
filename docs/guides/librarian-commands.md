@@ -4,7 +4,7 @@
 
 No command commits. Those that write leave the changes for you to look at.
 
-The commands write files straight to the disk. Use them on a notes vault, not on the `library/` folder of a running server (`server/`): the server learns of a file changed around it only at its next pull or restart, and until then a device can save over the change.
+The commands write files straight to the disk. Use them on a notes vault, not on the `library/` folder of a running server (`server/`): the server takes a file changed around it for the writer's own work, so the librarian's lines would go into the history as the writer's.
 
 ## Status tables
 

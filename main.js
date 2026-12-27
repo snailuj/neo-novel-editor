@@ -2052,6 +2052,8 @@ const SCRIPT_ELEMENTS = ['heading', 'action', 'character', 'paren', 'dialogue', 
 let scriptContext = null;
 // a book open in the window (File → Import Chapters… needs one to go into)
 let bookOpenState = false;
+// the Notes screen shows (notes-screen.js): no book is open, so the menu greys what acts on one
+let notesState = false;
 ipcMain.on('script:context', (e, st) => {
   scriptContext = st && typeof st === 'object' ? { pageBreak: !!st.pageBreak } : null;
   e.returnValue = true;
@@ -2060,7 +2062,9 @@ ipcMain.on('script:state', (_e, st) => {
   st = st || {};
   const next = { on: !!st.on, element: SCRIPT_ELEMENTS.includes(st.element) ? st.element : null, underline: !!st.underline, contd: st.contd !== false };
   const bookOpen = !!st.book;
-  if (bookOpen === bookOpenState && next.on === scriptState.on && next.element === scriptState.element && next.underline === scriptState.underline && next.contd === scriptState.contd) return;
+  const notesChanged = !!st.notes !== notesState;
+  notesState = !!st.notes;
+  if (!notesChanged && bookOpen === bookOpenState && next.on === scriptState.on && next.element === scriptState.element && next.underline === scriptState.underline && next.contd === scriptState.contd) return;
   scriptState = next;
   bookOpenState = bookOpen;
   try { buildMenu(); } catch (err) { logError('menu', err); }
@@ -2205,6 +2209,21 @@ function featureTemplate(items, features) {
     const after = kept.slice(i + 1).find(shown);
     return !!before && !!after && before.type !== 'separator';
   });
+}
+
+// The menu while the Notes screen shows: every item that acts on a book is grey, and its keys go to
+// the note. By name, so the template below reads as NEO's own does.
+const BOOK_ITEMS = ['Export', 'Email Draft to Myself', 'Take Snapshot', 'Cover Art…', 'Goals…', 'Reshelve a Book…', 'Find & Replace',
+  'Spellcheck Pass', 'Drop Cap Style', 'Align Paragraph', 'Larger Text', 'Smaller Text', 'Reset Text Size', 'Show Pages',
+  'Two Pages Side by Side', 'Page Width', 'Typewriter Scrolling', 'Flush Paragraph', 'Poetry Paragraph', 'Focus Mode'];
+function greyBookItems(template) {
+  if (!notesState) return template;
+  const names = new Set(BOOK_ITEMS.flatMap((name) => [t(name), t(name).replace(/&/g, '&&')]));
+  // a grey submenu's own items too, for their keys answer whatever is above them
+  const grey = (item) => ({ ...item, enabled: false, ...(item.submenu && { submenu: item.submenu.map(grey) }) });
+  return template.map((menu) => (Array.isArray(menu.submenu)
+    ? { ...menu, submenu: menu.submenu.map((item) => (names.has(item.label) ? grey(item) : item)) }
+    : menu));
 }
 
 function buildMenu() {
@@ -2566,7 +2585,7 @@ function buildMenu() {
       ]
     }
   ];
-  const menu = Menu.buildFromTemplate(featureTemplate(template, featuresState));
+  const menu = Menu.buildFromTemplate(featureTemplate(greyBookItems(template), featuresState));
   editMenuState.edit = null; // the old menu bar is going: forget its Edit menu first
   Menu.setApplicationMenu(menu);
   if (isMac) {
@@ -2876,7 +2895,8 @@ ipcMain.handle('update:openRelease', () => {
 // a trial (npm run try) keeps its settings apart from the real NEO's
 if (TRY_DIR) app.setPath('userData', path.join(TRY_DIR, 'settings'));
 
-// Two copies of NEO editing the same library is how words get eaten
+// Two copies of NEO editing the same library is how words get eaten. The lock is per settings
+// folder, so it doesn't stop upstream NEO, or a Neohoard from before it had its own folder.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -2887,6 +2907,36 @@ if (!app.requestSingleInstanceLock()) {
       win.focus();
     }
   });
+}
+
+// Neohoard's first open on a computer that has NEO: its settings are copied over here,
+// under the lock and before Electron is ready (src/store/settings-from-neo.ts).
+const settingsFromNeo = app.hasSingleInstanceLock?.() ? store.bringSettingsFromNeo(app.getPath('userData')) : { outcome: 'not needed' };
+
+// False when they couldn't be copied and the writer didn't choose to open without them.
+// Opening anyway would show another library, or none, and stop syncing without a word.
+function settledSettings() {
+  if (settingsFromNeo.outcome !== 'failed') return true;
+  try { initLanguage(); } catch (err) { logError('language', err); }
+  let { error } = settingsFromNeo;
+  for (;;) {
+    logError('settings from NEO', error);
+    const answer = ['retry', 'without', 'quit'][dialog.showMessageBoxSync({
+      type: 'warning',
+      message: t('Neohoard couldn\'t copy your settings from NEO'),
+      detail: t('NEO keeps them in {dir}, and nothing there was changed. If NEO is open, close it and try again.\n\nWithout them, Neohoard may open another library folder, and won\'t sync until you set your server again.', { dir: settingsFromNeo.from }) + '\n\n' + error.message,
+      buttons: [t('Try Again'), t('Open Without Them'), t('Quit')],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true
+    })];
+    if (answer === 'without') {
+      try { store.declineSettingsFromNeo(app.getPath('userData')); return true; } catch (err) { error = err; continue; }
+    }
+    // Chromium has read its part of the folder by now, so a second try needs a new start
+    if (answer === 'retry') app.relaunch();
+    return false;
+  }
 }
 
 // The background look: a few seconds after launch, every hour after that
@@ -2942,6 +2992,9 @@ function scheduleLibraryChores() {
 }
 
 app.whenReady().then(() => {
+  let settled = false;
+  try { settled = settledSettings(); } catch (err) { logError('settings from NEO', err); }
+  if (!settled) { app.exit(0); return; }
   // Packaged builds get name/icon from electron-builder; this covers `npm start`.
   try {
     const devIcon = path.join(__dirname, 'build', 'icon.png');
@@ -2983,6 +3036,7 @@ app.whenReady().then(() => {
 
     try { initLanguage(); } catch (err) { logError('language', err); }
     openLibrary();
+    if (settingsFromNeo.outcome === 'copied') logError('settings from NEO', `copied from ${settingsFromNeo.from}: ${settingsFromNeo.items.join(', ')}`);
     createWindow();
     // after the window; the main halves start a turn after it has its plugin
     // list (or 5 s on), so no plugin's code runs before its first requests are answered

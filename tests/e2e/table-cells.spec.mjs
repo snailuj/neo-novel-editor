@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LINES, pageBeside, pageFile, paneSettled } from '../support/pane-page.mjs';
+import { LINES, pageBeside, pageFile, columnSettled as paneSettled } from '../support/pane-page.mjs';
 
 // Typing in the cells of a table in an HTML note (src/note-editor/cells.ts), with a real
 // pointer, real keys and a real input method. Rules: only the words of the cell typed into
@@ -224,16 +224,17 @@ test('a press moves the focus to its cell once, and a locked cell keeps it when 
     });
     const moves = () => page.evaluate(() => window.moves.splice(0));
     // from the text to a cell, from cell to cell, and again where the caret is already
-    for (const [row, col, locked] of [[1, 1, false], [1, 0, true], [0, 1, true], [1, 1, false]]) {
+    // (the second and third are locked). NEO takes the focus off what was pressed in its left and
+    // right panes as the mouse goes up, and in the page column off buttons only, so no cell loses it
+    for (const [row, col] of [[1, 1], [1, 0], [0, 1], [1, 1]]) {
       const words = await cell(page, row, col).innerText();
       await cell(page, row, col).click({ position: { x: 3, y: 3 } });
       expect((await where(page)).slice(0, 2)).toEqual([row, col]);
-      // NEO drops the focus of a locked one as the mouse goes up, and it is given back
-      expect(await moves()).toEqual(locked ? [words, words] : [words]);
+      expect(await moves()).toEqual([words]);
       await cell(page, row, col).click({ position: { x: 3, y: 3 } });
       expect((await where(page)).slice(0, 2)).toEqual([row, col]);
       // a second press never sends the focus through the text either
-      expect(await moves()).toEqual(locked ? [words] : []);
+      expect(await moves()).toEqual([]);
     }
     // and the locked ones still pass the keys on
     await cell(page, 1, 0).click({ position: { x: 3, y: 3 } });
@@ -673,15 +674,13 @@ test('a word being composed stays in its cell when a button is pressed, and the 
   });
 });
 
-/** Makes the pane as wide as a phone's screen, and pins it: one that isn't pinned shuts when the window shrinks from under the pointer, sometimes after it is opened here. It is never this narrow in the app yet. */
+/** Makes the pane as wide as a phone's screen: one that isn't pinned shuts when the window changes, and it is never this narrow in the app yet. */
 async function narrow(page, width) {
   const screen = await page.context().newCDPSession(page);
   await screen.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
   await page.evaluate((width) => {
-    const pane = document.getElementById('side-pane');
-    pane.dataset.pinned = '1';
-    pane.classList.add('open');
-    pane.style.width = `${width}px`;
+    const pane = document.getElementById('split-column');
+    for (const w of ['width', 'min-width', 'max-width']) pane.style.setProperty(w, `${width}px`, 'important');
   }, width);
   await paneSettled(page);
 }
@@ -961,12 +960,10 @@ test('on a narrow screen a finger finds every button, 44 pixels or more, inside 
     };
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await touch.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
-    // pinned, as in `narrow` above
+    // a pane that isn't pinned shuts when the window changes, and it is never this narrow in the app yet
     await page.evaluate(() => {
-      const pane = document.getElementById('side-pane');
-      pane.dataset.pinned = '1';
-      pane.classList.add('open');
-      pane.style.width = '320px';
+      const pane = document.getElementById('split-column');
+      for (const w of ['width', 'min-width', 'max-width']) pane.style.setProperty(w, '320px', 'important');
     });
     await paneSettled(page);
     await tap(cell(page, 1, 1));
