@@ -284,12 +284,24 @@ function syncOpenChapterToast(item, name) {
   return null;
 }
 
+// What a try that reached the server left: In sync only when nothing is
+// left waiting either way, else what is
+function syncTryLeft(after, still, now) {
+  if (still.size) return t('{n} files still waiting.', { n: still.size });
+  if (after.opsQueued) return t('{n} librarian changes still waiting.', { n: after.opsQueued });
+  const face = syncFaceOf(after, now);
+  if (face === 'insync') return '';
+  return syncHeader(face, after).detail || t(SYNC_FACES[face].word);
+}
+
 // Try now's result line: { role: 'status' | 'alert', text }
-function syncTryResult(out, before, after) {
+function syncTryResult(out, before, after, now = Date.now()) {
   if (out && out.ok) {
     const still = new Set(after.pendingPaths || []);
     const sent = [...new Set(before.pendingPaths || [])].filter((p) => !still.has(p)).length;
-    return { role: 'status', text: sent ? t('In sync. {n} files sent.', { n: sent }) : t('In sync.') };
+    const left = syncTryLeft(after, still, now);
+    if (!left) return { role: 'status', text: sent ? t('In sync. {n} files sent.', { n: sent }) : t('In sync.') };
+    return { role: 'status', text: (sent ? t('{n} files sent.', { n: sent }) + ' ' : '') + left };
   }
   const err = after.lastError || { kind: 'network', status: null };
   let text = err.kind === 'local'

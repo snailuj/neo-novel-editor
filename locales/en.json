@@ -114,6 +114,18 @@
     "one": "{n} file is in a folder the server does not serve, so it stays on this computer only: {names}.",
     "other": "{n} files are in folders the server does not serve, so they stay on this computer only: {names}."
   },
+  "{n} files still waiting.": {
+    "one": "{n} file still waiting.",
+    "other": "{n} files still waiting."
+  },
+  "{n} librarian changes still waiting.": {
+    "one": "{n} librarian change still waiting.",
+    "other": "{n} librarian changes still waiting."
+  },
+  "{n} files sent.": {
+    "one": "{n} file sent.",
+    "other": "{n} files sent."
+  },
   "In sync. {n} files sent.": {
     "one": "In sync. {n} file sent.",
     "other": "In sync. {n} files sent."

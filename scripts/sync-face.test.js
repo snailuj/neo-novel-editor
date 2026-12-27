@@ -358,6 +358,12 @@ test('Try now\'s result: status with the files sent, or an alert naming when NEO
   const http = api.syncTryResult({ ok: false, reason: 'http' }, before, { ...before, nextAttemptAt: at, lastError: { kind: 'http', status: 503, message: '' } });
   assert.equal(http.text, 'The server still answers with an error (503). NEO tries again at 14:34.');
   assert.equal(api.syncTryResult({ ok: false, reason: 'x' }, before, { ...before, nextAttemptAt: null }).text, 'Still can’t reach library.local:8417.');
+  // In sync only when the face says so after the try
+  const left = snap({ pendingPaths: ['b.html'], oldestPendingAt: iso(NOW - 2 * SEC) });
+  assert.deepEqual({ ...api.syncTryResult({ ok: true, reason: null }, before, left, NOW) }, { role: 'status', text: '2 files sent. 1 file still waiting.' });
+  assert.equal(api.syncTryResult({ ok: true, reason: null }, left, left, NOW).text, '1 file still waiting.', 'a send that is still failing, though the server answered');
+  assert.equal(api.syncTryResult({ ok: true, reason: null }, snap(), snap({ opsQueued: 2 }), NOW).text, '2 librarian changes still waiting.');
+  assert.equal(api.syncTryResult({ ok: true, reason: null }, snap(), snap({ retryPaths: ['lore/T.html'] }), NOW).text, '1 page from the server has not come down yet. NEO tries again at each sync.');
   const local = api.syncTryResult({ ok: false, reason: 'x' }, before, { ...before, nextAttemptAt: at, lastError: { kind: 'local', status: null, message: 'ENOSPC: no space left on device' } });
   assert.equal(local.text, 'NEO still cannot read or write its files on this computer (ENOSPC: no space left on device). NEO tries again at 14:34.');
 });
