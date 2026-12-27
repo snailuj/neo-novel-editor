@@ -52,6 +52,7 @@ interface StoredRead { id: string; title: string; html: string }
 export interface ShownPage { id: string; title: string; html: string }
 /** An item another part of hoard adds to the page's menu; `from` is the button that opened it. */
 export interface PageAction { label: string; value: string; run(id: string, from: HTMLElement): void }
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
   if (className) node.className = className;
