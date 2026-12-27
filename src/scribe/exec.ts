@@ -11,6 +11,9 @@ const KEPT = 8 * 1024 * 1024;
 /** What Windows gives a process that Ctrl+C ended. */
 const CTRL_C_EXIT = 0xC000013A;
 
+/** The time a program may spend on so much audio: ten times its length, and never under ten minutes. */
+export const timeLimit = (audioMs: number) => Math.max(10 * 60_000, 10 * audioMs);
+
 export interface RunOptions {
   timeoutMs: number;
   signal?: AbortSignal;
