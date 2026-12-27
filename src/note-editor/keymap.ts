@@ -9,9 +9,11 @@ import type { CommandName } from './index.ts';
 import { backspace, deleteForward, deleteRange, deleteWord, newLineOver, softBreak, splitBlock, withoutBreaks, type Edit } from './edits.ts';
 import { chain } from './chain.ts';
 import { sound } from './filter.ts';
+import { held, takeBack } from './mend.ts';
 import { isCell, type Model } from './model.ts';
 import { moveLeft, moveRight } from './motion.ts';
 import { applyChanges } from './patch.ts';
+import { forErasing, forTyping } from './phone.ts';
 import { inSource, modelField, trusted } from './state.ts';
 import { runAt } from './units.ts';
 
@@ -35,9 +37,9 @@ function atCursor(view: EditorView, userEvent: string, op: (model: Model, pos: n
   const { from, to } = view.state.selection.main;
   const fresh = newLineOver(model, from, to);
   if (fresh) return apply(view, fresh, userEvent);
-  if (from === to) return apply(view, op(model, from), userEvent);
+  if (from === to) return apply(view, op(forTyping(model, from), from), userEvent);
   const cleared = deleteRange(model, from, to, true);
-  const next = model.read(applyChanges(model.source, cleared.changes));
+  const next = forTyping(model.read(applyChanges(model.source, cleared.changes)), cleared.cursor);
   return apply(view, chain(model, cleared, op(next, cleared.cursor)), userEvent);
 }
 
@@ -47,6 +49,9 @@ function erase(view: EditorView, userEvent: string, op: (model: Model, pos: numb
   const { from, to } = view.state.selection.main;
   return apply(view, from === to ? op(model, from) : deleteRange(model, from, to), userEvent);
 }
+
+const eraseBack = (view: EditorView): boolean =>
+  erase(view, "delete.backward", (model, pos) => takeBack(model, view.state.field(held), pos) ?? backspace(forErasing(model, pos), pos));
 
 function arrow(view: EditorView, move: (model: Model, pos: number) => number, extend: boolean): boolean {
   if (inSource(view.state)) return false;
@@ -76,7 +81,7 @@ const COMMANDS: [string, CommandName][] = [
 
 const bindings: KeyBinding[] = [
   { key: "Enter", run: (v) => atCursor(v, "input", splitBlock), shift: (v) => atCursor(v, "input", softBreak) },
-  { key: "Backspace", run: (v) => erase(v, "delete.backward", backspace), shift: (v) => erase(v, "delete.backward", backspace) },
+  { key: "Backspace", run: eraseBack, shift: eraseBack },
   { key: "Delete", run: (v) => erase(v, "delete.forward", deleteForward) },
   { key: "Mod-Backspace", mac: "Alt-Backspace", run: (v) => erase(v, "delete.backward", (m, p) => deleteWord(m, p, -1)) },
   { key: "Mod-Delete", mac: "Alt-Delete", run: (v) => erase(v, "delete.forward", (m, p) => deleteWord(m, p, 1)) },

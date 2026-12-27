@@ -2,7 +2,7 @@
 
 A small server on your computer serves two pages to your phone's browser:
 
-- Neohoard, the writing page, at `/`.
+- Neohoard, at `/`: your books, and your notes behind the **Notes** button beside the name. A note opens to read. **Edit this note** lets you write in it, and it saves as you type. Under the list, **Search** finds words in every note and book, and **Ripple** shows the librarian's suggestions for you to accept or decline.
 - Quick note, for jotting a note or a tick list into the inbox, at `/capture`.
 
 Your library stays on the computer. [Tailscale](https://tailscale.com) gives the server an https address that only your own private network (your tailnet) can reach. The https address is what lets the phone open Quick note with no connection.
@@ -50,14 +50,12 @@ npm run server -- --repo C:\path\to\your-repo --state "$env:LOCALAPPDATA\neohoar
 - `--state` is a folder for the server's own records. It must be outside the repository.
 - `--librarian` is the name that the librarian's own commits carry in the repository, and its email address must differ from your own git email.
 - `--allow-host` is the name from your https address, without `https://` or a slash. The server does not answer to that name unless you give it.
-- `--library` names the library folder inside the repository. Leave it out if the folder is called `library`.
+- `--library` names the library folder inside the repository. Leave it out if the folder is called `library`. For a whole notes vault, see [below](#serve-a-whole-notes-vault).
 - Leave `--host` and `--port` out. The server then listens on `127.0.0.1`, port `8417`, where only this computer can reach it.
 
 The server commits what you save to that git repository once nothing has been saved for a minute, under the name and email the repository's git settings give you. If the repository has a remote called `origin`, the server also pulls from it and pushes to it every five minutes. Add `--sync-seconds 0` to the command to keep everything on this computer.
 
-The files the server hands out and takes are the ones in that library folder. It does not wall off the rest of the repository yet: some of its commands can still read `.md` pages elsewhere in it, and a symbolic link inside the library is followed wherever it leads. Keep nothing in the repository that a device on your tailnet must not read.
-
-Quick note saves into the `inbox` folder inside the library folder, not into an `inbox` beside it.
+Quick note saves into the `inbox` folder inside the library folder, not into an `inbox` beside it. Nothing outside the library folder is served, and no symbolic link is followed.
 
 The other flags are listed in `server/config.ts`.
 
@@ -66,6 +64,21 @@ Leave the window open. The server stops when you close it, and it does not start
 After you update the code, run `npm run web` again and restart the server.
 
 If the page answers `foreign_host`, the address you opened uses a name the server was not given. The server's window shows it, in a `request.refused` line, after `host`. If it is a name of your own computer, stop the server and start it again with one more `--allow-host` and that name, without the `:port`. Do not add a name you do not know.
+
+## Serve a whole notes vault
+
+If the repository is a notes vault with folders of its own, name those folders in place of one library folder. Quick note then saves into the vault's own `inbox`. Add this to the command, with your own names:
+
+```
+--folders "inbox,lore,projects,sources,writing,INDEX.html"
+```
+
+- Keep the quotes: PowerShell gives a comma a meaning of its own.
+- Keep `inbox` in the list. The server refuses quick notes without it.
+- Leave out `--library`. The server does not start with both.
+- If the vault holds hoard's tools, `--repo` must be a full clone and `--librarian` the identity that the vault's rules name.
+
+The list decides which folders reach your devices. It is not a promise of privacy. [Serve a notes vault](serve-a-vault.md) tells what else is served and what is not.
 
 ## Put both pages on the phone's home screen
 

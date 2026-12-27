@@ -242,7 +242,9 @@ for (const restart of [false, true]) {
     await d.sync.push();
     same(s.puts[2], s.puts[1]);
     assert.equal(d.read('c.html'), 'theirsmine');
-    settled(d);
+    // this server glues the two texts into one word, so the words sent are not on the page it made
+    assert.deepEqual(d.sync.clashes().map((c) => c.kind), ['merged']);
+    assert.deepEqual([d.sync.pending(), d.sends()], [[], []]);
   });
 }
 
@@ -291,6 +293,7 @@ for (const [what, fault] of [
   test(`one file that always gets ${what} stops no other save and no fetch`, async (t) => {
     const s = await server(t, { ids: false });
     const d = copy(t, s.url);
+    await d.sync.tick();
     s.always.set('cover.png', fault as Fault);
     await d.write('cover.png', 'big'); await d.write('c.html', 'mine'); await s.other('theirs.html', 'theirs');
     for (let i = 0; i < 4; i += 1) await d.sync.tick();
@@ -321,6 +324,7 @@ test('with no server there, a push asks once and stops', async (t) => {
 test('a server that goes away right after a push begins is sent one save and no more', async (t) => {
   const s = await server(t, { ids: false });
   const d = copy(t, s.url);
+  await d.sync.tick();
   for (const p of ['a.html', 'b.html', 'c.html', 'd.html']) await d.write(p, p);
   s.control.goesAfter = 1; // the question what it serves
   await d.sync.tick();

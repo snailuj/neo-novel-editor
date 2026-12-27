@@ -2,12 +2,13 @@
 // Each returns deletions and insertions that leave tags balanced by
 // construction: a tag is only removed together with its partner.
 
-import { ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, lineStart, removeClose, removeElem, removeOpen, rename } from './markup.ts';
+import { closeTag, ensureClosed, escapeText, isBlankSource, lineBreak, openTag, openWithoutId, lineStart, removeClose, removeElem, removeOpen, rename } from './markup.ts';
 import { chain } from './chain.ts';
 import { isBare, isCell, type Elem, type Model, type Range, type Run } from './model.ts';
 import { outdent, liftFromQuote, unlist } from './lists.ts';
 import { applyChanges, Patch, type Change } from './patch.ts';
-import { isBlank, nextUnit, openAt, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
+import { isBareWiki } from './wiki.ts';
+import { isBlank, nextUnit, openAt, outsideLink, overStart, prevUnit, runAfter, runAt, runBefore, snap } from './units.ts';
 
 export interface Edit {
   changes: Change[];
@@ -115,7 +116,8 @@ function join(model: Model, patch: Patch, from: number, to: number, first: Run, 
   const before = first.inlines.find((e) => e.role === "inline" && e.to === first.to && e.from < from && e.closeFrom >= from);
   let tailAt = first.to;
   // Two neighbouring <em>s with the same open tag are one <em>.
-  if (before && open[0] && openTag(model, before) === openTag(model, open[0])) {
+  // Two [[Name]]s open alike and are still two links.
+  if (before && !isBareWiki(before) && open[0] && openTag(model, before) === openTag(model, open[0])) {
     patch.delete(before.closeFrom, before.to);
     open = open.slice(1);
     // Inside that element, so it is not taken for empty and removed.
@@ -180,12 +182,12 @@ export function withoutBreaks(model: Model, a: number, b: number): Range {
  * one takes its place, holding `before` and `after` with the cursor between.
  * Null for any other selection, for none, and in a cell, which holds no line of its own.
  */
-export function newLineOver(model: Model, a: number, b: number, before = "", after = ""): Edit | null {
+export function newLineOver(model: Model, a: number, b: number, before = "", after = "", exactly = false): Edit | null {
   const whole = spanOf(model, a, b);
   if (whole.from === whole.to || whole.first || whole.last || isCell(model)) return null;
   const inner = withoutBreaks(model, whole.from, whole.to);
   // A block with its text on lines of its own holds the line already.
-  if (runAt(model, inner.from)?.block.role === "text") return insertMarkup(model, inner.from, inner.to, before, { before: "", after });
+  if (runAt(model, inner.from)?.block.role === "text") return insertMarkup(model, inner.from, inner.to, before, { before: "", after }, exactly);
   const span = { ...whole, ...inner, cursor: inner.from };
   let box = containerAt(model, span.from);
   let where = span.from;
@@ -238,19 +240,31 @@ export interface Wrap {
   after: string;
 }
 
-/** Puts ready-made inline markup where the selection is. */
-export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }): Edit {
-  const fresh = newLineOver(model, a, b, wrap.before + html, wrap.after);
+/** A span to put something over, whose ends at a link's edges are outside the link. */
+function offLinks(model: Model, { from, to }: Span): Span {
+  const start = overStart(model, from, to);
+  const span = spanOf(model, start, Math.max(start, to));
+  return span.first ? span : { ...span, cursor: outsideLink(model, span.cursor) };
+}
+
+/**
+ * Puts ready-made inline markup where the selection is. The edge of a link means just
+ * outside it, for a cursor and for either end of a selection, unless it goes `exactly` there.
+ */
+export function insertMarkup(model: Model, a: number, b: number, html: string, wrap: Wrap = { before: "", after: "" }, exactly = false): Edit {
+  const fresh = newLineOver(model, a, b, wrap.before + html, wrap.after, exactly);
   if (fresh) return fresh;
   let span = spanOf(model, a, b);
+  if (span.from !== span.to && !exactly) span = offLinks(model, span);
   if (span.from === span.to) {
-    const to = landing(model, span.from);
+    const place = landing(model, span.from);
+    const to = exactly ? place : outsideLink(model, place);
     span = spanOf(model, to, to);
   } else if (!span.first && !span.last) {
     // Nothing at either end survives to type into, so find a place afterwards.
     const cleared = deleteRange(model, span.from, span.to);
     const next = model.read(applyChanges(model.source, cleared.changes));
-    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap));
+    return chain(model, cleared, insertMarkup(next, cleared.cursor, cleared.cursor, html, wrap, exactly));
   }
   const patch = new Patch(model.source);
   const where = span.cursor;
@@ -265,13 +279,14 @@ export function insertMarkup(model: Model, a: number, b: number, html: string, w
   return at(patch, where, before.length + html.length);
 }
 
-export function insertText(model: Model, a: number, b: number, text: string, wrap?: Wrap): Edit {
-  return text ? insertMarkup(model, a, b, escapeText(text), wrap) : deleteRange(model, a, b);
+export function insertText(model: Model, a: number, b: number, text: string, wrap?: Wrap, exactly = false): Edit {
+  return text ? insertMarkup(model, a, b, escapeText(text), wrap, exactly) : deleteRange(model, a, b);
 }
 
 /** Moves a split point out of the edges of inline elements, so no half is empty. */
 export function splitPoint(model: Model, run: Run, pos: number): number {
-  let out = pos;
+  // Cut in two, [[Name]] would name two other notes.
+  let out = run.inlines.find((e) => isBareWiki(e) && e.openTo < pos && pos < e.closeFrom)?.to ?? pos;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.closeFrom === out && x.to > out)); ) out = e.to;
   if (out !== pos) return out;
   for (let e; (e = run.inlines.find((x) => x.role === "inline" && x.openTo === out)); ) out = e.from;
@@ -358,7 +373,7 @@ function splitAt(model: Model, run: Run, pos: number): Edit {
   }
   const split = splitPoint(model, run, pos);
   const open = openAt(run, split);
-  const closers = open.map((e) => `</${e.tag}>`).reverse().join("");
+  const closers = open.map(closeTag).reverse().join("");
   const openers = open.map((e) => openWithoutId(model, e)).join("");
   const insert = `${closers}</${b.tag}>${nl}${next.open}${openers}`;
   patch.insert(split, insert);

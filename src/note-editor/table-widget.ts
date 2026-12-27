@@ -3,17 +3,19 @@
 // is drawn around that cell and never through it.
 
 import { WidgetType, type EditorView, type Rect } from '@codemirror/view';
-import { enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
+import { cellEditors, enterCell, gridOf, placeField, typedInto, wordsIn, type Place } from './cell-state.ts';
 import { BARRED, lockOf, type Filled } from './filled.ts';
 import { readGrid, type Cell, type Grid } from './grid.ts';
 import { noteHost } from './host.ts';
-import { linkAt } from './links.ts';
-import type { Elem, Range } from './model.ts';
+import { DRAWN, goIn, linkAt, openDrawn } from './links.ts';
+import { parseCell, type Elem, type Range } from './model.ts';
+import { PHONE } from './phone.ts';
 import { dropRest, onPress, printed } from './press.ts';
 import { renderInert } from './render.ts';
 import { barred, offers, type Act, type Bar } from './shape.ts';
 import { modelField, revealed } from './state.ts';
 import { showSource } from './widgets.ts';
+import { WIKI } from './wiki.ts';
 
 /** The cell with the caret in it, by the box of its table, and the way into its editor. */
 export const seated = new WeakMap<HTMLElement, { cell: HTMLElement; caret(): Rect | null; press(event: MouseEvent): void; act(act: Act, byKey: boolean): void }>();
@@ -26,9 +28,30 @@ const cellsIn = (table: Element): HTMLElement[] =>
 
 export const cellsOf = (box: HTMLElement): HTMLElement[] => cellsIn(box.querySelector("table")!);
 
+/** Draws source that is not typed into, with the links typed as [[Name]] in some cells of it. */
+function draw(view: EditorView, source: string, cells: readonly Range[]): DocumentFragment {
+  const names = new Map<number, string>();
+  let [out, at] = ["", 0];
+  const put = (from: number, to: number, tag: string) => {
+    out += source.slice(at, from) + tag;
+    at = to;
+  };
+  for (const cell of cells) {
+    const content = source.slice(cell.from, cell.to);
+    if (!content.includes(WIKI)) continue;
+    for (const link of parseCell(content).elements.filter((e) => e.tag === WIKI)) {
+      put(cell.from + link.from, cell.from + link.openTo, "");
+      names.set(out.length, link.attrs["name"]!);
+      out += "<a>";
+      put(cell.from + link.closeFrom, cell.from + link.to, "</a>");
+    }
+  }
+  return renderInert(view.dom.ownerDocument, out + source.slice(at), view.state.facet(noteHost), names);
+}
+
 /** Puts a cell's words on screen. */
 export const fillCell = (el: HTMLElement, content: string, view: EditorView): void =>
-  el.replaceChildren(renderInert(view.dom.ownerDocument, content, view.state.facet(noteHost)));
+  el.replaceChildren(draw(view, content, [{ from: 0, to: content.length }]));
 
 /** Everything in a table's source but what its cells hold. */
 function frameOf(source: string, { cells }: Grid): string {
@@ -101,23 +124,25 @@ export class TableWidget extends WidgetType {
   readonly source: string;
   readonly filled: Filled | null;
   readonly grid: Grid;
+  private readonly seen: number;
 
-  constructor(source: string, filled: Filled | null) {
+  /** `seen` tells one list of notes from the next (host.ts): links lead elsewhere then. */
+  constructor(source: string, filled: Filled | null, seen: number) {
     super();
     this.source = source;
     this.filled = filled;
+    this.seen = seen;
     this.grid = readGrid(source)!;
   }
 
   override eq(other: TableWidget): boolean {
-    return other.source === this.source && other.filled?.page === this.filled?.page;
+    return other.source === this.source && other.filled?.page === this.filled?.page && other.seen === this.seen;
   }
 
   private content = (cell: Cell): string => this.source.slice(cell.from, cell.to);
 
   private table(view: EditorView): HTMLElement {
-    const drawn = renderInert(view.dom.ownerDocument, this.source, view.state.facet(noteHost));
-    return drawn.querySelector("table")!;
+    return draw(view, this.source, this.grid.cells).querySelector("table")!;
   }
 
   private strip(view: EditorView, box: HTMLElement): HTMLElement {
@@ -207,7 +232,7 @@ export class TableWidget extends WidgetType {
   private redraw(box: HTMLElement, view: EditorView, was: TableWidget, held: HTMLElement | undefined): void {
     const cells = cellsOf(box);
     for (const [i, cell] of this.grid.cells.entries()) {
-      if (cells[i] !== held && this.content(cell) !== was.content(was.grid.cells[i]!)) fillCell(cells[i]!, this.content(cell), view);
+      if (cells[i] !== held && (this.seen !== was.seen || this.content(cell) !== was.content(was.grid.cells[i]!))) fillCell(cells[i]!, this.content(cell), view);
     }
   }
 
@@ -265,27 +290,47 @@ export const tableBox = (view: EditorView, table: Range): HTMLElement | null =>
 
 const typingIn = (box: HTMLElement, node: Node): boolean => !!seated.get(box)?.cell.querySelector(".cm-editor")?.contains(node);
 
+/** The caret goes to the start of a cell's words. */
+function enter(view: EditorView, { table }: Drawn, cell: Cell): void {
+  const from = table.from + cell.from;
+  const words = wordsIn(view.state.sliceDoc(from, table.from + cell.to));
+  view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
+}
+
 /** A press puts the caret in the cell where it landed. One on a link waits, and follows it. */
 function press(view: EditorView, box: HTMLElement, event: MouseEvent): void {
   const target = event.target as Element;
   if (typingIn(box, target) || event.button > 2) return;
-  if (linkAt(target) !== null && event.button < 2) return event.preventDefault();
+  if (linkAt(target) && event.button < 2) return event.preventDefault();
   const drawn = shownIn(view, box);
   const cell = drawn?.grid.cells[cellsOf(box).findIndex((el) => el.contains(target))];
   if (!drawn || !cell || event.button === 1 || !typedInto(view.state, drawn.table)) return;
   event.preventDefault();
-  const from = drawn.table.from + cell.from;
   const open = view.state.field(revealed);
-  const words = wordsIn(view.state.sliceDoc(from, drawn.table.from + cell.to));
-  view.dispatch({ selection: { anchor: from + words.from }, effects: enterCell.of(null), userEvent: "select" });
+  enter(view, drawn, cell);
   seated.get(box)?.press(event);
   // a table shown as HTML has shut, and moved the text under the pointer
   if (open && !view.state.field(revealed)) dropRest(view);
 }
 
 function follow(view: EditorView, box: HTMLElement, event: MouseEvent): void {
-  const href = linkAt(event.target);
-  if (href === null || event.button > 1 || typingIn(box, event.target as Node)) return;
+  const link = linkAt(event.target);
+  if (!link || event.button > 1 || typingIn(box, event.target as Node)) return;
   event.preventDefault();
-  view.state.facet(noteHost).openLink(href, event.ctrlKey || event.metaKey || event.button === 1);
+  const newTab = event.ctrlKey || event.metaKey || event.button === 1;
+  if (!newTab && !PHONE) intoLink(view, box, link, event);
+  openDrawn(view, link, newTab);
+}
+
+/** The caret goes in the cell of a link that was clicked, and there in the link, as it does in the text. */
+function intoLink(view: EditorView, box: HTMLElement, link: Element, { clientX: x, clientY: y }: MouseEvent): void {
+  const drawn = shownIn(view, box);
+  const at = cellsOf(box).findIndex((el) => el.contains(link));
+  const cell = drawn?.grid.cells[at];
+  if (!drawn || !cell || !typedInto(view.state, drawn.table)) return;
+  const nth = [...cellsOf(box)[at]!.querySelectorAll(DRAWN)].indexOf(link);
+  enter(view, drawn, cell);
+  const typed = cellEditors.get(view);
+  const now = typed?.contentDOM.querySelectorAll(DRAWN)[nth];
+  if (now) goIn(typed!, now, typed!.posAtCoords({ x, y }, false));
 }

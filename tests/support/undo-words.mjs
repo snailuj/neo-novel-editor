@@ -107,8 +107,9 @@ export const refused = (fixture) => fixture.app.evaluate(() => globalThis.__refu
 export const unlock = (fixture) => fixture.app.evaluate(() => { globalThis.__locked = false; });
 
 // In the main process: the call is carried out at once, and its answer waits
-// for release(). With `first`, only the next call's answer waits.
-export const holdReplies = (fixture, channel, first) => fixture.app.evaluate(({ ipcMain }, { channel, first }) => {
+// for release(). With `first`, only the next call's answer waits; with `gone` as well, the next
+// save of book.json that no longer lists that chapter, as the window saves the caret's place too.
+export const holdReplies = (fixture, channel, first, gone = null) => fixture.app.evaluate(({ ipcMain }, { channel, first, gone }) => {
   const original = ipcMain._invokeHandlers.get(channel);
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -116,12 +117,12 @@ export const holdReplies = (fixture, channel, first) => fixture.app.evaluate(({ 
   globalThis.__held = 0;
   ipcMain.removeHandler(channel);
   ipcMain.handle(channel, async (...args) => {
-    const hold = !first || globalThis.__held === 0;
+    const hold = !first || (globalThis.__held === 0 && !(gone && args[2].chapterOrder.includes(gone)));
     if (hold) globalThis.__held++;
     const out = await original(...args);
     if (hold) await gate;
     return out;
   });
-}, { channel, first });
+}, { channel, first, gone });
 export const held = (fixture) => fixture.app.evaluate(() => globalThis.__held);
 export const release = (fixture) => fixture.app.evaluate(() => globalThis.__release());

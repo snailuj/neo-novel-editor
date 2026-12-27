@@ -1,4 +1,4 @@
-// The plugin API, versions 1 to 4, as types. plugins.js implements the window half
+// The plugin API, versions 1 to 8, as types. plugins.js implements the window half
 // (what activate(neo) receives) and plugins-main.js the main half (what a manifest's
 // `main` entry's activate(host) receives); this file follows them.
 
@@ -43,6 +43,12 @@ interface NeoEvents {
   selection: { readonly place: Readonly<NeoPlace> | null };
   /** The chapters were drawn anew; the host has already rebuilt every highlight. */
   rendered: { readonly bookId: string };
+  /** API 7: the page column opened, or closed by the writer or by a plugin. */
+  'column-open': Record<string, never>;
+  'column-close': Record<string, never>;
+  /** API 7: the Notes screen came into view, or gave way to the shelf or a book. */
+  'notes-open': Record<string, never>;
+  'notes-close': Record<string, never>;
 }
 
 type NeoEventName = keyof NeoEvents;
@@ -283,6 +289,68 @@ interface NeoApiV6 extends NeoApiV5 {
   saveChapter(chId: string): Promise<void>;
 }
 
+/**
+ * The page column (API 7): the host's one region beside the manuscript, full height, with a
+ * divider the writer drags. Every call of column() hands back the same element. Taking it makes
+ * the column's shortcut (Ctrl+Backslash, View > Page Column) work; a plugin that fails gives it back,
+ * closed and emptied.
+ */
+interface NeoColumn {
+  readonly element: HTMLDivElement;
+  /** Opens the column; true once it is open, false once the plugin failed to activate. */
+  open(): boolean;
+  /** Closes it; the keyboard goes back to the book's caret if it was in the column. */
+  close(): void;
+  isOpen(): boolean;
+  /** Told each time it closes, whoever closed it. Returns the unsubscribe. */
+  onClose(fn: (detail: Record<string, never>) => void): () => void;
+  /** Told when its width changes while it is open. Returns the unsubscribe. */
+  onResize(fn: (detail: { readonly width: number }) => void): () => void;
+}
+
+/**
+ * The Notes screen (API 7): the host's one region that shows with no book open, a list on the left
+ * and a page on the right. Every call of notes() hands back the same two elements. Taking it makes the
+ * Books | Notes switch show; a plugin that fails gives it back, emptied.
+ */
+interface NeoNotesScreen {
+  readonly list: HTMLDivElement;
+  readonly page: HTMLElement;
+  /** Whether it shows now: 'notes-open' and 'notes-close' tell when that changes. */
+  isOpen(): boolean;
+  /** Where only one side fits, as on a phone, turns to the page. Elsewhere it changes nothing. */
+  showPage(): void;
+  /** The same, to the list. */
+  showList(): void;
+}
+
+/** What activate(neo) receives for API 7: API 6, with nav tabs, the page column and the Notes screen. */
+interface NeoApiV7 extends NeoApiV6 {
+  /**
+   * As API 5's addPane, and with nav: true a tab of the left-hand pane, beside Chapters, whose
+   * show() opens that pane on the tab. A pane is a nav tab or a side section, not both.
+   */
+  addPane(pane: { id: string; title: string; side?: boolean; nav?: boolean }): NeoPaneV5;
+  column(): NeoColumn;
+  notes(): NeoNotesScreen;
+}
+
+/**
+ * A whole book, as addBook takes it: BookDraft in src/store/types.ts, which has the parts. The
+ * author and the names of its tabs are the library's where the draft has none.
+ */
+type NeoBookDraft = import('../store/types.ts').BookDraft;
+
+/** What activate(neo) receives for API 8: API 7, and books. */
+interface NeoApiV8 extends NeoApiV7 {
+  /**
+   * Makes a book in one step and puts it on the first shelf of the writer's current name.
+   * `shelved` is false when the book was saved and the shelf was not: the book is in the
+   * library, and asking again would make a second. Rejects when no book was made.
+   */
+  addBook(draft: NeoBookDraft): Promise<{ id: string; shelved: boolean }>;
+}
+
 interface NeoPluginBase {
   /** The id in the plugin's plugin.json. */
   id: string;
@@ -330,10 +398,20 @@ interface NeoPluginV6 extends NeoPluginBase {
   activate(neo: NeoApiV6): void | Promise<void>;
 }
 
-type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6;
+interface NeoPluginV7 extends NeoPluginBase {
+  apiVersion: 7;
+  activate(neo: NeoApiV7): void | Promise<void>;
+}
+
+interface NeoPluginV8 extends NeoPluginBase {
+  apiVersion: 8;
+  activate(neo: NeoApiV8): void | Promise<void>;
+}
+
+type NeoPlugin = NeoPluginV1 | NeoPluginV2 | NeoPluginV3 | NeoPluginV4 | NeoPluginV5 | NeoPluginV6 | NeoPluginV7 | NeoPluginV8;
 
 declare const NeoPlugins: {
-  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6)[];
+  readonly apiVersions: readonly (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[];
   register(plugin: NeoPlugin): void;
   /**
    * true when a value is a place: an object with chId a non-empty string, pIdx, off and

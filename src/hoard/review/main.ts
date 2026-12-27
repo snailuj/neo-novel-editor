@@ -25,12 +25,14 @@ export function startReview(host: ChannelHost, marks: MarkStore, o: { layer: Edi
     store: o.pages,
     layer: o.layer,
     log,
+    serves: host.paths.serves,
   }, checked('pages.edit', validateHoardPagesEditV1, payload)));
   host.handle('review.owners', async (payload) => {
     const ask = checked('review.owners', validateHoardReviewOwnersV1, payload);
     const library = host.paths.library();
-    if (ask.pages !== undefined) return { librarian: await librarianAmong(library, ask.pages, log) };
-    return { librarian: await librarianInTree(library, ask.tree!, log) }; // the schema requires pages or tree
+    const { serves } = host.paths;
+    if (ask.pages !== undefined) return { librarian: await librarianAmong(library, ask.pages, log, serves) };
+    return { librarian: await librarianInTree(library, ask.tree!, log, serves) }; // the schema requires pages or tree
   });
   host.handle('review.verdict', async (payload) => {
     const { reason, ...req } = checked('review.verdict', validateHoardReviewVerdictV1, payload);

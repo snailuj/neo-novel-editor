@@ -3,7 +3,7 @@
 // so nothing in it can run or fetch.
 
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import { isMissing, type NoteHost } from './host.ts';
+import { linkLook, type NoteHost } from './host.ts';
 import { safeHref } from './sanitise.ts';
 
 type P5Node = DefaultTreeAdapterMap["node"];
@@ -50,13 +50,19 @@ export function imageElement(document: Document, src: string, alt: string, host:
   return img;
 }
 
+interface Drawing {
+  host: NoteHost;
+  names: ReadonlyMap<number, string> | undefined;
+}
+
 /** A link looks the same here as in the text, and keeps its address only where a press may follow it. */
-function linkLook(el: Element, href: string, host: NoteHost): void {
-  const safe = href !== "" && safeHref(href);
-  el.setAttribute("class", safe && isMissing(host, href) ? "hne-link hne-link-missing" : "hne-link");
-  if (!safe) return;
-  el.setAttribute("data-href", href);
-  el.setAttribute("title", href);
+function drawLink(el: Element, node: P5Element, { host, names }: Drawing): void {
+  const name = names?.get(node.sourceCodeLocation?.startOffset ?? -1);
+  const href = node.attrs.find((a) => a.name === "href")?.value ?? "";
+  const to = name === undefined ? href !== "" && safeHref(href) && { href } : { name };
+  const look = to ? linkLook(host, to) : { class: "hne-link", attributes: {} };
+  el.setAttribute("class", look.class);
+  for (const [key, value] of Object.entries(look.attributes)) el.setAttribute(key, value);
 }
 
 function placeholder(document: Document, tag: string): HTMLElement {
@@ -66,7 +72,7 @@ function placeholder(document: Document, tag: string): HTMLElement {
   return note;
 }
 
-function build(document: Document, node: P5Node, host: NoteHost, out: Node): void {
+function build(document: Document, node: P5Node, drawing: Drawing, out: Node): void {
   if (node.nodeName === "#text" && "value" in node) {
     out.appendChild(document.createTextNode(node.value));
     return;
@@ -80,22 +86,28 @@ function build(document: Document, node: P5Node, host: NoteHost, out: Node): voi
   }
   if (tag === "img" && !svg) {
     const attr = (name: string) => node.attrs.find((a) => a.name === name)?.value ?? "";
-    out.appendChild(imageElement(document, attr("src"), attr("alt"), host));
+    out.appendChild(imageElement(document, attr("src"), attr("alt"), drawing.host));
     return;
   }
   const el = svg ? document.createElementNS(SVG_NS, node.tagName) : document.createElement(tag === "a" ? "span" : tag);
-  if (tag === "a") linkLook(el, node.attrs.find((a) => a.name === "href")?.value ?? "", host);
+  if (tag === "a") drawLink(el, node, drawing);
   copyAttributes(node, el, svg ? SVG_ATTRS : HTML_ATTRS);
   if (tag === "details") el.setAttribute("open", "");
-  for (const child of node.childNodes) build(document, child, host, el);
+  for (const child of node.childNodes) build(document, child, drawing, el);
   out.appendChild(el);
 }
 
-export function renderInert(document: Document, source: string, host: NoteHost): DocumentFragment {
+/** `names` holds the name each `<a>` that stands for a typed link leads to, by where it starts in the source. */
+export function renderInert(document: Document, source: string, host: NoteHost, names?: ReadonlyMap<number, string>): DocumentFragment {
   const out = document.createDocumentFragment();
-  for (const node of parseFragment(source).childNodes) build(document, node, host, out);
+  const nodes = parseFragment(source, { sourceCodeLocationInfo: names !== undefined }).childNodes;
+  for (const node of nodes) build(document, node, { host, names }, out);
   return out;
 }
+
+/** A line's markup as it reads. */
+export const textOf = (html: string): string =>
+  html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "").replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z][a-zA-Z\d]*);/g, decodeEntity);
 
 const decoded = new Map<string, string>();
 

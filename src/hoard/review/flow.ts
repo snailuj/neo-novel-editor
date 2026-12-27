@@ -1,4 +1,4 @@
-// The review of the writer's suggestions, on a page shown in the Wiki pane
+// The review of the writer's suggestions, on a page shown in the page column
 // (marks/pane-marks.ts) or in a chapter (chapters.ts), each of which passes in how its page
 // is read and changed.
 //
@@ -236,7 +236,8 @@ export function reviewFlow(neo: Pick<NeoApiV4, 'invoke'>, pages: () => Pages, pa
   /** The buttons a suggestion's card offers. */
   function cardActions(mark: Mark, chId: string): CardAction[] {
     if (!isSuggestion(mark.kind)) return [];
-    const ofLibrarians = page.isLibrarians(chId) && !isSwap(mark);
+    // the librarian reviews what the writer asks for on its page, and what it asks for itself is the writer's to rule on
+    const ofLibrarians = page.isLibrarians(chId) && !isSwap(mark) && mark.created.who === 'author';
     // What the librarian did on its own page is not the writer's to open again.
     if (!waits(mark)) return ofLibrarians && mark.state === 'accepted' ? [] : [{ label: 'Open again', run: () => openAgain(chId, mark) }];
     const accept = (label: string, does: Does) => ({ label, run: () => decide(chId, mark, 'accepted', does) });
