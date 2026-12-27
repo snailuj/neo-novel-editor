@@ -1653,6 +1653,21 @@ body.sync-open #bottombar { opacity: 1; }
 @container (max-width: 700px) {
   .ui-zoomed #bottombar .sm-word { display: none; }
 }
+/* At Normal size NEO sheds nothing, but a window near its 700px minimum has
+   no room for the mark's word beside a badge: the mark keeps its icon and
+   badge, and its name keeps the words */
+#bottombar { container-type: inline-size; }
+@container (max-width: 760px) {
+  #bottombar #counters { gap: 12px; }
+  #bottombar .sm-word { display: none; }
+}
+/* the largest interface sizes leave under 520px of bar: tighter gaps keep the mark on screen */
+@container (max-width: 520px) {
+  /* #tabs and #bottombar lift these over NEO's own shedding rules further down */
+  .ui-zoomed #tabs .tab { padding-inline: 4px; }
+  .ui-zoomed #tabs .tab.darlings { margin-inline-start: 4px; }
+  .ui-zoomed #bottombar #counters { gap: 8px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   #sync-pop:not([hidden]) { animation: sync-pop-in 0.12s ease-out; }
   @keyframes sync-pop-in { from { opacity: 0; translate: 0 4px; } }
