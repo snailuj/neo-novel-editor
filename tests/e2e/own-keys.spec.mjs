@@ -252,7 +252,7 @@ test('an own key stands back for an input method and for AltGr, and over a dialo
       window.passed = [];
       const real = KeyboardEvent.prototype.getModifierState;
       KeyboardEvent.prototype.getModifierState = function (state) { return state === 'AltGraph' && window.altGr ? true : real.call(this, state); };
-      document.addEventListener('keydown', (e) => { if (!/^(?:Control|Alt|Shift)$/.test(e.key)) window.passed.push(e.key); }, true);
+      document.addEventListener('keydown', (e) => { if (e.isTrusted && !/^(?:Control|Alt|Shift)$/.test(e.key)) window.passed.push(e.key); }, true);
     });
     await choose(page, '#chapters .chapter-body p', 27);
     await page.evaluate(() => { window.altGr = true; });
@@ -305,10 +305,12 @@ test('what is in the file for no command here, or can\'t be read, changes no key
       expect(await html()).toMatch(/<(b|strong)>harbour/);
       await page.keyboard.press('Control+z');
       expect(await html()).not.toMatch(/<(b|strong)>/);
-      await page.keyboard.press('Control+u');
-      expect(await html()).toMatch(/<u>harbour/);
-      await page.keyboard.press('Control+z');
-      expect(await html()).not.toMatch(/<u>/);
+      for (const [key, made] of [['Control+u', /<u>harbour/], ['Control+i', /<(i|em)>harbour/]]) {
+        await page.keyboard.press(key);
+        expect(await html()).toMatch(made);
+        await page.keyboard.press('Control+z');
+        expect(await html()).not.toMatch(made);
+      }
       const menu = await app.evaluate(({ Menu }) => ['File/Email Draft to Myself', 'undo'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.accelerator));
       expect(menu).toEqual(['', 'CommandOrControl+Z']);
       await page.evaluate(() => { library.uiZoom = 1; return writeLibrary(); });

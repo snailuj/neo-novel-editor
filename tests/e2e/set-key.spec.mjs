@@ -314,8 +314,28 @@ test('one press does one thing: held or pressed twice, by Enter, Esc, the new ke
     await page.locator(`${CHOSEN} .palette-key`).dblclick();
     await expect(page.locator(KEYS)).toBeFocused();
     expect(await first(page).innerHTML()).toBe('The harbour floods twice a day.');
-    // the twin: a later Enter runs it
+    // the second click of a double one is on what the first one brought: nothing, a row, or another button
+    for (const name of ['Cancel', 'Clear the key']) {
+      await button(page, name).dblclick();
+      await expect(page.locator(FIELD), name).toBeFocused();
+      if (name === 'Cancel') await page.locator(`${CHOSEN} .palette-key`).click();
+    }
+    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Control+b');
+    await expect(page.locator('.palette-told')).toContainText('It runs with Ctrl+B now.');
+    await find(page, 'Bold');
+    await page.keyboard.press('Control+Enter');
+    await button(page, 'Put back Ctrl+B').dblclick();
+    await expect(page.locator(STATE).getByRole('alert')).toHaveText('Ctrl+B already runs Italic.');
     await page.keyboard.press('Escape');
+    await page.locator(FIELD).fill('');
+    for (const row of (await page.locator('.palette-row').filter({ has: page.locator('button') }).all()).slice(0, 10)) {
+      await row.locator('.palette-key').click();
+      await button(page, 'Cancel').dblclick();
+      await expect(page.locator(FIELD)).toBeFocused();
+    }
+    await find(page, 'Italic');
+    // the twin: a later Enter runs it
     await page.waitForTimeout(350);
     await page.keyboard.press('Enter');
     await expect(page.locator(PALETTE)).toHaveCount(0);

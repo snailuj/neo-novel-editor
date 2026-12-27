@@ -230,7 +230,7 @@ function openPalette(): Open {
   const reason = make('p', 'palette-why', '', { id: 'palette-why', role: 'status' });
   const hints = make('p', 'palette-hints', '', { 'aria-hidden': 'true' });
   const LIST: Hint[] = [['↑ ↓', t('Move')], ['Enter', t('Run')], [withKeys('CmdOrCtrl+Enter', MAC), t('Set its key')], ['Esc', t('Close')]];
-  const hint = (now: Hint[]) => { 
+  const hint = (now: Hint[]) => {
     hints.replaceChildren(...now.flatMap(([pressed, does]) => {
       const one = make('span', '');
       one.append(make('kbd', '', pressed), ` ${does}`);
@@ -438,7 +438,7 @@ function openPalette(): Open {
   function pressed(e: MouseEvent) {
     e.stopImmediatePropagation();
     if (e.target !== field) e.preventDefault();
-    if (e.target === box) close();
+    if (e.target === box && e.detail < 2) close(); // the panel may have shrunk from under the first click of two
     else if (e.target === field && recording) back(recording.id);
   }
 
