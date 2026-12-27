@@ -7,9 +7,10 @@ import { ProgramError, runProgram, type RunProgram } from './exec.ts';
 import { Failure, logText, plainReason } from './failure.ts';
 import { createIntake, type Look, type Present } from './intake.ts';
 import { takeLock } from './lock.ts';
+import { PHOTO_SUFFIXES } from './photo.ts';
 import type { Context, Reader } from './reader.ts';
 import { exists, writeBeside } from './result.ts';
-import { openStore, shortId, type Item, type Store } from './store.ts';
+import { hashFile, openStore, shortId, type Item, type Store } from './store.ts';
 
 const TRIES = 3;
 /** With --once, how many looks in a row may find nothing to do but what cannot be done now. */
@@ -36,13 +37,20 @@ interface Scribe extends Deps {
   owed: Map<string, string>;
   /** For each item that has no name, the files that may yet turn out to be its own. */
   awaited: Map<string, readonly string[]>;
+  /** The suffixes of the readers the settings leave unused: what they would read stays as it is. */
+  idle: ReadonlySet<string>;
 }
 
 /** A program that cannot be started: no recording is to blame, and none can be done. */
 const isSetupFault = (e: unknown) => e instanceof ProgramError && e.fault === 'missing';
 
+const madeUp = ({ sha256, ext }: Item) => `${PHOTO_SUFFIXES.includes(ext) ? 'photo' : 'recording'} ${shortId(sha256)}.${ext}`;
+
 /** A dropped name that still holds these contents, or the first name they came under, or one made up. */
-const nameOf = (item: Item, present: readonly Present[]) => present.find((p) => p.sha256 === item.sha256)?.name ?? item.names[0] ?? `recording ${shortId(item.sha256)}.${item.ext}`;
+const nameOf = (item: Item, present: readonly Present[]) => present.find((p) => p.sha256 === item.sha256)?.name ?? item.names[0] ?? madeUp(item);
+
+/** Whether a reader the settings allow takes this kind of file. */
+const usable = (reader: Reader, config: Config) => reader.usable?.(config) ?? true;
 
 /**
  * Whether an item with no name has to wait: until every file that was in the drop folder when
@@ -176,8 +184,9 @@ async function pass(scribe: Scribe, look: Look, touched: Set<string>): Promise<P
     if (!owed || isHeld(scribe, item, look)) return true;
     const name = nameOf(item, look.present);
     if (item.state === 'waiting') {
-      touched.add(item.sha256);
       let ready = await store.hasText(item.sha256);
+      if (!ready && scribe.idle.has(item.ext)) return true;
+      touched.add(item.sha256);
       if (!ready) {
         ready = await read(scribe, item, name);
         worked = true;
@@ -214,7 +223,8 @@ interface Upshot { touched: Set<string>; gaveUp: boolean }
 
 async function loop(scribe: Scribe): Promise<Upshot> {
   const { config, store, readers, log, signal, now, sleep } = scribe;
-  const intake = createIntake(config.drop, readers.flatMap((r) => r.suffixes), store, log, signal);
+  const suffixes = readers.filter((r) => usable(r, config)).flatMap((r) => r.suffixes);
+  const intake = createIntake(config.drop, suffixes, store, log, signal, hashFile, [...scribe.idle]);
   const ending = createEnding();
   const touched = new Set<string>();
   const quiet = async () => {
@@ -229,7 +239,7 @@ async function loop(scribe: Scribe): Promise<Upshot> {
     for (const { sha256 } of look.present) touched.add(sha256);
     const unrevived = await revive(scribe, look);
     const { worked, stuck } = await pass(scribe, look, touched);
-    const waiting = (await store.list()).items.filter((item) => item.state === 'waiting').length;
+    const waiting = (await store.list()).items.filter((item) => item.state === 'waiting' && !scribe.idle.has(item.ext)).length;
     const end = config.once ? ending(worked, look.ripening.size - look.refused, waiting, stuck + look.refused + unrevived + (look.names ? 0 : 1)) : null;
     if (end === 'gave-up') return { touched, gaveUp: true };
     // work takes long enough for more to have been dropped, so look once more before leaving
@@ -246,7 +256,8 @@ export async function watch(config: Config, deps: Deps): Promise<number> {
     const store = await openStore(config.store, deps.log, deps.now);
     const drive = (await stat(config.drop)).dev;
     deps.log('info', 'watching', { everySeconds: config.everySeconds, once: config.once });
-    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map() };
+    const idle = new Set(deps.readers.filter((r) => !usable(r, config)).flatMap((r) => r.suffixes));
+    const scribe: Scribe = { ...deps, config, store, run: deps.run ?? runProgram, drive, owed: new Map(), awaited: new Map(), idle };
     const { touched, gaveUp } = await loop(scribe);
     const failed = (await store.list()).items.filter((item) => item.state === 'failed' && touched.has(item.sha256)).length;
     deps.log('info', 'stopped', { failed, gaveUp, interrupted: deps.signal.aborted });

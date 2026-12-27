@@ -1,9 +1,11 @@
-// Entry point: `node src/scribe/main.ts --drop <folder> --store <folder> --model <file>`.
+// Entry point: `node src/scribe/main.ts --drop <folder> --store <folder> --model <file>`,
+// with `--claude <path>` for photos of handwriting.
 // docs/guides/transcribe.md has the options.
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '../../server/log.ts';
 import { parseConfig } from './config.ts';
 import { logText } from './failure.ts';
+import { photoReader } from './photo.ts';
 import { audioReader } from './reader.ts';
 import { watch } from './run.ts';
 
@@ -27,7 +29,7 @@ async function main(): Promise<number> {
       stop.abort();
     });
   }
-  return watch(config, { now: Date.now, sleep, log, readers: [audioReader], signal: stop.signal });
+  return watch(config, { now: Date.now, sleep, log, readers: [audioReader, photoReader], signal: stop.signal });
 }
 
 /** Node cannot end, not even by process.exit, while a read that never returns holds one of its threads. */

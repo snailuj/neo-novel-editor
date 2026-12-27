@@ -260,3 +260,73 @@ test('a claude that is not there ends the run and counts against no photo', asyn
   await assert.rejects(runOnce(), (e: unknown) => e instanceof ProgramError && e.fault === 'missing');
   assert.equal((await record('a photo')).tries, 0);
 });
+
+test('without --claude photos are left alone, with one line saying why, and are done once it is given', async () => {
+  const given = config.claude;
+  config = { ...config, claude: null };
+  for (const name of ['a.jpg', 'b.heic', 'memo.m4a']) await put(name, name);
+  await script(steps, [{ answer: 'words' }]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['a.jpg', 'b.heic', 'memo.m4a', 'memo.m4a.txt']);
+  assert.deepEqual(await readdir(path.join(dirs.store, 'items')), [sha('memo.m4a')], 'no photo is taken into the store');
+  const lines = log.lines.map((line) => JSON.parse(line));
+  assert.deepEqual(lines.filter(({ msg }) => msg === 'photos.left-alone').map(({ reason }) => reason), ['no --claude was given, so photos stay where they are until it is']);
+  assert.ok(!lines.some(({ msg }) => msg === 'file.unknown-type' || msg === 'item.try-failed'));
+  config = { ...config, claude: given };
+  log = logged();
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['a.jpg', 'a.jpg.txt', 'b.heic', 'b.heic.txt', 'memo.m4a', 'memo.m4a.txt']);
+  assert.ok(!log.events().includes('photos.left-alone'));
+});
+
+test('a photo begun with --claude is left as it stands without it', async () => {
+  await put('page.jpg', 'a spread');
+  await script(steps, [SPREAD, { hang: true }, { answer: 'words' }]);
+  const first = start();
+  while ((await askedOf(steps)).length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+  first.stop.abort();
+  await first.done;
+  const given = config.claude;
+  config = { ...config, claude: null };
+  assert.equal(await runOnce(), 0, 'and --once does not wait for it');
+  assert.deepEqual([(await record('a spread')).state, (await record('a spread')).tries], ['waiting', 0]);
+  assert.deepEqual(await listing(), ['page.jpg']);
+  config = { ...config, claude: given };
+  assert.equal(await runOnce(), 0);
+  assert.equal((await askedOf(steps)).length, 4, 'the layout is not asked again');
+});
+
+test('a text already in the store is delivered without --claude', async () => {
+  await put('page.jpg', 'a photo');
+  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  await runOnce();
+  await rm(path.join(dirs.drop, 'page.jpg.txt'));
+  await writeFile(path.join(itemDir('a photo'), 'record.json'), JSON.stringify({ ...await record('a photo'), state: 'waiting', text: null }));
+  config = { ...config, claude: null };
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), ['page.jpg', 'page.jpg.txt']);
+});
+
+test('the notes beside photos are not mistaken for files of an unknown kind', async () => {
+  for (const name of ['a.jpg.txt', 'a.jpg.failed.txt', 'a.HEIC.waiting.txt', 'a.webp.waiting (2).txt', 'memo.m4a.waiting.txt']) await put(name, 'a note');
+  for (const claude of [config.claude, null]) {
+    config = { ...config, claude };
+    assert.equal(await runOnce(), 0);
+  }
+  assert.ok(!log.events().includes('file.unknown-type'));
+});
+
+test('a photo that has lost its record and its name is called a photo', async () => {
+  await put('page.jpg', 'a photo');
+  const given = config.claude;
+  // the run takes the photo into the store and then cannot start claude
+  config = { ...config, claude: { program: path.join(dirs.root, 'no-claude'), lead: [] } };
+  await assert.rejects(runOnce());
+  config = { ...config, claude: given };
+  await rm(path.join(itemDir('a photo'), 'record.json'));
+  await rm(path.join(itemDir('a photo'), 'taken.json'));
+  await rm(path.join(dirs.drop, 'page.jpg'));
+  await script(steps, [layout(0, whole), { answer: 'words' }]);
+  assert.equal(await runOnce(), 0);
+  assert.deepEqual(await listing(), [`photo ${sha('a photo').slice(0, 12)}.jpg.txt`]);
+});

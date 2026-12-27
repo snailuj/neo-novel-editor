@@ -104,3 +104,21 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     assert.equal((await store.load(sha('synthetic')))!.tries, 0);
   });
 }
+
+test('a photo is read when --claude is given', posix, async () => {
+  const tool = async (name: string, body: string) => {
+    const file = path.join(dirs.root, name);
+    await writeFile(file, `#!/bin/sh\n${body}\n`);
+    await chmod(file, 0o755);
+    return file;
+  };
+  const ffmpeg = await tool('ffmpeg', 'for out; do :; done\necho picture > "$out"');
+  const claude = await tool('claude', `cat > /dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"words on a page"}'`);
+  const store = await openStore(dirs.store, logged().log, Date.now);
+  const source = path.join(dirs.drop, 'page.jpg');
+  await writeFile(source, 'synthetic');
+  await store.keep(source, sha('synthetic'), { name: 'page.jpg', size: 9, modified: 0 });
+  const run = spawnSync(process.execPath, [...usual(), '--ffmpeg', ffmpeg, '--claude', claude, '--once'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(await readFile(path.join(dirs.drop, 'page.jpg.txt'), 'utf8'), /^words on a page\n/);
+});

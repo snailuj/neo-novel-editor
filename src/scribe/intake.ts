@@ -44,16 +44,25 @@ async function factsOf(file: string): Promise<Stats | null> {
   }
 }
 
-export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, signal: AbortSignal, hash: (file: string, signal?: AbortSignal) => Promise<string> = hashFile): Intake {
+/** `idle` are the suffixes of photos while no reader may take them. */
+export function createIntake(drop: string, suffixes: readonly string[], store: Store, log: Log, signal: AbortSignal, hash: (file: string, signal?: AbortSignal) => Promise<string> = hashFile, idle: readonly string[] = []): Intake {
   const seen = new Map<string, Seen>();
   const warned = new Set<string>();
-  // The text and failure notes scribe writes beside a recording, a shortened name among them.
-  const ownNote = new RegExp(`(\\.(${suffixes.join('|')})|~[0-9a-f]{12})(\\.failed)?( \\(\\d+\\))?\\.txt$`, 'i');
+  let saidIdle = false;
+  // The texts and notes scribe writes beside a file, a shortened name among them.
+  const ownNote = new RegExp(`(\\.(${[...suffixes, ...idle].join('|')})|~[0-9a-f]{12})(\\.(failed|waiting))?( \\(\\d+\\))?\\.txt$`, 'i');
+
+  function leftAlone(): false {
+    if (!saidIdle) log('info', 'photos.left-alone', { reason: 'no --claude was given, so photos stay where they are until it is' });
+    saidIdle = true;
+    return false;
+  }
 
   function recording(name: string): boolean {
     if (temporary(name) || ownNote.test(name)) return false;
     const suffix = path.extname(name).slice(1).toLowerCase();
     if (suffixes.includes(suffix)) return true;
+    if (idle.includes(suffix)) return leftAlone();
     if (!warned.has(suffix)) {
       warned.add(suffix);
       // what follows the last dot is not always a file type
