@@ -7,9 +7,12 @@ import { parseModel, type Model, type Range } from './model.ts';
 /** Marks a change the editor built itself, which the filter lets through. */
 export const trusted = Annotation.define<boolean>();
 
+/** The note as it is read: a byte order mark would be words before the head, so it is a space there. The file keeps it. */
+const readable = (state: EditorState): string => state.sliceDoc().replace(/^\uFEFF/, " ");
+
 /** The next model: moved along for plain typing, otherwise read again. */
 function follow(model: Model, tr: Transaction): Model {
-  const source = tr.state.sliceDoc();
+  const source = readable(tr.state);
   const changes: [number, number, string][] = [];
   tr.changes.iterChanges((from, to, _a, _b, insert) => changes.push([from, to, insert.sliceString(0, insert.length, "\n")]));
   const [only] = changes;
@@ -17,7 +20,7 @@ function follow(model: Model, tr: Transaction): Model {
 }
 
 export const modelField = StateField.define<Model>({
-  create: (state) => parseModel(state.sliceDoc()),
+  create: (state) => parseModel(readable(state)),
   update: (model, tr) => (tr.docChanged ? follow(model, tr) : model),
 });
 
