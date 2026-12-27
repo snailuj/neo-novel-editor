@@ -195,7 +195,7 @@ export function noteWords(o: NoteWordsOptions) {
     placedField,
     EditorView.updateListener.of(({ view, transactions }) => {
       const moved = transactions.some((tr) => tr.docChanged || tr.selection || tr.effects.length);
-      if (transactions.some((tr) => tr.docChanged)) picked = null;
+      if (transactions.some((tr) => tr.docChanged || !tr.newSelection.eq(tr.startState.selection))) picked = null;
       if (moved && (editorAtCaret(view).hasFocus || transactions.some((tr) => tr.isUserEvent('select')))) choose(chosenAt(view.state));
       else if (chosen && !spanFor(view.state, chosen)) choose(null);
       paint(view);
